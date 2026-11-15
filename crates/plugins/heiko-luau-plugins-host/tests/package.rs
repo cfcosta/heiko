@@ -289,3 +289,59 @@ fn the_list_and_the_folder_must_agree() {
     let error = block_on_io(built_in::load_all(packages)).unwrap_err();
     assert!(error.contains("the built-in b does not load"), "{error}");
 }
+
+/// A name a folder may have, or a one-line description: any characters,
+/// biased toward those TOML and JSON escape apart (DEL, the C0 controls,
+/// quotes and backslashes).
+#[hegel::composite]
+fn manifest_text(tc: &hegel::TestCase, name: bool) -> String {
+    let tricky = gs::sampled_from(vec![
+        '\u{7f}', '\u{0}', '\u{1}', '\u{1f}', '\t', '\r', '"', '\\', '\'',
+        'é', '\u{85}', '\u{2028}', '\u{feff}', 'a', 'z',
+    ]);
+    let letters: Vec<char> = tc.draw(
+        gs::vecs(hegel::one_of!(tricky, gs::characters()))
+            .min_size(1)
+            .max_size(12),
+    );
+    let mut text: String = letters
+        .into_iter()
+        .filter(|c| *c != '\n' && !(name && matches!(c, '/' | '\\')))
+        .collect();
+    if name {
+        text = text.trim_start_matches('.').to_owned();
+    }
+    if text.trim().is_empty() {
+        text.push('a');
+    }
+    text
+}
+
+/// A `heiko.toml` heiko writes, heiko reads: its name and description
+/// back as they were, at 0.1.0 with the default entry.
+#[hegel::test(test_cases = 500)]
+fn a_manifest_heiko_writes_reads_back(tc: hegel::TestCase) {
+    let name = tc.draw(manifest_text(true));
+    let description = tc.draw(manifest_text(false));
+    let text = Manifest::text(&name, &description);
+    assert_eq!(
+        Manifest::parse(&text),
+        Ok(Manifest {
+            name,
+            version: "0.1.0".to_owned(),
+            description,
+            entry: String::new(),
+        }),
+        "{text:?}"
+    );
+}
+
+/// A name and a description of one DEL each, which TOML takes only
+/// escaped, read back as they were written.
+#[test]
+fn a_manifest_with_a_del_reads_back() {
+    let text = Manifest::text("\u{7f}", "\u{7f}");
+    let read = Manifest::parse(&text).unwrap();
+    assert_eq!(read.name, "\u{7f}");
+    assert_eq!(read.description, "\u{7f}");
+}

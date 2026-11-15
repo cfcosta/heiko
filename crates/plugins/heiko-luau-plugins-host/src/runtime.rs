@@ -150,8 +150,8 @@ impl Manifest {
     pub fn text(name: &str, description: &str) -> String {
         format!(
             "name = {}\nversion = \"0.1.0\"\ndescription = {}\n",
-            serde_json::Value::from(name),
-            serde_json::Value::from(description),
+            toml::Value::from(name),
+            toml::Value::from(description),
         )
     }
 }
