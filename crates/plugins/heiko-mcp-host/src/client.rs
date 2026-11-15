@@ -1831,18 +1831,172 @@ fn auth_source(error: &(dyn std::error::Error + 'static)) -> Option<AuthNeed> {
         .map(|_| AuthNeed::default())
 }
 
-/// The `scope` parameter of a `WWW-Authenticate` challenge.
+/// The `scope` parameter of a `WWW-Authenticate` challenge, as RFC 7235
+/// reads parameters (see [`auth_params`]).
 pub(crate) fn scope_of(challenge: &str) -> Option<String> {
-    let at = challenge.find("scope=")?;
-    // `scope=` but not `insufficient_scope` or a longer name.
-    let before = challenge[..at].chars().next_back();
-    if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return scope_of(&challenge[at + 6..]);
-    }
-    let rest = &challenge[at + 6..];
-    let value = match rest.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next()?,
-        None => rest.split([',', ' ']).next()?,
+    auth_params(challenge)
+        .into_iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("scope"))
+        .map(|(_, value)| value)
+        .filter(|value| !value.is_empty())
+}
+
+/// The `name=value` parameters of a challenge, in order: a name is a
+/// token, `=` may have spaces around it, and a value is a token or a
+/// quoted string, where `\` takes the character after it as it is. So
+/// a `scope=` inside another parameter's quoted value is no parameter.
+/// A scheme, or a `token68`, is not one either.
+fn auth_params(challenge: &str) -> Vec<(String, String)> {
+    let is_tchar = |c: char| {
+        c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
     };
-    (!value.is_empty()).then(|| value.to_owned())
+    let mut params = Vec::new();
+    let mut rest = challenge;
+    loop {
+        rest = rest.trim_start_matches(|c: char| {
+            c == ',' || c.is_ascii_whitespace()
+        });
+        let Some(first) = rest.chars().next() else {
+            return params;
+        };
+        let name_len = rest.find(|c| !is_tchar(c)).unwrap_or(rest.len());
+        if name_len == 0 {
+            // No parameter starts with it.
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let name = rest[..name_len].to_owned();
+        rest = &rest[name_len..];
+        let Some(value) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let value = value.trim_start();
+        match value.strip_prefix('"') {
+            Some(quoted) => {
+                let mut text = String::new();
+                // An unclosed quote runs to the end.
+                let mut end = quoted.len();
+                let mut chars = quoted.char_indices();
+                while let Some((at, c)) = chars.next() {
+                    match c {
+                        '\\' => text.extend(chars.next().map(|(_, c)| c)),
+                        '"' => {
+                            end = at + 1;
+                            break;
+                        }
+                        c => text.push(c),
+                    }
+                }
+                params.push((name, text));
+                rest = &quoted[end..];
+            }
+            None => {
+                let len = value
+                    .find(|c: char| c == ',' || c.is_ascii_whitespace())
+                    .unwrap_or(value.len());
+                params.push((name, value[..len].to_owned()));
+                rest = &value[len..];
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    /// A challenge's parameter value as a server may write it: as a
+    /// token when it is one, else as a quoted string with `\` before
+    /// each `"` and `\`.
+    fn written(value: &str, quoted: bool) -> String {
+        let token = !value.is_empty()
+            && value.chars().all(|c| {
+                c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
+            });
+        if token && !quoted {
+            return value.to_owned();
+        }
+        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    }
+
+    /// The scope of a `WWW-Authenticate` challenge is its `scope`
+    /// parameter's value as RFC 7235 reads it, whatever the other
+    /// parameters hold. Generator: a `Bearer` challenge of parameters
+    /// by name, some of them `scope` or ending in it, with values that
+    /// hold `scope=`, quotes, backslashes, commas and spaces, each
+    /// written as a token or quoted, with or without spaces around the
+    /// commas and the `=`.
+    #[hegel::test]
+    fn the_scope_is_the_scope_parameter(tc: hegel::TestCase) {
+        let params: Vec<(&str, Vec<&str>, bool)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::sampled_from(vec![
+                    "scope",
+                    "Scope",
+                    "error",
+                    "insufficient_scope",
+                    "resource_metadata",
+                    "realm",
+                ]),
+                gs::vecs(gs::sampled_from(vec![
+                    "read",
+                    "write",
+                    "scope=",
+                    "foo",
+                    "\"",
+                    "\\",
+                    ",",
+                    " ",
+                    "https://h/p?",
+                    "insufficient_scope",
+                ]))
+                .max_size(5),
+                gs::booleans(),
+            ))
+            .max_size(5),
+        );
+        let gap: &str = tc.draw(gs::sampled_from(vec!["", " ", "  "]));
+        let equals: &str = tc.draw(gs::sampled_from(vec!["=", " = "]));
+        let challenge = format!(
+            "Bearer {}",
+            params
+                .iter()
+                .map(|(name, value, quoted)| {
+                    let value = written(&value.concat(), *quoted);
+                    format!("{name}{equals}{value}")
+                })
+                .collect::<Vec<_>>()
+                .join(&format!(",{gap}"))
+        );
+        let expected = params
+            .iter()
+            .find(|(name, ..)| name.eq_ignore_ascii_case("scope"))
+            .map(|(_, value, _)| value.concat())
+            .filter(|value| !value.is_empty());
+        assert_eq!(scope_of(&challenge), expected, "{challenge}");
+    }
+
+    /// Shrunk from `the_scope_is_the_scope_parameter`, with the case
+    /// that found it: spaces may stand around `=`, and a `scope=` in
+    /// another parameter's quoted value is not the scope.
+    #[test]
+    fn the_scope_is_not_read_from_another_parameter() {
+        assert_eq!(scope_of("Bearer scope = read").as_deref(), Some("read"));
+        assert_eq!(
+            scope_of(
+                "Bearer resource_metadata=\"https://h/p?scope=foo\", \
+                 scope=\"real\""
+            )
+            .as_deref(),
+            Some("real")
+        );
+        assert_eq!(
+            scope_of("Bearer error=\"insufficient_scope\", scope=\"a\\\"b\"")
+                .as_deref(),
+            Some("a\"b")
+        );
+    }
 }
