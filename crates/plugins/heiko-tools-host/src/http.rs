@@ -678,3 +678,110 @@ impl AgentTool for Http {
         Ok(output)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    const NAMES: [&str; 4] = ["a", "b", "c", "d"];
+
+    /// A JSON value with secrets' markers in it, some with a prefix, and
+    /// tables that hold `$secret` but are not markers. Strings and keys
+    /// are letters and spaces, so no secret's value is in them.
+    #[hegel::composite]
+    fn marked(tc: &hegel::TestCase, depth: u8) -> Value {
+        let words = || gs::text().alphabet("xyz ").max_size(4);
+        let name = || gs::sampled_from(NAMES.to_vec());
+        let kind = tc.draw(
+            gs::integers::<u8>().max_value(if depth == 0 { 3 } else { 5 }),
+        );
+        match kind {
+            0 => Value::String(tc.draw(words())),
+            1 => json!({ SECRET_KEY: tc.draw(name()) }),
+            2 => json!({
+                SECRET_KEY: tc.draw(name()),
+                "prefix": tc.draw(gs::sampled_from(vec!["Bearer ", "x"])),
+            }),
+            3 => json!({ SECRET_KEY: tc.draw(name()), "other": 1 }),
+            4 => Value::Array(
+                tc.draw(gs::vecs(marked(depth - 1)).max_size(3)),
+            ),
+            _ => {
+                let keys: Vec<String> =
+                    tc.draw(gs::vecs(words()).max_size(3));
+                Value::Object(
+                    keys.into_iter()
+                        .map(|key| (key, tc.draw(marked(depth - 1))))
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// `value` with each marker as the text a scrub leaves for it.
+    fn markers(value: &Value) -> Value {
+        if let Some(marker) = Marker::of(value) {
+            return Value::String(format!(
+                "{}[secret:{}]",
+                marker.prefix, marker.name
+            ));
+        }
+        match value {
+            Value::Array(items) => {
+                Value::Array(items.iter().map(markers).collect())
+            }
+            Value::Object(fields) => Value::Object(
+                fields
+                    .iter()
+                    .map(|(key, value)| (key.clone(), markers(value)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// Secrets fill in exactly when known, and scrubbing puts the
+    /// markers back: `put_in` succeeds exactly when the store holds
+    /// every name [`secret_names`] finds, and scrubbing what it gives
+    /// leaves each marker's prefix and mark where the marker was. The
+    /// store holds any of the names, with distinct values of digits at
+    /// least [`crate::secrets::SCRUBBED_FROM`] long, one possibly inside
+    /// another, so the longer must go whole.
+    #[hegel::test(test_cases = 500)]
+    fn secrets_fill_in_when_known_and_scrub_back(tc: hegel::TestCase) {
+        let value = tc.draw(marked(3));
+        let mut secrets = BTreeMap::new();
+        let mut taken: Vec<String> = Vec::new();
+        for name in NAMES {
+            if !tc.draw(gs::booleans()) {
+                continue;
+            }
+            let fresh: String = tc.draw(
+                gs::text().alphabet("0123").min_size(4).max_size(8),
+            );
+            let secret = match taken.first() {
+                Some(earlier) if tc.draw(gs::booleans()) => {
+                    format!("{earlier}{}", taken.len())
+                }
+                _ => fresh,
+            };
+            if taken.contains(&secret) {
+                continue;
+            }
+            taken.push(secret.clone());
+            secrets.insert(name.to_owned(), secret);
+        }
+
+        let known = secret_names(&value)
+            .iter()
+            .all(|name| secrets.contains_key(name));
+        let filled = put_in(&value, &secrets);
+        assert_eq!(filled.is_ok(), known, "{value} with {secrets:?}");
+        if let Ok(filled) = filled {
+            let scrub = Scrub::new(&secrets);
+            assert_eq!(scrub.value(&filled), markers(&value), "{value}");
+        }
+    }
+}
