@@ -170,11 +170,15 @@ impl Kv {
         &self,
         prefix: &str,
     ) -> Result<BTreeMap<String, Value>, String> {
+        // By the hex of its bytes: SQLite's substr reads text only up to
+        // its first NUL, so a key with one matched no prefix as text.
+        let hex: String =
+            prefix.bytes().map(|byte| format!("{byte:02X}")).collect();
         let rows = sqlx::query(
-            "SELECT key, value FROM kv WHERE substr(key, 1, ?) = ?",
+            "SELECT key, value FROM kv WHERE substr(hex(key), 1, ?) = ?",
         )
-        .bind(prefix.chars().count() as i64)
-        .bind(prefix)
+        .bind(hex.len() as i64)
+        .bind(hex)
         .fetch_all(&self.pool)
         .await
         .map_err(|error| error.to_string())?;

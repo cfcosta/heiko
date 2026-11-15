@@ -98,6 +98,128 @@ fn a_store_holds_what_its_committed_sessions_wrote(tc: TestCase) {
     });
 }
 
+/// A key or prefix made of what a careless list would read as something
+/// else: an accent, a character outside the basic plane, NUL, SQL's
+/// wildcards `%` and `_`, the separator, and letters in both cases.
+#[hegel::composite]
+fn odd_key(tc: &TestCase, max: usize) -> String {
+    let pieces: Vec<&str> =
+        vec!["a", "A", "/", "%", "_", "\0", "\u{e9}", "e\u{301}", "\u{1d11e}"];
+    let pieces: Vec<&str> =
+        tc.draw(gs::vecs(gs::sampled_from(pieces)).max_size(max));
+    pieces.concat()
+}
+
+/// Whether it puts or deletes, its key and its value.
+type Put = (bool, String, i64);
+
+/// A session lists, for any prefix, what a map holds under it: the
+/// keys that start with it, in order, the store's and the session's own
+/// writes together, before and after each commit. Keys and prefixes
+/// are drawn from accents, NUL, `%`, `_` and `/`, and prefixes are
+/// often a key cut short, so a prefix ends inside a character as often
+/// as between two.
+#[hegel::test(test_cases = 200)]
+fn a_session_lists_prefixes_like_a_map_for_any_key(tc: TestCase) {
+    let sessions: Vec<(Vec<Put>, bool)> = tc.draw(
+        gs::vecs(hegel::tuples!(
+            gs::vecs(hegel::tuples!(
+                gs::booleans(),
+                odd_key(4),
+                gs::integers::<i64>().min_value(-3).max_value(3),
+            ))
+            .max_size(6),
+            gs::booleans(),
+        ))
+        .max_size(4),
+    );
+    let mut prefixes: Vec<String> =
+        tc.draw(gs::vecs(odd_key(2)).min_size(1).max_size(4));
+    for (writes, _) in &sessions {
+        for (_, key, _) in writes {
+            let cut = tc.draw(gs::integers::<usize>().max_value(key.len()));
+            if key.is_char_boundary(cut) {
+                prefixes.push(key[..cut].to_owned());
+            }
+        }
+    }
+    let under = |map: &BTreeMap<String, Value>, prefix: &str| {
+        map.iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<Vec<_>>()
+    };
+    block_on_io(async {
+        let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+        let mut model: BTreeMap<String, Value> = BTreeMap::new();
+        for (writes, commits) in sessions {
+            let mut session = kv.session().await;
+            let mut seen = model.clone();
+            for (put, key, n) in writes {
+                if put {
+                    session.put(&key, json!(n));
+                    seen.insert(key, json!(n));
+                } else {
+                    session.delete(&key);
+                    seen.remove(&key);
+                }
+                for prefix in &prefixes {
+                    assert_eq!(
+                        session.list(prefix).await.unwrap(),
+                        under(&seen, prefix),
+                        "under {prefix:?}"
+                    );
+                }
+            }
+            if commits {
+                session.commit().await.unwrap();
+                model = seen;
+            } else {
+                drop(session);
+            }
+            let session = kv.session().await;
+            for prefix in &prefixes {
+                assert_eq!(
+                    session.list(prefix).await.unwrap(),
+                    under(&model, prefix),
+                    "under {prefix:?}, committed"
+                );
+            }
+            for key in model.keys() {
+                assert_eq!(
+                    session.get(key).await.unwrap().as_ref(),
+                    model.get(key),
+                    "{key:?}"
+                );
+            }
+        }
+        assert_eq!(kv.everything().await.unwrap(), model);
+    });
+}
+
+/// A key with NUL in it lists under its prefixes: SQLite reads text only
+/// up to a NUL, so "\0" matched no prefix but "".
+#[test]
+fn a_key_with_nul_lists_under_its_prefixes() {
+    block_on_io(async {
+        let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+        let mut session = kv.session().await;
+        session.put("\0", json!(0));
+        session.put("a\0b", json!(1));
+        session.commit().await.unwrap();
+        let session = kv.session().await;
+        assert_eq!(
+            session.list("\0").await.unwrap(),
+            [("\0".into(), json!(0))]
+        );
+        assert_eq!(
+            session.list("a\0").await.unwrap(),
+            [("a\0b".into(), json!(1))]
+        );
+        assert_eq!(session.get("a\0b").await.unwrap(), Some(json!(1)));
+    });
+}
+
 /// heiko closes in the middle of a session's commit, after a drawn number
 /// of writes: once the store opens again from its file, it holds the
 /// sessions committed before, whole, and nothing of the one cut off.
