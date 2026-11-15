@@ -49,11 +49,19 @@ impl Address {
     pub const DEFAULT_PORT: u16 = 7443;
 
     /// Reads an address as a person types it: `host:port`, `[v6]:port`,
-    /// or a host alone, on the default port.
+    /// or a host alone (an IPv6 address bare or in brackets), on the
+    /// default port.
     pub fn typed(text: &str) -> Result<Self, ParseError> {
         let text = text.trim();
-        let bare =
-            text.parse::<std::net::Ipv6Addr>().is_ok() || !text.contains(':');
+        let v6 = |host: &str| host.parse::<std::net::Ipv6Addr>().is_ok();
+        let bracketed = text
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .filter(|host| v6(host));
+        if let Some(host) = bracketed {
+            return Self::new(host, Self::DEFAULT_PORT, text);
+        }
+        let bare = v6(text) || !text.contains(':');
         if bare && !text.is_empty() {
             return Self::new(text, Self::DEFAULT_PORT, text);
         }
@@ -563,5 +571,68 @@ mod tests {
     #[test]
     fn an_escape_with_a_sign_is_refused() {
         assert_eq!(unescape("%+A"), Err(ParseError::Escape));
+    }
+
+    /// An IPv6 address, often with runs of zero groups so that it is
+    /// written short ("fd7a::1"), and sometimes mapped from IPv4.
+    #[hegel::composite]
+    fn v6(tc: &TestCase) -> std::net::Ipv6Addr {
+        let mut groups = [0_u16; 8];
+        for group in &mut groups {
+            if tc.draw(gs::booleans()) {
+                *group = tc.draw(gs::integers::<u16>());
+            }
+        }
+        if tc.draw(gs::integers::<u8>().max_value(7)) == 0 {
+            groups[..5].fill(0);
+            groups[5] = 0xffff;
+        }
+        std::net::Ipv6Addr::from(groups)
+    }
+
+    hegel::pretty_print_as_debug!(Address);
+
+    /// An address a computer may be reached at: a name, an IPv4 address
+    /// or an IPv6 one, on any port.
+    #[hegel::composite]
+    fn address(tc: &TestCase) -> Address {
+        let host = match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => tc.draw(v6()).to_string(),
+            1 => std::net::Ipv4Addr::from(tc.draw(gs::integers::<u32>()))
+                .to_string(),
+            _ => tc.draw(gs::sampled_from(vec![
+                "desk".to_owned(),
+                "desk.tail.ts.net".to_owned(),
+                "my_box-2.local".to_owned(),
+            ])),
+        };
+        let port = tc.draw(gs::integers::<u16>().min_value(1));
+        Address { host, port }
+    }
+
+    /// An address reads back as written, and an IPv6 address alone
+    /// reads the same in brackets as bare: on the default port.
+    #[hegel::test(test_cases = 500)]
+    fn a_bracketed_v6_address_types_as_a_bare_one(tc: TestCase) {
+        let address = tc.draw(address());
+        assert_eq!(Address::typed(&address.to_string()), Ok(address));
+        let v6 = tc.draw(v6()).to_string();
+        let bare = Address::typed(&v6);
+        assert!(bare.is_ok(), "{v6}");
+        assert_eq!(Address::typed(&format!("[{v6}]")), bare, "{v6}");
+    }
+
+    /// "[fd7a::1]" is an IPv6 address on the default port, not the host
+    /// "[fd7a:" on the port "1]".
+    #[test]
+    fn a_bracketed_v6_address_takes_the_default_port() {
+        assert_eq!(
+            Address::typed("[fd7a::1]").map(|a| a.to_string()),
+            Ok("[fd7a::1]:7443".into())
+        );
+        assert_eq!(
+            Address::typed("[::ffff:0.0.0.0]").map(|a| a.to_string()),
+            Ok("[::ffff:0.0.0.0]:7443".into())
+        );
     }
 }
