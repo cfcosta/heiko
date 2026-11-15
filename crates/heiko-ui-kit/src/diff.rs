@@ -158,8 +158,11 @@ pub fn counts(lines: &[DiffLine]) -> (usize, usize) {
 pub const SQUARES: usize = 5;
 
 /// A diffstat's [`SQUARES`] squares: how many are green and how many
-/// red, by the share of lines added and removed. A side with any lines
-/// keeps a square; a diff that changes none has no squares lit.
+/// red, by the share of lines added and removed. A share half way
+/// between two counts goes to the larger side, green when the sides are
+/// even, so a diff the other way round draws the other way round. A
+/// side with any lines keeps a square; a diff that changes none has no
+/// squares lit.
 pub fn squares(added: usize, removed: usize) -> (usize, usize) {
     let total = added + removed;
     if total == 0 {
@@ -171,7 +174,13 @@ pub fn squares(added: usize, removed: usize) -> (usize, usize) {
     if added == 0 {
         return (0, SQUARES);
     }
-    let green = ((added * SQUARES + total / 2) / total).clamp(1, SQUARES - 1);
+    let share = |side: usize| (side * SQUARES + total / 2) / total;
+    let green = if added >= removed {
+        share(added)
+    } else {
+        SQUARES - share(removed)
+    };
+    let green = green.clamp(1, SQUARES - 1);
     (green, SQUARES - green)
 }
 
