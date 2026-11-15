@@ -963,6 +963,17 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
             ));
         }
     }
+    if let Some(folder) = declaration
+        .uses
+        .files
+        .iter()
+        .find(|folder| heiko_luau_plugins::has_dot_segment(folder))
+    {
+        return Err(format!(
+            "{entry}: `uses.files` names `{folder}`; a folder is named \
+             without `.` or `..`"
+        ));
+    }
     if let Some(nav) = &declaration.repo_nav
         && !declaration.pages.contains(&nav.page)
     {

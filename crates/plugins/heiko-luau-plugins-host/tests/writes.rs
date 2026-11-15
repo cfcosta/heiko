@@ -314,6 +314,93 @@ fn only_a_folder_not_its_own_waits_to_be_written() {
     assert!(!heiko_luau_plugins::is_own_folder("p", "data"));
 }
 
+/// `data/p/..` is the whole data folder, not `p`'s own, which would need
+/// no Allow; and a package that names a folder through `.` or `..` is
+/// refused when it is read.
+#[test]
+fn a_folder_through_dots_is_not_a_plugins_own() {
+    for folder in ["data/p/..", "repository/p/../q", "data/p/.", "data/./p"] {
+        assert!(!heiko_luau_plugins::is_own_folder("p", folder), "{folder}");
+    }
+    let package = runtime::Files {
+        source: "return require(\"heiko\").plugin { uses = { files = \
+                 { { \"data/p/..\", write = true } } } }\n"
+            .into(),
+        ..runtime::Files::named("p")
+    };
+    let error = block_on_io(runtime::load("p", package)).unwrap_err();
+    assert!(error.contains("without `.` or `..`"), "{error}");
+}
+
+/// heiko's data folder and its directory for a repository, each with
+/// plugin `p`'s folder (and one in it, `x`) and plugin `q`'s, and a file
+/// of each.
+fn heikos_folders() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for base in ["data", "repository"] {
+        for folder in ["p/x", "q"] {
+            let folder = dir.path().join(base).join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("kept.md"), "kept").unwrap();
+        }
+    }
+    dir
+}
+
+/// A folder of `uses.files` that `is_own_folder` says is `p`'s own is in
+/// `p`'s folder where it really is: whatever its segments, a write through
+/// it never lands past `data/p` or `repository/p`, as it would with no
+/// Allow asked.
+#[hegel::test(test_cases = 300)]
+fn a_plugins_own_folder_stays_inside_its_folder(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let base = tc.draw(gs::sampled_from(vec!["data", "repository"]));
+    let segments = tc.draw(
+        gs::vecs(gs::sampled_from(vec!["..", ".", "x", "q", "p", ""]))
+            .max_size(4),
+    );
+    let mut folder = format!("{base}/p");
+    for segment in &segments {
+        folder.push('/');
+        folder.push_str(segment);
+    }
+    if !heiko_luau_plugins::is_own_folder("p", &folder) {
+        return;
+    }
+    let dir = heikos_folders();
+    let root = dir.path();
+    let files = Files::new(std::slice::from_ref(&folder), None, None)
+        .with_data(root.join("data"))
+        .with_repository(Some(root.join("repository")))
+        .writing(std::slice::from_ref(&folder));
+    let own = std::fs::canonicalize(root.join(base).join("p")).unwrap();
+    let target = tc.draw(gs::sampled_from(vec![
+        "kept.md", "q/kept.md", "p/kept.md", "x/kept.md", "n.md",
+    ]));
+    let roots = files.root_paths();
+    for path in roots
+        .iter()
+        .map(|root| Path::new(root).join(target))
+        .chain([root.join(base).join(target)])
+    {
+        let path = path.display().to_string();
+        let wrote = call(
+            &files,
+            "files_write",
+            json!({ "path": path, "text": "over" }),
+        );
+        if wrote.is_ok() {
+            let real = std::fs::canonicalize(&path).unwrap();
+            assert!(
+                real.starts_with(&own),
+                "{folder:?} wrote {} past {}",
+                real.display(),
+                own.display()
+            );
+        }
+    }
+}
+
 /// `ctx.files.remote` reads the remote of the repository a folder is in,
 /// a checkout, a worktree or a jj repository, `origin` first, and
 /// normalises it; a folder in none has none.

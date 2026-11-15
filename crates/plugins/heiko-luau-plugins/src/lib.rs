@@ -136,14 +136,23 @@ pub fn own_folders(plugin: &str) -> [String; 2] {
 }
 
 /// Whether `folder` of `uses.files` is one of `plugin`'s own, or in one.
+/// A folder through `.` or `..` is none: `data/p/..` is the whole data
+/// folder.
 pub fn is_own_folder(plugin: &str, folder: &str) -> bool {
     !plugin.is_empty()
+        && !has_dot_segment(folder)
         && own_folders(plugin).iter().any(|own| {
             folder == own
                 || folder
                     .strip_prefix(own.as_str())
                     .is_some_and(|rest| rest.starts_with('/'))
         })
+}
+
+/// Whether `folder` of `uses.files` goes through `.` or `..`, which no
+/// folder a plugin names may.
+pub fn has_dot_segment(folder: &str) -> bool {
+    folder.split(['/', '\\']).any(|segment| matches!(segment, "." | ".."))
 }
 
 /// What writing a folder of `uses.files` is, in words for the Allow.
