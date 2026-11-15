@@ -363,3 +363,88 @@ fn cost_matches_the_reference_formula(tc: TestCase) {
         }
     }
 }
+
+/// A usage whose input parts are small, up to eight tokens each, so that
+/// adding it to a usage just under a model's threshold may tip the sum
+/// over it.
+#[hegel::composite]
+fn small_usage(tc: &TestCase) -> Usage {
+    let tokens = || gs::integers::<u64>().max_value(8);
+    let (input, cache_read, cache_write, output) =
+        (tc.draw(tokens()), tc.draw(tokens()), tc.draw(tokens()), {
+            tc.draw(gs::integers::<u64>().max_value(1 << 30))
+        });
+    Usage {
+        input,
+        output,
+        cache_read,
+        cache_write,
+        reasoning: None,
+        total_tokens: input + output + cache_read + cache_write,
+        cost: Default::default(),
+    }
+}
+
+/// `a ≤ b` field by field, on the four priced token counts.
+fn at_most(a: &Usage, b: &Usage) -> bool {
+    a.input <= b.input
+        && a.output <= b.output
+        && a.cache_read <= b.cache_read
+        && a.cache_write <= b.cache_write
+}
+
+/// `less ≤ more`, give or take the rounding [`RELATIVE_EPSILON`] allows.
+fn assert_at_most(less: f64, more: f64, what: &str) {
+    let scale = less.abs().max(more.abs()).max(1.0);
+    assert!(
+        less <= more + RELATIVE_EPSILON * scale,
+        "{what}: {less} is more than {more}"
+    );
+}
+
+/// **Cost is monotone and superadditive over the real model table:** for
+/// every model and service tier, more tokens never cost less, and one
+/// request costs at least as much as two requests that split its tokens
+/// between them, `cost(a + b) ≥ cost(a) + cost(b)`. Across a tier switch
+/// this holds only while every long-context rate is at least its base
+/// rate, so the property guards edits to the pricing data. Half the
+/// usages sit within three tokens of the threshold, and half the second
+/// usages are a few tokens, so the sum often tips over the threshold.
+#[hegel::test(test_cases = 1000)]
+fn cost_is_monotone_and_superadditive_over_the_model_table(tc: TestCase) {
+    let model = tc.draw(any_model());
+    let tier = tc.draw(service_tier());
+    let a = tc.draw(usage_for(model));
+    let b = if tc.draw(gs::booleans()) {
+        tc.draw(small_usage().print_as_debug())
+    } else {
+        tc.draw(usage_for(model))
+    };
+    let sum = add(&a, &b);
+    assert!(at_most(&a, &sum) && at_most(&b, &sum));
+
+    let cost_a = cost::cost(model, &a, tier);
+    let cost_b = cost::cost(model, &b, tier);
+    let cost_sum = cost::cost(model, &sum, tier);
+
+    for (part, whole) in [(&cost_a, &cost_sum), (&cost_b, &cost_sum)] {
+        assert_at_most(part.input, whole.input, "monotone input");
+        assert_at_most(part.output, whole.output, "monotone output");
+        assert_at_most(
+            part.cache_read,
+            whole.cache_read,
+            "monotone cache_read",
+        );
+        assert_at_most(
+            part.cache_write,
+            whole.cache_write,
+            "monotone cache_write",
+        );
+        assert_at_most(part.total, whole.total, "monotone total");
+    }
+    assert_at_most(
+        cost_a.total + cost_b.total,
+        cost_sum.total,
+        "superadditive total",
+    );
+}
