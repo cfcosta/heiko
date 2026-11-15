@@ -1131,6 +1131,57 @@ mod tests {
         }
     }
 
+    /// A rewrite's layout is an in-order matching: each `Some(i)` points
+    /// at a message of `before` equal to the one it lays out, the indices
+    /// strictly increase, and when the rewrite keeps a subsequence of
+    /// `before`, with new messages anywhere among it, every kept message
+    /// is found and every new one is not. Three texts make repeats
+    /// common, where a greedy match could go wrong.
+    #[hegel::test(test_cases = 500)]
+    fn a_rewrite_s_layout_is_an_in_order_matching(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let texts = || gs::sampled_from(vec!["a", "b", "c"]);
+        let before: Vec<Message> = tc
+            .draw(gs::vecs(texts()).max_size(8))
+            .into_iter()
+            .map(user)
+            .collect();
+        let mut after = Vec::new();
+        let mut kept = Vec::new();
+        for message in &before {
+            while tc.draw(gs::integers::<u8>().max_value(3)) == 0 {
+                kept.push(false);
+                after.push(user("new"));
+            }
+            if tc.draw(gs::booleans()) {
+                kept.push(true);
+                after.push(message.clone());
+            }
+        }
+        let any: Vec<Message> = tc
+            .draw(gs::vecs(gs::sampled_from(vec!["a", "b", "c", "new"])))
+            .into_iter()
+            .map(user)
+            .collect();
+        let subsequence = tc.draw(gs::booleans());
+        let after = if subsequence { after } else { any };
+
+        let layout = seams::layout(&before, &after);
+        assert_eq!(layout.len(), after.len());
+        for (k, from) in layout.iter().enumerate() {
+            if let Some(i) = from {
+                assert_eq!(before[*i], after[k], "{k} lays out {i}");
+            }
+        }
+        let found: Vec<usize> = layout.iter().flatten().copied().collect();
+        assert!(found.windows(2).all(|pair| pair[0] < pair[1]), "{found:?}");
+        if subsequence {
+            let actual: Vec<bool> =
+                layout.iter().map(Option::is_some).collect();
+            assert_eq!(actual, kept, "{layout:?}");
+        }
+    }
+
     /// A rewrite that drops any one result is rejected, naming the call
     /// left without it.
     #[hegel::test(test_cases = 200)]
