@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use hegel::{TestCase, generators as gs};
+use hegel::{Generator, TestCase, generators as gs};
 use serde_json::{Value, json};
 use heiko_remote::{
     Down,
@@ -227,4 +227,54 @@ fn every_phone_ends_with_the_whole_log(tc: TestCase) {
         next_conn: 0,
     };
     hegel::stateful::machine(machine).steps(60).run(tc);
+}
+
+/// A phone that comes back with `last` gets a replay exactly when it
+/// had the last message or the feed still holds every one after it,
+/// and the replay is those messages, numbered `last + 1` to the last.
+/// Otherwise it needs a snapshot. The numbers it comes back with sit
+/// at the edges: the feed's start, the oldest message held, the last
+/// one, one past it, and a number no host gave.
+#[hegel::test(test_cases = 1000)]
+fn a_returning_phone_gets_a_snapshot_only_when_it_must(tc: TestCase) {
+    let after: u64 = tc.draw(gs::integers().min_value(0).max_value(50));
+    let keep: usize = tc.draw(gs::integers().min_value(0).max_value(6));
+    let sent: u64 = tc.draw(gs::integers().min_value(0).max_value(12));
+    let mut feed = Feed::<u32>::keeping(after, keep);
+    for n in 0..sent {
+        feed.broadcast(json!(n));
+    }
+    let seq = feed.seq();
+    let held = sent.min(keep as u64);
+    let last: Option<u64> = tc.draw(hegel::one_of!(
+        gs::just(None),
+        gs::integers::<u64>()
+            .min_value(after.saturating_sub(2))
+            .max_value(seq + 2)
+            .map(Some),
+        gs::sampled_from(vec![
+            Some(seq),
+            Some(seq - held),
+            Some((seq - held).saturating_sub(1)),
+            Some(u64::MAX),
+        ]),
+    ));
+
+    let joined = feed.join(0, last);
+
+    let must_replay = last.is_some_and(|l| {
+        l == seq || (l < seq && seq - l <= held)
+    });
+    if must_replay {
+        let l = last.unwrap();
+        let missed: Vec<Down> = (l + 1..=seq)
+            .map(|seq| Down::Message {
+                seq,
+                body: json!(seq - after - 1),
+            })
+            .collect();
+        assert_eq!(joined, Joined::Replay(missed));
+    } else {
+        assert_eq!(joined, Joined::NeedSnapshot);
+    }
 }
