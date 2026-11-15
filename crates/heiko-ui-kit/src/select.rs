@@ -43,6 +43,7 @@ use gpui::{
     fill,
     point,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 mod selection;
 
@@ -235,27 +236,35 @@ fn floor_boundary(text: &str, index: usize) -> usize {
     index
 }
 
-/// The word around `index` in `text`: a run of letters, digits and
-/// underscores, else the one character there.
+/// The word around `index` in `text`: a run of graphemes that begin
+/// with a letter, digit or underscore, else the one grapheme there, so
+/// an accent or a joined emoji goes with what it is part of.
 fn word_at(text: &str, index: usize) -> std::ops::Range<usize> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let index = floor_boundary(text, index);
-    let Some(here) = text[index..].chars().next() else {
-        return index..index;
+    let is_word = |grapheme: &str| {
+        grapheme
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    };
+    let Some((at, here)) = text
+        .grapheme_indices(true)
+        .find(|(at, grapheme)| index < at + grapheme.len())
+    else {
+        return text.len()..text.len();
     };
     if !is_word(here) {
-        return index..index + here.len_utf8();
+        return at..at + here.len();
     }
-    let start = text[..index]
-        .char_indices()
+    let start = text[..at]
+        .grapheme_indices(true)
         .rev()
-        .take_while(|(_, c)| is_word(*c))
+        .take_while(|(_, grapheme)| is_word(grapheme))
         .last()
-        .map_or(index, |(at, _)| at);
-    let end = text[index..]
-        .char_indices()
-        .find(|(_, c)| !is_word(*c))
-        .map_or(text.len(), |(at, _)| index + at);
+        .map_or(at, |(start, _)| start);
+    let end = text[at..]
+        .grapheme_indices(true)
+        .find(|(_, grapheme)| !is_word(grapheme))
+        .map_or(text.len(), |(end, _)| at + end);
     start..end
 }
 
@@ -664,7 +673,90 @@ impl Element for Selectable {
 
 #[cfg(test)]
 mod tests {
+    use hegel::{TestCase, generators as gs};
+
     use super::*;
+
+    /// Pieces of text: word characters, a space and a comma, a letter
+    /// with a combining accent, an emoji with a skin tone, a family
+    /// joined with zero width joiners, and a flag.
+    const PIECES: [&str; 9] = [
+        "a",
+        "_",
+        "7",
+        " ",
+        ",",
+        "e\u{301}",
+        "👍🏽",
+        "👩\u{200d}👩\u{200d}👧",
+        "🇧🇷",
+    ];
+
+    /// The word around `index` as graphemes read it: a run of graphemes
+    /// that begin with a letter, digit or underscore, else the one
+    /// grapheme there.
+    fn grapheme_word(text: &str, index: usize) -> std::ops::Range<usize> {
+        let starts_word = |grapheme: &str| {
+            grapheme
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        };
+        let graphemes: Vec<(usize, &str)> =
+            text.grapheme_indices(true).collect();
+        let Some(here) = graphemes
+            .iter()
+            .position(|(at, grapheme)| index < at + grapheme.len())
+        else {
+            return text.len()..text.len();
+        };
+        let end_of = |i: usize| graphemes[i].0 + graphemes[i].1.len();
+        if !starts_word(graphemes[here].1) {
+            return graphemes[here].0..end_of(here);
+        }
+        let first = (0..here)
+            .rev()
+            .take_while(|&i| starts_word(graphemes[i].1))
+            .last()
+            .unwrap_or(here);
+        let last = (here..graphemes.len())
+            .take_while(|&i| starts_word(graphemes[i].1))
+            .last()
+            .unwrap_or(here);
+        graphemes[first].0..end_of(last)
+    }
+
+    /// A double-click on an `e` with a combining accent selects both:
+    /// the accent is no letter, so the word ended before it.
+    #[test]
+    fn a_double_click_takes_the_accent_with_its_letter() {
+        assert_eq!(word_at("e\u{301}", 0), 0..3);
+    }
+
+    /// A double-click anywhere in a text selects the word as graphemes
+    /// read it: it holds the place clicked, begins and ends between
+    /// graphemes, and a click anywhere in it selects it again.
+    #[hegel::test(test_cases = 500)]
+    fn a_double_click_selects_whole_characters(tc: TestCase) {
+        let pieces: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(PIECES.to_vec())).max_size(6),
+        );
+        let text = pieces.concat();
+        let index = tc.draw(gs::integers::<usize>().max_value(text.len()));
+        let word = word_at(&text, index);
+        assert_eq!(word, grapheme_word(&text, index), "{text:?} {index}");
+        assert!(word.start <= index && index <= word.end, "{text:?}");
+        let boundaries: Vec<usize> = text
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .collect();
+        assert!(boundaries.contains(&word.start), "{text:?} {word:?}");
+        assert!(boundaries.contains(&word.end), "{text:?} {word:?}");
+        for again in word.clone() {
+            assert_eq!(word_at(&text, again), word, "{text:?} {again}");
+        }
+    }
 
     #[test]
     fn a_word_is_letters_digits_and_underscores() {
