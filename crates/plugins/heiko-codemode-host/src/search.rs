@@ -10,7 +10,7 @@
 //! One rule pi's ranker does not have: a tool whose name is the query
 //! ranks first.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
 
@@ -173,7 +173,10 @@ impl Index {
         limit: usize,
         namespace: Option<&str>,
     ) -> Vec<usize> {
-        let terms: HashSet<String> = tokenize(query).into_iter().collect();
+        // In one order for every search: a score is a sum of doubles,
+        // and a sum in another order can differ in its last bit and
+        // swap tools that should tie.
+        let terms: BTreeSet<String> = tokenize(query).into_iter().collect();
         let exact = query.trim().to_lowercase();
         let n = self.docs.len() as f64;
         let mut scored: Vec<(usize, f64, bool)> = Vec::new();
