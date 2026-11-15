@@ -355,7 +355,7 @@ pub enum Node {
         head: Vec<String>,
         #[serde(default, deserialize_with = "table_rows")]
         rows: Vec<Vec<Node>>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "finite_sizes")]
         widths: Vec<f32>,
     },
     /// A page's title, with what it is about under it.
@@ -414,7 +414,7 @@ pub enum Node {
     },
     /// Pieces one under the other that scroll past `height` rems.
     Scroll {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "finite_size")]
         height: Option<f32>,
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
@@ -532,13 +532,14 @@ pub enum Node {
         key: String,
         mime: String,
         fetch: Value,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "finite_size")]
         height: Option<f32>,
     },
     /// `text` as a QR code `size` pixels wide, for a phone's camera: a
     /// pairing code. With `offset`, printed over the hard offset.
     Qr {
         text: String,
+        #[serde(deserialize_with = "finite")]
         size: f32,
         #[serde(default, skip_serializing_if = "is_default")]
         offset: bool,
@@ -611,7 +612,10 @@ pub enum Node {
     /// A small map: nodes at fractions of a box `height` rems tall,
     /// joined by `edges` of node ids.
     Graph {
-        #[serde(default = "default_graph_height")]
+        #[serde(
+            default = "default_graph_height",
+            deserialize_with = "finite"
+        )]
         height: f32,
         #[serde(default)]
         nodes: Vec<GraphNode>,
@@ -885,7 +889,9 @@ pub struct GraphNode {
     pub id: String,
     #[serde(default)]
     pub label: Option<String>,
+    #[serde(deserialize_with = "finite")]
     pub x: f32,
+    #[serde(deserialize_with = "finite")]
     pub y: f32,
     #[serde(default)]
     pub tone: Tone,
@@ -996,6 +1002,38 @@ pub type Inputs<'a> = &'a dyn Fn(
 fn nodes<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Node>, D::Error> {
     let values = Option::<Vec<Value>>::deserialize(de)?.unwrap_or_default();
     Ok(values.iter().map(Node::read).collect())
+}
+
+/// A size, which must be one an `f32` holds: a number past it would
+/// read as infinite, and write back as `null`.
+fn finite<'de, D: Deserializer<'de>>(de: D) -> Result<f32, D::Error> {
+    let size = f32::deserialize(de)?;
+    if size.is_finite() {
+        Ok(size)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "{size} is not a size an f32 holds"
+        )))
+    }
+}
+
+fn finite_size<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Option<f32>, D::Error> {
+    #[derive(Deserialize)]
+    struct Size(#[serde(deserialize_with = "finite")] f32);
+    Ok(Option::<Size>::deserialize(de)?.map(|Size(size)| size))
+}
+
+fn finite_sizes<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Vec<f32>, D::Error> {
+    #[derive(Deserialize)]
+    struct Size(#[serde(deserialize_with = "finite")] f32);
+    Ok(Vec::<Size>::deserialize(de)?
+        .into_iter()
+        .map(|Size(size)| size)
+        .collect())
 }
 
 fn table_rows<'de, D: Deserializer<'de>>(
@@ -3159,5 +3197,269 @@ mod tests {
         assert_eq!(Icon::named("sub-agent"), Some(Icon::SubAgent));
         assert_eq!(Icon::named("memory"), Some(Icon::Memory));
         assert_eq!(Icon::named("no-such-icon"), None);
+    }
+
+    /// What a field of a piece holds, for [`wire`] to draw.
+    #[derive(Clone, Copy)]
+    enum Field {
+        Text,
+        MaybeText,
+        Flag,
+        Tone,
+        Ink,
+        Children,
+        Rows,
+        Short,
+        Count,
+        Time,
+        Size,
+        Share,
+        Any,
+        To,
+    }
+
+    /// The pieces [`wire`] draws, each with its fields. Every field may
+    /// be left out, so that some pieces fail to read.
+    const PIECES: &[(&str, &[(&str, Field)])] = {
+        use Field::*;
+        &[
+            ("text", &[("text", Text)]),
+            ("rich", &[("text", Text)]),
+            ("mono", &[("text", Text)]),
+            ("heading", &[("text", Text), ("tone", Ink)]),
+            (
+                "header",
+                &[("title", Text), ("meta", MaybeText), ("actions", Children)],
+            ),
+            ("markdown", &[("text", Text)]),
+            ("icon", &[("name", Text), ("tone", Tone)]),
+            ("badge", &[("text", Text), ("tone", Tone)]),
+            ("pill", &[("text", Text), ("tone", Tone)]),
+            (
+                "status",
+                &[("text", Text), ("detail", MaybeText), ("tone", Tone)],
+            ),
+            ("table", &[("rows", Rows), ("widths", Size)]),
+            (
+                "title",
+                &[("text", Text), ("subtitle", MaybeText), ("tone", Ink)],
+            ),
+            ("list", &[("items", Children)]),
+            ("progress", &[("share", Share), ("label", MaybeText)]),
+            (
+                "code",
+                &[("lang", MaybeText), ("text", Text), ("first_line", Count)],
+            ),
+            ("toned", &[("text", Text), ("tone", Tone), ("mono", Flag)]),
+            ("stack", &[("children", Children)]),
+            ("row", &[("children", Children)]),
+            ("line", &[("children", Children)]),
+            ("scroll", &[("height", Size), ("children", Children)]),
+            ("rule", &[]),
+            ("card", &[("children", Children)]),
+            ("band", &[("children", Children)]),
+            ("rail", &[("children", Children)]),
+            (
+                "switch",
+                &[
+                    ("label", Text),
+                    ("detail", MaybeText),
+                    ("on", Flag),
+                    ("action", Text),
+                    ("args", Any),
+                ],
+            ),
+            (
+                "section",
+                &[
+                    ("id", Text),
+                    ("title", Text),
+                    ("open", Flag),
+                    ("lead", Children),
+                    ("children", Children),
+                ],
+            ),
+            (
+                "input",
+                &[
+                    ("id", Text),
+                    ("placeholder", MaybeText),
+                    ("multiline", Flag),
+                    ("focus", Count),
+                ],
+            ),
+            (
+                "modal",
+                &[
+                    ("title", Text),
+                    ("children", Children),
+                    ("dismiss", MaybeText),
+                ],
+            ),
+            (
+                "image",
+                &[
+                    ("key", Text),
+                    ("mime", Text),
+                    ("fetch", Any),
+                    ("height", Size),
+                ],
+            ),
+            ("qr", &[("text", Text), ("size", Size), ("offset", Flag)]),
+            ("fetched", &[("key", Text), ("fetch", Any)]),
+            ("diff", &[("text", Text), ("path", MaybeText)]),
+            ("marked", &[("text", Text)]),
+            (
+                "terminal",
+                &[
+                    ("id", Text),
+                    ("text", Text),
+                    ("cols", Short),
+                    ("live", Flag),
+                ],
+            ),
+            ("ticker", &[("id", Text), ("since", Time), ("until", Time)]),
+            ("due", &[("id", Text), ("at", Time)]),
+            ("ago", &[("id", Text), ("at", Time)]),
+            ("spacer", &[]),
+            ("graph", &[("height", Size)]),
+            ("empty", &[("text", Text)]),
+            (
+                "button",
+                &[
+                    ("label", Text),
+                    ("action", Text),
+                    ("args", Any),
+                    ("icon", MaybeText),
+                    ("wide", Flag),
+                    ("detail", MaybeText),
+                ],
+            ),
+            ("link", &[("label", Text), ("to", To)]),
+            ("toggle", &[("key", Text), ("label", MaybeText)]),
+            ("choice", &[("key", Text), ("args", Any)]),
+            ("field", &[("key", Text)]),
+            (
+                "ticks",
+                &[("lit", Count), ("total", Count), ("tone", Ink)],
+            ),
+            ("mark", &[("count", Count)]),
+            ("stamp", &[("label", Text), ("tone", Ink)]),
+            (
+                "square",
+                &[
+                    ("label", Text),
+                    ("tone", Ink),
+                    ("action", MaybeText),
+                    ("args", Any),
+                ],
+            ),
+            (
+                "slip",
+                &[("text", Text), ("tone", Ink), ("dashed", Flag), ("to", To)],
+            ),
+            ("figure", &[("text", Text)]),
+            ("kanji", &[("text", Text), ("tone", Ink)]),
+            ("invalid", &[("why", Text)]),
+        ]
+    };
+
+    /// A tree in the shape `heiko.ui` sends, some of it wrong: a field
+    /// left out or of the wrong kind, a tone no one knows, a size past
+    /// what an `f32` holds, a count past what a `u16` holds.
+    #[hegel::composite]
+    fn wire(tc: &hegel::TestCase, depth: u8) -> Value {
+        use hegel::generators as gs;
+        let pick = |n: usize| tc.draw(gs::integers::<usize>().max_value(n));
+        if pick(9) == 0 {
+            return json!(tc.draw(gs::text().max_size(3)));
+        }
+        let (piece, fields) = PIECES[pick(PIECES.len() - 1)];
+        let mut object = Map::new();
+        object.insert("piece".into(), json!(piece));
+        for &(name, field) in fields {
+            if pick(5) == 0 {
+                continue;
+            }
+            let children = |tc: &hegel::TestCase| -> Value {
+                if depth == 0 {
+                    return json!([]);
+                }
+                let count = tc.draw(gs::integers::<usize>().max_value(2));
+                let child = |_| tc.draw(wire(depth - 1));
+                Value::Array((0..count).map(child).collect())
+            };
+            let value = match field {
+                Field::Text => json!(tc.draw(gs::text().max_size(3))),
+                Field::MaybeText => match pick(2) {
+                    0 => Value::Null,
+                    1 => json!(5),
+                    _ => json!(tc.draw(gs::text().max_size(3))),
+                },
+                Field::Flag => json!(tc.draw(gs::booleans())),
+                Field::Tone => json!(
+                    ["neutral", "good", "warn", "bad", "info", "loud"][pick(5)]
+                ),
+                Field::Ink => json!(
+                    ["neutral", "teal", "bright", "bad", "loud"][pick(4)]
+                ),
+                Field::Children => children(tc),
+                Field::Rows => {
+                    let rows = pick(2);
+                    Value::Array((0..rows).map(|_| children(tc)).collect())
+                }
+                Field::Short => json!([0u64, 80, 65_535, 65_536][pick(3)]),
+                Field::Count => {
+                    json!([0u64, 7, u64::from(u32::MAX), 1 << 40][pick(3)])
+                }
+                Field::Time => json!([0i64, -1, i64::MAX, i64::MIN][pick(3)]),
+                Field::Size => match pick(5) {
+                    0 => json!([1.5, 1e39]),
+                    1 => json!(1e39),
+                    2 => json!(-3.5e38),
+                    3 => json!(1e-50),
+                    4 => json!(0.1),
+                    _ => json!(12),
+                },
+                Field::Share => json!([0.5, 1e300, -0.0, 2.0][pick(3)]),
+                Field::Any => match pick(3) {
+                    0 => Value::Null,
+                    1 => json!({ "n": 1 }),
+                    2 => json!("x"),
+                    _ => json!([1.5]),
+                },
+                Field::To => {
+                    json!({ "plugin": null, "page": "notes", "params": {} })
+                }
+            };
+            object.insert(name.into(), value);
+        }
+        Value::Object(object)
+    }
+
+    /// Shrunk from `reading_a_ui_tree_is_idempotent`: a size past what
+    /// an `f32` holds does not read, as it would read as infinite and
+    /// write back as `null`, which reads as something else again.
+    #[test]
+    fn a_size_past_an_f32_does_not_read() {
+        let sent = json!({ "piece": "qr", "text": "", "size": 1e39 });
+        let read = Node::read(&sent);
+        assert!(matches!(read, Node::Invalid { .. }), "{read:?}");
+        assert_eq!(Node::read(&read.value()), read);
+        let scroll = json!({ "piece": "scroll", "height": -1e39 });
+        assert!(matches!(Node::read(&scroll), Node::Invalid { .. }));
+        let fits = json!({ "piece": "qr", "text": "", "size": 3e38 });
+        assert!(matches!(Node::read(&fits), Node::Qr { .. }));
+    }
+
+    /// Reading a plugin's UI tree is idempotent: a tree read, written
+    /// and read again is the tree read the first time, whatever was
+    /// sent, so a tree that passes through the wire twice draws the
+    /// same. Generator: [`wire`], over the pieces, some wrong.
+    #[hegel::test(test_cases = 1000)]
+    fn reading_a_ui_tree_is_idempotent(tc: hegel::TestCase) {
+        let sent = tc.draw(wire(3));
+        let read = Node::read(&sent);
+        assert_eq!(Node::read(&read.value()), read, "{sent}");
     }
 }
