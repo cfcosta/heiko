@@ -327,4 +327,81 @@ mod tests {
             }
         }
     }
+
+    /// Whether `to` can be reached from `from` in one step or more.
+    fn reaches(edges: &[Vec<usize>], from: usize, to: usize) -> bool {
+        let mut seen = vec![false; edges.len()];
+        let mut stack = edges[from].clone();
+        while let Some(at) = stack.pop() {
+            if at == to {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[at], true) {
+                stack.extend(&edges[at]);
+            }
+        }
+        false
+    }
+
+    /// Plugin order fails exactly on a cycle: with any `after` and
+    /// `before` between the plugins, a plugin's own name and absent ones
+    /// among them, `order` fails exactly when the edges hold a cycle, by
+    /// a search apart from it, and then names two plugins on one cycle;
+    /// otherwise it orders each plugin once, keeping every edge. Few
+    /// edges are drawn, so that many cases have no cycle.
+    #[hegel::test(test_cases = 500)]
+    fn plugin_order_fails_exactly_on_a_cycle(tc: hegel::TestCase) {
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+        let names = &NAMES[..count];
+        let other = || {
+            gs::sampled_from(
+                names.iter().copied().chain(["gone"]).collect::<Vec<_>>(),
+            )
+        };
+        let declarations: Vec<Declaration> = (0..count)
+            .map(|_| {
+                let after: Vec<&str> = tc.draw(gs::vecs(other()).max_size(2));
+                let before: Vec<&str> =
+                    tc.draw(gs::vecs(other()).max_size(1));
+                Declaration::new().after(&after).before(&before)
+            })
+            .collect();
+        // `edges[a]` holds the plugins that come after `a`.
+        let at = |name: &str| names.iter().position(|was| *was == name);
+        let mut edges = vec![Vec::new(); count];
+        for (then, declaration) in declarations.iter().enumerate() {
+            for first in declaration.after.iter().filter_map(|n| at(n)) {
+                edges[first].push(then);
+            }
+            for later in declaration.before.iter().filter_map(|n| at(n)) {
+                edges[then].push(later);
+            }
+        }
+        let cyclic = (0..count).any(|a| reaches(&edges, a, a));
+
+        let plugins: Vec<(&str, &Declaration)> =
+            names.iter().copied().zip(&declarations).collect();
+        match order(&plugins) {
+            Err((a, b)) => {
+                assert!(cyclic, "{a} and {b} with no cycle: {edges:?}");
+                let (a, b) = (at(a).unwrap(), at(b).unwrap());
+                assert!(
+                    reaches(&edges, a, b) && reaches(&edges, b, a),
+                    "{a} and {b} are not on one cycle: {edges:?}"
+                );
+            }
+            Ok(ordered) => {
+                assert!(!cyclic, "a cycle ordered: {edges:?}");
+                let mut sorted = ordered.clone();
+                sorted.sort_unstable();
+                assert_eq!(sorted, (0..count).collect::<Vec<_>>());
+                let place = |p: usize| ordered.iter().position(|o| *o == p);
+                for (first, thens) in edges.iter().enumerate() {
+                    for then in thens {
+                        assert!(place(first) < place(*then), "{edges:?}");
+                    }
+                }
+            }
+        }
+    }
 }
