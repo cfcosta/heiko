@@ -57,6 +57,21 @@ pub(crate) struct Devices {
     clock: Arc<dyn Clock>,
 }
 
+/// What puts back a pairing or a resuming that could not be saved.
+#[derive(Debug)]
+pub(crate) enum Undo {
+    /// Device `id` paired, with `secret`, the one open before.
+    Pair {
+        id: String,
+        secret: Option<(PairingSecret, Instant)>,
+    },
+    /// Device `id` resumed, and was last seen at `last_seen` before.
+    Resume {
+        id: String,
+        last_seen: Option<String>,
+    },
+}
+
 /// The devices, as the server keeps them, and their file: each change
 /// is made in memory, then saved with [`DevicesFile::save`].
 pub(crate) struct DevicesFile {
@@ -87,6 +102,26 @@ impl DevicesFile {
     /// It holds token digests: only its owner may read it.
     pub(crate) async fn save(&self) -> Result<(), DevicesError> {
         let _turn = self.saving.lock().await;
+        self.write().await
+    }
+
+    /// Saves as [`DevicesFile::save`] does, and if that fails, puts
+    /// back the change `undo` is for, before any other save may write
+    /// it.
+    pub(crate) async fn save_or_undo(
+        &self,
+        undo: Undo,
+    ) -> Result<(), DevicesError> {
+        let _turn = self.saving.lock().await;
+        let saved = self.write().await;
+        if saved.is_err() {
+            self.lock().undo(undo);
+        }
+        saved
+    }
+
+    /// Writes the list as it is now; the caller holds the turn.
+    async fn write(&self) -> Result<(), DevicesError> {
         let (path, list) = {
             let devices = self.lock();
             (
@@ -136,14 +171,14 @@ impl Devices {
         self.secret = None;
     }
 
-    /// Trades the open secret for a new device and its token. The
-    /// secret works once. Like every change here, it is made in memory:
-    /// [`DevicesFile::save`] writes it.
+    /// Trades the open secret for a new device and its token, and what
+    /// puts them back. The secret works once. Like every change here, it
+    /// is made in memory: [`DevicesFile::save`] writes it.
     pub(crate) fn pair(
         &mut self,
         secret: &str,
         name: &str,
-    ) -> Result<(Device, String), Refusal> {
+    ) -> Result<(Device, String, Undo), Refusal> {
         let open = self.secret.as_ref().is_some_and(|(open, at)| {
             self.clock.instant().saturating_duration_since(*at)
                 < SECRET_LIFETIME
@@ -152,7 +187,7 @@ impl Devices {
         if !open {
             return Err(Refusal::BadSecret);
         }
-        self.secret = None;
+        let open = self.secret.take();
         let token = random_text(32);
         let now = heiko_ai::time::rfc3339(heiko_ai::time::now_seconds());
         let name = name.trim();
@@ -167,19 +202,51 @@ impl Devices {
             token_sha256: digest(&token),
             last_up: None,
         });
-        Ok((device, token))
+        let undo = Undo::Pair {
+            id: device.id.clone(),
+            secret: open,
+        };
+        Ok((device, token, undo))
     }
 
-    /// The device a token belongs to, marked as seen now.
-    pub(crate) fn resume(&mut self, token: &str) -> Option<Device> {
+    /// The device a token belongs to, marked as seen now, and what puts
+    /// back when it was seen before.
+    pub(crate) fn resume(&mut self, token: &str) -> Option<(Device, Undo)> {
         let hash = digest(token);
         let stored = self
             .list
             .iter_mut()
             .find(|stored| stored.token_sha256 == hash)?;
-        stored.device.last_seen =
-            Some(heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()));
-        Some(stored.device.clone())
+        let last_seen = stored.device.last_seen.replace(
+            heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()),
+        );
+        let undo = Undo::Resume {
+            id: stored.device.id.clone(),
+            last_seen,
+        };
+        Some((stored.device.clone(), undo))
+    }
+
+    /// Puts back a pairing or a resuming that could not be saved: the
+    /// device paired is gone and its secret pairs again, unless another
+    /// was opened or closed since; the device resumed was last seen
+    /// when it was before.
+    pub(crate) fn undo(&mut self, undo: Undo) {
+        match undo {
+            Undo::Pair { id, secret } => {
+                self.list.retain(|stored| stored.device.id != id);
+                if self.secret.is_none() {
+                    self.secret = secret;
+                }
+            }
+            Undo::Resume { id, last_seen } => {
+                if let Some(stored) =
+                    self.list.iter_mut().find(|stored| stored.device.id == id)
+                {
+                    stored.device.last_seen = last_seen;
+                }
+            }
+        }
     }
 
     /// Forgets a device; its token is refused from now on.
@@ -290,7 +357,7 @@ mod tests {
             devices.pair("22222222", "Pixel").unwrap_err(),
             Refusal::BadSecret
         );
-        let (device, token) = devices
+        let (device, token, _) = devices
             .pair(&secret.to_string().to_lowercase(), " Pixel ")
             .unwrap();
         assert_eq!(device.name, "Pixel");
@@ -304,7 +371,7 @@ mod tests {
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
         assert!(!text.contains(&token));
         changed(dir.path(), |read| {
-            assert_eq!(read.resume(&token).unwrap().id, device.id);
+            assert_eq!(read.resume(&token).unwrap().0.id, device.id);
             assert!(read.rename(&device.id, "Pixel 9"));
         });
         changed(dir.path(), |read| {
@@ -312,7 +379,7 @@ mod tests {
             assert!(read.revoke(&device.id));
         });
         changed(dir.path(), |read| {
-            assert_eq!(read.resume(&token), None);
+            assert!(read.resume(&token).is_none());
         });
     }
 
@@ -323,7 +390,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let device = changed(dir.path(), |devices| {
             let secret = devices.open_secret();
-            let (device, _) = devices.pair(secret.as_str(), "Pixel").unwrap();
+            let (device, ..) = devices.pair(secret.as_str(), "Pixel").unwrap();
             assert!(devices.take(&device.id, 7));
             assert!(!devices.take(&device.id, 7));
             device

@@ -1,7 +1,9 @@
 //! A phone's requests while the computer cannot save its paired phones,
 //! against a model of what must come through: each request the phone
 //! is told was taken is taken once, and once the disk has room again,
-//! every request is.
+//! every request is. And phones pairing and resuming meanwhile: a
+//! hello not saved changes nothing, and what is saved is what is in
+//! memory.
 //!
 //! The computer runs the real server on a data directory the test
 //! makes unwritable and writable again. One phone runs the real client
@@ -253,5 +255,164 @@ fn a_request_after_one_not_saved_does_not_answer_for_it() {
         Step::Ask,
         Step::Free,
         Step::Ask,
+    ]));
+}
+
+/// What happens to the computer's disk and its phones, in turn, while
+/// phones pair and resume.
+#[derive(Debug, Clone, Copy)]
+enum Meet {
+    /// Saving fails from now on.
+    Full,
+    /// Saving works again.
+    Free,
+    /// The computer shows a new pairing code.
+    Code,
+    /// A new phone pairs with the code shown last.
+    Pair,
+    /// A paired phone, by its place among them, connects again.
+    Resume(usize),
+}
+
+hegel::pretty_print_as_debug!(Meet);
+
+/// The phones as `phones.json` holds them.
+fn on_disk(dir: &Path) -> Vec<heiko_remote::Device> {
+    match std::fs::read(dir.join("phones.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
+        Err(_) => Vec::new(),
+    }
+}
+
+async fn meet(steps: Vec<Meet>) {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _events) = Server::start(ServerConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        dir: dir.path().to_owned(),
+        host: "desk".into(),
+        clock: Arc::new(SystemClock),
+    })
+    .await
+    .unwrap();
+    let address = Address {
+        host: "127.0.0.1".into(),
+        port: handle.local_addr().port(),
+    };
+    let mut code = handle.pairing_code(address.clone());
+    // The model: whether the code shown last still pairs, and the
+    // phones paired, by their device ids.
+    let mut open = true;
+    let mut phones: Vec<client::Credentials> = Vec::new();
+    let mut full = false;
+    for step in steps {
+        let before = handle.paired();
+        let welcomed = match step {
+            Meet::Full => {
+                full = true;
+                None
+            }
+            Meet::Free => {
+                full = false;
+                None
+            }
+            Meet::Code => {
+                code = handle.pairing_code(address.clone());
+                open = true;
+                None
+            }
+            Meet::Pair => {
+                writable(dir.path(), !full);
+                let paired = client::pair(
+                    &address,
+                    code.fingerprint,
+                    &code.secret,
+                    "Pixel",
+                )
+                .await;
+                assert_eq!(
+                    paired.is_ok(),
+                    open && !full,
+                    "pairing with a code {} on a disk {}: {:?}",
+                    if open { "open" } else { "used" },
+                    if full { "full" } else { "free" },
+                    paired.as_ref().err(),
+                );
+                if let Ok((_, credentials)) = paired {
+                    open = false;
+                    phones.push(credentials);
+                }
+                Some(!full)
+            }
+            Meet::Resume(at) => {
+                let Some(credentials) = phones.get(at % phones.len().max(1))
+                else {
+                    continue;
+                };
+                writable(dir.path(), !full);
+                let resumed = client::resume(credentials, None).await;
+                assert_eq!(resumed.is_ok(), !full, "{:?}", resumed.err());
+                Some(!full)
+            }
+        };
+        writable(dir.path(), true);
+        let now = handle.paired();
+        let ids: Vec<&str> =
+            now.iter().map(|device| device.id.as_str()).collect();
+        let model: Vec<&str> =
+            phones.iter().map(|phone| phone.device.as_str()).collect();
+        assert_eq!(ids, model, "the phones in memory after {step:?}");
+        match welcomed {
+            Some(false) => {
+                assert_eq!(now, before, "a hello not saved after {step:?}");
+            }
+            Some(true) => {
+                assert_eq!(on_disk(dir.path()), now, "saved after {step:?}");
+            }
+            None => {}
+        }
+    }
+}
+
+/// A phone that pairs or resumes while the computer cannot save leaves
+/// the computer's phones as they were: the pairing code still pairs,
+/// and no phone is there that is not saved. Once a save works, what is
+/// in memory is what is on disk.
+#[hegel::test(test_cases = 40)]
+fn a_hello_not_saved_changes_nothing(tc: TestCase) {
+    let steps = tc.draw(
+        gs::vecs(gs::sampled_from(vec![
+            Meet::Full,
+            Meet::Free,
+            Meet::Code,
+            Meet::Pair,
+            Meet::Pair,
+            Meet::Resume(0),
+            Meet::Resume(1),
+        ]))
+        .max_size(8),
+    );
+    tokio::runtime::Runtime::new().unwrap().block_on(meet(steps));
+}
+
+/// A phone that pairs while the computer cannot save is not among its
+/// phones: the property found it, the device added in memory, its
+/// saving failed, and the phone only sent away.
+#[test]
+fn a_phone_paired_but_not_saved_is_not_there() {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(meet(vec![Meet::Full, Meet::Pair]));
+}
+
+/// The pairing code a phone could not pair with, because the computer
+/// could not save it, pairs once saving works again: its secret is not
+/// used up.
+#[test]
+fn a_code_not_saved_still_pairs() {
+    tokio::runtime::Runtime::new().unwrap().block_on(meet(vec![
+        Meet::Full,
+        Meet::Pair,
+        Meet::Free,
+        Meet::Pair,
     ]));
 }

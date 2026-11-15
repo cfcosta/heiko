@@ -33,7 +33,7 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 pub use crate::feed::REPLAY;
 use crate::{
     clock::{Clock, count_from},
-    devices::{Device, Devices, DevicesError, DevicesFile},
+    devices::{Device, Devices, DevicesError, DevicesFile, Undo},
     feed::{Feed, Joined},
     pairing::{Address, Fingerprint, PairingCode},
     tls::{Identity, TlsError},
@@ -359,7 +359,8 @@ impl State {
     }
 
     /// A phone pairs or resumes. Its device is saved before it is
-    /// welcomed.
+    /// welcomed; not saved, it is put back as it was, so the secret
+    /// still pairs and no device is there that is not on disk.
     async fn hello(
         &mut self,
         id: ConnId,
@@ -369,11 +370,12 @@ impl State {
         if hello.version() != VERSION {
             return refuse(&out, Refusal::Version { speaks: VERSION });
         }
-        let (device, token, last_seq, list) = match self.admit(hello) {
+        let (device, token, last_seq, list, undo) = match self.admit(hello)
+        {
             Ok(admitted) => admitted,
             Err(refusal) => return refuse(&out, refusal),
         };
-        if self.devices.save().await.is_err() {
+        if self.devices.save_or_undo(undo).await.is_err() {
             return close(&out);
         }
         let joined = self.feed.join(id, last_seq);
@@ -405,7 +407,8 @@ impl State {
     }
 
     /// The device `hello` pairs or resumes, its new token if it paired,
-    /// the last message it saw, and every device after it.
+    /// the last message it saw, every device after it, and what puts
+    /// the devices back.
     #[allow(
         clippy::type_complexity,
         reason = "taken apart right away by its one caller"
@@ -413,23 +416,25 @@ impl State {
     fn admit(
         &self,
         hello: Hello,
-    ) -> Result<(Device, Option<String>, Option<u64>, Vec<Device>), Refusal>
-    {
+    ) -> Result<
+        (Device, Option<String>, Option<u64>, Vec<Device>, Undo),
+        Refusal,
+    > {
         let mut devices = self.devices.lock();
-        let (device, token, last_seq) = match hello {
+        let (device, token, last_seq, undo) = match hello {
             Hello::Pair { secret, name, .. } => {
-                let (device, token) = devices.pair(&secret, &name)?;
-                (device, Some(token), None)
+                let (device, token, undo) = devices.pair(&secret, &name)?;
+                (device, Some(token), None, undo)
             }
             Hello::Resume {
                 token, last_seq, ..
-            } => (
-                devices.resume(&token).ok_or(Refusal::UnknownToken)?,
-                None,
-                last_seq,
-            ),
+            } => {
+                let (device, undo) =
+                    devices.resume(&token).ok_or(Refusal::UnknownToken)?;
+                (device, None, last_seq, undo)
+            }
         };
-        Ok((device, token, last_seq, devices.list()))
+        Ok((device, token, last_seq, devices.list(), undo))
     }
 
     /// A phone's request: taken once, however often it comes, and
