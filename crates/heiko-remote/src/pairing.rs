@@ -123,10 +123,7 @@ impl Fingerprint {
         }
         let mut bytes = [0; 32];
         for (byte, pair) in bytes.iter_mut().zip(text.chunks(2)) {
-            let pair = std::str::from_utf8(pair)
-                .map_err(|_| ParseError::Fingerprint)?;
-            *byte = u8::from_str_radix(pair, 16)
-                .map_err(|_| ParseError::Fingerprint)?;
+            *byte = hex_byte(pair).ok_or(ParseError::Fingerprint)?;
         }
         Ok(Self(bytes))
     }
@@ -301,6 +298,16 @@ impl<'de> serde::Deserialize<'de> for Fingerprint {
     }
 }
 
+/// Two hex digits as a byte; nothing else, not even a sign, as
+/// `u8::from_str_radix` would take.
+fn hex_byte(pair: &[u8]) -> Option<u8> {
+    let digit = |d: u8| char::from(d).to_digit(16);
+    match pair {
+        [high, low] => Some((digit(*high)? * 16 + digit(*low)?) as u8),
+        _ => None,
+    }
+}
+
 /// Percent-escapes all but unreserved characters (RFC 3986).
 fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -452,5 +459,51 @@ mod tests {
             secret: PairingSecret::typed(&secret).unwrap(),
         };
         assert_eq!(code.to_string().parse(), Ok(code));
+    }
+
+    /// A fingerprint's text: 64 hex digits in any case, then often a
+    /// few of them swapped for a character a careless parser might take
+    /// for one (a sign, a space, a letter past f, a non-ASCII letter),
+    /// and sometimes one digit more or less.
+    #[hegel::composite]
+    fn fingerprint_text(tc: &TestCase) -> String {
+        let hex: Vec<char> = "0123456789abcdefABCDEF".chars().collect();
+        let near: Vec<char> = "+- gG\u{e9}".chars().collect();
+        let mut text: Vec<char> = tc.draw(
+            gs::vecs(gs::sampled_from(hex)).min_size(64).max_size(64),
+        );
+        let swaps = tc.draw(gs::integers::<usize>().max_value(3));
+        for _ in 0..swaps {
+            let at = tc.draw(gs::integers::<usize>().max_value(63));
+            text[at] = tc.draw(gs::sampled_from(near.clone()));
+        }
+        match tc.draw(gs::integers::<u8>().max_value(9)) {
+            0 => drop(text.pop()),
+            1 => text.push('0'),
+            _ => {}
+        }
+        text.into_iter().collect()
+    }
+
+    /// A fingerprint reads exactly when its text is 64 hex digits, and
+    /// then it writes back as that text in lowercase: one value has one
+    /// text, so a phone trusts the computer it was shown.
+    #[hegel::test(test_cases = 500)]
+    fn a_fingerprint_reads_back_as_written(tc: TestCase) {
+        let text = tc.draw(fingerprint_text());
+        let hex = text.len() == 64
+            && text.chars().all(|c| c.is_ascii_hexdigit());
+        let read = Fingerprint::from_hex(&text);
+        assert_eq!(read.is_ok(), hex, "{text:?}");
+        if let Ok(read) = read {
+            assert_eq!(read.to_hex(), text.to_lowercase());
+        }
+    }
+
+    /// A sign is not a hex digit: "+0" is not the byte 00.
+    #[test]
+    fn a_fingerprint_with_a_sign_is_refused() {
+        let text = format!("+{}", "0".repeat(63));
+        assert_eq!(Fingerprint::from_hex(&text), Err(ParseError::Fingerprint));
     }
 }
