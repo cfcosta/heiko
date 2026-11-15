@@ -156,6 +156,64 @@ fn printing_and_parsing_round_trips(tc: TestCase) {
     assert_eq!(parsed, config);
 }
 
+/// `object`'s keys in the order `order` gives, as a file may list them.
+fn permuted(object: &serde_json::Map<String, Value>, order: &[usize]) -> Value {
+    let entries: Vec<(&String, &Value)> = object.iter().collect();
+    Value::Object(
+        order
+            .iter()
+            .filter_map(|&index| entries.get(index))
+            .map(|&(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}
+
+/// A server's approval hash does not depend on how its file is laid
+/// out: listing the entry's keys, its `env`, its `headers` or its
+/// `oauth` block in another order leaves it as it was. `args` and
+/// `toolExposure` keep their order, which means something.
+/// Generator: any server, printed, with every object but those two
+/// reordered by one permutation.
+#[hegel::test(test_cases = 300)]
+fn the_approval_hash_does_not_depend_on_key_order(tc: TestCase) {
+    let server = tc.draw(server("s".into()).print_as_debug());
+    let Some(Value::Object(entry)) = server.to_entry() else {
+        return;
+    };
+    let order: Vec<usize> =
+        tc.draw(gs::permutations((0..12).collect::<Vec<usize>>()));
+    let mut entry = match permuted(&entry, &order) {
+        Value::Object(entry) => entry,
+        _ => unreachable!("a permuted object is an object"),
+    };
+    for key in ["env", "headers", "oauth"] {
+        if let Some(Value::Object(inner)) = entry.get(key) {
+            let inner = permuted(inner, &order);
+            entry.insert(key.into(), inner);
+        }
+    }
+    let file = json!({ "mcpServers": { "s": entry } });
+    let (parsed, errors) = McpConfig::from_value(&file);
+    assert_eq!(errors, Vec::<ConfigError>::new());
+    assert_eq!(parsed.servers[0].approval_hash(), server.approval_hash());
+}
+
+/// Shrunk from `the_approval_hash_does_not_depend_on_key_order`: a
+/// server's `env`, listed in another order, needs no new approval.
+#[test]
+fn env_in_another_order_keeps_the_approval() {
+    let entry = |env: Value| {
+        let file = json!({ "mcpServers": { "s": {
+            "command": "a", "env": env, "enabled": false,
+        } } });
+        McpConfig::from_value(&file).0.servers[0].approval_hash()
+    };
+    assert_eq!(
+        entry(json!({ "": "", "0": "" })),
+        entry(json!({ "0": "", "": "" }))
+    );
+}
+
 /// Merging keeps one server per name: the last layer's entry, in the
 /// place the name first appeared.
 #[hegel::test(test_cases = 300)]

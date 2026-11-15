@@ -34,7 +34,8 @@ A repository's server connects only once the user approves it on the
 plugin's page. The approval is saved in the plugin's settings with a
 hash of the entry, so a commit that changes the entry asks again: the
 SHA-256, in hex, of the name, a NUL and the entry as heiko prints it
-(defaults left out), so reformatting the file does not ask again. The
+(defaults left out, `env` and `headers` sorted by name), so
+reformatting the file or reordering those maps does not ask again. The
 settings are
 `{ "mcpServers": { ... }, "approvedRepoServers": [hash], "disabledServers": { ... } }`.
 Until approved, a repository server is reported as pending and not

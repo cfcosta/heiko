@@ -456,7 +456,15 @@ impl ServerConfig {
     /// [`Self::to_entry`] prints it. Any change to the entry changes it;
     /// formatting the file does not.
     pub fn approval_hash(&self) -> String {
-        let entry = self.to_entry().unwrap_or(Value::Null);
+        let mut entry = self.to_entry().unwrap_or(Value::Null);
+        // A file lists `env` and `headers` in any order, and each order
+        // means the same, so they are hashed sorted. `args` and
+        // `toolExposure` keep theirs: there the order means something.
+        for key in ["env", "headers"] {
+            if let Some(Value::Object(pairs)) = entry.get_mut(key) {
+                pairs.sort_keys();
+            }
+        }
         let mut hasher = Sha256::new();
         hasher.update(self.name.as_bytes());
         hasher.update([0]);
