@@ -413,7 +413,8 @@ impl Store {
     }
 
     /// A label for a new record: its email, made distinct from the other
-    /// accounts' labels with the client id's tail.
+    /// accounts' labels with the client id's tail, and then with a count
+    /// when another registration of that client has the email too.
     pub(crate) fn label_for(
         &self,
         email: Option<&str>,
@@ -425,8 +426,11 @@ impl Store {
             return Ok(existing.label);
         }
         let base = email.unwrap_or(subject).to_owned();
-        let taken = self.accounts()?;
-        if !taken.iter().any(|account| account.label == base) {
+        let accounts = self.accounts()?;
+        let taken = |label: &str| {
+            accounts.iter().any(|account| account.label == label)
+        };
+        if !taken(&base) {
             return Ok(base);
         }
         let tail: String = client_id
@@ -437,7 +441,13 @@ impl Store {
             .into_iter()
             .rev()
             .collect();
-        Ok(format!("{base} ({tail})"))
+        let mut label = format!("{base} ({tail})");
+        let mut count = 2;
+        while taken(&label) {
+            label = format!("{base} ({tail} {count})");
+            count += 1;
+        }
+        Ok(label)
     }
 
     /// Holds the account's lock file until the guard drops. Threads and
@@ -485,5 +495,101 @@ fn corrupt(path: &Path, message: String) -> ChatGptError {
     ChatGptError::Corrupt {
         path: path.to_owned(),
         message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use hegel::generators as gs;
+
+    use super::*;
+
+    /// Registrations that share emails, client ids and the client ids'
+    /// last six characters, so a label and its suffixed form both come up.
+    const EMAILS: [Option<&str>; 2] = [Some("me@example.com"), None];
+    const CLIENTS: [&str; 3] =
+        ["oaiapp_abcdef", "oaiapp_xabcdef", "oaiapp_123456"];
+    const SUBJECTS: [&str; 3] = ["me@example.com", "sub-b", "sub-c"];
+
+    fn record(
+        label: String,
+        email: Option<&str>,
+        client_id: &str,
+        subject: &str,
+    ) -> Credentials {
+        Credentials {
+            label,
+            email: email.map(str::to_owned),
+            issuer: "https://auth.openai.com".into(),
+            subject: subject.into(),
+            client_id: client_id.into(),
+            ext_agent_host_id: HostId::new_uuid(),
+            id_token: None,
+            access_token: None,
+            refresh_token: None,
+            token_type: None,
+            expires_in: None,
+            expires_at: None,
+            earliest_refresh_at: None,
+            scopes: vec![],
+            saved_at: "2026-10-09T00:00:00Z".into(),
+        }
+    }
+
+    /// The property's shrunk case: three registrations of one client
+    /// with one email are labelled apart, the third with a count.
+    #[test]
+    fn a_third_registration_with_one_email_gets_its_own_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let email = Some("me@example.com");
+        let client_id = "oaiapp_abcdef";
+        let mut labels = Vec::new();
+        for subject in SUBJECTS {
+            let label = store.label_for(email, client_id, subject).unwrap();
+            store
+                .save(&record(label.clone(), email, client_id, subject))
+                .unwrap();
+            labels.push(label);
+        }
+        assert_eq!(
+            labels,
+            [
+                "me@example.com",
+                "me@example.com (abcdef)",
+                "me@example.com (abcdef 2)",
+            ]
+        );
+    }
+
+    /// Whatever registrations sign in, in whatever order, a label is the
+    /// one its record already has, or one no other saved account has:
+    /// the labels stay distinct, as `Credentials::label` says.
+    #[hegel::test(test_cases = 200)]
+    fn a_new_accounts_label_is_unique(tc: hegel::TestCase) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut model: BTreeMap<AccountId, String> = BTreeMap::new();
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+        for _ in 0..steps {
+            let email = tc.draw(gs::sampled_from(EMAILS.to_vec()));
+            let client_id = tc.draw(gs::sampled_from(CLIENTS.to_vec()));
+            let subject = tc.draw(gs::sampled_from(SUBJECTS.to_vec()));
+            let id = AccountId::new(client_id, subject);
+            let label = store.label_for(email, client_id, subject).unwrap();
+            match model.get(&id) {
+                Some(stored) => assert_eq!(&label, stored),
+                None => assert!(
+                    !model.values().any(|other| *other == label),
+                    "{label:?} is taken in {model:?}"
+                ),
+            }
+            store
+                .save(&record(label.clone(), email, client_id, subject))
+                .unwrap();
+            model.insert(id, label);
+        }
     }
 }
