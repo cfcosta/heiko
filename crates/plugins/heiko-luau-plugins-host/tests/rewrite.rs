@@ -225,3 +225,74 @@ fn the_summary_names_and_sizes_each_message() {
     assert_eq!(summary[2]["call"], "a");
     assert_eq!(summary[2]["ok"], Value::Bool(true));
 }
+
+/// Whatever a plugin drops and rewrites, the rewrite is one the loop
+/// takes: `drop_calls` may name the call the last message answers, and
+/// `texts` may name the last message, as heiko-fast-compaction's ledger
+/// does, and the last message still stays as it was.
+#[hegel::test(test_cases = 300)]
+fn a_rewrite_that_drops_and_rewrites_is_one_the_loop_takes(tc: TestCase) {
+    let turns: Vec<Vec<usize>> = tc.draw(
+        gs::vecs(
+            gs::vecs(gs::integers::<usize>().min_value(1).max_value(3))
+                .min_size(1)
+                .max_size(2),
+        )
+        .min_size(1)
+        .max_size(3),
+    );
+    let mut transcript = transcript(&turns, tc.draw(gs::booleans()));
+    // A rewrite before the next request of a turn ends on a result.
+    if tc.draw(gs::booleans()) {
+        while matches!(transcript.last(), Some(Message::Assistant(_))) {
+            transcript.pop();
+        }
+    }
+    let count = transcript.len();
+    let calls: Vec<String> = transcript
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult(result) => Some(result.tool_call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let dropped: Vec<String> = if calls.is_empty() {
+        Vec::new()
+    } else {
+        tc.draw(gs::vecs(gs::sampled_from(calls)).max_size(3))
+    };
+    let texts: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(count))
+            .max_size(3),
+    );
+    let texts: Vec<Value> = texts
+        .into_iter()
+        .filter(|index| !matches!(transcript[index - 1], Message::Assistant(_)))
+        .map(|index| json!({ "index": index, "text": "cut" }))
+        .collect();
+    let keep: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(count))
+            .max_size(count),
+    );
+    let answer = json!({
+        "keep": keep,
+        "drop_calls": dropped,
+        "texts": texts,
+    });
+    if let Some(rewrite) = rebuild(&transcript, &answer, "p", 0).unwrap() {
+        takes(&transcript, &rewrite.messages).unwrap();
+    }
+}
+
+/// Dropping the call the last result answers, or rewriting the last
+/// message's text, leaves both as they were: the loop takes no rewrite
+/// that ends elsewhere.
+#[test]
+fn the_last_message_and_its_call_are_never_dropped_or_rewritten() {
+    let transcript =
+        vec![user("go"), assistant("working", &["c1".into()]), result("c1")];
+    let dropped = json!({ "keep": [1], "drop_calls": ["c1"] });
+    assert_eq!(rebuild(&transcript, &dropped, "p", 0).unwrap(), None);
+    let cut = json!({ "keep": [1, 2], "texts": [{ "index": 3, "text": "cut" }] });
+    assert_eq!(rebuild(&transcript, &cut, "p", 0).unwrap(), None);
+}

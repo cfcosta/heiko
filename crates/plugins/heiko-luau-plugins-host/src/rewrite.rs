@@ -151,6 +151,8 @@ fn images(blocks: &[InputBlock]) -> usize {
 /// `drop_calls` names calls that go with their results: an answer left
 /// with neither text nor a call goes too. `texts`, each `{ index, text }`,
 /// replaces the text of a person's message or a result, its images gone.
+/// Neither touches the last message, nor the call it answers: the loop
+/// takes no rewrite that does.
 pub fn rebuild(
     transcript: &[Message],
     answer: &Value,
@@ -224,12 +226,26 @@ fn changed(
     let mut working = transcript.to_vec();
     let mut gone = BTreeSet::new();
     let mut changed = false;
-    let dropped: BTreeSet<&str> = answer["drop_calls"]
+    let mut dropped: BTreeSet<&str> = answer["drop_calls"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect();
+    // The message the next request answers stays as it is, with the call
+    // it answers.
+    let count = transcript.len();
+    match &transcript[count - 1] {
+        Message::ToolResult(result) => {
+            dropped.remove(result.tool_call_id.as_str());
+        }
+        Message::Assistant(assistant) => {
+            for call in assistant.tool_calls() {
+                dropped.remove(call.id.as_str());
+            }
+        }
+        Message::User(_) => {}
+    }
     for (at, message) in working.iter_mut().enumerate() {
         match message {
             Message::Assistant(answer) => {
@@ -260,7 +276,6 @@ fn changed(
             _ => {}
         }
     }
-    let count = transcript.len();
     for change in answer["texts"].as_array().into_iter().flatten() {
         let index = change["index"].as_u64().map(|i| i as usize);
         let (Some(index), Some(text)) = (
@@ -271,6 +286,9 @@ fn changed(
                 "each of `texts` is {{ index, text }}, the index from 1 to {count}"
             ));
         };
+        if index == count {
+            continue;
+        }
         let block = InputBlock::Text(heiko_ai::message::TextContent {
             text: text.to_owned(),
             text_signature: None,
