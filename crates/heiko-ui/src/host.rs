@@ -1858,10 +1858,12 @@ pub enum Delivery {
 const SPEND_DAYS: u64 = 30;
 
 /// A branch name's words from the prompt: its first four, or its
-/// goal's, lowercase and joined by dashes.
+/// goal's, lowercase and joined by dashes. The prompt is lowercased
+/// before it is split, as a letter can lowercase to more than a letter
+/// (`İ` to an `i` and a combining dot).
 pub fn branch_slug(prompt: &str) -> String {
     let read = crate::plugins::read_prompt(prompt);
-    let prompt = read.as_deref().unwrap_or(prompt);
+    let prompt = read.as_deref().unwrap_or(prompt).to_lowercase();
     let words: Vec<&str> = prompt
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -1870,7 +1872,7 @@ pub fn branch_slug(prompt: &str) -> String {
     if words.is_empty() {
         "untitled".into()
     } else {
-        words.join("-").to_lowercase()
+        words.join("-")
     }
 }
 
@@ -2279,6 +2281,39 @@ mod tests {
             );
             assert_eq!(branch_slug(&goal), expected, "{goal:?}");
         }
+    }
+
+    /// A branch's slug is its own slug, and holds only letters, digits
+    /// and dashes, whatever the case of the letters it came from: `İ`
+    /// lowercases to an `i` and a combining dot.
+    #[hegel::test(test_cases = 300)]
+    fn a_branch_slug_is_its_own_slug(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        crate::hosted::install();
+        let prompt: String = tc
+            .draw(
+                gs::vecs(gs::sampled_from(vec![
+                    "a", "Z", "9", "İ", "é", "e\u{301}", "ß", "ǅ", "Σ", " ",
+                    "-", "/",
+                ]))
+                .max_size(12),
+            )
+            .concat();
+        let slug = branch_slug(&prompt);
+        assert_eq!(branch_slug(&slug), slug, "{prompt:?}");
+        assert!(
+            slug.chars().all(|c| c == '-' || c.is_alphanumeric()),
+            "{prompt:?} {slug:?}"
+        );
+    }
+
+    /// `İ` slugs to `i`: it lowercases to an `i` and a combining dot,
+    /// and the dot, no letter, was kept, so the slug's slug was `i`.
+    #[test]
+    fn a_dotted_capital_i_slugs_to_i() {
+        crate::hosted::install();
+        assert_eq!(branch_slug("İ"), "i");
+        assert_eq!(branch_slug("İstanbul trip"), "i-stanbul-trip");
     }
 
     #[test]
