@@ -70,7 +70,7 @@ fn expected_status_fallback(status: u16) -> Recovery {
     match status {
         401 => Recovery::SignInAgain,
         403 => Recovery::Restricted,
-        408 | 409 | 429 | 500..=599 => Recovery::RetryLater,
+        408 | 429 | 500..=599 => Recovery::RetryLater,
         _ => Recovery::FixRequest,
     }
 }

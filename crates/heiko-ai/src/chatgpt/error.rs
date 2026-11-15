@@ -59,6 +59,14 @@ impl ErrorBody {
             _ => None,
         }
     }
+
+    /// The error object's `type`.
+    pub fn kind(&self) -> Option<&str> {
+        match self {
+            Self::Structured { kind, .. } => kind.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// Whether `text`, the words of a refused request for `model`, say the
@@ -108,18 +116,16 @@ impl ApiError {
         self.parsed.code()
     }
 
-    /// Documented codes first, then the admission statuses, then the
-    /// status alone.
+    pub fn kind(&self) -> Option<&str> {
+        self.parsed.kind()
+    }
+
+    /// The code, then the type, then the status, as
+    /// [`Recovery::of_error`] reads them, so that it agrees with
+    /// [`crate::retry::classify`]. Admission's `{"detail": …}` has
+    /// neither code nor type, and falls to the status.
     pub fn recovery(&self) -> Recovery {
-        if let Some(recovery) = self.code().and_then(Recovery::of_code) {
-            return recovery;
-        }
-        match (&self.parsed, self.status) {
-            (ErrorBody::Detail(_), 401) => Recovery::SignInAgain,
-            (ErrorBody::Detail(_), 403) => Recovery::Restricted,
-            (ErrorBody::Detail(_), 503) => Recovery::RetryLater,
-            (_, status) => Recovery::of_status(status),
-        }
+        Recovery::of_error(self.code(), self.kind(), Some(self.status))
     }
 }
 

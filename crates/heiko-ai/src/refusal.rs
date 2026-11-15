@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::{
     chatgpt::{ApiError, ChatGptError},
-    retry::{Class, Recovery},
+    retry::{Class, Recovery, is_context_overflow},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -33,8 +33,12 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    /// How the retry policy treats it.
+    /// How the retry policy treats it: as [`crate::retry::classify`]
+    /// does, so a code that says the input no longer fits overflows.
     pub fn class(&self) -> Class {
+        if is_context_overflow(self.code.as_deref()) {
+            return Class::ContextOverflow;
+        }
         self.recovery.class()
     }
 

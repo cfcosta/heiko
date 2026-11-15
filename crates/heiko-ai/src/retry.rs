@@ -165,12 +165,50 @@ impl Recovery {
         }
     }
 
-    /// The recovery for an HTTP status with no documented code.
+    /// The recovery for an OpenAI error, per the table in the module
+    /// documentation: its `code`, then its `type` (`kind`), then its
+    /// HTTP status, the first one that is known decides. With none of
+    /// them known, the request is at fault.
+    pub fn of_error(
+        code: Option<&str>,
+        kind: Option<&str>,
+        status: Option<u16>,
+    ) -> Self {
+        code.and_then(Self::of_any_code)
+            .or_else(|| kind.and_then(Self::of_kind))
+            .or_else(|| status.map(Self::of_status))
+            .unwrap_or(Self::FixRequest)
+    }
+
+    /// The recovery for any `code` the table names: the plan's
+    /// ([`Self::of_code`]) and OpenAI's own.
+    fn of_any_code(code: &str) -> Option<Self> {
+        Self::of_code(code).or(match code {
+            "rate_limit_exceeded" | "server_error" => Some(Self::RetryLater),
+            "context_length_exceeded" => Some(Self::FixRequest),
+            "insufficient_quota"
+            | "billing_not_active"
+            | "billing_hard_limit_reached"
+            | "account_deactivated" => Some(Self::Restricted),
+            "invalid_api_key" => Some(Self::SignInAgain),
+            _ => None,
+        })
+    }
+
+    fn of_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "server_error" | "api_error" => Some(Self::RetryLater),
+            "invalid_request_error" => Some(Self::FixRequest),
+            _ => None,
+        }
+    }
+
+    /// The recovery for an HTTP status with no known code or type.
     pub fn of_status(status: u16) -> Self {
         match status {
             401 => Self::SignInAgain,
             403 => Self::Restricted,
-            408 | 409 | 429 => Self::RetryLater,
+            408 | 429 => Self::RetryLater,
             500..=599 => Self::RetryLater,
             _ => Self::FixRequest,
         }
@@ -179,7 +217,9 @@ impl Recovery {
 
 /// Classify a failure per the table in the module documentation.
 ///
-/// Never inspects message text, only `code`, `kind` and `status`.
+/// Never inspects message text, only `code`, `kind` and `status`. The
+/// table is [`Recovery::of_error`]'s; this adds only the class it has no
+/// recovery for, a context overflow.
 pub fn classify(failure: &Failure<'_>) -> Class {
     match failure {
         Failure::Transport {
@@ -189,50 +229,18 @@ pub fn classify(failure: &Failure<'_>) -> Class {
             before_first_event: false,
         } => Class::Fatal,
         Failure::Api { code, kind, status } => {
-            if let Some(class) = code.and_then(classify_code) {
-                return class;
+            if is_context_overflow(*code) {
+                return Class::ContextOverflow;
             }
-            if let Some(class) = kind.and_then(classify_kind) {
-                return class;
-            }
-            match status {
-                Some(status) => classify_status(*status),
-                None => Class::Fatal,
-            }
+            Recovery::of_error(*code, *kind, *status).class()
         }
     }
 }
 
-fn classify_code(code: &str) -> Option<Class> {
-    if let Some(recovery) = Recovery::of_code(code) {
-        return Some(recovery.class());
-    }
-    match code {
-        "rate_limit_exceeded" | "server_error" => Some(Class::Retryable),
-        "context_length_exceeded" => Some(Class::ContextOverflow),
-        "insufficient_quota"
-        | "billing_not_active"
-        | "billing_hard_limit_reached"
-        | "account_deactivated"
-        | "invalid_api_key" => Some(Class::Fatal),
-        _ => None,
-    }
-}
-
-fn classify_kind(kind: &str) -> Option<Class> {
-    match kind {
-        "server_error" | "api_error" => Some(Class::Retryable),
-        "invalid_request_error" => Some(Class::Fatal),
-        _ => None,
-    }
-}
-
-fn classify_status(status: u16) -> Class {
-    match status {
-        408 | 429 => Class::Retryable,
-        500..=599 => Class::Retryable,
-        _ => Class::Fatal,
-    }
+/// Whether `code` says the input no longer fits. A known code decides
+/// first, so it overflows whatever the `type` and status say.
+pub fn is_context_overflow(code: Option<&str>) -> bool {
+    code == Some("context_length_exceeded")
 }
 
 /// A uniform sample in `[0, 1)` for [`RetryPolicy::delay`]'s jitter.

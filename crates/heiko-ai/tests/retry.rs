@@ -8,7 +8,11 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
-use heiko_ai::retry::{Class, Failure, classify, parse_retry_after};
+use heiko_ai::{
+    chatgpt::ApiError,
+    refusal::Refusal,
+    retry::{Class, Failure, classify, parse_retry_after},
+};
 use heiko_testing::generators;
 
 /// A transport failure is retryable before the first event and fatal
@@ -216,6 +220,75 @@ fn classify_matches_the_first_known_wins_model(tc: TestCase) {
         classify_model(code.as_deref(), kind.as_deref(), status),
         "{failure:?}"
     );
+}
+
+/// An HTTP error body that carries `code` and `type` (`kind`) as an
+/// OpenAI error object does, each left out when `None`.
+fn error_body(code: Option<&str>, kind: Option<&str>) -> String {
+    let mut error = serde_json::Map::new();
+    if let Some(code) = code {
+        error.insert("code".into(), code.into());
+    }
+    if let Some(kind) = kind {
+        error.insert("type".into(), kind.into());
+    }
+    serde_json::json!({ "error": error }).to_string()
+}
+
+/// The two readings of one refused request agree: the refusal a WebSocket
+/// upgrade's HTTP error becomes is retried, overflows or stops the run
+/// exactly as `classify` says for its `code`, `type` and status. Statuses
+/// lean on the ones the table names, and on 409 and 401 and 403, which
+/// the sign-in also reads.
+///
+/// Pinned: a 409 with nothing else, which the refusal used to retry and
+/// `classify` stops on, and a 429 with `insufficient_quota`, which the
+/// refusal used to retry for ever.
+#[hegel::test(test_cases = 500)]
+#[hegel::explicit_test_case(
+    code = None::<String>,
+    kind = None::<String>,
+    status = 409u16,
+)]
+#[hegel::explicit_test_case(
+    code = Some("insufficient_quota".to_owned()),
+    kind = None::<String>,
+    status = 429u16,
+)]
+fn a_refusal_and_classify_agree_on_one_failure(tc: TestCase) {
+    let code = tc.draw(gs::optional(error_name()));
+    let kind = tc.draw(gs::optional(error_name()));
+    let status = tc.draw(hegel::one_of!(
+        gs::sampled_from(vec![400u16, 401, 403, 408, 409, 429, 500, 503]),
+        gs::integers::<u16>().max_value(700),
+    ));
+    let body = error_body(code.as_deref(), kind.as_deref());
+    let refusal =
+        Refusal::from_api(&ApiError::new(status, None, body.as_bytes()));
+    let failure = Failure::Api {
+        code: code.as_deref(),
+        kind: kind.as_deref(),
+        status: Some(status),
+    };
+    assert_eq!(refusal.class(), classify(&failure), "{failure:?}");
+}
+
+/// The property's shrunk case, and the loop retry.rs warns of: a bare
+/// 409 stops the run as any other 4xx does, and `insufficient_quota`
+/// stops it at 429 too, read from an upgrade's refusal as from
+/// `classify`.
+#[test]
+fn a_bare_409_and_a_spent_quota_are_not_retried_from_a_refusal() {
+    let refusal = |status: u16, body: &str| {
+        Refusal::from_api(&ApiError::new(status, None, body.as_bytes()))
+            .class()
+    };
+    assert_eq!(refusal(409, ""), Class::Fatal);
+    assert_eq!(refusal(409, &error_body(None, None)), Class::Fatal);
+    let quota = error_body(Some("insufficient_quota"), None);
+    assert_eq!(refusal(429, &quota), Class::Fatal);
+    let overflow = error_body(Some("context_length_exceeded"), None);
+    assert_eq!(refusal(400, &overflow), Class::ContextOverflow);
 }
 
 /// The ordinary status table is exhaustive for 4xx and 5xx statuses: only

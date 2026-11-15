@@ -218,11 +218,15 @@ finds out when a run asks for it (see below).
 | `subscription_sharing_unsupported_capability` (400), `…_route_not_supported` (403) | `FixRequest`                                               |
 | `subscription_sharing_invalid_user` (401)                                          | `SignInAgain`                                              |
 | `{"detail": …}` with 401 / 403 / 503                                               | `SignInAgain` / `Restricted` / `RetryLater`                |
-| no documented code: 401 / 403 / 408, 409, 429, 5xx / other 4xx                     | `SignInAgain` / `Restricted` / `RetryLater` / `FixRequest` |
+| no known code or type: 401 / 403 / 408, 429, 5xx / other 4xx                       | `SignInAgain` / `Restricted` / `RetryLater` / `FixRequest` |
 | a sign-in without plan usage                                                       | `EnablePlanUsage`                                          |
 | `invalid_client`, storage failures                                                 | `FixClient`                                                |
 
-A documented code decides whatever the status. `ApiError` keeps the
+A documented code decides whatever the status. OpenAI's own codes and
+error types (`rate_limit_exceeded`, `insufficient_quota`,
+`invalid_request_error`, …) come next, as `retry`'s table reads them
+(`Recovery::of_error`), so a refusal and `retry::classify` agree on
+whether to try again. `ApiError` keeps the
 status, the body verbatim, its shape (`Structured`, `Detail`, `Other`)
 and `x-request-id`. `Recovery::of_code` classifies the code of a
 `response.failed` event the same way.
