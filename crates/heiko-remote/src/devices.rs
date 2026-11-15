@@ -57,7 +57,7 @@ pub(crate) struct Devices {
     clock: Arc<dyn Clock>,
 }
 
-/// What puts back a pairing or a resuming that could not be saved.
+/// What puts back a change to the devices that could not be saved.
 #[derive(Debug)]
 pub(crate) enum Undo {
     /// Device `id` paired, with `secret`, the one open before.
@@ -70,6 +70,9 @@ pub(crate) enum Undo {
         id: String,
         last_seen: Option<String>,
     },
+    /// A request was taken from device `id`, whose last one taken was
+    /// `before`.
+    Take { id: String, before: Option<u64> },
 }
 
 /// The devices, as the server keeps them, and their file: each change
@@ -227,10 +230,10 @@ impl Devices {
         Some((stored.device.clone(), undo))
     }
 
-    /// Puts back a pairing or a resuming that could not be saved: the
-    /// device paired is gone and its secret pairs again, unless another
-    /// was opened or closed since; the device resumed was last seen
-    /// when it was before.
+    /// Puts back a change that could not be saved: the device paired is
+    /// gone and its secret pairs again, unless another was opened or
+    /// closed since; the device resumed was last seen when it was
+    /// before; the request taken is not.
     pub(crate) fn undo(&mut self, undo: Undo) {
         match undo {
             Undo::Pair { id, secret } => {
@@ -244,6 +247,13 @@ impl Devices {
                     self.list.iter_mut().find(|stored| stored.device.id == id)
                 {
                     stored.device.last_seen = last_seen;
+                }
+            }
+            Undo::Take { id, before } => {
+                if let Some(stored) =
+                    self.list.iter_mut().find(|stored| stored.device.id == id)
+                {
+                    stored.last_up = before;
                 }
             }
         }
@@ -277,16 +287,6 @@ impl Devices {
             .iter()
             .find(|stored| stored.device.id == id)
             .and_then(|stored| stored.last_up)
-    }
-
-    /// Puts back phone `id`'s last request taken as it was `before` a
-    /// [`Devices::take`] that could not be saved.
-    pub(crate) fn untake(&mut self, id: &str, before: Option<u64>) {
-        if let Some(stored) =
-            self.list.iter_mut().find(|stored| stored.device.id == id)
-        {
-            stored.last_up = before;
-        }
     }
 
     pub(crate) fn rename(&mut self, id: &str, name: &str) -> bool {

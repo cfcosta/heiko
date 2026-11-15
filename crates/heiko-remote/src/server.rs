@@ -460,13 +460,17 @@ impl State {
         let Some(device) = device else {
             return;
         };
-        if taken && self.devices.save().await.is_err() {
+        let undo = Undo::Take {
+            id: id.clone(),
+            before,
+        };
+        if taken && self.devices.save_or_undo(undo).await.is_err() {
             // Not saved: not taken after all, and not answered. Nothing
             // after it on this connection is taken either, or answering
             // a later one would tell the phone this one was taken: the
             // connection closes, and the phone sends them all again, in
-            // order, on its next.
-            self.devices.lock().untake(&id, before);
+            // order, on its next. The take is put back before any other
+            // save may write it.
             close(&out);
             self.leave(conn);
             return;
