@@ -327,11 +327,7 @@ fn unescape(text: &str) -> Result<String, ParseError> {
     while let Some((&byte, tail)) = rest.split_first() {
         if byte == b'%' {
             let hex = tail.get(..2).ok_or(ParseError::Escape)?;
-            let hex =
-                std::str::from_utf8(hex).map_err(|_| ParseError::Escape)?;
-            bytes.push(
-                u8::from_str_radix(hex, 16).map_err(|_| ParseError::Escape)?,
-            );
+            bytes.push(hex_byte(hex).ok_or(ParseError::Escape)?);
             rest = &tail[2..];
         } else {
             bytes.push(if byte == b'+' { b' ' } else { byte });
@@ -505,5 +501,67 @@ mod tests {
     fn a_fingerprint_with_a_sign_is_refused() {
         let text = format!("+{}", "0".repeat(63));
         assert_eq!(Fingerprint::from_hex(&text), Err(ParseError::Fingerprint));
+    }
+
+    /// Escaped text, by a decoder that is plain to read: `%` and two hex
+    /// digits is a byte, `+` is a space, anything else is itself.
+    fn unescape_by_hand(text: &str) -> Option<String> {
+        let text = text.as_bytes();
+        let mut bytes = Vec::new();
+        let mut at = 0;
+        while at < text.len() {
+            match text[at] {
+                b'%' => {
+                    let hex = text.get(at + 1..at + 3)?;
+                    if !hex.iter().all(u8::is_ascii_hexdigit) {
+                        return None;
+                    }
+                    let hex = std::str::from_utf8(hex).ok()?;
+                    bytes.push(u8::from_str_radix(hex, 16).ok()?);
+                    at += 3;
+                }
+                b'+' => {
+                    bytes.push(b' ');
+                    at += 1;
+                }
+                byte => {
+                    bytes.push(byte);
+                    at += 1;
+                }
+            }
+        }
+        String::from_utf8(bytes).ok()
+    }
+
+    /// Text as a pairing code might carry it: escapes, whole or broken,
+    /// with a sign or a space where a digit goes, among plain letters.
+    #[hegel::composite]
+    fn escaped_text(tc: &TestCase) -> String {
+        let pieces: Vec<String> = [
+            "%", "%2", "%20", "%2B", "%C3", "%A9", "%+A", "%-1", "% 1",
+            "%g0", "+", "a", "Z", "~", "\u{e9}",
+        ]
+        .map(String::from)
+        .to_vec();
+        let pieces: Vec<String> =
+            tc.draw(gs::vecs(gs::sampled_from(pieces)).max_size(12));
+        pieces.concat()
+    }
+
+    /// What `escape` writes, `unescape` reads back; and `unescape` reads
+    /// a text exactly as a plain decoder does, refusing a `%` that is
+    /// not followed by two hex digits.
+    #[hegel::test(test_cases = 500)]
+    fn an_escape_is_a_percent_and_two_hex_digits(tc: TestCase) {
+        let plain = tc.draw(gs::text().max_size(16));
+        assert_eq!(unescape(&escape(&plain)), Ok(plain));
+        let text = tc.draw(escaped_text());
+        assert_eq!(unescape(&text).ok(), unescape_by_hand(&text), "{text:?}");
+    }
+
+    /// A sign is not a hex digit: "%+A" is not a newline.
+    #[test]
+    fn an_escape_with_a_sign_is_refused() {
+        assert_eq!(unescape("%+A"), Err(ParseError::Escape));
     }
 }
