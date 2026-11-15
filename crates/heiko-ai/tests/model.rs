@@ -265,6 +265,42 @@ fn each_model_takes_its_own_efforts() {
     }
 }
 
+/// The effort table is ordered and reads back: each effort's name parses
+/// to itself, on the wire too, [`ReasoningEffort::ALL`] runs lowest first
+/// in the order efforts compare, and every model's efforts, as well as a
+/// model the table does not know, are a strictly increasing part of it.
+/// Exhaustive: the efforts and the models are finite.
+#[test]
+fn the_effort_table_is_ordered_and_reads_back() {
+    use heiko_ai::responses::request::ReasoningEffort;
+    for effort in ReasoningEffort::ALL {
+        assert_eq!(ReasoningEffort::parse(effort.as_str()), Some(effort));
+        assert_eq!(
+            serde_json::to_value(effort).unwrap(),
+            effort.as_str(),
+            "{effort:?} is spelled one way"
+        );
+    }
+    assert_eq!(ReasoningEffort::parse("extra"), None);
+    assert!(
+        ReasoningEffort::ALL.windows(2).all(|pair| pair[0] < pair[1]),
+        "ALL is lowest first"
+    );
+    let ids = model::models().iter().map(|m| m.id.as_str());
+    for id in ids.chain(["no-such-model"]) {
+        let efforts = model::efforts(id);
+        assert!(
+            efforts.windows(2).all(|pair| pair[0] < pair[1]),
+            "{id} lists its efforts lowest first, once each"
+        );
+        assert!(
+            efforts.iter().all(|e| ReasoningEffort::ALL.contains(e)),
+            "{id} takes only known efforts"
+        );
+    }
+    assert!(!model::efforts("no-such-model").is_empty());
+}
+
 /// gpt-6.1-sol (released 2026-09-29) takes models.dev's price, which
 /// halves gpt-6-sol's cache read, and the same 272,000-token cap and
 /// long-context tier as the rest of the gpt-6 family.
