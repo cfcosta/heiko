@@ -353,11 +353,13 @@ pub fn diffstat(added: usize, removed: usize) -> Node {
     )
 }
 
-/// A unified diff down to its first `keep` lines, its headers aside.
+/// A unified diff down to its first `keep` lines, its headers aside:
+/// the text up to the end of the last line kept, its line break with
+/// it, so that cutting it again cuts the same lines.
 pub fn diff_head(diff: &str, keep: usize) -> String {
-    let mut kept = Vec::new();
+    let mut end = 0;
     let mut left = None;
-    for line in diff.lines() {
+    for line in diff.split_inclusive('\n') {
         match &mut left {
             None => {
                 if line.starts_with("@@") {
@@ -367,9 +369,9 @@ pub fn diff_head(diff: &str, keep: usize) -> String {
             Some(0) => break,
             Some(left) => *left -= 1,
         }
-        kept.push(line);
+        end += line.len();
     }
-    kept.join("\n")
+    diff[..end].to_owned()
 }
 
 /// Found lines on a band: each file's path over its lines, every line
@@ -608,5 +610,46 @@ mod tests {
         };
         let json = serde_json::to_value(&step).unwrap();
         assert_eq!(serde_json::from_value::<Step>(json).unwrap(), step);
+    }
+
+    /// Diff previews compose: cutting a diff to `n` lines and then to `m`
+    /// is cutting it to the fewer of the two. Generator: headers, hunk
+    /// headers, changed and empty lines, ended by `\n` or `\r\n` or
+    /// nothing, so that a cut lands before, on and after a hunk header.
+    #[hegel::test(test_cases = 500)]
+    fn diff_previews_compose(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let lines: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                "--- a/x", "+++ b/x", "@@ -1 +1 @@", "+a", "-b", " c", "",
+            ]))
+            .max_size(10),
+        );
+        let ends: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec!["\n", "\r\n", ""]))
+                .min_size(lines.len())
+                .max_size(lines.len()),
+        );
+        let diff: String = lines
+            .iter()
+            .zip(&ends)
+            .map(|(line, end)| format!("{line}{end}"))
+            .collect();
+        let n: usize = tc.draw(gs::integers().max_value(12));
+        let m: usize = tc.draw(gs::integers().max_value(12));
+        assert_eq!(
+            diff_head(&diff_head(&diff, n), m),
+            diff_head(&diff, n.min(m)),
+            "{diff:?} to {n} then {m}"
+        );
+    }
+
+    /// Shrunk from `diff_previews_compose`: a diff whose last line is
+    /// empty keeps it when cut, so cutting it again keeps it too.
+    #[test]
+    fn a_cut_diff_keeps_its_last_empty_line() {
+        let diff = "--- a/x\n\n";
+        assert_eq!(diff_head(diff, 0), diff);
+        assert_eq!(diff_head(&diff_head(diff, 0), 0), diff);
     }
 }
