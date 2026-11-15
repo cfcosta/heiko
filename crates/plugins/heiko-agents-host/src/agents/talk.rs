@@ -244,13 +244,20 @@ impl Agents {
                 kind: Kind::Message,
                 id,
                 at: now,
-                data: json!({ "from": from, "text": text, "hops": hops }),
+                data: message_data(from, text, hops),
             },
         )
         .await;
         self.0.env.refresh();
         Ok(())
     }
+}
+
+/// The data of `from`'s message `text`, `hops` from the first of its
+/// chain: its hops ahead of its text, so a message cut short, or kept as
+/// an artifact with only its head, still says how far it went.
+pub fn message_data(from: &str, text: &str, hops: u64) -> Value {
+    json!({ "from": from, "hops": hops, "text": text })
 }
 
 /// How many hops a message goes when sent in a turn that heard `input`:
@@ -273,16 +280,51 @@ pub fn hops_of(input: &str) -> u64 {
         .events
         .iter()
         .map(|event| {
-            // A message whose data was cut, or does not say, counts as
-            // far as a message may go: unread, it is not trusted short.
-            serde_json::from_str::<Value>(&event.data)
-                .ok()
-                .and_then(|data| data.get("hops")?.as_u64())
+            // The data says it whole, or ahead of where it was cut, or in
+            // the head of the artifact it was kept as. One that does not
+            // say counts as far as a message may go: it is not trusted
+            // short.
+            let head = || {
+                let head = leading(&event.data, "head")?;
+                leading(head.as_str()?, "hops")
+            };
+            leading(&event.data, "hops")
+                .or_else(head)
+                .and_then(|hops| hops.as_u64())
                 .unwrap_or(MAX_HOPS)
         })
         .max()
         .unwrap_or(0);
     furthest + 1
+}
+
+/// The field `name` of the JSON object `json` is, when it is whole
+/// ahead of where `json` may be cut short.
+fn leading(json: &str, name: &str) -> Option<Value> {
+    fn next<T: serde::de::DeserializeOwned>(
+        json: &str,
+    ) -> Option<(T, &str)> {
+        let mut values =
+            serde_json::Deserializer::from_str(json).into_iter::<T>();
+        let value = values.next()?.ok()?;
+        Some((value, &json[values.byte_offset()..]))
+    }
+    let mut rest = json.trim_start().strip_prefix('{')?;
+    loop {
+        let (key, after) = next::<String>(rest)?;
+        let (value, after) =
+            next::<Value>(after.trim_start().strip_prefix(':')?)?;
+        let after = after.trim_start();
+        // A number cut short reads as a shorter one: only a value the
+        // object goes on past is whole.
+        if !after.starts_with([',', '}']) {
+            return None;
+        }
+        if key == name {
+            return Some(value);
+        }
+        rest = after.strip_prefix(',')?;
+    }
 }
 
 /// `text`'s first line, cut to a sidebar row's length.

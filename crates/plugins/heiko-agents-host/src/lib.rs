@@ -38,7 +38,7 @@ pub use agents::{
     Agents,
     SAVE_SOON,
     scheduled::{MAX_SCHEDULED, Made, Plan},
-    talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, hops_of},
+    talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, hops_of, message_data},
 };
 pub use half::AgentsHost;
 pub use heiko_agents::{NAME, ROOT, SKILL};

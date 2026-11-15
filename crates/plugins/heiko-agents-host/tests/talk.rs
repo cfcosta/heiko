@@ -31,9 +31,10 @@ use heiko_agents_host::{
     clock::FakeClock,
     env::Env,
     hops_of,
+    message_data,
 };
 use heiko_testing::block_on_io;
-use heiko_tools_host::secrets::SecretStore;
+use heiko_tools_host::{artifact_grant::ArtifactMetadata, secrets::SecretStore};
 use heiko_ui_plugin::{
     Conversations,
     HostHalf,
@@ -455,6 +456,72 @@ fn a_chain_of_messages_stops_after_its_hops() {
             .unwrap_err();
     assert!(refused.contains("heiko stops at 8"), "{refused}");
     assert_eq!(f.agent("triage").queued, 1);
+}
+
+/// A reply's hop count is one more than the furthest message that woke
+/// the turn, however long each was: one past 8 KiB that is kept as an
+/// artifact, or one cut where it could not be, says how far it went as
+/// one that is read whole does.
+#[hegel::test(test_cases = 200)]
+fn a_replys_hops_are_one_more_than_the_furthest_message(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+    let messages: Vec<(u64, usize, &str, bool)> = tc.draw(
+        gs::vecs(hegel::tuples!(
+            gs::integers::<u64>().max_value(MAX_HOPS - 1),
+            hegel::one_of!(
+                gs::integers::<usize>().max_value(64),
+                gs::integers::<usize>().min_value(8_100).max_value(8_300),
+                gs::integers::<usize>().min_value(8_300).max_value(40_000),
+            ),
+            gs::sampled_from(vec!["a", "é", "\"", "\\", "·", "\n"]),
+            gs::booleans(),
+        ))
+        .min_size(1)
+        .max_size(4),
+    );
+    let events: Vec<(Kind, Value)> = messages
+        .iter()
+        .map(|(hops, length, letter, kept)| {
+            let data = message_data("digest", &letter.repeat(*length), *hops);
+            let data = if *kept
+                && heiko_agents_host::artifacts::too_large(&data)
+            {
+                let artifact = ArtifactMetadata {
+                    id: "a1".into(),
+                    digest: "d".into(),
+                    size_bytes: data.to_string().len() as u64,
+                };
+                heiko_agents_host::artifacts::reference(
+                    &artifact,
+                    &data.to_string(),
+                )
+            } else {
+                data
+            };
+            (Kind::Message, data)
+        })
+        .collect();
+    let furthest = messages.iter().map(|(hops, ..)| *hops).max().unwrap();
+    assert_eq!(hops_of(&woken_by(&events)), furthest + 1);
+}
+
+/// A first message of 8 100 `é`s is cut where the message holds it, and
+/// kept as an artifact where it can be: either way the reply is the
+/// second hop, not one past the last.
+#[test]
+fn a_long_first_message_is_still_the_first_hop() {
+    let data = message_data("digest", &"é".repeat(8_100), 0);
+    assert_eq!(hops_of(&woken_by(&[(Kind::Message, data.clone())])), 1);
+    let artifact = ArtifactMetadata {
+        id: "a1".into(),
+        digest: "d".into(),
+        size_bytes: 16_000,
+    };
+    let kept =
+        heiko_agents_host::artifacts::reference(&artifact, &data.to_string());
+    assert_eq!(hops_of(&woken_by(&[(Kind::Message, kept)])), 1);
 }
 
 /// An agent sees what still waits for the person, so it does not ask
