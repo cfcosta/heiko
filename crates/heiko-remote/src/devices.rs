@@ -54,16 +54,21 @@ pub(crate) struct Devices {
     path: PathBuf,
     list: Vec<Stored>,
     secret: Option<(PairingSecret, Instant)>,
+    /// How often the secret was opened, closed or used: a pairing put
+    /// back opens its secret again only if this is as it left it.
+    secret_turns: u64,
     clock: Arc<dyn Clock>,
 }
 
 /// What puts back a change to the devices that could not be saved.
 #[derive(Debug)]
 pub(crate) enum Undo {
-    /// Device `id` paired, with `secret`, the one open before.
+    /// Device `id` paired, with `secret`, the one open before, at the
+    /// secret's turn `turns`.
     Pair {
         id: String,
         secret: Option<(PairingSecret, Instant)>,
+        turns: u64,
     },
     /// Device `id` resumed, and was last seen at `last_seen` before.
     Resume {
@@ -152,6 +157,7 @@ impl Devices {
             path,
             list,
             secret: None,
+            secret_turns: 0,
             clock,
         })
     }
@@ -167,11 +173,13 @@ impl Devices {
     pub(crate) fn open_secret(&mut self) -> PairingSecret {
         let secret = PairingSecret::random();
         self.secret = Some((secret.clone(), self.clock.instant()));
+        self.secret_turns += 1;
         secret
     }
 
     pub(crate) fn close_secret(&mut self) {
         self.secret = None;
+        self.secret_turns += 1;
     }
 
     /// Trades the open secret for a new device and its token, and what
@@ -191,6 +199,7 @@ impl Devices {
             return Err(Refusal::BadSecret);
         }
         let open = self.secret.take();
+        self.secret_turns += 1;
         let token = random_text(32);
         let now = heiko_ai::time::rfc3339(heiko_ai::time::now_seconds());
         let name = name.trim();
@@ -208,6 +217,7 @@ impl Devices {
         let undo = Undo::Pair {
             id: device.id.clone(),
             secret: open,
+            turns: self.secret_turns,
         };
         Ok((device, token, undo))
     }
@@ -236,9 +246,9 @@ impl Devices {
     /// before; the request taken is not.
     pub(crate) fn undo(&mut self, undo: Undo) {
         match undo {
-            Undo::Pair { id, secret } => {
+            Undo::Pair { id, secret, turns } => {
                 self.list.retain(|stored| stored.device.id != id);
-                if self.secret.is_none() {
+                if self.secret_turns == turns {
                     self.secret = secret;
                 }
             }
@@ -400,5 +410,106 @@ mod tests {
             assert!(!read.take(&device.id, 6));
             assert!(read.take(&device.id, 8));
         });
+    }
+
+    /// A code closed while a pairing with it could not be saved stays
+    /// closed: the property found the pairing put back opening it
+    /// again.
+    #[test]
+    fn a_code_closed_meanwhile_stays_closed() {
+        secret_turns(&[Turn::Open, Turn::Pair, Turn::Close, Turn::Unsaved]);
+    }
+
+    /// What happens to the pairing secret, in turn.
+    #[derive(Debug, Clone, Copy)]
+    enum Turn {
+        /// A new code is shown, in place of any.
+        Open,
+        /// The code shown is closed.
+        Close,
+        /// A phone pairs with the code shown last.
+        Pair,
+        /// The last pairing not yet put back could not be saved.
+        Unsaved,
+    }
+
+    hegel::pretty_print_as_debug!(Turn);
+
+    /// The secret open, against a model: a pairing put back opens its
+    /// secret again only when nothing opened, closed or used a secret
+    /// since; a code closed or replaced meanwhile stays so.
+    #[hegel::test(test_cases = 300)]
+    fn a_pairing_put_back_reopens_only_its_own_secret(
+        tc: hegel::TestCase,
+    ) {
+        let turns = tc.draw(
+            hegel::generators::vecs(hegel::generators::sampled_from(vec![
+                Turn::Open,
+                Turn::Close,
+                Turn::Pair,
+                Turn::Pair,
+                Turn::Unsaved,
+            ]))
+            .max_size(10),
+        );
+        secret_turns(&turns);
+    }
+
+    fn secret_turns(turns: &[Turn]) {
+        let dir = tempfile::tempdir().unwrap();
+        let file =
+            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
+                .unwrap();
+        let mut devices = file.lock();
+        let mut shown: Option<PairingSecret> = None;
+        let mut open: Option<PairingSecret> = None;
+        // Each pairing not put back: its undo, and the secret it used
+        // if nothing has changed the secret since.
+        let mut paired: Vec<(Undo, Option<PairingSecret>)> = Vec::new();
+        for turn in turns {
+            match turn {
+                Turn::Open => {
+                    let secret = devices.open_secret();
+                    shown = Some(secret.clone());
+                    open = Some(secret);
+                    for (_, used) in &mut paired {
+                        *used = None;
+                    }
+                }
+                Turn::Close => {
+                    devices.close_secret();
+                    open = None;
+                    for (_, used) in &mut paired {
+                        *used = None;
+                    }
+                }
+                Turn::Pair => {
+                    let Some(secret) = &shown else { continue };
+                    let made = devices.pair(secret.as_str(), "Pixel");
+                    assert_eq!(made.is_ok(), open.as_ref() == Some(secret));
+                    if let Ok((.., undo)) = made {
+                        for (_, used) in &mut paired {
+                            *used = None;
+                        }
+                        paired.push((undo, open.take()));
+                    }
+                }
+                Turn::Unsaved => {
+                    let Some((undo, used)) = paired.pop() else {
+                        continue;
+                    };
+                    devices.undo(undo);
+                    if used.is_some() {
+                        open = used;
+                    }
+                }
+            }
+            assert_eq!(
+                devices.secret.as_ref().map(|(secret, _)| secret),
+                open.as_ref(),
+                "the secret open after {turn:?}, in {turns:?}"
+            );
+            assert_eq!(devices.list().len(), paired.len());
+        }
     }
 }
