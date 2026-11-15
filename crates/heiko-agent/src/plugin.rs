@@ -1182,4 +1182,96 @@ mod tests {
             assert_eq!(charged.unsaved_by, folded);
         }
     }
+
+    /// What a write does with the charges it took.
+    #[derive(Debug, Clone, Copy)]
+    enum Write {
+        Charge(usize, u64, u32),
+        Take,
+        Saved,
+        Failed,
+    }
+
+    hegel::pretty_print_as_debug!(Write);
+
+    /// A charge's usage: `input` tokens costing `cost`/1024 dollars, so
+    /// sums of costs are exact.
+    fn priced(input: u64, cost: u32) -> Usage {
+        let usd = f64::from(cost) / 1024.0;
+        Usage {
+            input,
+            total_tokens: input,
+            cost: heiko_ai::message::UsageCost {
+                input: usd,
+                total: usd,
+                ..Default::default()
+            },
+            ..Usage::default()
+        }
+    }
+
+    #[hegel::composite]
+    fn write(tc: &hegel::TestCase) -> Write {
+        match tc.draw(gs::integers::<u8>().max_value(4)) {
+            0 | 1 => Write::Charge(
+                tc.draw(gs::integers::<usize>().max_value(PLUGINS.len() - 1)),
+                tc.draw(gs::integers::<u64>().max_value(1 << 20)),
+                tc.draw(gs::integers::<u32>().max_value(1 << 20)),
+            ),
+            2 => Write::Take,
+            3 => Write::Saved,
+            _ => Write::Failed,
+        }
+    }
+
+    /// Plugin charges are conserved when store writes fail: through any
+    /// charges, takes and writes that succeed or fail, everything charged
+    /// is what the store saved, plus what a write in flight holds, plus
+    /// what is unsaved, and the unsaved charges by plugin add up to the
+    /// unsaved total. The model is the saved usage, kept apart.
+    #[hegel::test(test_cases = 300)]
+    fn charges_are_conserved_when_writes_fail(tc: hegel::TestCase) {
+        let writes = tc.draw(gs::vecs(write()).max_size(16));
+        let names: Vec<Arc<str>> = PLUGINS.iter().map(|&n| n.into()).collect();
+        let mut charged = Charged::default();
+        let mut saved = Usage::default();
+        let mut in_flight: Option<(Usage, Lines)> = None;
+        for write in writes {
+            match write {
+                Write::Charge(plugin, input, cost) => {
+                    charged.add(&names[plugin], &priced(input, cost));
+                }
+                Write::Take if in_flight.is_none() => {
+                    in_flight = Some(charged.take_unsaved());
+                }
+                Write::Saved => {
+                    if let Some((all, _)) = in_flight.take() {
+                        saved += &all;
+                    }
+                }
+                Write::Failed => {
+                    if let Some((all, by)) = in_flight.take() {
+                        charged.untake(&all, by);
+                    }
+                }
+                Write::Take => {}
+            }
+            let mut held = saved.clone();
+            if let Some((all, by)) = &in_flight {
+                let mut lines = Usage::default();
+                for (_, usage) in by {
+                    lines += usage;
+                }
+                assert_eq!(&lines, all, "a take's lines add up to it");
+                held += all;
+            }
+            held += &charged.unsaved;
+            assert_eq!(held, charged.total, "after {write:?}");
+            let mut lines = Usage::default();
+            for (_, usage) in &charged.unsaved_by {
+                lines += usage;
+            }
+            assert_eq!(lines, charged.unsaved, "after {write:?}");
+        }
+    }
 }
