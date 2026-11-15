@@ -5,5 +5,6 @@
 mod design;
 mod diff;
 mod format;
+mod markdown;
 mod select;
 mod syntax;
