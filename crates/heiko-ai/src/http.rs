@@ -153,7 +153,10 @@ impl Request {
         self.header("Authorization", &format!("Bearer {token}"))
     }
 
-    fn head(&self) -> String {
+    /// The request line and headers. Refused when a header's name or
+    /// value holds a CR or an LF: it would end its line early, and what
+    /// followed would be read as headers of its own.
+    fn head(&self) -> io::Result<String> {
         let host = match (self.url.host_str(), self.url.port()) {
             (Some(host), Some(port)) => format!("{host}:{port}"),
             (Some(host), None) => host.to_owned(),
@@ -169,13 +172,17 @@ impl Request {
             user_agent()
         );
         for (name, value) in &self.headers {
+            let breaks = |text: &str| text.contains(['\r', '\n']);
+            if breaks(name) || breaks(value) {
+                return Err(invalid("a header holds a line break"));
+            }
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         if self.method != "GET" || !self.body.is_empty() {
             head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
         }
         head.push_str("Connection: close\r\n\r\n");
-        head
+        Ok(head)
     }
 }
 
@@ -239,7 +246,7 @@ pub async fn open<D: Dialer>(
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
     let mut stream = dialer.dial(&request.url).await?;
-    stream.write_all(request.head().as_bytes()).await?;
+    stream.write_all(request.head()?.as_bytes()).await?;
     stream.write_all(&request.body).await?;
     stream.flush().await?;
     let mut buffer = Vec::new();
@@ -693,5 +700,89 @@ mod tests {
                 raw.len()
             ),
         }
+    }
+
+    /// The property's shrunk case, a lone CR in a value, and a bearer
+    /// token that would add a header of its own: both are refused.
+    #[test]
+    fn a_header_with_a_line_break_is_refused() {
+        let url = Url::parse("https://auth.openai.com/oauth/token").unwrap();
+        let lone = Request::get(url.clone()).header("A", "\r");
+        assert!(lone.head().is_err());
+        let injected = Request::get(url).bearer("tok\r\nX-Evil: 1");
+        assert!(injected.head().is_err());
+    }
+
+    /// A header as a caller might pass it: a name and a value, either of
+    /// which may hold a CR or an LF, as a stored token read back wrong
+    /// would.
+    #[hegel::composite]
+    fn header_pair(tc: &hegel::TestCase) -> (String, String) {
+        use hegel::generators as gs;
+        let text = |tc: &hegel::TestCase| {
+            tc.draw(hegel::one_of!(
+                gs::from_regex("[A-Za-z0-9_.-]{1,12}").fullmatch(true),
+                gs::from_regex("[A-Za-z0-9 ]{0,6}(\r|\n|\r\n)[A-Za-z: ]{0,8}")
+                    .fullmatch(true),
+            ))
+        };
+        let name = text(tc);
+        let value = text(tc);
+        (name, value)
+    }
+
+    /// A request head has exactly the lines it was given: the request
+    /// line, `Host`, `User-Agent`, one line a header, `Content-Length`
+    /// when there is a body or the method is not GET, `Connection`, and
+    /// the empty line. A header that would break a line (a CR or an LF
+    /// in its name or value) is refused, so nothing in it can add a
+    /// header of its own.
+    #[hegel::test(test_cases = 300)]
+    fn a_request_head_has_exactly_the_lines_it_was_given(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let headers = tc.draw(gs::vecs(header_pair()).max_size(4));
+        let post = tc.draw(gs::booleans());
+        let url = Url::parse("https://auth.openai.com/oauth/token").unwrap();
+        let mut request = if post {
+            Request::post_form(url, &[("a", "b")])
+        } else {
+            Request::get(url)
+        };
+        let given = request.headers.clone();
+        for (name, value) in &headers {
+            request = request.header(name, value);
+        }
+        let breaks =
+            |text: &String| text.contains('\r') || text.contains('\n');
+        let broken = headers
+            .iter()
+            .any(|(name, value)| breaks(name) || breaks(value));
+        let head = request.head();
+        if broken {
+            assert!(head.is_err(), "{head:?}");
+            return;
+        }
+        let head = head.unwrap();
+        let mut expected = vec![
+            "POST /oauth/token HTTP/1.1".to_owned(),
+            "Host: auth.openai.com".to_owned(),
+            format!("User-Agent: {}", user_agent()),
+        ];
+        if !post {
+            expected[0] = "GET /oauth/token HTTP/1.1".to_owned();
+        }
+        for (name, value) in given.iter().chain(&headers) {
+            expected.push(format!("{name}: {value}"));
+        }
+        if post {
+            expected.push(format!("Content-Length: {}", request.body.len()));
+        }
+        expected.push("Connection: close".to_owned());
+        expected.push(String::new());
+        expected.push(String::new());
+        let lines: Vec<&str> = head.split("\r\n").collect();
+        assert_eq!(lines, expected);
     }
 }
