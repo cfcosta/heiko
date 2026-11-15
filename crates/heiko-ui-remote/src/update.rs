@@ -278,12 +278,22 @@ impl HostUpdate {
 impl HostUpdate {
     /// This update as phones are sent it: without what plugins that only
     /// the computer may reach keep (`Declaration::computer_only`), such as
-    /// a sign-in or the pairing code, in the catalog or in their views.
-    pub fn for_phones(mut self) -> Self {
+    /// a sign-in or the pairing code, in the catalog, in runs, in the
+    /// interface's state or in their views. One that is only such a
+    /// plugin's, such as its reply or its record, is not sent at all.
+    pub fn for_phones(mut self) -> Option<Self> {
         let kept = |plugin: &str| !computer_only(plugin);
         match &mut self {
             Self::Catalog(catalog) => catalog.strip_for_phones(),
-            Self::Snapshot(synced) => synced.catalog.strip_for_phones(),
+            Self::Snapshot(synced) => synced.strip_for_phones(),
+            Self::History(runs) => {
+                runs.iter_mut().for_each(RunView::strip_for_phones);
+            }
+            Self::Run(run)
+            | Self::Repo {
+                main: Some(run), ..
+            } => run.strip_for_phones(),
+            Self::UiState(state) => strip_ui_state(state),
             Self::Views { answers } => {
                 for (key, built) in answers.iter_mut() {
                     if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
@@ -299,9 +309,60 @@ impl HostUpdate {
                     }
                 }
             }
+            Self::PluginRecord { plugin, .. }
+            | Self::PluginFold { plugin, .. }
+            | Self::PluginRestate { plugin, .. }
+            | Self::PluginReply { plugin, .. }
+            | Self::Called { plugin, .. }
+            | Self::PluginFetched { plugin, .. }
+            | Self::Ui(heiko_ui_plugin::UiEvent { plugin, .. })
+                if !kept(plugin) =>
+            {
+                return None;
+            }
+            Self::Event(
+                RunEvent::PluginReport { plugin, .. }
+                | RunEvent::PluginError { plugin, .. },
+            ) if !kept(plugin) => return None,
             _ => {}
         }
-        self
+        Some(self)
+    }
+}
+
+/// Forgets the UI state of plugins only the computer may reach.
+fn strip_ui_state(state: &mut heiko_ui_plugin::UiState) {
+    let plugins = crate::plugins::registry()
+        .plugins()
+        .map(|plugin| plugin.name().to_owned())
+        .filter(|plugin| computer_only(plugin));
+    for plugin in plugins {
+        let keys: Vec<String> = state.of(&plugin).keys().cloned().collect();
+        for key in keys {
+            state.apply(&heiko_ui_plugin::UiEvent {
+                plugin: plugin.clone(),
+                key,
+                value: None,
+            });
+        }
+    }
+}
+
+impl crate::workspace::Synced {
+    /// Takes away what plugins only the computer may reach keep: what
+    /// phones are sent of a snapshot ([`HostUpdate::for_phones`]).
+    pub fn strip_for_phones(&mut self) {
+        self.catalog.strip_for_phones();
+        self.runs.iter_mut().for_each(RunView::strip_for_phones);
+        strip_ui_state(&mut self.ui_state);
+    }
+}
+
+impl RunView {
+    /// Takes away the state plugins only the computer may reach keep in
+    /// the run ([`HostUpdate::for_phones`]).
+    pub fn strip_for_phones(&mut self) {
+        self.plugin_states.retain(|plugin, _| !computer_only(plugin));
     }
 }
 
@@ -354,5 +415,194 @@ pub fn event_kind(event: &RunEvent) -> &'static str {
         RunEvent::PluginCharged { .. } => "event: plugin charged",
         RunEvent::PluginError { .. } => "event: plugin error",
         RunEvent::RunEnd { .. } => "event: run end",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::{
+        PluginValue,
+        Request,
+        UiEvent,
+        UiState,
+        wire::{AtKey, Built, Contributed, Layout, View, ViewKey},
+    };
+    use hegel::{TestCase, generators as gs};
+    use serde_json::json;
+
+    use super::*;
+    use crate::{view::RunView, workspace::Synced};
+
+    /// How many kinds of update [`carrying`] makes.
+    const KINDS: u8 = 19;
+
+    /// The plugins only the computer may reach, and one a phone may.
+    fn plugins() -> (Vec<String>, String) {
+        let names = || {
+            crate::plugins::registry()
+                .plugins()
+                .map(|plugin| plugin.name().to_owned())
+        };
+        let only: Vec<String> = names().filter(|n| computer_only(n)).collect();
+        let open = names().find(|n| !computer_only(n)).expect("a plugin");
+        (only, open)
+    }
+
+    fn view(plugin: &str) -> ViewKey {
+        ViewKey {
+            view: View::Page {
+                plugin: plugin.into(),
+                page: "any".into(),
+                params: Default::default(),
+            },
+            layout: Layout::default(),
+        }
+    }
+
+    fn point() -> ViewKey {
+        ViewKey {
+            view: View::Point {
+                point: heiko_ui_plugin::points::MODELS.name.into(),
+                at: AtKey::App,
+            },
+            layout: Layout::default(),
+        }
+    }
+
+    /// An update of kind `kind` that holds `secret` as `plugin`'s: each
+    /// place a plugin's data rides to an interface in.
+    fn carrying(kind: u8, plugin: &str, secret: &str) -> HostUpdate {
+        let run = RunId("run".into());
+        let plugin = plugin.to_owned();
+        let body = json!({ "sign_in": secret });
+        let value = || PluginValue::from_json(body.clone());
+        let event = UiEvent {
+            plugin: plugin.clone(),
+            key: "draft".into(),
+            value: Some(json!(secret)),
+        };
+        let mut synced = Synced::default();
+        match kind {
+            0 => {
+                let mut catalog = Catalog::default();
+                catalog.plugin_data.insert(plugin, value());
+                HostUpdate::catalog(catalog)
+            }
+            1 => {
+                synced.catalog.plugin_data.insert(plugin, value());
+                HostUpdate::Snapshot(Box::new(synced))
+            }
+            2 => {
+                let mut view = RunView::new(run, "t", "a", "m");
+                view.plugin_states.insert(plugin, value());
+                synced.runs.push(view);
+                HostUpdate::Snapshot(Box::new(synced))
+            }
+            3 => {
+                synced.ui_state.apply(&event);
+                HostUpdate::Snapshot(Box::new(synced))
+            }
+            4 => HostUpdate::Views {
+                answers: vec![(
+                    view(&plugin),
+                    Built::Title {
+                        title: secret.into(),
+                    },
+                )],
+            },
+            5 => HostUpdate::Views {
+                answers: vec![(
+                    point(),
+                    Built::Outs {
+                        outs: vec![Contributed { plugin, out: body }],
+                    },
+                )],
+            },
+            6 => HostUpdate::PluginRecord { run, plugin, body },
+            7 => HostUpdate::PluginFold { run, plugin, body },
+            8 => HostUpdate::PluginRestate {
+                run,
+                plugin,
+                records: vec![body],
+            },
+            9 => HostUpdate::PluginReply {
+                plugin,
+                reply: body,
+                asker: None,
+            },
+            10 => HostUpdate::Called {
+                id: 1,
+                plugin,
+                requests: vec![Request::Act(body)],
+            },
+            11 => HostUpdate::PluginFetched {
+                plugin,
+                key: "picture".into(),
+                reply: body,
+            },
+            12 => HostUpdate::Ui(event),
+            13 => {
+                let mut state = UiState::default();
+                state.apply(&event);
+                HostUpdate::UiState(state)
+            }
+            14 => HostUpdate::Event(RunEvent::PluginReport {
+                run,
+                plugin: plugin.into(),
+                body,
+            }),
+            15 => HostUpdate::Event(RunEvent::PluginError {
+                run,
+                plugin: plugin.into(),
+                message: secret.into(),
+            }),
+            16 | 17 => {
+                let mut view = RunView::new(run, "t", "a", "m");
+                view.plugin_states.insert(plugin, value());
+                if kind == 16 {
+                    HostUpdate::Run(Box::new(view))
+                } else {
+                    HostUpdate::History(vec![view])
+                }
+            }
+            _ => {
+                let mut view = RunView::new(run, "t", "a", "m");
+                view.plugin_states.insert(plugin, value());
+                HostUpdate::Repo {
+                    repo: Repo::default(),
+                    main: Some(Box::new(view)),
+                }
+            }
+        }
+    }
+
+    /// What a phone is sent of `update`, as text.
+    fn sent(update: HostUpdate) -> String {
+        serde_json::to_string(&update.for_phones()).unwrap()
+    }
+
+    /// A snapshot's runs carry no state of heiko-chatgpt's, a plugin
+    /// only the computer may reach: the property found its sign-in in
+    /// a run's plugin states.
+    #[test]
+    fn a_snapshot_s_runs_carry_no_computer_only_state() {
+        let update = carrying(2, "heiko-chatgpt", "secret-0");
+        assert!(computer_only("heiko-chatgpt"));
+        assert!(!sent(update).contains("secret-0"));
+    }
+
+    /// Nothing a plugin that only the computer may reach holds reaches a
+    /// phone, in any update it rides in; the same update for a plugin a
+    /// phone may reach reaches it whole.
+    #[hegel::test(test_cases = 300)]
+    fn nothing_a_computer_only_plugin_holds_reaches_a_phone(tc: TestCase) {
+        let (only, open) = plugins();
+        let plugin = tc.draw(gs::sampled_from(only));
+        let kind = tc.draw(gs::integers::<u8>().max_value(KINDS - 1));
+        let secret = format!("secret-{}", tc.draw(gs::integers::<u32>()));
+        let leaked = sent(carrying(kind, &plugin, &secret));
+        assert!(!leaked.contains(&secret), "{plugin}, kind {kind}: {leaked}");
+        let kept = sent(carrying(kind, &open, &secret));
+        assert!(kept.contains(&secret), "{open}, kind {kind}: {kept}");
     }
 }

@@ -255,7 +255,7 @@ fn a_computer_only_plugin_s_data_and_views_stay_on_the_computer() {
             ),
         ],
     };
-    let HostUpdate::Views { answers } = answers.for_phones() else {
+    let Some(HostUpdate::Views { answers }) = answers.for_phones() else {
         unreachable!()
     };
     assert_eq!(answers[0].1, Built::Nothing);

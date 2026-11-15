@@ -869,16 +869,14 @@ pub fn pick(tc: &TestCase, runs: &[RunView]) -> RunId {
 /// Fails with the first field `theirs` shows otherwise than `ours`;
 /// `who` names whose it is.
 pub fn assert_synced(who: &str, ours: &Synced, theirs: &Synced) {
-    // A phone is sent the catalog without what computer-only plugins
+    // A phone is sent everything without what computer-only plugins
     // keep (`HostUpdate::for_phones`): the two compare without it.
-    let ours = &Synced {
-        catalog: ours.catalog.clone().for_phones(),
-        ..ours.clone()
+    let for_phones = |synced: &Synced| {
+        let mut synced = synced.clone();
+        synced.strip_for_phones();
+        synced
     };
-    let theirs = &Synced {
-        catalog: theirs.catalog.clone().for_phones(),
-        ..theirs.clone()
-    };
+    let (ours, theirs) = (&for_phones(ours), &for_phones(theirs));
     if ours == theirs {
         return;
     }

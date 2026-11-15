@@ -240,7 +240,7 @@ pub fn to_phones(update: &HostUpdate) -> Option<Value> {
     if matches!(update, HostUpdate::Setup(_)) {
         return None;
     }
-    serde_json::to_value(update.clone().for_phones())
+    serde_json::to_value(update.clone().for_phones()?)
         .inspect_err(|error| {
             eprintln!("heiko-ui: cannot send an update: {error}")
         })
