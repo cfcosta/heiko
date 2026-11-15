@@ -493,29 +493,11 @@ impl TextInput {
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8_offset = 0;
-        let mut utf16_count = 0;
-        for ch in self.content.chars() {
-            if utf16_count >= offset {
-                break;
-            }
-            utf16_count += ch.len_utf16();
-            utf8_offset += ch.len_utf8();
-        }
-        utf8_offset
+        utf8_offset(&self.content, offset)
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        let mut utf16_offset = 0;
-        let mut utf8_count = 0;
-        for ch in self.content.chars() {
-            if utf8_count >= offset {
-                break;
-            }
-            utf8_count += ch.len_utf8();
-            utf16_offset += ch.len_utf16();
-        }
-        utf16_offset
+        utf16_offset(&self.content, offset)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -589,17 +571,15 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range_utf16
-            .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
-            .or(self.marked_range.clone())
-            .unwrap_or(self.selected_range.clone());
-        self.content = (self.content[0..range.start].to_owned()
-            + new_text
-            + &self.content[range.end..])
-            .into();
-        self.selected_range =
-            range.start + new_text.len()..range.start + new_text.len();
+        let range = target_range(
+            &self.content,
+            range_utf16,
+            self.marked_range.as_ref(),
+            &self.selected_range,
+        );
+        let (content, selected) = replace_text(&self.content, range, new_text);
+        self.content = content.into();
+        self.selected_range = selected;
         self.marked_range.take();
         cx.notify();
     }
@@ -612,24 +592,21 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range_utf16
-            .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
-            .or(self.marked_range.clone())
-            .unwrap_or(self.selected_range.clone());
-        self.content = (self.content[0..range.start].to_owned()
-            + new_text
-            + &self.content[range.end..])
-            .into();
-        self.marked_range = (!new_text.is_empty())
-            .then(|| range.start..range.start + new_text.len());
-        self.selected_range = new_selected_range_utf16
-            .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
-            .map(|new| new.start + range.start..new.end + range.end)
-            .unwrap_or_else(|| {
-                range.start + new_text.len()..range.start + new_text.len()
-            });
+        let range = target_range(
+            &self.content,
+            range_utf16,
+            self.marked_range.as_ref(),
+            &self.selected_range,
+        );
+        let (content, marked, selected) = replace_and_mark_text(
+            &self.content,
+            range,
+            new_text,
+            new_selected_range_utf16,
+        );
+        self.content = content.into();
+        self.marked_range = marked;
+        self.selected_range = selected;
         cx.notify();
     }
 
@@ -671,6 +648,87 @@ impl EntityInputHandler for TextInput {
         let index = index_at(&self.last_lines, local, self.line_height);
         Some(self.offset_to_utf16(self.text_offset(index)))
     }
+}
+
+/// The UTF-8 offset into `text` of its UTF-16 offset `offset`: the
+/// character boundary at or after it, or the end of the text.
+fn utf8_offset(text: &str, offset: usize) -> usize {
+    let mut utf8_offset = 0;
+    let mut utf16_count = 0;
+    for ch in text.chars() {
+        if utf16_count >= offset {
+            break;
+        }
+        utf16_count += ch.len_utf16();
+        utf8_offset += ch.len_utf8();
+    }
+    utf8_offset
+}
+
+/// The UTF-16 offset into `text` of its UTF-8 offset `offset`: the
+/// character boundary at or after it, or the end of the text.
+fn utf16_offset(text: &str, offset: usize) -> usize {
+    let mut utf16_offset = 0;
+    let mut utf8_count = 0;
+    for ch in text.chars() {
+        if utf8_count >= offset {
+            break;
+        }
+        utf8_count += ch.len_utf8();
+        utf16_offset += ch.len_utf16();
+    }
+    utf16_offset
+}
+
+/// What an input method's edit replaces, in UTF-8: the UTF-16 range it
+/// names, else the marked text, else the selection.
+fn target_range(
+    content: &str,
+    range_utf16: Option<Range<usize>>,
+    marked: Option<&Range<usize>>,
+    selected: &Range<usize>,
+) -> Range<usize> {
+    range_utf16
+        .map(|range| {
+            utf8_offset(content, range.start)..utf8_offset(content, range.end)
+        })
+        .or(marked.cloned())
+        .unwrap_or(selected.clone())
+}
+
+/// `content` with `range` replaced by `new_text`, and the caret after
+/// it.
+fn replace_text(
+    content: &str,
+    range: Range<usize>,
+    new_text: &str,
+) -> (String, Range<usize>) {
+    let content =
+        content[..range.start].to_owned() + new_text + &content[range.end..];
+    let caret = range.start + new_text.len();
+    (content, caret..caret)
+}
+
+/// `content` with `range` replaced by `new_text` as a composition: the
+/// text, what is marked (the new text), and what is selected, which
+/// `new_selected_utf16` gives in UTF-16 within the new text, else the
+/// caret after it.
+fn replace_and_mark_text(
+    content: &str,
+    range: Range<usize>,
+    new_text: &str,
+    new_selected_utf16: Option<Range<usize>>,
+) -> (String, Option<Range<usize>>, Range<usize>) {
+    let (content, caret) = replace_text(content, range.clone(), new_text);
+    let marked = (!new_text.is_empty())
+        .then(|| range.start..range.start + new_text.len());
+    let selected = new_selected_utf16
+        .map(|new| {
+            let at = |unit| range.start + utf8_offset(new_text, unit);
+            at(new.start)..at(new.end)
+        })
+        .unwrap_or(caret);
+    (content, marked, selected)
 }
 
 /// One line of the text as last laid out: where it starts in what the
@@ -1099,5 +1157,224 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+
+    /// Characters one to four bytes long in UTF-8, one of them two units
+    /// long in UTF-16, and a combining accent.
+    const ALPHABET: &str = "aé中😀\u{301}";
+
+    fn text() -> impl hegel::PrintableGenerator<String> {
+        gs::text().alphabet(ALPHABET).max_size(6)
+    }
+
+    /// The UTF-16 offset of the `index`th character of `chars`, counted.
+    fn units(chars: &[char], index: usize) -> usize {
+        chars[..index].iter().map(|ch| ch.len_utf16()).sum()
+    }
+
+    /// The UTF-8 offset of the `index`th character of `chars`, counted.
+    fn bytes(chars: &[char], index: usize) -> usize {
+        chars[..index].iter().map(|ch| ch.len_utf8()).sum()
+    }
+
+    /// A range of character indices up to `len`, in order.
+    fn char_range(tc: &TestCase, len: usize) -> Range<usize> {
+        let a = tc.draw(gs::integers::<usize>().max_value(len));
+        let b = tc.draw(gs::integers::<usize>().max_value(len));
+        a.min(b)..a.max(b)
+    }
+
+    /// Any text, and any offset into it: a UTF-8 offset on a character
+    /// boundary reads back from UTF-16 as itself, and a UTF-16 offset
+    /// read as UTF-8 goes back to at least where it was, at most past
+    /// the half of a pair it splits. Both agree with counting
+    /// characters.
+    #[hegel::test(test_cases = 500)]
+    fn utf16_offsets_form_a_galois_connection(tc: TestCase) {
+        let text = tc.draw(text());
+        let chars: Vec<char> = text.chars().collect();
+        for index in 0..=chars.len() {
+            let (byte, unit) = (bytes(&chars, index), units(&chars, index));
+            assert_eq!(utf16_offset(&text, byte), unit, "{text:?} {index}");
+            assert_eq!(utf8_offset(&text, unit), byte, "{text:?} {index}");
+        }
+        let len16 = units(&chars, chars.len());
+        for unit in 0..=len16 + 1 {
+            let byte = utf8_offset(&text, unit);
+            assert!(text.is_char_boundary(byte), "{text:?} {unit}");
+            let back = utf16_offset(&text, byte);
+            assert!(back >= unit.min(len16), "{text:?} {unit}");
+            assert!(back <= unit + 1, "{text:?} {unit}");
+        }
+    }
+
+    /// The field's text, selection and marked range as the extracted
+    /// functions keep them, beside a model that keeps characters and
+    /// counts by character.
+    struct Composer {
+        content: String,
+        selected: Range<usize>,
+        marked: Option<Range<usize>>,
+        chars: Vec<char>,
+        model_selected: Range<usize>,
+        model_marked: Option<Range<usize>>,
+    }
+
+    impl Composer {
+        /// What an edit replaces, as the input method names it (a UTF-16
+        /// range, or none), and as the model reads it.
+        fn target(
+            &self,
+            tc: &TestCase,
+        ) -> (Option<Range<usize>>, Range<usize>) {
+            if tc.draw(gs::booleans()) {
+                let range = char_range(tc, self.chars.len());
+                let at = |index| units(&self.chars, index);
+                (Some(at(range.start)..at(range.end)), range)
+            } else {
+                let range = self
+                    .model_marked
+                    .clone()
+                    .unwrap_or(self.model_selected.clone());
+                (None, range)
+            }
+        }
+
+        fn splice(&mut self, range: &Range<usize>, new: &[char]) {
+            self.chars.splice(range.clone(), new.iter().copied());
+        }
+
+        fn sut_target(
+            &self,
+            range_utf16: Option<Range<usize>>,
+        ) -> Range<usize> {
+            target_range(
+                &self.content,
+                range_utf16,
+                self.marked.as_ref(),
+                &self.selected,
+            )
+        }
+    }
+
+    #[hegel::state_machine]
+    impl Composer {
+        /// The input method commits text, as on a dead key's second press.
+        #[rule]
+        fn replace(&mut self, tc: TestCase) {
+            let (range_utf16, range) = self.target(&tc);
+            let new_text = tc.draw(text());
+            let new: Vec<char> = new_text.chars().collect();
+            let sut = self.sut_target(range_utf16);
+            let (content, selected) =
+                replace_text(&self.content, sut, &new_text);
+            self.content = content;
+            self.selected = selected;
+            self.marked = None;
+            self.splice(&range, &new);
+            let caret = range.start + new.len();
+            self.model_selected = caret..caret;
+            self.model_marked = None;
+        }
+
+        /// The input method shows a composition, with what it selects
+        /// inside it.
+        #[rule(weight = 3)]
+        fn replace_and_mark(&mut self, tc: TestCase) {
+            let (range_utf16, range) = self.target(&tc);
+            let new_text = tc.draw(text());
+            let new: Vec<char> = new_text.chars().collect();
+            let inner = tc
+                .draw(gs::booleans())
+                .then(|| char_range(&tc, new.len()));
+            let inner_utf16 = inner
+                .clone()
+                .map(|inner| units(&new, inner.start)..units(&new, inner.end));
+            let sut = self.sut_target(range_utf16);
+            let (content, marked, selected) = replace_and_mark_text(
+                &self.content,
+                sut,
+                &new_text,
+                inner_utf16,
+            );
+            self.content = content;
+            self.selected = selected;
+            self.marked = marked;
+            self.splice(&range, &new);
+            self.model_marked =
+                (!new.is_empty()).then(|| range.start..range.start + new.len());
+            self.model_selected = match inner {
+                Some(inner) => {
+                    range.start + inner.start..range.start + inner.end
+                }
+                None => range.start + new.len()..range.start + new.len(),
+            };
+        }
+
+        /// The user selects something else, which ends the composition.
+        #[rule]
+        fn select(&mut self, tc: TestCase) {
+            let range = char_range(&tc, self.chars.len());
+            self.selected =
+                bytes(&self.chars, range.start)..bytes(&self.chars, range.end);
+            self.model_selected = range;
+            self.marked = None;
+            self.model_marked = None;
+        }
+
+        /// The text is the model's, and the selection and the marked
+        /// range are the model's, inside the text on character
+        /// boundaries.
+        #[invariant(always_run)]
+        fn the_field_is_the_model(&self, _: TestCase) {
+            let model: String = self.chars.iter().collect();
+            assert_eq!(self.content, model);
+            let at = |range: &Range<usize>| {
+                bytes(&self.chars, range.start)..bytes(&self.chars, range.end)
+            };
+            assert_eq!(self.selected, at(&self.model_selected));
+            assert_eq!(self.marked, self.model_marked.as_ref().map(at));
+            for range in std::iter::once(&self.selected).chain(&self.marked) {
+                assert!(range.start <= range.end, "{range:?}");
+                assert!(range.end <= self.content.len(), "{range:?}");
+                assert!(self.content.is_char_boundary(range.start));
+                assert!(self.content.is_char_boundary(range.end));
+            }
+        }
+    }
+
+    /// A composition of `é` after `a` that selects all of it selects
+    /// its two bytes: the selection was read against the whole text and
+    /// ended at the edit's end, so it split the `é`.
+    #[test]
+    fn a_composition_selects_inside_its_own_text() {
+        let (content, marked, selected) =
+            replace_and_mark_text("a", 1..1, "é", Some(0..1));
+        assert_eq!(content, "aé");
+        assert_eq!(marked, Some(1..3));
+        assert_eq!(selected, 1..3);
+    }
+
+    /// Any run of commits, compositions and selections leaves the text,
+    /// the selection and the marked range as a model that counts
+    /// characters has them, and the selection inside the text.
+    #[hegel::test(test_cases = 500)]
+    fn a_composition_keeps_the_selection_inside_the_text(tc: TestCase) {
+        let composer = Composer {
+            content: String::new(),
+            selected: 0..0,
+            marked: None,
+            chars: Vec::new(),
+            model_selected: 0..0,
+            model_marked: None,
+        };
+        hegel::stateful::machine(composer).steps(20).run(tc);
     }
 }
