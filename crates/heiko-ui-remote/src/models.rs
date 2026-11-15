@@ -333,6 +333,67 @@ mod tests {
         assert_eq!(old, ModelSettings::default());
     }
 
+    /// Fitting a choice is a projection onto the choices that can run:
+    /// fitting twice is fitting once, a choice that runs already is
+    /// left as it is, and what comes out runs at an effort its model
+    /// takes. The provider offers some of the plan's models, or models
+    /// that take few efforts or none; the coder's saved default may be
+    /// one it no longer offers; the choice may name no model, one the
+    /// provider does not list, or an effort its model does not take.
+    #[hegel::test(test_cases = 500)]
+    fn fitting_a_model_choice_is_a_projection(tc: hegel::TestCase) {
+        use hegel::generators::{self as gs, Generator as _};
+        let efforts = || {
+            gs::sampled_from(
+                std::iter::once(Effort::Auto)
+                    .chain(ReasoningEffort::ALL.into_iter().map(Effort::of))
+                    .collect::<Vec<_>>(),
+            )
+            .print_as_debug()
+        };
+        let mut options: Vec<ModelOption> =
+            tc.draw(gs::subsequences(table()).print_as_debug());
+        for n in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
+            options.push(ModelOption {
+                efforts: tc.draw(
+                    gs::subsequences(ReasoningEffort::ALL.to_vec())
+                        .print_as_debug(),
+                ),
+                ..option(&format!("own-{n}"))
+            });
+        }
+        let mut names: Vec<String> =
+            options.iter().map(|option| option.id.clone()).collect();
+        names.extend(["".into(), "unlisted".into()]);
+        let mut models = Models {
+            options,
+            ..Models::default()
+        };
+        if tc.draw(gs::booleans()) {
+            let saved = ModelChoice::new(
+                tc.draw(gs::sampled_from(names.clone())),
+                tc.draw(efforts()),
+            );
+            models.settings.set_default("coder", saved);
+        }
+        let choice = ModelChoice::new(
+            tc.draw(gs::sampled_from(names)),
+            tc.draw(efforts()),
+        );
+
+        let fitted = models.fit(choice.clone());
+        assert_eq!(models.fit(fitted.clone()), fitted, "fit twice");
+        assert!(
+            models.efforts(&fitted.model).contains(&fitted.effort),
+            "{fitted:?} runs at an effort its model does not take"
+        );
+        let runs = !choice.model.is_empty()
+            && models.efforts(&choice.model).contains(&choice.effort);
+        if runs {
+            assert_eq!(fitted, choice, "a choice that runs is left alone");
+        }
+    }
+
     fn option(id: &str) -> ModelOption {
         ModelOption {
             id: id.into(),
