@@ -676,4 +676,205 @@ return heiko.plugin({
             );
         });
     }
+
+    /// Hooks that await the decider, which never answers, beside an action: what
+    /// a hook is under way with is only what a test gives it.
+    const WAITS: &str = r#"
+local heiko = require("heiko")
+local cmd = heiko.cmd
+return heiko.plugin({
+  uses = { decide = true },
+  before_stop = function(stop, model)
+    model.started = (model.started or 0) + 1
+    local first = heiko.await(cmd.decide.ask({ questions = { first = { kind = "predicate", question = "first?" } } }))
+    model.got = model.got or {}
+    table.insert(model.got, { stop.n, first })
+    if stop.twice then
+      local second = heiko.await(cmd.decide.ask({ questions = { second = { kind = "predicate", question = "second?" } } }))
+      table.insert(model.got, { stop.n, second })
+    end
+    return first
+  end,
+  actions = {
+    bump = function(input, model)
+      model.bumps = (model.bumps or 0) + input.by
+    end,
+  },
+})
+"#;
+
+    /// What a test does to a live mailbox, in order.
+    #[derive(Debug, Clone)]
+    enum Op {
+        /// Starts the hook, which then awaits the decider; `twice` awaits again.
+        Start { n: i64, twice: bool },
+        /// Takes an action, which ends in its one step.
+        Bump { by: i64 },
+        /// Answers one of the hooks under way, or fails its await.
+        Answer { pick: usize, ok: bool, value: i64 },
+        /// Cancels one of the calls made, under way or not.
+        Cancel { pick: usize },
+    }
+
+    hegel::pretty_print_as_debug!(Op);
+
+    #[hegel::composite]
+    fn op(tc: &hegel::TestCase) -> Op {
+        use hegel::generators as gs;
+        let small = || gs::integers::<i64>().min_value(-3).max_value(3);
+        let pick = || gs::integers::<usize>().max_value(3);
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => Op::Start {
+                n: tc.draw(small()),
+                twice: tc.draw(gs::booleans()),
+            },
+            1 => Op::Bump { by: tc.draw(small()) },
+            2 => Op::Answer {
+                pick: tc.draw(pick()),
+                ok: tc.draw(gs::booleans()),
+                value: tc.draw(small()),
+            },
+            _ => Op::Cancel { pick: tc.draw(pick()) },
+        }
+    }
+
+    /// A mailbox made again from what its journal kept, the model when
+    /// it was last quiet and the messages taken since, has the live
+    /// mailbox's model and its hooks under way, awaiting the same
+    /// commands, after any run of hooks started, answered, failed and
+    /// cancelled, with actions between.
+    #[hegel::test(test_cases = 60)]
+    fn replaying_a_mailbox_gives_the_live_state(tc: hegel::TestCase) {
+        let ops: Vec<Op> =
+            tc.draw(hegel::generators::vecs(op()).min_size(1).max_size(10));
+        replays_as_it_went(ops);
+    }
+
+    /// A cancel that comes after its hook ended, failed by an answer from
+    /// outside, is refused and changes nothing: it is not in the journal,
+    /// whose replay would refuse it too and not come back at all.
+    #[test]
+    fn a_cancel_after_its_hook_ended_is_not_replayed() {
+        replays_as_it_went(vec![
+            Op::Start {
+                n: 0,
+                twice: false,
+            },
+            Op::Answer {
+                pick: 0,
+                ok: false,
+                value: 0,
+            },
+            Op::Cancel { pick: 0 },
+        ]);
+    }
+
+    /// Does `ops` to a live mailbox, and after each makes it again from
+    /// its journal: the same model and the same hooks under way.
+    fn replays_as_it_went(ops: Vec<Op>) {
+        use heiko_luau_plugins_host::actor::Answer;
+        block_on_io(async {
+            let files = Files {
+                source: WAITS.into(),
+                ..Files::named("waits")
+            };
+            let modules = files.modules().unwrap();
+            let loaded = load("waits", files).await.unwrap();
+            let decide = Arc::new(Held {
+                asked: Notify::new(),
+                go: Notify::new(),
+                held: Mutex::new(true),
+            });
+            let executor = Arc::new(Executor::new(
+                &loaded,
+                &Context::default(),
+                Arc::new(WithDecider(decide.clone())),
+            ));
+            let journal = Arc::new(Journal::default());
+            let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
+            let mailbox = Arc::new(Mailbox::new(actor, journal.clone()));
+            let mut calls = Vec::new();
+            for op in ops {
+                match op {
+                    Op::Start { n, twice } => {
+                        let cancel = CancellationToken::new();
+                        let (mailbox, executor, token) =
+                            (mailbox.clone(), executor.clone(), cancel.clone());
+                        let call = tokio::spawn(async move {
+                            mailbox
+                                .call(
+                                    path(&["before_stop"]),
+                                    json!({ "n": n, "twice": twice }),
+                                    json!({}),
+                                    &executor,
+                                    LIMIT,
+                                    &token,
+                                    None,
+                                )
+                                .await
+                        });
+                        decide.asked.notified().await;
+                        calls.push(Some((call, cancel)));
+                    }
+                    Op::Bump { by } => {
+                        mailbox
+                            .call(
+                                path(&["actions", "bump"]),
+                                json!({ "by": by }),
+                                json!({}),
+                                &executor,
+                                LIMIT,
+                                &CancellationToken::new(),
+                                None,
+                            )
+                            .await;
+                    }
+                    Op::Answer { pick, ok, value } => {
+                        let waiting = mailbox.waiting().await.unwrap();
+                        let Some(id) = waiting.keys().nth(pick) else {
+                            continue;
+                        };
+                        let answer = if ok {
+                            Answer::of(json!({ "probability": value }))
+                        } else {
+                            Answer::failed("no answer")
+                        };
+                        mailbox
+                            .answer(id, answer, &executor, LIMIT)
+                            .await
+                            .unwrap();
+                    }
+                    Op::Cancel { pick } => {
+                        let Some(slot) = calls.get_mut(pick) else {
+                            continue;
+                        };
+                        if let Some((call, cancel)) = slot.take() {
+                            cancel.cancel();
+                            call.await.unwrap();
+                        }
+                    }
+                }
+                let log = journal.log.lock().unwrap().clone();
+                let quiet =
+                    journal.quiet.lock().unwrap().clone().unwrap_or(json!({}));
+                let actor = Actor::new(&modules, "plugin", &quiet).unwrap();
+                let again =
+                    Mailbox::replayed(actor, &log, Arc::new(KeepNothing), LIMIT)
+                        .unwrap();
+                assert_eq!(
+                    again.model().await.unwrap(),
+                    mailbox.model().await.unwrap(),
+                    "the model, from {quiet} and {log:?}"
+                );
+                assert_eq!(
+                    again.waiting().await.unwrap(),
+                    mailbox.waiting().await.unwrap(),
+                    "the hooks under way, from {quiet} and {log:?}"
+                );
+            }
+            for (call, _) in calls.into_iter().flatten() {
+                call.abort();
+            }
+        });
+    }
 }

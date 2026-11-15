@@ -34,7 +34,8 @@ use crate::{
 /// step, and the model when no hook is under way.
 #[async_trait]
 pub trait Keep: Send + Sync {
-    /// `message`, about to be taken.
+    /// `message`, taken in a step: one the actor refused, as a cancel
+    /// for a hook that ended, changed nothing, and is not taken.
     async fn taken(&self, _message: &Message) {}
     /// What a step did, once its commands were given; what the model's
     /// drawing drew of it, when it changed the model and the mailbox
@@ -249,7 +250,6 @@ impl Mailbox {
         limit: Duration,
     ) -> Result<Step, String> {
         let actor = self.actor.clone().lock_owned().await;
-        self.keep.taken(message).await;
         // The VM's part of the step, whole, off the runtime's threads:
         // the message taken, the model drawn if it changed, and whether
         // a hook is still under way.
@@ -266,6 +266,7 @@ impl Mailbox {
         })
         .await?;
         let (mut step, drawn, quiet) = ran?;
+        self.keep.taken(message).await;
         if let Err(why) = executor.give(&step.given).await {
             self.keep.not_given(&why).await;
             // A step is one with its writes (ADR 0056): a hook it ended
