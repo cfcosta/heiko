@@ -81,28 +81,45 @@ fn mean(counts: &[u64; 256]) -> u8 {
 
 /// The level that best parts the pixels counted in `counts` in two:
 /// those under it and those at or over it are each as alike, and the
-/// two as unlike, as a cut can make them (Otsu's method).
+/// two as unlike, as a cut can make them (Otsu's method). The first
+/// such level, worked out exactly: two cuts that part a frame equally
+/// well tie, where floating point would favour either.
 fn parting(counts: &[u64; 256]) -> u8 {
-    let pixels: u64 = counts.iter().sum();
-    let total: u64 = (0u64..).zip(counts).map(|(level, n)| level * n).sum();
-    let (mut under, mut under_total) = (0u64, 0u64);
-    let (mut best, mut best_spread) = (0u8, 0f64);
+    let pixels: u128 = counts.iter().map(|&n| u128::from(n)).sum();
+    let total: u128 = (0u128..)
+        .zip(counts)
+        .map(|(level, &n)| level * u128::from(n))
+        .sum();
+    let (mut under, mut under_total) = (0u128, 0u128);
+    let (mut best, mut best_spread) = (0u8, (0u128, 1u128));
     for level in 1..=255u8 {
-        let n = counts[usize::from(level) - 1];
+        let n = u128::from(counts[usize::from(level) - 1]);
         under += n;
-        under_total += (u64::from(level) - 1) * n;
+        under_total += (u128::from(level) - 1) * n;
         let over = pixels - under;
         if under == 0 || over == 0 {
             continue;
         }
-        let apart = under_total as f64 / under as f64
-            - (total - under_total) as f64 / over as f64;
-        let spread = under as f64 * over as f64 * apart * apart;
-        if spread > best_spread {
+        // under · over · (μ_under − μ_over)², as the fraction
+        // (T_under · over − T_over · under)² / (under · over), `T` each
+        // side's sum of levels. A frame has far fewer than 2^28 pixels,
+        // so the square fits.
+        let apart =
+            (under_total * over).abs_diff((total - under_total) * under);
+        let spread = (apart * apart, under * over);
+        if wider(spread, best_spread) {
             (best, best_spread) = (level, spread);
         }
     }
     best
+}
+
+/// Whether the fraction `a / b` is larger than `c / d`: compared by
+/// their whole parts, then by what is left over, so no product
+/// overflows.
+fn wider((a, b): (u128, u128), (c, d): (u128, u128)) -> bool {
+    let (whole, other) = (a / b, c / d);
+    whole > other || (whole == other && (a % b) * d > (c % d) * b)
 }
 
 /// The pairing code among the QR codes rqrr finds in a `width` by
@@ -383,5 +400,93 @@ mod tests {
             "{scale} px a module, {}°, {}×{}",
             pose.degrees, pose.width, pose.height
         );
+    }
+
+    /// The parting level worked out exactly: the first level whose cut
+    /// makes `under · over · (μ_under − μ_over)²` largest. That is
+    /// `(T_under · over − T_over · under)² / (under · over)`, with `T`
+    /// each side's sum of levels, so two cuts compare as fractions, by
+    /// multiplying across, in integers.
+    fn parting_by_hand(counts: &[u64; 256]) -> u8 {
+        let pixels: u128 = counts.iter().map(|&n| u128::from(n)).sum();
+        let total: u128 =
+            (0u128..).zip(counts).map(|(l, &n)| l * u128::from(n)).sum();
+        let (mut best, mut best_spread) = (0u8, (0u128, 1u128));
+        let (mut under, mut under_total) = (0u128, 0u128);
+        for level in 1..=255u8 {
+            let n = u128::from(counts[usize::from(level) - 1]);
+            under += n;
+            under_total += (u128::from(level) - 1) * n;
+            let over = pixels - under;
+            if under == 0 || over == 0 {
+                continue;
+            }
+            let apart =
+                (under_total * over).abs_diff((total - under_total) * under);
+            let spread = (apart * apart, under * over);
+            if spread.0 * best_spread.1 > best_spread.0 * spread.1 {
+                (best, best_spread) = (level, spread);
+            }
+        }
+        best
+    }
+
+    /// A histogram of a few levels, at most 2 000 pixels each, often
+    /// mirrored about the middle, where two cuts part it equally well.
+    #[hegel::composite]
+    fn histogram(tc: &TestCase) -> [u64; 256] {
+        let mut counts = [0u64; 256];
+        let groups =
+            tc.draw(gs::integers::<usize>().min_value(2).max_value(6));
+        let mirrored = tc.draw(gs::booleans());
+        for _ in 0..groups {
+            let level = tc.draw(gs::integers::<u8>());
+            let n =
+                tc.draw(gs::integers::<u64>().min_value(1).max_value(2_000));
+            counts[usize::from(level)] += n;
+            if mirrored {
+                counts[usize::from(255 - level)] += n;
+            }
+        }
+        counts
+    }
+
+    /// Two cuts part a mirrored frame equally well, its darkest pixels
+    /// from the rest and its brightest from the rest: the first is the
+    /// parting level. Floating point took the second.
+    #[test]
+    fn of_two_cuts_alike_the_first_is_the_parting_level() {
+        let mut counts = [0u64; 256];
+        (counts[0], counts[108], counts[147], counts[255]) = (5, 32, 32, 5);
+        assert_eq!(parting(&counts), 1);
+    }
+
+    /// The parting level is exactly Otsu's: the first level of the
+    /// largest spread, as integers work it out. It is the same for every
+    /// count multiplied alike, and moves with the levels when they all
+    /// move alike.
+    #[hegel::test(test_cases = 1000)]
+    fn the_parting_level_is_exactly_otsu_s(tc: TestCase) {
+        let counts = tc.draw(histogram());
+        let level = parting(&counts);
+        assert_eq!(level, parting_by_hand(&counts), "{counts:?}");
+        let k = tc.draw(gs::integers::<u64>().min_value(2).max_value(1_000));
+        assert_eq!(parting(&counts.map(|n| n * k)), level, "times {k}");
+        let (low, high) = (
+            counts.iter().position(|&n| n > 0).unwrap(),
+            counts.iter().rposition(|&n| n > 0).unwrap(),
+        );
+        if low < high && high < 255 {
+            let by = tc.draw(
+                gs::integers::<usize>().min_value(1).max_value(255 - high),
+            );
+            let mut moved = [0u64; 256];
+            moved[by..].copy_from_slice(&counts[..256 - by]);
+            assert_eq!(
+                usize::from(parting(&moved)),
+                usize::from(level) + by,
+                "up {by}"
+            );
+        }
     }
 }
