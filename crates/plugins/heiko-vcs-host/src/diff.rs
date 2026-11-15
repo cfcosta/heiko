@@ -392,6 +392,131 @@ mod tests {
         String::from_utf8(bytes).expect("ASCII around a whole character")
     }
 
+    fn part(mode: Option<&'static str>, text: &str) -> GitDiffPart {
+        use jj_lib::diff_presentation::FileContent;
+        GitDiffPart {
+            mode,
+            hash: String::new(),
+            content: FileContent {
+                is_binary: false,
+                contents: text.as_bytes().to_vec().into(),
+            },
+        }
+    }
+
+    /// Text of lines that look like a diff's own: signs, a hunk header,
+    /// a file header, `\r` before a line end, and a last line that may
+    /// have no end.
+    #[hegel::composite]
+    fn content(tc: &hegel::TestCase) -> String {
+        let lines: Vec<(&str, &str)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::sampled_from(vec![
+                    "a",
+                    "b",
+                    "",
+                    "+",
+                    "-",
+                    "-- c",
+                    " ",
+                    "\\",
+                    "@@ -1 +1 @@",
+                    "diff --git a/x b/x",
+                ]),
+                gs::sampled_from(vec!["\n", "\r\n", "\r", ""]),
+            ))
+            .max_size(8),
+        );
+        lines.iter().map(|(line, end)| format!("{line}{end}")).collect()
+    }
+
+    /// A diff the tool writes, read back by the card's parser
+    /// (`heiko_vcs::ui::change_diff::parse_files`), is the diff written:
+    /// one file under its own path, of its kind, whose hunks, applied to
+    /// the old text, give the new one, each line under its own numbers,
+    /// and whose counts are its added and removed lines.
+    /// Generator: paths with ` b/` and spaces in them, an added, removed
+    /// or changed file, and text built of lines that look like a diff's
+    /// own, some ending in `\r`.
+    #[hegel::test]
+    fn a_diff_parsed_back_is_the_diff_written(tc: hegel::TestCase) {
+        use heiko_vcs::ui::change_diff::parse_files;
+        let path: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec!["plan", " b/", "x.md", " ", "é"]))
+                .min_size(1)
+                .max_size(4),
+        );
+        let path = path.concat();
+        let (old_mode, new_mode) = tc.draw(gs::sampled_from(vec![
+            (Some("100644"), Some("100644")),
+            (None, Some("100644")),
+            (Some("100644"), None),
+        ]));
+        let old = match old_mode {
+            Some(_) => tc.draw(content()),
+            None => String::new(),
+        };
+        let new = match new_mode {
+            Some(_) => tc.draw(content()),
+            None => String::new(),
+        };
+        let context: usize = tc.draw(gs::integers().max_value(3));
+        let mut text = String::new();
+        file_diff(
+            &mut text,
+            &path,
+            &part(old_mode, &old),
+            &part(new_mode, &new),
+            context,
+        );
+        let files = parse_files(&text);
+        let [file] = files.as_slice() else {
+            panic!("one file in {text:?}: {files:?}");
+        };
+        assert_eq!(file.path, path);
+        let kind = kind(old_mode.is_none(), new_mode.is_none());
+        assert_eq!(file.kind, kind);
+        let lines_of = |text: &str| -> Vec<String> {
+            git_lines(text)
+                .into_iter()
+                .map(|line| line.strip_suffix('\n').unwrap_or(line).to_owned())
+                .collect()
+        };
+        let (old, new) = (lines_of(&old), lines_of(&new));
+        // The hunks applied to the old lines, those between them kept.
+        let mut applied: Vec<String> = Vec::new();
+        let mut next = 1;
+        let (mut added, mut removed) = (0, 0);
+        for line in file.hunks.iter().flat_map(|hunk| &hunk.lines) {
+            if let Some(number) = line.old {
+                let at = number as usize;
+                assert_eq!(old[at - 1], line.text, "old line {number}");
+                applied.extend_from_slice(&old[next - 1..at - 1]);
+                next = at + 1;
+            } else if let Some(number) = line.new {
+                // An added line first in its hunk: the old lines before
+                // the hunk come first.
+                while applied.len() + 1 < number as usize {
+                    applied.push(old[next - 1].clone());
+                    next += 1;
+                }
+            }
+            if let Some(number) = line.new {
+                assert_eq!(new[number as usize - 1], line.text);
+                applied.push(line.text.clone());
+                assert_eq!(applied.len(), number as usize, "new line");
+            }
+            match (line.old, line.new) {
+                (None, _) => added += 1,
+                (_, None) => removed += 1,
+                _ => {}
+            }
+        }
+        applied.extend_from_slice(&old[next - 1..]);
+        assert_eq!(applied, new);
+        assert_eq!((file.added, file.removed), (added, removed));
+    }
+
     /// A diff at most [`MAX_DIFF_BYTES`] long comes back whole. A longer
     /// one is cut to its longest prefix that fits and ends a line, or,
     /// when no line ends in reach, to the longest that fits and splits

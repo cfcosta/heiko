@@ -163,11 +163,14 @@ pub fn parse_files(diff: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     // The next old and new line numbers in the current hunk.
     let (mut old, mut new) = (0, 0);
-    for line in diff.lines() {
+    // Lines end at `\n` only: a `\r` before it is the line's own, as in
+    // a file with CRLF line ends.
+    let lines = diff.split_inclusive('\n');
+    for line in lines.map(|line| line.strip_suffix('\n').unwrap_or(line)) {
         if let Some(paths) = line.strip_prefix("diff --git a/") {
-            let path = paths
-                .split_once(" b/")
-                .map_or(paths, |(path, _)| path)
+            let path = same_path(paths)
+                .or_else(|| paths.split_once(" b/").map(|(path, _)| path))
+                .unwrap_or(paths)
                 .to_owned();
             files.push(FileDiff {
                 path,
@@ -228,6 +231,15 @@ pub fn parse_files(diff: &str) -> Vec<FileDiff> {
         // the rest does not.
     }
     files
+}
+
+/// The path of `{path} b/{path}`, the rest of a `diff --git a/` line
+/// for a file that kept its name: the halves agree, so a ` b/` inside
+/// the path (`plan b/x.md`) does not cut it.
+fn same_path(paths: &str) -> Option<&str> {
+    let half = paths.len().checked_sub(3)? / 2;
+    let path = paths.get(..half)?;
+    (paths.get(half..)? == format!(" b/{path}")).then_some(path)
 }
 
 fn bump(number: &mut u32) -> u32 {
@@ -330,6 +342,28 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!((added[0].old, added[0].new), (None, Some(1)));
         let removed = &files[2].hunks[0].lines;
         assert_eq!((removed[0].old, removed[0].new), (Some(1), None));
+    }
+
+    /// Shrunk from heiko-vcs-host's `a_diff_parsed_back_is_the_diff_written`:
+    /// a ` b/` in a path is part of it, and a line of a file with CRLF
+    /// line ends keeps its `\r`.
+    #[test]
+    fn a_path_with_b_in_it_and_a_crlf_line_read_as_written() {
+        let files = parse_files(
+            "diff --git a/ b/ b/ b/\nnew file mode 100644\n\
+             diff --git a/plan b/x.md b/plan b/x.md\n\
+             --- a/plan b/x.md\n+++ b/plan b/x.md\n\
+             @@ -1 +1 @@\n-a\r\n+b\n",
+        );
+        let paths: Vec<_> =
+            files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, [" b/", "plan b/x.md"]);
+        let lines: Vec<_> = files[1].hunks[0]
+            .lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(lines, ["a\r", "b"]);
     }
 
     /// A file's hunks as text read back as the same lines, so the tree's
