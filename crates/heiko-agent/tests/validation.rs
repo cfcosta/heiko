@@ -787,11 +787,20 @@ fn leaf_value(tc: &TestCase) -> Value {
 
 /// A finite number read from a trimmed, non-empty string, as a JSON
 /// number: an integer when it is whole and below 2^53 in magnitude, a
-/// float otherwise.
+/// float otherwise. When only whole numbers are read, text that spells
+/// an `i64` or `u64` is that exact integer, whatever its size.
 fn read_number(text: &str, whole_only: bool) -> Option<Value> {
     let text = text.trim();
     if text.is_empty() {
         return None;
+    }
+    if whole_only {
+        if let Ok(n) = text.parse::<i64>() {
+            return Some(json!(n));
+        }
+        if let Ok(n) = text.parse::<u64>() {
+            return Some(json!(n));
+        }
     }
     let n: f64 = text.parse().ok().filter(|n: &f64| n.is_finite())?;
     if whole_only && n.trunc() != n {
@@ -1021,4 +1030,59 @@ fn tuple_positions_without_a_schema_are_left_alone() {
         compile(&boolean).coerce(&json!({"v": ["1", "2"]})),
         json!({"v": ["1", 2]})
     );
+}
+
+// =============================================================================
+// Integers
+// =============================================================================
+
+/// An integer drawn from the whole `i64` or `u64` range, biased toward
+/// the values past 2^53, where an `f64` can no longer hold every one.
+#[hegel::composite]
+fn wide_integer(tc: &TestCase) -> Value {
+    match tc.draw(gs::integers::<u8>().max_value(3)) {
+        0 => json!(tc.draw(gs::integers::<i64>())),
+        1 => json!(tc.draw(gs::integers::<u64>())),
+        2 => {
+            let past: i64 = tc.draw(
+                gs::integers::<i64>().min_value(-1_000).max_value(1_000),
+            );
+            json!((1i64 << 53) + past)
+        }
+        _ => {
+            let past: i64 = tc.draw(
+                gs::integers::<i64>().min_value(-1_000).max_value(1_000),
+            );
+            json!(-(1i64 << 53) + past)
+        }
+    }
+}
+
+/// A whole number written as a string coerces to exactly that integer
+/// under `integer`, over the whole `i64` and `u64` range: `"n"` and `n`
+/// coerce to the same `Value`, and so validate to it. An ID past 2^53
+/// reaches the tool as the ID it was, not the nearest `f64`.
+#[hegel::test(test_cases = 300)]
+fn an_integer_string_coerces_to_its_exact_value(tc: TestCase) {
+    let n = tc.draw(wide_integer());
+    let compiled = compile(&wrap(json!({"type": "integer"})));
+    let args = json!({"value": n.to_string()});
+    assert_eq!(compiled.coerce(&args), json!({"value": n}));
+    assert_eq!(compiled.validate(&args).unwrap(), json!({"value": n}));
+}
+
+/// The shrunk case of the property, and 2^53 + 1, the first integer an
+/// `f64` cannot hold: both come back as the integers they spell, and
+/// `u64::MAX` does too.
+#[test]
+fn integer_strings_past_two_to_the_fifty_three_stay_exact() {
+    let compiled = compile(&wrap(json!({"type": "integer"})));
+    for n in [
+        json!(9_007_199_254_740_992_i64),
+        json!(9_007_199_254_740_993_i64),
+        json!(u64::MAX),
+    ] {
+        let args = json!({"value": n.to_string()});
+        assert_eq!(compiled.validate(&args).unwrap(), json!({"value": n}));
+    }
 }

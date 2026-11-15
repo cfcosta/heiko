@@ -37,7 +37,9 @@
 //!      schema says `number`; the same holds for `integer`, but only
 //!      when the parsed value has no fractional part (`"42"` converts,
 //!      `"42.1"` does not: it is left as a string, which then fails
-//!      validation, matching pi's own known-failing case);
+//!      validation, matching pi's own known-failing case); under
+//!      `integer`, text that spells an `i64` or `u64` becomes exactly
+//!      that integer, even past 2^53, where pi's `Number` would round;
 //!    - `null` becomes `0` where the schema says `number`/`integer`,
 //!      `false` where it says `boolean`, and `""` where it says
 //!      `string`;
@@ -352,6 +354,15 @@ fn whole_number_value(n: f64) -> Value {
     }
 }
 
+/// `text` as the `i64` or `u64` it spells, kept exact: going through
+/// an `f64` would turn an ID past 2^53 into its nearest neighbour.
+fn exact_integer(text: &str) -> Option<Value> {
+    text.parse::<i64>()
+        .map(Value::from)
+        .or_else(|_| text.parse::<u64>().map(Value::from))
+        .ok()
+}
+
 fn coerce_number(value: Value, integer_only: bool) -> Value {
     match &value {
         Value::Null => Value::from(0),
@@ -359,6 +370,9 @@ fn coerce_number(value: Value, integer_only: bool) -> Value {
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 return value;
+            }
+            if integer_only && let Some(exact) = exact_integer(trimmed) {
+                return exact;
             }
             match trimmed.parse::<f64>() {
                 Ok(n)
