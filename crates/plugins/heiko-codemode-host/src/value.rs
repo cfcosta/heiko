@@ -8,7 +8,8 @@
 //! - Numbers are Luau doubles. Integral values within ±2^53 come back
 //!   as JSON integers.
 //! - Object keys come back sorted, so output does not depend on Luau's
-//!   table order.
+//!   table order. Two keys that are one JSON key (`1` and `"1"`) are
+//!   refused.
 
 use mlua::{Lua, LuaSerdeExt, Table, Value as LuaValue};
 use serde_json::{Map, Number, Value};
@@ -147,6 +148,14 @@ fn table_to_json(
         keyed.push((key, convert(lua, item, depth + 1)?));
     }
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    // `1` and `"1"` are two keys in Luau and one in JSON: refused, not
+    // one of them dropped.
+    if let Some(pair) = keyed.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+        return Err(format!(
+            "a table has two keys that are both {:?} in JSON",
+            pair[0].0
+        ));
+    }
     Ok(Value::Object(keyed.into_iter().collect::<Map<_, _>>()))
 }
 

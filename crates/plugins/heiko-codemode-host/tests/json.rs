@@ -146,6 +146,70 @@ fn integer_literals_decode_iff_a_double_holds_them(tc: TestCase) {
     }
 }
 
+/// A Luau table key: an integer, a fractional number, or a string that
+/// may read as one of those, or lossily as another string.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Key {
+    Integer(i64),
+    Number(f64),
+    Bytes(&'static [u8]),
+}
+hegel::pretty_print_as_debug!(Key);
+
+/// A table that encodes keeps every pair it holds: a table becomes an
+/// object with one key per pair, or an array with one item per pair,
+/// or it is refused. Generator: keys that become the same JSON key
+/// (`1` and `"1"`, `1.5` and `"1.5"`, a byte that is not UTF-8 and
+/// U+FFFD), with values that tell the pairs apart.
+#[hegel::test(test_cases = 300)]
+fn a_table_that_encodes_keeps_every_pair(tc: TestCase) {
+    let keys: Vec<Key> = tc.draw(
+        gs::vecs(gs::sampled_from(vec![
+            Key::Integer(1),
+            Key::Integer(2),
+            Key::Number(1.5),
+            Key::Bytes(b"1"),
+            Key::Bytes(b"2"),
+            Key::Bytes(b"1.5"),
+            Key::Bytes(b"a"),
+            Key::Bytes(b"\xff"),
+            Key::Bytes("\u{fffd}".as_bytes()),
+        ]))
+        .max_size(6),
+    );
+    let lua = Lua::new();
+    let table = lua.create_table().unwrap();
+    for (n, key) in keys.iter().enumerate() {
+        let key = match *key {
+            Key::Integer(i) => mlua::Value::Integer(i),
+            Key::Number(x) => mlua::Value::Number(x),
+            Key::Bytes(bytes) => {
+                mlua::Value::String(lua.create_string(bytes).unwrap())
+            }
+        };
+        table.raw_set(key, n as i64).unwrap();
+    }
+    let pairs = table.pairs::<mlua::Value, mlua::Value>().count();
+    match value::from_lua(&lua, &mlua::Value::Table(table)) {
+        Ok(Value::Object(fields)) => assert_eq!(fields.len(), pairs),
+        Ok(Value::Array(items)) => assert_eq!(items.len(), pairs),
+        Ok(other) => panic!("a table encoded as {other}"),
+        Err(error) => assert!(error.contains("key"), "{error}"),
+    }
+}
+
+/// Shrunk from `a_table_that_encodes_keeps_every_pair`: `{[1] = 0,
+/// ["1"] = 1}` is no sequence, and both of its keys are `"1"` in JSON,
+/// so it is refused instead of losing one.
+#[test]
+fn keys_that_are_one_json_key_are_refused() {
+    let lua = Lua::new();
+    let table: mlua::Value =
+        lua.load(r#"return { [1] = 0, ["1"] = 1 }"#).eval().unwrap();
+    let error = value::from_lua(&lua, &table).unwrap_err();
+    assert!(error.contains(r#""1""#), "{error}");
+}
+
 #[test]
 fn text_limits_apply_before_decode_and_during_encode() {
     let lua = Lua::new();
