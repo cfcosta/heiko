@@ -122,4 +122,82 @@ mod tests {
         assert_eq!(ago(0, 3 * 24 * 60 * minute), "3d ago");
         assert!(Count::Ago { at: 0 }.read(minute).1);
     }
+
+    /// A time in milliseconds: anywhere, or near a unit's edge, or at
+    /// the ends of the range, where a gap saturates.
+    fn time() -> impl hegel::PrintableGenerator<i64> {
+        use hegel::generators::{self as gs, Generator as _};
+        hegel::one_of!(
+            gs::integers::<i64>(),
+            gs::tuples!(
+                gs::sampled_from(vec![
+                    0i64, 60_000, 3_600_000, 86_400_000, 172_800_000,
+                ]),
+                gs::integers::<i64>().min_value(-1_500).max_value(1_500),
+            )
+            .map(|(edge, off)| edge + off),
+            gs::sampled_from(vec![
+                i64::MIN,
+                i64::MIN + 1,
+                i64::MAX - 1,
+                i64::MAX,
+            ]),
+        )
+    }
+
+    /// The seconds a reading says, the least it can stand for.
+    fn seconds(text: &str) -> i64 {
+        let number = |text: &str| text.parse::<i64>().unwrap();
+        if let Some(days) = text.strip_suffix('d') {
+            number(days) * 86_400
+        } else if let Some((hours, minutes)) = text.split_once("h ") {
+            let minutes = minutes.strip_suffix('m').unwrap();
+            number(hours) * 3600 + number(minutes) * 60
+        } else {
+            let (minutes, secs) = text.split_once(':').unwrap();
+            number(minutes) * 60 + number(secs)
+        }
+    }
+
+    /// The seconds a countdown or an "ago" says, `now` as none.
+    fn gap(text: &str) -> i64 {
+        let number =
+            |text: &str, unit: i64| text.parse::<i64>().unwrap() * unit;
+        match text.split_at(text.len() - 1) {
+            _ if text == "now" => 0,
+            (n, "m") => number(n, 60),
+            (n, "h") => number(n, 3600),
+            (n, "d") => number(n, 86_400),
+            _ => panic!("{text:?} is no gap"),
+        }
+    }
+
+    /// Countdown and "ago" mirror each other and are monotone: a
+    /// countdown to `a` at `n` says what "ago" says of `n` at `a`, its
+    /// `in ` for the other's ` ago`; and as time goes on a ticker's
+    /// reading and an "ago" never go down, a countdown never up.
+    #[hegel::test(test_cases = 1000)]
+    fn countdown_and_ago_mirror_each_other_and_are_monotone(
+        tc: hegel::TestCase,
+    ) {
+        let (a, n) = (tc.draw(time()), tc.draw(time()));
+        let (due, ago) = (due(a, n), ago(n, a));
+        let due = due.strip_prefix("in ").unwrap_or(&due);
+        let ago = ago.strip_suffix(" ago").unwrap_or(&ago);
+        assert_eq!(due, ago, "{a} and {n}");
+
+        let since = tc.draw(time());
+        let (early, late) = (a.min(n), a.max(n));
+        assert!(
+            seconds(&reading(since, early)) <= seconds(&reading(since, late)),
+            "from {since}: {early} then {late}"
+        );
+        let strip = |text: String| {
+            let text = text.strip_suffix(" ago").unwrap_or(&text);
+            gap(text.strip_prefix("in ").unwrap_or(text))
+        };
+        let (ago, due) = (super::ago, super::due);
+        assert!(strip(ago(since, early)) <= strip(ago(since, late)));
+        assert!(strip(due(since, early)) >= strip(due(since, late)));
+    }
 }
