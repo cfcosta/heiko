@@ -966,3 +966,117 @@ async fn a_step_is_the_trees_step() {
         .unwrap_err();
     assert!(refused.contains("not edit"), "{refused}");
 }
+
+/// The ways a Luau module may require `name`, and the ways a source may
+/// only seem to: in a comment or a string.
+fn require_line(name: &str, form: usize) -> String {
+    match form {
+        0 => format!("local _ = require(\"{name}\")"),
+        1 => format!("local _ = require('{name}')"),
+        2 => format!("local _ = require \"{name}\""),
+        3 => format!("local _ = require '{name}'"),
+        4 => format!("local _ = require( \"{name}\" )"),
+        5 => format!("local _ = require[[{name}]]"),
+        6 => format!("-- local _ = require(\"{name}\")"),
+        7 => format!("--[[ local _ = require(\"{name}\") ]]"),
+        8 => format!("local _ = \"require(\\\"{name}\\\")\""),
+        _ => format!("local _ = [[require('{name}')]]"),
+    }
+}
+
+/// Whether the requires `edges` hold, `(from, to)`, go round: a naive
+/// depth-first search from each module.
+fn cyclic(names: &[&str], edges: &[(usize, usize, usize)]) -> bool {
+    fn visit(
+        at: usize,
+        edges: &[(usize, usize, usize)],
+        path: &mut Vec<usize>,
+    ) -> bool {
+        if path.contains(&at) {
+            return true;
+        }
+        path.push(at);
+        let found = edges
+            .iter()
+            .filter(|(from, _, form)| *from == at && *form <= 5)
+            .any(|(_, to, _)| visit(*to, edges, path));
+        path.pop();
+        found
+    }
+    (0..names.len()).any(|at| visit(at, edges, &mut Vec::new()))
+}
+
+/// A package's module graph is the requires its modules really have,
+/// however each is written: `modules` refuses it exactly when they go
+/// round, and otherwise pins each module to what it requires and
+/// `heiko`. A require in a comment or a string is none.
+#[hegel::test(test_cases = 300)]
+fn a_packages_module_graph_is_the_requires_it_really_has(tc: TestCase) {
+    let names = ["a", "b", "c", "d"];
+    let edges: Vec<(usize, usize, usize)> = tc.draw(
+        gs::vecs(hegel::tuples!(
+            gs::integers::<usize>().max_value(names.len() - 1),
+            gs::integers::<usize>().max_value(names.len() - 1),
+            gs::integers::<usize>().max_value(9),
+        ))
+        .max_size(6),
+    );
+    let libs: BTreeMap<String, String> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let mut source: Vec<String> = edges
+                .iter()
+                .filter(|(from, ..)| *from == at)
+                .map(|(_, to, form)| require_line(names[*to], *form))
+                .collect();
+            source.push("return {}".into());
+            ((*name).to_owned(), source.join("\n"))
+        })
+        .collect();
+    let files = Files {
+        source: "return require(\"heiko\").plugin {}".into(),
+        libs,
+        ..Files::named("x")
+    };
+    let modules = files.modules();
+    assert_eq!(modules.is_err(), cyclic(&names, &edges), "{modules:?}");
+    let Ok(modules) = modules else { return };
+    for (at, name) in names.iter().enumerate() {
+        let mut expected: Vec<&str> = edges
+            .iter()
+            .filter(|(from, _, form)| *from == at && *form <= 5)
+            .map(|(_, to, _)| names[*to])
+            .chain(["heiko"])
+            .collect();
+        expected.sort_unstable();
+        expected.dedup();
+        let deps: Vec<&str> = modules[*name]
+            .dependencies()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(deps, expected, "{name}");
+    }
+}
+
+/// `require "a"` in `a` is `a` requiring itself, which no module can;
+/// `-- require("b")` in `a`, with `b` requiring `a`, is no cycle.
+#[test]
+fn a_require_without_parentheses_counts_and_one_in_a_comment_does_not() {
+    let package = |a: &str, b: &str| Files {
+        source: "return require(\"heiko\").plugin {}".into(),
+        libs: BTreeMap::from([
+            ("a".to_owned(), format!("{a}\nreturn {{}}")),
+            ("b".to_owned(), format!("{b}\nreturn {{}}")),
+        ]),
+        ..Files::named("x")
+    };
+    let error = package("local _ = require \"a\"", "").modules().unwrap_err();
+    assert!(error.contains("require each other"), "{error}");
+    let modules = package("-- require(\"b\")", "local _ = require(\"a\")")
+        .modules()
+        .unwrap();
+    assert!(!modules["a"].dependencies().contains_key("b"));
+    assert!(modules["b"].dependencies().contains_key("a"));
+}

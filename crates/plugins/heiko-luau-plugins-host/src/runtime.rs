@@ -464,16 +464,99 @@ pub fn std_parts() -> Result<&'static [(String, String)], String> {
         .map_err(Clone::clone)
 }
 
-/// The `libs` that `source` requires, by name: `require("name")`.
+/// The `libs` that `source` requires, by name: a call of `require` on a
+/// string, with or without its parentheses, outside comments and strings.
 fn required(source: &str, libs: &BTreeMap<String, String>) -> Vec<String> {
+    let names = requires(source);
     libs.keys()
-        .filter(|name| {
-            [format!("require(\"{name}\")"), format!("require('{name}')")]
-                .iter()
-                .any(|call| source.contains(call.as_str()))
-        })
+        .filter(|name| names.contains(name.as_str()))
         .cloned()
         .collect()
+}
+
+/// Each name `source` calls `require` on as a string: `require("x")`,
+/// `require 'x'`, `require [[x]]`, spaced or not. Comments and strings
+/// are skipped whole, so a require in one is none.
+fn requires(source: &str) -> std::collections::BTreeSet<String> {
+    let bytes = source.as_bytes();
+    let mut names = std::collections::BTreeSet::new();
+    let mut at = 0;
+    // The text of the string at `at`, if one starts there, and where it
+    // ends.
+    let string = |at: usize| -> Option<(&str, usize)> {
+        match *bytes.get(at)? {
+            quote @ (b'"' | b'\'' | b'`') => {
+                let mut end = at + 1;
+                while end < bytes.len() && bytes[end] != quote {
+                    end += if bytes[end] == b'\\' { 2 } else { 1 };
+                }
+                let end = end.min(bytes.len());
+                Some((&source[at + 1..end], (end + 1).min(bytes.len())))
+            }
+            b'[' => {
+                let level = bytes[at + 1..]
+                    .iter()
+                    .take_while(|byte| **byte == b'=')
+                    .count();
+                if bytes.get(at + 1 + level) != Some(&b'[') {
+                    return None;
+                }
+                let start = at + level + 2;
+                let close = format!("]{}]", "=".repeat(level));
+                let end = source[start..]
+                    .find(&close)
+                    .map_or(bytes.len(), |end| start + end);
+                Some((
+                    &source[start..end],
+                    (end + close.len()).min(bytes.len()),
+                ))
+            }
+            _ => None,
+        }
+    };
+    let spaces = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        at
+    };
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if source[at..].starts_with("--") {
+            at = match string(at + 2) {
+                Some((_, end)) if bytes[at + 2] == b'[' => end,
+                _ => source[at..].find('\n').map_or(bytes.len(), |n| at + n),
+            };
+        } else if let Some((_, end)) = string(at) {
+            at = end;
+        } else if byte.is_ascii_alphabetic() || byte == b'_' {
+            let start = at;
+            while bytes.get(at).is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() || *byte == b'_'
+            }) {
+                at += 1;
+            }
+            let field = start > 0 && matches!(bytes[start - 1], b'.' | b':');
+            if &source[start..at] != "require" || field {
+                continue;
+            }
+            let mut next = spaces(at);
+            let parens = bytes.get(next) == Some(&b'(');
+            if parens {
+                next = spaces(next + 1);
+            }
+            let Some((name, end)) = string(next) else {
+                continue;
+            };
+            if !parens || bytes.get(spaces(end)) == Some(&b')') {
+                names.insert(name.to_owned());
+            }
+            at = end;
+        } else {
+            at += 1;
+        }
+    }
+    names
 }
 
 /// A hook of a plugin, as the host calls it.
