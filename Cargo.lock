@@ -4906,6 +4906,7 @@ dependencies = [
  "heiko-ai",
  "heiko-ui-kit",
  "heiko-ui-plugin",
+ "regex",
  "serde",
  "serde_json",
  "uuid",

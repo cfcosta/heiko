@@ -1144,6 +1144,60 @@ mod tests {
         );
     }
 
+    /// Literal grep highlights match the regex engine: the spans
+    /// [`Needles`] finds are where a regex of the escaped literals, `|`
+    /// between them, finds its matches, leftmost first. Generator:
+    /// literals and text from pieces that overlap, repeat and differ in
+    /// case, so that two literals start at one place, one is inside
+    /// another and a match runs into the next. Folding case, the text is
+    /// ASCII: Needles folds only ASCII letters, as its doc says.
+    #[hegel::test(test_cases = 500)]
+    fn literal_grep_highlights_match_the_regex_engine(tc: hegel::TestCase) {
+        use hegel::generators::{self as gs, Generator as _};
+        let ignore_case: bool = tc.draw(gs::booleans());
+        let literal: bool = tc.draw(gs::booleans());
+        let mut pieces = vec!["a", "A", "b", "ab", "ba", "aa", " "];
+        if !ignore_case {
+            pieces.extend(["é", "É", "→"]);
+        }
+        let word = |pieces: Vec<&'static str>| {
+            gs::vecs(gs::sampled_from(pieces))
+                .min_size(1)
+                .max_size(3)
+                .map(|parts| parts.concat())
+        };
+        let literals: Vec<String> = if literal {
+            let mut odd = pieces.clone();
+            odd.extend([".", "|", "(", "*", "\\"]);
+            vec![tc.draw(word(odd))]
+        } else {
+            tc.draw(gs::vecs(word(pieces.clone())).min_size(1).max_size(4))
+        };
+        let parts: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(pieces)).max_size(12),
+        );
+        let text = parts.concat();
+
+        let pattern = literals.join("|");
+        let needles = Needles::of(&json!({
+            "pattern": pattern,
+            "literal": literal,
+            "ignoreCase": ignore_case,
+        }))
+        .expect("literals");
+        let escaped: Vec<String> =
+            literals.iter().map(|l| regex::escape(l)).collect();
+        let regex = regex::RegexBuilder::new(&escaped.join("|"))
+            .case_insensitive(ignore_case)
+            .build()
+            .expect("escaped literals");
+        let expected: Vec<(u32, u32)> = regex
+            .find_iter(&text)
+            .map(|found| (found.start() as u32 + 1, found.end() as u32))
+            .collect();
+        assert_eq!(needles.spans(&text), expected, "{literals:?} in {text:?}");
+    }
+
     /// A grep for literals marks them in its matching lines, after each
     /// line's number; a pattern that says more marks nothing.
     #[test]

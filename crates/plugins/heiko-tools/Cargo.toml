@@ -29,3 +29,4 @@ heiko-ui-plugin.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 hegeltest.workspace = true
+regex.workspace = true
