@@ -314,3 +314,78 @@ pub fn asked() -> Option<PathBuf> {
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
 }
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+
+    /// A measurement, often a nanosecond either side of a bound or on
+    /// it, sometimes anywhere up to two seconds.
+    #[hegel::composite]
+    fn took(tc: &TestCase) -> Duration {
+        if tc.draw(gs::booleans()) {
+            return Duration::from_nanos(
+                tc.draw(gs::integers::<u64>().max_value(2_000_000_000)),
+            );
+        }
+        let bound = tc.draw(gs::sampled_from(BOUNDS.to_vec()));
+        let off = tc.draw(gs::integers::<i64>().min_value(-1).max_value(1));
+        Duration::from_nanos((bound * 1_000_000).saturating_add_signed(off))
+    }
+
+    /// A row agrees with the measurements added to it: its buckets add
+    /// up to its count, each bound's `over` counts those that took that
+    /// long or longer, its count and longest are theirs, and its mean
+    /// is no longer than its longest, but for rounding.
+    #[hegel::test(test_cases = 500)]
+    fn each_perf_row_agrees_with_its_samples(tc: TestCase) {
+        let mut samples: Vec<Duration> =
+            tc.draw(gs::vecs(took()).min_size(1).max_size(20));
+        // Often one measurement again and again, whose sum rounds.
+        if tc.draw(gs::booleans()) {
+            samples = vec![samples[0]; samples.len()];
+        }
+        let mut row = Row::default();
+        for took in &samples {
+            row.add(*took);
+        }
+        let ms: Vec<f64> = samples
+            .iter()
+            .map(|took| took.as_nanos() as f64 / 1e6)
+            .collect();
+        assert_eq!(row.buckets.iter().sum::<u64>(), row.count);
+        assert_eq!(row.count, samples.len() as u64);
+        for bound in BOUNDS {
+            let over = samples
+                .iter()
+                .filter(|took| **took >= Duration::from_millis(bound))
+                .count() as u64;
+            assert_eq!(row.over(bound), over, ">= {bound} ms of {samples:?}");
+        }
+        let longest = ms.iter().copied().fold(0., f64::max);
+        assert!((row.max_ms - longest).abs() <= 1e-9 * longest.max(1.));
+        assert!(mean_is_under_max(&row), "{row:?}");
+    }
+
+    /// The mean is no longer than the longest, but for the rounding of
+    /// a float at each sum: three of 11 ns sum to a mean a hair over
+    /// 11 ns.
+    fn mean_is_under_max(row: &Row) -> bool {
+        let count = row.count as f64;
+        row.total_ms / count <= row.max_ms * (1. + count * f64::EPSILON)
+    }
+
+    /// Three measurements of 11 ns: their total rounds up, so the mean
+    /// is over the longest in the last place, and only there.
+    #[test]
+    fn a_mean_of_equal_measurements_is_the_longest_but_for_rounding() {
+        let mut row = Row::default();
+        for _ in 0..3 {
+            row.add(Duration::from_nanos(11));
+        }
+        assert!(row.total_ms / 3. > row.max_ms);
+        assert!(mean_is_under_max(&row));
+    }
+}

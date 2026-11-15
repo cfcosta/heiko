@@ -4704,6 +4704,7 @@ dependencies = [
 name = "heiko-perf"
 version = "0.1.0"
 dependencies = [
+ "hegeltest",
  "serde",
  "serde_json",
 ]
