@@ -425,7 +425,19 @@ impl Case {
             return Err("hegel: this case ran out of choices".to_owned());
         }
         let number = |name: &str| args[name].as_f64();
-        let count = |name: &str| args[name].as_u64();
+        // A count's bounds, rounded inward to whole counts: `max = 2.5` is
+        // at most 2, `min = -1` at least none; none between them is an
+        // error, naming `what`.
+        let counts = |what: &str| -> Result<(u64, u64), String> {
+            let min = number("min").map_or(0.0, |n| n.ceil().max(0.0));
+            let max = number("max").map_or(u64::MAX as f64, f64::floor);
+            if min > max {
+                return Err(format!(
+                    "{what}: no length from min {min} to max {max}"
+                ));
+            }
+            Ok((min as u64, max as u64))
+        };
         let id = |list: usize| -> Result<usize, String> {
             args["id"]
                 .as_u64()
@@ -437,13 +449,20 @@ impl Case {
         let raw = self.raw;
         match args["op"].as_str().unwrap_or_default() {
             "integer" => {
-                let min = number("min").map_or(-EXACT, |n| n as i64);
-                let max = number("max").map_or(EXACT, |n| n as i64);
+                // Bounds rounded inward, to whole numbers a Luau number
+                // holds exactly: `min = 0.5` draws from 1.
+                let exact = EXACT as f64;
+                let min = number("min")
+                    .map_or(-exact, |n| n.ceil().max(-exact));
+                let max =
+                    number("max").map_or(exact, |n| n.floor().min(exact));
                 if min > max {
                     return Err(format!(
-                        "integers: min {min} is above max {max}"
+                        "integers: no whole number from min {} to max {}",
+                        args["min"], args["max"]
                     ));
                 }
+                let (min, max) = (min as i64, max as i64);
                 let mut out = 0;
                 // SAFETY: raw is live; out is valid.
                 let rc = with_context(|ctx| unsafe {
@@ -482,8 +501,7 @@ impl Case {
                 Ok(json!(out))
             }
             "text" => {
-                let min = count("min").unwrap_or(0);
-                let max = count("max").unwrap_or(u64::MAX);
+                let (min, max) = counts("text")?;
                 let codec = args["codec"].as_str().map(text);
                 let mut generator = ptr::null_mut();
                 // SAFETY: every pointer is valid or null, as the engine
@@ -550,8 +568,7 @@ impl Case {
                 Ok(Value::Null)
             }
             "collection" => {
-                let min = count("min").unwrap_or(0);
-                let max = count("max").unwrap_or(u64::MAX);
+                let (min, max) = counts("lists")?;
                 let mut collection = ptr::null_mut();
                 // SAFETY: raw is live; the collection is freed with the case.
                 let rc = with_context(|ctx| unsafe {

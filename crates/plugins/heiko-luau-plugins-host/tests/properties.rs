@@ -326,3 +326,101 @@ end)
     let always = error(by["always long"]);
     assert!(always.contains("HealthCheck"), "{always}");
 }
+
+/// A bound as a Luau plugin may write one: a whole number, one between
+/// two, or one past what a count or an integer holds.
+#[hegel::composite]
+fn bound(tc: &hegel::TestCase) -> f64 {
+    use hegel::generators as gs;
+    let whole = tc.draw(gs::integers::<i32>().min_value(-4).max_value(6));
+    let part = tc.draw(gs::sampled_from(vec![0.0, 0.0, 0.25, 0.5, 0.75]));
+    let huge = tc.draw(gs::sampled_from(vec![
+        None,
+        None,
+        None,
+        Some(1e300),
+        Some(-1e300),
+        Some(9_007_199_254_740_993.0),
+    ]));
+    huge.unwrap_or(f64::from(whole) + part)
+}
+
+/// Luau's generators stay inside the bounds they are given, rounded
+/// inward: an integer of `{ min, max }` is in them, and text and lists
+/// of `{ min, max }` are at least ⌈min⌉ and at most ⌊max⌋ long. Bounds
+/// with no whole number between them are an error that says so.
+#[hegel::test(test_cases = 100)]
+fn luau_generators_stay_inside_their_bounds(tc: hegel::TestCase) {
+    let a = tc.draw(bound());
+    let b = tc.draw(bound());
+    let (min, max) = if a <= b { (a, b) } else { (b, a) };
+    let count = |n: f64| n.clamp(-1.0, 50.0);
+    let (lo, hi) = (count(min), count(max));
+    let tests = format!(
+        r#"
+local t = require("heiko").test
+local g = t.gen
+t.property("integers", function(draw)
+  local n = draw(g.integers {{ min = {min:?}, max = {max:?} }})
+  t.equal(n >= {min:?} and n <= {max:?} and n == math.floor(n), true, n)
+end, {{ cases = 10 }})
+t.property("text", function(draw)
+  local s = utf8.len(draw(g.text {{ min = {lo:?}, max = {hi:?} }}))
+  t.equal(s >= {lo:?} and s <= math.floor({hi:?}), true, s)
+end, {{ cases = 10 }})
+t.property("lists", function(draw)
+  local n = #draw(g.lists(g.booleans(), {{ min = {lo:?}, max = {hi:?} }}))
+  t.equal(n >= {lo:?} and n <= math.floor({hi:?}), true, n)
+end, {{ cases = 10 }})
+"#
+    );
+    let results = results(&tests);
+    let by: BTreeMap<&str, &TestResult> =
+        results.iter().map(|r| (r.name.as_str(), r)).collect();
+    let exact = 9_007_199_254_740_992.0_f64;
+    let whole = |min: f64, max: f64| {
+        min.ceil().max(-exact) <= max.floor().min(exact)
+    };
+    for (name, min, max) in [
+        ("integers", min, max),
+        ("text", lo.max(0.0), hi),
+        ("lists", lo.max(0.0), hi),
+    ] {
+        let result = by[name];
+        if whole(min, max) {
+            assert!(result.passed, "{name} {min} {max}: {result:?}");
+        } else {
+            assert!(!result.passed, "{name} {min} {max}: {result:?}");
+            let error = error(result);
+            assert!(error.contains(name), "{name}: {error}");
+        }
+    }
+}
+
+/// Text of at most 0.25 characters is empty, and lists of at most 2.5
+/// elements have two at most; integers from 1e300 to 1e300 are none a
+/// Luau number holds exactly, which says so.
+#[test]
+fn bounds_are_rounded_inward() {
+    let results = results(
+        r#"
+local t = require("heiko").test
+local g = t.gen
+t.property("text", function(draw)
+  t.equal(draw(g.text { max = 0.25 }), "")
+end)
+t.property("lists", function(draw)
+  t.equal(#draw(g.lists(g.booleans(), { max = 2.5 })) <= 2, true)
+end)
+t.property("integers", function(draw)
+  draw(g.integers { min = 1e300, max = 1e300 })
+end)
+"#,
+    );
+    let by: BTreeMap<&str, &TestResult> =
+        results.iter().map(|r| (r.name.as_str(), r)).collect();
+    assert!(by["text"].passed, "{:?}", by["text"]);
+    assert!(by["lists"].passed, "{:?}", by["lists"]);
+    let integers = error(by["integers"]);
+    assert!(integers.contains("no whole number"), "{integers}");
+}

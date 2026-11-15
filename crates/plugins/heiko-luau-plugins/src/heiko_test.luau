@@ -1037,8 +1037,9 @@ local function draw(g)
 	return value
 end
 
--- Whole numbers from `min` to `max`, both kept; unbounded ends stay
--- within what a Luau number holds exactly.
+-- Whole numbers from `min` to `max`, both kept, a bound between two
+-- rounded inward (as are `text`'s and `lists`' lengths); unbounded ends
+-- stay within what a Luau number holds exactly.
 function gen.integers(opts)
 	opts = opts or {}
 	return new("integers", function()
