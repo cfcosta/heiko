@@ -608,10 +608,12 @@ impl Charged {
     }
 
     /// Puts back what [`Self::take_unsaved`] took, when it could not be
-    /// written, for the next write.
+    /// written, for the next write. What it took was charged before
+    /// anything charged since, so it goes first.
     pub(crate) fn untake(&mut self, all: &Usage, by: Vec<(Arc<str>, Usage)>) {
         self.unsaved += all;
-        for (plugin, usage) in by {
+        let since = std::mem::replace(&mut self.unsaved_by, by);
+        for (plugin, usage) in since {
             add_to(&mut self.unsaved_by, &plugin, &usage);
         }
     }
@@ -1081,4 +1083,103 @@ pub enum AskError {
     /// in.
     #[error("no model to ask: {0}")]
     Unavailable(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    #[derive(Debug, Clone, Copy)]
+    enum Step {
+        /// A plugin, by index, charges this many input tokens.
+        Charge(usize, u64),
+        /// The loop takes what is unsaved to write it.
+        Take,
+        /// The write failed: the loop puts back what it took last.
+        Untake,
+    }
+
+    hegel::pretty_print_as_debug!(Step);
+
+    const PLUGINS: [&str; 3] = ["a", "b", "c"];
+
+    /// Usage by plugin, as `Charged::unsaved_by` holds it.
+    type Lines = Vec<(Arc<str>, Usage)>;
+
+    fn usage(input: u64) -> Usage {
+        Usage {
+            input,
+            ..Usage::default()
+        }
+    }
+
+    #[hegel::composite]
+    fn step(tc: &hegel::TestCase) -> Step {
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 | 1 => Step::Charge(
+                tc.draw(gs::integers::<usize>().max_value(PLUGINS.len() - 1)),
+                tc.draw(gs::integers::<u64>().min_value(1).max_value(9)),
+            ),
+            2 => Step::Take,
+            _ => Step::Untake,
+        }
+    }
+
+    /// The property's shrunk case: `a` charges, the loop takes it, `b`
+    /// charges, and the write fails. `a` charged first and stays first.
+    #[test]
+    fn a_failed_write_puts_its_charges_back_first() {
+        let (a, b): (Arc<str>, Arc<str>) = ("a".into(), "b".into());
+        let mut charged = Charged::default();
+        charged.add(&a, &usage(1));
+        let (all, by) = charged.take_unsaved();
+        charged.add(&b, &usage(1));
+        charged.untake(&all, by);
+        assert_eq!(charged.unsaved_by, [(a, usage(1)), (b, usage(1))]);
+        assert_eq!(charged.unsaved, usage(2));
+    }
+
+    /// Unsaved charges by plugin keep the order each plugin first
+    /// charged, through any takes and failed writes: what a failed write
+    /// puts back was charged before anything charged since, so it comes
+    /// first. The model is the unsaved charges as a list, in charge
+    /// order, folded by plugin.
+    #[hegel::test(test_cases = 300)]
+    fn charges_keep_the_order_each_first_charged(tc: hegel::TestCase) {
+        let steps = tc.draw(gs::vecs(step()).max_size(12));
+        let names: Vec<Arc<str>> = PLUGINS.iter().map(|&n| n.into()).collect();
+        let mut charged = Charged::default();
+        // The unsaved charges in the order they were made, and the ones
+        // the last take holds.
+        let mut model: Vec<(usize, u64)> = Vec::new();
+        let mut taken: Option<(Usage, Lines)> = None;
+        let mut taken_model: Vec<(usize, u64)> = Vec::new();
+        for step in steps {
+            match step {
+                Step::Charge(plugin, input) => {
+                    charged.add(&names[plugin], &usage(input));
+                    model.push((plugin, input));
+                }
+                Step::Take => {
+                    taken = Some(charged.take_unsaved());
+                    taken_model = std::mem::take(&mut model);
+                }
+                Step::Untake => {
+                    if let Some((all, by)) = taken.take() {
+                        charged.untake(&all, by);
+                        let since = std::mem::take(&mut model);
+                        model = std::mem::take(&mut taken_model);
+                        model.extend(since);
+                    }
+                }
+            }
+            let mut folded: Lines = Vec::new();
+            for &(plugin, input) in &model {
+                add_to(&mut folded, &names[plugin], &usage(input));
+            }
+            assert_eq!(charged.unsaved_by, folded);
+        }
+    }
 }
