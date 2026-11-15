@@ -172,6 +172,186 @@ fn done_usage_gets_its_cost(tc: TestCase) {
     );
 }
 
+/// How a drawn response ends: completed, cut at its output limit, stopped
+/// for a reason the stream calls an error (a content filter, a reason it
+/// does not know, no reason at all), or completed with a block still
+/// open.
+fn terminal_frame(
+    tc: &TestCase,
+    usage: &Usage,
+) -> (Vec<serde_json::Value>, bool) {
+    let usage = json!({
+        "input_tokens": usage.input + usage.cache_read + usage.cache_write,
+        "output_tokens": usage.output,
+        "total_tokens": usage.total_tokens,
+        "input_tokens_details": {
+            "cached_tokens": usage.cache_read,
+            "cache_write_tokens": usage.cache_write,
+        },
+    });
+    let created = json!({
+        "type": "response.created",
+        "response": {"id": "resp_1"},
+    });
+    let ending = tc.draw(gs::integers::<u8>().max_value(5));
+    let (status, reason, done) = match ending {
+        0 => ("completed", None, true),
+        1 => ("incomplete", Some("max_output_tokens"), true),
+        2 => ("incomplete", Some("content_filter"), false),
+        3 => ("incomplete", Some("something_new"), false),
+        4 => ("incomplete", None, false),
+        _ => ("completed", None, false),
+    };
+    let mut frames = vec![created];
+    if ending == 5 {
+        frames.push(json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "status": "in_progress",
+                "content": [],
+            },
+        }));
+    }
+    let mut response = json!({
+        "id": "resp_1",
+        "status": status,
+        "usage": usage,
+    });
+    if let Some(reason) = reason {
+        response["incomplete_details"] = json!({"reason": reason});
+    }
+    let kind = if status == "completed" {
+        "response.completed"
+    } else {
+        "response.incomplete"
+    };
+    frames.push(json!({"type": kind, "response": response}));
+    (frames, done)
+}
+
+/// Every terminal event that carries usage carries its cost: a response
+/// that ends in an error after the model ran (a content filter, an
+/// unknown reason, a block left open) was billed for its tokens, and its
+/// `Error` is priced as a `Done` would be, at the session's tier.
+#[hegel::test(test_cases = 40)]
+fn every_terminal_usage_gets_its_cost(tc: TestCase) {
+    let model = tc.draw(gs::sampled_from(vec!["gpt-5.5", "gpt-5.4-mini"]));
+    let tier = tc.draw(gs::sampled_from(vec![None, Some("flex")]));
+    let tokens = || gs::integers::<u64>().max_value(1_000_000);
+    let usage = Usage {
+        input: tc.draw(tokens()),
+        output: tc.draw(tokens()),
+        cache_read: tc.draw(tokens()),
+        cache_write: tc.draw(tokens()),
+        reasoning: None,
+        total_tokens: tc.draw(tokens()),
+        cost: Default::default(),
+    };
+    let (frames, done) = terminal_frame(&tc, &usage);
+    let fake = FakeOpenAi::new(vec![Reply::Respond {
+        frames,
+        response_id: "resp_1".into(),
+        output_items: Vec::new(),
+    }]);
+    let mut sim = turmoil::Builder::new().build();
+    fake.install(&mut sim, "api");
+    let last: Rc<RefCell<Option<AssistantEvent>>> = Rc::default();
+    let seen = last.clone();
+    let wire = Wire {
+        service_tier: tier.map(str::to_owned),
+        ..Wire::of(model)
+    };
+    sim.client("client", async move {
+        let client = OpenAi::with_connector(SimConnector, Limits::default());
+        let settings = Settings {
+            model: model.into(),
+            ..Settings::default()
+        };
+        let mut session =
+            client.session_on(settings, move |_| wire).await.unwrap();
+        let mut response = session.respond(&hello(), 0);
+        while let Some(event) = response.next().await {
+            *seen.borrow_mut() = Some(event);
+        }
+        Ok(())
+    });
+    sim.run().unwrap();
+    let event = last.borrow_mut().take().expect("a terminal event");
+    let got = match (&event, done) {
+        (AssistantEvent::Done { usage, .. }, true)
+        | (AssistantEvent::Error { usage, .. }, false) => usage,
+        _ => panic!("unexpected terminal event {event:?}"),
+    };
+    let tier = match tier {
+        Some(_) => ServiceTier::Flex,
+        None => ServiceTier::Default,
+    };
+    assert_eq!(got.input, usage.input, "{event:?}");
+    let expected = cost::cost(find(model).unwrap(), &usage, tier);
+    assert_eq!(got.cost, expected, "{event:?}");
+}
+
+/// The property's shrunk case: a response stopped by a content filter
+/// after one cached input token ends in an `Error` that is priced for
+/// that token.
+#[test]
+fn a_filtered_response_is_priced() {
+    let usage = Usage {
+        cache_read: 1,
+        ..Usage::default()
+    };
+    let fake = FakeOpenAi::new(vec![Reply::Respond {
+        frames: vec![
+            json!({
+                "type": "response.created",
+                "response": {"id": "resp_1"},
+            }),
+            json!({"type": "response.incomplete", "response": {
+                "id": "resp_1",
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"},
+                "usage": {
+                    "input_tokens": 1,
+                    "output_tokens": 0,
+                    "total_tokens": 0,
+                    "input_tokens_details": {"cached_tokens": 1},
+                },
+            }}),
+        ],
+        response_id: "resp_1".into(),
+        output_items: Vec::new(),
+    }]);
+    let mut sim = turmoil::Builder::new().build();
+    fake.install(&mut sim, "api");
+    let last: Rc<RefCell<Option<AssistantEvent>>> = Rc::default();
+    let seen = last.clone();
+    sim.client("client", async move {
+        let client = OpenAi::with_connector(SimConnector, Limits::default());
+        let settings = Settings {
+            model: "gpt-5.5".into(),
+            ..Settings::default()
+        };
+        let mut session = client.session(settings).await.unwrap();
+        let mut response = session.respond(&hello(), 0);
+        while let Some(event) = response.next().await {
+            *seen.borrow_mut() = Some(event);
+        }
+        Ok(())
+    });
+    sim.run().unwrap();
+    let event = last.borrow_mut().take().expect("a terminal event");
+    let AssistantEvent::Error { usage: got, .. } = event else {
+        panic!("expected Error, got {event:?}");
+    };
+    let model = find("gpt-5.5").unwrap();
+    assert_eq!(got.cost, cost::cost(model, &usage, ServiceTier::Default));
+    assert!(got.cost.total > 0.0);
+}
+
 /// A warm-up sends the session's settings with no input and
 /// `generate: false`; the first real turn then continues from it, as a
 /// delta carrying the whole transcript, and the server rebuilds that

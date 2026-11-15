@@ -210,7 +210,8 @@ impl Session {
     }
 }
 
-/// The events of one response, with cost filled in on completion.
+/// The events of one response, with cost filled in on the terminal
+/// event.
 #[derive(Debug)]
 pub struct SessionResponse {
     response: Response,
@@ -219,12 +220,16 @@ pub struct SessionResponse {
 }
 
 impl SessionResponse {
-    /// The next event; `None` after the terminal event. A `Done` event's
-    /// usage carries its cost when the model is in the model table.
+    /// The next event; `None` after the terminal event. A terminal
+    /// event's usage carries its cost when the model is in the model
+    /// table: an `Error` after the model ran was billed as a `Done` is.
     pub async fn next(&mut self) -> Option<AssistantEvent> {
         let mut event = self.response.next().await?;
-        if let (AssistantEvent::Done { usage, .. }, Some(model)) =
-            (&mut event, self.model)
+        if let (
+            AssistantEvent::Done { usage, .. }
+            | AssistantEvent::Error { usage, .. },
+            Some(model),
+        ) = (&mut event, self.model)
         {
             apply(model, usage, self.tier);
         }
