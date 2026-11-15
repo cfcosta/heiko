@@ -285,12 +285,12 @@ impl Cleaner {
     }
 
     /// Puts back text a take handed over and nobody read: it is first
-    /// in the next one.
+    /// in the next one. What it said of the line still being written
+    /// stays said, so that line does not come again after it.
     pub fn give_back(&mut self, text: String) {
         if text.is_empty() {
             return;
         }
-        self.said = None;
         self.joins = None;
         for line in text.split('\n').rev() {
             self.unread += line.len() + 1;
@@ -436,6 +436,51 @@ mod tests {
         cleaner.feed(b"002\nline 1003\n");
         merged.merge(cleaner.take());
         assert_eq!(merged.text, "line 1001\nline 1002\nline 1003");
+    }
+
+    /// Property inventory: a take handed back and taken again reads as
+    /// it did the first time, so what a call could not report is not
+    /// said twice in the next one, nor lost.
+    /// Generator: text, line ends, redraws and partial lines, with
+    /// takes between chunks, so the take handed back may end in a line
+    /// still being written and follow one an earlier take left open.
+    #[hegel::test]
+    fn a_take_handed_back_reads_again_as_it_was(tc: TestCase) {
+        let chunks: Vec<Vec<&[u8]>> = tc.draw(
+            gs::vecs(
+                gs::vecs(gs::sampled_from(vec![
+                    "abc".as_bytes(),
+                    b"Password: ",
+                    b" ",
+                    b"\r\n",
+                    b"\n",
+                    b"\r",
+                    b"\x1b[K",
+                    b"x",
+                ]))
+                .max_size(8),
+            )
+            .min_size(1)
+            .max_size(5),
+        );
+        let mut cleaner = Cleaner::default();
+        for chunk in &chunks {
+            cleaner.feed(&chunk.concat());
+            let first = cleaner.take();
+            cleaner.give_back(first.text.clone());
+            assert_eq!(cleaner.take().text, first.text);
+        }
+    }
+
+    /// Shrunk from `a_take_handed_back_reads_again_as_it_was`: a prompt
+    /// with no line end, handed back, was said twice in the next take.
+    #[test]
+    fn a_prompt_handed_back_is_said_once() {
+        let mut cleaner = Cleaner::default();
+        cleaner.feed(b"abc");
+        let first = cleaner.take();
+        cleaner.give_back(first.text);
+        assert_eq!(cleaner.take().text, "abc");
     }
 
     fn text(chunks: &[&[u8]]) -> String {
