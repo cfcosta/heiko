@@ -377,11 +377,11 @@ impl Accumulator {
                 ..
             } => {
                 // An error may cut a block off mid-stream; the partial block
-                // stays in the message, as it does in pi.
+                // stays in the message, as it does in pi. It stays open, so
+                // that `cut` still drops it.
                 message.stop_reason = reason.into();
                 message.error_message = Some(error);
                 message.usage = usage;
-                self.open = None;
                 self.finished = true;
                 Ok(())
             }

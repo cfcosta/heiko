@@ -261,6 +261,112 @@ fn error_mid_block_keeps_partial_content(tc: TestCase) {
     );
 }
 
+/// A response cut off keeps only what finished: the blocks that ended,
+/// exactly, and an open text block's text as streamed when there is
+/// some. An open thinking block or tool call is dropped, so every tool
+/// call kept had its `ToolCallEnd`. An `Error` after the last event the
+/// response got changes none of it: the cut is the same with or without.
+#[hegel::test(test_cases = 500)]
+fn a_cut_holds_only_finished_blocks(tc: TestCase) {
+    let mut message = tc.draw(generators::assistant_message());
+    message.stop_reason = StopReason::Stop;
+    let events = draw_stream(&tc, &message);
+    let at = tc.draw(
+        gs::integers::<usize>()
+            .min_value(1)
+            .max_value(events.len() - 1),
+    );
+    let kept = &events[..at];
+    let ended = |e: &&AssistantEvent| {
+        matches!(
+            e,
+            AssistantEvent::TextEnd { .. }
+                | AssistantEvent::ThinkingEnd { .. }
+                | AssistantEvent::ToolCallEnd { .. }
+        )
+    };
+    let closed = kept.iter().filter(ended).count();
+    let open_text: String = kept
+        .iter()
+        .filter_map(|e| match e {
+            AssistantEvent::TextDelta { index, delta } if *index == closed => {
+                Some(delta.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let mut expected = message.content[..closed].to_vec();
+    if !open_text.is_empty() {
+        expected.push(AssistantBlock::Text(TextContent {
+            text: open_text,
+            text_signature: None,
+        }));
+    }
+
+    let accumulate = |error: bool| {
+        let mut acc = Accumulator::new();
+        for event in kept.iter().cloned() {
+            acc.push(event).unwrap();
+        }
+        if error {
+            acc.push(AssistantEvent::Error {
+                reason: ErrorReason::Error,
+                message: "cut".into(),
+                usage: Usage::default(),
+                class: heiko_ai::retry::Class::Fatal,
+            })
+            .unwrap();
+        }
+        acc.cut()
+    };
+    let error = tc.draw(gs::booleans());
+    let cut = accumulate(error);
+    match &cut {
+        Some(cut) => assert_eq!(cut.content, expected, "error: {error}"),
+        None => assert!(expected.is_empty(), "error: {error}"),
+    }
+    let tool_use = expected
+        .iter()
+        .any(|block| matches!(block, AssistantBlock::ToolCall(_)));
+    if let Some(cut) = &cut {
+        let stop = if tool_use {
+            StopReason::ToolUse
+        } else {
+            StopReason::Stop
+        };
+        assert_eq!(cut.stop_reason, stop);
+    }
+}
+
+/// The property's shrunk case, and a tool call cut the same way: an
+/// `Error` right after a block starts leaves nothing to keep, where it
+/// used to keep an empty text block, or a call with `{}` for arguments
+/// that the run would then have made.
+#[test]
+fn an_error_after_a_block_starts_leaves_nothing_to_cut() {
+    let starts = [
+        AssistantEvent::TextStart { index: 0 },
+        AssistantEvent::ToolCallStart {
+            index: 0,
+            id: "call_1".into(),
+            name: "read".into(),
+        },
+    ];
+    for opened in starts {
+        let mut acc = Accumulator::new();
+        acc.push(start()).unwrap();
+        acc.push(opened.clone()).unwrap();
+        acc.push(AssistantEvent::Error {
+            reason: ErrorReason::Error,
+            message: "cut".into(),
+            usage: Usage::default(),
+            class: heiko_ai::retry::Class::Fatal,
+        })
+        .unwrap();
+        assert_eq!(acc.cut(), None, "after {opened:?}");
+    }
+}
+
 /// Any event after the terminal event is rejected.
 #[hegel::test]
 fn events_after_terminal_are_rejected(tc: TestCase) {
