@@ -4,5 +4,6 @@
 
 mod feed;
 mod network_model;
+mod outbox;
 mod remote;
 mod save_fails;
