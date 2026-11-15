@@ -808,3 +808,130 @@ fn publication_lease_serializes_grant_before_prune_inventory() {
         "pending grant"
     );
 }
+
+/// What a test does to a store: publish bytes, prune keeping some of
+/// what is live as roots (and perhaps one already gone), or open the
+/// directory again as a new handle.
+#[derive(Debug, Clone)]
+enum Op {
+    Publish(u8, usize),
+    Prune(Vec<usize>, bool),
+    Reopen,
+}
+
+hegel::pretty_print_as_debug!(Op);
+
+#[hegel::composite]
+fn op(tc: &TestCase) -> Op {
+    match tc.draw(gs::integers::<u8>().max_value(3)) {
+        0 | 1 => Op::Publish(
+            tc.draw(gs::integers::<u8>()),
+            tc.draw(gs::integers::<usize>().max_value(14)),
+        ),
+        2 => Op::Prune(
+            tc.draw(
+                gs::vecs(gs::integers::<usize>().max_value(7)).max_size(5),
+            ),
+            tc.draw(gs::booleans()),
+        ),
+        _ => Op::Reopen,
+    }
+}
+
+/// A prune keeps exactly its roots and what was published after it;
+/// what it removes is what it reports, byte for byte; and the total
+/// quota admits a publication exactly when it fits beside what is
+/// live. A prune given a root that is gone already fails and removes
+/// nothing. Every live artifact reads back whole, across reopening.
+#[hegel::test(test_cases = 100)]
+fn an_artifact_prune_keeps_the_roots_and_what_came_after(tc: TestCase) {
+    let quotas = Quotas {
+        max_artifact_bytes: 12,
+        total_bytes: 30,
+    };
+    let ops: Vec<Op> = tc.draw(gs::vecs(op()).max_size(14));
+    let (directory, mut bytes) = storage(quotas);
+    let never = CancellationToken::new();
+    let mut live: Vec<(Artifact, Vec<u8>)> = Vec::new();
+    let mut gone: Vec<Artifact> = Vec::new();
+    for op in ops {
+        match op {
+            Op::Publish(byte, size) => {
+                let input = vec![byte; size];
+                let held: u64 =
+                    live.iter().map(|(a, _)| a.size_bytes()).sum();
+                let published =
+                    bytes.publish_reader(Cursor::new(input.clone()), &never);
+                if size as u64 > quotas.max_artifact_bytes {
+                    assert!(matches!(published, Err(Error::ArtifactTooLarge)));
+                } else if held + size as u64 > quotas.total_bytes {
+                    assert!(
+                        matches!(published, Err(Error::TotalQuotaExceeded)),
+                        "{size} beside {held}: {published:?}"
+                    );
+                } else {
+                    let artifact = published.unwrap();
+                    assert_eq!(artifact.size_bytes(), size as u64);
+                    live.push((artifact, input));
+                }
+            }
+            Op::Prune(picks, with_gone) => {
+                let mut roots: Vec<Artifact> = picks
+                    .iter()
+                    .filter_map(|at| live.get(*at).map(|(a, _)| a.clone()))
+                    .collect();
+                let dead = gone.first().filter(|_| with_gone).cloned();
+                roots.extend(dead.clone());
+                let lease = bytes.lock_publication().unwrap();
+                let report = bytes.prune_with_roots(roots.clone(), &lease);
+                drop(lease);
+                if dead.is_some() {
+                    assert!(matches!(report, Err(Error::InvalidRoot)));
+                } else {
+                    let (kept, removed): (Vec<_>, Vec<_>) =
+                        live.drain(..).partition(|(artifact, _)| {
+                            roots.iter().any(|root| root.id() == artifact.id())
+                        });
+                    let report = report.unwrap();
+                    assert_eq!(report.removed_objects, removed.len() as u64);
+                    assert_eq!(
+                        report.reclaimed_bytes,
+                        removed.iter().map(|(a, _)| a.size_bytes()).sum::<u64>()
+                    );
+                    gone.extend(removed.into_iter().map(|(a, _)| a));
+                    live = kept;
+                }
+            }
+            Op::Reopen => {
+                bytes = Bytes::new(directory.path(), quotas).unwrap();
+            }
+        }
+        let mut on_disk = objects(&directory);
+        on_disk.sort();
+        let mut want: Vec<String> = live
+            .iter()
+            .map(|(artifact, _)| format!("{}.blob", artifact.id()))
+            .collect();
+        want.sort();
+        assert_eq!(on_disk, want);
+        for (artifact, input) in &live {
+            let range = bytes
+                .read_range(
+                    artifact,
+                    0,
+                    MAX_RANGE_BYTES,
+                    Encoding::Base64,
+                    &never,
+                )
+                .unwrap();
+            assert_eq!(range.data, STANDARD.encode(input));
+            assert!(range.complete);
+        }
+        for artifact in &gone {
+            assert!(matches!(
+                bytes.read_range(artifact, 0, 1, Encoding::Base64, &never),
+                Err(Error::MissingArtifact)
+            ));
+        }
+    }
+}
