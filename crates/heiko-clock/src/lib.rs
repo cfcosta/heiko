@@ -113,9 +113,34 @@ pub fn day(clock: &dyn Clock, at: i64) -> String {
 }
 
 /// When the local day `at` falls on began, in seconds since the epoch.
+///
+/// The offset is the one at midnight, not at `at`'s: on the day the
+/// clocks change, `at`'s is an hour out. Where the clocks skip over
+/// midnight, the day begins when they change.
 pub fn midnight(clock: &dyn Clock, at: i64) -> i64 {
-    let offset = i64::from(clock.offset(at));
-    local_days(at, clock.offset(at)) * DAY - offset
+    let days = local_days(at, clock.offset(at));
+    let wall = days * DAY;
+    let in_day = |time: i64| local_days(time, clock.offset(time)) >= days;
+    let guess = wall - i64::from(clock.offset(at));
+    let midnight = wall - i64::from(clock.offset(guess));
+    if midnight + i64::from(clock.offset(midnight)) == wall {
+        return midnight;
+    }
+    // No 00:00 that day: the day began between the guess, still the
+    // day before, and the second guess, which is that day.
+    let (mut before, mut after) = (guess.min(midnight), guess.max(midnight));
+    if in_day(before) || !in_day(after) {
+        return midnight;
+    }
+    while after - before > 1 {
+        let half = before + (after - before) / 2;
+        if in_day(half) {
+            after = half;
+        } else {
+            before = half;
+        }
+    }
+    after
 }
 
 /// `at` as the store writes times, in UTC
@@ -461,6 +486,122 @@ mod tests {
             gs::text().alphabet("0123456789-+: ").max_size(24),
             gs::text().max_size(24),
         ))
+    }
+
+    /// A clock whose offset is `before` until `change`, then `after`:
+    /// one change of the clocks, as on a daylight-saving day.
+    #[derive(Debug)]
+    struct StepClock {
+        change: i64,
+        before: i32,
+        after: i32,
+    }
+
+    hegel::pretty_print_as_debug!(StepClock);
+
+    impl Clock for StepClock {
+        fn now(&self) -> i64 {
+            self.change
+        }
+
+        fn offset(&self, at: i64) -> i32 {
+            if at < self.change {
+                self.before
+            } else {
+                self.after
+            }
+        }
+    }
+
+    impl StepClock {
+        /// The instants whose local time is `wall`: none in a gap, two
+        /// in an hour the clocks repeat.
+        fn instants(&self, wall: i64) -> Vec<i64> {
+            [self.before, self.after]
+                .into_iter()
+                .map(|offset| wall - i64::from(offset))
+                .filter(|at| wall == at + i64::from(self.offset(*at)))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        }
+    }
+
+    /// A time, and a clock that changes once within two days of it, a
+    /// whole minute, by a step of an hour or any number of quarter
+    /// hours, within 14 hours of UTC.
+    #[hegel::composite]
+    fn step_clock(tc: &TestCase) -> (i64, StepClock) {
+        let at = tc.draw(
+            gs::integers::<i64>()
+                .min_value(-4_000_000_000)
+                .max_value(8_000_000_000),
+        );
+        let minutes =
+            tc.draw(gs::integers::<i64>().min_value(-2880).max_value(2880));
+        let before =
+            tc.draw(gs::integers::<i32>().min_value(-56).max_value(56));
+        let step = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![-4_i32, 4]),
+            gs::integers::<i32>().min_value(-112).max_value(112),
+        ));
+        let after = (before + step).clamp(-56, 56);
+        let change = at - at.rem_euclid(60) + minutes * 60;
+        let clock = StepClock {
+            change,
+            before: before * 900,
+            after: after * 900,
+        };
+        (at, clock)
+    }
+
+    /// Under a clock that changes once: the local day `at` falls on
+    /// begins at its midnight, at or before `at`, and the second before
+    /// is another day; where that day has a 00:00, midnight reads it.
+    #[hegel::test(test_cases = 1000)]
+    fn midnight_is_midnight_when_the_clocks_change(tc: TestCase) {
+        let (at, clock) = tc.draw(step_clock());
+        let midnight = midnight(&clock, at);
+        let today = day(&clock, at);
+        assert!(midnight <= at, "{midnight} {at}");
+        assert_eq!(day(&clock, midnight), today);
+        assert_ne!(day(&clock, midnight - 1), today);
+        let wall = local_days(at, clock.offset(at)) * DAY;
+        if !clock.instants(wall).is_empty() {
+            assert_eq!(local(&clock, midnight), format!("{today} 00:00"));
+        }
+    }
+
+    /// Central Europe goes to summer time at 01:00 UTC on 2026-03-29:
+    /// that day began at 23:00 UTC the day before, an hour east of UTC,
+    /// not at 22:00, which is still 2026-03-28 23:00 there.
+    #[test]
+    fn midnight_is_midnight_on_the_day_summer_time_begins() {
+        let days = days_from_civil(2026, 3, 29).unwrap();
+        let clock = StepClock {
+            change: days * DAY + 3600,
+            before: 3600,
+            after: 7200,
+        };
+        let at = days * DAY + 12 * 3600;
+        assert_eq!(midnight(&clock, at), days * DAY - 3600);
+        assert_eq!(local(&clock, midnight(&clock, at)), "2026-03-29 00:00");
+    }
+
+    /// Under a clock that changes once: a local time reads back as a
+    /// time it names, and as the minute it was written from where only
+    /// one time has that name.
+    #[hegel::test(test_cases = 1000)]
+    fn local_times_read_back_when_the_clocks_change(tc: TestCase) {
+        let (at, clock) = tc.draw(step_clock());
+        let minute = at - at.rem_euclid(60);
+        let written = local(&clock, at);
+        let read = parse_local(&clock, &written).unwrap();
+        assert_eq!(local(&clock, read), written, "{read}");
+        let wall = minute + i64::from(clock.offset(minute));
+        if clock.instants(wall).len() == 1 {
+            assert_eq!(read, minute, "{written}");
+        }
     }
 
     /// Cases the properties found or guard: signed and short fields,
