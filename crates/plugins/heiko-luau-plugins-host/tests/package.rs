@@ -345,3 +345,52 @@ fn a_manifest_with_a_del_reads_back() {
     assert_eq!(read.name, "\u{7f}");
     assert_eq!(read.description, "\u{7f}");
 }
+
+/// Two packages heiko reads apart have two digests: even where one's
+/// module holds a NUL and the path of the next, written as the digest
+/// frames them, so that its text runs on into what the other has as
+/// that next module.
+#[hegel::test(test_cases = 200)]
+fn a_package_digest_tells_packages_apart(tc: hegel::TestCase) {
+    let text = || gs::text().alphabet("x\0/.").max_size(6);
+    let names: Vec<&str> = tc.draw(gs::subsequences(vec!["a", "b", "c"]));
+    let mut first = Files::named("greet");
+    first.source = tc.draw(text());
+    for name in &names {
+        first.libs.insert((*name).to_owned(), tc.draw(text()));
+    }
+    let mut second = first.clone();
+    if names.len() >= 2 {
+        // The first two modules spliced into one, as the framing writes
+        // them.
+        let (a, b) = (names[0], names[1]);
+        let tail = second.libs.remove(b).unwrap();
+        let joined = second.libs.get_mut(a).unwrap();
+        joined.push_str(&format!("\0src/{b}.luau\0{tail}"));
+    } else {
+        // Or the entry run on into a module's path.
+        let tail = second.source.clone();
+        second.source = String::new();
+        second.libs.clear();
+        second.source.push_str(&format!("{tail}\0src/a.luau\0"));
+        if let Some(name) = names.first() {
+            second.libs.insert((*name).to_owned(), String::new());
+        }
+    }
+    let same = first.source == second.source
+        && first.libs == second.libs
+        && first.tests == second.tests;
+    assert_eq!(first.digest() == second.digest(), same);
+}
+
+/// A module `a` of `"\0src/b.luau\0"` is not modules `a` and `b`, both
+/// empty.
+#[test]
+fn a_nul_in_a_module_does_not_make_another() {
+    let mut two = Files::named("greet");
+    two.libs.insert("a".into(), String::new());
+    two.libs.insert("b".into(), String::new());
+    let mut one = Files::named("greet");
+    one.libs.insert("a".into(), "\0src/b.luau\0".into());
+    assert_ne!(one.digest(), two.digest());
+}

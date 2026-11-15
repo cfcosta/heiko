@@ -296,11 +296,12 @@ impl Files {
     /// The digest of what heiko reads of the folder: what names a version.
     pub fn digest(&self) -> String {
         let mut hasher = Sha256::new();
+        // Each part after its length, so no text runs on into the next.
         let mut add = |path: &str, text: &str| {
-            hasher.update(path.as_bytes());
-            hasher.update([0]);
-            hasher.update(text.as_bytes());
-            hasher.update([0]);
+            for part in [path, text] {
+                hasher.update((part.len() as u64).to_le_bytes());
+                hasher.update(part.as_bytes());
+            }
         };
         let manifest = &self.manifest;
         add(
