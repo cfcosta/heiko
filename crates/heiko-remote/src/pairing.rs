@@ -347,7 +347,7 @@ fn unescape(text: &str) -> Result<String, ParseError> {
 
 #[cfg(test)]
 mod tests {
-    use hegel::{TestCase, generators as gs};
+    use hegel::{Generator as _, TestCase, generators as gs};
 
     use super::*;
 
@@ -620,6 +620,149 @@ mod tests {
         let bare = Address::typed(&v6);
         assert!(bare.is_ok(), "{v6}");
         assert_eq!(Address::typed(&format!("[{v6}]")), bare, "{v6}");
+    }
+
+    /// A host as [`Address`] takes one: letters, digits and `-._:`, so
+    /// often with a colon in a name that is no IPv6 address ("a:b").
+    #[hegel::composite]
+    fn odd_host(tc: &TestCase) -> String {
+        let chars: Vec<char> = "ab9-._:".chars().collect();
+        let host: Vec<char> =
+            tc.draw(gs::vecs(gs::sampled_from(chars)).min_size(1).max_size(8));
+        host.into_iter().collect()
+    }
+
+    /// An address reads back from its text and from its JSON as the
+    /// address it was, for any host an address can have.
+    #[hegel::test(test_cases = 500)]
+    #[hegel::explicit_test_case(host = "a:b".to_owned(), port = 1_u16)]
+    fn an_address_round_trips_through_text_and_serde(tc: TestCase) {
+        let host = tc.draw(hegel::one_of!(
+            odd_host(),
+            address().map(|address| address.host)
+        ));
+        let port = tc.draw(gs::integers::<u16>().min_value(1));
+        let address = Address { host, port };
+        let text = address.to_string();
+        assert_eq!(text.parse(), Ok(address.clone()), "{text}");
+        let json = serde_json::to_value(&address).unwrap();
+        assert_eq!(json, serde_json::json!(text));
+        let back: Address = serde_json::from_value(json).unwrap();
+        assert_eq!(back, address);
+    }
+
+    /// One way to write a parameter's value, as a code from some other
+    /// writer might: escaped as heiko does, with lowercase hex, with
+    /// `+` for a space, or with what needs no escape left bare.
+    fn written(tc: &TestCase, value: &str) -> String {
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => escape(value),
+            1 => escape(value)
+                .split('%')
+                .enumerate()
+                .map(|(i, piece)| match i {
+                    0 => piece.to_owned(),
+                    _ => {
+                        let (hex, rest) = piece.split_at(2);
+                        format!("%{}{rest}", hex.to_lowercase())
+                    }
+                })
+                .collect(),
+            2 => escape(value).replace("%20", "+"),
+            _ => value
+                .chars()
+                .map(|c| match c {
+                    '%' | '&' | '=' | '+' | '#' | '?' => escape(&c.to_string()),
+                    c if c.is_whitespace() || c.is_control() => {
+                        escape(&c.to_string())
+                    }
+                    c => c.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    /// A pairing code's text as another writer might send it: its
+    /// parameters in any order, some written twice, some unknown, empty
+    /// pairs between them, the fingerprint and secret in any case and
+    /// the secret with or without its dash and spaces.
+    #[hegel::composite]
+    fn code_text(tc: &TestCase) -> String {
+        let address = tc.draw(address());
+        let hex: String = Fingerprint(
+            tc.draw(gs::vecs(gs::integers::<u8>()).min_size(32).max_size(32))
+                .try_into()
+                .unwrap(),
+        )
+        .to_hex();
+        let alphabet: Vec<char> = PairingSecret::ALPHABET.chars().collect();
+        let mut params = Vec::new();
+        for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(2)) {
+            let host: String = tc.draw(gs::text().min_size(1).max_size(8));
+            params.push(format!("host={}", written(tc, &host)));
+        }
+        for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(2)) {
+            let fp = match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => hex.clone(),
+                1 => hex.to_uppercase(),
+                _ => hex
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| match i % 3 {
+                        0 => c.to_ascii_uppercase(),
+                        _ => c,
+                    })
+                    .collect(),
+            };
+            params.push(format!("fp={fp}"));
+        }
+        for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(2)) {
+            let secret: String = tc
+                .draw(
+                    gs::vecs(gs::sampled_from(alphabet.clone()))
+                        .min_size(8)
+                        .max_size(8),
+                )
+                .into_iter()
+                .collect();
+            let typed = match tc.draw(gs::integers::<u8>().max_value(3)) {
+                0 => secret.clone(),
+                1 => format!("{}-{}", &secret[..4], &secret[4..]),
+                2 => secret.to_lowercase(),
+                _ => format!("{} {}", &secret[..4], &secret[4..]),
+            };
+            params.push(format!("code={}", written(tc, &typed)));
+        }
+        for _ in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
+            params.push(
+                tc.draw(gs::sampled_from(vec![
+                    "v=2".to_owned(),
+                    "x".to_owned(),
+                    String::new(),
+                    "name=%41".to_owned(),
+                ])),
+            );
+        }
+        let order: Vec<usize> =
+            tc.draw(gs::permutations((0..params.len()).collect::<Vec<_>>()));
+        let query: Vec<&str> =
+            order.iter().map(|i| params[*i].as_str()).collect();
+        let slash = if tc.draw(gs::booleans()) { "/" } else { "" };
+        format!("{SCHEME}://{address}{slash}?{}", query.join("&"))
+    }
+
+    /// A code that reads writes back as text that reads as the same
+    /// code: what heiko writes of it is a fixed point of reading, for
+    /// codes another writer wrote in any way the reader takes.
+    #[hegel::test(test_cases = 500)]
+    fn a_parsed_pairing_code_is_a_fixed_point(tc: TestCase) {
+        let text = tc.draw(code_text());
+        let Ok(code) = text.parse::<PairingCode>() else {
+            panic!("{text:?} does not read");
+        };
+        let again = code.to_string();
+        assert_eq!(again.parse(), Ok(code.clone()), "{text:?} as {again:?}");
+        assert_eq!(again.parse::<PairingCode>().unwrap().to_string(), again);
     }
 
     /// "[fd7a::1]" is an IPv6 address on the default port, not the host
