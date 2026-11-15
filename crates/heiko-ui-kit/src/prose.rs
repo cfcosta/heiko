@@ -262,23 +262,30 @@ enum Mark {
 }
 
 /// Splits text into plain, `**bold**` and `` `code` `` spans. Marks
-/// inside code stay literal; an unclosed mark is plain text.
+/// inside code stay literal; an unclosed mark is plain text, and what
+/// follows it is read on.
 fn spans(text: &str) -> Vec<(String, Mark)> {
     let mut spans = Vec::new();
+    let mut plain = String::new();
     let mut rest = text;
-    while !rest.is_empty() {
+    loop {
         let code = rest.find('`');
         let bold = rest.find("**");
-        let (at, mark, open, close) = match (code, bold) {
-            (Some(c), Some(b)) if b < c => (b, Mark::Bold, 2, "**"),
-            (Some(c), _) => (c, Mark::Code, 1, "`"),
-            (None, Some(b)) => (b, Mark::Bold, 2, "**"),
+        let (at, mark, close) = match (code, bold) {
+            (Some(c), Some(b)) if b < c => (b, Mark::Bold, "**"),
+            (Some(c), _) => (c, Mark::Code, "`"),
+            (None, Some(b)) => (b, Mark::Bold, "**"),
             (None, None) => break,
         };
-        let inner = &rest[at + open..];
-        let Some(end) = inner.find(close) else { break };
-        if at > 0 {
-            spans.push((rest[..at].to_owned(), Mark::Plain));
+        let inner = &rest[at + close.len()..];
+        let Some(end) = inner.find(close) else {
+            plain.push_str(&rest[..at + close.len()]);
+            rest = inner;
+            continue;
+        };
+        plain.push_str(&rest[..at]);
+        if !plain.is_empty() {
+            spans.push((std::mem::take(&mut plain), Mark::Plain));
         }
         // Code chips get a thin space of padding on each side.
         let body = &inner[..end];
@@ -288,8 +295,9 @@ fn spans(text: &str) -> Vec<(String, Mark)> {
         });
         rest = &inner[end + close.len()..];
     }
-    if !rest.is_empty() {
-        spans.push((rest.to_owned(), Mark::Plain));
+    plain.push_str(rest);
+    if !plain.is_empty() {
+        spans.push((plain, Mark::Plain));
     }
     spans
 }
@@ -499,5 +507,39 @@ mod tests {
 
         assert_eq!(found, expected, "description: {description:?}");
         assert_eq!(rewrite(&found), rendered, "description: {description:?}");
+    }
+
+    /// An unclosed `**` before a code chip leaves the chip: bold was
+    /// tried first, found no `**` to close it, and the scan stopped.
+    #[test]
+    fn an_unclosed_bold_keeps_the_code_after_it() {
+        let chip = |body: &str| (format!("\u{2009}{body}\u{2009}"), Mark::Code);
+        assert_eq!(
+            spans("**a `x`"),
+            [("**a ".to_owned(), Mark::Plain), chip("x")]
+        );
+        assert_eq!(spans("**``"), [("**".to_owned(), Mark::Plain), chip("")]);
+    }
+
+    /// `**`, plain text, then any text with no `*`: the unclosed `**` and
+    /// the plain text after it are one plain span, and the rest splits
+    /// as it does on its own, its first plain span joined to that one.
+    #[hegel::test(test_cases = 500)]
+    fn an_unclosed_bold_leaves_later_marks_alone(tc: hegel::TestCase) {
+        let plain: String = tc.draw(plain_fragment());
+        let rest: String = tc
+            .draw(
+                gs::vecs(gs::sampled_from(vec!["a", " ", "`", "é", "b c"]))
+                    .max_size(12),
+            )
+            .concat();
+        let mut expected = vec![(format!("**{plain}"), Mark::Plain)];
+        for (body, mark) in spans(&rest) {
+            match mark {
+                Mark::Plain => append_expected_plain(&mut expected, &body),
+                _ => expected.push((body, mark)),
+            }
+        }
+        assert_eq!(spans(&format!("**{plain}{rest}")), expected, "{rest:?}");
     }
 }
