@@ -589,3 +589,62 @@ async fn a_killed_process_is_not_told_of() {
     t.processes.terminate_all();
     assert_eq!(told_once_watchers_end(t.exec, ended).await, []);
 }
+
+/// Command output is the longest in-order run of chunks: updates that
+/// carry the output's chunks, through `chunk_details`, in any order and
+/// any number of times, draw the chunks from the first up to the first
+/// one that never came after its predecessor, in order; a chunk that
+/// came already, or came too early, changes nothing. The model folds
+/// the deliveries with the next chunk it waits for. Deliveries mostly
+/// run forward, with repeats and skips, so the prefix is long.
+#[hegel::test(test_cases = 500)]
+fn command_output_is_the_longest_in_order_run_of_chunks(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+    use heiko_tools::ui::term::TermOutput;
+    use heiko_tools_host::exec::chunk_details;
+
+    let chunks: Vec<Vec<u8>> = tc.draw(
+        gs::vecs(gs::vecs(gs::integers::<u8>()).max_size(4))
+            .min_size(1)
+            .max_size(6),
+    );
+    let mut deliveries: Vec<usize> = Vec::new();
+    let mut at = 0usize;
+    for _ in 0..tc.draw(gs::integers::<usize>().max_value(12)) {
+        match tc.draw(gs::integers::<u8>().max_value(5)) {
+            0 => at = at.saturating_sub(1),
+            1 => at += 2,
+            2 => {}
+            _ => at += 1,
+        }
+        at = at.min(chunks.len() - 1);
+        deliveries.push(at);
+    }
+
+    let mut expected = Vec::new();
+    let mut next = 0;
+    for &seq in &deliveries {
+        if seq == next {
+            expected.extend_from_slice(&chunks[seq]);
+            next += 1;
+        }
+    }
+    let data = heiko_ui_plugin::CallData {
+        updates: deliveries
+            .iter()
+            .map(|&seq| chunk_details(seq as u64, &chunks[seq]))
+            .collect(),
+        ..Default::default()
+    };
+    let output = TermOutput::of(&data, false);
+    assert_eq!(
+        output.as_ref().map(|output| output.bytes.as_slice()),
+        (next > 0).then_some(expected.as_slice()),
+        "{deliveries:?}"
+    );
+    if let Some(output) = output {
+        assert_eq!(output.next_seq, next as u64);
+    }
+}
