@@ -1,8 +1,10 @@
 //! Reading unified diffs back into lines.
 
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator as _};
 use similar::TextDiff;
-use heiko_ui_kit::diff::{DiffKind, DiffLine, SQUARES, parse, squares};
+use heiko_ui_kit::diff::{
+    DiffKind, DiffLine, SQUARES, line_numbers, parse, squares,
+};
 
 /// Lines that look like diff headers once a sign is put in front.
 const LINES: [&str; 8] = ["-- a", "--", "++b", "+", "@@ x", "a", "", "\\ c"];
@@ -42,6 +44,62 @@ fn a_whole_file_diff_gives_back_both_sides(tc: hegel::TestCase) {
     }
     assert_eq!(side(&lines, DiffKind::Added), old, "{diff}");
     assert_eq!(side(&lines, DiffKind::Removed), new, "{diff}");
+}
+
+/// Diff line numbers point at the right line in each version, across
+/// hunks: an added or unchanged line's number is where its text is in
+/// the new file, a removed line's where it is in the old. The oracle is
+/// the two files the diff was made from. Generator: files of up to 24
+/// lines, numbered so that most differ, with lines that look like
+/// headers among them, diffed with a context of 0 to 2 lines, so that a
+/// diff has several hunks, some of one side only.
+#[hegel::test(test_cases = 300)]
+fn diff_line_numbers_point_at_their_line_in_each_version(
+    tc: hegel::TestCase,
+) {
+    let line = || {
+        hegel::one_of!(
+            gs::integers::<usize>().max_value(LINES.len() - 1).map(|i| {
+                LINES[i].to_owned()
+            }),
+            gs::integers::<u8>().max_value(30).map(|n| format!("line {n}")),
+        )
+    };
+    let old: Vec<String> = tc.draw(gs::vecs(line()).max_size(24));
+    let mut new = old.clone();
+    for _ in 0..tc.draw(gs::integers::<usize>().max_value(4)) {
+        let at = tc.draw(gs::integers::<usize>().max_value(new.len()));
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 if at < new.len() => {
+                new.remove(at);
+            }
+            1 if at < new.len() => new[at] = tc.draw(line()),
+            _ => new.insert(at, tc.draw(line())),
+        }
+    }
+    let file = |lines: &[String]| -> String {
+        lines.iter().map(|line| format!("{line}\n")).collect()
+    };
+    let radius = tc.draw(gs::integers::<usize>().max_value(2));
+    let diff = TextDiff::from_lines(file(&old), file(&new))
+        .unified_diff()
+        .context_radius(radius)
+        .header("a", "b")
+        .to_string();
+    let lines = parse(&diff);
+    let numbers = line_numbers(&diff);
+    assert_eq!(lines.len(), numbers.len());
+    for (line, number) in lines.iter().zip(numbers) {
+        let version = match line.kind {
+            DiffKind::Removed => &old,
+            DiffKind::Added | DiffKind::Context => &new,
+        };
+        assert_eq!(
+            version.get(number as usize - 1),
+            Some(&line.text),
+            "{line:?} at {number} in\n{diff}"
+        );
+    }
 }
 
 /// A count of lines, mostly small so that the shares tie, sometimes
