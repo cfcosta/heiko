@@ -216,8 +216,9 @@ impl Cleaner {
             // Erase in line: to the end, to the start, all.
             'K' => match n().unwrap_or(0) {
                 0 => self.line.truncate(self.col),
+                // Through the cursor's own cell, as ECMA-48 has it.
                 1 => {
-                    let to = self.col.min(self.line.len());
+                    let to = (self.col + 1).min(self.line.len());
                     self.line[..to].fill(' ');
                 }
                 _ => self.line.clear(),
@@ -481,6 +482,93 @@ mod tests {
         let first = cleaner.take();
         cleaner.give_back(first.text);
         assert_eq!(cleaner.take().text, "abc");
+    }
+
+    /// What a terminal shows of `bytes`, by ECMA-48, for the few
+    /// controls [`Cleaner`] applies: one cell a column, the cursor's
+    /// column, and nothing else. Lines are joined as a take joins them.
+    fn screen(bytes: &[u8]) -> String {
+        use std::collections::BTreeMap;
+        let mut lines = Vec::new();
+        let mut cells = BTreeMap::<usize, char>::new();
+        let mut col = 0usize;
+        let mut rest = std::str::from_utf8(bytes).expect("UTF-8");
+        while let Some(c) = rest.chars().next() {
+            rest = &rest[c.len_utf8()..];
+            match c {
+                '\n' => {
+                    let end = cells.keys().last().map_or(0, |&k| k + 1);
+                    let line: String = (0..end)
+                        .map(|k| cells.get(&k).copied().unwrap_or(' '))
+                        .collect();
+                    lines.push(line.trim_end().to_owned());
+                    cells.clear();
+                    col = 0;
+                }
+                '\r' => col = 0,
+                '\u{8}' => col = col.saturating_sub(1),
+                '\t' => col = col - col % 8 + 8,
+                '\u{1b}' => {
+                    let body = rest.strip_prefix('[').expect("CSI");
+                    let end = body
+                        .find(|c: char| c.is_ascii_alphabetic())
+                        .expect("final byte");
+                    let n: Option<usize> = body[..end].parse().ok();
+                    // A missing or zero count moves one cell.
+                    let moves = n.unwrap_or(1).max(1);
+                    match &body[end..=end] {
+                        "C" => col += moves,
+                        "D" => col = col.saturating_sub(moves),
+                        "G" => col = moves - 1,
+                        // Erase in line: from the cursor to the end, from
+                        // the start through the cursor, or all of it.
+                        "K" => match n.unwrap_or(0) {
+                            0 => cells.retain(|&k, _| k < col),
+                            1 => cells.retain(|&k, _| k > col),
+                            _ => cells.clear(),
+                        },
+                        other => panic!("no model for {other}"),
+                    }
+                    rest = &body[end + 1..];
+                }
+                c => {
+                    cells.insert(col, c);
+                    col += 1;
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// Property inventory: the cleaner's text is what a terminal shows,
+    /// by a naive model of ECMA-48 over `\r`, `\b`, tabs, cursor left,
+    /// right and to column, and the three erases in line.
+    /// Generator: short text and those controls, with counts of none,
+    /// zero and more, so erases land before, on and past the line's end.
+    #[hegel::test]
+    fn the_text_is_what_a_terminal_shows(tc: TestCase) {
+        let pieces: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                "a", "b", "c", "é", " ", "\r", "\x08", "\t", "\n",
+                "\x1b[C", "\x1b[2C", "\x1b[D", "\x1b[0D", "\x1b[2D",
+                "\x1b[G", "\x1b[3G", "\x1b[K", "\x1b[0K", "\x1b[1K",
+                "\x1b[2K",
+            ]))
+            .max_size(30),
+        );
+        let mut bytes = pieces.concat().into_bytes();
+        bytes.push(b'\n');
+        let mut cleaner = Cleaner::default();
+        cleaner.feed(&bytes);
+        assert_eq!(cleaner.take().text, screen(&bytes));
+    }
+
+    /// Shrunk from `the_text_is_what_a_terminal_shows`: erasing to the
+    /// start of the line takes the cell under the cursor too.
+    #[test]
+    fn erase_to_the_start_takes_the_cursors_cell() {
+        assert_eq!(text(&[b"a\r\x1b[1K\n"]), "");
+        assert_eq!(text(&[b"abc\x1b[2D\x1b[1K\n"]), "  c");
     }
 
     fn text(chunks: &[&[u8]]) -> String {
