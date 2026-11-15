@@ -5,3 +5,4 @@
 mod feed;
 mod network_model;
 mod remote;
+mod save_fails;

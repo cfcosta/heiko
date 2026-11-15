@@ -314,27 +314,31 @@ impl State {
                     self.hello(conn, hello, out).await
                 }
                 Command::Up { conn, id, body } => self.up(conn, id, body).await,
-                Command::Closed(conn) => {
-                    self.feed.leave(conn);
-                    let Some(closed) = self.conns.remove(&conn) else {
-                        continue;
-                    };
-                    // A phone that came back on a new connection before
-                    // its old one closed is still there.
-                    if !self
-                        .conns
-                        .values()
-                        .any(|other| other.device == closed.device)
-                    {
-                        let _ = self.events.send(ServerEvent::Left {
-                            device: closed.device,
-                        });
-                    }
-                }
+                Command::Closed(conn) => self.leave(conn),
             }
         }
         // Dropping the connections' senders closes them; the listener
         // sees the commands closed and stops.
+    }
+
+    /// Connection `conn` is gone: nothing more is sent on it or taken
+    /// from it.
+    fn leave(&mut self, conn: ConnId) {
+        self.feed.leave(conn);
+        let Some(closed) = self.conns.remove(&conn) else {
+            return;
+        };
+        // A phone that came back on a new connection before its old one
+        // closed is still there.
+        if !self
+            .conns
+            .values()
+            .any(|other| other.device == closed.device)
+        {
+            let _ = self.events.send(ServerEvent::Left {
+                device: closed.device,
+            });
+        }
     }
 
     fn broadcast(&mut self, body: Value) {
@@ -431,16 +435,19 @@ impl State {
     /// A phone's request: taken once, however often it comes, and
     /// answered each time, so the phone stops sending it. Taking it is
     /// saved before it is answered. One from a phone revoked is neither.
-    async fn up(&self, conn: ConnId, up: u64, body: Value) {
+    async fn up(&mut self, conn: ConnId, up: u64, body: Value) {
         let Some(Conn { device: id, out }) = self.conns.get(&conn) else {
             return;
         };
-        let (taken, device) = {
+        let (id, out) = (id.clone(), out.clone());
+        let (taken, before, device) = {
             let mut devices = self.devices.lock();
-            let taken = devices.take(id, up);
+            let before = devices.last_up(&id);
+            let taken = devices.take(&id, up);
             (
                 taken,
-                devices.list().into_iter().find(|device| &device.id == id),
+                before,
+                devices.list().into_iter().find(|device| device.id == id),
             )
         };
         // Revoked since it connected, its connection about to close: not
@@ -449,7 +456,14 @@ impl State {
             return;
         };
         if taken && self.devices.save().await.is_err() {
-            // Not saved: not answered, so the phone sends it again.
+            // Not saved: not taken after all, and not answered. Nothing
+            // after it on this connection is taken either, or answering
+            // a later one would tell the phone this one was taken: the
+            // connection closes, and the phone sends them all again, in
+            // order, on its next.
+            self.devices.lock().untake(&id, before);
+            close(&out);
+            self.leave(conn);
             return;
         }
         if taken {

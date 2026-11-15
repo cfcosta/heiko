@@ -204,6 +204,24 @@ impl Devices {
         true
     }
 
+    /// The number of the last request taken from phone `id`.
+    pub(crate) fn last_up(&self, id: &str) -> Option<u64> {
+        self.list
+            .iter()
+            .find(|stored| stored.device.id == id)
+            .and_then(|stored| stored.last_up)
+    }
+
+    /// Puts back phone `id`'s last request taken as it was `before` a
+    /// [`Devices::take`] that could not be saved.
+    pub(crate) fn untake(&mut self, id: &str, before: Option<u64>) {
+        if let Some(stored) =
+            self.list.iter_mut().find(|stored| stored.device.id == id)
+        {
+            stored.last_up = before;
+        }
+    }
+
     pub(crate) fn rename(&mut self, id: &str, name: &str) -> bool {
         let Some(stored) =
             self.list.iter_mut().find(|stored| stored.device.id == id)
