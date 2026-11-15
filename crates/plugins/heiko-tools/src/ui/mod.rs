@@ -1072,6 +1072,78 @@ mod tests {
         assert_eq!(grep_lines(&ended("bad pattern", None, true)), None);
     }
 
+    /// Whether `path` holds a separator, a number, the same separator
+    /// and a space: then a line under it reads two ways.
+    fn reads_two_ways(path: &str) -> bool {
+        [':', '-'].into_iter().any(|sep| {
+            path.match_indices(sep).any(|(at, _)| {
+                let rest = &path[at + 1..];
+                let digits =
+                    rest.chars().take_while(char::is_ascii_digit).count();
+                digits > 0
+                    && rest[digits..].starts_with(sep)
+                    && rest[digits + 1..].starts_with(' ')
+            })
+        })
+    }
+
+    /// A line as grep writes it (heiko-tools-host's `push_line`):
+    /// `{path}{sep}{number}{sep} {text}`, `:` for a match, `-` for
+    /// context, reads back as what was written, for any path that does
+    /// not itself read two ways. Generator: paths and text built from
+    /// pieces that look like separators and numbers, dates among them,
+    /// so a separator in the path comes before the line's own.
+    #[hegel::test]
+    fn a_grep_line_reads_back_as_grep_wrote_it(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let pieces = || {
+            gs::vecs(gs::sampled_from(vec![
+                "notes", "-", ":", "2024", "01", "3", ".md", "/", " ", "x",
+            ]))
+        };
+        let path: Vec<&str> = tc.draw(pieces().min_size(1).max_size(8));
+        let path = path.concat();
+        tc.assume(!reads_two_ways(&path));
+        let text: Vec<&str> = tc.draw(pieces().max_size(8));
+        let text = text.concat();
+        let number: usize = tc.draw(gs::integers().min_value(1));
+        let matched: bool = tc.draw(gs::booleans());
+        let sep = if matched { ':' } else { '-' };
+        assert_eq!(
+            grep_line(&format!("{path}{sep}{number}{sep} {text}")),
+            Some(GrepLine {
+                path,
+                number,
+                text,
+                matched,
+            })
+        );
+    }
+
+    /// Shrunk from `a_grep_line_reads_back_as_grep_wrote_it`: a number
+    /// between dashes in a path is not a line number, nor is a date.
+    #[test]
+    fn a_date_in_a_path_is_not_a_line_number() {
+        assert_eq!(
+            grep_line("-2024-1- "),
+            Some(GrepLine {
+                path: "-2024".into(),
+                number: 1,
+                text: String::new(),
+                matched: false,
+            })
+        );
+        assert_eq!(
+            grep_line("notes-2024-01-01.md:3: x"),
+            Some(GrepLine {
+                path: "notes-2024-01-01.md".into(),
+                number: 3,
+                text: "x".into(),
+                matched: true,
+            })
+        );
+    }
+
     /// A grep for literals marks them in its matching lines, after each
     /// line's number; a pattern that says more marks nothing.
     #[test]
