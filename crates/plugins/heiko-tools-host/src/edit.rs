@@ -82,7 +82,7 @@ impl AgentTool for Edit {
     /// The file it changes, as its path resolves: calls on one file run
     /// in the order the model made them.
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
-        Some(self.root.resolve(args.get("path")?.as_str()?))
+        self.root.resolve_checked(args.get("path")?.as_str()?).ok()
     }
 
     async fn call(
@@ -97,7 +97,7 @@ impl AgentTool for Edit {
             ));
         }
 
-        let resolved = self.root.resolve(&args.path);
+        let resolved = self.root.resolve_checked(&args.path)?;
         let _guard = lock::lock(&resolved).await;
 
         if ctx.cancel.is_cancelled() {

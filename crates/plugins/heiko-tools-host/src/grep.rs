@@ -454,7 +454,8 @@ fn run(
     if cancel.is_cancelled() {
         return Err(ToolError::from(ABORTED));
     }
-    let search_path = root.resolve(args.path.as_deref().unwrap_or("."));
+    let search_path =
+        root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
     if !search_path.exists() {
         return Err(ToolError::from(format!(
             "Path not found: {}",
@@ -480,9 +481,12 @@ fn run(
         }
     };
     let WalkedFiles {
-        files,
+        mut files,
         skipped: walker_skipped,
     } = walked_files;
+    if root.is_confined() {
+        files.retain(|file| root.contains(file));
+    }
 
     let mut output_lines: Vec<PresentedLine> = Vec::new();
     let mut match_count = 0usize;

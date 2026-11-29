@@ -39,16 +39,29 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
+/// Whether `name` can safely name an agent's secret file (a single
+/// relative filename component with no path separators or leading dot).
+pub fn valid_agent_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && !name.contains(['/', '\\', '\0'])
+}
+
 /// The secrets file. Every call reads or writes it, so a value saved
 /// from the page reaches the next request at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretStore {
     path: PathBuf,
+    invalid: Option<String>,
 }
 
 impl SecretStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            invalid: None,
+        }
     }
 
     /// `<dir>/secrets.json`.
@@ -57,9 +70,14 @@ impl SecretStore {
     }
 
     /// The agent `agent`'s own store in heiko's configuration directory
-    /// `dir`: `<dir>/secrets/<agent>.json`. An agent's name is a
-    /// directory's name already, so it makes a file's.
+    /// `dir`: `<dir>/secrets/<agent>.json`. Rejects path traversal names.
     pub fn of_agent(dir: &Path, agent: &str) -> Self {
+        if !valid_agent_name(agent) {
+            return Self {
+                path: dir.join(AGENTS_DIR).join("invalid.json"),
+                invalid: Some(format!("`{agent}` cannot name an agent")),
+            };
+        }
         Self::new(dir.join(AGENTS_DIR).join(format!("{agent}.json")))
     }
 
@@ -67,8 +85,16 @@ impl SecretStore {
         &self.path
     }
 
+    fn check_valid(&self) -> io::Result<()> {
+        if let Some(reason) = &self.invalid {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, reason.clone()));
+        }
+        Ok(())
+    }
+
     /// Every secret, by name. No file is none.
     pub async fn read(&self) -> io::Result<BTreeMap<String, String>> {
+        self.check_valid()?;
         let text = match tokio::fs::read_to_string(&self.path).await {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -92,6 +118,7 @@ impl SecretStore {
 
     /// Saves `value` as `name`, in place of any before.
     pub async fn set(&self, name: &str, value: &str) -> io::Result<()> {
+        self.check_valid()?;
         if !valid_name(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -106,6 +133,7 @@ impl SecretStore {
 
     /// Forgets `name`. Whether it was there.
     pub async fn remove(&self, name: &str) -> io::Result<bool> {
+        self.check_valid()?;
         let _writing = WRITING.lock().await;
         let mut secrets = self.read().await?;
         let was = secrets.remove(name).is_some();

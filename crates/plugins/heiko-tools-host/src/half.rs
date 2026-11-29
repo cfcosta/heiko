@@ -107,7 +107,12 @@ impl HostHalf for ToolsHost {
             .entry(dir.clone())
             .or_default()
             .clone();
-        let tools = CodingTools::new(Root::new(dir.clone()))
+        let root = if run.services.get::<AgentRepo>().is_some() {
+            Root::confined(dir.clone())
+        } else {
+            Root::new(dir.clone())
+        };
+        let tools = CodingTools::new(root)
             .with_artifacts(artifacts)
             .with_processes(running);
         let tools = match run.services.get::<RunWake>() {

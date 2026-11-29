@@ -247,7 +247,7 @@ impl AgentTool for ExecCommand {
         );
         let dir = match &args.workdir {
             Some(workdir) => {
-                let dir = self.root.resolve(workdir);
+                let dir = self.root.resolve_checked(workdir)?;
                 if !dir.is_dir() {
                     return Err(format!(
                         "workdir is not a directory: {}",

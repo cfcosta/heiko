@@ -290,3 +290,93 @@ fn read_resolution_known_cases() {
         dir.path().join("missing.png")
     );
 }
+
+/// Property: for any generated path (relative, absolute, `~`, `~/`,
+/// `file://`, `@`, `..`, unicode spaces, or paths traversing a symlink
+/// that points outside the workspace), `Root::confined` never returns a
+/// path outside the canonical workspace root.
+#[hegel::test(test_cases = 300)]
+fn confined_root_never_escapes_for_any_generated_path(tc: TestCase) {
+    let outer = tempfile::tempdir().unwrap();
+    let workspace = outer.path().join("ws");
+    let secret = outer.path().join("secret");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(secret.join("key.txt"), b"top-secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&secret, workspace.join("escape")).unwrap();
+
+    let canon_ws = std::fs::canonicalize(&workspace).unwrap();
+    let root = Root::confined(&workspace).with_home(secret.clone());
+
+    let prefix = tc.draw(path_prefix());
+    let segments = tc.draw(path_segments());
+    let mut typed = raw_path(prefix, &segments);
+    if tc.draw(gs::booleans()) {
+        typed = format!("escape/{typed}");
+    }
+    if let Ok(resolved) = root.resolve_checked(&typed) {
+        assert!(
+            resolved.starts_with(&canon_ws),
+            "escaped workspace: {typed:?} -> {resolved:?} (root {canon_ws:?})"
+        );
+    }
+    if let Ok(resolved) = root.resolve_read_checked(&typed) {
+        assert!(
+            resolved.starts_with(&canon_ws),
+            "read escaped workspace: {typed:?} -> {resolved:?} (root {canon_ws:?})"
+        );
+    }
+}
+
+/// Pin: confined roots (used for unattended agents) reject `~/`,
+/// absolute paths outside the workspace, `..` traversal, `file://`, and
+/// symlinks pointing outside the workspace, while allowing inside paths.
+#[test]
+fn confined_root_rejects_home_parent_absolute_and_symlink_escapes() {
+    let outer = tempfile::tempdir().unwrap();
+    let workspace = outer.path().join("ws");
+    let outside = outer.path().join("outside");
+    std::fs::create_dir_all(workspace.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.json"), b"{}").unwrap();
+    std::fs::write(workspace.join("sub/ok.txt"), b"ok").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            outside.join("secret.json"),
+            workspace.join("link.json"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("linkdir"))
+            .unwrap();
+    }
+
+    let root = Root::confined(&workspace);
+    for bad in [
+        "~",
+        "~/.config/heiko/secrets/agent.json",
+        "@~/.ssh/id_rsa",
+        "/etc/passwd",
+        "file:///etc/passwd",
+        "../outside/secret.json",
+        "sub/../../outside/secret.json",
+        "link.json",
+        "linkdir/secret.json",
+        "linkdir/new-file.txt",
+    ] {
+        assert!(
+            root.resolve_checked(bad).is_err(),
+            "confined root must reject {bad:?}"
+        );
+        assert!(
+            root.resolve_read_checked(bad).is_err(),
+            "confined resolve_read must reject {bad:?}"
+        );
+    }
+
+    let ok = root.resolve_checked("sub/ok.txt").unwrap();
+    assert_eq!(ok, std::fs::canonicalize(workspace.join("sub/ok.txt")).unwrap());
+    let new_file = root.resolve_checked("sub/brand-new.txt").unwrap();
+    assert!(new_file.starts_with(std::fs::canonicalize(&workspace).unwrap()));
+}

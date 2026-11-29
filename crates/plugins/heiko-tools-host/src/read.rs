@@ -276,7 +276,7 @@ fn read(
     args: &Args,
     cancel: &CancellationToken,
 ) -> Result<DisplayedFile, ToolError> {
-    let path = root.resolve_read(&args.path);
+    let path = root.resolve_read_checked(&args.path)?;
     let mut file =
         File::open(&path).map_err(|e| errno::message(&e, "open", &path))?;
     let version = file

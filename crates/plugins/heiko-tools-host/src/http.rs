@@ -209,11 +209,27 @@ impl Request {
         })
     }
 
+    /// Whether any header or body value carries a secret marker.
+    pub fn uses_secrets(&self) -> bool {
+        self.headers
+            .iter()
+            .any(|(_, value)| Marker::of(value).is_some())
+            || self.body.as_ref().is_some_and(has_marker)
+    }
+
     /// The request as it leaves, its secrets' values put in.
     pub fn ready(
         &self,
         secrets: &BTreeMap<String, String>,
     ) -> Result<Ready, String> {
+        if self.uses_secrets()
+            && self.url.scheme() == "http"
+            && !is_loopback(&self.url)
+        {
+            return Err(
+                "secrets are sent over https only (not plain http)".into(),
+            );
+        }
         let mut headers = header_map(&self.headers, secrets)?;
         let body = match &self.body {
             None => None,
@@ -245,6 +261,34 @@ impl Request {
             timeout: self.timeout,
         })
     }
+}
+
+/// Whether `value` contains any secret marker.
+fn has_marker(value: &Value) -> bool {
+    if Marker::of(value).is_some() {
+        return true;
+    }
+    match value {
+        Value::Array(items) => items.iter().any(has_marker),
+        Value::Object(map) => map.values().any(has_marker),
+        _ => false,
+    }
+}
+
+/// Whether `url` targets the local loopback interface.
+fn is_loopback(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// A request's `headers`, each a string or a secret's marker.

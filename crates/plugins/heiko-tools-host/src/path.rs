@@ -18,11 +18,13 @@ use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 /// Where a tool's paths resolve: its root directory, and the home
-/// directory `~` stands for.
+/// directory `~` stands for. When `confined`, paths may never escape
+/// `dir` (including via `~`, `..`, absolute paths, or symlinks).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Root {
     dir: PathBuf,
     home: Option<PathBuf>,
+    confined: bool,
 }
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
@@ -41,28 +43,137 @@ impl Root {
         Self {
             dir: dir.into(),
             home: std::env::var_os("HOME").map(PathBuf::from),
+            confined: false,
         }
     }
 
-    /// Replaces the home directory `~` expands to.
+    /// A root confined strictly to `dir`: `~` does not expand and no path
+    /// (lexical or via symlink) may resolve outside `dir`.
+    pub fn confined(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            home: None,
+            confined: true,
+        }
+    }
+
+    /// Replaces the home directory `~` expands to. Ignored when confined.
     pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
-        self.home = Some(home.into());
+        if !self.confined {
+            self.home = Some(home.into());
+        }
         self
+    }
+
+    pub fn is_confined(&self) -> bool {
+        self.confined
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
+    /// The canonical root directory when it exists on disk, otherwise its
+    /// lexically normalized path.
+    fn canonical_root(&self) -> PathBuf {
+        std::fs::canonicalize(&self.dir).unwrap_or_else(|_| normalize(&self.dir))
+    }
+
+    /// Whether `path` lies inside this root (checking symlinks on the
+    /// deepest existing ancestor). Always `true` when unconfined.
+    pub fn contains(&self, path: &Path) -> bool {
+        if !self.confined {
+            return true;
+        }
+        self.check_confined(path).is_ok()
+    }
+
+    /// Verifies that `candidate` stays within `self.dir`, canonicalizing
+    /// its deepest existing ancestor so symlinks cannot escape.
+    fn check_confined(&self, candidate: &Path) -> Result<PathBuf, ()> {
+        let canon_root = self.canonical_root();
+        let lexical_root = normalize(&self.dir);
+        let lexical = normalize(candidate);
+        if !lexical.starts_with(&lexical_root)
+            && !lexical.starts_with(&canon_root)
+        {
+            return Err(());
+        }
+        let mut probe = lexical.as_path();
+        let mut tail = Vec::new();
+        loop {
+            match std::fs::canonicalize(probe) {
+                Ok(canon) => {
+                    if !canon.starts_with(&canon_root) {
+                        return Err(());
+                    }
+                    let mut out = canon;
+                    for part in tail.into_iter().rev() {
+                        out.push(part);
+                    }
+                    return Ok(out);
+                }
+                Err(_) => {
+                    let Some(name) = probe.file_name() else {
+                        return Err(());
+                    };
+                    tail.push(name.to_os_string());
+                    let Some(parent) = probe.parent() else {
+                        return Err(());
+                    };
+                    probe = parent;
+                }
+            }
+        }
+    }
+
+    /// The absolute, lexically normalized path `input` names, rejecting
+    /// any escape outside `self.dir` when confined.
+    pub fn resolve_checked(&self, input: &str) -> Result<PathBuf, String> {
+        if !self.confined {
+            return Ok(self.resolve(input));
+        }
+        let cleaned = clean_input(input);
+        if cleaned == "~" || cleaned.starts_with("~/") {
+            return Err(format!("path is outside the workspace: {input}"));
+        }
+        let candidate = self.resolve(input);
+        self.check_confined(&candidate)
+            .map_err(|()| format!("path is outside the workspace: {input}"))
+    }
+
+    /// [`Self::resolve_read`], rejecting any escape outside `self.dir`
+    /// when confined.
+    pub fn resolve_read_checked(&self, input: &str) -> Result<PathBuf, String> {
+        if !self.confined {
+            return Ok(self.resolve_read(input));
+        }
+        let resolved = self.resolve_checked(input)?;
+        if resolved.exists() {
+            return Ok(resolved);
+        }
+        let text = resolved.to_string_lossy().into_owned();
+        let nfd: String = text.nfd().collect();
+        let candidates = [
+            am_pm_variant(&text),
+            nfd.clone(),
+            curly_variant(&text),
+            curly_variant(&nfd),
+        ];
+        Ok(candidates
+            .into_iter()
+            .filter(|candidate| *candidate != text)
+            .map(PathBuf::from)
+            .find_map(|candidate| {
+                let checked = self.check_confined(&candidate).ok()?;
+                checked.exists().then_some(checked)
+            })
+            .unwrap_or(resolved))
+    }
+
     /// The absolute, lexically normalized path `input` names.
     pub fn resolve(&self, input: &str) -> PathBuf {
-        let mut path: String = input
-            .chars()
-            .map(|c| if is_unicode_space(c) { ' ' } else { c })
-            .collect();
-        if let Some(rest) = path.strip_prefix('@') {
-            path = rest.to_owned();
-        }
+        let path = clean_input(input);
         let expanded = match (&self.home, path.as_str()) {
             (Some(home), "~") => home.clone(),
             (Some(home), p) if p.starts_with("~/") => home.join(&p[2..]),
@@ -97,6 +208,18 @@ impl Root {
             .find(|candidate| candidate.exists())
             .unwrap_or(resolved)
     }
+}
+
+/// Normalizes unicode space variants and strips a leading `@` mention.
+fn clean_input(input: &str) -> String {
+    let mut path: String = input
+        .chars()
+        .map(|c| if is_unicode_space(c) { ' ' } else { c })
+        .collect();
+    if let Some(rest) = path.strip_prefix('@') {
+        path = rest.to_owned();
+    }
+    path
 }
 
 /// `" AM."`/`" pm."` and the like, with a narrow no-break space instead

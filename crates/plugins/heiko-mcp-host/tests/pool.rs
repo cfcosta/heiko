@@ -384,3 +384,158 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     drop((host, plugin, own));
 }
+
+/// Pin: an unattended agent repository must never attach unsandboxed
+/// user-level stdio MCP servers from the shared pool — whether `bwrap`
+/// is missing (must fail with refusal) or present (must run through the
+/// sandbox launcher).
+#[tokio::test(flavor = "multi_thread")]
+async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
+    let user_dir = tempfile::tempdir().unwrap();
+    let agent = tempfile::tempdir().unwrap();
+    std::fs::write(
+        user_dir.path().join("mcp.json"),
+        serde_json::to_vec(&json!({
+            "mcpServers": {
+                "shared_stdio": { "command": "/nonexistent/shared-tool" }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Case 1: no sandbox available -> user-level stdio server must fail
+    // with the sandbox refusal, not run from `self.shared`.
+    let unattended = heiko_ui_plugin::Unattended::default();
+    unattended.offer(Arc::new(AgentRepo {
+        repo: agent.path().to_owned(),
+        sandbox: Err("bwrap is not installed".into()),
+    }));
+    let host = Host::new(
+        tokio::runtime::Handle::current(),
+        Some(user_dir.path().to_owned()),
+    )
+    .with_unattended(unattended);
+    let settings = Settings::default();
+    let plugin = host.plugin(Some(agent.path()), &settings);
+    let conn = plugin
+        .connections()
+        .iter()
+        .find(|c| c.name() == "shared_stdio")
+        .expect("user server present")
+        .clone();
+    conn.settled(&CancellationToken::new()).await;
+    let status = conn.status();
+    assert_eq!(status.state, State::Failed);
+    assert_eq!(status.error.as_deref(), Some("bwrap is not installed"));
+    drop((host, plugin, conn));
+
+    // Case 2: sandbox available -> user-level stdio server must launch
+    // through the sandbox launcher, never via unsandboxed `self.shared`.
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let unattended = heiko_ui_plugin::Unattended::default();
+    unattended.offer(Arc::new(AgentRepo {
+        repo: agent.path().to_owned(),
+        sandbox: Ok(heiko_ui_plugin::RepoLauncher {
+            launcher: Arc::new(Asked(asked.clone())),
+            dir: agent.path().to_owned(),
+        }),
+    }));
+    let host = Host::new(
+        tokio::runtime::Handle::current(),
+        Some(user_dir.path().to_owned()),
+    )
+    .with_unattended(unattended);
+    let plugin = host.plugin(Some(agent.path()), &settings);
+    let conn = plugin
+        .connections()
+        .iter()
+        .find(|c| c.name() == "shared_stdio")
+        .expect("user server present")
+        .clone();
+    conn.settled(&CancellationToken::new()).await;
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "shared user stdio server must run through the unattended sandbox"
+    );
+    drop((host, plugin, conn));
+}
+
+/// Property: across arbitrary combinations of user-level (`per_repo` or
+/// shared) and repo-level stdio servers and sandbox availability, every
+/// stdio server attached to an unattended repo either runs through the
+/// sandbox launcher or fails with the refusal message.
+#[hegel::test(test_cases = 20)]
+fn unattended_repos_never_use_unsandboxed_shared_stdio_servers(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+    let has_user = tc.draw(gs::booleans());
+    let user_per_repo = tc.draw(gs::booleans());
+    let has_repo = tc.draw(gs::booleans());
+    let has_sandbox = tc.draw(gs::booleans());
+    tc.assume(has_user || has_repo);
+
+    heiko_testing::block_on_io(async {
+        let user_dir = tempfile::tempdir().unwrap();
+        let agent = tempfile::tempdir().unwrap();
+        if has_user {
+            std::fs::write(
+                user_dir.path().join("mcp.json"),
+                serde_json::to_vec(&json!({
+                    "mcpServers": {
+                        "u": {
+                            "command": "/nonexistent/u",
+                            "per_repo": user_per_repo
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        if has_repo {
+            write_repo_file(
+                agent.path(),
+                &json!({ "mcpServers": { "r": { "command": "/nonexistent/r" } } }),
+            );
+        }
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sandbox = if has_sandbox {
+            Ok(heiko_ui_plugin::RepoLauncher {
+                launcher: Arc::new(Asked(asked.clone())),
+                dir: agent.path().to_owned(),
+            })
+        } else {
+            Err("no sandbox".into())
+        };
+        let unattended = heiko_ui_plugin::Unattended::default();
+        unattended.offer(Arc::new(AgentRepo {
+            repo: agent.path().to_owned(),
+            sandbox,
+        }));
+        let host = Host::new(
+            tokio::runtime::Handle::current(),
+            Some(user_dir.path().to_owned()),
+        )
+        .with_unattended(unattended);
+        let plugin = host.plugin(Some(agent.path()), &Settings::default());
+        let expected = usize::from(has_user) + usize::from(has_repo);
+        assert_eq!(plugin.connections().len(), expected);
+        for conn in plugin.connections() {
+            conn.settled(&CancellationToken::new()).await;
+            if !has_sandbox {
+                let status = conn.status();
+                assert_eq!(status.state, State::Failed);
+                assert_eq!(status.error.as_deref(), Some("no sandbox"));
+            }
+        }
+        if has_sandbox {
+            assert_eq!(
+                asked.load(std::sync::atomic::Ordering::SeqCst),
+                expected
+            );
+        }
+    });
+}

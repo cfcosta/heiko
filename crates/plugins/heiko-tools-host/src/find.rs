@@ -209,7 +209,8 @@ fn run(
     if cancel.is_cancelled() {
         return Err(ToolError::from(ABORTED));
     }
-    let search_path = root.resolve(args.path.as_deref().unwrap_or("."));
+    let search_path =
+        root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
     if !search_path.exists() {
         return Err(ToolError::from(format!(
             "Path not found: {}",

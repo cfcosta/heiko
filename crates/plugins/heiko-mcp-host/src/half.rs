@@ -366,8 +366,11 @@ impl Host {
             |built| built.pool,
         );
         // A repository no person attends starts its stdio servers in its
-        // sandbox whoever asks, a run or not, and none without one.
-        match self.unattended(&scope).map(|unattended| unattended.sandbox) {
+        // sandbox whoever asks, a run or not, and none without one — never
+        // sharing the unsandboxed user-level pool.
+        let unattended = self.unattended(&scope);
+        let isolated = unattended.is_some();
+        match unattended.map(|unattended| unattended.sandbox) {
             Some(Ok(sandbox)) => pool.environment().set_launcher(sandbox),
             Some(Err(why)) => pool.environment().refuse_stdio(why),
             None => {
@@ -376,11 +379,14 @@ impl Host {
                 }
             }
         }
+        let shared = |origin: Origin, server: &ServerConfig| {
+            !isolated && self.shares(origin, server)
+        };
         let servers = &loaded.sources.servers;
         let own: Vec<(Origin, ServerConfig)> = servers
             .iter()
             .filter(|(origin, server)| {
-                !self.shares(*origin, server)
+                !shared(*origin, server)
                     && (scope.repo().is_some() || !server.per_repo())
             })
             .cloned()
@@ -388,7 +394,7 @@ impl Host {
         pool.update(own);
         let connections: Vec<Arc<Connection>> = servers
             .iter()
-            .filter_map(|(origin, server)| match self.shares(*origin, server) {
+            .filter_map(|(origin, server)| match shared(*origin, server) {
                 true => self.shared.get(&server.name),
                 false => pool.get(&server.name),
             })
