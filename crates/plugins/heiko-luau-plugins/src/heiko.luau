@@ -1424,6 +1424,7 @@ function heiko._describe(plugin)
 			title = plugin.title ~= nil,
 			notify = plugin.notify ~= nil,
 			pr_draft = plugin.pr_draft ~= nil,
+			agent_policy = type(plugin.agent_policy) == "table",
 			repo_data = plugin.repo_data ~= nil,
 			recover = plugin.recover ~= nil,
 			run_end = plugin.run_end ~= nil,

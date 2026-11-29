@@ -6,6 +6,17 @@
 
 use serde_json::json;
 use heiko_ui_plugin::{
+    agent_policy::{
+        AgentPolicy,
+        BatchInput,
+        DeliveryDecision,
+        DeliveryInput,
+        FormattedBatch,
+        HopCheck,
+        PlanInput,
+        ScheduleEvalInput,
+        ValidatedPlan,
+    },
     compaction::Compaction,
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
@@ -312,6 +323,256 @@ pub(crate) fn effort_for(
     match heiko_ai::model::find(model) {
         Some(known) if !known.efforts.contains(&effort) => None,
         _ => Some(effort),
+    }
+}
+
+/// `heiko.agent-policy` from the active plugin that fills it (ADR 0070): fails
+/// closed if no active plugin fills the slot or a hook errors, so daily token
+/// caps and hop guards are never bypassed silently.
+pub struct LuauAgentPolicy(pub Registry);
+
+impl LuauAgentPolicy {
+    async fn call_op(
+        &self,
+        op: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let active = self
+            .0
+            .filler(heiko_ui_plugin::agent_policy::AGENT_POLICY.name())
+            .await
+            .ok_or_else(|| {
+                "no active plugin fills heiko.agent-policy".to_owned()
+            })?;
+        let cx = context(&self.0, &active);
+        let outcome = active
+            .loaded
+            .call(
+                &Hook::AgentPolicy(op.to_owned()),
+                input,
+                &cx,
+                std::sync::Arc::new(crate::runtime::NoReach),
+                CancellationToken::new(),
+            )
+            .await;
+        if let Some(error) = outcome.error {
+            return Err(error);
+        }
+        if let Some(err) = outcome.value.get("error").and_then(|v| v.as_str()) {
+            return Err(err.to_owned());
+        }
+        Ok(outcome.value)
+    }
+}
+
+impl AgentPolicy for LuauAgentPolicy {
+    fn next_due<'a>(
+        &'a self,
+        input: ScheduleEvalInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<i64, String>> {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("next_due", body).await?;
+            value
+                .get("next")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| "agent_policy.next_due returned no `next`".into())
+        })
+    }
+
+    fn validate_plan<'a>(
+        &'a self,
+        input: PlanInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<ValidatedPlan, String>>
+    {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("validate_plan", body).await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!("agent_policy.validate_plan returned invalid plan: {e}")
+            })
+        })
+    }
+
+    fn decide_delivery<'a>(
+        &'a self,
+        input: DeliveryInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        Result<DeliveryDecision, String>,
+    > {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("decide_delivery", body).await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!(
+                    "agent_policy.decide_delivery returned invalid decision: {e}"
+                )
+            })
+        })
+    }
+
+    fn format_batch<'a>(
+        &'a self,
+        input: BatchInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<FormattedBatch, String>>
+    {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("format_batch", body).await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!("agent_policy.format_batch returned invalid batch: {e}")
+            })
+        })
+    }
+
+    fn hops_of<'a>(
+        &'a self,
+        input: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>> {
+        Box::pin(async move {
+            let value = self
+                .call_op("hops_of", json!({ "input": input }))
+                .await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!("agent_policy.hops_of returned invalid hop check: {e}")
+            })
+        })
+    }
+}
+
+/// Standalone [`AgentPolicy`] backed directly by a [`crate::runtime::Loaded`]
+/// `heiko-agents-policy` package (for unit tests without a full `Registry`).
+pub struct StaticAgentPolicy(pub crate::runtime::Loaded);
+
+impl StaticAgentPolicy {
+    /// Loads the shipped `plugins/heiko-agents-policy` package directly.
+    pub async fn built_in() -> Result<Self, String> {
+        let files =
+            crate::built_in::files(heiko_luau_plugins::names::AGENTS_POLICY)?;
+        let loaded = crate::runtime::load(
+            heiko_luau_plugins::names::AGENTS_POLICY,
+            files,
+        )
+        .await?;
+        Ok(Self(loaded))
+    }
+
+    async fn call_op(
+        &self,
+        op: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let cx = Context {
+            run: json!({}),
+            now: crate::agent::now(),
+            settings: json!({}),
+            state: json!({}),
+            secrets: None,
+            store: None,
+            job: None,
+        };
+        let outcome = self
+            .0
+            .call(
+                &Hook::AgentPolicy(op.to_owned()),
+                input,
+                &cx,
+                std::sync::Arc::new(crate::runtime::NoReach),
+                CancellationToken::new(),
+            )
+            .await;
+        if let Some(error) = outcome.error {
+            return Err(error);
+        }
+        if let Some(err) = outcome.value.get("error").and_then(|v| v.as_str()) {
+            return Err(err.to_owned());
+        }
+        Ok(outcome.value)
+    }
+}
+
+impl AgentPolicy for StaticAgentPolicy {
+    fn next_due<'a>(
+        &'a self,
+        input: ScheduleEvalInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<i64, String>> {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("next_due", body).await?;
+            value
+                .get("next")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| "agent_policy.next_due returned no `next`".into())
+        })
+    }
+
+    fn validate_plan<'a>(
+        &'a self,
+        input: PlanInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<ValidatedPlan, String>>
+    {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("validate_plan", body).await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!("agent_policy.validate_plan returned invalid plan: {e}")
+            })
+        })
+    }
+
+    fn decide_delivery<'a>(
+        &'a self,
+        input: DeliveryInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        Result<DeliveryDecision, String>,
+    > {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("decide_delivery", body).await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!(
+                    "agent_policy.decide_delivery returned invalid decision: {e}"
+                )
+            })
+        })
+    }
+
+    fn format_batch<'a>(
+        &'a self,
+        input: BatchInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<FormattedBatch, String>>
+    {
+        Box::pin(async move {
+            let body =
+                serde_json::to_value(&input).map_err(|e| e.to_string())?;
+            let value = self.call_op("format_batch", body).await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!("agent_policy.format_batch returned invalid batch: {e}")
+            })
+        })
+    }
+
+    fn hops_of<'a>(
+        &'a self,
+        input: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>> {
+        Box::pin(async move {
+            let value = self
+                .call_op("hops_of", json!({ "input": input }))
+                .await?;
+            serde_json::from_value(value).map_err(|e| {
+                format!("agent_policy.hops_of returned invalid hop check: {e}")
+            })
+        })
     }
 }
 

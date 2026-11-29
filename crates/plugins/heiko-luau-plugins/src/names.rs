@@ -3,6 +3,7 @@
 //! the list: `plugins/built-in.toml` is what heiko comes with.
 
 pub const AGENTS_FILE: &str = "heiko-agents-file";
+pub const AGENTS_POLICY: &str = "heiko-agents-policy";
 pub const ASK: &str = "heiko-ask";
 pub const COMPACTION: &str = "heiko-compaction";
 pub const COMPACTION_CHAIN: &str = "heiko-compaction-chain";

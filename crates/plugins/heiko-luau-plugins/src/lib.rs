@@ -314,6 +314,10 @@ pub struct Hooks {
     /// `pr_draft`: composes a pull request draft, for `heiko.pr-draft`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pr_draft: bool,
+    /// `agent_policy`: autonomous agent scheduling, coalescing, daily cap,
+    /// batching, and hop rules, for `heiko.agent-policy`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_policy: bool,
     /// `repo_data`: what it keeps of a repository, for its sidebar entry
     /// and pages there.
     #[serde(default)]
@@ -403,12 +407,13 @@ pub const EVENTS: [&str; 12] = [
 ];
 
 /// The slots a Luau plugin may fill (ADR 0045), as `fills` names them.
-pub const SLOTS: [&str; 5] = [
+pub const SLOTS: [&str; 6] = [
     heiko_ui_plugin::title::TITLE.name(),
     heiko_ui_plugin::compaction::COMPACTION.name(),
     heiko_ui_plugin::notify::NOTIFY.name(),
     heiko_ui_plugin::forge::FORGE.name(),
     heiko_ui_plugin::pr_draft::PR_DRAFT.name(),
+    heiko_ui_plugin::agent_policy::AGENT_POLICY.name(),
 ];
 
 /// One of its slash commands: run on the run it is typed in, as its
@@ -1312,6 +1317,7 @@ mod tests {
             title: true,
             notify: true,
             pr_draft: true,
+            agent_policy: true,
             repo_data: true,
             recover: true,
             run_end: true,

@@ -67,6 +67,9 @@ pub fn slot(name: &str) -> Option<Luau> {
         n if n == heiko_ui_plugin::pr_draft::PR_DRAFT.name() => {
             return Some(Luau::Hook("pr_draft"));
         }
+        n if n == heiko_ui_plugin::agent_policy::AGENT_POLICY.name() => {
+            return Some(Luau::Hook("agent_policy"));
+        }
         _ => return None,
     };
     debug_assert!(slots::ALL.contains(&name));
@@ -159,6 +162,7 @@ pub fn service(name: &str) -> Option<Luau> {
         names::LUAU_PACKAGES => Luau::Excluded(
             "the host's own Luau package compiler/runner service, used by host halves to evaluate packages",
         ),
+        names::AGENT_POLICY => Luau::Hook("agent_policy"),
         names::TURN_HOOKS => Luau::Hook("turn_end"),
         names::RUN_COMMANDS
         | names::RUN_WAKE

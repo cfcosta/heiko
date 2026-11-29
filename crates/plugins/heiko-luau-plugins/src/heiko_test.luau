@@ -1061,6 +1061,10 @@ function test.run(spec)
 	function run:pr_draft(input)
 		return call(need(plugin.pr_draft, "pr_draft"), input)
 	end
+	function run:agent_policy(op, input)
+		local policy = need(plugin.agent_policy, "agent_policy")
+		return call(need(policy[op], "agent_policy." .. tostring(op)), input)
+	end
 	-- `f(model, env)` as a hook outside any run: for a test of a module
 	-- the plugin's hooks call, which may await.
 	function run:call(f)

@@ -253,6 +253,10 @@ order, json }`, `json` the arguments as the model wrote them; a
     base, run_id, run_title, slug, prompt, answer, turns, changed,
     commits }`. It runs outside any run and may reach `infer` when
     declared in `uses`.
+  - `heiko.agent-policy`: `agent_policy` table (`{ next_due, validate_plan,
+    decide_delivery, format_batch, hops_of }`) governs autonomous agent
+    scheduling, coalescing windows, daily token caps, event batch
+    formatting, and message hop limits (fail-closed if disabled).
 - `rewritten` hears that a rewrite replaced the context, whoever made
   it: how many messages there were `before` and are `after`.
 - `heiko.effort(level)` sends the turn's request with that reasoning

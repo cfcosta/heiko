@@ -1,0 +1,4 @@
+name = "heiko-agents-policy"
+version = "0.1.0"
+description = "Orchestration policy for autonomous agents: schedules, coalescing windows, daily token caps, event batches, and hop guards"
+entry = "src/plugin.luau"

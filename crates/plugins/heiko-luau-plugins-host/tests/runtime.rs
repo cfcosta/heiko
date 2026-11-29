@@ -172,6 +172,7 @@ async fn a_plugin_declares_what_it_is() {
             title: false,
             notify: false,
             pr_draft: false,
+            agent_policy: false,
             repo_data: false,
             recover: false,
             run_end: false,

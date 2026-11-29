@@ -49,9 +49,12 @@ pub mod names {
     /// Luau package compilation and evaluation
     /// (`Arc<dyn crate::luau::LuauPackages>`, ADR 0069).
     pub const LUAU_PACKAGES: &str = "heiko.luau-packages";
+    /// Autonomous agent orchestration policy
+    /// (`Arc<dyn crate::agent_policy::AgentPolicy>`, ADR 0070).
+    pub const AGENT_POLICY: &str = "heiko.agent-policy";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 17] = [
         WORKSPACE_DIR,
         SKILLS_DIR,
         TURN_HOOKS,
@@ -68,6 +71,7 @@ pub mod names {
         APP,
         VCS,
         LUAU_PACKAGES,
+        AGENT_POLICY,
     ];
 }
 

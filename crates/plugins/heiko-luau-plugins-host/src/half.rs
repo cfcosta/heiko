@@ -352,13 +352,20 @@ impl HostHalf for LuauPluginsHost {
     /// `heiko-luau-plugins-host` (ADR 0069).
     fn provide(
         &self,
-        _host: &Self::Host,
+        host: &Self::Host,
         services: &mut heiko_ui_plugin::Provide<'_>,
     ) {
         services.offer(
             heiko_ui_plugin::services::names::LUAU_PACKAGES,
             std::sync::Arc::new(LuauPackageRuntime)
                 as std::sync::Arc<dyn heiko_ui_plugin::luau::LuauPackages>,
+        );
+        services.offer(
+            heiko_ui_plugin::services::names::AGENT_POLICY,
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.clone()))
+                as std::sync::Arc<
+                    dyn heiko_ui_plugin::agent_policy::AgentPolicy,
+                >,
         );
     }
 
@@ -389,6 +396,13 @@ impl HostHalf for LuauPluginsHost {
             &heiko_ui_plugin::pr_draft::PR_DRAFT,
             std::sync::Arc::new(crate::slots::LuauPrDraft(host.clone()))
                 as std::sync::Arc<dyn heiko_ui_plugin::pr_draft::PrDraft>,
+        );
+        fills.fill(
+            &heiko_ui_plugin::agent_policy::AGENT_POLICY,
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.clone()))
+                as std::sync::Arc<
+                    dyn heiko_ui_plugin::agent_policy::AgentPolicy,
+                >,
         );
     }
 
