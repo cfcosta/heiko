@@ -433,6 +433,7 @@ impl Disk {
             services: Default::default(),
         };
         let agent = Agent::new(gate.clone()).name("coder");
+        heiko::install();
         let (host, events) = Host::with_agent(runtime, agent, store, config);
         // Memory's pass after each run asks the model once more: these
         // scripts answer only the requests they write.

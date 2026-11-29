@@ -138,6 +138,7 @@ fn host_of(
         home: None,
         services: Default::default(),
     };
+    heiko::install();
     let (host, events) = Host::with_agent(runtime, agent, store, config);
     // Memory's pass after each run asks the model once more: these
     // scripts answer only the requests they write.
@@ -1823,6 +1824,7 @@ fn a_listed_repository_keeps_its_id() {
 }
 
 fn config_on(data: &Path) -> HostConfig {
+    heiko::install();
     HostConfig {
         credentials: Credentials::new(data.join("config")),
         model: Some("gpt-6-luna".into()),
@@ -2848,7 +2850,7 @@ fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
     };
     // Agents' repositories are the kind heiko-agents keeps, one per folder
     // of its directory; the plugins repository is heiko-luau-plugins'.
-    heiko_ui::hosted::install();
+    heiko::install();
     let agents = config.kind_dir(heiko_agents::ROOT);
     assert_eq!(agents, root.path().join("agents"));
     let triage = agents.join("triage");
@@ -2988,6 +2990,19 @@ fn only_an_agent_s_runs_have_http() {
 /// repositories' runs keep them.
 #[test]
 fn an_agent_without_a_sandbox_has_no_commands() {
+    // Install plugins without `AgentsHost` so no plugin fills `heiko.sandbox`
+    // on this host, exercising the no-sandbox fallback even when `bwrap` exists.
+    heiko_ui_remote::plugins::install(
+        heiko_plugins::plugins()
+            .host(heiko_tools_host::ToolsHost)
+            .host(heiko_vcs_host::VcsHost)
+            .host(heiko_direnv::DirenvHost)
+            .host(heiko_mcp_host::McpHost)
+            .host(heiko_phones::PhonesHost)
+            .host(heiko_decide::DecideHost)
+            .host(heiko_sqlite::SqliteHost)
+            .host(heiko_chatgpt::ChatGptHost),
+    );
     let llm = ScriptedModel::new()
         .turn(|t| t.text("done"))
         .turn(|t| t.text("done"));
@@ -3108,6 +3123,7 @@ fn the_interfaces_state_comes_back_after_a_restart() {
             services: Default::default(),
         };
         let agent = Agent::new(ScriptedModel::new()).name("coder");
+        heiko::install();
         Host::with_agent(runtime, agent, store, config).0
     };
     let set = |key: &str, value: Option<serde_json::Value>| UiEvent {

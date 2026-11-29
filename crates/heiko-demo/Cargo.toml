@@ -42,3 +42,4 @@ heiko-vcs.workspace = true
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
+heiko-plugins.workspace = true

@@ -2,70 +2,19 @@
 //! host, and what the host asks of it. The host and the demo both hold
 //! them.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Once},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 use heiko_ui_plugin::{
     ErasedPlugin,
     HostCx,
     PluginValue,
-    Registry,
     RepoCtx,
     Services,
     registry::HostState,
     slots::Fills,
 };
-use heiko_ui_remote::{
-    catalog::PluginInfo,
-    plugins::{self, registry},
-};
-
-/// The plugins heiko-plugins lists, each given the host half heiko-ui has
-/// for it: every one but the Luau ones (heiko-codemode, heiko-luau-plugins),
-/// which only the `heiko` app links, so heiko-ui builds while Luau's C++
-/// does (ADR 0030).
-pub fn halves(plugins: Registry) -> Registry {
-    plugins
-        .host(heiko_tools_host::ToolsHost)
-        .host(heiko_vcs_host::VcsHost)
-        .host(heiko_direnv::DirenvHost)
-        .host(heiko_mcp_host::McpHost)
-        .host(heiko_phones::PhonesHost)
-        .host(heiko_decide::DecideHost)
-        .host(heiko_sqlite::SqliteHost)
-        .host(heiko_chatgpt::ChatGptHost)
-}
-
-/// What the app gives its plugins beside the host's own services
-/// (`HostConfig::services`): the person's identity for commits, under
-/// their jj config; their skills in `home`'s `~/.agents/skills`.
-pub fn app_services(home: Option<&std::path::Path>) -> heiko_ui_plugin::Services {
-    use heiko_ui_plugin::services::names;
-    let services = heiko_ui_plugin::Services::default()
-        .offer(names::IDENTITY, heiko_vcs_host::Identity::from_environment());
-    match home {
-        Some(home) => services.offer(
-            names::SKILLS_DIR,
-            heiko_ui_plugin::SkillsDir(home.join(".agents/skills")),
-        ),
-        None => services,
-    }
-}
-
-/// Gives the plugins the host halves heiko-ui has ([`halves`]), unless the
-/// process installed its own: what a host does before it makes any
-/// plugin's host state. The `heiko` app installs every half first.
-pub fn install() {
-    static INSTALLED: Once = Once::new();
-    INSTALLED.call_once(|| {
-        if !plugins::installed() {
-            plugins::install(halves(heiko_plugins::plugins()));
-        }
-    });
-}
+use heiko_ui_remote::{catalog::PluginInfo, plugins::registry};
 
 /// A plugin with its UI, and its state on this host.
 #[derive(Clone)]
@@ -77,7 +26,6 @@ pub struct Hosted {
 /// Each plugin's host state; a plugin whose state cannot be made is left
 /// out, and says why.
 pub async fn host_all(cx: &HostCx) -> Vec<Hosted> {
-    install();
     let mut hosted = Vec::new();
     for plugin in registry().plugins() {
         match plugin.host(cx).await {
@@ -106,7 +54,6 @@ pub fn fills(hosted: &[Hosted]) -> Fills {
 /// The kinds of heiko's own repository the plugins keep, each with the
 /// plugin that keeps it (`UiPlugin::repo_kinds`).
 pub fn repo_kinds() -> Vec<(&'static str, heiko_ui_plugin::kinds::KindHost)> {
-    install();
     registry()
         .plugins()
         .flat_map(|plugin| {
@@ -137,7 +84,6 @@ pub async fn open_store(
     path: &std::path::Path,
     ui: &heiko_ui_plugin::UiState,
 ) -> anyhow::Result<heiko_store::Store> {
-    install();
     let opener = early_fills(ui)
         .get(&heiko_ui_plugin::store::STORE)
         .ok_or_else(|| {

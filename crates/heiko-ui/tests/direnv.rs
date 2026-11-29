@@ -108,6 +108,7 @@ fn host(
         home: None,
         services: Default::default(),
     };
+    heiko::install();
     let (host, events) =
         Host::with_agent(runtime, Agent::new(llm).name("coder"), store, config);
     // Memory's pass after each run asks the model once more: these

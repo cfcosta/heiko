@@ -947,6 +947,13 @@ impl HostCx {
         repo: Option<&str>,
         settings: &impl Serialize,
     ) -> anyhow::Result<()> {
+        if let Some(owner) = self.services.scope_plugin()
+            && owner != plugin
+        {
+            anyhow::bail!(
+                "plugin `{owner}` cannot save settings for `{plugin}`"
+            );
+        }
         let saved = self
             .services
             .get::<SavedSettings>()
@@ -1246,5 +1253,101 @@ mod tests {
         let pushed = pushes.lock().unwrap();
         assert_eq!(pushed.len(), 1);
         assert!(matches!(&pushed[0], Push::Record { plugin, .. } if plugin == owner));
+    }
+
+    #[test]
+    fn save_settings_enforces_scoped_plugin_ownership() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let saved = SavedSettings::in_memory();
+        let base = HostCx::new(
+            store,
+            runtime.handle().clone(),
+            Services::default().with(saved.clone()),
+            PathBuf::from("/data/heiko"),
+            Vec::new(),
+            Arc::new(|_| {}),
+        );
+        let scoped = base.scoped("plugin-a", &[]);
+
+        // Own settings succeed (both global and repo-scoped).
+        runtime
+            .block_on(
+                scoped.save_settings("plugin-a", &serde_json::json!({ "ok": true })),
+            )
+            .unwrap();
+        runtime
+            .block_on(scoped.save_settings_in(
+                "plugin-a",
+                "repo-1",
+                &serde_json::json!({ "ok": 2 }),
+            ))
+            .unwrap();
+
+        // Cross-plugin settings write is rejected cleanly.
+        assert!(
+            runtime
+                .block_on(scoped.save_settings(
+                    "plugin-b",
+                    &serde_json::json!({ "bad": true }),
+                ))
+                .is_err()
+        );
+        assert!(
+            runtime
+                .block_on(scoped.save_settings_in(
+                    "plugin-b",
+                    "repo-1",
+                    &serde_json::json!({ "bad": true }),
+                ))
+                .is_err()
+        );
+        assert_eq!(saved.read("plugin-b", None), None);
+        assert_eq!(saved.read("plugin-b", Some("repo-1")), None);
+    }
+
+    #[hegel::test(test_cases = 50)]
+    fn save_settings_allows_only_owning_plugin_under_rescope_attempts(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let plugins = ["alpha", "beta", "gamma"];
+        let owner = tc.draw(gs::sampled_from(plugins.to_vec()));
+        let target = tc.draw(gs::sampled_from(plugins.to_vec()));
+        let rescopes: Vec<&'static str> =
+            tc.draw(gs::vecs(gs::sampled_from(plugins.to_vec())).max_size(3));
+        let repo_scoped: bool = tc.draw(gs::booleans());
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let saved = SavedSettings::in_memory();
+        let mut cx = HostCx::new(
+            store,
+            runtime.handle().clone(),
+            Services::default().with(saved),
+            PathBuf::from("/data/heiko"),
+            Vec::new(),
+            Arc::new(|_| {}),
+        )
+        .scoped(owner, &[]);
+        for attempt in rescopes {
+            cx = cx.scoped(attempt, &[]);
+        }
+        let outcome = if repo_scoped {
+            runtime.block_on(cx.save_settings_in(target, "r1", &1u32))
+        } else {
+            runtime.block_on(cx.save_settings(target, &1u32))
+        };
+        assert_eq!(
+            outcome.is_ok(),
+            owner == target,
+            "owner={owner} target={target} repo_scoped={repo_scoped}"
+        );
     }
 }

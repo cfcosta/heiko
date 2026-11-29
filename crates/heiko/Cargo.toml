@@ -10,10 +10,18 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
-# The Luau plugins' host halves: only the app links them (ADR 0030).
-heiko-codemode-host.workspace = true
-heiko-luau-plugins-host.workspace = true
+# Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-agents-host.workspace = true
+heiko-chatgpt.workspace = true
+heiko-codemode-host.workspace = true
+heiko-decide.workspace = true
+heiko-direnv.workspace = true
+heiko-luau-plugins-host.workspace = true
+heiko-mcp-host.workspace = true
+heiko-phones.workspace = true
+heiko-sqlite.workspace = true
+heiko-tools-host.workspace = true
+heiko-vcs-host.workspace = true
 heiko-perf.workspace = true
 heiko-demo.workspace = true
 heiko-ui.workspace = true

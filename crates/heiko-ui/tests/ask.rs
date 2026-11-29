@@ -620,7 +620,7 @@ fn open(
     cx: &mut TestAppContext,
     runs: Vec<RunView>,
 ) -> (Entity<Workspace>, VisualTestContext, Serving) {
-    heiko_ui::hosted::install();
+    heiko::install();
     cx.update(heiko_ui_remote::init);
     let window = cx.add_window(|window, cx| {
         let catalog = Catalog {

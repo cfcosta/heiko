@@ -151,6 +151,7 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
         services: Default::default(),
     };
     let agent = heiko_agent::agent::Agent::new(llm.clone()).name("coder");
+    heiko::install();
     let (host, events) = Host::with_agent(runtime, agent, store, config);
     // Memory's pass after each run asks the model once more: these
     // scripts answer only the requests they write.

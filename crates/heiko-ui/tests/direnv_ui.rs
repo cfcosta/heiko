@@ -21,7 +21,7 @@ fn open(
     cx: &mut TestAppContext,
     data: RepoData,
 ) -> (Entity<Workspace>, VisualTestContext) {
-    heiko_ui::hosted::install();
+    heiko::install();
     cx.update(heiko_ui_remote::init);
     let window = cx.add_window(|window, cx| {
         let mut repo = Repo {

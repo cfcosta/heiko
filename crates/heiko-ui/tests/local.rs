@@ -269,6 +269,7 @@ impl Disk {
             ),
         };
         let agent = heiko_agent::agent::Agent::new(llm).name("coder");
+        heiko::install();
         let (host, events) = Host::with_agent(runtime, agent, store, config);
         let host = host
             .with_luau_settings(

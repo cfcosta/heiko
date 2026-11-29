@@ -119,6 +119,7 @@ fn setup(cx: &mut TestAppContext, llm: ScriptedModel) -> Setup {
             },
         )
     };
+    heiko::install();
     let (host, events) = Host::with_agent(runtime, agent, store, config);
     // Memory's pass after each run asks the model once more: these
     // scripts answer only the requests they write.

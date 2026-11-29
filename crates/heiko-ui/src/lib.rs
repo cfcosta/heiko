@@ -5,8 +5,8 @@
 //!
 //! [`host::Host`] is the wiring for a real coding agent: a tokio runtime
 //! beside GPUI, every plugin through the registry with its host half
-//! ([`hosted::halves`]), models through what fills `heiko.provider`, and
-//! the run store. The `heiko` app (`cargo run -p heiko`) always starts it,
+//! (installed by the `heiko` app), models through what fills
+//! `heiko.provider`, and the run store. The `heiko` app (`cargo run -p heiko`) always starts it,
 //! and opens setup to sign in while there is no model to run on
 //! ([`host::Host::signed_in`]). With `--demo`, [`demo`]
 //! replays a scripted session, its plugins answering through their real

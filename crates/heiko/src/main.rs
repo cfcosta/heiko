@@ -126,7 +126,7 @@ fn main() {
         settings: HostConfig::default_settings(),
         repo_list: HostConfig::default_repo_list(),
         home: home.clone(),
-        services: heiko_ui::hosted::app_services(home.as_deref()),
+        services: heiko::app_services(home.as_deref()),
     };
     // The host starts signed out or in: what fills `heiko.provider` says
     // whether there is a model to run on, and setup opens when there is

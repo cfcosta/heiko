@@ -113,4 +113,33 @@ mod tests {
             .unwrap();
         assert_eq!(plan_account(config), None);
     }
+
+    #[test]
+    fn only_restricted_refusals_are_not_eligible() {
+        use heiko_ai::chatgpt::{ApiError, ChatGptError};
+        let refusal = |status, body: &str| {
+            ChatGptError::Api(Box::new(ApiError::new(
+                status,
+                Some("req_1".into()),
+                body.as_bytes(),
+            )))
+        };
+        let restricted = refusal(
+            403,
+            r#"{"error":{"code":"subscription_sharing_user_not_eligible"}}"#,
+        );
+        assert_eq!(
+            not_eligible(&restricted).as_deref(),
+            Some("403 subscription_sharing_user_not_eligible · request req_1")
+        );
+        let limit = refusal(
+            429,
+            r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"#,
+        );
+        assert_eq!(not_eligible(&limit), None);
+        assert_eq!(
+            not_eligible(&ChatGptError::PlanUsageDisabled),
+            None
+        );
+    }
 }

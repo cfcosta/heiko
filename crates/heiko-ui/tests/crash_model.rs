@@ -814,6 +814,7 @@ impl Life {
             services: Default::default(),
         };
         let agent = Agent::new(Coder::default()).name("coder");
+        heiko::install();
         let (host, events) = Host::with_agent(runtime, agent, store, config);
         // Memory's pass after each run would ask the model on the side.
         let host = host.with_luau_settings(

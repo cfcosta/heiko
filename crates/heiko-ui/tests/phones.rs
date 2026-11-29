@@ -199,7 +199,7 @@ fn a_computer_only_plugin_s_data_and_views_stay_on_the_computer() {
         ViewKey,
     };
     use heiko_ui_remote::update::HostUpdate;
-    heiko_ui::hosted::install();
+    heiko::install();
     let chatgpt = heiko_ui_plugin::PluginValue::from_json(serde_json::json!({
         "sign_in": { "state": "waiting", "url": "https://auth.openai.com/x" },
     }));

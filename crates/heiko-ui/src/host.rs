@@ -2254,7 +2254,38 @@ mod tests {
         use hegel::generators::{self as gs, Generator as _};
         use heiko_ai::responses::request::ReasoningEffort;
         let models = Models {
-            options: heiko_chatgpt::plan_models(),
+            options: vec![
+                heiko_ui_remote::models::ModelOption {
+                    id: "model-full".into(),
+                    name: Some("Full".into()),
+                    context: 200_000,
+                    reasoning: true,
+                    efforts: vec![
+                        ReasoningEffort::Low,
+                        ReasoningEffort::Medium,
+                        ReasoningEffort::High,
+                        ReasoningEffort::Xhigh,
+                    ],
+                },
+                heiko_ui_remote::models::ModelOption {
+                    id: "model-mid".into(),
+                    name: Some("Mid".into()),
+                    context: 128_000,
+                    reasoning: true,
+                    efforts: vec![
+                        ReasoningEffort::Low,
+                        ReasoningEffort::Medium,
+                        ReasoningEffort::High,
+                    ],
+                },
+                heiko_ui_remote::models::ModelOption {
+                    id: "model-flat".into(),
+                    name: Some("Flat".into()),
+                    context: 128_000,
+                    reasoning: false,
+                    efforts: Vec::new(),
+                },
+            ],
             ..Models::default()
         };
         let ids: Vec<String> = models
@@ -2329,7 +2360,7 @@ mod tests {
     #[hegel::test(test_cases = 300)]
     fn branch_slugs_are_the_first_four_words(tc: hegel::TestCase) {
         use hegel::generators as gs;
-        crate::hosted::install();
+        heiko::install();
         let words: Vec<String> = tc.draw(
             gs::vecs(gs::text().alphabet("aZq09éÅ").min_size(1).max_size(6))
                 .max_size(7),
@@ -2377,7 +2408,7 @@ mod tests {
     #[hegel::test(test_cases = 300)]
     fn a_branch_slug_is_its_own_slug(tc: hegel::TestCase) {
         use hegel::generators as gs;
-        crate::hosted::install();
+        heiko::install();
         let prompt: String = tc
             .draw(
                 gs::vecs(gs::sampled_from(vec![
@@ -2399,38 +2430,9 @@ mod tests {
     /// and the dot, no letter, was kept, so the slug's slug was `i`.
     #[test]
     fn a_dotted_capital_i_slugs_to_i() {
-        crate::hosted::install();
+        heiko::install();
         assert_eq!(branch_slug("İ"), "i");
         assert_eq!(branch_slug("İstanbul trip"), "i-stanbul-trip");
-    }
-
-    #[test]
-    fn only_restricted_refusals_are_not_eligible() {
-        use heiko_ai::chatgpt::{ApiError, ChatGptError};
-        let refusal = |status, body: &str| {
-            ChatGptError::Api(Box::new(ApiError::new(
-                status,
-                Some("req_1".into()),
-                body.as_bytes(),
-            )))
-        };
-        let not_eligible = refusal(
-            403,
-            r#"{"error":{"code":"subscription_sharing_user_not_eligible"}}"#,
-        );
-        assert_eq!(
-            heiko_chatgpt::not_eligible(&not_eligible).as_deref(),
-            Some("403 subscription_sharing_user_not_eligible · request req_1")
-        );
-        let limit = refusal(
-            429,
-            r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"#,
-        );
-        assert_eq!(heiko_chatgpt::not_eligible(&limit), None);
-        assert_eq!(
-            heiko_chatgpt::not_eligible(&ChatGptError::PlanUsageDisabled),
-            None
-        );
     }
 
     #[tokio::test]

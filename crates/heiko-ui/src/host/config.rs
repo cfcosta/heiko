@@ -24,7 +24,7 @@ pub struct HostConfig {
     pub home: Option<PathBuf>,
     /// What the app gives its plugins beside the host's own services:
     /// the person's identity for commits, their skills, how memory
-    /// searches ([`crate::hosted::app_services`]). None, as in tests,
+    /// searches (`heiko::app_services`). None, as in tests,
     /// gives them their defaults.
     pub services: heiko_ui_plugin::Services,
 }
