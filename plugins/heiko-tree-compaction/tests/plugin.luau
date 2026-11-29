@@ -51,16 +51,14 @@ local function folding(spec)
 	local run = t.run({
 		settings = spec.settings or ON,
 		state = spec.state,
-		tools = {
-			infer = function(request)
-				table.insert(asked, request)
-				if spec.answer then
-					return spec.answer(request, #asked)
-				end
-				local lines = string.split(request.task[2], "\n")
-				return { ok = true, value = "echo: read gave " .. #lines[#lines] .. " bytes" }
-			end,
-		},
+		infer = function(request)
+			table.insert(asked, request)
+			if spec.answer then
+				return spec.answer(request, #asked)
+			end
+			local lines = string.split(request.task[2], "\n")
+			return { ok = true, value = "echo: read gave " .. #lines[#lines] .. " bytes" }
+		end,
 	})
 	return run, asked
 end

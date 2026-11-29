@@ -264,12 +264,33 @@ function test.run(spec)
 	local defaults = plugin.settings and plugin.settings.default or {}
 	local now = spec.now or "2026-01-05T09:00:00Z"
 	local fakes = {}
-	for name, fake in pairs(spec.tools or {}) do
-		fakes[name] = function(args)
-			if type(fake) == "function" then
-				return fake(args)
+	local allowed_tools = {}
+	for _, name in ipairs((plugin.uses and plugin.uses.tools) or {}) do
+		allowed_tools[name] = true
+	end
+	fakes.tool_call = function(call)
+		local name = type(call) == "table" and call.name or nil
+		if type(name) ~= "string" or name == "" then
+			error("`heiko.cmd.tool` takes a non-empty tool name", 0)
+		end
+		if not allowed_tools[name] then
+			error("this plugin does not use `" .. name .. "`: add it to `uses.tools`", 0)
+		end
+		local fake = spec.tools and spec.tools[name]
+		if fake == nil then
+			error("this test's run gives no tool " .. name, 0)
+		end
+		if type(fake) == "function" then
+			return fake(call.args)
+		end
+		return fake
+	end
+	if spec.measure ~= nil then
+		fakes.measure = function(rewrite)
+			if type(spec.measure) == "function" then
+				return spec.measure(rewrite)
 			end
-			return fake
+			return spec.measure
 		end
 	end
 	-- The decider, as `spec.decide` answers it: `{ fn, request }`, answered by the
@@ -339,14 +360,37 @@ function test.run(spec)
 	-- `ctx.secrets` reads and empties `run.secrets`: `spec.secrets`, by
 	-- name, whether each is set.
 	local secrets = spec.secrets or {}
-	if plugin.uses and plugin.uses.network then
+	local allowed_secrets = {}
+	for _, name in ipairs((plugin.uses and plugin.uses.secrets) or {}) do
+		allowed_secrets[name] = true
+	end
+	local has_network = plugin.uses and plugin.uses.network and #plugin.uses.network > 0
+	if has_network then
 		local allowed_hosts = {}
 		for _, host in ipairs(plugin.uses.network) do
 			allowed_hosts[host] = true
 		end
-		local allowed_secrets = {}
-		for _, name in ipairs((plugin.uses and plugin.uses.secrets) or {}) do
-			allowed_secrets[name] = true
+		local function check_secret_markers(value)
+			if type(value) ~= "table" then
+				return
+			end
+			if type(value["$secret"]) == "string" then
+				local sname = value["$secret"]
+				if not allowed_secrets[sname] then
+					error(
+						"this plugin does not use the secret `"
+							.. sname
+							.. "`: add it to `uses.secrets`",
+						0
+					)
+				end
+				return
+			end
+			for k, v in pairs(value) do
+				if k ~= "keep" then
+					check_secret_markers(v)
+				end
+			end
 		end
 		local answer = spec.http
 		fakes.http = function(request)
@@ -364,6 +408,7 @@ function test.run(spec)
 					)
 				end
 			end
+			check_secret_markers(request)
 			if
 				type(request) == "table"
 				and type(request.keep) == "table"
@@ -391,18 +436,57 @@ function test.run(spec)
 					got.json[request.keep.from] = nil
 					secrets[request.keep.secret] = true
 					got.kept = true
+					local hidden = "[secret " .. request.keep.secret .. "]"
+					local function redact(text)
+						local out = {}
+						local from = 1
+						while true do
+							local s, e = string.find(text, value, from, true)
+							if s == nil then
+								table.insert(out, string.sub(text, from))
+								break
+							end
+							table.insert(out, string.sub(text, from, s - 1))
+							table.insert(out, hidden)
+							from = e + 1
+						end
+						return table.concat(out)
+					end
+					if type(got.body) == "string" then
+						got.body = redact(got.body)
+					end
+					if type(got.headers) == "table" then
+						got.headers = table.clone(got.headers)
+						for hk, hv in pairs(got.headers) do
+							if type(hv) == "string" then
+								got.headers[hk] = redact(hv)
+							end
+						end
+					end
 				end
 			end
 			return got
 		end
-	end
-	if plugin.uses and plugin.uses.secrets then
-		fakes.secret_has = function(args)
-			return secrets[args.name] == true
-		end
-		fakes.secret_forget = function(args)
-			secrets[args.name] = nil
-			return json.null
+		if next(allowed_secrets) ~= nil then
+			local function check_secret(name)
+				if not allowed_secrets[name] then
+					error(
+						"this plugin does not use the secret `"
+							.. tostring(name)
+							.. "`: add it to `uses.secrets`",
+						0
+					)
+				end
+			end
+			fakes.secret_has = function(args)
+				check_secret(args.name)
+				return secrets[args.name] == true
+			end
+			fakes.secret_forget = function(args)
+				check_secret(args.name)
+				secrets[args.name] = nil
+				return json.null
+			end
 		end
 	end
 	-- What the notify slot's `ctx.desktop.notice` shows: each notice in
@@ -567,28 +651,45 @@ function test.run(spec)
 			return out
 		end
 	end
-	-- `infer{ tools }` in rounds (ADR 0050, gap L): `spec.infer`, the
-	-- answers taken in order, each `{ text, calls = { { name, args } } }`,
-	-- or a function of the request giving one, or `{ error }`; each
-	-- request is in `run.infers`, with what the tools answered before it.
+	-- `infer` (single-shot) and `infer{ tools }` (rounds): `spec.infer`
+	-- gives a function of the request or a sequence of answers; each
+	-- request is recorded in `run.infers`.
 	local infers = {}
 	if plugin.uses and plugin.uses.infer then
-		local answers = spec.infer or {}
+		local answers = spec.infer
 		local next_answer = 1
-		fakes.infer_turn = function(request)
+		local function take_infer(request)
 			table.insert(infers, request)
-			local answer
-			if type(answers) == "function" then
-				answer = answers(request)
-			else
-				answer = answers[next_answer]
-				next_answer += 1
+			if answers == nil then
+				return nil
 			end
+			if type(answers) == "function" then
+				return answers(request)
+			end
+			local answer = answers[next_answer]
+			next_answer += 1
+			return answer
+		end
+		fakes.infer = function(request)
+			local answer = take_infer(request)
+			if answer == nil then
+				return { ok = false, error = "this test's run gives no `infer`" }
+			end
+			if type(answer) == "table" and type(answer.ok) == "boolean" then
+				return answer
+			end
+			if type(answer) == "table" and answer.error ~= nil then
+				return { ok = false, error = answer.error, reason = answer.reason }
+			end
+			return { ok = true, value = answer }
+		end
+		fakes.infer_turn = function(request)
+			local answer = take_infer(request)
 			if answer == nil then
 				answer = { text = "" }
 			end
 			if answer.error then
-				return { ok = false, error = answer.error }
+				return { ok = false, error = answer.error, reason = answer.reason }
 			end
 			local calls = array({})
 			for i, call in ipairs(answer.calls or {}) do
@@ -596,6 +697,25 @@ function test.run(spec)
 			end
 			local text = answer.text or ""
 			return { ok = true, value = { text = text, calls = calls, message = { text = text, calls = calls } } }
+		end
+	end
+	-- Archive files written with `cmd.archive`: `spec.archive` may give
+	-- `{ path = fn, write = fn }`, or an in-memory map kept in `run.archive`.
+	local archive = {}
+	if plugin.uses and plugin.uses.archive then
+		local made = 0
+		fakes.archive_path = function(args)
+			if spec.archive and type(spec.archive.path) == "function" then
+				return spec.archive.path(args)
+			end
+			made += 1
+			return "/archive/" .. tostring(args.kind or "file") .. "-" .. made .. ".txt"
+		end
+		fakes.archive_write = function(args)
+			if spec.archive and type(spec.archive.write) == "function" then
+				return spec.archive.write(args)
+			end
+			archive[args.path] = args.text
 		end
 	end
 	-- What a job reaches with uses.chats: each repository's store, and
@@ -627,10 +747,10 @@ function test.run(spec)
 			if value == nil then
 				return json.null
 			end
-			return value
+			return deep_copy(value)
 		end)
 		fakes.repo_store_put = job_only(function(args)
-			store(args)[args.key] = args.value
+			store(args)[args.key] = deep_copy(args.value)
 		end)
 		fakes.repo_store_delete = job_only(function(args)
 			store(args)[args.key] = nil
@@ -648,7 +768,7 @@ function test.run(spec)
 			table.sort(keys)
 			local found = array({})
 			for _, key in ipairs(keys) do
-				table.insert(found, { key = key, value = from[key] })
+				table.insert(found, { key = key, value = deep_copy(from[key]) })
 			end
 			return found
 		end)
@@ -673,6 +793,7 @@ function test.run(spec)
 		-- The files, as the plugin wrote them, and the folders it made.
 		files = files,
 		folders = folders_made,
+		archive = archive,
 		-- Each round `infer{ tools }` asked.
 		infers = infers,
 		woken = woken,
@@ -749,10 +870,13 @@ function test.run(spec)
 	end
 	local next_id = 0
 	-- What a step did, done: its given commands carried out, its log kept.
-	local function after(step)
+	-- If any given command fails, roll the actor model back to `before` just
+	-- as the host's mailbox does (ADR 0056, ADR 0067).
+	local function after(actor, before, step, id)
 		for _, given in ipairs(step.given) do
 			local answer = execute(given)
 			if not answer.ok then
+				actor.restore(before, id)
 				error(answer.error, 0)
 			end
 		end
@@ -780,13 +904,15 @@ function test.run(spec)
 		local id = "h" .. next_id
 		local was_job = in_job
 		in_job = context.job == true
+		local before = deep_copy(actor.model)
 		local step = actor.deliver({ kind = "call", id = id, hook = hook, input = input, env = env })
-		after(step)
+		after(actor, before, step, id)
 		while step.waits[id] ~= nil do
 			local answer = execute(step.waits[id])
 			answer.kind, answer.id = "answer", id
+			before = deep_copy(actor.model)
 			step = actor.deliver(answer)
-			after(step)
+			after(actor, before, step, id)
 		end
 		in_job = was_job
 		local ended = step.ended[id]
@@ -896,12 +1022,14 @@ function test.run(spec)
 	end
 	-- Moves the run's clock to `iso`.
 	function run:at(iso)
+		local u = unix_of(iso)
 		run.data.now = {
-			unix = unix_of(iso),
+			unix = u,
 			iso = iso,
 			weekday = weekday(iso),
-			["local"] = local_of(unix_of(iso), offset),
+			["local"] = local_of(u, offset),
 			offset = offset,
+			ms = u * 1000,
 		}
 		return run
 	end

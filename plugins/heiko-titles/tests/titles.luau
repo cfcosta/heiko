@@ -6,12 +6,10 @@ local titles = require("titles")
 t.case("asks the model, and keeps a clean title", function()
 	local asked
 	local run = t.run({
-		tools = {
-			infer = function(args)
-				asked = args
-				return { ok = true, value = { title = '  "Fix  the retry loop." ' } }
-			end,
-		},
+		infer = function(args)
+			asked = args
+			return { ok = true, value = { title = '  "Fix  the retry loop." ' } }
+		end,
 	})
 	t.equal(run:title({ task = "the retry loop gives up too soon", model = "m" }), "Fix the retry loop")
 	t.equal(asked.effort, "low")

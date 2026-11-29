@@ -27,13 +27,11 @@ local function run(spec)
 	local asked = { n = 0 }
 	spec.transcript = spec.transcript or TRANSCRIPT
 	spec.models = { { id = "gpt-6-luna", family = "luna" } }
-	spec.tools = spec.tools or {
-		infer = function(args)
-			asked.n += 1
-			asked.last = args
-			return { ok = true, value = ANSWER }
-		end,
-	}
+	spec.infer = spec.infer or function(args)
+		asked.n += 1
+		asked.last = args
+		return { ok = true, value = ANSWER }
+	end
 	return t.run(spec), asked
 end
 
@@ -116,11 +114,9 @@ end)
 
 t.case("a refused request keeps the list, and is not asked again", function()
 	local r = run({
-		tools = {
-			infer = function()
-				return { ok = false, error = "the plan has no luna" }
-			end,
-		},
+		infer = function()
+			return { ok = false, error = "the plan has no luna" }
+		end,
 		store = { suggestions = { { id = "1-1", title = "Older", prompt = "p", why = "", run = "r0", model = "m", at = 1767603000, status = "pending" } } },
 	})
 	r:run_end({ stop = "Stop", text = "done" })
@@ -142,27 +138,25 @@ local function demo_run()
 			{ role = "toolResult", name = "exec_command", text = "test retry::honours_retry_after ... ok" },
 			{ role = "assistant", text = "The retry waits Retry-After now, capped at max_delay." },
 		}),
-		tools = {
-			infer = function()
-				return {
-					ok = true,
-					value = {
-						suggestions = {
-							{
-								title = "Log malformed Retry-After headers once",
-								prompt = "Log a malformed Retry-After header once per run instead of on every retry.",
-								why = "the run parses the header and drops what it cannot read",
-							},
-							{
-								title = "Add jitter on top of the Retry-After hint",
-								prompt = "Add jitter on top of the Retry-After hint so clients do not retry in lockstep.",
-								why = "every client now waits exactly the server's hint",
-							},
+		infer = function()
+			return {
+				ok = true,
+				value = {
+					suggestions = {
+						{
+							title = "Log malformed Retry-After headers once",
+							prompt = "Log a malformed Retry-After header once per run instead of on every retry.",
+							why = "the run parses the header and drops what it cannot read",
+						},
+						{
+							title = "Add jitter on top of the Retry-After hint",
+							prompt = "Add jitter on top of the Retry-After hint so clients do not retry in lockstep.",
+							why = "every client now waits exactly the server's hint",
 						},
 					},
-				}
-			end,
-		},
+				},
+			}
+		end,
 	})
 	r:run_end({ stop = "Stop", text = "done" })
 	r:job("suggest")

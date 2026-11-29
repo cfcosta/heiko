@@ -126,12 +126,10 @@ t.case("the model's answer is its envelope, and a refusal says why", function()
 	}
 	local asked = 0
 	local run = t.run({
-		tools = {
-			infer = function()
-				asked += 1
-				return answers[asked]
-			end,
-		},
+		infer = function()
+			asked += 1
+			return answers[asked]
+		end,
 	})
 	t.equal(run:call(function()
 		return heiko.infer({ task = "summarize" })

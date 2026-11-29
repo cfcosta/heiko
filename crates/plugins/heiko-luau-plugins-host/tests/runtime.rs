@@ -313,7 +313,7 @@ impl Reach for Shell {
             .collect()
     }
 
-    async fn call(&self, call: ToolCall) -> Result<ToolReply, String> {
+    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
         self.0.lock().unwrap().push(call.name.clone());
         Ok(ToolReply::success(json!(format!(
             "ran {}",

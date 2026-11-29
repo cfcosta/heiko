@@ -969,6 +969,11 @@ pub trait Reach: Send + Sync {
         Err(format!("`{}` cannot be called from this hook", call.name))
     }
 
+    /// Calls a host tool named in `uses.tools` via `heiko.cmd.tool` (ADR 0067).
+    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
+        Err(format!("`{}` cannot be called from this hook", call.name))
+    }
+
     fn decide(&self) -> Option<Arc<dyn Decider>> {
         None
     }
@@ -1002,6 +1007,10 @@ impl Reach for WithFiles {
             return self.files.call(&call.name, &call.args).await;
         }
         self.reach.call(call).await
+    }
+
+    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
+        self.reach.call_tool(call).await
     }
 
     fn decide(&self) -> Option<Arc<dyn Decider>> {
@@ -2208,8 +2217,7 @@ impl PluginHost {
 
 impl PluginHost {
     fn allowed(&self, name: &str) -> bool {
-        self.tools.iter().any(|tool| tool == name)
-            || (self.infer && matches!(name, "infer" | "infer_turn"))
+        (self.infer && matches!(name, "infer" | "infer_turn"))
             || (self.transcript && name == "transcript")
             || (self.archive && matches!(name, "archive_path" | "archive_write"))
             || (self.files && crate::files::Files::handles(name))
@@ -2221,9 +2229,10 @@ impl PluginHost {
 }
 
 impl PluginHost {
-    /// The command `op` with `args` (ADR 0056): the values it answers
-    /// with. The decider answers with two, its answer and what it cost; every
-    /// other op is a host call, answering with one.
+    /// The command `op` with `args` (ADR 0056, ADR 0067): the values it
+    /// answers with. The decider answers with two, its answer and what it
+    /// cost; `tool_call` routes to host tools named in `uses.tools`; every
+    /// other op is a built-in host command answering with one value.
     async fn command(
         &self,
         op: &str,
@@ -2232,12 +2241,43 @@ impl PluginHost {
         if op == "decide" {
             return self.decide_command(args).await;
         }
+        if op == "tool_call" {
+            return self.tool_call_command(args).await;
+        }
         let call = ToolCall {
             id: format!("plugin:{op}"),
             name: op.to_owned(),
             args: args.clone(),
         };
         let reply = self.call_tool(call).await?;
+        match reply.error {
+            Some(error) => Err(error),
+            None => Ok(vec![reply.value]),
+        }
+    }
+
+    /// `tool_call` with `{ name, args }` (ADR 0067): calls a host tool
+    /// declared in `uses.tools`, isolated from built-in command ops.
+    async fn tool_call_command(
+        &self,
+        args: &Value,
+    ) -> Result<Vec<Value>, String> {
+        let name = args["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or("`heiko.cmd.tool` takes a non-empty tool name")?;
+        if !self.tools.iter().any(|tool| tool == name) {
+            return Err(format!(
+                "this plugin does not use `{name}`: add it to `uses.tools`"
+            ));
+        }
+        let tool_args = args.get("args").cloned().unwrap_or(Value::Null);
+        let call = ToolCall {
+            id: format!("plugin:tool:{name}"),
+            name: name.to_owned(),
+            args: tool_args,
+        };
+        let reply = self.reach.call_tool(call).await?;
         match reply.error {
             Some(error) => Err(error),
             None => Ok(vec![reply.value]),

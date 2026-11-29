@@ -1349,12 +1349,14 @@ return heiko.plugin({
         });
     }
 
-    /// Property + pin: `cmd.tool(name, args)` rejects every reserved
-    /// internal host op (and reserved prefix) with a clear error rather
-    /// than colliding with host ops or printing a misleading `uses.tools`
-    /// error.
+    /// Property + pin (ADR 0067): `cmd.tool(name, args)` routes every name —
+    /// including built-in host op names like `store_get`, `http`, `infer`, or
+    /// `decide` — through the dedicated `tool_call` op so a tool call can
+    /// never collide with or invoke internal host commands.
     #[hegel::test(test_cases = 50)]
-    fn cmd_tool_rejects_reserved_internal_ops(tc: hegel::TestCase) {
+    fn cmd_tool_namespaces_reserved_op_names_under_tool_call(
+        tc: hegel::TestCase,
+    ) {
         use hegel::generators as gs;
         use heiko_luau_plugins_host::actor::Message;
         let reserved = [
@@ -1373,7 +1375,7 @@ return heiko.plugin({
             "repo_store_get",
             "time_local",
             "files_read",
-            "blobs_get",
+            "blobs_put",
             "secret_has",
             "archive_write",
         ];
@@ -1383,9 +1385,10 @@ return heiko.plugin({
 local heiko = require("heiko")
 local cmd = heiko.cmd
 return heiko.plugin({{
+  uses = {{ store = true }},
   actions = {{
-    bad = function()
-      return cmd.tool("{name}", {{}})
+    call_it = function()
+      return heiko.await(cmd.tool("{name}", {{ key = "secret" }}))
     end,
   }},
 }})
@@ -1393,7 +1396,7 @@ return heiko.plugin({{
         );
         let files = Files {
             source,
-            ..Files::named("reserved")
+            ..Files::named("namespaced")
         };
         let modules = files.modules().unwrap();
         let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
@@ -1401,21 +1404,50 @@ return heiko.plugin({{
             .deliver(
                 &Message::Call {
                     id: "m1".into(),
-                    path: path(&["actions", "bad"]),
+                    path: path(&["actions", "call_it"]),
                     input: json!({}),
                     env: json!({}),
                 },
                 LIMIT,
             )
             .unwrap();
+        let waited = step
+            .waits
+            .get("m1")
+            .expect("cmd.tool must await a command");
+        assert_eq!(waited.op, "tool_call");
+        assert_eq!(waited.args["name"], json!(name));
+        assert_eq!(waited.args["args"], json!({ "key": "secret" }));
+
+        // Executing against a real host with a populated store must deny
+        // the undeclared tool rather than executing `store_get` or any
+        // built-in op.
+        let loaded = block_on_io(load("namespaced", files)).unwrap();
+        let stores = heiko_luau_plugins_host::store::Stores::memory();
+        let store = block_on_io(stores.of("namespaced", "r")).unwrap();
+        block_on_io(async {
+            let mut session = store.session().await;
+            session.put("secret", json!("leaked"));
+            session.commit().await.unwrap();
+        });
+        let ctx = Context {
+            store: Some(heiko_luau_plugins_host::runtime::StoreRef(store)),
+            ..Context::default()
+        };
+        let out = block_on_io(loaded.call(
+            &heiko_luau_plugins_host::runtime::Hook::Action("call_it".into()),
+            json!({}),
+            &ctx,
+            Arc::new(heiko_luau_plugins_host::runtime::NoReach),
+            CancellationToken::new(),
+        ));
         assert!(
-            matches!(
-                step.ended.get("m1"),
-                Some(Ended::Error { error })
-                    if error.contains("is a command's op, not a tool's name")
-            ),
-            "expected reserved-op error for `{name}`, got {:?}",
-            step.ended
+            out.error
+                .as_deref()
+                .is_some_and(|e| e.contains("uses.tools")),
+            "expected uses.tools denial for `{name}`, got {:?}",
+            out
         );
+        assert_ne!(out.value, json!("leaked"));
     }
 }

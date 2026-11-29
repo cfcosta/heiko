@@ -27,15 +27,13 @@ local function watching(reply, spec)
 		settings = spec.settings or ON,
 		state = spec.state,
 		transcript = TRANSCRIPT,
-		tools = {
-			infer = function(args)
-				table.insert(asked, args)
-				if reply == nil then
-					return { ok = false, error = "the model is away" }
-				end
-				return { ok = true, value = reply }
-			end,
-		},
+		infer = function(args)
+			table.insert(asked, args)
+			if reply == nil then
+				return { ok = false, error = "the model is away" }
+			end
+			return { ok = true, value = reply }
+		end,
 	})
 	return run, asked
 end

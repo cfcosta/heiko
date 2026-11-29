@@ -83,6 +83,10 @@ impl Reach for DesktopReach {
         Ok(ToolReply::success(Value::Null))
     }
 
+    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
+        self.reach.call_tool(call).await
+    }
+
     fn decide(&self) -> Option<Arc<dyn Decider>> {
         self.reach.decide()
     }

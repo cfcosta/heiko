@@ -103,15 +103,15 @@ local function running(actions, spec)
 		state = spec.state,
 		decide = decide,
 		transcript = spec.transcript,
-		tools = {
-			measure = function(rewrite)
-				return { before = 1000, after = 1000 - (spec.saved or 500) }
-			end,
-			archive_path = function(a)
+		measure = function(rewrite)
+			return { before = 1000, after = 1000 - (spec.saved or 500) }
+		end,
+		archive = {
+			path = function(a)
 				made += 1
 				return ARCHIVE .. a.kind .. "-" .. made .. ".txt"
 			end,
-			archive_write = function(a)
+			write = function(a)
 				written[a.path] = a.text
 			end,
 		},
@@ -341,11 +341,11 @@ local function output_run(keep_all)
 		settings = OUTPUT_SETTINGS,
 		decide = chunk_decide(keep_all, asked),
 		transcript = { { index = 1, role = "user", text = "build it" } },
-		tools = {
-			archive_path = function(a)
+		archive = {
+			path = function(a)
 				return ARCHIVE .. a.kind .. "-1.txt"
 			end,
-			archive_write = function(a)
+			write = function(a)
 				written[a.path] = a.text
 			end,
 		},

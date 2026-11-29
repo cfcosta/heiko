@@ -2466,6 +2466,10 @@ impl Reach for ToolReach {
         {
             return run.call(call).await;
         }
+        Err(format!("`{}` cannot be called from this hook", call.name))
+    }
+
+    async fn call_tool(&self, call: ScriptCall) -> Result<ToolReply, String> {
         match self.ctx.call(&call.name, call.args).await {
             Ok(output) => Ok(ToolReply::success(
                 output

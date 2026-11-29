@@ -201,50 +201,13 @@ cmd.chats = {
 	end,
 }
 
--- The ops that are not a host tool's name.
-local OPS = {
-	all = true,
-	decide = true,
-	http = true,
-	infer = true,
-	infer_turn = true,
-	transcript = true,
-	measure = true,
-	hegel = true,
-	chat_wake = true,
-	desktop_notice = true,
-}
-
-local OP_PREFIXES = {
-	"store_",
-	"repo_store",
-	"time_",
-	"files_",
-	"blobs_",
-	"secret_",
-	"archive_",
-}
-
-local function is_reserved_op(name)
-	if OPS[name] then
-		return true
-	end
-	for _, prefix in ipairs(OP_PREFIXES) do
-		if string.sub(name, 1, #prefix) == prefix then
-			return true
-		end
-	end
-	return false
-end
-
--- A host tool `uses.tools` names, with its args: its name is the op, as
--- every host call's is.
+-- A host tool `uses.tools` names, with its args: carried under its own
+-- `tool_call` op so tool names never collide with built-in host ops (ADR 0067).
 function cmd.tool(name, args)
-	name = tostring(name)
-	if is_reserved_op(name) then
-		error("`" .. name .. "` is a command's op, not a tool's name", 2)
+	if type(name) ~= "string" or name == "" then
+		error("`heiko.cmd.tool` takes a non-empty tool name", 2)
 	end
-	return command(name, args)
+	return command("tool_call", { name = name, args = args })
 end
 
 -- The model: one answer, or with `tools`, rounds in which it calls the

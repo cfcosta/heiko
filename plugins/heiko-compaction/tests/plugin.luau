@@ -64,16 +64,14 @@ local function compacting(answers, spec)
 	local run = t.run({
 		settings = spec.settings or SETTINGS,
 		state = spec.state,
-		tools = {
-			infer = function(args)
-				table.insert(asked, args)
-				local answer = answers[#asked]
-				if type(answer) == "string" then
-					return { ok = true, value = answer }
-				end
-				return answer or { ok = false, error = "no answer left" }
-			end,
-		},
+		infer = function(args)
+			table.insert(asked, args)
+			local answer = answers[#asked]
+			if type(answer) == "string" then
+				return { ok = true, value = answer }
+			end
+			return answer or { ok = false, error = "no answer left" }
+		end,
 	})
 	return run, asked
 end
