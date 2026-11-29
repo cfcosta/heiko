@@ -1,0 +1,566 @@
+//! HostUpdate application, run-event streaming, history loading, and frame sizing.
+
+use std::time::Duration;
+
+use gpui::Context;
+use heiko_agent::{
+    event::{RunEvent, StopReason},
+    tool::RunId,
+};
+
+use super::{
+    SystemBars,
+    Workspace,
+    WorkspaceEvent,
+    fork::{inherited_items, replies},
+};
+use crate::{
+    catalog::Catalog,
+    push::PushState,
+    route::Route,
+    setup::SetupStep,
+    theme::PHONE_MAX,
+    update::HostUpdate,
+    view::{
+        ChildKind,
+        ChildRun,
+        Ending,
+        Origin,
+        RunUpdate,
+        RunView,
+    },
+};
+
+impl Workspace {
+    pub fn runs(&self) -> &[RunView] {
+        &self.runs
+    }
+
+    pub fn run(&self, id: &RunId) -> Option<&RunView> {
+        self.runs.iter().find(|run| &run.id == id)
+    }
+
+    /// The run the composer and inspector act on.
+    pub fn current(&self) -> Option<&RunView> {
+        self.current.as_ref().and_then(|id| self.run(id))
+    }
+
+    /// The run on screen: the current one, on its own screens. Home
+    /// and a new run's screen show none, and what is written there
+    /// starts a run.
+    pub(crate) fn shown_run(&self) -> Option<&RunView> {
+        self.current()
+            .filter(|_| !matches!(self.route, Route::Home | Route::NewRun))
+    }
+
+    /// Whether the screen is Home, as a desktop draws it: a new run's
+    /// composer, and what happened since the person last looked. A
+    /// phone's Home is its list of runs.
+    pub(crate) fn at_home(&self) -> bool {
+        !self.compact() && matches!(self.route, Route::Home | Route::NewRun)
+    }
+
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    pub fn set_catalog(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
+        // The query box starts from the store's sample, until typed in.
+        let typed = self.query.read(cx).text().to_owned();
+        if typed.trim().is_empty() || typed == self.catalog.store.sample_query {
+            let sample = catalog.store.sample_query.clone();
+            self.query
+                .update(cx, |input, cx| input.set_text(sample, cx));
+        }
+        self.closed.extend(catalog.closed_runs.iter().cloned());
+        crate::plugins::know(&catalog.plugins);
+        let signed_in = !self.catalog.pull_requests && catalog.pull_requests;
+        self.catalog = catalog;
+        self.restore_repos();
+        self.rebuild_plugin_keys();
+        if signed_in {
+            self.forge_signed_in(cx);
+        }
+        if !self.next_model_picked {
+            self.next_model = self.catalog.models.default_for("coder");
+        }
+        // A plugin's suggestion for the composer may have come with it.
+        self.sync_placeholder(cx);
+        cx.notify();
+    }
+
+    /// Adds a run at the top of the list and opens it. A fork is listed
+    /// under the run it came from, too.
+    pub fn push_run(&mut self, mut run: RunView, cx: &mut Context<Self>) {
+        let id = run.id.clone();
+        // A fork is the conversation up to its turn, then its own.
+        if let Origin::Fork { from, turn } = &run.origin
+            && let Some(parent) = self.run(from)
+        {
+            let inherited = inherited_items(parent, *turn);
+            run.items.splice(0..0, inherited);
+            run.turn = run.turn.max(*turn);
+        }
+        if let Origin::Fork { from, .. } = &run.origin
+            && let Some(parent) =
+                self.runs.iter_mut().find(|view| &view.id == from)
+        {
+            parent
+                .children
+                .push(ChildRun::of(&run, ChildKind::Fork, None));
+        }
+        self.runs.insert(0, run);
+        self.navigate(Route::Run(id), cx);
+    }
+
+    /// Applies what the host says, and echoes it while mirrored.
+    pub fn apply(&mut self, update: HostUpdate, cx: &mut Context<Self>) {
+        let _span = heiko_perf::span("apply", update.kind());
+        if self.mirrored {
+            cx.emit(update.clone());
+        }
+        match update {
+            HostUpdate::Event(event) => self.apply_event(&event, cx),
+            HostUpdate::Reasoned {
+                run,
+                secs,
+                answered,
+            } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.reasoned(secs, answered);
+                }
+                cx.notify();
+            }
+            HostUpdate::History(runs) => self.add_history(runs, cx),
+            HostUpdate::Run(run) => self.push_run(*run, cx),
+            HostUpdate::Catalog(catalog) => self.set_catalog(*catalog, cx),
+            HostUpdate::Alert { title, message } => {
+                self.show_alert(title, message, cx)
+            }
+            HostUpdate::Stopped(stopped) => self.show_stopped(stopped, cx),
+            HostUpdate::QueryResult(result) => {
+                self.set_query_result(result, cx)
+            }
+            HostUpdate::PullRequest { run, pr } => {
+                self.set_pull_request(&run, *pr, cx)
+            }
+            HostUpdate::PullRequestState { run, state } => {
+                self.set_pull_request_state(&run, state, cx)
+            }
+            HostUpdate::Pushed { repo, result } => {
+                self.pushed(&repo, result, cx)
+            }
+            HostUpdate::LandingPreview { run, preview } => {
+                self.set_landing_preview(&run, preview, cx)
+            }
+            HostUpdate::Forecast { run, forecast } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.forecast = forecast;
+                }
+                cx.notify();
+            }
+            HostUpdate::Landed { run, landing } => {
+                self.landed(&run, landing, cx)
+            }
+            HostUpdate::Dropped { run, result } => {
+                self.dropped(&run, result, cx)
+            }
+            HostUpdate::LandingQueue {
+                main,
+                queue,
+                conflicts,
+            } => self.set_landing_queue(&main, queue, conflicts, cx),
+            HostUpdate::LandingFinished(record) => {
+                self.landing_finished(record, cx)
+            }
+            HostUpdate::LandedItself(record) => self.landed_itself(record, cx),
+            HostUpdate::HeikoTurn { run, prompt } => {
+                self.heiko_turn(&run, prompt, cx)
+            }
+            HostUpdate::BranchCode { main, fork, code } => {
+                self.set_branch_code(&main, &fork, code, cx)
+            }
+            HostUpdate::Steered { run, text } => {
+                // A message opens a closed conversation again, going on
+                // or not.
+                self.closed.remove(&run);
+                self.queued.entry(run).or_default().push(text);
+                cx.notify();
+            }
+            HostUpdate::Resumed {
+                run,
+                prompt,
+                model,
+                pictures,
+            } => self.resumed(&run, prompt, pictures, &model, cx),
+            HostUpdate::Pictures { run, pictures } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.push_pictures(pictures);
+                }
+                cx.notify();
+            }
+            HostUpdate::Picture {
+                picture,
+                data,
+                error,
+            } => self.picture_came(
+                &picture,
+                data.as_deref(),
+                error.as_deref(),
+                cx,
+            ),
+            HostUpdate::ResumeFailed(run) => self.resume_failed(&run, cx),
+            HostUpdate::PluginRecord { run, plugin, body }
+            | HostUpdate::PluginFold { run, plugin, body } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.fold(&plugin, &body);
+                }
+                cx.notify();
+            }
+            HostUpdate::PluginRestate {
+                run,
+                plugin,
+                records,
+            } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.restate(&plugin, &records);
+                }
+                cx.notify();
+            }
+            HostUpdate::Views { answers } => self.take_views(answers, cx),
+            HostUpdate::Called {
+                id,
+                plugin,
+                requests,
+            } => self.called_back(id, &plugin, requests, cx),
+            HostUpdate::PluginFetched { plugin, key, reply } => {
+                self.tree_widgets
+                    .borrow_mut()
+                    .fetched(&plugin, &key, &reply);
+                cx.notify();
+            }
+            HostUpdate::PluginReply {
+                plugin,
+                reply,
+                asker,
+            } => {
+                self.plugin_reply(&plugin, reply, asker, cx);
+            }
+            HostUpdate::Titled { run, title } => self.retitle(&run, title, cx),
+            HostUpdate::Repo { repo, main } => {
+                let main = main.map(|main| {
+                    let id = main.id.clone();
+                    self.add_history(vec![*main], cx);
+                    id
+                });
+                self.add_repo(repo, cx);
+                // Waiting on a new run with no chat open, the person
+                // talks to the repository's main next, not to a chat
+                // forked from it.
+                let waiting = self.route == Route::NewRun
+                    || (self.route == Route::Home && self.current().is_none());
+                if let Some(main) = main.filter(|_| waiting) {
+                    self.navigate(Route::Run(main), cx);
+                }
+            }
+            HostUpdate::Setup(update) => self.update_setup(update, cx),
+            HostUpdate::Snapshot(synced) => {
+                self.restore(*synced, cx);
+                self.ask_views_again();
+            }
+            HostUpdate::Ui(event) => self.ui_state.apply(&event),
+            HostUpdate::UiState(state) => self.ui_state = state,
+            HostUpdate::BranchKept(run) => {
+                self.kept_branch = Some(run);
+                cx.notify();
+            }
+            HostUpdate::Closed(run) => {
+                self.closed.insert(run);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Echo what the host applies as [`HostUpdate`] events, or stop.
+    pub fn set_mirrored(&mut self, mirrored: bool) {
+        self.mirrored = mirrored;
+    }
+
+    /// What this workspace shows, for an interface that just connected.
+    pub fn snapshot(&self) -> HostUpdate {
+        HostUpdate::Snapshot(Box::new(self.synced()))
+    }
+
+    /// Shows `runs` in place of the ones shown, as a host that
+    /// reconnected has them; the screen stays if its run is still there.
+    pub(super) fn replace_runs(&mut self, runs: Vec<RunView>, cx: &mut Context<Self>) {
+        self.runs = runs;
+        if self
+            .current
+            .as_ref()
+            .is_none_or(|id| self.run(id).is_none())
+        {
+            self.current = self.runs.first().map(|run| run.id.clone());
+        }
+        if self.route.run().is_some_and(|id| self.run(id).is_none()) {
+            self.back_stack.clear();
+            self.route = Route::Home;
+            self.entered(cx);
+        }
+        self.listed = None;
+        cx.notify();
+    }
+
+    /// Adds runs from earlier sessions below the ones already shown.
+    pub fn add_history(&mut self, runs: Vec<RunView>, cx: &mut Context<Self>) {
+        for run in runs {
+            if self.run(&run.id).is_none() {
+                // What happened while heiko was closed is not news.
+                self.seen.insert(run.id.clone(), replies(&run));
+                self.runs.push(run);
+            }
+        }
+        if self.current.is_none() {
+            self.current = self.runs.first().map(|run| run.id.clone());
+        }
+        cx.notify();
+    }
+
+    /// Feeds a run event to every run it belongs to: its own run, and
+    /// the parent that lists it as a child.
+    pub fn apply_event(&mut self, event: &RunEvent, cx: &mut Context<Self>) {
+        self.watch_reasoning(event, cx);
+        // A sub-agent is a chat of its own (ADR 0009), started on the
+        // task its parent's call handed it.
+        if let RunEvent::RunStart {
+            run,
+            parent: Some(parent),
+            agent,
+            call,
+        } = event
+            && self.run(run).is_none()
+            && let Some(view) = self.run(parent)
+        {
+            // The call may be the model's or one a tool made, such as a
+            // codemode script's.
+            let task = call
+                .as_deref()
+                .and_then(|call| view.call(call))
+                .filter(|(tool, _)| *tool == heiko_ui_plugin::vcs::SPAWN)
+                .and_then(|(_, args)| args.get("task")?.as_str())
+                .map(str::to_owned)
+                .unwrap_or_default();
+            let mut child = RunView::new(
+                run.clone(),
+                crate::titles::placeholder(&task),
+                agent.to_string(),
+                view.model.clone(),
+            )
+            .in_repo(view.repo.clone())
+            .with_origin(Origin::SubAgent {
+                parent: parent.clone(),
+            });
+            child.update(RunUpdate::User(task));
+            // Newest first, as the sidebar lists a run's children.
+            self.runs.insert(0, child);
+        }
+        for run in &mut self.runs {
+            run.apply(event);
+        }
+        // A main chat's new run puts away the card of its last push.
+        if let RunEvent::RunStart { run, .. } = event
+            && let Some(repo) = self.main_repo(run).map(str::to_owned)
+        {
+            self.pushes.retain(|pushing, state| {
+                *pushing != repo || matches!(state, PushState::Pushing { .. })
+            });
+        }
+        // A fork that finishes waits in its parent's chat, to land or
+        // be dropped.
+        if let RunEvent::RunEnd { run, .. } = event
+            && let Some(Origin::Fork { from, .. }) =
+                self.run(run).map(|view| view.origin.clone())
+            && let Some(parent) =
+                self.runs.iter_mut().find(|view| view.id == from)
+        {
+            parent.fork_finished(run);
+        }
+        // A sub-agent that failed or was stopped was dropped: its chat
+        // closes. One that finished stays until its work lands.
+        if let RunEvent::RunEnd { run, stop, .. } = event
+            && matches!(stop, StopReason::Cancelled | StopReason::Error(_))
+            && self.run(run).is_some_and(|view| {
+                matches!(view.origin, Origin::SubAgent { .. })
+            })
+            && !self.closed.contains(run)
+        {
+            if let Some(view) =
+                self.runs.iter_mut().find(|view| view.id == *run)
+            {
+                view.ending = Some(Ending::Dropped);
+            }
+            self.closed.insert(run.clone());
+            cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+        }
+        // What it did not read, the host sends again if the run stopped
+        // on its own, as a message that resumes it.
+        if let RunEvent::RunEnd { run, .. } = event {
+            self.queued.remove(run);
+        }
+        match event {
+            // The run read one message it was steered with: it is in the
+            // transcript now.
+            RunEvent::Steered { run, text } => {
+                if let Some(queued) = self.queued.get_mut(run)
+                    && let Some(at) = queued.iter().position(|q| q == text)
+                {
+                    queued.remove(at);
+                    if queued.is_empty() {
+                        self.queued.remove(run);
+                    }
+                }
+            }
+            RunEvent::RunStart { run, .. } => {
+                self.resuming.remove(run);
+            }
+            // Top-level or nested, at any depth: a script's `vcs_land`
+            // proposes as the model's does. A set, so a nested call and
+            // the call that made it propose once.
+            RunEvent::ToolEnd { run, call_id, .. }
+                if self
+                    .run(run)
+                    .is_some_and(|view| view.proposes_landing(call_id)) =>
+            {
+                self.proposed.insert(run.clone());
+            }
+            // A run that proposed its landing stopped: its landing card
+            // opens for the person to confirm (ADR 0014). Cancelled or
+            // failed, its proposal goes with it: resumed, it proposes
+            // again or lands nothing. The proposal is removed first, so
+            // it goes whichever way the run ended.
+            RunEvent::RunEnd { run, stop, .. }
+                if self.proposed.remove(run) && *stop == StopReason::Stop =>
+            {
+                self.preview_landing(run, cx);
+            }
+            _ => {}
+        }
+        self.after_update(cx);
+    }
+
+    /// Applies an update to one run. Returns false if no run has that id.
+    pub fn update_run(
+        &mut self,
+        run: &RunId,
+        update: RunUpdate,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // What a run streamed is the host's, for every interface.
+        if let RunUpdate::Event(event) = update {
+            self.apply_streamed(event, cx);
+            return true;
+        }
+        let Some(view) = self.runs.iter_mut().find(|view| &view.id == run)
+        else {
+            return false;
+        };
+        view.update(update);
+        self.after_update(cx);
+        true
+    }
+
+    /// Plays scripted updates into a run, waiting before each one. For
+    /// demos and for looking at the interface without an agent.
+    pub fn replay(
+        &mut self,
+        run: RunId,
+        steps: Vec<(Duration, RunUpdate)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.replays.push(cx.spawn(async move |this, cx| {
+            for (wait, update) in steps {
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
+                let applied = this.update(cx, |ws, cx| {
+                    ws.update_run(&run, update, cx);
+                });
+                if applied.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Shows the phone layout in a 390×844 frame, for previewing it on a
+    /// desktop.
+    /// Lays the workspace out at `width`×`height` pixels in the window's
+    /// top-left corner, whatever the window's size.
+    pub fn set_frame(
+        &mut self,
+        frame: Option<(f32, f32)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.frame = frame;
+        cx.notify();
+    }
+
+    /// Keeps the workspace clear of the system's bars, as `bars` says
+    /// at each frame they reach: a black band behind each, and the
+    /// workspace between them.
+    pub fn keep_clear_of_system_bars(
+        &mut self,
+        bars: impl Fn() -> SystemBars + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.system_bars = Some(std::rc::Rc::new(bars));
+        cx.notify();
+    }
+
+    pub fn set_phone_preview(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.phone_preview = on;
+        cx.notify();
+    }
+
+    /// The current screen's name, for the title bar and the phone's
+    /// header: a plugin's page names itself.
+    pub(crate) fn route_title(&self) -> String {
+        match &self.route {
+            Route::Plugin {
+                plugin,
+                page,
+                params,
+            } => self
+                .plugin_page_title(plugin, page, params)
+                .unwrap_or_else(|| page.clone()),
+            Route::Setup(step @ SetupStep::Plugin { .. }) => self
+                .plugin_setup_steps()
+                .into_iter()
+                .find(|(found, _)| found == step)
+                .map_or_else(
+                    || step.title().to_owned(),
+                    |(_, view)| view.title,
+                ),
+            route => route.title().to_owned(),
+        }
+    }
+
+    /// Whether the window has the phone's layout.
+    pub fn compact(&self) -> bool {
+        self.phone_preview || self.width < PHONE_MAX
+    }
+}

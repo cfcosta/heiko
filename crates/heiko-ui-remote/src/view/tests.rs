@@ -1,0 +1,937 @@
+#[cfg(test)]
+mod cases {
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use heiko_ai::message::{Usage, UsageCost};
+
+    use super::super::*;
+    use heiko_agent::event::{RunEvent, StopReason};
+    use heiko_agent::plugin::Trigger;
+    use heiko_agent::tool::{RunId, ToolOutput};
+    use heiko_ai::message::Message;
+
+    fn run() -> RunId {
+        RunId(Arc::from("r1"))
+    }
+
+    fn view() -> RunView {
+        RunView::new(run(), "retry-after", "coder", "gpt-5.5")
+    }
+
+    /// What plugins cost a run is what they charged, whatever they
+    /// report: a check's own `cost` in a report is the plugin's figure,
+    /// not a second charge.
+    #[hegel::test(test_cases = 200)]
+    fn plugin_cost_is_what_plugins_charged(tc: hegel::TestCase) {
+        use hegel::generators::{self as gs, Generator as _};
+        let mut view = view();
+        let mut charged = 0.0;
+        let steps = tc.draw(gs::vecs(hegel::tuples!(
+            gs::booleans(),
+            gs::sampled_from(vec![
+                heiko_luau_plugins::names::GOAL,
+                "heiko-constitution",
+                heiko_luau_plugins::names::REASONING,
+            ]),
+            // Multiples of 1/1024, so sums are exact.
+            gs::integers::<u32>()
+                .max_value(1024)
+                .map(|n| f64::from(n) / 1024.0),
+        )));
+        for (charge, plugin, cost) in steps {
+            if charge {
+                let mut usage = Usage::default();
+                usage.cost.total = cost;
+                charged += cost;
+                view.apply(&RunEvent::PluginCharged {
+                    run: run(),
+                    plugin: plugin.into(),
+                    usage,
+                });
+            } else {
+                // A report that carries a cost of its own.
+                view.apply(&RunEvent::PluginReport {
+                    run: run(),
+                    plugin: plugin.into(),
+                    body: serde_json::json!({
+                        "kind": "checked", "scores": [], "cost": cost,
+                    }),
+                });
+            }
+        }
+        assert_eq!(view.usage.plugin_cost, charged);
+    }
+
+    /// What fast-compaction's view says of a pruned `exec_command`
+    /// output: its card's cut.
+    fn output_cut() -> Value {
+        json!({ "calls": { "c1": { "cut": {
+            "kept": 212, "lines": 4810,
+            "archive": "/data/heiko/repos/app/archive/heiko-output-1.txt",
+            "tokens_before": 12000, "tokens_after": 900, "cost": 0.0
+        } } } })
+    }
+
+    /// What a Luau plugin, `rules`, reports drawing `drawn` (ADR 0050):
+    /// heiko-luau-plugins' record of its view.
+    fn luau_view(drawn: Value) -> RunEvent {
+        let record = heiko_luau_plugins::Record::View {
+            plugin: "rules".into(),
+            view: drawn,
+        };
+        RunEvent::PluginReport {
+            run: run(),
+            plugin: heiko_luau_plugins::NAME.into(),
+            body: serde_json::to_value(record).unwrap(),
+        }
+    }
+
+    /// An output a plugin's view says it cut shows so on its card; one
+    /// it does not name stays as it was.
+    #[test]
+    fn a_pruned_output_shows_on_its_card() {
+        let mut view = view();
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1".into(),
+            tool: "exec_command".into(),
+            args: json!({"cmd": "cargo build"}),
+            parent: None,
+        });
+        view.apply(&luau_view(output_cut()));
+        view.apply(&RunEvent::ToolEnd {
+            run: run(),
+            call_id: "c1".into(),
+            output: Arc::new(ToolOutput::text("pruned")),
+            is_error: false,
+            parent: None,
+        });
+        let Some(Item::Tool(card)) = view.items.last() else {
+            panic!("a card")
+        };
+        let cut = card.cut.clone().unwrap();
+        assert_eq!(cut.label(), "kept 212 of 4,810 lines · 12k → 900 tokens");
+        assert_eq!(cut.archive, "/data/heiko/repos/app/archive/heiko-output-1.txt");
+        assert_eq!(card.dropped, None);
+
+        // The decider looked, but the result stayed: nothing to say on the card.
+        let mut view = self::view();
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1".into(),
+            tool: "exec_command".into(),
+            args: json!({"cmd": "cargo build"}),
+            parent: None,
+        });
+        view.apply(&luau_view(json!({ "calls": {} })));
+        let Some(Item::Tool(card)) = view.items.last() else {
+            panic!("a card")
+        };
+        assert_eq!(card.cut, None);
+    }
+
+    #[test]
+    fn a_pruned_output_shows_on_its_card_from_history() {
+        let message = |value: Value| -> Message {
+            serde_json::from_value(value).unwrap()
+        };
+        let usage = json!({"input": 0, "output": 0, "cacheRead": 0,
+            "cacheWrite": 0, "totalTokens": 0,
+            "cost": {"input": 0, "output": 0, "cacheRead": 0,
+                     "cacheWrite": 0, "total": 0}});
+        let assistant = |content: Value, stop: &str| {
+            message(json!({
+                "role": "assistant", "content": content, "api": "responses",
+                "provider": "openai", "model": "m", "usage": usage,
+                "stopReason": stop, "timestamp": 0
+            }))
+        };
+        // The record is written as the tool runs, before the turn's
+        // messages.
+        let view = RunView::from_timeline(
+            run(),
+            "t",
+            "a",
+            "gpt-6-sol",
+            &[
+                Stored::Message(message(json!({
+                    "role": "user", "content": "fix the build", "timestamp": 0
+                }))),
+                Stored::Record {
+                    plugin: heiko_luau_plugins::NAME.into(),
+                    body: serde_json::to_value(
+                        heiko_luau_plugins::Record::View {
+                            plugin: "heiko-fast-compaction".into(),
+                            view: output_cut(),
+                        },
+                    )
+                    .unwrap(),
+                },
+                Stored::Message(assistant(
+                    json!([{"type": "toolCall", "id": "c1", "name": "exec_command",
+                            "arguments": {"cmd": "cargo build"}}]),
+                    "toolUse",
+                )),
+                Stored::Message(message(json!({
+                    "role": "toolResult", "toolCallId": "c1",
+                    "toolName": "exec_command",
+                    "content": [{"type": "text", "text": "pruned"}],
+                    "isError": false, "timestamp": 0
+                }))),
+                Stored::Message(assistant(
+                    json!([{"type": "text", "text": "done"}]),
+                    "stop",
+                )),
+            ],
+        );
+        let cut = view
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Tool(card) => card.cut.clone(),
+                _ => None,
+            })
+            .expect("the card says what was cut");
+        assert_eq!(cut.label(), "kept 212 of 4,810 lines · 12k → 900 tokens");
+    }
+
+    /// What a pass left of each call marks its card: a dropped result
+    /// is out of the context, a kept call is not.
+    #[test]
+    fn a_pruning_pass_marks_its_calls() {
+        let mut view = view();
+        for (call, turn) in [("c1", 1), ("c2", 2)] {
+            view.apply(&RunEvent::ToolStart {
+                run: run(),
+                call_id: call.into(),
+                tool: "read".into(),
+                args: json!({"path": format!("{call}.rs")}),
+                parent: None,
+            });
+            view.apply(&RunEvent::ToolEnd {
+                run: run(),
+                call_id: call.into(),
+                output: Arc::new(ToolOutput::text("x".repeat(4000))),
+                is_error: false,
+                parent: None,
+            });
+            view.apply(&RunEvent::TurnEnd {
+                run: run(),
+                turn,
+                usage: Usage::default(),
+            });
+        }
+        view.apply(&luau_view(json!({
+            "calls": { "c1": { "dropped": "result" } }
+        })));
+        view.apply(&RunEvent::ContextRewritten {
+            run: run(),
+            plugin: heiko_luau_plugins::NAME.into(),
+            tokens_before: 2000,
+            tokens_after: 1100,
+            trigger: Trigger::TurnEnd,
+        });
+        let cards: Vec<Option<Dropped>> = view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool(card) => Some(card.dropped),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards, [Some(Dropped::Result), None]);
+        let Some(Item::Rewrite { tokens, .. }) = view.items.last() else {
+            panic!("a rewrite")
+        };
+        assert_eq!(*tokens, Some((2000, 1100)));
+    }
+
+    /// A Luau plugin's view marks the calls it decided on, and the mark
+    /// outlasts the call's end; a stop it held is its one note, not two.
+    #[test]
+    fn a_luau_plugins_verdicts_mark_their_calls_and_answers() {
+        let mut view = view();
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1".into(),
+            tool: "write".into(),
+            args: serde_json::json!({"path": "a", "content": "maybe"}),
+            parent: None,
+        });
+        view.apply(&luau_view(serde_json::json!({
+            "calls": { "c1": { "mark": "flagged" } }
+        })));
+        view.apply(&RunEvent::ToolEnd {
+            run: run(),
+            call_id: "c1".into(),
+            output: Arc::new(ToolOutput::text("written")),
+            is_error: false,
+            parent: None,
+        });
+        let Some(Item::Tool(card)) = view.items.last() else {
+            panic!("a card")
+        };
+        // Running to its end does not clear the flag.
+        assert_eq!(
+            card.state,
+            ToolState::Flagged {
+                plugin: heiko_luau_plugins::NAME.into(),
+            }
+        );
+        // A held answer is one note, not two.
+        view.apply(&luau_view(serde_json::json!({
+            "calls": { "c1": { "mark": "flagged" } },
+            "notes": { "c0": { "piece": "text", "text": "held the stop" } },
+        })));
+        view.apply(&RunEvent::Continued {
+            run: run(),
+            plugin: heiko_luau_plugins::NAME.into(),
+            message: "Your answer breaks rule R6".into(),
+        });
+        let notes = view
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item, Item::Plugin(_) | Item::Anchor { .. })
+            })
+            .count();
+        assert_eq!(notes, 1);
+        // Other plugins' reports only reach the log.
+        let before = view.items.len();
+        view.apply(&RunEvent::PluginReport {
+            run: run(),
+            plugin: "other".into(),
+            body: serde_json::json!({"kind": "blocked"}),
+        });
+        assert_eq!(view.items.len(), before);
+    }
+
+    /// A call a tool makes through the loop, at any depth, makes no card:
+    /// whatever its events, the transcript holds the model's calls only,
+    /// in order, and each nested call shows on the card of the model's
+    /// call it came from while that call runs, as it went.
+    #[hegel::test(test_cases = 200)]
+    fn nested_calls_make_no_cards(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        // (top-level card it falls under, depth 1 or 2, error?)
+        let calls: Vec<(u8, bool, bool)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<u8>().max_value(2),
+                gs::booleans(),
+                gs::booleans(),
+            ))
+            .max_size(12),
+        );
+        let ended: bool = tc.draw(gs::booleans());
+        let mut view = view();
+        for top in 0..3 {
+            view.apply(&RunEvent::ToolStart {
+                run: run(),
+                call_id: format!("c{top}"),
+                tool: "codemode".into(),
+                args: json!({"code": "return 1"}),
+                parent: None,
+            });
+        }
+        let mut expected: Vec<Vec<(String, String, Option<bool>)>> =
+            vec![Vec::new(); 3];
+        for (n, (top, deep, error)) in calls.iter().enumerate() {
+            let top = format!("c{top}");
+            let parent = match (
+                deep,
+                expected[top[1..].parse::<usize>().unwrap()].first(),
+            ) {
+                (true, Some((first, _, _))) => first.clone(),
+                _ => top.clone(),
+            };
+            let id = format!("{parent}/{n}");
+            view.apply(&RunEvent::ToolStart {
+                run: run(),
+                call_id: id.clone(),
+                tool: "read".into(),
+                args: json!({"path": format!("f{n}")}),
+                parent: Some(parent.clone()),
+            });
+            view.apply(&RunEvent::ToolUpdate {
+                run: run(),
+                call_id: id.clone(),
+                partial: Arc::new(ToolOutput::text("so far")),
+                parent: Some(parent.clone()),
+            });
+            if n % 2 == 0 {
+                view.apply(&RunEvent::ToolEnd {
+                    run: run(),
+                    call_id: id.clone(),
+                    output: Arc::new(ToolOutput::text(format!("out {n}"))),
+                    is_error: *error,
+                    parent: Some(parent.clone()),
+                });
+            }
+            let i: usize = top[1..].parse().unwrap();
+            expected[i].push((id, parent, (n % 2 == 0).then_some(*error)));
+        }
+        if ended {
+            view.apply(&RunEvent::ToolEnd {
+                run: run(),
+                call_id: "c0".into(),
+                output: Arc::new(ToolOutput::text("done")),
+                is_error: false,
+                parent: None,
+            });
+        }
+        let cards: Vec<&ToolCard> = view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool(card) => Some(&**card),
+                _ => None,
+            })
+            .collect();
+        let ids: Vec<&str> =
+            cards.iter().map(|card| card.call_id.as_str()).collect();
+        assert_eq!(ids, ["c0", "c1", "c2"]);
+        for (i, card) in cards.iter().enumerate() {
+            let nested: Vec<(String, String, Option<bool>)> = card
+                .data
+                .nested
+                .iter()
+                .map(|call| {
+                    assert_eq!(call.updates, 1);
+                    assert_eq!(call.partial.as_deref(), Some("so far"));
+                    (
+                        call.id.clone(),
+                        call.parent.clone(),
+                        call.result.as_ref().map(|result| result.error),
+                    )
+                })
+                .collect();
+            if ended && i == 0 {
+                // Its result is the record now, as in a stored run.
+                assert!(nested.is_empty());
+                assert_eq!(
+                    card.state,
+                    ToolState::Done {
+                        summary: Some("1 line".into())
+                    }
+                );
+            } else {
+                assert_eq!(nested, expected[i]);
+                assert_eq!(card.state, ToolState::Running);
+            }
+        }
+        // The Events tab lists them apart from the model's calls.
+        let tool_starts = view
+            .log
+            .iter()
+            .filter(|line| line.kind == "ToolStart")
+            .count();
+        let nested_starts = view
+            .log
+            .iter()
+            .filter(|line| line.kind == "NestedStart")
+            .count();
+        assert_eq!((tool_starts, nested_starts), (3, calls.len()));
+    }
+
+    /// Codemode's store writes fold into its state alike live and from
+    /// a stored run's records.
+    #[test]
+    fn codemode_store_folds_live_and_from_history() {
+        let record = json!({ "kind": "store", "set": { "a": 1, "b": [2] }, "delete": [] });
+        let deleted = json!({ "kind": "store", "set": {}, "delete": ["a"] });
+        let mut live = view();
+        for body in [&record, &deleted] {
+            live.apply(&RunEvent::PluginReport {
+                run: run(),
+                plugin: heiko_codemode::PLUGIN.into(),
+                body: body.clone(),
+            });
+        }
+        let stored = RunView::from_timeline(
+            run(),
+            "retry-after",
+            "coder",
+            "gpt-5.5",
+            &[record, deleted].map(|body| Stored::Record {
+                plugin: heiko_codemode::PLUGIN.into(),
+                body,
+            }),
+        );
+        let state = |view: &RunView| -> heiko_codemode::ui::State {
+            serde_json::from_value(
+                view.plugin_states[heiko_codemode::PLUGIN].json().clone(),
+            )
+            .unwrap()
+        };
+        assert_eq!(state(&live), state(&stored));
+        assert_eq!(
+            state(&live).store,
+            [("b".to_owned(), json!([2]))].into_iter().collect()
+        );
+    }
+
+    /// A verdict folded afresh, as a fork inherits it, still names the
+    /// package that blocked the call, and places no anchor.
+    #[test]
+    fn a_restated_verdict_names_its_plugin() {
+        let mut view = view();
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1".into(),
+            tool: "exec_command".into(),
+            args: json!({"cmd": "rm -rf /"}),
+            parent: None,
+        });
+        let anchors = view.items.len();
+        let RunEvent::PluginReport { body, .. } = luau_view(json!({
+            "calls": { "c1": { "mark": "blocked", "reason": "rule R1" } }
+        })) else {
+            unreachable!()
+        };
+        view.restate(heiko_luau_plugins::NAME, &[body]);
+        let card = view.tool("c1").unwrap();
+        assert!(matches!(
+            &card.state,
+            ToolState::Blocked { plugin, reason }
+                if plugin == "rules" && reason == "rule R1"
+        ));
+        assert_eq!(view.items.len(), anchors);
+        assert!(card.anchors.is_empty());
+    }
+
+    /// A plugin's verdict on a nested call marks its row on the card it
+    /// shows on, not the card: the script may catch the refusal. A
+    /// context rewrite cannot drop it.
+    #[test]
+    fn a_nested_calls_verdict_marks_its_row() {
+        let mut view = view();
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1".into(),
+            tool: "codemode".into(),
+            args: json!({"code": "tools.exec_command({ cmd = 'rm -rf /' })"}),
+            parent: None,
+        });
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1/1".into(),
+            tool: "exec_command".into(),
+            args: json!({"cmd": "rm -rf /"}),
+            parent: Some("c1".into()),
+        });
+        view.apply(&luau_view(json!({
+            "calls": { "c1/1": { "mark": "blocked", "reason": "rule R1" } }
+        })));
+        let card = view.tool("c1").unwrap();
+        assert_eq!(card.state, ToolState::Running);
+        let marks: Vec<_> = card.data.marks_of("c1/1").collect();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].plugin, heiko_luau_plugins::NAME);
+        assert!(matches!(marks[0].mark, CardMark::Blocked { .. }));
+        {
+            use heiko_ui_plugin::RunCx as _;
+            let mut folding = Folding {
+                view: &mut view,
+                plugin: heiko_luau_plugins::NAME,
+                anchors: true,
+            };
+            assert!(!folding.dropped("c1/1", Dropped::Result));
+        }
+        assert_eq!(view.tool("c1").unwrap().dropped, None);
+        // The script ends: the mark stays, as history places it again.
+        view.apply(&RunEvent::ToolEnd {
+            run: run(),
+            call_id: "c1".into(),
+            output: Arc::new(ToolOutput::text("Script completed")),
+            is_error: false,
+            parent: None,
+        });
+        let card = view.tool("c1").unwrap();
+        assert!(card.data.nested.is_empty());
+        assert_eq!(card.data.marks_of("c1/1").count(), 1);
+    }
+
+    /// An amount shows three decimals exactly when it reads under a
+    /// dollar, and two otherwise, and is what it rounds to.
+    #[hegel::test(test_cases = 500)]
+    fn usd_shows_cents_from_a_dollar_up(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let amount = tc.draw(hegel::one_of!(
+            gs::floats::<f64>().min_value(0.0).max_value(2.0),
+            gs::floats::<f64>().min_value(0.99).max_value(1.0),
+            gs::floats::<f64>().min_value(0.0).max_value(1e6),
+        ));
+        let text = usd(amount);
+        let number = text.strip_prefix('$').expect("a dollar sign");
+        let (_, decimals) = number.split_once('.').expect("decimals");
+        let shown: f64 = number.parse().unwrap();
+        if shown < 1.0 {
+            assert_eq!(decimals.len(), 3, "{amount} as {text}");
+            assert!((shown - amount).abs() <= 0.0005 + 1e-9, "{text}");
+        } else {
+            assert_eq!(decimals.len(), 2, "{amount} as {text}");
+            assert!((shown - amount).abs() <= 0.005 + 1e-9, "{text}");
+        }
+    }
+
+    /// Text however it streams in, split anywhere, shows as the text in
+    /// one delta would; and what shows is, in order, one text for each
+    /// stretch of text between the tool calls, the stretch's pieces
+    /// joined, and a card for each call: pieces join until something
+    /// else happens.
+    #[hegel::test]
+    fn text_split_anywhere_shows_as_one_delta(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        // Text, or a tool starting (`None`).
+        let parts: Vec<Option<String>> = tc
+            .draw(gs::vecs(gs::optional(gs::text().max_size(12))).max_size(6));
+        let tool = |n: usize| RunEvent::ToolStart {
+            run: run(),
+            call_id: format!("c{n}"),
+            tool: Arc::from("read"),
+            args: json!({ "path": "src/lib.rs" }),
+            parent: None,
+        };
+        let text = |delta: &str| RunEvent::TextDelta {
+            run: run(),
+            parent: None,
+            delta: delta.into(),
+        };
+        let (mut whole, mut split) = (view(), view());
+        for (n, part) in parts.iter().enumerate() {
+            let Some(part) = part else {
+                whole.apply(&tool(n));
+                split.apply(&tool(n));
+                continue;
+            };
+            whole.apply(&text(part));
+            // Cut at char boundaries, some pieces empty.
+            let bounds: Vec<usize> = (0..=part.len())
+                .filter(|at| part.is_char_boundary(*at))
+                .collect();
+            let mut cuts =
+                tc.draw(gs::vecs(gs::sampled_from(bounds)).max_size(4));
+            cuts.sort();
+            let mut from = 0;
+            for cut in cuts.into_iter().chain([part.len()]) {
+                split.apply(&text(&part[from..cut]));
+                from = cut;
+            }
+        }
+        assert_eq!(split.items, whole.items);
+        // The shape the transcript should have, from the parts alone.
+        let mut expected: Vec<(bool, String)> = Vec::new();
+        for (n, part) in parts.iter().enumerate() {
+            match (part, expected.last_mut()) {
+                (Some(part), Some((true, text))) => text.push_str(part),
+                (Some(part), _) => expected.push((true, part.clone())),
+                (None, _) => expected.push((false, format!("c{n}"))),
+            }
+        }
+        let shown: Vec<(bool, String)> = whole
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Text(text) => (true, text.clone()),
+                Item::Tool(card) => (false, card.call_id.clone()),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(shown, expected, "{parts:?}");
+    }
+
+    #[test]
+    fn an_edit_shows_its_diff() {
+        let mut view = view();
+        view.apply(&RunEvent::ToolStart {
+            run: run(),
+            call_id: "c1".into(),
+            tool: Arc::from("edit"),
+            args: json!({ "path": "retry.rs", "edits": [] }),
+            parent: None,
+        });
+        view.apply(&RunEvent::ToolEnd {
+            run: run(),
+            call_id: "c1".into(),
+            output: Arc::new(ToolOutput {
+                details: Some(json!({
+                    "diff": "--- a\n+++ b\n@@ -1 +1,2 @@\n-old\n+new\n+more\n",
+                })),
+                ..ToolOutput::text("Successfully replaced 1 block(s).")
+            }),
+            is_error: false,
+            parent: None,
+        });
+        let card = view.tool("c1").expect("card");
+        assert_eq!(card.summary, "retry.rs");
+        assert!(matches!(card.state, ToolState::Done { .. }));
+        // heiko-tools draws the diff the result carries.
+        let lines = heiko_tools::ui::diff_of(&card.data).expect("a diff");
+        assert_eq!(heiko_ui_kit::diff::stat(&lines), "+2 −1");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].kind, DiffKind::Removed);
+    }
+
+    #[test]
+    fn events_of_other_runs_only_touch_children() {
+        let mut view = view();
+        let child = RunId(Arc::from("r2"));
+        view.apply(&RunEvent::RunStart {
+            run: child.clone(),
+            parent: Some(run()),
+            agent: Arc::from("reviewer"),
+            call: None,
+        });
+        view.apply(&RunEvent::TextDelta {
+            run: child.clone(),
+            parent: Some(run()),
+            delta: "looks fine".into(),
+        });
+        view.apply(&RunEvent::RunEnd {
+            run: child,
+            parent: Some(run()),
+            stop: StopReason::Stop,
+            cost: 0.01,
+        });
+        assert!(view.items.is_empty());
+        assert_eq!(view.children.len(), 1);
+        assert_eq!(
+            view.children[0].status,
+            RunStatus::Finished(StopReason::Stop)
+        );
+    }
+
+    #[test]
+    fn usage_and_the_end_are_recorded() {
+        let mut view = view();
+        view.apply(&RunEvent::TurnEnd {
+            run: run(),
+            turn: 1,
+            usage: Usage {
+                input: 1_200,
+                cache_read: 800,
+                total_tokens: 2_300,
+                cost: UsageCost {
+                    total: 0.01,
+                    ..UsageCost::default()
+                },
+                ..Usage::default()
+            },
+        });
+        view.apply(&RunEvent::RunEnd {
+            run: run(),
+            parent: None,
+            stop: StopReason::Stop,
+            cost: 0.012,
+        });
+        assert_eq!(view.context.used, 2_000);
+        assert_eq!(view.status, RunStatus::Finished(StopReason::Stop));
+        assert!(matches!(
+            view.items.last(),
+            Some(Item::Stop {
+                tokens: 2_300,
+                turns: 1,
+                ..
+            })
+        ));
+    }
+
+    /// A call's arguments read as the first that says something: a
+    /// command, a process typed to (with what was typed, escaped), a
+    /// pattern and path as grep and find have them, an id and title,
+    /// then a query, task, id or title alone. Every set of these keys is
+    /// tried, with and without something typed; a value of another type
+    /// counts as absent.
+    #[test]
+    fn grep_arguments_read_as_pattern_then_path() {
+        const KEYS: [&str; 9] = [
+            "cmd",
+            "process_id",
+            "chars",
+            "pattern",
+            "path",
+            "id",
+            "title",
+            "query",
+            "task",
+        ];
+        let value = |key: &str, typed: &str| match key {
+            "cmd" => json!("cargo test"),
+            "process_id" => json!(3),
+            "chars" => json!(typed),
+            "pattern" => json!("retry"),
+            "path" => json!("src"),
+            "id" => json!("n-1"),
+            "title" => json!("Notes"),
+            "query" => json!("rerank"),
+            _ => json!("write docs"),
+        };
+        for typed in ["y\n", ""] {
+            for set in 0..1u32 << KEYS.len() {
+                let has = |key: &str| {
+                    set & 1 << KEYS.iter().position(|k| *k == key).unwrap() != 0
+                };
+                let args: serde_json::Map<String, Value> = KEYS
+                    .iter()
+                    .filter(|key| has(key))
+                    .map(|key| ((*key).to_owned(), value(key, typed)))
+                    .collect();
+                let expected = if has("cmd") {
+                    "cargo test".to_owned()
+                } else if has("process_id") {
+                    if has("chars") && !typed.is_empty() {
+                        "#3 ← y\\n".to_owned()
+                    } else {
+                        "#3".to_owned()
+                    }
+                } else if has("pattern") && has("path") {
+                    "\"retry\" src".to_owned()
+                } else if has("pattern") {
+                    "\"retry\"".to_owned()
+                } else if has("path") {
+                    "src".to_owned()
+                } else if has("id") && has("title") {
+                    "n-1 · Notes".to_owned()
+                } else if has("query") {
+                    "rerank".to_owned()
+                } else if has("task") {
+                    "write docs".to_owned()
+                } else if has("id") {
+                    "n-1".to_owned()
+                } else if has("title") {
+                    "Notes".to_owned()
+                } else {
+                    String::new()
+                };
+                let args = Value::Object(args);
+                assert_eq!(summarize_args(&args), expected, "{args}");
+            }
+        }
+        // Another type is no value: a process id written as text, a
+        // number for a path.
+        assert_eq!(
+            summarize_args(
+                &json!({ "process_id": "3", "path": 7, "query": "q" })
+            ),
+            "q"
+        );
+    }
+
+    #[test]
+    fn stored_runs_get_a_marker_after_each_turn() {
+        let user: Message = serde_json::from_value(json!({
+            "role": "user", "content": "go", "timestamp": 0
+        }))
+        .unwrap();
+        let reply = |text: &str| -> Message {
+            serde_json::from_value(json!({
+                "role": "assistant",
+                "content": [{"type": "text", "text": text}],
+                "api": "responses", "provider": "openai", "model": "m",
+                "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0,
+                          "totalTokens": 0,
+                          "cost": {"input": 0, "output": 0, "cacheRead": 0,
+                                   "cacheWrite": 0, "total": 0}},
+                "stopReason": "stop", "timestamp": 0
+            }))
+            .unwrap()
+        };
+        let view = RunView::from_messages(
+            run(),
+            "t",
+            "a",
+            "m",
+            &[user, reply("one"), reply("two")],
+        );
+        let markers: Vec<u32> = view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::TurnEnd { turn } => Some(*turn),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(markers, [1, 2]);
+        assert_eq!(view.turn, 2);
+    }
+
+    #[test]
+    fn context_parts_split_the_models_count() {
+        let mut view = RunView::new(run(), "t", "a", "gpt-6-sol");
+        view.items.push(Item::User("x".repeat(400)));
+        view.items.push(Item::Text("y".repeat(400)));
+        let mut card = ToolCard {
+            call_id: "c1".into(),
+            tool: "read".into(),
+            summary: String::new(),
+            state: ToolState::Done { summary: None },
+            data: Arc::new(CallData {
+                args: json!({"path": "a.rs"}),
+                ..CallData::default()
+            }),
+            from_plugin: None,
+            dropped: None,
+            cut: None,
+            anchors: Vec::new(),
+            size: 0,
+        };
+        let args = card.args().to_string().len();
+        card.size = args + 4_000;
+        view.items.push(Item::Tool(Box::new(card.clone())));
+        view.context.used = 5_000;
+        let parts = view.context_parts().unwrap();
+        assert_eq!(parts.results, 1_000);
+        assert_eq!(parts.conversation, 200 + args.div_ceil(4) as u64);
+        assert_eq!(parts.fixed + parts.conversation + parts.results, 5_000);
+
+        // A dropped result counts only its call.
+        card.dropped = Some(Dropped::Result);
+        view.items[2] = Item::Tool(Box::new(card));
+        assert_eq!(view.context_parts().unwrap().results, 0);
+
+        // A summary replaced what came before it; an estimate over the
+        // count is scaled down to it.
+        view.items.push(Item::Rewrite {
+            plugin: heiko_luau_plugins::names::COMPACTION.into(),
+            tokens: Some((5_000, 100)),
+            key: None,
+            idle: false,
+        });
+        view.items.push(Item::Text("z".repeat(800)));
+        view.context.used = 100;
+        let parts = view.context_parts().unwrap();
+        assert_eq!((parts.fixed, parts.conversation), (0, 100));
+    }
+
+    /// Pin: event log lines show tokens and stop reason, never dollar
+    /// amounts (subscription plan invariant).
+    #[test]
+    fn event_log_never_shows_dollar_amounts() {
+        let mut view = view();
+        view.apply(&RunEvent::TurnEnd {
+            run: run(),
+            turn: 1,
+            usage: Usage {
+                input: 1200,
+                output: 340,
+                cost: UsageCost {
+                    total: 1.25,
+                    ..UsageCost::default()
+                },
+                ..Usage::default()
+            },
+        });
+        view.apply(&RunEvent::RunEnd {
+            run: run(),
+            parent: None,
+            stop: StopReason::Stop,
+            cost: 1.25,
+        });
+        assert!(
+            view.log.iter().all(|line| !line.text.contains('$')),
+            "event log must not display dollars: {:?}",
+            view.log
+        );
+    }
+}
