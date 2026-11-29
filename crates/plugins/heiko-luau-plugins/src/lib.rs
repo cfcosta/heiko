@@ -61,6 +61,10 @@ pub const STD_PARTS: [&str; 7] =
 /// `heiko`, which every hook loads.
 pub const HEIKO_TEST_MODULE: &str = include_str!("heiko_test.luau");
 
+/// Property-testing, state-machine, and concurrent hook helpers required by
+/// `heiko_test` (`heiko_test_hegel`).
+pub const HEIKO_TEST_HEGEL_MODULE: &str = include_str!("heiko_test_hegel.luau");
+
 /// What a plugin may reach. The host refuses anything else.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Uses {

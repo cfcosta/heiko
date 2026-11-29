@@ -424,3 +424,136 @@ end)
     let integers = error(by["integers"]);
     assert!(integers.contains("no whole number"), "{integers}");
 }
+
+/// Text generator respects `alphabet`, `min_codepoint`/`max_codepoint`,
+/// `exclude_characters`, and rejects unknown option keys instead of silently
+/// ignoring them.
+#[test]
+fn text_alphabet_and_strict_generator_options() {
+    let passed = results(
+        r#"
+local t = require("heiko").test
+local g = t.gen
+t.property("alphabet only", function(draw)
+  local s = draw(g.text { alphabet = "abc", min = 4, max = 10 })
+  t.equal(#s >= 4 and #s <= 10, true, s)
+  t.equal(string.match(s, "^[abc]+$") ~= nil, true, s)
+end, { cases = 40 })
+t.property("codepoints and exclude", function(draw)
+  local s = draw(g.text { min = 1, max = 12, min_codepoint = 97, max_codepoint = 102, exclude_characters = "cd" })
+  t.equal(string.match(s, "^[abef]+$") ~= nil, true, s)
+end, { cases = 40 })
+t.property("flatmap", function(draw)
+  local pair = draw(g.integers({ min = 1, max = 6 }):flatmap(function(n)
+    return g.integers({ min = n, max = n + 3 }):map(function(m)
+      return { n = n, m = m }
+    end)
+  end))
+  t.equal(pair.m >= pair.n and pair.m <= pair.n + 3, true)
+end, { cases = 40 })
+"#,
+    );
+    for result in &passed {
+        assert!(result.passed, "{result:?}");
+    }
+
+    let unknown = results(
+        r#"
+local t = require("heiko").test
+local g = t.gen
+t.property("bad opt", function(draw)
+  draw(g.integers { min_value = 1 })
+end)
+"#,
+    );
+    assert!(!unknown[0].passed);
+    assert!(
+        error(&unknown[0]).contains("unknown option `min_value`"),
+        "{:?}",
+        unknown[0]
+    );
+}
+
+/// `Gen:filter` and `t.assume` inside `t.machine` close spans cleanly (with
+/// `discard = true` for rejected filter attempts), trim orphaned notes on
+/// rejected steps, and shrink string-assertion failures cleanly.
+#[test]
+fn filter_assume_and_machine_notes_clean_and_shrink_strings() {
+    let res = results(
+        r#"
+local t = require("heiko").test
+local g = t.gen
+t.machine("rejects without leaking spans or notes", {
+  init = function() return { n = 0 } end,
+  rules = {
+    maybe = function(m, draw)
+      local x = draw(g.integers({ min = 0, max = 10 }):filter(function(v) return v % 2 == 0 end))
+      if x < 4 then
+        t.note("rejected-step-note")
+        t.assume(false)
+      end
+      m.n += x
+    end,
+    reject_step = function(_m, draw)
+      draw(g.integers({ min = 1, max = 5 }))
+      t.note("rejected-step-note")
+      t.assume(false)
+    end,
+    boom = function(m, draw)
+      local s = draw(g.text({ alphabet = "xy", min = 1, max = 12 }))
+      t.assume(m.n >= 4)
+      t.equal(s, "", "string mismatch")
+    end,
+  },
+  steps = 12,
+}, { cases = 60 })
+"#,
+    );
+    assert_eq!(res.len(), 1);
+    assert!(!res[0].passed);
+    let err = error(&res[0]);
+    assert!(err.contains("string mismatch"), "{err}");
+    // Shrinking should reduce the failing string to length 1 ("x" or "y"),
+    // proving origin grouping did not fracture on drawn strings.
+    assert!(
+        err.contains("got x") || err.contains("got y"),
+        "expected shrunk 1-char string, got:\n{err}"
+    );
+    // Rejected steps must not leave orphaned notes in the failure.
+    assert!(
+        !err.contains("rejected-step-note"),
+        "orphaned note leaked from rejected step:\n{err}"
+    );
+}
+
+/// Duplicate property names and reserved `t.hooks` names (`answer`/`fail`)
+/// fail loudly instead of silently dropping or overwriting tests.
+#[test]
+fn duplicate_property_and_reserved_hooks_fail_loudly() {
+    let dup = results(
+        r#"
+local t = require("heiko").test
+t.property("same", function() end)
+t.property("same", function() end)
+"#,
+    );
+    assert!(!dup[0].passed);
+    assert!(error(&dup[0]).contains("duplicate property"), "{:?}", dup[0]);
+
+    let reserved = results(
+        r#"
+local t = require("heiko").test
+t.hooks("bad", {
+  hooks = {
+    answer = function() end,
+  },
+})
+"#,
+    );
+    assert!(!reserved[0].passed);
+    assert!(
+        error(&reserved[0]).contains("reserved"),
+        "{:?}",
+        reserved[0]
+    );
+}

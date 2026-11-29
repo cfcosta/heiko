@@ -219,7 +219,7 @@ end)
 
 t.property("a form value encodes to unreserved characters and escapes, and back", function(draw)
 	local g = t.gen
-	local value = draw(g.one_of({ g.text({ max = 40 }), g.from_regex("[aZ09_.~:/ %%+&=-]{0,40}") }))
+	local value = draw(g.one_of({ g.text({ max = 40 }), g.from_regex("[A-Za-z0-9_.~:/ %+&=-]{0,40}") }))
 	local encoded = github.encode(value)
 	t.equal(string.find(encoded, "[^A-Za-z0-9%-_%.~%%]") == nil, true, encoded)
 	local decoded = string.gsub(encoded, "%%(%x%x)", function(hex)

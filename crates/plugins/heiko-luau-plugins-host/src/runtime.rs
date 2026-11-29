@@ -25,7 +25,11 @@ use heiko_codemode::{
 use heiko_luau::{Host, Options, Request, Source, ToolEntry};
 pub use heiko_luau::{ToolCall, ToolReply};
 use heiko_decide::Decider;
-use heiko_luau_plugins::{HEIKO_TEST_MODULE, TestKind};
+use heiko_luau_plugins::{
+    HEIKO_TEST_HEGEL_MODULE,
+    HEIKO_TEST_MODULE,
+    TestKind,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{Declaration, HEIKO_MODULE, TestResult};
@@ -333,12 +337,25 @@ impl Files {
         .map_err(|error| format!("{file}: {error}"))?;
         modules.insert(module.into(), root);
         // The test harness, which only tests load.
+        let harness_hegel = Definition::new(
+            "heiko_test_hegel".into(),
+            HEIKO_TEST_HEGEL_MODULE.into(),
+            json!({}),
+            BTreeMap::new(),
+        )?;
         let harness = Definition::new(
             "heiko_test".into(),
             HEIKO_TEST_MODULE.into(),
             json!({}),
-            BTreeMap::from([("heiko".to_owned(), heiko.version().to_owned())]),
+            BTreeMap::from([
+                ("heiko".to_owned(), heiko.version().to_owned()),
+                (
+                    "heiko_test_hegel".to_owned(),
+                    harness_hegel.version().to_owned(),
+                ),
+            ]),
         )?;
+        modules.insert("heiko_test_hegel".into(), harness_hegel);
         modules.insert("heiko_test".into(), harness);
         modules.insert("heiko".into(), heiko);
         modules.insert("heiko_actor".into(), actor);

@@ -503,9 +503,94 @@ impl Case {
             "text" => {
                 let (min, max) = counts("text")?;
                 let codec = args["codec"].as_str().map(text);
+                let min_codepoint = match &args["min_codepoint"] {
+                    Value::Null => 0u32,
+                    v => v
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| {
+                            "text: min_codepoint must be a non-negative integer"
+                                .to_owned()
+                        })?,
+                };
+                let max_codepoint = match &args["max_codepoint"] {
+                    Value::Null => u32::MAX,
+                    v => v
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| {
+                            "text: max_codepoint must be a non-negative integer"
+                                .to_owned()
+                        })?,
+                };
+                let alphabet = args["alphabet"].as_str();
+                if alphabet.is_some() && !args["categories"].is_null() {
+                    return Err(
+                        "text: cannot pass both `alphabet` and `categories`"
+                            .to_owned(),
+                    );
+                }
+                let parse_cats =
+                    |field: &str| -> Result<Option<Vec<CString>>, String> {
+                        match &args[field] {
+                            Value::Null => Ok(None),
+                            Value::Array(items) => items
+                                .iter()
+                                .map(|item| {
+                                    item.as_str().map(text).ok_or_else(|| {
+                                        format!(
+                                            "text: `{field}` entries must be strings"
+                                        )
+                                    })
+                                })
+                                .collect::<Result<Vec<_>, _>>()
+                                .map(Some),
+                            _ => Err(format!(
+                                "text: `{field}` must be an array of strings"
+                            )),
+                        }
+                    };
+                let categories_c: Option<Vec<CString>> = if alphabet.is_some() {
+                    Some(Vec::new())
+                } else {
+                    parse_cats("categories")?
+                };
+                let exclude_categories_c = parse_cats("exclude_categories")?;
+                let categories_ptrs: Option<Vec<*const c_char>> = categories_c
+                    .as_ref()
+                    .map(|list| list.iter().map(|s| s.as_ptr()).collect());
+                let exclude_categories_ptrs: Option<Vec<*const c_char>> =
+                    exclude_categories_c
+                        .as_ref()
+                        .map(|list| list.iter().map(|s| s.as_ptr()).collect());
+                let (cats_ptr, cats_len) = match &categories_ptrs {
+                    Some(ptrs) => (ptrs.as_ptr(), ptrs.len()),
+                    None => (ptr::null(), 0),
+                };
+                let (exc_cats_ptr, exc_cats_len) = match &exclude_categories_ptrs
+                {
+                    Some(ptrs) => (ptrs.as_ptr(), ptrs.len()),
+                    None => (ptr::null(), 0),
+                };
+                let include_combined: Option<String> =
+                    match (alphabet, args["include_characters"].as_str()) {
+                        (Some(a), Some(b)) => Some(format!("{a}{b}")),
+                        (Some(a), None) => Some(a.to_owned()),
+                        (None, Some(b)) => Some(b.to_owned()),
+                        (None, None) => None,
+                    };
+                let (inc_ptr, inc_len) = match &include_combined {
+                    Some(s) => (s.as_ptr(), s.len()),
+                    None => (ptr::null(), 0),
+                };
+                let (exc_ptr, exc_len) = match args["exclude_characters"].as_str()
+                {
+                    Some(s) => (s.as_ptr(), s.len()),
+                    None => (ptr::null(), 0),
+                };
                 let mut generator = ptr::null_mut();
                 // SAFETY: every pointer is valid or null, as the engine
-                // allows; codec outlives the call.
+                // allows; owned buffers outlive the call.
                 check(with_context(|ctx| unsafe {
                     hegel_c::hegel_string_generator_text(
                         ctx,
@@ -514,16 +599,16 @@ impl Case {
                         codec
                             .as_ref()
                             .map_or(ptr::null(), |codec| codec.as_ptr()),
-                        0,
-                        u32::MAX,
-                        ptr::null(),
-                        0,
-                        ptr::null(),
-                        0,
-                        ptr::null(),
-                        0,
-                        ptr::null(),
-                        0,
+                        min_codepoint,
+                        max_codepoint,
+                        cats_ptr,
+                        cats_len,
+                        exc_cats_ptr,
+                        exc_cats_len,
+                        inc_ptr,
+                        inc_len,
+                        exc_ptr,
+                        exc_len,
                         &mut generator,
                     )
                 }))?;
@@ -532,13 +617,14 @@ impl Case {
             "regex" => {
                 let pattern =
                     text(args["pattern"].as_str().unwrap_or_default());
+                let fullmatch = args["fullmatch"].as_bool().unwrap_or(true);
                 let mut generator = ptr::null_mut();
                 // SAFETY: pattern outlives the call; no alphabet.
                 check(with_context(|ctx| unsafe {
                     hegel_c::hegel_string_generator_regex(
                         ctx,
                         pattern.as_ptr(),
-                        true,
+                        fullmatch,
                         ptr::null(),
                         &mut generator,
                     )
@@ -756,9 +842,10 @@ impl Drop for Case {
     }
 }
 
-/// What tells one failure from another: the line it was raised at, when
-/// the error says; else its first line with the numbers taken out, so
-/// what each case drew does not make it a new failure.
+/// What tells one failure from another: the source:line it was raised at,
+/// when the error says; else its first line with drawn values, quoted
+/// literals, and numbers normalized so each shrunk candidate groups as the
+/// same failure.
 fn origin(error: &str) -> String {
     let first = error.lines().next().unwrap_or_default();
     if let Some(rest) = first.strip_prefix("codemode:") {
@@ -768,11 +855,54 @@ fn origin(error: &str) -> String {
             return format!("line {line}");
         }
     }
-    first
-        .chars()
-        .map(|c| if c.is_ascii_digit() { '#' } else { c })
-        .take(200)
-        .collect()
+    if let Some(rest) = first.strip_prefix("module:")
+        && let Some((name_part, after_name)) = rest.split_once(':')
+    {
+        let line: String = after_name
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if !line.is_empty() {
+            let mod_name =
+                name_part.split('@').next().unwrap_or(name_part);
+            return format!("module:{mod_name}:{line}");
+        }
+    }
+    if let Some((prefix, _)) = first.split_once("expected ") {
+        let clean_prefix: String = prefix
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '#' } else { c })
+            .take(120)
+            .collect();
+        return format!("{clean_prefix}expected <val>, got <val>");
+    }
+    let mut normalized = String::with_capacity(first.len().min(200));
+    let mut in_quote = false;
+    let mut escape = false;
+    for ch in first.chars() {
+        if normalized.len() >= 200 {
+            break;
+        }
+        if in_quote {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_quote = true;
+            normalized.push_str("\"<str>\"");
+        } else if ch.is_ascii_digit() {
+            normalized.push('#');
+        } else {
+            normalized.push(ch);
+        }
+    }
+    normalized
 }
 
 /// A failed case's report: its error, then what it drew and noted.
@@ -923,11 +1053,16 @@ impl Driver {
             _ => Ended::Interesting,
         };
         let error = args["error"].as_str().unwrap_or("it failed");
+        let failure_origin = args["origin"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| origin(error));
         let overran = case.overran();
-        if let Err(error) = case.complete(ended, &origin(error)) {
+        if let Err(error) = case.complete(ended, &failure_origin) {
             self.broken = Some(error);
         }
-        if ended == Ended::Interesting && self.failed_at.is_none() {
+        if ended == Ended::Interesting && !overran && self.failed_at.is_none() {
             self.failed_at = Some(self.ran);
         }
         if ended == Ended::Interesting
@@ -956,10 +1091,14 @@ impl Driver {
         }
         if self.ran_out || !self.drained {
             let ran_out = format!(
-                "(it stopped after {} s, before hegel was done with it)",
-                self.limit.as_secs()
+                "property timed out after {} s after {} cases, before hegel finished",
+                self.limit.as_secs(),
+                self.ran,
             );
-            return self.kept.take().map(|kept| format!("{kept}\n{ran_out}"));
+            return Some(match self.kept.take() {
+                Some(kept) => format!("{kept}\n({ran_out})"),
+                None => ran_out,
+            });
         }
         let run = self.run.as_ref()?;
         match run.verdict() {
@@ -989,5 +1128,40 @@ impl Driver {
             }
             Err(error) => Some(format!("hegel: {error}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_without_failure_is_reported_as_failure() {
+        let run = Run::start(&Settings { cases: 100, seed: 7 }, None)
+            .expect("hegel run starts");
+        let mut driver = Driver::new(run, Duration::from_secs(0));
+        driver.ran_out = true;
+        driver.ran = 2;
+        let failure = driver.failure(None);
+        assert!(
+            failure.as_deref().is_some_and(|msg| msg.contains("timed out")),
+            "expected explicit timeout failure, got: {failure:?}"
+        );
+    }
+
+    #[test]
+    fn origin_groups_drawn_strings_and_module_lines() {
+        assert_eq!(
+            origin("expected \"alpha\", got \"beta\""),
+            origin("expected \"zzzz\", got \"1234\"")
+        );
+        assert_eq!(
+            origin("module:my_mod@deadbeef:42: boom \"x\""),
+            "module:my_mod:42"
+        );
+        assert_eq!(
+            origin("bad value \"hello\" at 12"),
+            origin("bad value \"world\" at 99")
+        );
     }
 }
