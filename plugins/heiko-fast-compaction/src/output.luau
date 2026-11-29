@@ -46,7 +46,8 @@ local COMMA_TENTHS = 9
 -- anything else is left alone, without a decider call.
 function output.gate(result, min_tokens)
 	-- An output cut before the hook could read it whole is left whole.
-	if not output.TOOLS[result.name] or result.ok == false or (result.images or 0) > 0 or result.truncated then
+	local has_images = type(result.images) == "table" and #result.images > 0
+	if not output.TOOLS[result.name] or result.ok == false or has_images or result.truncated then
 		return nil
 	end
 	local text = result.text

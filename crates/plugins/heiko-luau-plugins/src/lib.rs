@@ -384,14 +384,18 @@ impl Hooks {
 }
 
 /// The run's events `on_event` may hear, as `events` names them.
-pub const EVENTS: [&str; 8] = [
+pub const EVENTS: [&str; 12] = [
+    "run_start",
+    "run_end",
     "turn_start",
+    "turn_end",
     "tool_start",
     "tool_end",
     "retry",
     "steered",
     "continued",
     "context_rewritten",
+    "plugin_charged",
     "plugin_error",
 ];
 

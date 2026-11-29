@@ -80,7 +80,9 @@ t.property("the gate passes only large successful text", function(draw)
 		g.sampled_from({ math.max(tokens - 1, 0), tokens, tokens + 1 }),
 		g.integers({ min = 0, max = 3000 }),
 	}))
-	local images = draw(g.integers({ min = 0, max = 5 })) == 0 and 1 or nil
+	local images = draw(g.integers({ min = 0, max = 5 })) == 0
+			and { { mime_type = "image/png", bytes = 64 } }
+		or nil
 	local truncated = draw(g.integers({ min = 0, max = 5 })) == 0
 	local expected = tool ~= "read"
 		and ok

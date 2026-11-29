@@ -184,6 +184,15 @@ function heiko.block(reason)
 	return { decision = "block", reason = tostring(reason) }
 end
 
+-- What `before_tool` answers to rewrite the call's arguments before the
+-- tool runs (re-validated against the tool's input schema).
+function heiko.rewrite_args(args)
+	if type(args) ~= "table" then
+		error("rewrite_args expects a table of arguments", 0)
+	end
+	return { decision = "rewrite", args = args }
+end
+
 -- What `start` answers: `context`, texts the run's first message
 -- starts with, `instructions`, added to the run's own, and `effort`, the
 -- reasoning effort the run starts at when it is on auto.
@@ -224,9 +233,14 @@ end
 -- What `after_tool_result` answers to have the model read `text` in
 -- place of the call's result.
 -- With `{ flag = false }` the call is not marked for the person's
--- review.
+-- review; with `{ details = value }` the tool result's structured
+-- details are replaced with `value`.
 function heiko.result(text, options)
-	return { text = tostring(text), flag = not (options and options.flag == false) }
+	local out = { text = tostring(text), flag = not (options and options.flag == false) }
+	if options and options.details ~= nil then
+		out.details = options.details
+	end
+	return out
 end
 
 -- What `before_request` answers to set the turn's reasoning effort:

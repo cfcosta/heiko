@@ -1282,43 +1282,166 @@ fn replace_text(output: &mut ToolOutput, text: &str) {
     );
 }
 
-/// `event` as `on_event` hears it, by the kind `events` names: the
-/// run's own events, not its sub-agents'; what streams in pieces and
-/// tools' output stay out.
+/// Decoded byte length of a base64 payload (ignoring trailing `=` padding
+/// and ASCII whitespace).
+fn base64_decoded_len(data: &str) -> usize {
+    let trimmed = data.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let non_ws: usize = trimmed.bytes().filter(|b| !b.is_ascii_whitespace()).count();
+    let pad = trimmed
+        .bytes()
+        .rev()
+        .filter(|b| !b.is_ascii_whitespace())
+        .take_while(|&b| b == b'=')
+        .count()
+        .min(2);
+    (non_ws / 4).saturating_mul(3).saturating_sub(pad)
+}
+
+/// Clones `value` when its serialized JSON fits inside [`RESULT_TEXT`],
+/// preventing oversized tool details from exhausting the Luau VM heap.
+fn bounded_json(value: &Value) -> Option<Value> {
+    serde_json::to_string(value)
+        .ok()
+        .filter(|s| s.len() <= RESULT_TEXT)
+        .map(|_| value.clone())
+}
+
+/// Full token and cost breakdown of [`Usage`] for Luau hooks (ADR 0068).
+fn usage_json(usage: &Usage) -> Value {
+    let mut out = json!({
+        "input": usage.input,
+        "output": usage.output,
+        "cache_read": usage.cache_read,
+        "cache_write": usage.cache_write,
+        "total_tokens": usage.total_tokens,
+        "cost": {
+            "input": usage.cost.input,
+            "output": usage.cost.output,
+            "cache_read": usage.cost.cache_read,
+            "cache_write": usage.cost.cache_write,
+            "total": usage.cost.total,
+        },
+    });
+    if let Some(reasoning) = usage.reasoning {
+        out["reasoning"] = json!(reasoning);
+    }
+    out
+}
+
+/// `event` as `on_event` hears it, by the kind `events` names: both the
+/// run's own events and sub-agent / nested-call events (with `parent`),
+/// plus turn and plugin usage; streaming deltas stay out (ADR 0068).
 fn luau_event(
     event: &RunEvent,
     state: &RunState,
 ) -> Option<(&'static str, Value)> {
     let turn = state.turn;
     Some(match event {
-        RunEvent::TurnStart { turn, .. } => {
-            ("turn_start", json!({ "kind": "turn_start", "turn": turn }))
+        RunEvent::RunStart {
+            run,
+            parent,
+            agent,
+            call,
+        } => {
+            let mut body = json!({
+                "kind": "run_start",
+                "turn": turn,
+                "run": run.0,
+                "agent": agent.as_ref(),
+            });
+            if let Some(parent) = parent {
+                body["parent"] = json!(parent.0);
+            }
+            if let Some(call) = call {
+                body["call"] = json!(call.as_ref());
+            }
+            ("run_start", body)
         }
+        RunEvent::RunEnd {
+            run,
+            parent,
+            stop,
+            cost,
+        } => {
+            let mut body = json!({
+                "kind": "run_end",
+                "turn": turn,
+                "run": run.0,
+                "stop": format!("{stop:?}"),
+                "cost": cost,
+            });
+            if let Some(parent) = parent {
+                body["parent"] = json!(parent.0);
+            }
+            ("run_end", body)
+        }
+        RunEvent::TurnStart { run, turn } => (
+            "turn_start",
+            json!({ "kind": "turn_start", "turn": turn, "run": run.0 }),
+        ),
+        RunEvent::TurnEnd { run, turn, usage } => (
+            "turn_end",
+            json!({
+                "kind": "turn_end",
+                "turn": turn,
+                "run": run.0,
+                "usage": usage_json(usage),
+            }),
+        ),
         RunEvent::ToolStart {
             call_id,
             tool,
             args,
-            parent: None,
+            parent,
             ..
-        } => (
-            "tool_start",
-            json!({ "kind": "tool_start", "turn": turn, "id": call_id,
-                    "name": tool.as_ref(), "args": args }),
-        ),
+        } => {
+            let mut body = json!({
+                "kind": "tool_start",
+                "turn": turn,
+                "id": call_id,
+                "name": tool.as_ref(),
+                "args": args,
+            });
+            if let Some(parent) = parent {
+                body["parent"] = json!(parent);
+            }
+            ("tool_start", body)
+        }
         RunEvent::ToolEnd {
             call_id,
             is_error,
-            parent: None,
+            parent,
+            ..
+        } => {
+            let mut body = json!({
+                "kind": "tool_end",
+                "turn": turn,
+                "id": call_id,
+                "name": state.names.get(call_id),
+                "ok": !is_error,
+            });
+            if let Some(parent) = parent {
+                body["parent"] = json!(parent);
+            }
+            ("tool_end", body)
+        }
+        RunEvent::Retry {
+            attempt,
+            delay,
+            error,
             ..
         } => (
-            "tool_end",
-            json!({ "kind": "tool_end", "turn": turn, "id": call_id,
-                    "name": state.names.get(call_id), "ok": !is_error }),
-        ),
-        RunEvent::Retry { attempt, error, .. } => (
             "retry",
-            json!({ "kind": "retry", "turn": turn, "attempt": attempt,
-                    "error": error }),
+            json!({
+                "kind": "retry",
+                "turn": turn,
+                "attempt": attempt,
+                "delay_ms": delay.as_millis() as u64,
+                "error": error,
+            }),
         ),
         RunEvent::Steered { text, .. } => (
             "steered",
@@ -1335,12 +1458,27 @@ fn luau_event(
             plugin,
             tokens_before,
             tokens_after,
+            trigger,
             ..
         } => (
             "context_rewritten",
-            json!({ "kind": "context_rewritten", "turn": turn,
-                    "plugin": plugin.as_ref(), "tokens_before": tokens_before,
-                    "tokens_after": tokens_after }),
+            json!({
+                "kind": "context_rewritten",
+                "turn": turn,
+                "plugin": plugin.as_ref(),
+                "tokens_before": tokens_before,
+                "tokens_after": tokens_after,
+                "trigger": trigger,
+            }),
+        ),
+        RunEvent::PluginCharged { plugin, usage, .. } => (
+            "plugin_charged",
+            json!({
+                "kind": "plugin_charged",
+                "turn": turn,
+                "plugin": plugin.as_ref(),
+                "usage": usage_json(usage),
+            }),
         ),
         RunEvent::PluginError {
             plugin, message, ..
@@ -1516,14 +1654,24 @@ impl PluginRun for LuauRun {
         ctx: &PluginCtx,
     ) -> Result<Decision, PluginError> {
         let inner = &self.plugins.0;
-        let input =
-            json!({ "id": call.id, "name": call.name, "args": call.args });
         for active in inner.active().iter() {
+            if !active.loaded.declaration.hooks.before_tool {
+                continue;
+            }
+            let mut input = json!({
+                "id": call.id,
+                "name": call.name,
+                "args": call.args,
+            });
+            if let Some(parent) = &call.parent {
+                input["parent"] = json!(parent);
+                input["nested"] = json!(true);
+            }
             let Some(answer) = inner
                 .call_unlocked(
                     active,
                     Hook::BeforeTool,
-                    input.clone(),
+                    input,
                     &self.state,
                     ctx,
                     inner.reach(active, ctx, None),
@@ -1532,10 +1680,33 @@ impl PluginRun for LuauRun {
             else {
                 continue;
             };
-            if answer["decision"].as_str() == Some("block") {
-                let reason =
-                    answer["reason"].as_str().unwrap_or_default().to_owned();
-                return Ok(Decision::Block(reason));
+            match answer["decision"].as_str() {
+                Some("block") => {
+                    let reason = answer["reason"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    return Ok(Decision::Block(reason));
+                }
+                Some("rewrite") => {
+                    if answer["args"].is_object() {
+                        call.args = answer["args"].clone();
+                    } else {
+                        let name = &active.loaded.declaration.name;
+                        let error = "`rewrite_args` must return a JSON object"
+                            .to_owned();
+                        ctx.publish(&Record::Error {
+                            plugin: name.clone(),
+                            hook: hook_name(&Hook::BeforeTool),
+                            error: error.clone(),
+                        })
+                        .await;
+                        return Err(PluginError::Message(format!(
+                            "{name}: {error}"
+                        )));
+                    }
+                }
+                _ => {}
             }
         }
         Ok(Decision::Allow)
@@ -1729,6 +1900,9 @@ impl PluginRun for LuauRun {
         let mut seen = view.transcript.to_vec();
         seen.push(Message::Assistant(view.message.clone()));
         for active in inner.active().iter() {
+            if !active.loaded.declaration.hooks.after_tool_result {
+                continue;
+            }
             let (text, truncated) = result_text(output);
             let mut input = json!({
                 "id": view.call.id,
@@ -1738,17 +1912,33 @@ impl PluginRun for LuauRun {
                 "text": text,
                 "truncated": truncated,
             });
-            let images = output
+            if let Some(details) = output.details.as_ref().and_then(bounded_json)
+            {
+                input["details"] = details;
+            }
+            if let Some(structured) =
+                output.structured.as_ref().and_then(bounded_json)
+            {
+                input["structured"] = structured;
+            }
+            let images: Vec<Value> = output
                 .content
                 .iter()
-                .filter(|block| matches!(block, InputBlock::Image(_)))
-                .count();
-            if images > 0 {
-                input["images"] = json!(images);
+                .filter_map(|block| match block {
+                    InputBlock::Image(image) => Some(json!({
+                        "mime_type": image.mime_type,
+                        "bytes": base64_decoded_len(&image.data),
+                    })),
+                    _ => None,
+                })
+                .collect();
+            if !images.is_empty() {
+                input["images"] = Value::Array(images);
             }
             // A call a tool made goes back to that tool, never to the
             // model.
-            if view.call.parent.is_some() {
+            if let Some(parent) = &view.call.parent {
+                input["parent"] = json!(parent);
                 input["nested"] = json!(true);
             }
             let Some(answer) = inner
@@ -1775,6 +1965,11 @@ impl PluginRun for LuauRun {
                     })
                     .await;
                 }
+            }
+            if let Some(details) =
+                answer.get("details").filter(|value| !value.is_null())
+            {
+                output.details = Some(details.clone());
             }
         }
         Ok(())
@@ -1955,10 +2150,7 @@ impl PluginRun for LuauRun {
                     None
                 }
                 RunEvent::ToolStart {
-                    call_id,
-                    tool,
-                    parent: None,
-                    ..
+                    call_id, tool, ..
                 } => {
                     state.names.insert(call_id.clone(), tool.to_string());
                     None
@@ -1966,11 +2158,15 @@ impl PluginRun for LuauRun {
                 RunEvent::ToolEnd {
                     call_id,
                     is_error,
-                    parent: None,
+                    parent,
                     ..
                 } => {
                     let name = state.names.remove(call_id).unwrap_or_default();
-                    state.calls.push(json!({ "name": name, "ok": !is_error }));
+                    if parent.is_none() {
+                        state
+                            .calls
+                            .push(json!({ "name": name, "ok": !is_error }));
+                    }
                     None
                 }
                 RunEvent::TurnEnd { turn, usage, .. } => {
@@ -1981,6 +2177,7 @@ impl PluginRun for LuauRun {
                             + usage.output
                             + usage.cache_read
                             + usage.cache_write,
+                        "usage": usage_json(usage),
                     });
                     // The turn's commit, which the run's workspace made as it
                     // heard the turn end, before the plugins hear it.
@@ -2023,6 +2220,7 @@ impl PluginRun for LuauRun {
             "stop": format!("{:?}", run.stop),
             "turns": turn,
             "cost": run.usage.cost.total,
+            "usage": usage_json(&run.usage),
             "text": run.text,
         });
         for active in inner.active().iter() {

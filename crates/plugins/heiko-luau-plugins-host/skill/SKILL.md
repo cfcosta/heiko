@@ -151,15 +151,15 @@ text)`, `ui.form.matches(lines)`, `ui.form.diff(text, path)`,
 | tool `call`         | the arguments, as `parameters` describes                                  | a JSON value, or `error(message)`                                             | 60 s   |
 | tool `step`         | `{ call, result }`: the call's arguments and the result                   | `{ subject, receipt, body, action }`, kept with the result                    | 200 ms |
 | `start`             | `{ input, context, instructions, model, efforts, effort, prefix_tokens }` | `nil`, `heiko.start{ context, instructions, effort, input }` or `heiko.fail(why)` | 2 s    |
-| `before_tool`       | `{ id, name, args }`                                                      | `nil`, or `heiko.block(why)`                                                        | 2 s    |
-| `before_request`    | `{ model, effort, turn, messages, replies }`                              | `nil`, or `heiko.effort(level)`                                                 | 200 ms |
-| `after_tool_result` | `{ id, name, args, ok, text, truncated, images, nested }`                 | `nil`, or `heiko.result(text)`                                                  | 2 s    |
-| `rewrite_context`   | `{ trigger, turn, tokens, window, messages }`                             | `nil`, or `heiko.rewrite{ keep, insert, drop_calls, texts, ... }`               | 10 s   |
+| `before_tool`       | `{ id, name, args, parent?, nested? }`                                    | `nil`, `heiko.block(why)` or `heiko.rewrite_args(args)`                       | 2 s    |
+| `before_request`    | `{ model, effort, turn, messages, replies }`                              | `nil`, or `heiko.effort(level)`                                               | 200 ms |
+| `after_tool_result` | `{ id, name, args, ok, text, truncated, details?, structured?, images?, parent?, nested? }` | `nil`, or `heiko.result(text, { flag?, details? })`             | 2 s    |
+| `rewrite_context`   | `{ trigger, turn, tokens, window, messages }`                             | `nil`, or `heiko.rewrite{ keep, insert, drop_calls, texts, ... }`             | 10 s   |
 | `rewritten`         | `{ plugin, before, after, drops_conversation }`                           | nothing                                                                       | 2 s    |
-| `before_stop`       | `{ text, turn, reason }`                                                  | `nil`, or `heiko.continue(message)`                                             | 10 s   |
-| `turn_end`          | `{ turn, text, calls = { { name, ok } }, cost, commit? }`                 | nothing                                                                       | 2 s    |
+| `before_stop`       | `{ text, turn, reason }`                                                  | `nil`, or `heiko.continue(message)`                                           | 10 s   |
+| `turn_end`          | `{ turn, text, calls = { { name, ok } }, cost, tokens, usage, commit? }`  | nothing                                                                       | 2 s    |
 | `on_event`          | `{ kind, turn, ... }`, for each of `events`                               | nothing                                                                       | 200 ms |
-| `run_end`           | `{ stop, turns, cost, text }`, `text` its last reply                      | nothing                                                                       | 10 s   |
+| `run_end`           | `{ stop, turns, cost, usage, text }`, `text` its last reply               | nothing                                                                       | 10 s   |
 | `title`             | `{ task, model }`, outside any run                                        | a title, or `nil`                                                             | 2 s    |
 | `notify`            | `{ title, body }`, outside any run                                        | nothing                                                                       | 10 s   |
 | `view`              | nothing: it reads a frozen copy of the model                              | `{ status?, note?, page? }`, or `{}`                                          | 200 ms |
@@ -170,6 +170,9 @@ await to its end or its next await. What it awaits is carried out by
 heiko outside that time, with a limit of its own.
 
 - `heiko.block(why)` keeps the call from running; the model reads why.
+  `heiko.rewrite_args(args)` replaces the call's arguments before the
+  tool runs; the host re-validates them against the tool's JSON Schema
+  and rejects invalid rewrites cleanly.
 - `heiko.start{ context = { ... }, instructions = "..." }` adds to what
   the run starts with: `context`'s texts open its first message, after
   the ones already there, and `instructions` follow the run's own. The
@@ -269,12 +272,17 @@ order, json }`, `json` the arguments as the model wrote them; a
   the message as the call's failure, and it does not count as a
   failure of the plugin's.
 - `on_event` hears the run's events that `events` names, each with its
-  `kind` and `turn`: `turn_start`; `tool_start` (`id`, `name`, `args`);
-  `tool_end` (`id`, `name`, `ok`); `retry` (`attempt`, `error`);
-  `steered` (`text`); `continued` (`plugin`, `message`);
-  `context_rewritten` (`plugin`, `tokens_before`, `tokens_after`);
-  `plugin_error` (`plugin`, `message`). A name not among them keeps the
-  plugin from loading.
+  `kind` and `turn`: `run_start` (`run`, `agent`, `parent?`, `call?`);
+  `run_end` (`run`, `stop`, `cost`, `parent?`); `turn_start` (`run`);
+  `turn_end` (`run`, `usage`); `tool_start` (`id`, `name`, `args`,
+  `parent?`); `tool_end` (`id`, `name`, `ok`, `parent?`); `retry`
+  (`attempt`, `delay_ms`, `error`); `steered` (`text`); `continued`
+  (`plugin`, `message`); `context_rewritten` (`plugin`, `tokens_before`,
+  `tokens_after`, `trigger`); `plugin_charged` (`plugin`, `usage`);
+  `plugin_error` (`plugin`, `message`). `usage` carries `{ input,
+  output, cache_read, cache_write, reasoning?, total_tokens, cost =
+  { input, output, cache_read, cache_write, total } }`. A name not among
+  them keeps the plugin from loading.
 - Keep what must last in `model`, never in a module's top-level
   values: the model is what heiko stores, and what a restart starts from.
 - Hooks have no clock and no randomness: `os.time`, `os.clock`,
