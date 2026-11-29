@@ -17,7 +17,7 @@ use common::{
 };
 use serde_json::json;
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_plugin::sub_agents::{ChildModel, Ending, Spawn};
+use heiko_sub_agents::{ChildModel, Ending, Spawn};
 
 use crate::common;
 

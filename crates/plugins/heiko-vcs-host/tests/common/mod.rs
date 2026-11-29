@@ -24,9 +24,9 @@ use heiko_agent::{
 };
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_tools_host::{path::Root, plugin::CodingTools};
+use heiko_sub_agents::{ChildFuture, ChildModel, Ending, SubAgents};
 use heiko_ui_plugin::{
     RunKind,
-    sub_agents::{ChildFuture, ChildModel, Ending, SubAgents},
     vcs::{self, Link, SpawnNotes, Vcs as _},
 };
 use heiko_vcs_host::{
@@ -238,3 +238,4 @@ pub fn links(entries: &[(i64, String)]) -> Vec<(i64, Link)> {
         .filter_map(|(seq, body)| Link::parse(body).map(|link| (*seq, link)))
         .collect()
 }
+

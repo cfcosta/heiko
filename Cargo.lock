@@ -4864,6 +4864,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-sub-agents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "hegeltest",
+ "heiko-agent",
+ "heiko-ai",
+ "heiko-testing",
+ "heiko-ui-plugin",
+ "serde_json",
+ "statig",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "heiko-terminal"
 version = "0.1.0"
 dependencies = [
@@ -4976,6 +4993,7 @@ dependencies = [
  "heiko-sqlite",
  "heiko-store",
  "heiko-store-sqlite",
+ "heiko-sub-agents",
  "heiko-testing",
  "heiko-tools",
  "heiko-tools-host",
@@ -5050,7 +5068,6 @@ dependencies = [
  "heiko-ui-data",
  "serde",
  "serde_json",
- "statig",
  "tokio",
  "tokio-util",
  "uuid",
@@ -5125,6 +5142,7 @@ dependencies = [
  "heiko-ai",
  "heiko-store",
  "heiko-store-sqlite",
+ "heiko-sub-agents",
  "heiko-testing",
  "heiko-tools-host",
  "heiko-ui-plugin",

@@ -35,8 +35,8 @@ use heiko_ai::{
     responses::request::ReasoningEffort,
 };
 use heiko_testing::scripted::{ScriptedModel, TurnBuilder};
+use heiko_sub_agents::{ChildModel, Ending, MAX_RUNNING, Spawn, SubAgents, Taken};
 use heiko_ui_plugin::{
-    sub_agents::{ChildModel, Ending, MAX_RUNNING, Spawn, SubAgents, Taken},
     vcs::{Link, WORKSPACE_PLUGIN},
 };
 use heiko_vcs_host::{Head, ProjectRepo};
@@ -795,3 +795,4 @@ fn a_sub_agent_not_to_land_keeps_its_work_beside_the_callers() {
         );
     });
 }
+

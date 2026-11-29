@@ -1,0 +1,24 @@
+[package]
+name = "heiko-sub-agents"
+description = "Sub-agent orchestration beside a caller (ADR 0009, 0015, 0026, 0031): Spawn tool, SubAgents lifecycle state machine, and landing orchestration."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+heiko-agent = { workspace = true, features = ["serde"] }
+heiko-ai.workspace = true
+heiko-ui-plugin.workspace = true
+serde_json.workspace = true
+statig.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+uuid.workspace = true
+
+[dev-dependencies]
+hegeltest.workspace = true
+heiko-testing.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros", "test-util"] }

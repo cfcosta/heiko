@@ -3,7 +3,7 @@
 //! Each one that ends joins main's landing queue, and heiko's turn after
 //! the drain reports it, for main to go on from.
 
-use heiko_ui_plugin::sub_agents::{Ending, Taken};
+use heiko_sub_agents::{Ending, Taken};
 use heiko_ui_remote::queue::{SubAgentEnd, Waiting};
 
 use super::{landing::Reading, lanes::DrainReport, queue::Lane, *};

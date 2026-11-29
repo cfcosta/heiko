@@ -7,10 +7,12 @@ mod half;
 pub mod plan_usage;
 pub mod ui;
 
+#[cfg(feature = "host")]
 use std::path::Path;
 
 #[cfg(feature = "host")]
 pub use half::{ChatGptHost, Over, not_eligible, plan_models};
+#[cfg(feature = "host")]
 use heiko_ai::chatgpt::{AccountId, AccountStatus, PlanUsage, Store};
 pub use ui::ChatGptUi;
 
@@ -21,6 +23,7 @@ pub const LABEL: &str = "ChatGPT plan";
 
 /// The active ChatGPT account kept in `config` (heiko's config directory),
 /// when it is signed in with plan usage. Reading never makes the store.
+#[cfg(feature = "host")]
 pub fn plan_account(config: &Path) -> Option<AccountId> {
     let dir = config.join("chatgpt");
     let store = dir.is_dir().then(|| Store::open(&dir).ok()).flatten()?;
@@ -29,7 +32,7 @@ pub fn plan_account(config: &Path) -> Option<AccountId> {
     (status == AccountStatus::SignedIn(PlanUsage::Enabled)).then_some(account)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
     use heiko_ai::chatgpt::{ChatGpt, Credentials as Record, HostId};
 

@@ -14,10 +14,12 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "host")]
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "host")]
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Seconds a call may take when an entry does not say.
@@ -259,22 +261,27 @@ pub fn callback_address(
 }
 
 /// A byte stream to a server, for [`Transport::Stream`].
+#[cfg(feature = "host")]
 pub trait ServerStream:
     AsyncRead + AsyncWrite + Send + Unpin + 'static
 {
 }
 
+#[cfg(feature = "host")]
 impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> ServerStream for T {}
 
 /// What [`Dial::open`] gives.
+#[cfg(feature = "host")]
 pub type OpenStream =
     BoxFuture<'static, std::io::Result<Box<dyn ServerStream>>>;
 
 /// Opens a new stream to a server, once per connection: an in-process
 /// server's end of a `tokio::io::duplex`, for example.
+#[cfg(feature = "host")]
 #[derive(Clone)]
 pub struct Dial(Arc<dyn Fn() -> OpenStream + Send + Sync>);
 
+#[cfg(feature = "host")]
 impl Dial {
     pub fn new<F, Fut, S>(open: F) -> Self
     where
@@ -298,6 +305,7 @@ impl Dial {
     }
 }
 
+#[cfg(feature = "host")]
 impl PartialEq for Dial {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -312,6 +320,7 @@ pub enum Transport {
     /// A stream the host opens itself, such as an in-process server's.
     /// Never read from or written to a file: [`McpConfig::to_value`]
     /// leaves these servers out.
+    #[cfg(feature = "host")]
     Stream(Dial),
 }
 
@@ -320,6 +329,7 @@ impl fmt::Debug for Transport {
         match self {
             Self::Stdio(stdio) => f.debug_tuple("Stdio").field(stdio).finish(),
             Self::Http(http) => f.debug_tuple("Http").field(http).finish(),
+            #[cfg(feature = "host")]
             Self::Stream(_) => f.write_str("Stream"),
         }
     }
@@ -424,6 +434,7 @@ impl ServerConfig {
                     entry.insert("oauth".into(), oauth_to_value(oauth));
                 }
             }
+            #[cfg(feature = "host")]
             Transport::Stream(_) => return None,
         }
         if self.exposure != Exposure::Direct {

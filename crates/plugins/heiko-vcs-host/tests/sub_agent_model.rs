@@ -53,9 +53,9 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_store::Entry;
 use heiko_testing::scripted::ScriptedModel;
+use heiko_sub_agents::{ChildModel, Ending, MAX_RUNNING, Spawn, SubAgents};
 use heiko_ui_plugin::{
     RunKind,
-    sub_agents::{ChildModel, Ending, MAX_RUNNING, Spawn, SubAgents},
     vcs::{Link, WORKSPACE_PLUGIN},
 };
 use heiko_vcs_host::{Head, Identity, JjRunWorkspace, MAIN_WORKSPACE};
@@ -734,3 +734,4 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
         common::ops::assert_all_heikos(&mut log, "the sub-agents");
     });
 }
+

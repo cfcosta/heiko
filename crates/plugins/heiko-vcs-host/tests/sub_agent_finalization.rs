@@ -25,8 +25,8 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_testing::scripted::ScriptedModel;
+use heiko_sub_agents::{Ending, Spawn};
 use heiko_ui_plugin::{
-    sub_agents::{Ending, Spawn},
     vcs::{Link, WORKSPACE_PLUGIN},
 };
 use heiko_vcs_host::{Head, Identity, Vcs};
@@ -377,3 +377,4 @@ fn oversized_untracked_child_files_are_not_discarded() {
         });
     }
 }
+

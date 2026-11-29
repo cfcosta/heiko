@@ -46,6 +46,7 @@ whoami.workspace = true
 # jj-lib's `test` signing backend, for signing on push.
 jj-lib = { workspace = true, features = ["testing"] }
 heiko-store-sqlite.workspace = true
+heiko-sub-agents.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 hegeltest.workspace = true
 heiko-tools-host.workspace = true

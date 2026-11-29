@@ -47,7 +47,7 @@ use heiko_agent::{
 use heiko_ai::responses::request::ReasoningEffort;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
-use crate::vcs::{RunWorkspace, SPAWN, SpawnNotes};
+use heiko_ui_plugin::vcs::{RunWorkspace, SPAWN, SpawnNotes};
 
 /// What a call asks of its sub-agent's model. `None` keeps the
 /// caller's.

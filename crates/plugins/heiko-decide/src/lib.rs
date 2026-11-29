@@ -21,8 +21,10 @@
 //! answer of the wrong kind, or a probability outside `[0, 1]` is an
 //! error, never a default.
 
+#[cfg(feature = "host")]
 mod client;
 pub mod fake;
+#[cfg(feature = "host")]
 mod half;
 mod metered;
 pub mod ui;
@@ -30,7 +32,9 @@ pub mod ui;
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+#[cfg(feature = "host")]
 pub use client::{API_KEY_VAR, MissingApiKey, TypeSafe, api_key};
+#[cfg(feature = "host")]
 pub use half::{DecideHost, Upstream};
 pub use metered::{Meter, Metered};
 use serde::{Deserialize, Serialize};

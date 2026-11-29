@@ -11,15 +11,17 @@ publish.workspace = true
 [features]
 # The servers heiko-ui's demo shows.
 demo = []
+# In-process stream transport (`Transport::Stream`), used by `heiko-mcp-host`.
+host = ["dep:futures-util", "dep:tokio"]
 
 [dependencies]
-futures-util.workspace = true
+futures-util = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
-tokio = { workspace = true, features = ["process", "io-util"] }
+tokio = { workspace = true, optional = true, features = ["process", "io-util"] }
 url = "2.5.8"
 
 [dev-dependencies]

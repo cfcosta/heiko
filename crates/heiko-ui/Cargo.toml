@@ -23,6 +23,8 @@ heiko-testing.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 tokio-util.workspace = true
 # The plugins whose data and records the tests read.
+heiko-agents.workspace = true
+heiko-luau-plugins.workspace = true
 heiko-remote.workspace = true
 heiko-mcp.workspace = true
 heiko-vcs.workspace = true
@@ -43,11 +45,10 @@ heiko-direnv.workspace = true
 heiko-phones.workspace = true
 heiko-sqlite.workspace = true
 heiko-chatgpt.workspace = true
-heiko-agents.workspace = true
-heiko-luau-plugins.workspace = true
 heiko-decide.workspace = true
 heiko-mcp-host.workspace = true
 heiko-store.workspace = true
+heiko-sub-agents.workspace = true
 # The product shows `bash` output as a terminal: commands run under a
 # pseudo-terminal (docs/decisions/0010-terminal-rendering.md).
 heiko-tools = { workspace = true, features = ["terminal"] }

@@ -35,13 +35,13 @@ use heiko_agent::{
 };
 use heiko_ai::{message::Message, model::find};
 use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
+use heiko_sub_agents::{ChildModel, RefusingSpawn, Spawn, SubAgents};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
     RepoId,
     Services,
     services::names,
-    sub_agents::{ChildModel, RefusingSpawn, Spawn, SubAgents},
     vcs::{
         Discard,
         Land,
@@ -2356,3 +2356,4 @@ enum Resumer {
     /// chat, whose stop is held once while conflicts remain.
     Resolving,
 }
+
