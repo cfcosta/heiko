@@ -192,7 +192,10 @@ end
 
 function suggest.clean(title)
 	title = text.one_line(title or "")
-	title = text.trim(strip(strip(title, OPENING, false), CLOSING, true))
+	repeat
+		local before = title
+		title = text.trim(strip(strip(title, OPENING, false), CLOSING, true))
+	until title == before
 	if title == "" then
 		return nil
 	end

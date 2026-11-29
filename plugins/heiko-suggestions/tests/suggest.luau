@@ -64,6 +64,7 @@ end)
 
 t.case("a title is one short line, without its quotes or its last stop", function()
 	t.equal(suggest.clean('  "Fix the   sync\ntest."  '), "Fix the sync test")
+	t.equal(suggest.clean('" "a'), "a")
 	t.equal(suggest.clean("“Retry it”?!"), "Retry it")
 	t.equal(suggest.clean(" .. "), nil)
 	-- A dash is not a quote: its bytes stay whole.
