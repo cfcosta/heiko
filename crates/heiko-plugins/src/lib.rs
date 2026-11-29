@@ -35,4 +35,8 @@ pub fn plugins() -> Registry {
             &heiko_ui_plugin::compaction::COMPACTION,
             &[heiko_luau_plugins::NAME],
         )
+        .slot_order(
+            &heiko_ui_plugin::pr_draft::PR_DRAFT,
+            &[heiko_luau_plugins::NAME],
+        )
 }

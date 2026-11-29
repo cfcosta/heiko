@@ -15,6 +15,7 @@ plugins = [
   "heiko-schedule",
   "heiko-skills",
   "heiko-github",
+  "heiko-pr-draft",
   "heiko-memory",
   "heiko-notify",
   "heiko-fast-compaction",

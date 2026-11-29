@@ -1,0 +1,4 @@
+name = "heiko-pr-draft"
+version = "0.1.0"
+description = "Composes pull request branch names, titles, bodies, and summaries from a run"
+entry = "src/plugin.luau"

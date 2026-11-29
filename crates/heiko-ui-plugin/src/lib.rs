@@ -41,6 +41,7 @@ pub mod manifest;
 pub mod model;
 pub mod notify;
 pub mod points;
+pub mod pr_draft;
 pub mod provider;
 pub mod registry;
 pub mod run;

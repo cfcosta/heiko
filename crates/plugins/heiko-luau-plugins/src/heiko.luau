@@ -1423,6 +1423,7 @@ function heiko._describe(plugin)
 			on_event = plugin.on_event ~= nil,
 			title = plugin.title ~= nil,
 			notify = plugin.notify ~= nil,
+			pr_draft = plugin.pr_draft ~= nil,
 			repo_data = plugin.repo_data ~= nil,
 			recover = plugin.recover ~= nil,
 			run_end = plugin.run_end ~= nil,

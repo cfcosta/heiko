@@ -6,6 +6,7 @@
 
 use heiko_ui_plugin::{
     forge::{Checks as ForgeChecks, OpenPull, Opened},
+    pr_draft::{PR_DRAFT, PrDraftCommit, PrDraftInput},
     vcs::After,
 };
 
@@ -92,38 +93,54 @@ impl Host {
             .and_then(|view| view.last_text().map(str::to_owned))
             .unwrap_or_default();
         let turns = view.as_ref().map_or(0, |view| view.turn);
-        let head = format!(
-            "heiko/{}-{}",
-            branch_slug(&prompt),
-            run.0
-                .chars()
-                .rev()
-                .take(6)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect::<String>()
-        );
+        let run_title = self.title_of(run).await?;
+        let drafter = self
+            .slots
+            .lock()
+            .expect("not poisoned")
+            .get(&PR_DRAFT)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no plugin fills {}; enable `heiko-pr-draft` to compose \
+                     pull request drafts",
+                    PR_DRAFT.name()
+                )
+            })?;
+        let composed = drafter
+            .draft(PrDraftInput {
+                repo: repo.clone(),
+                base: base.clone(),
+                run_id: run.0.to_string(),
+                run_title,
+                slug: branch_slug(&prompt),
+                prompt,
+                answer,
+                turns,
+                changed,
+                commits: commits
+                    .iter()
+                    .map(|commit| PrDraftCommit {
+                        title: commit.title.clone(),
+                        added: commit.added,
+                        removed: commit.removed,
+                    })
+                    .collect(),
+            })
+            .await?;
         let draft = PullRequest {
             repo: repo.clone(),
-            head,
+            head: composed.head,
             base,
             // The replay went through: the commits apply on the forge's
             // branch as it was fetched.
             mergeable: true,
-            summary: format!(
-                "{} changed {changed} files over {turns} turns.",
-                self.title_of(run).await?,
-            ),
-            tests: tests_passed(&answer),
-            title: pr_title(&prompt),
-            body: format!(
-                "{answer}\n\n---\nMade with heiko from run `{}`.",
-                run.0
-            ),
+            summary: composed.summary,
+            tests: composed.tests,
+            title: composed.title,
+            body: composed.body,
             commits,
-            draft: true,
-            keep_pushing: true,
+            draft: composed.draft,
+            keep_pushing: composed.keep_pushing,
             state: PrState::Draft,
         };
         self.drafts
@@ -263,36 +280,6 @@ impl Host {
             ForgeChecks::None => crate::pull_request::Checks::None,
         })
     }
-}
-
-/// A pull request's title from the run's prompt: its first line, up to
-/// 72 characters, with a capital first letter and no final period.
-pub(super) fn pr_title(prompt: &str) -> String {
-    let line = prompt.lines().next().unwrap_or_default().trim();
-    let mut title: String = line.chars().take(72).collect();
-    if line.chars().count() > 72 {
-        title = title.trim_end().to_owned() + "…";
-    }
-    let title = title.trim_end_matches('.').to_owned();
-    let mut chars = title.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => "Changes from heiko".into(),
-    }
-}
-
-/// `14 tests passed`, from an answer that says how many passed.
-pub(super) fn tests_passed(answer: &str) -> Option<String> {
-    let words: Vec<&str> = answer.split_whitespace().collect();
-    words.windows(2).find_map(|pair| {
-        let count: u32 = pair[0]
-            .trim_matches(|c: char| !c.is_ascii_digit())
-            .parse()
-            .ok()?;
-        pair[1]
-            .starts_with("passed")
-            .then(|| format!("{count} tests passed"))
-    })
 }
 
 /// Asks the forge about an opened pull request's checks until they are

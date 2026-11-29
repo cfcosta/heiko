@@ -8,6 +8,7 @@ use serde_json::json;
 use heiko_ui_plugin::{
     compaction::Compaction,
     notify::{Notice, Notify},
+    pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
 };
 use tokio_util::sync::CancellationToken;
@@ -311,6 +312,53 @@ pub(crate) fn effort_for(
     match heiko_ai::model::find(model) {
         Some(known) if !known.efforts.contains(&effort) => None,
         _ => Some(effort),
+    }
+}
+
+/// `heiko.pr-draft` from the active plugin that fills it (ADR 0070): fails
+/// closed if no active plugin fills the slot.
+pub struct LuauPrDraft(pub Registry);
+
+impl PrDraft for LuauPrDraft {
+    fn draft<'a>(
+        &'a self,
+        input: PrDraftInput,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<PrDraftOutput>>
+    {
+        Box::pin(async move {
+            let active = self
+                .0
+                .filler(heiko_ui_plugin::pr_draft::PR_DRAFT.name())
+                .await
+                .ok_or_else(|| {
+                    anyhow::anyhow!("no active plugin fills heiko.pr-draft")
+                })?;
+            let mut cx = context(&self.0, &active);
+            cx.store = self.0.store_of(&active.loaded.declaration, None).await;
+            let body = serde_json::to_value(&input)?;
+            let outcome = active
+                .loaded
+                .call(
+                    &Hook::PrDraft,
+                    body,
+                    &cx,
+                    self.0.reach(&active, None, None, None),
+                    CancellationToken::new(),
+                )
+                .await;
+            if let Some(error) = outcome.error {
+                anyhow::bail!(
+                    "{}'s pr_draft: {error}",
+                    active.loaded.declaration.name
+                );
+            }
+            serde_json::from_value(outcome.value).map_err(|error| {
+                anyhow::anyhow!(
+                    "{}'s pr_draft returned an invalid draft: {error}",
+                    active.loaded.declaration.name
+                )
+            })
+        })
     }
 }
 

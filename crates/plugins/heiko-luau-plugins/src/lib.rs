@@ -311,6 +311,9 @@ pub struct Hooks {
     /// `notify`: where heiko's notices go, for `heiko.notify`.
     #[serde(default)]
     pub notify: bool,
+    /// `pr_draft`: composes a pull request draft, for `heiko.pr-draft`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pr_draft: bool,
     /// `repo_data`: what it keeps of a repository, for its sidebar entry
     /// and pages there.
     #[serde(default)]
@@ -400,11 +403,12 @@ pub const EVENTS: [&str; 12] = [
 ];
 
 /// The slots a Luau plugin may fill (ADR 0045), as `fills` names them.
-pub const SLOTS: [&str; 4] = [
+pub const SLOTS: [&str; 5] = [
     heiko_ui_plugin::title::TITLE.name(),
     heiko_ui_plugin::compaction::COMPACTION.name(),
     heiko_ui_plugin::notify::NOTIFY.name(),
     heiko_ui_plugin::forge::FORGE.name(),
+    heiko_ui_plugin::pr_draft::PR_DRAFT.name(),
 ];
 
 /// One of its slash commands: run on the run it is typed in, as its
@@ -1307,6 +1311,7 @@ mod tests {
             on_event: true,
             title: true,
             notify: true,
+            pr_draft: true,
             repo_data: true,
             recover: true,
             run_end: true,

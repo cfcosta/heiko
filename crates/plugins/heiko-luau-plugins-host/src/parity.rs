@@ -64,6 +64,9 @@ pub fn slot(name: &str) -> Option<Luau> {
         n if n == heiko_ui_plugin::forge::FORGE.name() => {
             return Some(Luau::Hook("forge"));
         }
+        n if n == heiko_ui_plugin::pr_draft::PR_DRAFT.name() => {
+            return Some(Luau::Hook("pr_draft"));
+        }
         _ => return None,
     };
     debug_assert!(slots::ALL.contains(&name));

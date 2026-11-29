@@ -33,7 +33,7 @@ impl<T: ?Sized> Slot<T> {
 }
 
 /// Every slot the kernel asks plugins to fill, by name.
-pub const ALL: [&str; 8] = [
+pub const ALL: [&str; 9] = [
     crate::store::STORE.name(),
     crate::loop_::LOOP.name(),
     crate::vcs::VCS.name(),
@@ -42,6 +42,7 @@ pub const ALL: [&str; 8] = [
     crate::compaction::COMPACTION.name(),
     crate::title::TITLE.name(),
     crate::notify::NOTIFY.name(),
+    crate::pr_draft::PR_DRAFT.name(),
 ];
 
 /// The plugin key the interface's state keeps the person's picks under

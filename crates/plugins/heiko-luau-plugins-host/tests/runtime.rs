@@ -171,6 +171,7 @@ async fn a_plugin_declares_what_it_is() {
             on_event: false,
             title: false,
             notify: false,
+            pr_draft: false,
             repo_data: false,
             recover: false,
             run_end: false,

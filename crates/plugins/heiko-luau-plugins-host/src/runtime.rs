@@ -563,6 +563,8 @@ pub enum Hook {
     Title,
     /// One of heiko's notices, for `heiko.notify`, with `{ title, body }`.
     Notify,
+    /// Composes a pull request draft, for `heiko.pr-draft`.
+    PrDraft,
     /// One of the forge's hooks, for `heiko.forge`, by name.
     Forge(String),
     /// One of its jobs, by name.
@@ -620,6 +622,7 @@ impl Hook {
             Self::OnEvent => &["on_event"],
             Self::Title => &["title"],
             Self::Notify => &["notify"],
+            Self::PrDraft => &["pr_draft"],
             Self::RepoData => &["repo_data"],
             Self::App => &["app"],
             Self::AppPage => &["page"],
@@ -659,6 +662,7 @@ impl Hook {
             | Self::ListCommands
             | Self::Page(_)
             | Self::Title
+            | Self::PrDraft
             | Self::BeforeTool
             | Self::AfterToolResult
             | Self::Rewritten
@@ -723,6 +727,7 @@ impl Hook {
             Self::OnEvent => declaration.hooks.on_event,
             Self::Title => declaration.hooks.title,
             Self::Notify => declaration.hooks.notify,
+            Self::PrDraft => declaration.hooks.pr_draft,
             Self::Job(name) => {
                 declaration.jobs.iter().any(|job| &job.name == name)
             }
@@ -995,6 +1000,9 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
         let missing = match slot.as_str() {
             s if s == heiko_ui_plugin::title::TITLE.name() => {
                 (!declaration.hooks.title).then_some("a `title` hook")
+            }
+            s if s == heiko_ui_plugin::pr_draft::PR_DRAFT.name() => {
+                (!declaration.hooks.pr_draft).then_some("a `pr_draft` hook")
             }
             s if s == heiko_ui_plugin::forge::FORGE.name() => match &declaration
                 .forge

@@ -248,6 +248,11 @@ order, json }`, `json` the arguments as the model wrote them; a
   - `heiko.compaction`: which plugins' rewrites run. The Luau plugins'
     own always do; the `compaction` table's `rewriters` names the
     others, plugins of heiko's own.
+  - `heiko.pr-draft`: `pr_draft` composes a pull request draft (`{ head,
+    title, body, summary, tests, draft, keep_pushing }`) from `{ repo,
+    base, run_id, run_title, slug, prompt, answer, turns, changed,
+    commits }`. It runs outside any run and may reach `infer` when
+    declared in `uses`.
 - `rewritten` hears that a rewrite replaced the context, whoever made
   it: how many messages there were `before` and are `after`.
 - `heiko.effort(level)` sends the turn's request with that reasoning

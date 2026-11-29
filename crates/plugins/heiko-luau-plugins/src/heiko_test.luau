@@ -1058,6 +1058,9 @@ function test.run(spec)
 	function run:notify(notice)
 		return call(need(plugin.notify, "notify"), notice)
 	end
+	function run:pr_draft(input)
+		return call(need(plugin.pr_draft, "pr_draft"), input)
+	end
 	-- `f(model, env)` as a hook outside any run: for a test of a module
 	-- the plugin's hooks call, which may await.
 	function run:call(f)

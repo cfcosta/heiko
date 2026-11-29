@@ -385,6 +385,11 @@ impl HostHalf for LuauPluginsHost {
             std::sync::Arc::new(crate::slots::LuauCompaction(host.clone()))
                 as std::sync::Arc<dyn heiko_ui_plugin::compaction::Compaction>,
         );
+        fills.fill(
+            &heiko_ui_plugin::pr_draft::PR_DRAFT,
+            std::sync::Arc::new(crate::slots::LuauPrDraft(host.clone()))
+                as std::sync::Arc<dyn heiko_ui_plugin::pr_draft::PrDraft>,
+        );
     }
 
     /// A chat in the plugins repository lands by itself once its
