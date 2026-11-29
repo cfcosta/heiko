@@ -1391,25 +1391,31 @@ pub async fn run_all(
             (modules.clone(), cancel.clone(), progress.clone());
         let (name, file) = (name.to_owned(), file.clone());
         // What every other test waits on goes first.
-        crate::pool::run(u64::MAX, move || async move {
-            let whole = format!("tests/{file}.luau");
-            progress.tell(Step::Began {
-                file: &file,
-                name: &whole,
-                kind: TestKind::Case,
-                cases: None,
-            });
-            run(
-                modules,
-                Arc::new(NoReach),
-                Reaches::none(&name),
-                script,
-                Vec::new(),
-                TEST_LIMIT,
-                cancel,
-            )
+        async move {
+            crate::pool::run(u64::MAX, move || async move {
+                let whole = format!("tests/{file}.luau");
+                progress.tell(Step::Began {
+                    file: &file,
+                    name: &whole,
+                    kind: TestKind::Case,
+                    cases: None,
+                });
+                run(
+                    modules,
+                    Arc::new(NoReach),
+                    Reaches::none(&name),
+                    script,
+                    Vec::new(),
+                    TEST_LIMIT,
+                    cancel,
+                )
+                .await
+            })
             .await
-        })
+            .unwrap_or_else(|why| {
+                (Value::Null, Some(Failed { why }))
+            })
+        }
     }))
     .await;
     // What each file came to, in order: its cases' results, then the
@@ -1504,10 +1510,20 @@ pub async fn run_all(
             slots.push(Slot::Pending(pending.len()));
             pending.push(Box::pin(async move {
                 let telling = progress.clone();
+                let prop_file = source.file.clone();
+                let prop_name = property.name.clone();
                 let result = crate::pool::run(cost, move || async move {
                     run_property(&source, property, &cancel, &telling).await
                 })
-                .await;
+                .await
+                .unwrap_or_else(|why| TestResult {
+                    file: prop_file,
+                    name: prop_name,
+                    passed: false,
+                    error: Some(why),
+                    kind: TestKind::Property,
+                    ..TestResult::default()
+                });
                 progress.ended(result)
             }));
         }
@@ -1527,6 +1543,8 @@ pub async fn run_all(
             slots.push(Slot::Pending(pending.len()));
             pending.push(Box::pin(async move {
                 let telling = progress.clone();
+                let fail_file = file.clone();
+                let fail_name = loop_name.clone();
                 let result = crate::pool::run(cost, move || async move {
                     telling.tell(Step::Began {
                         file: &file,
@@ -1543,7 +1561,15 @@ pub async fn run_all(
                     result.millis = Some(millis(began.elapsed()));
                     result
                 })
-                .await;
+                .await
+                .unwrap_or_else(|why| TestResult {
+                    file: fail_file,
+                    name: fail_name,
+                    passed: false,
+                    error: Some(why),
+                    kind: TestKind::Loop,
+                    ..TestResult::default()
+                });
                 progress.ended(result)
             }));
         }
@@ -2520,6 +2546,26 @@ impl std::fmt::Debug for Executor {
     }
 }
 
+/// Maximum number of commands a single `heiko.all(...)` may fan out.
+const MAX_ALL_FANOUT: usize = 64;
+/// Maximum nesting depth of `heiko.all(...)` commands.
+const MAX_ALL_DEPTH: usize = 4;
+
+/// Whether `op` touches the plugin's own KV store and therefore needs a
+/// store session lock. Non-store commands (`http`, `infer`, `decide`,
+/// `files_*`, `time_*`, etc.) never acquire the store lock so `heiko.all`
+/// runs concurrently and I/O never blocks store access.
+fn needs_store(op: &str) -> bool {
+    matches!(
+        op,
+        "store_get"
+            | "store_list"
+            | "store_put"
+            | "store_delete"
+            | "store_commit"
+    )
+}
+
 impl Executor {
     /// What `loaded`'s commands reach in `context`, through `reach`.
     pub fn new(
@@ -2537,12 +2583,18 @@ impl Executor {
         }
     }
 
-    /// A host for one turn, with the store's session for it.
+    /// A host for one turn, acquiring the store's session only when
+    /// `acquire_store` is true.
     async fn host(
         &self,
+        acquire_store: bool,
     ) -> (Arc<PluginHost>, Option<SessionRef>, Option<Arc<JobReaches>>) {
-        let session = match (&self.store, self.declaration.uses.store) {
-            (Some(store), true) => {
+        let session = match (
+            acquire_store,
+            &self.store,
+            self.declaration.uses.store,
+        ) {
+            (true, Some(store), true) => {
                 Some(Arc::new(tokio::sync::Mutex::new(store.0.session().await)))
             }
             _ => None,
@@ -2599,17 +2651,44 @@ impl Executor {
         &self,
         command: &crate::actor::Command,
     ) -> crate::actor::Answer {
+        self.run_depth(command, 0).await
+    }
+
+    async fn run_depth(
+        &self,
+        command: &crate::actor::Command,
+        depth: usize,
+    ) -> crate::actor::Answer {
         if command.op == "all" {
+            if depth >= MAX_ALL_DEPTH {
+                return crate::actor::Answer::failed(format!(
+                    "`heiko.all` nested deeper than {MAX_ALL_DEPTH}"
+                ));
+            }
             let commands: Vec<crate::actor::Command> =
-                serde_json::from_value(command.args.clone())
-                    .unwrap_or_default();
+                match serde_json::from_value(command.args.clone()) {
+                    Ok(commands) => commands,
+                    Err(error) => {
+                        return crate::actor::Answer::failed(format!(
+                            "`heiko.all` expects a list of commands: {error}"
+                        ));
+                    }
+                };
+            if commands.len() > MAX_ALL_FANOUT {
+                return crate::actor::Answer::failed(format!(
+                    "`heiko.all` accepts at most {MAX_ALL_FANOUT} commands (got {})",
+                    commands.len()
+                ));
+            }
             let answers = futures_util::future::join_all(
-                commands.iter().map(|command| Box::pin(self.run(command))),
+                commands
+                    .iter()
+                    .map(|command| Box::pin(self.run_depth(command, depth + 1))),
             )
             .await;
             return crate::actor::Answer::of(json!(answers));
         }
-        let (host, session, job) = self.host().await;
+        let (host, session, job) = self.host(needs_store(&command.op)).await;
         let answer = execute(&host, command).await;
         drop(host);
         match (answer, Self::commit(session, job).await) {
@@ -2629,7 +2708,8 @@ impl Executor {
         if commands.is_empty() {
             return Ok(());
         }
-        let (host, session, job) = self.host().await;
+        let acquire_store = commands.iter().any(|c| needs_store(&c.op));
+        let (host, session, job) = self.host(acquire_store).await;
         for command in commands {
             execute(&host, command).await?;
         }

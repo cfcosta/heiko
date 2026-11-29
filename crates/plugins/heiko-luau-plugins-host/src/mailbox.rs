@@ -99,8 +99,8 @@ pub struct Mailbox {
     keep: Arc<dyn Keep>,
     next: AtomicU64,
     /// What it draws after a step that changed the model, and the `env`
-    /// the drawing gets.
-    drawing: Option<Arc<(Vec<String>, Value)>>,
+    /// the drawing gets (updated before each hook runs).
+    drawing: Option<(Vec<String>, std::sync::Mutex<Value>)>,
     /// Where each call under way places what it keeps, by hook id.
     places: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
@@ -144,8 +144,15 @@ impl Mailbox {
 
     /// Draws `path` with `env` after each step that changes the model.
     pub fn drawing(mut self, path: Vec<String>, env: Value) -> Self {
-        self.drawing = Some(Arc::new((path, env)));
+        self.drawing = Some((path, std::sync::Mutex::new(env)));
         self
+    }
+
+    /// Updates the `env` passed to `view` on subsequent draws.
+    pub fn set_draw_env(&self, env: Value) {
+        if let Some((_, kept)) = &self.drawing {
+            *kept.lock().unwrap_or_else(|e| e.into_inner()) = env;
+        }
     }
 
     /// Runs the hook at `path` with `input` and `env` to its end: each of
@@ -210,7 +217,10 @@ impl Mailbox {
     ) -> (Ended, Option<Value>) {
         let id = id.to_owned();
         loop {
-            let waits = match self.step(&message, executor, limit).await {
+            let waits = match self
+                .step(&message, executor, limit, Some(cancel))
+                .await
+            {
                 Ok(mut step) => {
                     if let Some(ended) = step.ended.remove(&id) {
                         return (ended, Some(step.model));
@@ -248,29 +258,53 @@ impl Mailbox {
         message: &Message,
         executor: &Executor,
         limit: Duration,
+        cancel: Option<&CancellationToken>,
     ) -> Result<Step, String> {
         let actor = self.actor.clone().lock_owned().await;
         // The VM's part of the step, whole, off the runtime's threads:
         // the message taken, the model drawn if it changed, and whether
         // a hook is still under way.
-        let drawing = self.drawing.clone().filter(|_| self.keep.draws());
+        let drawing = self
+            .drawing
+            .as_ref()
+            .filter(|_| self.keep.draws())
+            .map(|(path, env)| {
+                (
+                    path.clone(),
+                    env.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                )
+            });
         let taken = message.clone();
-        let (_actor, ran) = on_vm(actor, move |actor| {
-            let step = actor.deliver(&taken, limit)?;
-            let drawn = drawing.filter(|_| step.changed).map(|drawing| {
-                let (path, env) = &*drawing;
-                actor.draw(path, None, env, DRAW_LIMIT)
+        // A `Cancel` message IS the delivery of cancellation to the hook:
+        // do not abort its delivery with the already-cancelled token, or a
+        // cancel for an already-ended hook would be recorded in the journal.
+        let cancel_vm = cancel
+            .filter(|_| !matches!(message, Message::Cancel { .. }))
+            .cloned();
+        let (actor, ran) = on_vm(actor, move |actor| {
+            let before = actor.model().ok();
+            let step = actor.deliver_with_cancel(&taken, limit, cancel_vm)?;
+            let drawn = drawing.filter(|_| step.changed).map(|(path, env)| {
+                actor.draw(&path, None, &env, DRAW_LIMIT)
             });
             let quiet = actor.waiting()?.is_empty();
-            Ok::<_, String>((step, drawn, quiet))
+            Ok::<_, String>((before, step, drawn, quiet))
         })
         .await?;
-        let (mut step, drawn, quiet) = ran?;
+        let (before, mut step, mut drawn, quiet) = ran?;
         self.keep.taken(message).await;
         if let Err(why) = executor.give(&step.given).await {
             self.keep.not_given(&why).await;
-            // A step is one with its writes (ADR 0056): a hook it ended
-            // did not end well when they did not go in.
+            // A step is one with its writes (ADR 0056): roll the in-memory
+            // actor model back to `before` so uncommitted mutations never
+            // leak into subsequent steps or the persisted quiet checkpoint.
+            if let Some(before) = before {
+                let restored = before.clone();
+                let _ = on_vm(actor, move |actor| actor.restore(&restored)).await;
+                step.model = before;
+            }
+            step.changed = false;
+            drawn = None;
             let why = format!("what the step gave was not carried out: {why}");
             for ended in step.ended.values_mut() {
                 *ended = Ended::Error { error: why.clone() };
@@ -280,7 +314,7 @@ impl Mailbox {
         let place = self
             .places
             .lock()
-            .expect("not poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .get(message.id())
             .cloned();
         self.keep.stepped(&step, drawn, place.as_deref()).await;
@@ -387,6 +421,6 @@ impl Mailbox {
         executor: &Executor,
         limit: Duration,
     ) -> Result<Step, String> {
-        self.step(&answer.to(id), executor, limit).await
+        self.step(&answer.to(id), executor, limit, None).await
     }
 }

@@ -1426,34 +1426,63 @@ impl Registry {
 
     /// `plugin`'s mailbox in the run `run`, not going on: the one an action
     /// under way holds, or one made from `model`, which an interface
-    /// folded from the run's records.
-    fn idle(
+    /// folded from the run's records. Rebuilt off the Tokio runtime when the
+    /// plugin's digest changes.
+    async fn idle(
         &self,
         run: &str,
         plugin: &str,
         loaded: &crate::runtime::Loaded,
         model: &serde_json::Value,
     ) -> Result<Arc<Idle>, String> {
-        let mut idle = self.0.idle.lock().expect("not poisoned");
         let key = (run.to_owned(), plugin.to_owned());
-        if let Some(at) = idle.iter().position(|(held, _)| *held == key) {
-            let kept = idle.remove(at);
-            let held = kept.1.clone();
-            idle.push(kept);
-            return Ok(held);
-        }
-        let model = match model {
+        let stale = {
+            let mut idle =
+                self.0.idle.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = idle.iter().position(|(held, _)| *held == key) {
+                if idle[at].1.digest == loaded.digest {
+                    let kept = idle.remove(at);
+                    let held = kept.1.clone();
+                    idle.push(kept);
+                    return Ok(held);
+                }
+                Some(idle.remove(at).1)
+            } else {
+                None
+            }
+        };
+        let fallback = match model {
             serde_json::Value::Null => serde_json::json!({}),
             model => model.clone(),
         };
-        let actor =
-            crate::actor::Actor::new(&loaded.modules, "plugin", &model)?
-                .named(&loaded.declaration.name);
+        let seed = match stale {
+            Some(prev) => prev.mailbox.model().await.unwrap_or(fallback),
+            None => fallback,
+        };
+        let modules = loaded.modules.clone();
+        let name = loaded.declaration.name.clone();
+        let actor = tokio::task::spawn_blocking(move || {
+            crate::actor::Actor::new(&modules, "plugin", &seed)
+                .map(|actor| actor.named(&name))
+        })
+        .await
+        .map_err(|error| format!("the plugin's VM stopped: {error}"))??;
         let logs = Arc::new(crate::mailbox::KeepLogs::default());
         let made = Arc::new(Idle {
+            digest: loaded.digest.clone(),
             mailbox: crate::mailbox::Mailbox::new(actor, logs.clone()),
             logs,
         });
+        let mut idle = self.0.idle.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = idle.iter().position(|(held, _)| *held == key) {
+            if idle[at].1.digest == loaded.digest {
+                let kept = idle.remove(at);
+                let held = kept.1.clone();
+                idle.push(kept);
+                return Ok(held);
+            }
+            idle.remove(at);
+        }
         idle.push((key, made.clone()));
         if idle.len() > IDLE {
             idle.remove(0);
@@ -1466,7 +1495,7 @@ impl Registry {
     /// draws its view from the state it left (ADR 0045). An action that
     /// fails leaves the state as it was, and says why.
     pub async fn action(&self, call: ActionCall<'_>) -> crate::ActionDone {
-        use crate::runtime::{Context, Hook, NoReach};
+        use crate::runtime::{Context, Hook};
         let ActionCall {
             plugin,
             action,
@@ -1514,7 +1543,7 @@ impl Registry {
             ));
             return done;
         }
-        let mut context = Context {
+        let context = Context {
             run: serde_json::json!({ "id": run, "live": live, "decide": keyed }),
             now: crate::agent::now(),
             settings: heiko_luau_plugins::settings::effective(
@@ -1541,7 +1570,7 @@ impl Registry {
         let live = self.live(run, plugin);
         let idle = match &live {
             Some(_) => None,
-            None => match self.idle(run, plugin, &loaded, state) {
+            None => match self.idle(run, plugin, &loaded, state).await {
                 Ok(idle) => Some(idle),
                 Err(error) => {
                     done.error = Some((format!("actions.{action}"), error));
@@ -1564,7 +1593,7 @@ impl Registry {
             .call_kept(
                 hook.path(),
                 args.clone(),
-                env,
+                env.clone(),
                 &executor,
                 hook.limit_for(&loaded.declaration),
                 &CancellationToken::new(),
@@ -1656,19 +1685,17 @@ impl Registry {
             }
         }
         if loaded.declaration.hooks.view && live.is_none() {
-            context.state = done.state.clone();
-            let drawn = loaded
-                .call(
-                    &Hook::View,
-                    serde_json::Value::Null,
-                    &context,
-                    Arc::new(NoReach),
-                    CancellationToken::new(),
+            match mailbox
+                .draw(
+                    &Hook::View.path(),
+                    None,
+                    &env,
+                    Hook::View.limit_for(&loaded.declaration),
                 )
-                .await;
-            match drawn.error {
-                Some(error) => done.error = Some(("view".into(), error)),
-                None => done.view = Some(drawn.value),
+                .await
+            {
+                Err(error) => done.error = Some(("view".into(), error)),
+                Ok(value) => done.view = Some(value),
             }
         }
         done
@@ -1911,9 +1938,10 @@ type RunPlugin = (String, String);
 /// How many runs not going on keep their mailbox.
 const IDLE: usize = 64;
 
-/// A run not going on: its plugin's mailbox, and the lines its actions
-/// log.
+/// A run not going on: its plugin's mailbox, its loaded digest, and the lines
+/// its actions log.
 struct Idle {
+    digest: String,
     mailbox: crate::mailbox::Mailbox,
     logs: Arc<crate::mailbox::KeepLogs>,
 }

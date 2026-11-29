@@ -56,9 +56,9 @@ pub fn key(package: &str, file: &str, name: &str) -> String {
 }
 
 /// Runs `job` on one of the pool's threads, once no costlier job waits,
-/// and gives what it came to. The future `job` makes runs on that
-/// thread's runtime, to its end.
-pub async fn run<T, F, Fut>(cost: u64, job: F) -> T
+/// and gives what it came to (or an error if the pool job panicked). The
+/// future `job` makes runs on that thread's runtime, to its end.
+pub async fn run<T, F, Fut>(cost: u64, job: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Fut + Send + 'static,
@@ -75,9 +75,10 @@ where
             let _ = tx.send(runtime.block_on(job()));
         }),
     );
-    // A job that panicked dropped its sender: the panic is the caller's.
+    // A job that panicked dropped its sender: report it without crashing
+    // the coordinator task.
     rx.await
-        .expect("the test's job panicked on its pool thread")
+        .map_err(|_| "the test's job panicked on its pool thread".to_owned())
 }
 
 type Job = Box<dyn FnOnce(&tokio::runtime::Runtime) + Send>;
@@ -131,7 +132,8 @@ fn pool() -> &'static Pool {
 
 impl Pool {
     fn push(&self, cost: u64, job: Job) {
-        let mut waiting = self.waiting.lock().expect("not poisoned");
+        let mut waiting =
+            self.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let seq = waiting.1;
         waiting.1 += 1;
         waiting.0.push(Queued {
@@ -143,12 +145,16 @@ impl Pool {
     }
 
     fn take(&self) -> Job {
-        let mut waiting = self.waiting.lock().expect("not poisoned");
+        let mut waiting =
+            self.waiting.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some(queued) = waiting.0.pop() {
                 return queued.job;
             }
-            waiting = self.ready.wait(waiting).expect("not poisoned");
+            waiting = self
+                .ready
+                .wait(waiting)
+                .unwrap_or_else(|e| e.into_inner());
         }
     }
 }

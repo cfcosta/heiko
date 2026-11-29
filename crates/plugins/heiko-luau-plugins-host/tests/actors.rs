@@ -1041,4 +1041,311 @@ return heiko.plugin({{
             );
         }
     }
+
+    /// Property: `heiko.all` runs `n` non-store commands (like `decide`)
+    /// concurrently without acquiring the plugin's KV store session lock (even
+    /// when another task holds `kv.session().await`), and rejects over-limit
+    /// fan-out or malformed args cleanly.
+    #[hegel::test(test_cases = 15)]
+    fn heiko_all_runs_non_store_commands_without_holding_store_lock(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(5));
+        let source = format!(
+            r#"
+local heiko = require("heiko")
+local cmd = heiko.cmd
+return heiko.plugin({{
+  uses = {{ decide = true, store = true }},
+  actions = {{
+    fan = function()
+      local cmds = {{}}
+      for i = 1, {count} do
+        table.insert(cmds, cmd.decide.ask({{ questions = {{ q = {{ kind = "predicate", question = "q" .. i }} }} }}))
+      end
+      local res = heiko.all(cmds)
+      return #res
+    end,
+    too_many = function()
+      local cmds = {{}}
+      for i = 1, 70 do
+        table.insert(cmds, cmd.time["local"](0))
+      end
+      return heiko.all(cmds)
+    end,
+  }},
+}})
+"#
+        );
+        block_on_io(async move {
+            let files = Files {
+                source,
+                ..Files::named("fanout")
+            };
+            let modules = files.modules().unwrap();
+            let loaded = load("fanout", files).await.unwrap();
+            let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+            // Hold the store session lock across the entire `heiko.all` call:
+            // if `Executor` eagerly acquired the store session for `decide`,
+            // this would deadlock immediately!
+            let _held_store_session = kv.session().await;
+            let context = Context {
+                store: Some(StoreRef(kv.clone())),
+                ..Context::default()
+            };
+            let decide = Arc::new(Held {
+                asked: Notify::new(),
+                go: Notify::new(),
+                held: Mutex::new(false),
+            });
+            let executor = Executor::new(
+                &loaded,
+                &context,
+                Arc::new(WithDecider(decide)),
+            );
+            let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
+            let mailbox = Mailbox::new(actor, Arc::new(KeepNothing));
+            let ended = tokio::time::timeout(
+                Duration::from_secs(3),
+                mailbox.call(
+                    path(&["actions", "fan"]),
+                    json!({}),
+                    json!({}),
+                    &executor,
+                    LIMIT,
+                    &CancellationToken::new(),
+                    None,
+                ),
+            )
+            .await
+            .expect("non-store heiko.all must not deadlock on held store lock");
+            assert_eq!(ended, Ended::Value { value: json!(count) });
+
+            // Fan-out above cap must fail cleanly.
+            let over = mailbox
+                .call(
+                    path(&["actions", "too_many"]),
+                    json!({}),
+                    json!({}),
+                    &executor,
+                    LIMIT,
+                    &CancellationToken::new(),
+                    None,
+                )
+                .await;
+            assert!(
+                matches!(over, Ended::Error { .. }),
+                "fan-out > 64 must fail cleanly: {over:?}"
+            );
+        });
+    }
+
+    /// Pin: when `executor.give()` fails after a step mutates `model`, the
+    /// mailbox rolls `actor.model` back to the pre-step value and never
+    /// persists the mutated model to `Keep::quiet`.
+    #[test]
+    fn failed_executor_give_rolls_back_actor_model_and_quiet_checkpoint() {
+        use heiko_luau_plugins_host::mailbox::Keep;
+
+        #[derive(Default)]
+        struct RecordingKeep {
+            quiet_models: std::sync::Mutex<Vec<serde_json::Value>>,
+            drawn: std::sync::Mutex<Vec<serde_json::Value>>,
+        }
+
+        #[async_trait]
+        impl Keep for RecordingKeep {
+            async fn stepped(
+                &self,
+                step: &heiko_luau_plugins_host::actor::Step,
+                drawn: Option<Result<serde_json::Value, String>>,
+                _place: Option<&str>,
+            ) {
+                if step.changed
+                    && let Some(Ok(view)) = drawn
+                {
+                    self.drawn.lock().unwrap().push(view);
+                }
+            }
+
+            async fn quiet(&self, model: &serde_json::Value) {
+                self.quiet_models.lock().unwrap().push(model.clone());
+            }
+        }
+
+        let source = r#"
+local heiko = require("heiko")
+return heiko.plugin({
+  uses = { store = true },
+  actions = {
+    mutate_and_put = function(_, model)
+      model.dirty = true
+      heiko.give(heiko.cmd.store.put("k", "v"))
+      return "ok"
+    end,
+    read = function(_, model)
+      return model
+    end,
+  },
+})
+"#;
+        block_on_io(async {
+            let files = Files {
+                source: source.into(),
+                ..Files::named("rollback")
+            };
+            let modules = files.modules().unwrap();
+            let loaded = load("rollback", files).await.unwrap();
+            let fuse = Fuse::after(0);
+            let kv = Arc::new(Kv::memory(fuse).await.unwrap());
+            let context = Context {
+                store: Some(StoreRef(kv)),
+                ..Context::default()
+            };
+            let executor = Executor::new(
+                &loaded,
+                &context,
+                Arc::new(heiko_luau_plugins_host::runtime::NoReach),
+            );
+            let initial = json!({ "clean": 1 });
+            let actor = Actor::new(&modules, "plugin", &initial).unwrap();
+            let keep = Arc::new(RecordingKeep::default());
+            let mailbox = Mailbox::new(actor, keep.clone());
+
+            let ended = mailbox
+                .call(
+                    path(&["actions", "mutate_and_put"]),
+                    json!({}),
+                    json!({}),
+                    &executor,
+                    LIMIT,
+                    &CancellationToken::new(),
+                    None,
+                )
+                .await;
+            assert!(
+                matches!(ended, Ended::Error { .. }),
+                "failed give must fail the hook: {ended:?}"
+            );
+            assert_eq!(
+                mailbox.model().await.unwrap(),
+                initial,
+                "actor.model must roll back when executor.give fails"
+            );
+            assert_eq!(
+                keep.quiet_models.lock().unwrap().as_slice(),
+                std::slice::from_ref(&initial),
+                "Keep::quiet must only see the rolled-back model"
+            );
+        });
+    }
+
+    /// Pin: `Mailbox::set_draw_env` refreshes the `env` passed to `view()`
+    /// between steps, and cancelling a `CancellationToken` aborts a spinning
+    /// actor step promptly.
+    #[test]
+    fn draw_env_updates_between_steps_and_cancel_aborts_spinning_step() {
+        use heiko_luau_plugins_host::mailbox::Keep;
+
+        #[derive(Default)]
+        struct Views(std::sync::Mutex<Vec<serde_json::Value>>);
+
+        #[async_trait]
+        impl Keep for Views {
+            async fn stepped(
+                &self,
+                _step: &heiko_luau_plugins_host::actor::Step,
+                drawn: Option<Result<serde_json::Value, String>>,
+                _place: Option<&str>,
+            ) {
+                if let Some(Ok(view)) = drawn {
+                    self.0.lock().unwrap().push(view);
+                }
+            }
+        }
+
+        let source = r#"
+local heiko = require("heiko")
+return heiko.plugin({
+  view = function(model, env)
+    return { text = "turn=" .. tostring(env.run.turn) .. " n=" .. tostring(model.n or 0) }
+  end,
+  actions = {
+    bump = function(_, model)
+      model.n = (model.n or 0) + 1
+    end,
+    spin = function()
+      while true do end
+    end,
+  },
+})
+"#;
+        block_on_io(async {
+            let files = Files {
+                source: source.into(),
+                ..Files::named("env-cancel")
+            };
+            let modules = files.modules().unwrap();
+            let loaded = load("env-cancel", files).await.unwrap();
+            let executor = Executor::new(
+                &loaded,
+                &Context::default(),
+                Arc::new(heiko_luau_plugins_host::runtime::NoReach),
+            );
+            let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
+            let views = Arc::new(Views::default());
+            let mailbox = Arc::new(
+                Mailbox::new(actor, views.clone())
+                    .drawing(path(&["view"]), json!({ "run": { "turn": 1 } })),
+            );
+
+            mailbox.set_draw_env(json!({ "run": { "turn": 2 } }));
+            let ended = mailbox
+                .call(
+                    path(&["actions", "bump"]),
+                    json!({}),
+                    json!({}),
+                    &executor,
+                    LIMIT,
+                    &CancellationToken::new(),
+                    None,
+                )
+                .await;
+            assert!(matches!(ended, Ended::Value { .. }));
+            assert_eq!(
+                views.0.lock().unwrap().as_slice(),
+                &[json!({ "text": "turn=2 n=1" })]
+            );
+
+            // Cancel a spinning step well before its 5s limit.
+            let cancel = CancellationToken::new();
+            let trigger = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                trigger.cancel();
+            });
+            let started = std::time::Instant::now();
+            let ended = mailbox
+                .call(
+                    path(&["actions", "spin"]),
+                    json!({}),
+                    json!({}),
+                    &executor,
+                    Duration::from_secs(5),
+                    &cancel,
+                    None,
+                )
+                .await;
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "cancelled step took {:?}",
+                started.elapsed()
+            );
+            assert!(
+                matches!(ended, Ended::Error { ref error } if error.contains("cancelled")),
+                "expected cancelled error, got {ended:?}"
+            );
+        });
+    }
 }

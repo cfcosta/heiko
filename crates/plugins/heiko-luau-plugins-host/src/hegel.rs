@@ -104,7 +104,7 @@ unsafe extern "C" fn gather(
     let bytes = unsafe { std::slice::from_raw_parts(line.cast::<u8>(), len) };
     lines
         .lock()
-        .expect("not poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .push(String::from_utf8_lossy(bytes).trim_end().to_owned());
 }
 

@@ -567,55 +567,26 @@ async fn failed(
 }
 
 impl Inner {
-    /// Calls `hook` of `active` and applies what it did: state, log
-    /// lines, the view, or the error.
-    async fn call(
+    /// Calls `hook` of `active`, dropping `shared`'s lock while the hook runs
+    /// so concurrent tool calls and UI actions on the same run are never
+    /// blocked on awaited I/O.
+    async fn call_unlocked(
         &self,
         active: &Active,
         hook: Hook,
         input: Value,
-        state: &mut RunState,
+        shared: &tokio::sync::Mutex<RunState>,
         ctx: &PluginCtx,
         reach: Arc<dyn Reach>,
     ) -> Option<Value> {
-        let outcome = self
-            .run_hook(active, &hook, input, state, ctx, reach)
-            .await?;
-        self.apply(active, &hook, outcome, state, ctx).await
-    }
-
-    /// Calls `hook` of `active`, applying nothing: `None` when its plugin
-    /// is off or has no such hook.
-    async fn run_hook(
-        &self,
-        active: &Active,
-        hook: &Hook,
-        input: Value,
-        state: &mut RunState,
-        ctx: &PluginCtx,
-        reach: Arc<dyn Reach>,
-    ) -> Option<Outcome> {
-        self.run_hook_of(active, hook, input, state, ctx, reach, None)
-            .await
-    }
-
-    /// [`Self::ready_hook`] run, its time kept under the plugin's name
-    /// and the hook's (`heiko-perf`).
-    #[allow(clippy::too_many_arguments)]
-    async fn run_hook_of(
-        &self,
-        active: &Active,
-        hook: &Hook,
-        input: Value,
-        state: &mut RunState,
-        ctx: &PluginCtx,
-        reach: Arc<dyn Reach>,
-        call: Option<&str>,
-    ) -> Option<Outcome> {
-        let ready = self
-            .ready_hook(active, hook, input, state, ctx, reach, call)
-            .await?;
-        Some(ready.run(active, hook).await)
+        let ready = {
+            let mut state = shared.lock().await;
+            self.ready_hook(active, &hook, input, &mut state, ctx, reach, None)
+                .await?
+        };
+        let outcome = ready.run(active, &hook).await;
+        let mut state = shared.lock().await;
+        self.apply(active, &hook, outcome, &mut state, ctx).await
     }
 
     /// `hook` of `active` made ready to run, from what it needs of the
@@ -656,6 +627,7 @@ impl Inner {
             "settings": context.settings,
             "models": crate::runtime::plan_models(),
         });
+        mailbox.set_draw_env(env.clone());
         let limit = hook.limit_for(&active.loaded.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(input);
@@ -802,14 +774,10 @@ impl Inner {
                     self.reach_with_files(active, ctx),
                 );
                 let mailbox = mailbox.clone();
+                let cancel = ctx.cancel.child_token();
                 tokio::spawn(async move {
                     mailbox
-                        .resume(
-                            &id,
-                            &executor,
-                            RESUME_LIMIT,
-                            &tokio_util::sync::CancellationToken::new(),
-                        )
+                        .resume(&id, &executor, RESUME_LIMIT, &cancel)
                         .await
                 });
             }
@@ -839,46 +807,49 @@ impl Inner {
     }
 
     /// Draws `active`'s view from its state and publishes it, at
-    /// `place` in history ([`heiko_ui_plugin::PLACE`]).
-    async fn draw(
+    /// `place` in history ([`heiko_ui_plugin::PLACE`]), dropping `shared`'s
+    /// lock while the VM draws.
+    async fn draw_unlocked(
         &self,
         active: &Active,
-        state: &mut RunState,
+        shared: &tokio::sync::Mutex<RunState>,
         ctx: &PluginCtx,
         place: Option<&str>,
     ) {
-        let name = active.loaded.declaration.name.clone();
-        state
-            .drawn
-            .insert(name.clone(), active.loaded.digest.clone());
-        if self.off(state, &name) || !active.loaded.declaration.hooks.view {
-            return;
-        }
-        let outcome = self
-            .run_hook(
+        let ready = {
+            let mut state = shared.lock().await;
+            let name = active.loaded.declaration.name.clone();
+            state
+                .drawn
+                .insert(name.clone(), active.loaded.digest.clone());
+            if self.off(&state, &name)
+                || !active.loaded.declaration.hooks.view
+            {
+                return;
+            }
+            self.ready_hook(
                 active,
                 &Hook::View,
                 Value::Null,
-                state,
+                &mut state,
                 ctx,
                 Arc::new(NoReach),
+                None,
             )
-            .await;
-        let Some(outcome) = outcome else {
+            .await
+        };
+        let Some(ready) = ready else {
             return;
         };
-        let plugin = name;
-        match outcome.error {
-            Some(error) => {
-                failed(state, ctx, plugin, "view".into(), error).await;
-            }
-            None => {
-                let view = Record::View {
-                    plugin,
-                    view: outcome.value,
-                };
-                publish(ctx, &view, place).await;
-            }
+        let outcome = ready.run(active, &Hook::View).await;
+        let name = active.loaded.declaration.name.clone();
+        let view = {
+            let mut state = shared.lock().await;
+            self.apply(active, &Hook::View, outcome, &mut state, ctx)
+                .await
+        };
+        if let Some(view) = view {
+            publish(ctx, &Record::View { plugin: name, view }, place).await;
         }
     }
 }
@@ -1391,56 +1362,56 @@ impl Plugin for LuauPlugins {
         {
             let mut state = shared.lock().await;
             inherit(plan, &mut state);
-            for active in self.0.active().iter() {
-                self.0.draw(active, &mut state, ctx, None).await;
+        }
+        for active in self.0.active().iter() {
+            self.0.draw_unlocked(active, &shared, ctx, None).await;
+        }
+        // What each plugin adds to what the run starts with; the
+        // ones after it see it.
+        let mut replaced = false;
+        for active in self.0.active().iter() {
+            // The prefix a change of effort resends uncached: what
+            // the run inherits, and its instructions.
+            let prefix = plan.inherited_tokens()
+                + heiko_agent::output::estimate_tokens(
+                    plan.instructions.as_deref().unwrap_or_default(),
+                );
+            let mut input = json!({
+                "input": plan.input,
+                "context": plan.context,
+                "instructions": plan.instructions,
+                "model": plan.model(),
+                // The efforts the run's model takes, lowest first.
+                "efforts": heiko_ai::model::efforts(plan.model())
+                    .into_iter()
+                    .map(ReasoningEffort::as_str)
+                    .collect::<Vec<_>>(),
+                "prefix_tokens": prefix,
+            });
+            // Left out on auto, so it is `nil` in Luau, not `json.null`.
+            if let Some(effort) = plan.reasoning {
+                input["effort"] = json!(effort.as_str());
             }
-            // What each plugin adds to what the run starts with; the
-            // ones after it see it.
-            let mut replaced = false;
-            for active in self.0.active().iter() {
-                // The prefix a change of effort resends uncached: what
-                // the run inherits, and its instructions.
-                let prefix = plan.inherited_tokens()
-                    + heiko_agent::output::estimate_tokens(
-                        plan.instructions.as_deref().unwrap_or_default(),
-                    );
-                let mut input = json!({
-                    "input": plan.input,
-                    "context": plan.context,
-                    "instructions": plan.instructions,
-                    "model": plan.model(),
-                    // The efforts the run's model takes, lowest first.
-                    "efforts": heiko_ai::model::efforts(plan.model())
-                        .into_iter()
-                        .map(ReasoningEffort::as_str)
-                        .collect::<Vec<_>>(),
-                    "prefix_tokens": prefix,
-                });
-                // Left out on auto, so it is `nil` in Luau, not `json.null`.
-                if let Some(effort) = plan.reasoning {
-                    input["effort"] = json!(effort.as_str());
-                }
-                let Some(answer) = self
-                    .0
-                    .call(
-                        active,
-                        Hook::Start,
-                        input,
-                        &mut state,
-                        ctx,
-                        self.0.reach_with_files(active, ctx),
-                    )
-                    .await
-                else {
-                    continue;
-                };
-                // A plugin that cannot check the run ends it.
-                if let Some(why) = answer["fail"].as_str() {
-                    let name = &active.loaded.declaration.name;
-                    return Err(PluginError::Message(format!("{name}: {why}")));
-                }
-                apply_start(plan, &answer, &mut replaced);
+            let Some(answer) = self
+                .0
+                .call_unlocked(
+                    active,
+                    Hook::Start,
+                    input,
+                    &shared,
+                    ctx,
+                    self.0.reach_with_files(active, ctx),
+                )
+                .await
+            else {
+                continue;
+            };
+            // A plugin that cannot check the run ends it.
+            if let Some(why) = answer["fail"].as_str() {
+                let name = &active.loaded.declaration.name;
+                return Err(PluginError::Message(format!("{name}: {why}")));
             }
+            apply_start(plan, &answer, &mut replaced);
         }
         Ok(Box::new(LuauRun {
             plugins: self.clone(),
@@ -1495,16 +1466,15 @@ impl PluginRun for LuauRun {
         ctx: &PluginCtx,
     ) -> Result<Decision, PluginError> {
         let inner = &self.plugins.0;
-        let mut state = self.state.lock().await;
         let input =
             json!({ "id": call.id, "name": call.name, "args": call.args });
         for active in inner.active().iter() {
             let Some(answer) = inner
-                .call(
+                .call_unlocked(
                     active,
                     Hook::BeforeTool,
                     input.clone(),
-                    &mut state,
+                    &self.state,
                     ctx,
                     inner.reach(active, ctx, None),
                 )
@@ -1544,7 +1514,6 @@ impl PluginRun for LuauRun {
         if let Some(window) = view.window {
             input["window"] = json!(window);
         }
-        let mut state = self.state.lock().await;
         // What a hook asks in the run's conversation (`infer{
         // conversation }`), asked here, which holds it.
         let (asks, mut asked) = tokio::sync::mpsc::channel(8);
@@ -1561,26 +1530,35 @@ impl PluginRun for LuauRun {
                 Some(asks.clone()),
                 Some(view.transcript),
             );
-            let run = inner.run_hook(
-                active,
-                &hook,
-                input.clone(),
-                &mut state,
-                ctx,
-                reach,
-            );
-            let Some(outcome) =
-                in_conversation(run, &mut asked, view, ctx).await
-            else {
+            let ready = {
+                let mut state = self.state.lock().await;
+                inner
+                    .ready_hook(
+                        active,
+                        &hook,
+                        input.clone(),
+                        &mut state,
+                        ctx,
+                        reach,
+                        None,
+                    )
+                    .await
+            };
+            let Some(ready) = ready else {
                 continue;
             };
+            let outcome =
+                in_conversation(ready.run(active, &hook), &mut asked, view, ctx)
+                    .await;
             let name = &active.loaded.declaration.name;
             if let Some(error) = &outcome.error {
                 failed.push(format!("{name}: {error}"));
             }
-            let Some(answer) =
+            let answer = {
+                let mut state = self.state.lock().await;
                 inner.apply(active, &hook, outcome, &mut state, ctx).await
-            else {
+            };
+            let Some(answer) = answer else {
                 continue;
             };
             if answer["rewrite"].is_null() {
@@ -1624,14 +1602,13 @@ impl PluginRun for LuauRun {
             "after": rewrite.messages.len(),
             "drops_conversation": rewrite.drops_conversation,
         });
-        let mut state = self.state.lock().await;
         for active in inner.active().iter() {
             inner
-                .call(
+                .call_unlocked(
                     active,
                     Hook::Rewritten,
                     input.clone(),
-                    &mut state,
+                    &self.state,
                     ctx,
                     inner.reach_with_files_and(active, ctx, Some(replaced)),
                 )
@@ -1654,7 +1631,6 @@ impl PluginRun for LuauRun {
         {
             return Ok(());
         }
-        let mut state = self.state.lock().await;
         // The conversation as the call found it: what came before its
         // turn, and the message that made it.
         let mut seen = view.transcript.to_vec();
@@ -1683,11 +1659,11 @@ impl PluginRun for LuauRun {
                 input["nested"] = json!(true);
             }
             let Some(answer) = inner
-                .call(
+                .call_unlocked(
                     active,
                     Hook::AfterToolResult,
                     input,
-                    &mut state,
+                    &self.state,
                     ctx,
                     inner.reach_with_files_and(active, ctx, Some(&seen)),
                 )
@@ -1717,7 +1693,6 @@ impl PluginRun for LuauRun {
         ctx: &PluginCtx,
     ) -> Result<StopDecision, PluginError> {
         let inner = &self.plugins.0;
-        let mut state = self.state.lock().await;
         let text: String = message
             .content
             .iter()
@@ -1726,8 +1701,8 @@ impl PluginRun for LuauRun {
                 _ => None,
             })
             .collect();
-        let input =
-            json!({ "text": text, "turn": state.turn, "reason": "stop" });
+        let turn = self.state.lock().await.turn;
+        let input = json!({ "text": text, "turn": turn, "reason": "stop" });
         for active in inner.active().iter() {
             let name = &active.loaded.declaration.name;
             let most = active
@@ -1736,15 +1711,24 @@ impl PluginRun for LuauRun {
                 .continues
                 .unwrap_or(MAX_CONTINUATIONS)
                 .min(MOST_CONTINUATIONS);
-            if state.continued.get(name).copied().unwrap_or(0) >= most {
+            if self
+                .state
+                .lock()
+                .await
+                .continued
+                .get(name)
+                .copied()
+                .unwrap_or(0)
+                >= most
+            {
                 continue;
             }
             let Some(answer) = inner
-                .call(
+                .call_unlocked(
                     active,
                     Hook::BeforeStop,
                     input.clone(),
-                    &mut state,
+                    &self.state,
                     ctx,
                     inner.reach(active, ctx, None),
                 )
@@ -1753,7 +1737,13 @@ impl PluginRun for LuauRun {
                 continue;
             };
             if answer["decision"] == "continue" {
-                *state.continued.entry(name.clone()).or_default() += 1;
+                *self
+                    .state
+                    .lock()
+                    .await
+                    .continued
+                    .entry(name.clone())
+                    .or_default() += 1;
                 let message =
                     answer["message"].as_str().unwrap_or_default().to_owned();
                 return Ok(StopDecision::Continue(message));
@@ -1771,11 +1761,12 @@ impl PluginRun for LuauRun {
     ) -> Result<Option<ReasoningEffort>, PluginError> {
         let inner = &self.plugins.0;
         inner.refresh().await;
-        let mut state = self.state.lock().await;
         for active in inner.active().iter() {
             let name = &active.loaded.declaration.name;
-            if state.drawn.get(name) != Some(&active.loaded.digest) {
-                inner.draw(active, &mut state, ctx, None).await;
+            let needs_draw = self.state.lock().await.drawn.get(name)
+                != Some(&active.loaded.digest);
+            if needs_draw {
+                inner.draw_unlocked(active, &self.state, ctx, None).await;
             }
         }
         // The first plugin that picks an effort sets it.
@@ -1795,11 +1786,11 @@ impl PluginRun for LuauRun {
         }
         for active in inner.active().iter() {
             let Some(answer) = inner
-                .call(
+                .call_unlocked(
                     active,
                     Hook::BeforeRequest,
                     input.clone(),
-                    &mut state,
+                    &self.state,
                     ctx,
                     inner.reach(active, ctx, Some(view.transcript)),
                 )
@@ -1818,113 +1809,130 @@ impl PluginRun for LuauRun {
 
     async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
         let inner = &self.plugins.0;
-        let mut state = self.state.lock().await;
-        if let Some((kind, input)) = luau_event(event, &state) {
+        let event_payload = {
+            let state = self.state.lock().await;
+            luau_event(event, &state)
+        };
+        if let Some((kind, input)) = event_payload {
             for active in inner.active().iter() {
                 if !active.loaded.declaration.events.iter().any(|e| e == kind) {
                     continue;
                 }
                 inner
-                    .call(
+                    .call_unlocked(
                         active,
                         Hook::OnEvent,
                         input.clone(),
-                        &mut state,
+                        &self.state,
                         ctx,
                         Arc::new(NoReach),
                     )
                     .await;
             }
         }
-        match event {
-            RunEvent::TurnStart { turn, .. } => {
-                state.turn = *turn;
-                state.text.clear();
-                state.calls.clear();
-            }
-            RunEvent::TextDelta {
-                parent: None,
-                delta,
-                ..
-            } => state.text.push_str(delta),
-            RunEvent::ToolStart {
-                call_id,
-                tool,
-                parent: None,
-                ..
-            } => {
-                state.names.insert(call_id.clone(), tool.to_string());
-            }
-            RunEvent::ToolEnd {
-                call_id,
-                is_error,
-                parent: None,
-                ..
-            } => {
-                let name = state.names.remove(call_id).unwrap_or_default();
-                state.calls.push(json!({ "name": name, "ok": !is_error }));
-            }
-            RunEvent::TurnEnd { turn, usage, .. } => {
-                let mut input = json!({
-                    "turn": turn, "text": state.text, "calls": state.calls,
-                    "cost": usage.cost.total,
-                    "tokens": usage.input
-                        + usage.output
-                        + usage.cache_read
-                        + usage.cache_write,
-                });
-                // The turn's commit, which the run's workspace made as it
-                // heard the turn end, before the plugins hear it.
-                let commit = inner.commit.lock().expect("not poisoned").take();
-                if let Some(commit) = commit {
-                    input["commit"] = json!({
-                        "change": commit.change_id,
-                        "paths": commit.paths,
+        let turn_end_input = {
+            let mut state = self.state.lock().await;
+            match event {
+                RunEvent::TurnStart { turn, .. } => {
+                    state.turn = *turn;
+                    state.text.clear();
+                    state.calls.clear();
+                    None
+                }
+                RunEvent::TextDelta {
+                    parent: None,
+                    delta,
+                    ..
+                } => {
+                    state.text.push_str(delta);
+                    None
+                }
+                RunEvent::ToolStart {
+                    call_id,
+                    tool,
+                    parent: None,
+                    ..
+                } => {
+                    state.names.insert(call_id.clone(), tool.to_string());
+                    None
+                }
+                RunEvent::ToolEnd {
+                    call_id,
+                    is_error,
+                    parent: None,
+                    ..
+                } => {
+                    let name = state.names.remove(call_id).unwrap_or_default();
+                    state.calls.push(json!({ "name": name, "ok": !is_error }));
+                    None
+                }
+                RunEvent::TurnEnd { turn, usage, .. } => {
+                    let mut input = json!({
+                        "turn": turn, "text": state.text, "calls": state.calls,
+                        "cost": usage.cost.total,
+                        "tokens": usage.input
+                            + usage.output
+                            + usage.cache_read
+                            + usage.cache_write,
                     });
+                    // The turn's commit, which the run's workspace made as it
+                    // heard the turn end, before the plugins hear it.
+                    let commit = inner
+                        .commit
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
+                    if let Some(commit) = commit {
+                        input["commit"] = json!({
+                            "change": commit.change_id,
+                            "paths": commit.paths,
+                        });
+                    }
+                    Some(input)
                 }
-                for active in inner.active().iter() {
-                    inner
-                        .call(
-                            active,
-                            Hook::TurnEnd,
-                            input.clone(),
-                            &mut state,
-                            ctx,
-                            inner.reach_with_files(active, ctx),
-                        )
-                        .await;
-                }
+                _ => None,
             }
-            _ => {}
+        };
+        if let Some(input) = turn_end_input {
+            for active in inner.active().iter() {
+                inner
+                    .call_unlocked(
+                        active,
+                        Hook::TurnEnd,
+                        input.clone(),
+                        &self.state,
+                        ctx,
+                        inner.reach_with_files(active, ctx),
+                    )
+                    .await;
+            }
         }
     }
 
     async fn finish(&mut self, run: &FinishedRun<'_>, ctx: &PluginCtx) {
         let inner = &self.plugins.0;
-        {
-            let mut state = self.state.lock().await;
-            let input = json!({
-                "stop": format!("{:?}", run.stop),
-                "turns": state.turn,
-                "cost": run.usage.cost.total,
-                "text": run.text,
-            });
-            for active in inner.active().iter() {
-                inner
-                    .call(
+        let turn = self.state.lock().await.turn;
+        let input = json!({
+            "stop": format!("{:?}", run.stop),
+            "turns": turn,
+            "cost": run.usage.cost.total,
+            "text": run.text,
+        });
+        for active in inner.active().iter() {
+            inner
+                .call_unlocked(
+                    active,
+                    Hook::RunEnd,
+                    input.clone(),
+                    &self.state,
+                    ctx,
+                    inner.reach_with_files_and(
                         active,
-                        Hook::RunEnd,
-                        input.clone(),
-                        &mut state,
                         ctx,
-                        inner.reach_with_files_and(
-                            active,
-                            ctx,
-                            Some(run.transcript),
-                        ),
-                    )
-                    .await;
-            }
+                        Some(run.transcript),
+                    ),
+                )
+                .await;
         }
         inner.runs.lock().expect("not poisoned").remove(&ctx.run);
     }
@@ -2087,23 +2095,22 @@ impl AgentTool for LuauTool {
             )
             .into());
         };
+        drop(state);
         if let Some(asked) = crate::chats::ask(&value) {
-            drop(state);
             return self.ask_first(asked?, &args, &ctx, &plugin).await;
         }
         if let Some(form) = crate::forms::asked(&value) {
-            drop(state);
             return self.ask_form(form?, &args, &ctx, &plugin).await;
         }
         let (text, value) = replied(value);
         let step = if self.spec.step {
             let input = json!({ "call": args, "result": value });
             inner
-                .call(
+                .call_unlocked(
                     &active,
                     Hook::Step(self.spec.name.clone()),
                     input,
-                    &mut state,
+                    &shared,
                     &plugin,
                     Arc::new(NoReach),
                 )
@@ -2159,13 +2166,12 @@ impl LuauTool {
         let inner = &self.plugins.0;
         let active = inner.plugin(&self.plugin)?;
         let shared = inner.run_state(&ctx.run);
-        let mut state = shared.lock().await;
         inner
-            .call(
+            .call_unlocked(
                 &active,
                 Hook::Step(self.spec.name.clone()),
                 json!({ "call": args, "result": value }),
-                &mut state,
+                &shared,
                 plugin,
                 Arc::new(NoReach),
             )
@@ -2323,7 +2329,6 @@ impl LuauTool {
             Some(action) => {
                 given["call"] = json!(call);
                 let shared = inner.run_state(&ctx.run);
-                let mut state = shared.lock().await;
                 let Some(active) = inner.plugin(&self.plugin) else {
                     return Err(format!(
                         "{} is not active any more",
@@ -2332,11 +2337,11 @@ impl LuauTool {
                     .into());
                 };
                 inner
-                    .call(
+                    .call_unlocked(
                         &active,
                         Hook::Action(action),
                         given.clone(),
-                        &mut state,
+                        &shared,
                         plugin,
                         Arc::new(NoReach),
                     )
