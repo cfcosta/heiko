@@ -731,10 +731,7 @@ impl Connection {
         }
         self.started.store(true, Ordering::SeqCst);
         self.set_status(inner, State::Connecting, None);
-        let seen = self
-            .oauth()
-            .and_then(|(store, key)| store.fingerprint(&key));
-        *self.auth.lock().expect("auth lock") = (None, seen);
+        self.auth.lock().expect("auth lock").0 = None;
         true
     }
 
@@ -742,6 +739,10 @@ impl Connection {
     /// restart asks for meanwhile.
     async fn run_connect(self: Arc<Self>) {
         loop {
+            let seen = self
+                .oauth()
+                .and_then(|(store, key)| store.fingerprint(&key));
+            self.auth.lock().expect("auth lock").1 = seen;
             let outcome = tokio::time::timeout(CONNECT_TIMEOUT, self.open())
                 .await
                 .unwrap_or_else(|_| {

@@ -1014,9 +1014,8 @@ async fn the_host_signs_in_and_out() {
     );
 
     let (sender, done) = oneshot::channel();
-    let signing = host.clone();
-    let url = tokio::task::spawn_blocking(move || {
-        signing.sign_in(
+    let url = host
+        .sign_in(
             None,
             &heiko_mcp::config::Settings::default(),
             "remote",
@@ -1024,10 +1023,8 @@ async fn the_host_signs_in_and_out() {
                 let _ = sender.send(done.map(|grant| grant.client_id));
             },
         )
-    })
-    .await
-    .unwrap()
-    .unwrap();
+        .await
+        .unwrap();
     assert_eq!(browse(&url).await, 200);
     let done = tokio::time::timeout(Duration::from_secs(10), done)
         .await

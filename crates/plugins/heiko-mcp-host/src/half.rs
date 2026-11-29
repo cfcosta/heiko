@@ -493,7 +493,7 @@ impl Host {
     /// back; then the grant is saved, every connection that uses it
     /// connects again, and `done` hears how it went. A sign-in already
     /// waiting for the same grant is dropped.
-    pub fn sign_in(
+    pub async fn sign_in(
         &self,
         repo: Option<&Path>,
         settings: &Settings,
@@ -503,24 +503,17 @@ impl Host {
         let connection = self.connection(repo, settings, server)?;
         let (store, request) = connection.sign_in_request()?;
         let key = request.key();
-        let (sender, answer) = std::sync::mpsc::channel();
-        self.runtime.spawn(async move {
-            let begun = tokio::time::timeout(
-                SIGN_IN_WAIT,
-                crate::auth::begin(&store, request),
-            )
-            .await
-            .unwrap_or_else(|_| {
-                Err(format!(
-                    "the authorization server gave no answer in {} s",
-                    SIGN_IN_WAIT.as_secs()
-                ))
-            });
-            let _ = sender.send(begun);
-        });
-        let sign_in = answer
-            .recv()
-            .unwrap_or_else(|_| Err("the host stopped".to_owned()))?;
+        let sign_in = tokio::time::timeout(
+            SIGN_IN_WAIT,
+            crate::auth::begin(&store, request),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "the authorization server gave no answer in {} s",
+                SIGN_IN_WAIT.as_secs()
+            ))
+        })?;
         let url = sign_in.url().to_owned();
         let mut connections = self.signed_with(&key);
         if !connections.iter().any(|c| Arc::ptr_eq(c, &connection)) {
@@ -799,9 +792,8 @@ pub const PROMPT_WAIT: std::time::Duration =
     std::time::Duration::from_secs(120);
 
 impl Host {
-    /// Gets the prompt whose command is `command` in `repo`'s scope, and
-    /// waits for it on the host's runtime.
-    pub fn prompt(
+    /// Gets the prompt whose command is `command` in `repo`'s scope.
+    pub async fn prompt(
         &self,
         repo: Option<&Path>,
         settings: &Settings,
@@ -809,26 +801,18 @@ impl Host {
         arguments: &str,
     ) -> Result<String, String> {
         let plugin = self.plugin(repo, settings);
-        let (command, arguments) = (command.to_owned(), arguments.to_owned());
-        let (sender, answer) = std::sync::mpsc::channel();
-        self.runtime.spawn(async move {
-            let cancel = tokio_util::sync::CancellationToken::new();
-            let got = tokio::time::timeout(
-                PROMPT_WAIT,
-                plugin.get_prompt(&command, &arguments, &cancel),
-            )
-            .await
-            .unwrap_or_else(|_| {
-                Err(format!(
-                    "/{command} gave no answer in {} s",
-                    PROMPT_WAIT.as_secs()
-                ))
-            });
-            let _ = sender.send(got);
-        });
-        answer
-            .recv()
-            .unwrap_or_else(|_| Err("the host stopped".to_owned()))
+        let cancel = tokio_util::sync::CancellationToken::new();
+        tokio::time::timeout(
+            PROMPT_WAIT,
+            plugin.get_prompt(command, arguments, &cancel),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "/{command} gave no answer in {} s",
+                PROMPT_WAIT.as_secs()
+            ))
+        })
     }
 }
 
@@ -1229,12 +1213,10 @@ async fn act(
                 Some(name) => Some(repo(cx, name)?.checkout.clone()),
                 None => None,
             };
-            let reply = match host.prompt(
-                checkout.as_deref(),
-                &settings,
-                command,
-                arguments,
-            ) {
+            let reply = match host
+                .prompt(checkout.as_deref(), &settings, command, arguments)
+                .await
+            {
                 Ok(text) => Reply::Prompt { text },
                 Err(error) => Reply::PromptFailed {
                     error,
@@ -1261,6 +1243,7 @@ async fn act(
                     }
                     done_cx.refresh();
                 })
+                .await
                 .map_err(anyhow::Error::msg)?;
             cx.refresh();
             let reply = Reply::SignIn {
@@ -1370,5 +1353,30 @@ impl HostHalf for McpHost {
         cx: &HostCx,
     ) -> anyhow::Result<Option<Value>> {
         act(host, action, cx).await
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use super::*;
+
+    /// `Host::prompt` must complete on a single-threaded Tokio runtime
+    /// without blocking the worker thread (regression pin for the old
+    /// `std::sync::mpsc::Receiver::recv` deadlock).
+    #[tokio::test]
+    async fn prompt_does_not_deadlock_on_current_thread_runtime() {
+        let host = Host::new(tokio::runtime::Handle::current(), None);
+        let settings = Settings::default();
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            host.prompt(None, &settings, "missing", ""),
+        )
+        .await
+        .expect("prompt must not deadlock on current_thread runtime");
+        assert!(outcome.is_err());
     }
 }
