@@ -38,4 +38,50 @@ function decide.scores(request, ids)
 	return scores, cost
 end
 
+-- Batches a list of `{ request, ids }` entries in parallel via `heiko.all`,
+-- returning an array of `{ scores, cost, error }` in the same order.
+function decide.scores_all(items)
+	local cmds = array({})
+	for _, item in ipairs(items or {}) do
+		table.insert(cmds, heiko.cmd.decide.ask(item.request))
+	end
+	if #cmds == 0 then
+		return array({})
+	end
+	local replies = heiko.all(cmds)
+	local out = array({})
+	for i, reply in ipairs(replies) do
+		if not reply.ok then
+			out[i] = { scores = nil, cost = 0, error = tostring(reply.error) }
+		else
+			local vals = reply.values or {}
+			local answers, cost = vals[1], vals[2]
+			if type(answers) ~= "table" then
+				out[i] = { scores = nil, cost = 0, error = "The decider gave no answer" }
+			else
+				local scores = array({})
+				local err = nil
+				for at, id in ipairs(items[i].ids or {}) do
+					local ans = answers[id]
+					if type(ans) ~= "table" or type(ans.probability) ~= "number" then
+						err = "The decider gave no answer to " .. tostring(id)
+						break
+					end
+					scores[at] = ans.probability
+				end
+				if err ~= nil then
+					out[i] = { scores = nil, cost = 0, error = err }
+				else
+					out[i] = {
+						scores = scores,
+						cost = type(cost) == "number" and cost or 0,
+						error = nil,
+					}
+				end
+			end
+		end
+	end
+	return out
+end
+
 end

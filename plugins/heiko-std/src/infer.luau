@@ -28,4 +28,31 @@ function heiko.infer(request)
 	return envelope
 end
 
+-- Batches a list of `requests` in parallel via `heiko.all`, returning an array
+-- of `{ ok, value, error, reason }` envelopes in the same order.
+function heiko.infer_all(requests)
+	local cmds = array({})
+	for _, req in ipairs(requests or {}) do
+		table.insert(cmds, heiko.cmd.infer(req))
+	end
+	if #cmds == 0 then
+		return array({})
+	end
+	local answers = heiko.all(cmds)
+	local out = array({})
+	for i, answer in ipairs(answers) do
+		if not answer.ok then
+			out[i] = { ok = false, error = answer.error }
+		else
+			local envelope = (answer.values or {})[1]
+			if type(envelope) ~= "table" then
+				out[i] = { ok = false, error = "the model gave no answer" }
+			else
+				out[i] = envelope
+			end
+		end
+	end
+	return out
+end
+
 end

@@ -96,4 +96,117 @@ function text.codes(s)
 	return out
 end
 
+-- Truncates `s` to at most `max_bytes` UTF-8 bytes without splitting a
+-- multi-byte code point. Returns `(truncated, was_cut)`.
+function text.cut_bytes(s, max_bytes)
+	if max_bytes < 1 then
+		return "", #s > 0
+	end
+	if #s <= max_bytes then
+		return s, false
+	end
+	local cut = max_bytes
+	-- Walk back while the next byte (`cut + 1`) is a UTF-8 continuation byte
+	-- (`10xxxxxx`, 0x80..0xBF), so we stop cleanly between code points.
+	while cut > 0 do
+		local next_byte = string.byte(s, cut + 1)
+		if next_byte == nil or next_byte < 0x80 or next_byte >= 0xC0 then
+			break
+		end
+		cut -= 1
+	end
+	return string.sub(s, 1, cut), true
+end
+
+-- The last `chars` characters of `s` (invalid-UTF-8 safe: falls back to byte
+-- slicing only if `s` is not valid UTF-8).
+function text.tail(s, chars)
+	if chars < 1 then
+		return ""
+	end
+	local count = utf8.len(s)
+	if count == nil then
+		if #s <= chars then
+			return s
+		end
+		return string.sub(s, #s - chars + 1)
+	end
+	if count <= chars then
+		return s
+	end
+	local start = utf8.offset(s, count - chars + 1)
+	if start == nil then
+		return s
+	end
+	return string.sub(s, start)
+end
+
+-- Clips `s` to `head` leading characters and `tail` trailing characters,
+-- joined by `" … "` when shortened (omitting `" … "` on either side if
+-- `head == 0` or `tail == 0`). Invalid-UTF-8 safe.
+function text.clip(s, head, tail)
+	head = head or 0
+	tail = tail or 0
+	local count = utf8.len(s)
+	if count == nil then
+		if #s <= head + tail then
+			return s
+		end
+		if head <= 0 then
+			return "…" .. string.sub(s, #s - tail + 1)
+		elseif tail <= 0 then
+			return string.sub(s, 1, head) .. "…"
+		end
+		return string.sub(s, 1, head) .. " … " .. string.sub(s, #s - tail + 1)
+	end
+	if count <= head + tail then
+		return s
+	end
+	if head <= 0 then
+		if tail <= 0 then
+			return ""
+		end
+		return "…" .. text.tail(s, tail)
+	elseif tail <= 0 then
+		return (text.prefix(s, head)) .. "…"
+	end
+	return (text.prefix(s, head)) .. " … " .. text.tail(s, tail)
+end
+
+-- Splits `s` into lines (stripping `\r` from `\r\n`), returning an array.
+-- Empty string yields `{}`; a single trailing `\n` does not invent an extra
+-- empty line.
+function text.lines(s)
+	local out = array({})
+	if s == "" then
+		return out
+	end
+	local pos = 1
+	local n = #s
+	while pos <= n do
+		local nl = string.find(s, "\n", pos, true)
+		if nl == nil then
+			local line = string.sub(s, pos)
+			if string.sub(line, -1) == "\r" then
+				line = string.sub(line, 1, -2)
+			end
+			table.insert(out, line)
+			break
+		end
+		local line = string.sub(s, pos, nl - 1)
+		if string.sub(line, -1) == "\r" then
+			line = string.sub(line, 1, -2)
+		end
+		table.insert(out, line)
+		pos = nl + 1
+	end
+	return out
+end
+
+-- Escapes markdown metacharacters so user or model strings can be interpolated
+-- safely inside `ui.rich` spans (e.g., `"**" .. text.escape_rich(s) .. "**"`).
+function text.escape_rich(s)
+	return (string.gsub(tostring(s or ""), "([\\*_%[%]`~])", "\\%1"))
+end
+
 end

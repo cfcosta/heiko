@@ -154,3 +154,51 @@ t.case("now is the step's time, which a test sets", function()
 	end)
 	t.equal(second - first, 30)
 end)
+
+t.case("store.transact commits atomically and store.bump returns the new count", function()
+	local run = t.run({})
+	local got = run:call(function()
+		local n1 = heiko.store.bump()
+		local n2 = heiko.store.bump("seq", 5)
+		local n3 = heiko.store.transact(function(tx)
+			local cur = tx.get("seq") or 0
+			tx.put("seq", cur + 2)
+			return cur + 2
+		end)
+		return { n1, n2, n3, heiko.store.get("rev"), heiko.store.get("seq") }
+	end)
+	t.equal(got, { 1, 5, 7, 1, 7 })
+end)
+
+t.case("infer_all and decide.scores_all batch requests in parallel", function()
+	local run = t.run({
+		infer = function(req)
+			if req.task == "fail" then
+				return { ok = false, error = "refused", reason = "policy" }
+			end
+			return { ok = true, value = "ok:" .. req.task }
+		end,
+		decide = {
+			ask = function(req)
+				return { q = { probability = req.state.p } }, 0.01
+			end,
+		},
+	})
+	local inferred = run:call(function()
+		return heiko.infer_all({ { task = "a" }, { task = "fail" } })
+	end)
+	t.equal(inferred, {
+		{ ok = true, value = "ok:a" },
+		{ ok = false, error = "refused", reason = "policy" },
+	})
+	local decided = run:call(function()
+		return heiko.decide.scores_all({
+			{ request = { state = { p = 0.2 }, questions = {} }, ids = { "q" } },
+			{ request = { state = { p = 0.8 }, questions = {} }, ids = { "q" } },
+		})
+	end)
+	t.equal(decided, {
+		{ scores = { 0.2 }, cost = 0.01 },
+		{ scores = { 0.8 }, cost = 0.01 },
+	})
+end)

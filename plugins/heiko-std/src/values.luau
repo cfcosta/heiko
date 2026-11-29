@@ -36,10 +36,14 @@ function values.copy(value)
 	return out
 end
 
--- Whether `a` and `b` hold the same, however deep.
+-- Whether `a` and `b` hold the same, however deep. Empty lists (`array({})`)
+-- and empty objects (`{}`) serialize differently in JSON and are distinct.
 function values.same(a, b)
 	if type(a) ~= "table" or type(b) ~= "table" then
 		return a == b
+	end
+	if next(a) == nil and next(b) == nil then
+		return values.is_array(a) == values.is_array(b)
 	end
 	for key, value in pairs(a) do
 		if not values.same(value, b[key]) then
@@ -52,6 +56,37 @@ function values.same(a, b)
 		end
 	end
 	return true
+end
+
+-- Normalizes JSON `null` (`json.null`) to Lua `nil`, leaving every other
+-- value untouched.
+function values.opt(value)
+	if value == nil or value == json.null then
+		return nil
+	end
+	return value
+end
+
+-- `map`'s keys sorted deterministically as an array.
+function values.sorted_keys(map)
+	local keys = array({})
+	for key in pairs(map or {}) do
+		table.insert(keys, key)
+	end
+	table.sort(keys, function(a, b)
+		return tostring(a) < tostring(b)
+	end)
+	return keys
+end
+
+-- A shallow copy of `list` marked as a JSON array; safe even when `list`
+-- carries a locked metatable from `json.decode` (unlike `table.clone`).
+function values.copy_list(list)
+	local out = array({})
+	for _, item in ipairs(list or {}) do
+		table.insert(out, item)
+	end
+	return out
 end
 
 -- Whether `value` is a list: marked as one, or a table that is not
