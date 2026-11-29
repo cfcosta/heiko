@@ -1,6 +1,6 @@
 # 0055: gpui is the interface's alone
 
-- Status: proposed. Amends [0045](0045-everything-is-a-plugin.md): the
+- Status: accepted. Amends [0045](0045-everything-is-a-plugin.md): the
   view tree's renderer is a crate of its own, and nothing a plugin crate
   needs pulls gpui in. Amends [0053](0053-a-cli-for-plugins.md):
   `heiko-plugin` says it has no gpui, and after this it has none. Follows
