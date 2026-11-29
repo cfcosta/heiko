@@ -1849,13 +1849,17 @@ impl Workspace {
             return;
         }
         self.zoom = zoom;
-        if let Some(path) = &self.interface_settings
-            && let Err(error) = crate::motion::save_zoom(path, zoom)
-        {
-            eprintln!(
-                "heiko-ui: cannot save the zoom to {}: {error}",
-                path.display()
-            );
+        if let Some(path) = self.interface_settings.clone() {
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = crate::motion::save_zoom(&path, zoom) {
+                        eprintln!(
+                            "heiko-ui: cannot save the zoom to {}: {error}",
+                            path.display()
+                        );
+                    }
+                })
+                .detach();
         }
         cx.notify();
     }

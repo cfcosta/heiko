@@ -1766,10 +1766,12 @@ fn uploads(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
         },
         cx,
     );
-    let shot = std::env::temp_dir().join("heiko-demo-dashboard.png");
-    if std::fs::write(&shot, crate::chart::chart(640, 360)).is_ok() {
-        workspace.attach_path(&shot, cx);
-    }
+    workspace.attach_bytes(
+        "heiko-demo-dashboard.png".into(),
+        None,
+        crate::chart::chart(640, 360),
+        cx,
+    );
 }
 
 /// The live demo run waiting on heiko-ask's questions, its panel in the

@@ -72,6 +72,13 @@ pub fn format_of(mime: &str) -> Option<gpui::ImageFormat> {
     })
 }
 
+fn decode_bytes(bytes: Vec<u8>) -> Result<Attached, String> {
+    match image_mime(&bytes) {
+        Some(mime) => image(mime, bytes),
+        None => text(bytes),
+    }
+}
+
 impl Workspace {
     /// Asks for files to attach, with the system's file picker.
     pub fn pick_attachments(&mut self, cx: &mut Context<Self>) {
@@ -95,23 +102,54 @@ impl Workspace {
     }
 
     /// Attaches the file at `path`: an image as an image, anything else
-    /// as text. Says why it cannot when it cannot.
+    /// as text. Reads and decodes off the UI thread, then updates the
+    /// composer (or shows why it could not).
     pub fn attach_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let path = path.to_owned();
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let read = std::fs::read(path)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| match image_mime(&bytes) {
-                Some(mime) => image(mime, bytes),
-                None => text(bytes),
+        let read_path = path.clone();
+        let job = cx.background_executor().spawn(async move {
+            std::fs::read(&read_path)
+                .map_err(|error| error.to_string())
+                .and_then(decode_bytes)
+        });
+        cx.spawn(async move |ws, cx| {
+            let read = job.await;
+            let _ = ws.update(cx, |ws, cx| {
+                ws.finish_attach(name, Some(path), read, cx);
             });
+        })
+        .detach();
+    }
+
+    /// Attaches in-memory `bytes` named `name`: an image as an image,
+    /// anything else as text.
+    pub fn attach_bytes(
+        &mut self,
+        name: String,
+        path: Option<PathBuf>,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        let decoded = decode_bytes(bytes);
+        self.finish_attach(name, path, decoded, cx);
+    }
+
+    fn finish_attach(
+        &mut self,
+        name: String,
+        path: Option<PathBuf>,
+        read: Result<Attached, String>,
+        cx: &mut Context<Self>,
+    ) {
         match read {
             Ok(content) => {
                 self.attachments.push(Attachment {
                     name,
-                    path: Some(path.to_owned()),
+                    path,
                     content,
                 });
                 cx.notify();

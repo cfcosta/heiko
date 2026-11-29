@@ -63,7 +63,7 @@ enum News {
     Apply(HostUpdate),
     /// The camera closed without a code.
     ScanCancelled,
-    Paired(Credentials, client::Connection),
+    Paired(Credentials, client::Connection, std::io::Result<()>),
     Connected(Sender, Computer),
     /// The computer took the requests up to this one.
     Taken(u64),
@@ -177,6 +177,27 @@ pub fn store(
             serde_json::to_string(credentials)?.as_bytes(),
         ),
         None => match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error)
+            }
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Async counterpart to [`store`], running through tokio's files so the
+/// UI thread never blocks on disk I/O or `sync_all`.
+pub async fn store_async(
+    dir: &Path,
+    credentials: Option<&Credentials>,
+) -> std::io::Result<()> {
+    let path = credentials_path(dir);
+    match credentials {
+        Some(credentials) => {
+            let text = serde_json::to_string(credentials)?;
+            heiko_ai::files::write_private_async(&path, text.as_bytes()).await
+        }
+        None => match tokio::fs::remove_file(path).await {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 Err(error)
             }
@@ -331,10 +352,8 @@ fn arrive(
             ws.update_pairing(PairingUpdate::Progress(Progress::Idle), cx);
             ws.back(cx);
         }),
-        News::Paired(credentials, connection) => {
+        News::Paired(credentials, connection, stored) => {
             let computer = computer(&credentials);
-            let stored =
-                store(&state.borrow().platform.dir, Some(&credentials));
             state.borrow_mut().credentials = Some(credentials.clone());
             // What was asked of the computer paired before is not this
             // one's to take, and its messages' numbers are not this one's.
@@ -373,7 +392,6 @@ fn arrive(
             let mut state = state.borrow_mut();
             state.credentials = None;
             state.sender = None;
-            let _ = store(&state.platform.dir, None);
             drop(state);
             workspace.update(cx, |ws, cx| {
                 ws.update_pairing(PairingUpdate::Unsent(0), cx);
@@ -529,9 +547,13 @@ fn spawn_pairing<F: Future<Output = ()> + Send + 'static>(
 
 /// Reads a pairing code with the camera, then pairs with it.
 fn scan(state: &Rc<RefCell<State>>) {
-    let (scan, name) = {
+    let (scan, name, dir) = {
         let state = state.borrow();
-        (state.platform.scan.clone(), state.platform.name.clone())
+        (
+            state.platform.scan.clone(),
+            state.platform.name.clone(),
+            state.platform.dir.clone(),
+        )
     };
     spawn_pairing(state, |news| async move {
         let read = tokio::task::spawn_blocking(move || scan()).await;
@@ -562,8 +584,15 @@ fn scan(state: &Rc<RefCell<State>>) {
         progress(Progress::Connecting {
             address: code.address.clone(),
         });
-        paired(&news, &code.address, code.fingerprint, &code.secret, &name)
-            .await;
+        paired(
+            &news,
+            &dir,
+            &code.address,
+            code.fingerprint,
+            &code.secret,
+            &name,
+        )
+        .await;
     });
 }
 
@@ -574,14 +603,18 @@ fn pair(
     fingerprint: Fingerprint,
     secret: PairingSecret,
 ) {
-    let name = state.borrow().platform.name.clone();
+    let (name, dir) = {
+        let state = state.borrow();
+        (state.platform.name.clone(), state.platform.dir.clone())
+    };
     spawn_pairing(state, |news| async move {
-        paired(&news, &address, fingerprint, &secret, &name).await;
+        paired(&news, &dir, &address, fingerprint, &secret, &name).await;
     });
 }
 
 async fn paired(
     news: &Tell,
+    dir: &Path,
     address: &Address,
     fingerprint: Fingerprint,
     secret: &PairingSecret,
@@ -592,7 +625,10 @@ async fn paired(
         fingerprint,
     })));
     let news_of = match client::pair(address, fingerprint, secret, name).await {
-        Ok((connection, credentials)) => News::Paired(credentials, connection),
+        Ok((connection, credentials)) => {
+            let stored = store_async(dir, Some(&credentials)).await;
+            News::Paired(credentials, connection, stored)
+        }
         Err(error) => News::Pairing(PairingUpdate::Progress(Progress::Failed(
             failure(&error),
         ))),
@@ -645,7 +681,11 @@ fn start_session(
     // Its own, from where the last one left off.
     let from = *state.last_seq.lock().expect("not poisoned");
     state.last_seq = Arc::new(Mutex::new(from));
-    let (last_seq, retry) = (state.last_seq.clone(), state.retry.clone());
+    let (last_seq, retry, dir) = (
+        state.last_seq.clone(),
+        state.retry.clone(),
+        state.platform.dir.clone(),
+    );
     let work = async move {
         let computer = computer(&credentials);
         let mut first = first;
@@ -681,6 +721,7 @@ fn start_session(
                     news.send(News::Disconnected);
                 }
                 Err(ClientError::Refused(Refusal::UnknownToken)) => {
+                    let _ = store_async(&dir, None).await;
                     news.send(News::Revoked(credentials));
                     return;
                 }

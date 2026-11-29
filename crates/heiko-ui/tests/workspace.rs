@@ -1262,9 +1262,15 @@ fn attached_files_go_with_the_next_message(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(Route::NewRun, cx);
         ws.attach_path(&notes, cx);
+    });
+    cx.run_until_parked();
+    workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.attachments().len(), 1);
         // A file that is not text is refused, saying why.
         ws.attach_path(&binary, cx);
+    });
+    cx.run_until_parked();
+    workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.attachments().len(), 1);
         assert!(ws.alert().unwrap().1.contains("neither text nor"));
         ws.submit_prompt("use the notes".into(), cx);
@@ -1314,6 +1320,9 @@ fn attached_images_go_as_images_and_are_fetched_once(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(Route::NewRun, cx);
         ws.attach_path(&shot, cx);
+    });
+    cx.run_until_parked();
+    workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.attachments().len(), 1);
         ws.submit_prompt("what is wrong here?".into(), cx);
         assert!(ws.attachments().is_empty());
