@@ -113,6 +113,17 @@ t.case("can push needs the person's right and the app's, which writes only where
 	t.equal(string.find(tostring(why), "GitHub did not accept the token.", 1, true) ~= nil, true)
 end)
 
+t.case("can push trusts repository permissions for personal access tokens", function()
+	local http = route({
+		["GET /repos/o/yes"] = { json = { permissions = { push = true } } },
+		["GET /repos/o/read"] = { json = { permissions = { push = false } } },
+		["GET /user/installations?per_page=100&page=1"] = { status = 403, json = {} },
+	})
+	local r = t.run({ http = http, secrets = { github = true } })
+	t.equal(r:forge("can_push", { repo = "o/yes" }), true)
+	t.equal(r:forge("can_push", { repo = "o/read" }), false)
+end)
+
 t.case("a pull request opens and asks its reviewers", function()
 	local http, asked = route({
 		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 42, html_url = "https://github.com/o/r/pull/42" } },
@@ -147,7 +158,7 @@ local CONCLUSIONS = { "success", "failure", "neutral", "cancelled", "skipped", "
 local FAILING = { failure = true, cancelled = true, timed_out = true, action_required = true, stale = true }
 
 local function checks(runs)
-	local http = route({ ["GET /repos/o/r/commits/abc/check-runs"] = { json = { check_runs = runs } } })
+	local http = route({ ["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=1"] = { json = { check_runs = runs } } })
 	return t.run({ http = http, secrets = { github = true } }):forge("checks", { repo = "o/r", head = "abc" })
 end
 
@@ -215,6 +226,21 @@ t.case("a stale run fails the checks", function()
 		}),
 		"failed"
 	)
+end)
+
+t.case("checks paginate across more than 100 check runs", function()
+	local page1 = {}
+	for _ = 1, github.PER_PAGE do
+		table.insert(page1, { status = "completed", conclusion = "success" })
+	end
+	local http = route({
+		["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=1"] = { json = { check_runs = page1 } },
+		["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=2"] = {
+			json = { check_runs = { { status = "completed", conclusion = "failure" } } },
+		},
+	})
+	local r = t.run({ http = http, secrets = { github = true } })
+	t.equal(r:forge("checks", { repo = "o/r", head = "abc" }), "failed")
 end)
 
 t.property("a form value encodes to unreserved characters and escapes, and back", function(draw)

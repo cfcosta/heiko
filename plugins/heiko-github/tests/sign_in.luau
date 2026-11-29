@@ -214,3 +214,61 @@ t.case("the code opens GitHub, and signed in the step goes on and the section si
 	t.equal(labels(section), { "Sign out" })
 	t.equal(find(section, "text")[1].text, "Signed in as @octo · clones repositories")
 end)
+
+t.case("signing out while a token check is in flight never restores account", function()
+	local r
+	local http = fake({
+		["GET /user"] = function()
+			r:action("sign_out", {})
+			return USER
+		end,
+	})
+	r = run({ http = http, secrets = { github = true } })
+	r:job("sign_in")
+	t.equal(r.secrets.github, nil)
+	t.equal(r.store.account, nil)
+	t.equal(r:app().sign_in, { state = "signed_out" })
+end)
+
+t.hooks("signing out during concurrent token checks leaves no stale account", {
+	run = {
+		now = START,
+		secrets = { github = true },
+		http = function(request, draw)
+			local path = string.match(request.url, "^https?://[^/]+(/.*)$") or request.url
+			if path == "/user" then
+				if draw(t.gen.booleans({ p = 0.7 })) then
+					return USER
+				end
+				return { status = 401, json = { message = "Bad credentials" } }
+			end
+			return { status = 404, json = {} }
+		end,
+	},
+	hooks = {
+		tick = {
+			weight = 3,
+			run = function(r)
+				r:job("sign_in")
+			end,
+		},
+		sign_out = {
+			weight = 2,
+			run = function(r)
+				r:action("sign_out", {})
+			end,
+		},
+		type_token = {
+			weight = 1,
+			run = function(r)
+				r.secrets.github = true
+			end,
+		},
+	},
+	invariant = function(world)
+		local r = world.run
+		if not r.secrets.github then
+			t.equal(r.store.account, nil, "no account without a token")
+		end
+	end,
+})

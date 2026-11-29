@@ -244,11 +244,7 @@ end
 -- The last `most` characters of `text`, after an ellipsis when it was
 -- longer.
 function goal.tail(text, most)
-	local count = utf8.len(text) or #text
-	if count <= most then
-		return text
-	end
-	return "…" .. string.sub(text, utf8.offset(text, count - most + 1))
+	return heiko.text.clip(text, 0, most)
 end
 
 -- The plugin's state, as each hook finds it: `goal`, the conversation's
@@ -322,17 +318,12 @@ goal.machine = heiko.machine({
 		budget = goal.DEFAULT_BUDGET,
 		continuations = 0,
 		spent = 0,
-		checks = {},
+		checks = array({}),
 	},
 	on = {
 		check = {
 			active = function(g, e)
-				-- A copy by hand: `table.clone` refuses the metatable of a
-				-- list read back from JSON.
-				local checks = {}
-				for _, check in ipairs(g.checks) do
-					table.insert(checks, check)
-				end
+				local checks = heiko.values.copy_list(g.checks)
 				table.insert(checks, e.check)
 				return as(g, e.check.met and "met" or "active", {
 					spent = e.check.spent,
@@ -348,7 +339,11 @@ goal.machine = heiko.machine({
 		},
 		extend = {
 			active = function(g, e)
-				return as(g, "active", { max_continuations = math.max(g.continuations, g.max_continuations) + e.by })
+				local extra = { max_continuations = math.max(g.continuations, g.max_continuations) + e.by }
+				if e.budget ~= nil then
+					extra.budget = math.max(g.spent, g.budget) + e.budget
+				end
+				return as(g, "active", extra)
 			end,
 		},
 		pause = { active = function(g)
@@ -377,7 +372,7 @@ function goal.set(state, condition, continuations, budget)
 		status = "active",
 		continuations = 0,
 		spent = 0,
-		checks = {},
+		checks = array({}),
 	}
 	assert(goal.machine:shape(state.goal))
 end
@@ -413,9 +408,9 @@ function goal.stopped(state, why)
 	note(state, "stopped the goal: " .. said .. ", and it is not met", "before_stop", "bad", "stopped")
 end
 
--- More continuations, and the goal active again.
-function goal.extend(state, by)
-	state.goal = goal.machine:step(state.goal, { event = "extend", by = by })
+-- More continuations (and budget, when `budget` is given), and the goal active again.
+function goal.extend(state, by, budget)
+	state.goal = goal.machine:step(state.goal, { event = "extend", by = by, budget = budget })
 end
 
 -- Kept, but not checked, until resumed.

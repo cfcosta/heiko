@@ -38,7 +38,7 @@ local function refresh(model, env, woken)
 	for _, one in ipairs(woken or {}) do
 		gone[one.name] = true
 	end
-	local list = {}
+	local list = array({})
 	for _, one in ipairs(waiting(heiko.store, env.run.id)) do
 		if not (gone[one.name] and one.at <= env.now.unix) then
 			table.insert(list, one)
@@ -50,18 +50,20 @@ end
 -- `at` when the model gave `in` or `on`, or why not.
 local function when(args, env)
 	local now = env.now.unix
-	if args["in"] ~= nil and args.on == nil then
-		local seconds = heiko.await(cmd.time.duration(args["in"]))
+	local after = heiko.values.opt(args["in"])
+	local on = heiko.values.opt(args.on)
+	if after ~= nil and on == nil then
+		local seconds = heiko.await(cmd.time.duration(after))
 		if seconds == nil then
-			error("`" .. tostring(args["in"]) .. '` is not a duration, like "2h"', 0)
+			error("`" .. tostring(after) .. '` is not a duration, like "2h"', 0)
 		end
 		return now + seconds
-	elseif args.on ~= nil and args["in"] == nil then
-		local at = heiko.await(cmd.time.parse(args.on))
+	elseif on ~= nil and after == nil then
+		local at = heiko.await(cmd.time.parse(on))
 		if at == nil then
 			error(
 				"`"
-					.. tostring(args.on)
+					.. tostring(on)
 					.. '` is not a local date and time, like "'
 					.. local_time(now + 86400)
 					.. '"',
@@ -86,18 +88,18 @@ local function schedule(args, model, env)
 			error("unknown field `" .. tostring(field) .. "`", 0)
 		end
 	end
-	local name = heiko.text.trim(tostring(args.name or ""))
+	local name = heiko.text.trim(tostring(heiko.values.opt(args.name) or ""))
 	if not wake.valid_name(name) then
 		error(
 			"`" .. name .. "` cannot name a wake-up: lower-case letters, digits, `-` and `_`, starting with a letter, at most 40",
 			0
 		)
 	end
-	local note = heiko.text.trim(tostring(args.note or ""))
+	local note = heiko.text.trim(tostring(heiko.values.opt(args.note) or ""))
 	if note == "" then
 		error("Leave yourself a note: what to do then", 0)
 	end
-	if args.every ~= nil or args.at ~= nil or args.days ~= nil then
+	if heiko.values.opt(args.every) ~= nil or heiko.values.opt(args.at) ~= nil or heiko.values.opt(args.days) ~= nil then
 		error(wake.NO_REPEATS, 0)
 	end
 	local now = env.now.unix
@@ -116,9 +118,10 @@ local function schedule(args, model, env)
 	end
 	heiko.store.put(key, { run = run, name = name, note = note, at = at, made = now })
 	refresh(model, env)
+	local due_text = local_time(at)
 	return heiko.reply(
-		(replaced and "Replaced" or "Scheduled") .. " `" .. name .. "` for " .. local_time(at) .. ". This chat wakes then with your note.",
-		{ name = name, note = note, at = local_time(at), replaced = replaced }
+		(replaced and "Replaced" or "Scheduled") .. " `" .. name .. "` for " .. due_text .. ". This chat wakes then with your note.",
+		{ name = name, note = note, at = due_text, replaced = replaced }
 	)
 end
 
@@ -126,14 +129,15 @@ local function scheduled(_, _, env)
 	local list = waiting(heiko.store, env.run.id)
 	local now = local_time(env.now.unix)
 	if #list == 0 then
-		return heiko.reply("It is " .. now .. ". Nothing is scheduled.", { waiting = {} })
+		return heiko.reply("It is " .. now .. ". Nothing is scheduled.", { waiting = array({}) })
 	end
 	local lines = { "It is " .. now .. ". " .. #list .. " of the " .. wake.MAX_WAITING .. " this chat may have:" }
-	local waiting_ = {}
+	local waiting_ = array({})
 	for _, one in ipairs(list) do
 		local first = string.match(one.note, "^[^\n]*")
-		table.insert(lines, "- " .. one.name .. " · " .. local_time(one.at) .. " · " .. first)
-		table.insert(waiting_, { key = one.name, value = local_time(one.at) .. " · " .. first })
+		local due_text = local_time(one.at)
+		table.insert(lines, "- " .. one.name .. " · " .. due_text .. " · " .. first)
+		table.insert(waiting_, { key = one.name, value = due_text .. " · " .. first })
 	end
 	return heiko.reply(table.concat(lines, "\n"), { waiting = waiting_ })
 end
@@ -258,12 +262,9 @@ local function wake_due(store, now, model)
 		elseif answer == "started" then
 			model.retry[run] = nil
 			for _, one in ipairs(list) do
-				-- One scheduled again meanwhile stays.
+				-- One scheduled again meanwhile stays (atomic CAS).
 				local key = wake.key(run, one.name)
-				local kept = store.get(key)
-				if kept ~= nil and kept.at == one.at and kept.made == one.made and kept.note == one.note then
-					store.delete(key)
-				end
+				store.commit({ expect = { [key] = one }, delete = array({ key }) })
 			end
 		elseif answer == "gone" then
 			-- A chat that landed or was dropped takes no turn, and what it

@@ -269,7 +269,7 @@ return heiko.plugin({
 		local state = goal.state(model)
 		state.checks = env.run.decide == true and env.run.kind ~= "sub_agent"
 		state.live = env.run.id
-		state.evidence = {}
+		state.evidence = array({})
 		-- The tokens runs used that no check counted yet go on counting:
 		-- a run whose stop went unchecked still spent them.
 		state.unchecked = state.unchecked or 0
@@ -277,7 +277,11 @@ return heiko.plugin({
 		if not state.checks then
 			return nil
 		end
-		local command = goal.parse(plan.input)
+		local raw_input = heiko.values.opt(plan.input)
+		if type(raw_input) ~= "string" then
+			return nil
+		end
+		local command = goal.parse(raw_input)
 		if command == nil then
 			return nil
 		end
@@ -287,7 +291,7 @@ return heiko.plugin({
 		end
 		goal.set(state, command.condition, command.continuations, command.budget)
 		local input = goal.set_input(command.condition)
-		say(state, plan.input, { goal = command.condition })
+		say(state, raw_input, { goal = command.condition })
 		say(state, input, { goal = command.condition })
 		return heiko.start({ input = input })
 	end,
@@ -295,7 +299,7 @@ return heiko.plugin({
 	-- The latest tool results, for the decider.
 	after_tool_result = function(result, model)
 		local state = goal.state(model)
-		state.evidence = state.evidence or {}
+		state.evidence = state.evidence or array({})
 		table.insert(state.evidence, {
 			tool = result.name,
 			arguments = result.args,
@@ -326,7 +330,7 @@ return heiko.plugin({
 			state = {
 				goal = asked,
 				final_answer = stop.text,
-				recent_tool_results = state.evidence or {},
+				recent_tool_results = state.evidence or array({}),
 			},
 			questions = { met = QUESTION },
 		})
@@ -408,7 +412,7 @@ return heiko.plugin({
 				if g.status == "paused" then
 					goal.resume(state)
 				elseif g.status == "stopped" then
-					goal.extend(state, goal.DEFAULT_CONTINUATIONS)
+					goal.extend(state, goal.DEFAULT_CONTINUATIONS, g.exhausted == "budget" and goal.DEFAULT_BUDGET or nil)
 				end
 				-- A finished conversation goes on.
 				if not env.run.live then

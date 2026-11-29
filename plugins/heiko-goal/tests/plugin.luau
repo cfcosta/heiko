@@ -94,6 +94,16 @@ t.case("a goal stops when out of continuations or budget", function()
 	t.equal(stopping(b, "tried again", 2, 250000), nil)
 	t.equal(b.state.goal.exhausted, "budget")
 	t.equal(b.state.goal.spent, 500000)
+
+	-- Raising the limit on a budget-exhausted goal raises the budget past spent,
+	-- so the next check continues instead of stopping immediately again.
+	b:action("act", { what = "keep_going" })
+	t.equal(b.state.goal.status, "active")
+	t.equal(b.state.goal.budget, 500000 + goal.DEFAULT_BUDGET)
+	local resumed = run({ id = "r2", state = b.state, decide = decide({ 0.1 }) })
+	resumed:start({ input = goal.KEEP_GOING })
+	t.equal(stopping(resumed, "trying more", 1, 100000).decision, "continue")
+	t.equal(resumed.state.goal.status, "active")
 end)
 
 t.case("a goal outlives the run and takes what the interface changes", function()
@@ -193,14 +203,25 @@ t.case("the command sets the goal of a chat going on, or starts one", function()
 	t.equal(done.interfaces[#done.interfaces], { action = "composer", args = { text = "/goal " } })
 end)
 
--- The banner's buttons follow where the goal stands, and Edit puts the
--- goal back in the composer.
+-- The banner's buttons follow where the goal stands across arbitrary
+-- conditions, check histories, error states, and Edit puts the goal back
+-- in the composer.
 t.property("the banner's buttons follow the goal", function(draw)
 	local state = goal.state({})
-	goal.set(state, "it works", 2, 1000)
+	local condition = draw(g.from_regex("[a-z0-9 ]{1,30}"))
+	local max_c = draw(g.integers({ min = 1, max = 20 }))
+	local used = draw(g.integers({ min = 0, max = max_c }))
+	goal.set(state, condition, max_c, draw(g.integers({ min = 1000, max = 5000000 })))
 	local status = draw(g.sampled_from({ "active", "paused", "met", "stopped" }))
 	state.goal.status = status
-	state.checks = true
+	state.goal.continuations = used
+	if status == "stopped" then
+		state.goal.exhausted = draw(g.sampled_from({ "budget", "continuations" }))
+	end
+	if status == "active" and draw(g.booleans()) then
+		state.goal.error = "decider failed"
+	end
+	state.checks = draw(g.booleans())
 	local r = run({ state = state, decide = decide({ 0.5 }) })
 	local banner = json.encode(r:view().banner)
 	local labels = {
@@ -212,8 +233,13 @@ t.property("the banner's buttons follow the goal", function(draw)
 	for _, label in ipairs(labels[status]) do
 		t.equal(string.find(banner, '"label":"' .. label .. '"', 1, true) ~= nil, true, label)
 	end
+	if not state.checks and (status == "active" or status == "paused") then
+		t.equal(string.find(banner, "TypeSafe key", 1, true) ~= nil, true)
+	elseif state.goal.error ~= nil then
+		t.equal(string.find(banner, "the last check failed", 1, true) ~= nil, true)
+	end
 	r:action("act", { what = "edit" })
-	t.equal(r.interfaces[#r.interfaces], { action = "composer", args = { text = "/goal " .. (status == "met" and "" or "it works") } })
+	t.equal(r.interfaces[#r.interfaces], { action = "composer", args = { text = "/goal " .. (status == "met" and "" or condition) } })
 end)
 
 -- The tokens a run used while its stop went unchecked (the decider failed, or

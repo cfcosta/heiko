@@ -131,9 +131,12 @@ return heiko.plugin({
 					)
 				end
 				local file = skill.dir .. "/" .. scan.SKILL_FILE
-				local text = heiko.await(cmd.files.read(file))
 				local front = heiko.await(cmd.files.frontmatter(file))
-				local instructions = heiko.text.trim(front.body or text)
+				local body = heiko.values.opt(front.body)
+				if body == nil then
+					body = heiko.await(cmd.files.read(file))
+				end
+				local instructions = heiko.text.trim(body)
 				return heiko.reply(
 					"Skill " .. name .. ". Its folder, where the files it names are: " .. skill.dir .. "\n\n" .. instructions,
 					{ name = name, instructions = instructions }
@@ -143,10 +146,10 @@ return heiko.plugin({
 			-- read: its instructions as written.
 			step = function(input)
 				local loaded = input.result
-				local _, breaks = string.gsub(loaded.instructions, "\n", "")
+				local lines = #heiko.text.lines(loaded.instructions or "")
 				return {
 					subject = loaded.name,
-					receipt = { ui.receipt.count(breaks + 1, "line") },
+					receipt = { ui.receipt.count(lines, "line") },
 					body = ui.form.code("markdown", loaded.instructions),
 				}
 			end,

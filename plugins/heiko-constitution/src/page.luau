@@ -184,14 +184,19 @@ function page.try(draft, calls, answers)
 			table.insert(asks, { shown = answer, request = checks.answer_request(answer, { rule }) })
 		end
 	end
-	local trials, cost = array({}), 0
+	local batch = {}
+	local qids = checks.question_ids(1)
 	for _, ask in ipairs(asks) do
-		local scores, spent = heiko.decide.scores(ask.request, checks.question_ids(1))
-		if scores == nil then
-			return nil, spent
+		table.insert(batch, { request = ask.request, ids = qids })
+	end
+	local results = heiko.decide.scores_all(batch)
+	local trials, cost = array({}), 0
+	for i, res in ipairs(results) do
+		if res.scores == nil then
+			return nil, res.error
 		end
-		cost += spent
-		table.insert(trials, { tool = ask.tool, shown = ask.shown, score = scores[1] })
+		cost += res.cost
+		table.insert(trials, { tool = asks[i].tool, shown = asks[i].shown, score = res.scores[1] })
 	end
 	return trials, cost
 end
@@ -370,7 +375,7 @@ end
 local function rule_row(rule, totals, caught)
 	return {
 		id_square(rule, totals),
-		ui.stack({ ui.rich("**" .. rule.text .. "**"), reads(rule, caught) }),
+		ui.stack({ ui.rich("**" .. heiko.text.escape_rich(rule.text) .. "**"), reads(rule, caught) }),
 		ui.stack({ thresholds(rule.review, rule.block), marks(rule.review, rule.block) }),
 		status(rule, totals),
 		rule_actions(rule),
@@ -541,7 +546,7 @@ local function editor(draft, trying, decide)
 
 	local rule = { ui.heading("Rule") }
 	if draft.text then
-		table.insert(rule, ui.rich("**" .. draft.text .. "**"))
+		table.insert(rule, ui.rich("**" .. heiko.text.escape_rich(draft.text) .. "**"))
 	end
 	table.insert(
 		rule,

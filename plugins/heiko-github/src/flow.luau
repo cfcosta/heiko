@@ -15,7 +15,7 @@ end
 -- sets the secret past the plugin. It is checked from a failure too, so
 -- a token typed after a refused one is not left unchecked.
 local function check()
-	return { state = "idle" }, { "check_token" }
+	return { state = "checking" }, { "check_token" }
 end
 
 local function gone()
@@ -27,12 +27,13 @@ flow.machine = heiko.machine({
 		idle = {},
 		starting = {},
 		waiting = { "code", "device_code", "deadline", "interval", "next" },
+		checking = {},
 		failed = { "error" },
 	},
 	initial = { state = "idle" },
 	effects = { "poll", "check_token" },
 	on = {
-		start = { idle = starting, failed = starting, waiting = starting },
+		start = { idle = starting, failed = starting, waiting = starting, checking = starting },
 		started = {
 			starting = function(_, e)
 				local interval = math.max(e.interval, 1)
@@ -82,7 +83,7 @@ flow.machine = heiko.machine({
 		},
 		approved = {
 			waiting = function(_, e)
-				return { state = "idle" }, { { "check_token", e.expires_in } }
+				return { state = "checking" }, { { "check_token", e.expires_in } }
 			end,
 		},
 		refused = {
@@ -90,16 +91,16 @@ flow.machine = heiko.machine({
 				return { state = "failed", error = e.error }
 			end,
 		},
-		token = { idle = check, failed = check },
+		token = { idle = check, failed = check, checking = check },
 		checked = {
-			idle = function(s, e)
+			checking = function(_, e)
 				if e.ok then
-					return s
+					return { state = "idle" }
 				end
 				return { state = "failed", error = e.error }
 			end,
 		},
-		sign_out = { idle = gone, starting = gone, waiting = gone, failed = gone },
+		sign_out = { idle = gone, starting = gone, waiting = gone, checking = gone, failed = gone },
 	},
 })
 

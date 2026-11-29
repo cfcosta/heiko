@@ -29,6 +29,9 @@ local SAMPLE_BYTES = 64 * 1024
 -- How many of what the rules handled the page lists.
 local HANDLED = 30
 
+-- How many run summaries the store keeps so it stays bounded.
+local MAX_RUNS = 200
+
 -- How long a run's title, its first message's first line, may be.
 local TITLE_CHARS = 60
 
@@ -69,46 +72,85 @@ local function sample_call(constitution, call)
 	if not tools[call.name] or #json.encode(call.args) > SAMPLE_BYTES then
 		return
 	end
-	local samples = store.get("samples") or {}
-	samples.calls = newest(samples.calls, { tool = call.name, args = call.args }, SAMPLE_CALLS)
-	store.put("samples", samples)
+	store.transact(function(tx)
+		local samples = heiko.values.copy(tx.get("samples") or {})
+		samples.calls = newest(samples.calls, { tool = call.name, args = call.args }, SAMPLE_CALLS)
+		tx.put("samples", samples)
+	end)
 end
 
 local function sample_answer(answer)
 	if answer == "" then
 		return
 	end
-	local samples = store.get("samples") or {}
-	samples.answers = newest(samples.answers, answer, SAMPLE_ANSWERS)
-	store.put("samples", samples)
+	store.transact(function(tx)
+		local samples = heiko.values.copy(tx.get("samples") or {})
+		samples.answers = newest(samples.answers, answer, SAMPLE_ANSWERS)
+		tx.put("samples", samples)
+	end)
 end
 
 -- Something the rules handled, for the page's list.
 local function handled(entry)
-	local list = array({})
-	for _, known in ipairs(store.get("handled") or {}) do
-		table.insert(list, known)
-	end
-	table.insert(list, entry)
-	while #list > HANDLED do
-		table.remove(list, 1)
-	end
-	store.put("handled", list)
+	store.transact(function(tx)
+		local list = heiko.values.copy_list(tx.get("handled") or {})
+		table.insert(list, entry)
+		while #list > HANDLED do
+			table.remove(list, 1)
+		end
+		tx.put("handled", list)
+	end)
 end
 
 -- A flagged call or answer, for a person to look at.
 local function waiting(item)
-	local seq = (store.get("seq") or 0) + 1
-	store.put("seq", seq)
-	item.id = string.format("review/%09d", seq)
-	store.put(item.id, item)
+	local id = store.transact(function(tx)
+		local seq = (tx.get("seq") or 0) + 1
+		local next_id = string.format("review/%09d", seq)
+		local copy = heiko.values.copy(item)
+		copy.id = next_id
+		tx.put("seq", seq)
+		tx.put(next_id, copy)
+		return next_id
+	end)
+	item.id = id
 end
 
 -- What rule `rule` last caught, for its caption.
 local function caught(rule, shown)
-	local last = store.get("caught") or {}
-	last[rule] = heiko.text.prefix(string.match(shown, "^[^\n]*"), TITLE_CHARS)
-	store.put("caught", last)
+	local snippet = heiko.text.prefix(string.match(shown, "^[^\n]*"), TITLE_CHARS)
+	store.transact(function(tx)
+		local last = heiko.values.copy(tx.get("caught") or {})
+		last[rule] = snippet
+		tx.put("caught", last)
+	end)
+end
+
+-- Prunes the oldest `run/*` entries beyond `MAX_RUNS` so the store stays bounded.
+local function prune_runs(keep_key)
+	local entries = store.list("run/")
+	if #entries <= MAX_RUNS then
+		return
+	end
+	table.sort(entries, function(a, b)
+		local ta = type(a.value) == "table" and tonumber(a.value.updated_at) or 0
+		local tb = type(b.value) == "table" and tonumber(b.value.updated_at) or 0
+		if ta ~= tb then
+			return ta < tb
+		end
+		return a.key < b.key
+	end)
+	local excess = #entries - MAX_RUNS
+	local dropped = 0
+	for _, entry in ipairs(entries) do
+		if dropped >= excess then
+			break
+		end
+		if entry.key ~= keep_key then
+			store.delete(entry.key)
+			dropped += 1
+		end
+	end
 end
 
 -- Folds a check's `records` into the run's state and keeps what the
@@ -157,7 +199,9 @@ local function apply(model, env, records, call, shown, answer)
 	end
 	-- The state as it is now, after the store's reads.
 	state = checks.state(model)
-	store.put("run/" .. env.run.id, { title = state.title or env.run.id, stats = state.stats })
+	local run_key = "run/" .. env.run.id
+	store.put(run_key, { title = state.title or env.run.id, stats = state.stats, updated_at = heiko.now(env) })
+	prune_runs(run_key)
 	store.bump()
 end
 
@@ -332,15 +376,21 @@ end
 -- Changes the repository's constitution with `edit`, which checks what
 -- it changes, and saves it; `failed` says what could not be done.
 local function edit(env, failed, change)
-	local constitution, why = constitution_of()
-	if constitution == nil then
-		error(failed .. ": " .. rules.errors.invalid(env.run.repo or "", why), 0)
+	local err = store.transact(function(tx)
+		local constitution, why = rules.from_stored(tx.get("constitution"))
+		if constitution == nil then
+			return failed .. ": " .. rules.errors.invalid(env.run.repo or "", why)
+		end
+		local ok, refused = change(constitution)
+		if ok == nil then
+			return failed .. ": " .. refused
+		end
+		tx.put("constitution", stored(constitution))
+		return nil
+	end)
+	if err ~= nil then
+		error(err, 0)
 	end
-	local ok, refused = change(constitution)
-	if ok == nil then
-		error(failed .. ": " .. refused, 0)
-	end
-	store.put("constitution", stored(constitution))
 	store.bump()
 end
 
@@ -476,7 +526,10 @@ local actions = {
 				constitution.on_error = args.value == "block" and "block" or "allow"
 			end
 			if args.max_holds ~= nil then
-				constitution.max_holds = args.max_holds
+				local n = tonumber(args.max_holds)
+				if n ~= nil and n == n and math.abs(n) ~= math.huge then
+					constitution.max_holds = math.clamp(math.floor(n), 0, page.MAX_HOLDS)
+				end
 			end
 			return true
 		end)
@@ -499,14 +552,28 @@ local actions = {
 	end,
 	-- A flagged call or answer looked fine: off the queue, for good.
 	fine = function(args, _, env)
-		local item = args.id and store.get(args.id)
-		if item == nil then
+		local id = heiko.values.opt(args.id)
+		if type(id) ~= "string" then
 			return
 		end
-		store.delete(args.id)
-		local shown = item.tool and (item.tool .. " " .. item.shown) or ("final answer: " .. item.shown)
-		handled({ what = "fine", shown = shown, rule = item.rule, title = item.title })
-		store.bump()
+		local changed = store.transact(function(tx)
+			local item = tx.get(id)
+			if item == nil then
+				return false
+			end
+			tx.delete(id)
+			local shown = item.tool and (item.tool .. " " .. item.shown) or ("final answer: " .. item.shown)
+			local list = heiko.values.copy_list(tx.get("handled") or {})
+			table.insert(list, { what = "fine", shown = shown, rule = item.rule, title = item.title })
+			while #list > HANDLED do
+				table.remove(list, 1)
+			end
+			tx.put("handled", list)
+			return true
+		end)
+		if changed then
+			store.bump()
+		end
 	end,
 }
 
@@ -524,7 +591,8 @@ return heiko.plugin({
 		state.live = true
 		state.repo = env.run.repo
 		if state.title == nil then
-			state.title = heiko.text.prefix(string.match(plan.input or "", "^[^\n]*"), TITLE_CHARS)
+			local raw_input = heiko.values.opt(plan.input)
+			state.title = heiko.text.prefix(string.match(type(raw_input) == "string" and raw_input or "", "^[^\n]*"), TITLE_CHARS)
 		end
 		if not env.run.decide then
 			state.starting = checks.starting(false)
@@ -572,7 +640,9 @@ return heiko.plugin({
 	-- Before the run stops: the rules on the final answer.
 	before_stop = function(stop, model, env)
 		local constitution = constitution_of()
-		sample_answer(stop.text or "")
+		local raw_text = heiko.values.opt(stop.text)
+		local answer = type(raw_text) == "string" and raw_text or ""
+		sample_answer(answer)
 		if not env.run.decide or constitution == nil then
 			return nil
 		end
@@ -580,7 +650,6 @@ return heiko.plugin({
 		if #found == 0 then
 			return nil
 		end
-		local answer = stop.text or ""
 		local scores, cost = heiko.decide.scores(checks.answer_request(answer, found), checks.question_ids(#found))
 		-- The holds as they are now, after the decider answered.
 		local holds = model.holds or 0
@@ -650,7 +719,11 @@ return heiko.plugin({
 			rev = store.get("rev") or 0,
 			rules = count,
 			waiting = waiting,
-			nav = { detail = count .. " rules", badge = waiting > 0 and tostring(waiting) or nil, tone = "warn" },
+			nav = {
+				detail = heiko.count.plural(count, "rule"),
+				badge = waiting > 0 and tostring(waiting) or nil,
+				tone = "warn",
+			},
 		}
 	end,
 })

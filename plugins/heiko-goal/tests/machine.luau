@@ -23,7 +23,10 @@ t.machine_of("a goal goes as its status lets it", machine, {
 			}),
 		}),
 		stop = g.records({ why = g.sampled_from({ "budget", "continuations" }) }),
-		extend = g.records({ by = g.integers({ min = 1, max = 10 }) }),
+		extend = g.records({
+			by = g.integers({ min = 1, max = 10 }),
+			budget = g.optional(g.integers({ min = 1000, max = 2000000 })),
+		}),
 		fail = g.records({ message = g.text({ max = 8 }) }),
 	},
 	init = function()
@@ -37,6 +40,9 @@ t.machine_of("a goal goes as its status lets it", machine, {
 		end
 		if before.status == "met" and e.event ~= "extend" then
 			t.equal(after.status, "met", "a met goal stays met")
+		end
+		if e.event == "extend" and e.budget ~= nil then
+			t.equal(after.budget > after.spent, true, "extending budget raises it past spent")
 		end
 		model.before = after
 	end,

@@ -302,7 +302,12 @@ t.case("the page says what there is", function()
 	t.equal(has(drawn, "let through") and has(drawn, "refuse"), true, "what happens when the decider can't answer")
 	t.equal(has(drawn, "When the decider can't answer") and has(drawn, "Answers sent back per run"), true, "the settings")
 	t.equal(has(drawn, "Add TypeSafe key"), false)
-	t.equal(r:repo_data().nav.detail, "1 rules")
+	t.equal(r:repo_data().nav.detail, "1 rule")
+	-- Out-of-bounds max_holds from settings action is clamped to [0, MAX_HOLDS].
+	r:action("settings", { max_holds = 999 })
+	t.equal(r.store.constitution.max_holds, page.MAX_HOLDS)
+	r:action("settings", { max_holds = -5 })
+	t.equal(r.store.constitution.max_holds, 0)
 end)
 
 -- The rule is rewritten while the decider tries it: what the decider said was of the

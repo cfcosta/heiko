@@ -19,6 +19,11 @@ local flow = require("flow")
 
 local cmd = heiko.cmd
 
+-- Tracks in-flight `check_token` calls so a concurrent `sign_out` or new
+-- sign-in invalidates an older check before it can write `account`.
+local check_generation = 0
+local check_in_flight = false
+
 local function has_token()
 	return heiko.await(cmd.secrets.has(github.SECRET))
 end
@@ -75,7 +80,17 @@ local function step(env, event)
 				step(env, { event = "approved", expires_in = polled.expires_in })
 			end
 		elseif name == "check_token" then
+			check_generation += 1
+			local mine = check_generation
+			check_in_flight = true
 			local ok, user = pcall(github.user)
+			if mine == check_generation then
+				check_in_flight = false
+			end
+			-- Re-check state after awaiting: a sign-out or new sign-in may have arrived.
+			if mine ~= check_generation or not flow.machine:is(heiko.store.get("sign_in"), "checking") or not has_token() then
+				return
+			end
 			if ok then
 				signed(env, user, effect[2])
 				step(env, { event = "checked", ok = true })
@@ -111,7 +126,7 @@ return heiko.plugin({
 				end
 				if flow.machine:is(heiko.store.get("sign_in"), "waiting") then
 					step(env, { event = "tick", at = heiko.now(env) })
-				elseif has_token() and heiko.store.get("account") == nil then
+				elseif not check_in_flight and has_token() and heiko.store.get("account") == nil then
 					step(env, { event = "token" })
 				end
 			end,
@@ -123,6 +138,8 @@ return heiko.plugin({
 		-- the page to paste it on, as a browser sign-in opens its page; the
 		-- job polls until the person approves.
 		sign_in = function(_, _, env)
+			check_generation += 1
+			check_in_flight = false
 			heiko.store.put("token_form", false)
 			step(env, { event = "start" })
 			local ok, start = pcall(github.start_device)
@@ -133,7 +150,7 @@ return heiko.plugin({
 			local code = {
 				code = start.user_code,
 				url = github.address(start.verification_uri),
-				expires = string.format("%d minutes", start.expires_in // 60),
+				expires = heiko.count.plural(start.expires_in // 60, "minute"),
 			}
 			step(env, {
 				event = "started",
@@ -146,6 +163,8 @@ return heiko.plugin({
 			heiko.give(cmd.interface("copy", { text = code.code, url = "https://" .. code.url }))
 		end,
 		sign_out = function(_, _, env)
+			check_generation += 1
+			check_in_flight = false
 			heiko.give(cmd.secrets.forget(github.SECRET))
 			heiko.store.delete("account")
 			step(env, { event = "sign_out" })

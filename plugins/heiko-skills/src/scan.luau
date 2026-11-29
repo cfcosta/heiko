@@ -20,6 +20,10 @@ scan.DESCRIPTION_LIMIT = 1024
 -- How many files a skill's folder is counted up to: more say "many".
 scan.FILES_LIMIT = 1000
 
+-- Safety bounds when walking a skill's folder so symlink cycles terminate.
+scan.MAX_DEPTH = 16
+scan.DIRS_LIMIT = 500
+
 -- The heading the list goes under in a run's instructions.
 scan.HEADING = "# Skills"
 
@@ -88,21 +92,35 @@ local function why_of(raised)
 	return string.match(text, "^Cannot read .-: (.*)$") or text
 end
 
--- The files under `folder`, counted up to `FILES_LIMIT`.
+-- The files under `folder`, counted up to `FILES_LIMIT`, bounded by
+-- `MAX_DEPTH` and `DIRS_LIMIT` so symlink cycles cannot loop forever.
 local function count_files(folder)
 	local count = 0
-	local todo = { folder }
-	while #todo > 0 do
-		local dir = table.remove(todo)
-		local ok, entries = pcall(heiko.await, cmd.files.list(dir))
-		if ok then
-			for _, entry in ipairs(entries) do
-				if entry.dir then
-					table.insert(todo, dir .. "/" .. entry.name)
-				else
-					count += 1
-					if count >= scan.FILES_LIMIT then
-						return count
+	local dirs = 0
+	local todo = { { path = folder, depth = 0 } }
+	while #todo > 0 and dirs < scan.DIRS_LIMIT do
+		local batch = {}
+		local items = {}
+		while #todo > 0 and dirs < scan.DIRS_LIMIT do
+			local item = table.remove(todo)
+			dirs += 1
+			table.insert(items, item)
+			table.insert(batch, cmd.files.list(item.path))
+		end
+		local answers = heiko.all(batch)
+		for i, ans in ipairs(answers) do
+			if ans.ok then
+				local item = items[i]
+				for _, entry in ipairs(ans.values[1] or {}) do
+					if entry.dir then
+						if item.depth < scan.MAX_DEPTH then
+							table.insert(todo, { path = item.path .. "/" .. entry.name, depth = item.depth + 1 })
+						end
+					else
+						count += 1
+						if count >= scan.FILES_LIMIT then
+							return count
+						end
 					end
 				end
 			end
@@ -111,11 +129,9 @@ local function count_files(folder)
 	return count
 end
 
--- One skill's folder, `name` in `dir`: the skill, or nil and why it is
--- not one.
-function scan.read(dir, name)
+-- Parses one skill's folder from a pre-fetched `frontmatter` answer `{ ok, front, err }`.
+local function parse_skill(dir, name, ok, front)
 	local folder = dir .. "/" .. name
-	local ok, front = pcall(heiko.await, cmd.files.frontmatter(folder .. "/" .. scan.SKILL_FILE))
 	if not ok then
 		return nil, "cannot read " .. scan.SKILL_FILE .. ": " .. why_of(front)
 	end
@@ -155,6 +171,14 @@ function scan.read(dir, name)
 	}
 end
 
+-- One skill's folder, `name` in `dir`: the skill, or nil and why it is
+-- not one.
+function scan.read(dir, name)
+	local folder = dir .. "/" .. name
+	local ok, front = pcall(heiko.await, cmd.files.frontmatter(folder .. "/" .. scan.SKILL_FILE))
+	return parse_skill(dir, name, ok, front)
+end
+
 -- `dir`'s skills: every folder in it, by name, with a `SKILL.md` that has
 -- a description. A folder without one, or with a name another skill
 -- has, is a problem. A missing folder holds nothing.
@@ -172,9 +196,18 @@ function scan.scan(dir)
 		end
 	end
 	table.sort(folders)
-	local names = {}
+	if #folders == 0 then
+		return skills
+	end
+	local commands = {}
 	for _, name in ipairs(folders) do
-		local skill, why = scan.read(dir, name)
+		table.insert(commands, cmd.files.frontmatter(dir .. "/" .. name .. "/" .. scan.SKILL_FILE))
+	end
+	local answers = heiko.all(commands)
+	local names = {}
+	for i, name in ipairs(folders) do
+		local ans = answers[i]
+		local skill, why = parse_skill(dir, name, ans.ok, ans.ok and ans.values[1] or ans.error)
 		if skill and not names[skill.name] then
 			names[skill.name] = true
 			table.insert(skills.found, skill)

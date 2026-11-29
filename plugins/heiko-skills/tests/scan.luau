@@ -89,3 +89,17 @@ t.property("a name is a skill's when it is lower-case words of letters and digit
 	t.equal(scan.check_name(name .. "-") ~= nil, true)
 	t.equal(scan.check_name(string.upper(name) .. "X") ~= nil, true)
 end)
+
+t.case("deep directory trees stop at MAX_DEPTH without looping", function()
+	local files = { ["/s/deep/SKILL.md"] = skill("deep", "Deeply nested") }
+	local dir = "/s/deep"
+	for i = 1, scan.MAX_DEPTH + 4 do
+		dir ..= "/d" .. i
+		files[dir .. "/file.txt"] = "x"
+	end
+	local r = t.run({ files = files, roots = { skills = "/s" } })
+	local found = r:app().skills.found
+	t.equal(#found, 1)
+	-- Counts SKILL.md plus files up to depth MAX_DEPTH, skipping deeper levels.
+	t.equal(found[1].files, 1 + scan.MAX_DEPTH)
+end)

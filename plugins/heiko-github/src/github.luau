@@ -18,6 +18,9 @@ github.SECRET = "github"
 -- Items per page of a GitHub list: its maximum.
 github.PER_PAGE = 100
 
+-- Safety cap on pagination loops.
+github.MAX_PAGES = 50
+
 -- Where to give the app access to more repositories.
 function github.install_url()
 	return "https://github.com/apps/" .. endpoints.app_slug .. "/installations/new"
@@ -166,7 +169,7 @@ local function all_pages(path, key)
 	local join = string.find(path, "?", 1, true) and "&" or "?"
 	local items = {}
 	local page = 1
-	while true do
+	while page <= github.MAX_PAGES do
 		local status, value = api("GET", path .. join .. "per_page=" .. github.PER_PAGE .. "&page=" .. page)
 		if status ~= 200 then
 			return nil, status
@@ -183,6 +186,7 @@ local function all_pages(path, key)
 		end
 		page += 1
 	end
+	return items
 end
 
 -- A repository as GitHub lists it, as the forge gives one.
@@ -278,16 +282,22 @@ function github.can_push(full_name)
 	if not (type(value) == "table" and type(value.permissions) == "table" and value.permissions.push == true) then
 		return false
 	end
-	return github.app_writes(full_name)
+	local writes, inst_status = github.app_writes(full_name)
+	-- Personal access tokens get 403 on `/user/installations`; their push right
+	-- is already verified on `/repos/{full_name}` above.
+	if inst_status == 403 then
+		return true
+	end
+	return writes
 end
 
 -- Whether one of the app's installations reaches `full_name` and may
 -- write its contents: what a push through the sign-in needs, as the
 -- token is the app's on the person's behalf.
 function github.app_writes(full_name)
-	local installations = all_pages("/user/installations", "installations")
+	local installations, status = all_pages("/user/installations", "installations")
 	if installations == nil then
-		return false
+		return false, status
 	end
 	for _, installation in ipairs(installations) do
 		local permissions = type(installation.permissions) == "table" and installation.permissions or {}
@@ -364,11 +374,10 @@ end
 -- How the check runs on `commit` stand: "none", "failed", "passed" or
 -- "running".
 function github.checks(repo, commit)
-	local status, value = api("GET", "/repos/" .. repo .. "/commits/" .. commit .. "/check-runs")
-	if status ~= 200 then
+	local runs, status = all_pages("/repos/" .. repo .. "/commits/" .. commit .. "/check-runs", "check_runs")
+	if runs == nil then
 		error("GitHub answered " .. tostring(status) .. " for the checks", 0)
 	end
-	local runs = type(value) == "table" and type(value.check_runs) == "table" and value.check_runs or {}
 	if #runs == 0 then
 		return "none"
 	end
