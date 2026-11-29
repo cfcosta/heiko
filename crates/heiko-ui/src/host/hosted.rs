@@ -696,12 +696,12 @@ fn repo_ctx_of(config: &HostConfig, slot: &RepoSlot) -> RepoCtx {
         remote: slot.remote.clone(),
         folder: None,
         checkout: slot.path.clone(),
-        dir: config.project_dir_of(&slot.path),
+        dir: slot.project_dir.clone(),
         // The project's root once imported; until then, where it
         // will be.
         workspaces: match slot.project.ready() {
             Some(repository) => repository.root().to_owned(),
-            None => config.project_dir_of(&slot.path),
+            None => slot.project_dir.clone(),
         },
     }
 }

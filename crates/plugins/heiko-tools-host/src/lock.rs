@@ -35,12 +35,18 @@ pub fn key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
+async fn key_async(path: &Path) -> PathBuf {
+    tokio::fs::canonicalize(path)
+        .await
+        .unwrap_or_else(|_| path.to_owned())
+}
+
 /// Waits for the lock of `path`, in the order callers asked for it
 /// (tokio's mutex is fair).
 pub async fn lock(path: &Path) -> PathGuard {
+    let key = key_async(path).await;
     let mutex = {
         let mut locks = LOCKS.lock().expect("not poisoned");
-        let key = key(path);
         match locks.get(&key).and_then(Weak::upgrade) {
             Some(mutex) => mutex,
             None => {

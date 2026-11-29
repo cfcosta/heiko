@@ -140,6 +140,9 @@ pub(super) struct RepoSlot {
     /// and for a local repository whose pushes go there.
     pub(super) remote: Option<String>,
     pub(super) path: PathBuf,
+    /// Resolved project directory (cached once at slot creation so reading
+    /// slots under `self.repos` never runs blocking `canonicalize`).
+    pub(super) project_dir: PathBuf,
     /// A local repository, worked in the person's folder (ADR 0043).
     pub(super) local: Option<Local>,
     pub(super) project: Arc<ProjectSlot>,
@@ -294,7 +297,7 @@ impl Host {
     pub(super) fn spawn_import(&self, slot: &RepoSlot) {
         let project = slot.project.clone();
         let source = slot.path.to_string_lossy().into_owned();
-        let dir = self.config.project_dir_of(&slot.path);
+        let dir = slot.project_dir.clone();
         // heiko's own repositories are made here the first time, each with
         // what it starts with; a clone is a project from the start.
         let first_files = self
@@ -359,6 +362,7 @@ impl Host {
             });
             id
         };
+        let project_dir = self.config.project_dir_of(&path);
         let mut repos = self.repos.lock().expect("not poisoned");
         repos.retain(|slot| slot.name != name);
         repos.push(RepoSlot {
@@ -366,6 +370,7 @@ impl Host {
             name: name.to_owned(),
             remote: None,
             path,
+            project_dir,
             local: None,
             project: ProjectSlot::new(ProjectState::Ready(repository)),
         });
@@ -568,11 +573,13 @@ impl Host {
         };
         self.save_list().await?;
         if self.slot(&name).is_none() {
+            let project_dir = self.config.project_dir_of_async(&dir).await;
             let slot = RepoSlot {
                 id: id.clone(),
                 name: name.clone(),
                 remote: self.forge().map(|forge| forge.clone_url(full_name)),
                 path: dir.clone(),
+                project_dir,
                 local: None,
                 project: ProjectSlot::new(ProjectState::Importing),
             };
@@ -707,11 +714,13 @@ impl Host {
             .lock()
             .expect("not poisoned")
             .list_local(id.clone(), local.clone());
+        let project_dir = self.config.local_dir(&id);
         let slot = RepoSlot {
             id: id.clone(),
             name: name.clone(),
             remote: self.listed(&name).and_then(|l| self.remote_of(&l)),
             path: folder.clone(),
+            project_dir,
             local: Some(local),
             project: ProjectSlot::new(ProjectState::Ready(repository.clone())),
         };
@@ -756,11 +765,17 @@ impl Host {
         if self.slot(name).is_none()
             && let Some(listed) = self.listed(name)
         {
+            let project_dir = if listed.local.is_some() {
+                self.config.local_dir(&id)
+            } else {
+                self.config.project_dir_of_async(&path).await
+            };
             let slot = RepoSlot {
                 id: id.clone(),
                 name: name.to_owned(),
                 remote: self.remote_of(&listed),
                 path: path.clone(),
+                project_dir,
                 local: listed.local.clone(),
                 project: ProjectSlot::new(ProjectState::Importing),
             };
@@ -959,11 +974,13 @@ impl Host {
             (name, id)
         };
         self.save_list().await?;
+        let project_dir = self.config.project_dir_of_async(&dir).await;
         let slot = RepoSlot {
             id: id.clone(),
             name: name.clone(),
             remote: None,
             path: dir.clone(),
+            project_dir,
             local: None,
             project: ProjectSlot::new(ProjectState::Importing),
         };

@@ -135,6 +135,28 @@ impl HostConfig {
             fnv(&full.to_string_lossy())
         ))
     }
+
+    /// Async counterpart to [`Self::project_dir_of`], resolving symlinks
+    /// via `tokio::fs::canonicalize` without blocking a Tokio worker.
+    pub async fn project_dir_of_async(&self, path: &Path) -> PathBuf {
+        if self.kind_of(path).is_some() || path.starts_with(&self.repos) {
+            return path.to_owned();
+        }
+        let repos_canonical = tokio::fs::canonicalize(&self.repos)
+            .await
+            .unwrap_or_else(|_| self.repos.clone());
+        if path.starts_with(&repos_canonical) {
+            return path.to_owned();
+        }
+        let full = tokio::fs::canonicalize(path)
+            .await
+            .unwrap_or_else(|_| path.to_owned());
+        self.repos.join(format!(
+            "{}-{:08x}",
+            dir_name(&full),
+            fnv(&full.to_string_lossy())
+        ))
+    }
 }
 
 pub(super) fn canonical(path: &Path) -> PathBuf {

@@ -439,11 +439,17 @@ impl Host {
             .collect();
         let mut slots = Vec::new();
         for listed in &listed {
+            let project_dir = if listed.local.is_some() {
+                self.config.local_dir(&listed.id)
+            } else {
+                self.config.project_dir_of(&listed.path)
+            };
             let slot = RepoSlot {
                 id: listed.id.clone(),
                 name: listed.name.clone(),
                 remote: self.remote_of(listed),
                 path: listed.path.clone(),
+                project_dir,
                 local: listed.local.clone(),
                 project: ProjectSlot::new(ProjectState::Importing),
             };
@@ -1389,8 +1395,9 @@ impl Host {
     async fn started_in(&self, run: &RunId) -> Option<String> {
         let dir = stored_start(&self.store, &run.0).await?.workspace?;
         let dir = Path::new(&dir);
-        dir.join(".jj")
-            .is_dir()
+        tokio::fs::metadata(dir.join(".jj"))
+            .await
+            .is_ok_and(|meta| meta.is_dir())
             .then(|| dir.file_name())
             .flatten()
             .map(|name| name.to_string_lossy().into_owned())
