@@ -922,6 +922,7 @@ fn yours(
         }),
         tests,
         built_in: false,
+        overrides_built_in: false,
         app: None,
     };
     let overview = Overview {

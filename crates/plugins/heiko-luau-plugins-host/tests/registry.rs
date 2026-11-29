@@ -50,6 +50,8 @@ local t = heiko.test
 t.case("says bye", function() t.equal(t.run{}:tool("hello"), "bye") end)
 "#;
 
+const BROKEN: &str = "not valid luau(((";
+
 /// What `greet`'s `heiko.toml` says of `plugin`.
 fn described(plugin: &str) -> &'static str {
     if plugin == BLOCKING {
@@ -917,10 +919,11 @@ fn shipped() -> Loaded {
 }
 
 /// A plugin heiko comes with is active once loaded, with no Allow, even
-/// one reaching what a repository plugin would wait for; the repository
-/// cannot have a plugin of its name.
+/// A built-in plugin starts active without approval; a trunk folder with
+/// its name asks to override it, fails closed until allowed, and once
+/// allowed takes the built-in's slot order (ADR 0066).
 #[test]
-fn a_built_in_plugin_is_active_and_its_name_is_its_own() {
+fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     let home = tempfile::tempdir().unwrap();
     let registry = Registry::at(
         home.path().join("x"),
@@ -937,8 +940,9 @@ fn a_built_in_plugin_is_active_and_its_name_is_its_own() {
             .collect()
     };
     assert_eq!(names(&registry), ["shipped"]);
-    // The repository's `greet` loads beside it; one named `shipped` does
-    // not.
+    // The repository's `greet` loads beside it; an unapproved folder named
+    // `shipped` waits for approval and fails closed (neither shipped nor
+    // override is active until allowed).
     let repo = ProjectRepo::init(
         home.path().join("v1"),
         Identity::default(),
@@ -950,7 +954,7 @@ fn a_built_in_plugin_is_active_and_its_name_is_its_own() {
             ("greet/src/plugin.luau".to_owned(), TOOL_ONLY.to_owned()),
             (
                 "shipped/heiko.toml".to_owned(),
-                Manifest::text("shipped", "Ships."),
+                Manifest::text("shipped", "Custom shipped."),
             ),
             (
                 "shipped/src/plugin.luau".to_owned(),
@@ -961,27 +965,26 @@ fn a_built_in_plugin_is_active_and_its_name_is_its_own() {
     .unwrap();
     let trunk = repo.trunk().unwrap();
     block_on_io(registry.reload(&Project::from(repo), &trunk));
-    assert_eq!(names(&registry), ["shipped", "greet"]);
+    assert_eq!(names(&registry), ["greet"]);
     let overview = block_on_io(registry.overview());
     let entries: Vec<(&str, bool, bool)> = overview
         .plugins
         .iter()
-        .map(|entry| {
-            (
-                entry.name.as_str(),
-                entry.built_in,
-                matches!(entry.standing, Standing::Broken { .. }),
-            )
-        })
+        .map(|entry| (entry.name.as_str(), entry.built_in, entry.overrides_built_in))
         .collect();
-    assert_eq!(
-        entries,
-        [
-            ("shipped", true, false),
-            ("greet", false, false),
-            ("shipped", false, true)
-        ]
-    );
+    assert_eq!(entries, [("shipped", true, true), ("greet", false, false)]);
+    let grown = match &overview.plugins[0].standing {
+        Standing::Waiting { grown } => grown.clone(),
+        other => panic!("expected Waiting, got {other:?}"),
+    };
+    assert_eq!(grown, ["overriding the built-in `shipped`"]);
+    assert!(!overview.plugins[0].keeps_earlier);
+
+    // Allowing the override activates it in-place ahead of user plugins.
+    block_on_io(registry.allow("shipped", &grown)).unwrap();
+    assert_eq!(names(&registry), ["shipped", "greet"]);
+    let active = block_on_io(registry.active());
+    assert_eq!(active[0].loaded.declaration.description, "Custom shipped.");
 }
 
 const LISTS: &str = r#"
@@ -1343,4 +1346,562 @@ return heiko.plugin {
         !block_on_io(registry.ready(workspace.path())),
         "workspace attempting to shadow a built-in must not be ready"
     );
+}
+
+/// Pin (ADR 0066): one-click fork of a built-in activates immediately in
+/// slot order, code-only edits activate on passing tests, growing/broken
+/// edits fail closed without reverting to shipped, and one-click revert
+/// restores the shipped built-in and clears approval.
+#[test]
+fn fork_edit_and_revert_built_in_lifecycle() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let make_built_in = |name: &str, desc: &str| {
+        let files = Files {
+            manifest: Manifest::parse(&Manifest::text(name, desc)).unwrap(),
+            source: TOOL_ONLY.into(),
+            ..Files::named(name)
+        };
+        block_on_io(load(name, files)).unwrap()
+    };
+    let registry = Registry::at(
+        root.clone(),
+        home.path().join("allowed.json"),
+        Identity::default(),
+        || {},
+    )
+    .with_built_in(vec![
+        make_built_in("alpha", "Shipped alpha."),
+        make_built_in("beta", "Shipped beta."),
+    ]);
+    block_on_io(registry.load_built_in());
+
+    // Fork `alpha`: activates immediately at slot 0 ahead of `beta`.
+    block_on_io(registry.fork_built_in("alpha")).unwrap();
+    let overview = block_on_io(registry.overview());
+    assert_eq!(overview.plugins[0].name, "alpha");
+    assert_eq!(overview.plugins[0].standing, Standing::Active);
+    assert!(overview.plugins[0].built_in);
+    assert!(overview.plugins[0].overrides_built_in);
+    assert_eq!(overview.plugins[1].name, "beta");
+    assert!(!overview.plugins[1].overrides_built_in);
+
+    // Code-only edit (no new capabilities) activates automatically.
+    let project =
+        block_on_io(Project::open(root.clone(), Identity::default())).unwrap();
+    let edited_files = vec![
+        (
+            "heiko.toml".to_owned(),
+            Manifest::text("alpha", "Edited alpha.").into_bytes(),
+        ),
+        ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
+        ("tests/ok.luau".to_owned(), PASSING.as_bytes().to_vec()),
+    ];
+    let trunk = block_on_io(project.run(move |repo| {
+        repo.commit_folder_on_trunk("alpha", &edited_files, "Edit alpha")
+    }))
+    .unwrap();
+    block_on_io(registry.reload(&project, &trunk));
+    let active = block_on_io(registry.active());
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0].loaded.declaration.name, "alpha");
+    assert_eq!(active[0].loaded.declaration.description, "Edited alpha.");
+
+    // Capability growth waits and fails closed (`alpha` is NOT active).
+    let grown_files = vec![
+        (
+            "heiko.toml".to_owned(),
+            Manifest::text("alpha", "Grown alpha.").into_bytes(),
+        ),
+        (
+            "src/plugin.luau".to_owned(),
+            BLOCKING.as_bytes().to_vec(),
+        ),
+    ];
+    let trunk = block_on_io(project.run(move |repo| {
+        repo.commit_folder_on_trunk("alpha", &grown_files, "Grow alpha")
+    }))
+    .unwrap();
+    block_on_io(registry.reload(&project, &trunk));
+    let active = block_on_io(registry.active());
+    assert_eq!(
+        active
+            .iter()
+            .map(|a| a.loaded.declaration.name.as_str())
+            .collect::<Vec<_>>(),
+        ["beta"]
+    );
+    let grown = match &block_on_io(registry.overview()).plugins[0].standing {
+        Standing::Waiting { grown } => grown.clone(),
+        other => panic!("expected Waiting, got {other:?}"),
+    };
+    assert_eq!(grown, ["`before_tool`"]);
+
+    // Allowing the grown override puts `alpha` back at slot 0.
+    block_on_io(registry.allow("alpha", &grown)).unwrap();
+    let active = block_on_io(registry.active());
+    assert_eq!(
+        active
+            .iter()
+            .map(|a| a.loaded.declaration.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "beta"]
+    );
+    assert_eq!(active[0].loaded.declaration.description, "Grown alpha.");
+
+    // Breaking the override fails closed (shipped alpha is NOT substituted).
+    let broken_files = vec![
+        (
+            "heiko.toml".to_owned(),
+            Manifest::text("alpha", "Broken alpha.").into_bytes(),
+        ),
+        ("src/plugin.luau".to_owned(), BROKEN.as_bytes().to_vec()),
+    ];
+    let trunk = block_on_io(project.run(move |repo| {
+        repo.commit_folder_on_trunk("alpha", &broken_files, "Break alpha")
+    }))
+    .unwrap();
+    block_on_io(registry.reload(&project, &trunk));
+    assert!(matches!(
+        block_on_io(registry.overview()).plugins[0].standing,
+        Standing::Broken { .. }
+    ));
+    assert_eq!(
+        block_on_io(registry.active())
+            .iter()
+            .map(|a| a.loaded.declaration.name.as_str())
+            .collect::<Vec<_>>(),
+        ["beta"]
+    );
+
+    // One-click revert restores shipped `alpha` and clears its approval.
+    block_on_io(registry.revert_built_in("alpha")).unwrap();
+    let overview = block_on_io(registry.overview());
+    assert_eq!(overview.plugins[0].standing, Standing::Active);
+    assert!(!overview.plugins[0].overrides_built_in);
+    let active = block_on_io(registry.active());
+    assert_eq!(active[0].loaded.declaration.name, "alpha");
+    assert_eq!(active[0].loaded.declaration.description, "Shipped alpha.");
+
+    // Re-adding `alpha` manually after revert requires approval again.
+    let manual = vec![
+        (
+            "heiko.toml".to_owned(),
+            Manifest::text("alpha", "Manual alpha.").into_bytes(),
+        ),
+        ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
+    ];
+    let trunk = block_on_io(project.run(move |repo| {
+        repo.commit_folder_on_trunk("alpha", &manual, "Manual alpha")
+    }))
+    .unwrap();
+    block_on_io(registry.reload(&project, &trunk));
+    assert!(matches!(
+        block_on_io(registry.overview()).plugins[0].standing,
+        Standing::Waiting { .. }
+    ));
+}
+
+/// Pin (ADR 0066): disabling works for built-in and user plugins, excludes
+/// them from `active` and `in_workspace`, persists in `disabled.json`, and
+/// re-enabling restores them.
+#[test]
+fn disable_and_reenable_built_in_and_user_plugins() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let allowed = home.path().join("allowed.json");
+    let repo = ProjectRepo::init(
+        root.clone(),
+        Identity::default(),
+        &[
+            (
+                "greet/heiko.toml".to_owned(),
+                Manifest::text("greet", "Says hello."),
+            ),
+            ("greet/src/plugin.luau".to_owned(), TOOL_ONLY.to_owned()),
+        ],
+    )
+    .unwrap();
+    let trunk = repo.trunk().unwrap();
+    let project = Project::from(repo);
+
+    let make_registry = || {
+        Registry::at(
+            root.clone(),
+            allowed.clone(),
+            Identity::default(),
+            || {},
+        )
+        .with_built_in(vec![shipped()])
+    };
+    let registry = make_registry();
+    block_on_io(registry.load_built_in());
+    block_on_io(registry.reload(&project, &trunk));
+    assert_eq!(block_on_io(registry.active()).len(), 2);
+
+    // Disable both the shipped built-in and the user plugin.
+    block_on_io(registry.set_enabled("shipped", false)).unwrap();
+    block_on_io(registry.set_enabled("greet", false)).unwrap();
+    assert!(block_on_io(registry.active()).is_empty());
+    let overview = block_on_io(registry.overview());
+    assert_eq!(overview.plugins[0].standing, Standing::Disabled);
+    assert_eq!(overview.plugins[1].standing, Standing::Disabled);
+
+    // A workspace edit to a disabled plugin must still not activate it.
+    let ws = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(ws.path().join("greet/src")).unwrap();
+    std::fs::write(
+        ws.path().join("greet/heiko.toml"),
+        Manifest::text("greet", "Workspace greet."),
+    )
+    .unwrap();
+    std::fs::write(ws.path().join("greet/src/plugin.luau"), TOOL_ONLY)
+        .unwrap();
+    assert!(block_on_io(registry.in_workspace(ws.path())).is_empty());
+
+    // Persistence across restart: a fresh Registry sees both disabled.
+    let restarted = make_registry();
+    block_on_io(restarted.load_built_in());
+    block_on_io(restarted.reload(&project, &trunk));
+    assert!(block_on_io(restarted.active()).is_empty());
+
+    // Re-enabling restores both in canonical order.
+    block_on_io(restarted.set_enabled("shipped", true)).unwrap();
+    block_on_io(restarted.set_enabled("greet", true)).unwrap();
+    let names: Vec<String> = block_on_io(restarted.active())
+        .into_iter()
+        .map(|a| a.loaded.declaration.name)
+        .collect();
+    assert_eq!(names, ["shipped", "greet"]);
+}
+
+/// Pin (ADR 0066): an approved/forked built-in can be edited live in a
+/// `heiko-plugins` workspace (`in_workspace` + `ready`), and if broken in
+/// the workspace it fails closed instead of falling back to shipped.
+#[test]
+fn forked_built_in_in_workspace_activates_and_fails_closed() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let built_in_files = Files {
+        manifest: Manifest::parse(&Manifest::text("greet", "Shipped greet."))
+            .unwrap(),
+        source: TOOL_ONLY.into(),
+        ..Files::named("greet")
+    };
+    let built_in = block_on_io(load("greet", built_in_files)).unwrap();
+    let registry = Registry::at(
+        root,
+        home.path().join("allowed.json"),
+        Identity::default(),
+        || {},
+    )
+    .with_built_in(vec![built_in]);
+    block_on_io(registry.load_built_in());
+    block_on_io(registry.fork_built_in("greet")).unwrap();
+
+    let ws = tempfile::tempdir().unwrap();
+    let folder = ws.path().join("greet");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::create_dir_all(folder.join("tests")).unwrap();
+    std::fs::write(
+        folder.join("heiko.toml"),
+        Manifest::text("greet", "Workspace forked greet."),
+    )
+    .unwrap();
+    std::fs::write(folder.join("src/plugin.luau"), TOOL_ONLY).unwrap();
+    std::fs::write(folder.join("tests/ok.luau"), PASSING).unwrap();
+
+    let in_ws = block_on_io(registry.in_workspace(ws.path()));
+    assert_eq!(in_ws.len(), 1);
+    assert_eq!(
+        in_ws[0].loaded.declaration.description,
+        "Workspace forked greet."
+    );
+    assert!(block_on_io(registry.ready(ws.path())));
+
+    // Breaking the forked built-in in the workspace drops it (fail-closed)
+    // and marks the workspace not ready.
+    std::fs::write(folder.join("src/plugin.luau"), BROKEN).unwrap();
+    assert!(block_on_io(registry.in_workspace(ws.path())).is_empty());
+    assert!(!block_on_io(registry.ready(ws.path())));
+}
+
+/// Property-based state-machine model (ADR 0066): arbitrary sequences of
+/// fork, revert, disable, enable, trunk commits (valid/growing/failing/broken),
+/// allow, and workspace checks must match the fail-closed reference model
+/// and preserve built-in slot ordering at every step.
+#[hegel::test(test_cases = 25)]
+fn built_in_override_state_machine_model(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum TrunkKind {
+        Cap0(&'static str),
+        Cap1(&'static str),
+        Failing,
+        Broken,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct ModelSlot {
+        disabled: bool,
+        allowed_cap: Option<u8>,
+        trunk: Option<TrunkKind>,
+    }
+
+    let step_count: usize = tc.draw(gs::integers().min_value(3).max_value(7));
+    let steps: Vec<(usize, u8)> = (0..step_count)
+        .map(|_| {
+            (
+                tc.draw(gs::integers().min_value(0).max_value(1)),
+                tc.draw(gs::integers().min_value(0).max_value(8)),
+            )
+        })
+        .collect();
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let make_built_in = |name: &str, desc: &str| {
+        let files = Files {
+            manifest: Manifest::parse(&Manifest::text(name, desc)).unwrap(),
+            source: TOOL_ONLY.into(),
+            ..Files::named(name)
+        };
+        block_on_io(load(name, files)).unwrap()
+    };
+    let names = ["alpha", "beta"];
+    let shipped_desc = ["Shipped alpha.", "Shipped beta."];
+    let project = block_on_io(Project::open_or_init(
+        root.clone(),
+        Identity::default(),
+        Vec::new(),
+    ))
+    .unwrap();
+    let registry = Registry::at(
+        root,
+        home.path().join("allowed.json"),
+        Identity::default(),
+        || {},
+    )
+    .with_built_in(vec![
+        make_built_in(names[0], shipped_desc[0]),
+        make_built_in(names[1], shipped_desc[1]),
+    ]);
+    block_on_io(registry.load_built_in());
+
+    let mut model = [ModelSlot::default(), ModelSlot::default()];
+    let broken_ws = tempfile::tempdir().unwrap();
+    for name in names {
+        let folder = broken_ws.path().join(name);
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::write(
+            folder.join("heiko.toml"),
+            Manifest::text(name, "Broken ws."),
+        )
+        .unwrap();
+        std::fs::write(folder.join("src/plugin.luau"), BROKEN).unwrap();
+    }
+
+    for (idx, op) in steps {
+        let name = names[idx];
+        match op {
+            0 => {
+                block_on_io(registry.fork_built_in(name)).unwrap();
+                model[idx].trunk = Some(TrunkKind::Cap0(shipped_desc[idx]));
+                model[idx].allowed_cap = Some(0);
+            }
+            1 => {
+                block_on_io(registry.revert_built_in(name)).unwrap();
+                model[idx].trunk = None;
+                model[idx].allowed_cap = None;
+            }
+            2 => {
+                block_on_io(registry.set_enabled(name, false)).unwrap();
+                model[idx].disabled = true;
+            }
+            3 => {
+                block_on_io(registry.set_enabled(name, true)).unwrap();
+                model[idx].disabled = false;
+                if matches!(model[idx].trunk, Some(TrunkKind::Cap0(_)))
+                    && model[idx].allowed_cap.is_some()
+                {
+                    model[idx].allowed_cap = Some(0);
+                }
+            }
+            4 => {
+                let files = vec![
+                    (
+                        "heiko.toml".to_owned(),
+                        Manifest::text(name, "Custom cap0.").into_bytes(),
+                    ),
+                    (
+                        "src/plugin.luau".to_owned(),
+                        TOOL_ONLY.as_bytes().to_vec(),
+                    ),
+                ];
+                let folder = name.to_owned();
+                let trunk = block_on_io(project.run(move |repo| {
+                    repo.commit_folder_on_trunk(&folder, &files, "cap0")
+                }))
+                .unwrap();
+                block_on_io(registry.reload(&project, &trunk));
+                model[idx].trunk = Some(TrunkKind::Cap0("Custom cap0."));
+                if !model[idx].disabled && model[idx].allowed_cap.is_some() {
+                    // Activating a narrower declaration narrows `allowed.json`.
+                    model[idx].allowed_cap = Some(0);
+                }
+            }
+            5 => {
+                let files = vec![
+                    (
+                        "heiko.toml".to_owned(),
+                        Manifest::text(name, "Custom cap1.").into_bytes(),
+                    ),
+                    (
+                        "src/plugin.luau".to_owned(),
+                        BLOCKING.as_bytes().to_vec(),
+                    ),
+                ];
+                let folder = name.to_owned();
+                let trunk = block_on_io(project.run(move |repo| {
+                    repo.commit_folder_on_trunk(&folder, &files, "cap1")
+                }))
+                .unwrap();
+                block_on_io(registry.reload(&project, &trunk));
+                model[idx].trunk = Some(TrunkKind::Cap1("Custom cap1."));
+            }
+            6 => {
+                let files = vec![
+                    (
+                        "heiko.toml".to_owned(),
+                        Manifest::text(name, "Failing.").into_bytes(),
+                    ),
+                    (
+                        "src/plugin.luau".to_owned(),
+                        TOOL_ONLY.as_bytes().to_vec(),
+                    ),
+                    ("tests/f.luau".to_owned(), FAILING.as_bytes().to_vec()),
+                ];
+                let folder = name.to_owned();
+                let trunk = block_on_io(project.run(move |repo| {
+                    repo.commit_folder_on_trunk(&folder, &files, "failing")
+                }))
+                .unwrap();
+                block_on_io(registry.reload(&project, &trunk));
+                model[idx].trunk = Some(TrunkKind::Failing);
+            }
+            7 => {
+                let files = vec![
+                    (
+                        "heiko.toml".to_owned(),
+                        Manifest::text(name, "Broken.").into_bytes(),
+                    ),
+                    (
+                        "src/plugin.luau".to_owned(),
+                        BROKEN.as_bytes().to_vec(),
+                    ),
+                ];
+                let folder = name.to_owned();
+                let trunk = block_on_io(project.run(move |repo| {
+                    repo.commit_folder_on_trunk(&folder, &files, "broken")
+                }))
+                .unwrap();
+                block_on_io(registry.reload(&project, &trunk));
+                model[idx].trunk = Some(TrunkKind::Broken);
+            }
+            _ => {
+                let overview = block_on_io(registry.overview());
+                if let Standing::Waiting { grown } =
+                    &overview.plugins[idx].standing
+                {
+                    block_on_io(registry.allow(name, grown)).unwrap();
+                    model[idx].allowed_cap = match model[idx].trunk {
+                        Some(TrunkKind::Cap0(_)) => Some(0),
+                        Some(TrunkKind::Cap1(_)) => Some(1),
+                        _ => unreachable!("only Cap0/Cap1 wait"),
+                    };
+                }
+            }
+        }
+
+        // Check every invariant against the reference model after each step.
+        let overview = block_on_io(registry.overview());
+        assert_eq!(overview.plugins.len(), 2);
+        let mut expected_active: Vec<(&str, &str)> = Vec::new();
+        let mut expected_broken_ws: Vec<(&str, &str)> = Vec::new();
+        for i in 0..2 {
+            let entry = &overview.plugins[i];
+            let slot = &model[i];
+            assert_eq!(entry.name, names[i]);
+            assert!(entry.built_in);
+            assert_eq!(entry.overrides_built_in, slot.trunk.is_some());
+            assert!(!entry.keeps_earlier);
+            if slot.disabled {
+                assert_eq!(entry.standing, Standing::Disabled);
+            } else {
+                match slot.trunk {
+                    None => {
+                        assert_eq!(entry.standing, Standing::Active);
+                        expected_active.push((names[i], shipped_desc[i]));
+                        // Unapproved broken workspace folder cannot shadow shipped.
+                        if slot.allowed_cap.is_none() {
+                            expected_broken_ws
+                                .push((names[i], shipped_desc[i]));
+                        }
+                    }
+                    Some(TrunkKind::Broken) => {
+                        assert!(matches!(entry.standing, Standing::Broken { .. }));
+                    }
+                    Some(TrunkKind::Failing) => {
+                        assert_eq!(entry.standing, Standing::Failing);
+                    }
+                    Some(TrunkKind::Cap0(desc)) => {
+                        if slot.allowed_cap.is_some() {
+                            assert_eq!(entry.standing, Standing::Active);
+                            expected_active.push((names[i], desc));
+                        } else {
+                            assert!(matches!(
+                                entry.standing,
+                                Standing::Waiting { .. }
+                            ));
+                        }
+                    }
+                    Some(TrunkKind::Cap1(desc)) => {
+                        if slot.allowed_cap == Some(1) {
+                            assert_eq!(entry.standing, Standing::Active);
+                            expected_active.push((names[i], desc));
+                        } else {
+                            assert!(matches!(
+                                entry.standing,
+                                Standing::Waiting { .. }
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let active_owned = block_on_io(registry.active());
+        let actual_active: Vec<(&str, &str)> = active_owned
+            .iter()
+            .map(|a| {
+                (
+                    a.loaded.declaration.name.as_str(),
+                    a.loaded.declaration.description.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(actual_active, expected_active);
+
+        let ws_owned = block_on_io(registry.in_workspace(broken_ws.path()));
+        let actual_ws: Vec<(&str, &str)> = ws_owned
+            .iter()
+            .map(|a| {
+                (
+                    a.loaded.declaration.name.as_str(),
+                    a.loaded.declaration.description.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(actual_ws, expected_broken_ws);
+    }
 }

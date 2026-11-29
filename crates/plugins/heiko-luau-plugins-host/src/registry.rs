@@ -14,7 +14,7 @@
 //! every other run once it lands on trunk.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -59,6 +59,8 @@ struct Shared {
     identity: Identity,
     /// Where what the person allowed is kept.
     allowed_path: PathBuf,
+    /// Where the plugins the person disabled are kept (ADR 0066).
+    disabled_path: PathBuf,
     /// Held while trunk's plugins are read again or one is allowed: each
     /// reads what was allowed and writes it, so one never loses the
     /// other's.
@@ -184,8 +186,10 @@ struct State {
     /// Each plugin's files on trunk, by their digest, whatever its
     /// standing: what a workspace's plugins are told apart from.
     trunk: BTreeMap<String, String>,
-    /// The Luau plugins heiko comes with, loaded: always active.
+    /// The Luau plugins heiko comes with, loaded.
     built_in: Vec<(Entry, Active)>,
+    /// Plugins the person disabled, by name (ADR 0066).
+    disabled: BTreeSet<String>,
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
     app: Option<(
@@ -282,10 +286,12 @@ impl Registry {
         identity: Identity,
         refresh: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        let disabled_path = allowed.with_file_name("disabled.json");
         Self(Arc::new(Shared {
             root,
             identity,
             allowed_path: allowed,
+            disabled_path,
             allowing: tokio::sync::Mutex::new(()),
             live: Default::default(),
             idle: Default::default(),
@@ -506,8 +512,9 @@ impl Registry {
         Self(Arc::new(Shared { built_in, ..shared }))
     }
 
-    /// Makes the Luau plugins heiko comes with active.
+    /// Makes the Luau plugins heiko comes with active (unless disabled).
     pub async fn load_built_in(&self) {
+        let disabled = read_disabled(&self.0.disabled_path).await;
         let loaded = self
             .0
             .built_in
@@ -524,6 +531,7 @@ impl Registry {
                     tests: Vec::new(),
                     keeps_earlier: false,
                     built_in: true,
+                    overrides_built_in: false,
                     app: None,
                 };
                 (
@@ -537,6 +545,8 @@ impl Registry {
             .collect();
         let mut state = self.0.state.write().await;
         state.built_in = loaded;
+        state.disabled = disabled;
+        state.app = None;
         merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
@@ -1073,11 +1083,15 @@ impl Registry {
     /// The plugins a run whose workspace is `dir`, in the plugins
     /// repository, has active: trunk's, each in its version in `dir`
     /// instead when that version loads, passes its tests and reaches no
-    /// further than the person allowed; else trunk's stays. A plugin
-    /// `dir` lacks keeps trunk's version: removing one takes effect when
-    /// the removal lands.
+    /// further than the person allowed; else trunk's stays for user
+    /// plugins, while an approved built-in override fails closed (ADR 0066).
+    /// A disabled plugin never runs, and an unapproved built-in folder
+    /// cannot shadow the shipped built-in. A plugin `dir` lacks keeps
+    /// trunk's version: removing one takes effect when the removal lands.
     pub async fn in_workspace(&self, dir: &Path) -> Vec<Active> {
         let mut active = self.active().await;
+        let disabled = read_disabled(&self.0.disabled_path).await;
+        active.retain(|item| !disabled.contains(&item.loaded.declaration.name));
         let dir = dir.to_owned();
         let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
             .await
@@ -1093,7 +1107,11 @@ impl Registry {
             .collect();
         let allowed = read_allowed(&self.0.allowed_path).await;
         for (name, files) in folders {
-            if built_in.contains(&name.as_str()) {
+            if disabled.contains(&name) {
+                continue;
+            }
+            let is_built_in = built_in.contains(&name.as_str());
+            if is_built_in && !allowed.contains_key(&name) {
                 continue;
             }
             let digest = files.digest();
@@ -1103,14 +1121,21 @@ impl Registry {
             if at.is_some_and(|at| active[at].loaded.digest == digest) {
                 continue;
             }
-            let Some(loaded) = self.try_version(&name, files, &allowed).await
+            let Some(loaded) =
+                self.try_version(&name, files, &allowed, is_built_in).await
             else {
+                if is_built_in && let Some(at) = at {
+                    active.remove(at);
+                }
                 continue;
             };
             let settings = loaded.declaration.default_settings();
             let version = Active { loaded, settings };
             match at {
                 Some(at) => active[at] = version,
+                None if is_built_in => {
+                    insert_built_in_order(&mut active, &built_in, version);
+                }
                 None => active.push(version),
             }
         }
@@ -1120,8 +1145,9 @@ impl Registry {
     /// Whether what `dir`, a workspace of the plugins repository,
     /// changes in its plugins may land on trunk as it is: each plugin
     /// whose files differ from trunk's loads, passes its tests and
-    /// reaches no further than the person allowed (ADR 0034). One that
-    /// is the same as trunk's does not count, even when trunk's fails.
+    /// reaches no further than the person allowed (ADR 0034, ADR 0066).
+    /// One that is the same as trunk's does not count, even when trunk's
+    /// fails.
     pub async fn ready(&self, dir: &Path) -> bool {
         let trunk = self.0.state.read().await.trunk.clone();
         let dir = dir.to_owned();
@@ -1136,13 +1162,15 @@ impl Registry {
             .collect();
         let allowed = read_allowed(&self.0.allowed_path).await;
         for (name, files) in folders {
-            if built_in.contains(&name.as_str()) {
-                return false;
-            }
             if trunk.get(&name) == Some(&files.digest()) {
                 continue;
             }
-            if self.try_version(&name, files, &allowed).await.is_none() {
+            let is_built_in = built_in.contains(&name.as_str());
+            if self
+                .try_version(&name, files, &allowed, is_built_in)
+                .await
+                .is_none()
+            {
                 return false;
             }
         }
@@ -1156,6 +1184,7 @@ impl Registry {
         name: &str,
         files: Files,
         allowed: &BTreeMap<String, Allowed>,
+        is_built_in: bool,
     ) -> Option<Loaded> {
         const MAX_TRIED: usize = 64;
         let digest = files.digest();
@@ -1188,13 +1217,7 @@ impl Registry {
         let Tried::Passed(loaded) = tried else {
             return None;
         };
-        let grown = match allowed.get(name) {
-            Some(allowed) if allowed.digest == loaded.digest => Vec::new(),
-            Some(allowed) => {
-                loaded.declaration.grown_from(&allowed.declaration)
-            }
-            None => loaded.declaration.grown_from(&Declaration::default()),
-        };
+        let grown = grown_for(name, &loaded, allowed, is_built_in);
         grown.is_empty().then_some(*loaded)
     }
 
@@ -1249,6 +1272,11 @@ impl Registry {
     /// activate, and redraws the catalog.
     pub async fn reload(&self, project: &Project, trunk: &str) {
         let _allowing = self.0.allowing.lock().await;
+        self.reload_inner(project, trunk).await;
+    }
+
+    /// Loads and tests trunk's plugins while the caller holds `allowing`.
+    async fn reload_inner(&self, project: &Project, trunk: &str) {
         let at = trunk.to_owned();
         let read = project.run(move |repo| repo.files_under(&at, "")).await;
         let files = match read {
@@ -1273,6 +1301,7 @@ impl Registry {
         }
         let path = self.0.allowed_path.clone();
         let mut allowed = read_allowed(&path).await;
+        let disabled = read_disabled(&self.0.disabled_path).await;
         let before: BTreeMap<String, Active> = self
             .0
             .state
@@ -1290,6 +1319,7 @@ impl Registry {
                 plugins: Vec::new(),
                 error: None,
             },
+            disabled: disabled.clone(),
             ..State::default()
         };
         let built_in: Vec<&str> = self
@@ -1299,26 +1329,41 @@ impl Registry {
             .map(|built_in| built_in.declaration.name.as_str())
             .collect();
         for (name, paths) in folders {
-            // A name heiko's own plugins have is theirs.
-            if built_in.contains(&name.as_str()) {
+            let is_built_in = built_in.contains(&name.as_str());
+            if disabled.contains(&name) {
+                let (description, version) =
+                    match Files::from_paths(&paths, crate::runtime::PLUGIN) {
+                        Ok(files) => {
+                            state.trunk.insert(name.clone(), files.digest());
+                            (
+                                files.manifest.description.clone(),
+                                files.manifest.version.clone(),
+                            )
+                        }
+                        Err(_) => (String::new(), String::new()),
+                    };
                 state.overview.plugins.push(Entry {
-                    name: name.clone(),
-                    description: String::new(),
-                    version: String::new(),
-                    standing: Standing::Broken {
-                        error: format!(
-                            "`{name}` is the name of a plugin heiko comes with"
-                        ),
-                    },
+                    name,
+                    description,
+                    version,
+                    standing: Standing::Disabled,
                     declaration: None,
                     tests: Vec::new(),
                     keeps_earlier: false,
-                    built_in: false,
+                    built_in: is_built_in,
+                    overrides_built_in: is_built_in,
                     app: None,
                 });
                 continue;
             }
-            let earlier = before.get(&name).cloned();
+            // A built-in override fails closed: if it breaks, fails tests,
+            // or waits for approval, neither the shipped built-in nor an
+            // earlier version runs silently (ADR 0066).
+            let earlier = if is_built_in {
+                None
+            } else {
+                before.get(&name).cloned()
+            };
             let loaded = match Files::from_paths(&paths, crate::runtime::PLUGIN)
             {
                 Ok(files) => {
@@ -1338,7 +1383,8 @@ impl Registry {
                         declaration: None,
                         tests: Vec::new(),
                         keeps_earlier: earlier.is_some(),
-                        built_in: false,
+                        built_in: is_built_in,
+                        overrides_built_in: is_built_in,
                         app: None,
                     });
                     state.active.extend(earlier);
@@ -1347,11 +1393,7 @@ impl Registry {
             };
             let tests = loaded.test(CancellationToken::new()).await;
             let declaration = loaded.declaration.clone();
-            let grown = match allowed.get(&name) {
-                Some(allowed) if allowed.digest == loaded.digest => Vec::new(),
-                Some(allowed) => declaration.grown_from(&allowed.declaration),
-                None => declaration.grown_from(&Declaration::default()),
-            };
+            let grown = grown_for(&name, &loaded, &allowed, is_built_in);
             let standing = if tests.iter().any(|test| !test.passed) {
                 Standing::Failing
             } else if !grown.is_empty() {
@@ -1369,7 +1411,8 @@ impl Registry {
                 declaration: Some(declaration.clone()),
                 tests,
                 keeps_earlier: !active && earlier.is_some(),
-                built_in: false,
+                built_in: is_built_in,
+                overrides_built_in: is_built_in,
                 app: None,
             });
             if active {
@@ -1395,6 +1438,7 @@ impl Registry {
         write_allowed(&path, &allowed).await;
         let mut held = self.0.state.write().await;
         state.built_in = std::mem::take(&mut held.built_in);
+        state.app = None;
         merge_built_in(&mut state);
         *held = state;
         drop(held);
@@ -1819,8 +1863,122 @@ impl Registry {
                 entry.keeps_earlier = false;
             }
         }
+        state.app = None;
+        merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
+        Ok(())
+    }
+
+    /// Disables or re-enables `plugin` (built-in or user), persisting the
+    /// choice in `disabled.json` and refreshing active plugins (ADR 0066).
+    pub async fn set_enabled(
+        &self,
+        plugin: &str,
+        enabled: bool,
+    ) -> anyhow::Result<()> {
+        let _allowing = self.0.allowing.lock().await;
+        let mut disabled = read_disabled(&self.0.disabled_path).await;
+        if enabled {
+            disabled.remove(plugin);
+        } else {
+            disabled.insert(plugin.to_owned());
+        }
+        write_disabled(&self.0.disabled_path, &disabled).await;
+        let open = Project::open(
+            self.0.root.clone(),
+            self.0.identity.clone(),
+        )
+        .await
+        .ok();
+        let trunk = match &open {
+            Some(project) => project.run(|repo| repo.trunk()).await.ok(),
+            None => None,
+        };
+        if let (Some(project), Some(trunk)) = (&open, trunk.as_deref()) {
+            self.reload_inner(project, trunk).await;
+        } else {
+            let mut state = self.0.state.write().await;
+            state.disabled = disabled;
+            state.app = None;
+            merge_built_in(&mut state);
+            drop(state);
+            (self.0.refresh)();
+        }
+        Ok(())
+    }
+
+    /// Copies the shipped built-in `plugin` into `heiko-plugins` on trunk
+    /// and seeds its approval entry so edits without new capabilities
+    /// activate once tests pass (ADR 0066).
+    pub async fn fork_built_in(&self, plugin: &str) -> anyhow::Result<()> {
+        let _allowing = self.0.allowing.lock().await;
+        let shipped = self
+            .0
+            .built_in
+            .iter()
+            .find(|loaded| loaded.declaration.name == plugin)
+            .cloned()
+            .ok_or_else(|| {
+                anyhow::anyhow!("{plugin} is not a built-in plugin")
+            })?;
+        let name = plugin.to_owned();
+        let paths = match tokio::task::spawn_blocking(move || {
+            crate::built_in::package_paths(&name)
+        })
+        .await?
+        {
+            Ok(paths) => paths,
+            Err(_) => shipped.files.to_paths(),
+        };
+        let project = Project::open_or_init(
+            self.0.root.clone(),
+            self.0.identity.clone(),
+            first_files(),
+        )
+        .await?;
+        let folder = plugin.to_owned();
+        let desc = format!("Fork built-in {plugin}");
+        let trunk = project
+            .run(move |repo| repo.commit_folder_on_trunk(&folder, &paths, &desc))
+            .await?;
+        let mut allowed = read_allowed(&self.0.allowed_path).await;
+        allowed.insert(
+            plugin.to_owned(),
+            Allowed {
+                digest: shipped.digest.clone(),
+                declaration: shipped.declaration.clone(),
+            },
+        );
+        write_allowed(&self.0.allowed_path, &allowed).await;
+        self.reload_inner(&project, &trunk).await;
+        Ok(())
+    }
+
+    /// Removes a built-in override from `heiko-plugins` on trunk, clears
+    /// its approval entry, and restores the shipped built-in (ADR 0066).
+    pub async fn revert_built_in(&self, plugin: &str) -> anyhow::Result<()> {
+        let _allowing = self.0.allowing.lock().await;
+        let is_built_in = self
+            .0
+            .built_in
+            .iter()
+            .any(|loaded| loaded.declaration.name == plugin);
+        anyhow::ensure!(is_built_in, "{plugin} is not a built-in plugin");
+        let project = Project::open(
+            self.0.root.clone(),
+            self.0.identity.clone(),
+        )
+        .await?;
+        let folder = plugin.to_owned();
+        let desc = format!("Revert {plugin} to built-in");
+        let trunk = project
+            .run(move |repo| repo.commit_folder_on_trunk(&folder, &[], &desc))
+            .await?;
+        let mut allowed = read_allowed(&self.0.allowed_path).await;
+        allowed.remove(plugin);
+        write_allowed(&self.0.allowed_path, &allowed).await;
+        self.reload_inner(&project, &trunk).await;
         Ok(())
     }
 
@@ -1895,24 +2053,127 @@ async fn write_allowed(path: &Path, allowed: &BTreeMap<String, Allowed>) {
     }
 }
 
-/// Puts the built-in plugins first among `state`'s, once each.
-fn merge_built_in(state: &mut State) {
-    let names: Vec<String> = state
-        .built_in
-        .iter()
-        .map(|(entry, _)| entry.name.clone())
-        .collect();
-    state
-        .overview
-        .plugins
-        .retain(|entry| !(entry.built_in && names.contains(&entry.name)));
-    state
-        .active
-        .retain(|active| !names.contains(&active.loaded.declaration.name));
-    for (entry, active) in state.built_in.iter().rev() {
-        state.overview.plugins.insert(0, entry.clone());
-        state.active.insert(0, active.clone());
+async fn read_disabled(path: &Path) -> BTreeSet<String> {
+    tokio::fs::read_to_string(path)
+        .await
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+async fn write_disabled(path: &Path, disabled: &BTreeSet<String>) {
+    let text = serde_json::to_string_pretty(disabled).unwrap_or_default();
+    if let Err(error) =
+        heiko_ai::files::write_private_async(path, text.as_bytes()).await
+    {
+        eprintln!(
+            "{}: cannot keep disabled plugins: {error}",
+            crate::NAME
+        );
     }
+}
+
+/// Capabilities `loaded` adds beyond `allowed`. Overriding a built-in
+/// without an existing approval entry always asks the person first, even
+/// when the override declares no capabilities (ADR 0066).
+fn grown_for(
+    name: &str,
+    loaded: &Loaded,
+    allowed: &BTreeMap<String, Allowed>,
+    is_built_in: bool,
+) -> Vec<String> {
+    match allowed.get(name) {
+        Some(allowed) if allowed.digest == loaded.digest => Vec::new(),
+        Some(allowed) => loaded.declaration.grown_from(&allowed.declaration),
+        None => {
+            let mut grown = Vec::new();
+            if is_built_in {
+                grown.push(format!("overriding the built-in `{name}`"));
+            }
+            grown.extend(loaded.declaration.grown_from(&Declaration::default()));
+            grown
+        }
+    }
+}
+
+/// Inserts an active built-in override at its shipped slot order in `active`.
+fn insert_built_in_order(
+    active: &mut Vec<Active>,
+    built_in: &[&str],
+    version: Active,
+) {
+    let target = built_in
+        .iter()
+        .position(|name| *name == version.loaded.declaration.name)
+        .unwrap_or(built_in.len());
+    let at = active
+        .iter()
+        .position(|item| {
+            built_in
+                .iter()
+                .position(|name| *name == item.loaded.declaration.name)
+                .is_none_or(|pos| pos > target)
+        })
+        .unwrap_or(active.len());
+    active.insert(at, version);
+}
+
+/// Merges built-in plugins and trunk overrides in canonical order: built-ins
+/// first (in `built-in.toml` order), then user plugins. Overrides replace
+/// their built-in in-place and fail closed (if Waiting, Failing, Broken, or
+/// Disabled, the shipped built-in is not substituted) (ADR 0066).
+fn merge_built_in(state: &mut State) {
+    let mut trunk_overrides: BTreeMap<String, Entry> = BTreeMap::new();
+    let mut user_entries: Vec<Entry> = Vec::new();
+    for entry in std::mem::take(&mut state.overview.plugins) {
+        if entry.overrides_built_in {
+            trunk_overrides.insert(entry.name.clone(), entry);
+        } else if !entry.built_in {
+            user_entries.push(entry);
+        }
+    }
+    let mut existing_active: BTreeMap<String, Active> =
+        std::mem::take(&mut state.active)
+            .into_iter()
+            .map(|item| (item.loaded.declaration.name.clone(), item))
+            .collect();
+    let mut new_plugins = Vec::new();
+    let mut new_active = Vec::new();
+    for (shipped_entry, shipped_active) in &state.built_in {
+        let name = &shipped_entry.name;
+        let is_disabled = state.disabled.contains(name);
+        if let Some(mut entry) = trunk_overrides.remove(name) {
+            if is_disabled {
+                entry.standing = Standing::Disabled;
+                entry.keeps_earlier = false;
+            } else if matches!(entry.standing, Standing::Active)
+                && let Some(active) = existing_active.remove(name)
+            {
+                new_active.push(active);
+            }
+            new_plugins.push(entry);
+        } else {
+            let mut entry = shipped_entry.clone();
+            if is_disabled {
+                entry.standing = Standing::Disabled;
+            } else {
+                entry.standing = Standing::Active;
+                new_active.push(shipped_active.clone());
+            }
+            new_plugins.push(entry);
+        }
+    }
+    for mut entry in user_entries {
+        if state.disabled.contains(&entry.name) {
+            entry.standing = Standing::Disabled;
+            entry.keeps_earlier = false;
+        } else if let Some(active) = existing_active.remove(&entry.name) {
+            new_active.push(active);
+        }
+        new_plugins.push(entry);
+    }
+    state.overview.plugins = new_plugins;
+    state.active = new_active;
 }
 
 /// What `active`'s `app` keeps in `context`, its tools' folders read

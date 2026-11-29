@@ -314,9 +314,13 @@ pub const PAGE_PARAM: &str = "page";
 pub const REPO_PARAM: &str = "repo";
 
 /// The page's own actions: write a plugin, allow a waiting version
-/// (`{ plugin }`), open a chat (`{ run }`).
+/// (`{ plugin }`), toggle enabled (`{ plugin, enabled }`), fork or revert a
+/// built-in (`{ plugin }`), open a chat (`{ run }`).
 const WRITE: &str = "write";
 const ALLOW: &str = "allow";
+const SET_ENABLED: &str = "set-enabled";
+const FORK_BUILT_IN: &str = "fork-built-in";
+const REVERT_BUILT_IN: &str = "revert-built-in";
 const OPEN_RUN: &str = "open-run";
 
 /// `node`, with each child rewritten first, then itself by `f`.
@@ -2093,6 +2097,30 @@ fn page_action(handle: &Handle, action: &str, args: &Value) {
                 });
             }
         }
+        SET_ENABLED => {
+            if let (Some(plugin), Some(enabled)) =
+                (args["plugin"].as_str(), args["enabled"].as_bool())
+            {
+                handle.act(Act::SetEnabled {
+                    plugin: plugin.to_owned(),
+                    enabled,
+                });
+            }
+        }
+        FORK_BUILT_IN => {
+            if let Some(plugin) = args["plugin"].as_str() {
+                handle.act(Act::ForkBuiltIn {
+                    plugin: plugin.to_owned(),
+                });
+            }
+        }
+        REVERT_BUILT_IN => {
+            if let Some(plugin) = args["plugin"].as_str() {
+                handle.act(Act::RevertBuiltIn {
+                    plugin: plugin.to_owned(),
+                });
+            }
+        }
         OPEN_RUN => {
             if let Some(run) = args["run"].as_str() {
                 handle.open_run(&RunId(run.into()));
@@ -2239,6 +2267,11 @@ fn counts(overview: &Overview) -> Vec<Node> {
             "failing",
             Tone::Bad,
         ),
+        (
+            count(|standing| matches!(standing, Standing::Disabled)),
+            "disabled",
+            Tone::Neutral,
+        ),
     ];
     let mut counts = vec![small(if all == 1 {
         "1 plugin".to_owned()
@@ -2265,6 +2298,7 @@ fn standing_label(standing: &Standing) -> (MarkState, &'static str, Tone) {
         Standing::Broken { .. } => {
             (MarkState::Failing, "does not load", Tone::Bad)
         }
+        Standing::Disabled => (MarkState::Idle, "disabled", Tone::Neutral),
     }
 }
 
@@ -2618,6 +2652,12 @@ fn plugin_row(entry: &Entry) -> [Node; 3] {
         },
         standing_row(entry),
     ];
+    if entry.overrides_built_in {
+        name.push(Node::Stamp {
+            label: "forked built-in".into(),
+            tone: Ink::Neutral,
+        });
+    }
     name.extend(tests_row(entry));
 
     let mut does = Vec::new();
@@ -2725,6 +2765,47 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         },
         standing_row(&found),
     ];
+    let mut controls = vec![Node::Button {
+        label: if matches!(found.standing, Standing::Disabled) {
+            "Enable".into()
+        } else {
+            "Disable".into()
+        },
+        action: SET_ENABLED.into(),
+        args: json!({
+            "plugin": found.name,
+            "enabled": matches!(found.standing, Standing::Disabled),
+        }),
+        kind: Kind::Secondary,
+        icon: None,
+        size: Default::default(),
+        wide: false,
+        detail: None,
+    }];
+    if found.built_in && !found.overrides_built_in {
+        controls.push(Node::Button {
+            label: "Fork built-in".into(),
+            action: FORK_BUILT_IN.into(),
+            args: json!({ "plugin": found.name }),
+            kind: Kind::Secondary,
+            icon: None,
+            size: Default::default(),
+            wide: false,
+            detail: None,
+        });
+    } else if found.overrides_built_in {
+        controls.push(Node::Button {
+            label: "Revert to built-in".into(),
+            action: REVERT_BUILT_IN.into(),
+            args: json!({ "plugin": found.name }),
+            kind: Kind::Secondary,
+            icon: None,
+            size: Default::default(),
+            wide: false,
+            detail: None,
+        });
+    }
+    page.push(Node::row(controls));
     page.extend(tests_row(&found));
     match &found.standing {
         Standing::Waiting { grown } => {
@@ -3234,6 +3315,7 @@ mod tests {
             tests: Vec::new(),
             keeps_earlier: false,
             built_in: false,
+            overrides_built_in: false,
             app: None,
         };
         let overview = Overview {
@@ -3285,6 +3367,7 @@ mod tests {
                 tests: Vec::new(),
                 keeps_earlier: false,
                 built_in: true,
+                overrides_built_in: false,
                 app: Some(app),
             }],
             ..Overview::default()
@@ -3323,6 +3406,7 @@ mod tests {
                 tests: Vec::new(),
                 keeps_earlier: false,
                 built_in: false,
+                overrides_built_in: false,
                 app: None,
             };
         let nav = |label: &str| {
@@ -3362,6 +3446,7 @@ mod tests {
             tests: Vec::new(),
             keeps_earlier: false,
             built_in: false,
+            overrides_built_in: false,
             app: None,
         };
         let overview = Overview {
@@ -3435,6 +3520,7 @@ mod tests {
             tests: Vec::new(),
             keeps_earlier: false,
             built_in: false,
+            overrides_built_in: false,
             app: None,
         };
         let overview = Overview {
@@ -3775,6 +3861,7 @@ mod tests {
                 tests: Vec::new(),
                 keeps_earlier: false,
                 built_in: true,
+                overrides_built_in: false,
                 app: Some(app),
             }],
             ..Overview::default()
@@ -4162,5 +4249,87 @@ mod tests {
                 "reaches() omitted `{expected}`: {listed}"
             );
         }
+    }
+
+    /// Pin (ADR 0066): built-in fork/revert and enable/disable controls
+    /// render appropriately and dispatch the typed host actions.
+    #[test]
+    fn built_in_override_and_disable_ui_actions() {
+        use std::{cell::RefCell, rc::Rc};
+        use heiko_ui_plugin::Request;
+
+        let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
+        let sink = asked.clone();
+        let handle = Handle::new(
+            NAME,
+            Rc::new(move |_, request| sink.borrow_mut().push(request)),
+        );
+        page_action(
+            &handle,
+            SET_ENABLED,
+            &json!({ "plugin": "heiko-titles", "enabled": false }),
+        );
+        page_action(
+            &handle,
+            FORK_BUILT_IN,
+            &json!({ "plugin": "heiko-titles" }),
+        );
+        page_action(
+            &handle,
+            REVERT_BUILT_IN,
+            &json!({ "plugin": "heiko-titles" }),
+        );
+        let acts: Vec<Act> = asked
+            .borrow()
+            .iter()
+            .filter_map(|req| match req {
+                Request::Act(val) => serde_json::from_value(val.clone()).ok(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            acts,
+            [
+                Act::SetEnabled {
+                    plugin: "heiko-titles".into(),
+                    enabled: false,
+                },
+                Act::ForkBuiltIn {
+                    plugin: "heiko-titles".into(),
+                },
+                Act::RevertBuiltIn {
+                    plugin: "heiko-titles".into(),
+                },
+            ]
+        );
+
+        let shipped = Entry {
+            name: "heiko-titles".into(),
+            description: "Names chats.".into(),
+            version: "0.1.0".into(),
+            standing: Standing::Active,
+            declaration: Some(Declaration::named("heiko-titles")),
+            tests: Vec::new(),
+            keeps_earlier: false,
+            built_in: true,
+            overrides_built_in: false,
+            app: None,
+        };
+        let forked = Entry {
+            overrides_built_in: true,
+            standing: Standing::Disabled,
+            ..shipped.clone()
+        };
+        assert_eq!(standing_label(&Standing::Disabled).1, "disabled");
+        let row_json = serde_json::to_value(plugin_row(&forked)).unwrap();
+        assert!(row_json.to_string().contains("forked built-in"));
+        let overview = Overview {
+            plugins: vec![shipped, forked],
+            ..Overview::default()
+        };
+        let counts_json = serde_json::to_value(counts(&overview))
+            .unwrap()
+            .to_string();
+        assert!(counts_json.contains("disabled"));
     }
 }

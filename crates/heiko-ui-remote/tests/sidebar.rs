@@ -80,6 +80,7 @@ fn with_memory(mut catalog: Catalog) -> Catalog {
                 tests: Vec::new(),
                 keeps_earlier: false,
                 built_in: true,
+                overrides_built_in: false,
                 app: None,
             }],
             ..Default::default()

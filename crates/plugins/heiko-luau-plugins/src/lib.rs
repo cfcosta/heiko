@@ -727,6 +727,9 @@ pub enum Standing {
     Failing,
     /// It does not load at trunk: the version before stays active.
     Broken { error: String },
+    /// Explicitly disabled by the person: neither shipped nor overridden
+    /// versions run until re-enabled.
+    Disabled,
 }
 
 /// A plugin of the plugins repository, as the Plugins screen shows it.
@@ -744,10 +747,14 @@ pub struct Entry {
     pub tests: Vec<TestResult>,
     /// An earlier version is active while this one is not.
     pub keeps_earlier: bool,
-    /// It comes with heiko, not from the plugins repository: always active,
-    /// and its name is no repository plugin's.
+    /// It is one of the Luau plugins heiko ships (running as shipped or
+    /// overridden by a fork in the plugins repository, ADR 0066).
     #[serde(default)]
     pub built_in: bool,
+    /// A package in the plugins repository overrides this shipped built-in
+    /// (ADR 0066).
+    #[serde(default)]
+    pub overrides_built_in: bool,
     /// What it keeps of the whole app, as the host last read it (ADR 0050,
     /// gap K); none for a plugin with no `app`.
     #[serde(default)]
@@ -819,6 +826,14 @@ pub enum Act {
     /// the page showed it, and activates it: not when the version waiting
     /// now asks something else.
     Allow { plugin: String, grown: Vec<String> },
+    /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
+    SetEnabled { plugin: String, enabled: bool },
+    /// Copies the shipped built-in `plugin` into the plugins repository so the
+    /// person can customize and override it (ADR 0066).
+    ForkBuiltIn { plugin: String },
+    /// Removes a forked override of built-in `plugin` from the plugins
+    /// repository, restoring the shipped built-in (ADR 0066).
+    RevertBuiltIn { plugin: String },
     /// Draws `plugin`'s settings page (`settings.view`) of `settings`,
     /// its inputs' ids starting with `fields`; the answer is a fetched
     /// tree ([`pane::settings_view`]).

@@ -77,6 +77,7 @@ fn memory_binds_ctrl_2() -> heiko_ui_plugin::PluginValue {
             tests: Vec::new(),
             keeps_earlier: false,
             built_in: true,
+            overrides_built_in: false,
             app: None,
         }],
         ..Default::default()

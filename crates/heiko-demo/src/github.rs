@@ -120,6 +120,7 @@ impl GitHub {
             tests: Vec::new(),
             keeps_earlier: false,
             built_in: true,
+            overrides_built_in: false,
             app: Some(app),
         }
     }

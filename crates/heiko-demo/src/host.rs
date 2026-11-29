@@ -381,6 +381,7 @@ fn luau_built_ins(
         tests: Vec::new(),
         keeps_earlier: false,
         built_in: true,
+        overrides_built_in: false,
         app: match name {
             heiko_luau_plugins::names::SKILLS => Some(skills.clone()),
             heiko_luau_plugins::names::MEMORY => Some(memory_app()),

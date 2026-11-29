@@ -135,6 +135,54 @@ pub fn files(name: &str) -> Result<Files, String> {
     Files::read(&packages::find()?.join(name), PLUGIN)
 }
 
+/// Every file in the shipped built-in folder `name` as `(relative_path, bytes)`
+/// for copying into the person's plugins repository (ADR 0066). It blocks.
+pub fn package_paths(name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let root = packages::find()?.join(name);
+    if !root.is_dir() {
+        return Err(format!("built-in package `{name}` not found on disk"));
+    }
+    fn walk(
+        dir: &Path,
+        prefix: &str,
+        out: &mut Vec<(String, Vec<u8>)>,
+    ) -> Result<(), String> {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|error| format!("{}: {error}", dir.display()))?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|error| format!("{}: {error}", dir.display()))?;
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let rel = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if meta.is_dir() {
+                walk(&path, &rel, out)?;
+            } else if meta.is_file() {
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                out.push((rel, bytes));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(&root, "", &mut out)?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
 /// Loads them before the host starts, so a failure stops agents with its
 /// reason rather than leaving a host without compaction. It blocks: called
 /// from `main`.

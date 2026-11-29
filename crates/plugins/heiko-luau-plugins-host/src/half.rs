@@ -308,14 +308,24 @@ impl HostHalf for LuauPluginsHost {
     ) -> PluginInfo {
         let description = {
             let overview = host.overview().await;
+            let active = overview
+                .plugins
+                .iter()
+                .filter(|entry| matches!(entry.standing, Standing::Active))
+                .count();
             let waiting = overview
                 .plugins
                 .iter()
-                .filter(|entry| !matches!(entry.standing, Standing::Active))
+                .filter(|entry| {
+                    !matches!(
+                        entry.standing,
+                        Standing::Active | Standing::Disabled
+                    )
+                })
                 .count();
             match (overview.plugins.len(), waiting) {
                 (0, _) => "Plugins written in Luau: none yet".to_owned(),
-                (all, 0) => format!("Plugins written in Luau: {all} active"),
+                (_, 0) => format!("Plugins written in Luau: {active} active"),
                 (all, waiting) => {
                     format!(
                         "Plugins written in Luau: {all}, {waiting} need a look"
@@ -384,6 +394,15 @@ impl HostHalf for LuauPluginsHost {
                 }));
             }
             Act::Allow { plugin, grown } => host.allow(&plugin, &grown).await?,
+            Act::SetEnabled { plugin, enabled } => {
+                host.set_enabled(&plugin, enabled).await?;
+            }
+            Act::ForkBuiltIn { plugin } => {
+                host.fork_built_in(&plugin).await?;
+            }
+            Act::RevertBuiltIn { plugin } => {
+                host.revert_built_in(&plugin).await?;
+            }
             Act::Page {
                 plugin,
                 page,
@@ -528,6 +547,7 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
         .unwrap_or_default();
     let note = match &entry.standing {
         Standing::Active => None,
+        Standing::Disabled => Some(Note::new("disabled", Tone::Quiet)),
         Standing::Waiting { .. } => {
             Some(Note::new("waits for you", Tone::Warn))
         }

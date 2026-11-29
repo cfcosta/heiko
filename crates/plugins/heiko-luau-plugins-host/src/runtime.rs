@@ -154,6 +154,23 @@ impl Manifest {
             toml::Value::from(description),
         )
     }
+
+    /// Serializes this manifest back to `heiko.toml` text.
+    pub fn to_toml(&self) -> String {
+        let mut out = format!(
+            "name = {}\nversion = {}\ndescription = {}\n",
+            toml::Value::from(self.name.as_str()),
+            toml::Value::from(self.version.as_str()),
+            toml::Value::from(self.description.as_str()),
+        );
+        if !self.entry.is_empty() {
+            out.push_str(&format!(
+                "entry = {}\n",
+                toml::Value::from(self.entry.as_str())
+            ));
+        }
+        out
+    }
 }
 
 /// What a plugin's folder holds, or an agent's: a package (ADR 0051).
@@ -193,6 +210,26 @@ impl Files {
         } else {
             &self.manifest.entry
         }
+    }
+
+    /// Serializes this package back into `(relative_path, bytes)` entries for
+    /// writing into a repository (e.g. forking a built-in, ADR 0066).
+    pub fn to_paths(&self) -> Vec<(String, Vec<u8>)> {
+        let mut paths = vec![
+            (MANIFEST.to_owned(), self.manifest.to_toml().into_bytes()),
+            (self.entry().to_owned(), self.source.as_bytes().to_vec()),
+        ];
+        for (stem, body) in &self.libs {
+            paths.push((format!("src/{stem}.luau"), body.as_bytes().to_vec()));
+        }
+        for (stem, body) in &self.tests {
+            paths.push((format!("tests/{stem}.luau"), body.as_bytes().to_vec()));
+        }
+        if let Some(readme) = &self.readme {
+            paths.push(("README.md".to_owned(), readme.as_bytes().to_vec()));
+        }
+        paths.sort_by(|a, b| a.0.cmp(&b.0));
+        paths
     }
 
     /// Reads a folder as a `root`. It reads what [`Self::from_paths`] would
