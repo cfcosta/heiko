@@ -8,3 +8,4 @@ mod format;
 mod markdown;
 mod select;
 mod syntax;
+mod terminal_view;

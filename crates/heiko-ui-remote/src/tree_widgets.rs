@@ -22,7 +22,8 @@ use gpui::{
     ParentElement as _,
     rems,
 };
-use heiko_terminal::{Size, TerminalView, ViewOptions};
+use heiko_terminal::Size;
+use heiko_ui_kit::terminal::{TerminalView, ViewOptions};
 use heiko_ui_kit::{
     components::mono,
     theme::{MONO, Theme, Type, theme},

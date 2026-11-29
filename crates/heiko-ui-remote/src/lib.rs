@@ -72,5 +72,5 @@ pub use workspace::{SystemBars, Workspace, WorkspaceEvent};
 pub fn init(cx: &mut App) {
     heiko_ui_kit::init(cx);
     workspace::bind_keys(cx);
-    heiko_terminal::view::bind_keys(cx);
+    heiko_ui_kit::terminal::bind_keys(cx);
 }

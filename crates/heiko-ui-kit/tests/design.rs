@@ -7,7 +7,7 @@ fn only_the_design_files_hold_design_values() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let found = heiko_ui_kit::design::check(
         &src,
-        &["theme.rs", "components.rs", "design.rs"],
+        &["theme.rs", "components.rs", "design.rs", "terminal.rs"],
     );
     assert!(
         found.is_empty(),

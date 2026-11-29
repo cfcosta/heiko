@@ -34,7 +34,6 @@ mod screen;
 mod scroll;
 mod selection;
 mod terminal;
-pub mod view;
 
 // The -sys crate is a direct dependency only to turn on its
 // `pkg-config` feature: the library comes from the Nix flake, never
@@ -70,5 +69,4 @@ pub use crate::{
     scroll::{ScrollTo, Scroller},
     selection::{Point, Selection, text_of},
     terminal::{Options, Scroll, Size, Terminal},
-    view::{TerminalEvent, TerminalView, ViewOptions},
 };

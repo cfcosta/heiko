@@ -23,7 +23,8 @@ use gpui::{
     rgb,
     size,
 };
-use heiko_terminal::{Command, Event, TerminalView, ViewOptions, view};
+use heiko_terminal::{Command, Event};
+use heiko_ui_kit::terminal::{self as view, TerminalView, ViewOptions};
 
 const DEMO: &str = r#"
 printf '\033[1;32m   Compiling\033[0m demo v0.1.0\n'

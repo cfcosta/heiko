@@ -15,15 +15,12 @@ use gpui::{
     rems,
 };
 use hegel::{TestCase, generators as gs};
-use heiko_terminal::{
-    Options,
-    ScrollTo,
-    Size,
-    Terminal,
+use heiko_terminal::{Options, ScrollTo, Size, Terminal, text_of};
+use heiko_ui_kit::terminal::{
+    self as view,
+    Copy,
     TerminalView,
     ViewOptions,
-    text_of,
-    view::{self, Copy},
 };
 
 /// The test platform's font is 0.6 em wide per cell: at 10 px (0.625 rem at the default rem size), cells

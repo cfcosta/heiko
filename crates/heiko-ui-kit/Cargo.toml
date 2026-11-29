@@ -35,9 +35,15 @@ tree-sitter-typescript.workspace = true
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.7", features = [
+  "wayland",
+  "x11",
+  "font-kit",
+] }
 hegeltest.workspace = true
 serde_json.workspace = true
 similar.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [[test]]
 name = "tests"

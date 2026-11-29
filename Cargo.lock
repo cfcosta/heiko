@@ -4867,8 +4867,6 @@ dependencies = [
 name = "heiko-terminal"
 version = "0.1.0"
 dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
  "hegeltest",
  "libc",
  "libghostty-vt",
@@ -5010,6 +5008,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-pre",
+ "gpui-pre-platform",
  "hegeltest",
  "heiko-terminal",
  "heiko-ui-data",
@@ -5019,6 +5018,7 @@ dependencies = [
  "serde_json",
  "similar",
  "statig",
+ "tokio",
  "tree-sitter-bash",
  "tree-sitter-go",
  "tree-sitter-highlight",

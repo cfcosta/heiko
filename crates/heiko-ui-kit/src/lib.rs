@@ -15,6 +15,7 @@ pub mod markdown;
 pub mod prose;
 pub mod select;
 pub mod syntax;
+pub mod terminal;
 pub mod theme;
 
 use gpui::App;

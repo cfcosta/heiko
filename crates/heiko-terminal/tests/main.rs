@@ -5,4 +5,3 @@
 mod drawing;
 mod run;
 mod terminal;
-mod view;

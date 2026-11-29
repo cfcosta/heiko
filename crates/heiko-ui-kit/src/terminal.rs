@@ -66,15 +66,24 @@ use gpui::{
     size,
 };
 
-use crate::{
-    error::Error,
+use heiko_terminal::{
+    Cursor,
+    CursorShape,
+    Error,
+    Line,
+    Options,
+    Palette,
+    Point,
+    Rgb,
+    ScrollTo,
+    Scroller,
+    Selection,
+    Size,
+    Terminal,
+    Underline,
     glyph::{Arms, Glyph, Weight},
     layout::{RowLayout, char_at, layout},
-    palette::Palette,
-    screen::{Cursor, CursorShape, Line, Rgb, Underline},
-    scroll::{ScrollTo, Scroller},
-    selection::{Point, Selection, text_of},
-    terminal::{Options, Size, Terminal},
+    text_of,
 };
 
 actions!(
@@ -768,7 +777,13 @@ impl Render for TerminalView {
 }
 
 fn hsla(color: Rgb) -> Hsla {
-    Rgba::from(color).into()
+    Rgba {
+        r: f32::from(color.r) / 255.0,
+        g: f32::from(color.g) / 255.0,
+        b: f32::from(color.b) / 255.0,
+        a: 1.0,
+    }
+    .into()
 }
 
 fn prepaint(
@@ -1108,22 +1123,5 @@ fn paint_arms(
                 quad(cx + *offset - half, y0, cx + *offset + half, y1);
             }
         }
-    }
-}
-
-impl From<Rgb> for Rgba {
-    fn from(color: Rgb) -> Self {
-        Rgba {
-            r: f32::from(color.r) / 255.0,
-            g: f32::from(color.g) / 255.0,
-            b: f32::from(color.b) / 255.0,
-            a: 1.0,
-        }
-    }
-}
-
-impl From<Rgb> for Hsla {
-    fn from(color: Rgb) -> Self {
-        Rgba::from(color).into()
     }
 }

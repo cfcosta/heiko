@@ -9,10 +9,8 @@ license.workspace = true
 publish.workspace = true
 
 # No other heiko crate: this one is reusable on its own
-# (docs/decisions/0010-terminal-rendering.md).
+# (docs/decisions/0010-terminal-rendering.md, ADR 0055).
 [dependencies]
-# The same spec as heiko-ui's.
-gpui = { package = "gpui-pre", version = "=0.3.7" }
 libc.workspace = true
 libghostty-vt.workspace = true
 libghostty-vt-sys.workspace = true
@@ -21,14 +19,6 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "process"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
-# Only the example opens a window; an app picks its own platform, and a
-# phone's is not this one.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.7", features = [
-  "wayland",
-  "x11",
-  "font-kit",
-] }
 hegeltest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
