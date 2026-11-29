@@ -95,17 +95,21 @@ impl Schedule {
     /// The first time it is due after `after`.
     pub fn first_after(&self, after: i64, clock: &dyn Clock) -> i64 {
         match self {
-            Self::Every(seconds) => after + seconds,
+            Self::Every(seconds) => after.saturating_add(*seconds),
             Self::At { seconds, days } => {
                 let midnight = clock::midnight(clock, after);
                 (0..8)
-                    .map(|day| midnight + day * DAY + seconds)
+                    .map(|day| {
+                        midnight
+                            .saturating_add(day * DAY)
+                            .saturating_add(*seconds)
+                    })
                     .find(|due| {
                         *due > after
                             && (days.is_empty()
                                 || days.contains(&clock::weekday(clock, *due)))
                     })
-                    .unwrap_or(after + DAY)
+                    .unwrap_or_else(|| after.saturating_add(DAY))
             }
         }
     }
@@ -115,8 +119,10 @@ impl Schedule {
     pub fn after_firing(&self, due: i64, now: i64, clock: &dyn Clock) -> i64 {
         match self {
             Self::Every(seconds) => {
-                let missed = (now - due).max(0) / seconds;
-                due + (missed + 1) * seconds
+                let missed = now.saturating_sub(due).max(0) / seconds;
+                due.saturating_add(
+                    missed.saturating_add(1).saturating_mul(*seconds),
+                )
             }
             Self::At { .. } => self.first_after(now.max(due), clock),
         }
@@ -313,5 +319,47 @@ mod tests {
         if !days.is_empty() && days.len() < 7 {
             tc.event("some days");
         }
+    }
+
+    #[test]
+    fn huge_duration_does_not_overflow_schedule() {
+        let clock = FakeClock::new(1_760_000_000, 3600);
+        let sched = Schedule::repeating(&When::Every {
+            every: "9223372036854775807s".into(),
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(sched.first_after(1_760_000_000, &clock), i64::MAX);
+        assert_eq!(
+            sched.after_firing(0, 1_760_000_000, &clock),
+            i64::MAX
+        );
+    }
+
+    #[hegel::test(test_cases = 300)]
+    fn first_after_and_after_firing_never_overflow(tc: hegel::TestCase) {
+        let now = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![
+                i64::MIN,
+                0,
+                1_760_000_000,
+                i64::MAX - 60,
+                i64::MAX,
+            ]),
+            gs::integers::<i64>(),
+        ));
+        let due = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![i64::MIN, 0, 1_760_000_000, i64::MAX]),
+            gs::integers::<i64>(),
+        ));
+        let seconds = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![SHORTEST, 3600, LONGEST, i64::MAX]),
+            gs::integers::<i64>().min_value(SHORTEST),
+        ));
+        let clock = FakeClock::new(now, 0);
+        let sched = Schedule::Every(seconds);
+        let next = sched.first_after(now, &clock);
+        assert!(next >= now);
+        let _ = sched.after_firing(due, now, &clock);
     }
 }

@@ -88,7 +88,10 @@ impl Stretch {
 /// The number of the call at `index`: how many calls there are since
 /// the person's last message, it included.
 pub fn step(items: &[Item], index: usize) -> usize {
-    items[..=index.min(items.len().saturating_sub(1))]
+    if items.is_empty() {
+        return 0;
+    }
+    items[..=index.min(items.len() - 1)]
         .iter()
         .rev()
         .take_while(|item| !matches!(item, Item::User(_)))
@@ -272,5 +275,33 @@ mod tests {
         card.tool = "mcp__linear__create_issue".into();
         card.data = Arc::new(CallData::default());
         assert_eq!(kind(&card), Some(ToolKind::Reach));
+    }
+
+    #[test]
+    fn step_on_empty_items_returns_zero() {
+        assert_eq!(step(&[], 0), 0);
+        assert_eq!(step(&[], 42), 0);
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn step_never_panics_for_any_slice_and_index(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let len = tc.draw(gs::integers::<usize>().max_value(16));
+        let mut items = Vec::with_capacity(len);
+        for _ in 0..len {
+            let kind = tc.draw(gs::integers::<u8>().max_value(2));
+            items.push(match kind {
+                0 => Item::User("u".into()),
+                1 => done("read"),
+                _ => Item::Text("t".into()),
+            });
+        }
+        let index = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![0usize, 1, len, len + 1, usize::MAX]),
+            gs::integers::<usize>().max_value(32),
+        ));
+        let count = step(&items, index);
+        assert!(count <= items.len());
     }
 }

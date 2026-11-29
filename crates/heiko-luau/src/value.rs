@@ -20,12 +20,53 @@ use crate::result::Item;
 /// cycles.
 pub const MAX_DEPTH: usize = 128;
 
+/// Maximum JSON values produced by a single [`from_lua`] call, capping
+/// exponential shared-table DAGs that stay under [`MAX_DEPTH`].
+pub const MAX_NODES: usize = 250_000;
+
+/// Maximum string and object-key bytes produced by a single [`from_lua`]
+/// call.
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// How far past its entry count an array's keys may reach (its holes
 /// become `null`).
 const MAX_HOLES: usize = 1024;
 
 /// The largest integer a double holds exactly.
 const SAFE_INTEGER: f64 = 9_007_199_254_740_992.0;
+
+struct Budget {
+    nodes: usize,
+    bytes: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self {
+            nodes: MAX_NODES,
+            bytes: MAX_BYTES,
+        }
+    }
+
+    fn take_nodes(&mut self, count: usize) -> Result<(), String> {
+        self.nodes = self.nodes.checked_sub(count).ok_or_else(|| {
+            format!(
+                "a value expands to more than {MAX_NODES} JSON nodes \
+                 (is a table shared exponentially?)"
+            )
+        })?;
+        Ok(())
+    }
+
+    fn take_bytes(&mut self, count: usize) -> Result<(), String> {
+        self.bytes = self.bytes.checked_sub(count).ok_or_else(|| {
+            format!(
+                "a value expands to more than {MAX_BYTES} bytes of JSON text"
+            )
+        })?;
+        Ok(())
+    }
+}
 
 /// `value` as a Luau value.
 pub fn to_lua(lua: &Lua, value: &Value) -> mlua::Result<LuaValue> {
@@ -54,23 +95,34 @@ pub fn to_lua(lua: &Lua, value: &Value) -> mlua::Result<LuaValue> {
 
 /// `value` as JSON, or why it has none.
 pub fn from_lua(lua: &Lua, value: &LuaValue) -> Result<Value, String> {
-    convert(lua, value, 0)
+    let mut budget = Budget::new();
+    convert(lua, value, 0, &mut budget)
 }
 
-fn convert(lua: &Lua, value: &LuaValue, depth: usize) -> Result<Value, String> {
+fn convert(
+    lua: &Lua,
+    value: &LuaValue,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<Value, String> {
     if depth > MAX_DEPTH {
         return Err(format!(
             "a table nests deeper than {MAX_DEPTH} levels (is it cyclic?)"
         ));
     }
+    budget.take_nodes(1)?;
     match value {
         LuaValue::Nil => Ok(Value::Null),
         LuaValue::LightUserData(data) if data.0.is_null() => Ok(Value::Null),
         LuaValue::Boolean(b) => Ok(Value::Bool(*b)),
         LuaValue::Integer(i) => Ok(number(*i as f64)),
         LuaValue::Number(n) => Ok(number(*n)),
-        LuaValue::String(s) => Ok(Value::String(s.to_string_lossy())),
-        LuaValue::Table(table) => table_to_json(lua, table, depth),
+        LuaValue::String(s) => {
+            let text = s.to_string_lossy();
+            budget.take_bytes(text.len())?;
+            Ok(Value::String(text))
+        }
+        LuaValue::Table(table) => table_to_json(lua, table, depth, budget),
         other => {
             Err(format!("a {} cannot be encoded as JSON", other.type_name()))
         }
@@ -93,12 +145,19 @@ fn table_to_json(
     lua: &Lua,
     table: &Table,
     depth: usize,
+    budget: &mut Budget,
 ) -> Result<Value, String> {
     let marked = table
         .metatable()
         .is_some_and(|meta| meta == lua.array_metatable());
     let mut entries = Vec::new();
     for pair in table.pairs::<LuaValue, LuaValue>() {
+        if entries.len() >= budget.nodes {
+            return Err(format!(
+                "a value expands to more than {MAX_NODES} JSON nodes \
+                 (is a table shared exponentially?)"
+            ));
+        }
         entries.push(pair.map_err(|error| error.to_string())?);
     }
     let length = entries.len();
@@ -121,9 +180,10 @@ fn table_to_json(
                 return Err("an array table is too sparse to encode".into());
             }
             if i > items.len() {
+                budget.take_nodes(i - items.len())?;
                 items.resize(i, Value::Null);
             }
-            items[i - 1] = convert(lua, item, depth + 1)?;
+            items[i - 1] = convert(lua, item, depth + 1, budget)?;
             extent = extent.max(i);
         }
         items.truncate(extent);
@@ -145,7 +205,8 @@ fn table_to_json(
                 ));
             }
         };
-        keyed.push((key, convert(lua, item, depth + 1)?));
+        budget.take_bytes(key.len())?;
+        keyed.push((key, convert(lua, item, depth + 1, budget)?));
     }
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
     // `1` and `"1"` are two keys in Luau and one in JSON: refused, not
@@ -184,5 +245,123 @@ pub fn item(lua: &Lua, value: &LuaValue) -> Result<Item, String> {
     match value {
         LuaValue::String(s) => Ok(Item::Text(s.to_string_lossy())),
         other => Ok(Item::Json(from_lua(lua, other)?.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+    use mlua::StdLib;
+
+    use super::*;
+
+    fn measure(value: &Value) -> (usize, usize) {
+        match value {
+            Value::Null | Value::Bool(_) | Value::Number(_) => (1, 0),
+            Value::String(s) => (1, s.len()),
+            Value::Array(items) => {
+                let mut nodes = 1usize;
+                let mut bytes = 0usize;
+                for item in items {
+                    let (n, b) = measure(item);
+                    nodes += n;
+                    bytes += b;
+                }
+                (nodes, bytes)
+            }
+            Value::Object(map) => {
+                let mut nodes = 1usize;
+                let mut bytes = 0usize;
+                for (k, v) in map {
+                    let (n, b) = measure(v);
+                    nodes += n;
+                    bytes += k.len() + b;
+                }
+                (nodes, bytes)
+            }
+        }
+    }
+
+    #[test]
+    fn shared_table_dag_fails_within_budget() {
+        let lua = Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
+            .unwrap();
+        let val: LuaValue = lua
+            .load(
+                "local t = {}; for i = 1, 30 do t = { a = t, b = t } end; return t",
+            )
+            .eval()
+            .unwrap();
+        let err = from_lua(&lua, &val).unwrap_err();
+        assert!(err.contains("JSON nodes"), "unexpected error: {err}");
+
+        // Shared large string DAG exceeding MAX_BYTES while staying under MAX_NODES.
+        let val: LuaValue = lua
+            .load(
+                "local s = string.rep('x', 65536); \
+                 local t = {}; \
+                 for i = 1, 300 do t[i] = s end; \
+                 return t",
+            )
+            .eval()
+            .unwrap();
+        let err = from_lua(&lua, &val).unwrap_err();
+        assert!(err.contains("bytes of JSON text"), "unexpected error: {err}");
+    }
+
+    #[hegel::test(test_cases = 150)]
+    fn random_luau_dags_respect_node_and_byte_budgets(tc: hegel::TestCase) {
+        let lua = Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
+            .unwrap();
+        let layers = tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
+        let base_str_len =
+            tc.draw(gs::integers::<usize>().min_value(0).max_value(2048));
+        let leaf = lua
+            .create_string("a".repeat(base_str_len))
+            .unwrap();
+        let mut nodes: Vec<(LuaValue, usize, usize)> =
+            vec![(LuaValue::String(leaf), 1, base_str_len)];
+
+        for _ in 0..layers {
+            let fanout =
+                tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+            let is_array = tc.draw(gs::booleans());
+            let table = lua.create_table().unwrap();
+            let mut total_nodes = 1usize;
+            let mut total_bytes = 0usize;
+            for i in 0..fanout {
+                let idx = tc.draw(
+                    gs::integers::<usize>().max_value(nodes.len() - 1),
+                );
+                let (child, cn, cb) = &nodes[idx];
+                if is_array {
+                    table.raw_set(i + 1, child.clone()).unwrap();
+                } else {
+                    let key = format!("k{i}");
+                    total_bytes = total_bytes.saturating_add(key.len());
+                    table.raw_set(key, child.clone()).unwrap();
+                }
+                total_nodes = total_nodes.saturating_add(*cn);
+                total_bytes = total_bytes.saturating_add(*cb);
+            }
+            nodes.push((LuaValue::Table(table), total_nodes, total_bytes));
+        }
+
+        let (root, expected_nodes, expected_bytes) = nodes.last().unwrap();
+        match from_lua(&lua, root) {
+            Ok(json) => {
+                let (actual_nodes, actual_bytes) = measure(&json);
+                assert!(actual_nodes <= MAX_NODES);
+                assert!(actual_bytes <= MAX_BYTES);
+                assert_eq!(actual_nodes, *expected_nodes);
+                assert_eq!(actual_bytes, *expected_bytes);
+            }
+            Err(_) => {
+                assert!(
+                    *expected_nodes > MAX_NODES || *expected_bytes > MAX_BYTES,
+                    "refused DAG within budget: nodes={expected_nodes}, bytes={expected_bytes}"
+                );
+            }
+        }
     }
 }

@@ -595,10 +595,13 @@ fn requires(source: &str) -> std::collections::BTreeSet<String> {
     };
     while at < bytes.len() {
         let byte = bytes[at];
-        if source[at..].starts_with("--") {
+        if bytes[at..].starts_with(b"--") {
             at = match string(at + 2) {
                 Some((_, end)) if bytes[at + 2] == b'[' => end,
-                _ => source[at..].find('\n').map_or(bytes.len(), |n| at + n),
+                _ => bytes[at..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(bytes.len(), |n| at + n),
             };
         } else if let Some((_, end)) = string(at) {
             at = end;
@@ -2799,4 +2802,48 @@ async fn execute(
     command: &crate::actor::Command,
 ) -> Result<Vec<Value>, String> {
     host.command(&command.op, &command.args).await
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    #[test]
+    fn requires_handles_utf8_bom_and_non_ascii_without_panicking() {
+        let src = "\u{feff}local é = 'αβγ'\n-- résumé\nlocal x = require(\"helper\")\nlocal y = require 'other'\nlocal z = require [[third]]";
+        let found = requires(src);
+        assert!(found.contains("helper"));
+        assert!(found.contains("other"));
+        assert!(found.contains("third"));
+        assert_eq!(found.len(), 3);
+
+        // Unterminated strings/comments with non-ASCII bytes and escapes.
+        let _ = requires("\u{feff}\"\\é");
+        let _ = requires("🦀--[=[é");
+    }
+
+    #[hegel::test(test_cases = 300)]
+    fn requires_never_panics_on_arbitrary_utf8_and_extracts_valid_calls(
+        tc: hegel::TestCase,
+    ) {
+        let noise = tc.draw(gs::text().max_size(120));
+        let prefix = tc.draw(gs::sampled_from(vec![
+            "",
+            "\u{feff}",
+            "é🦀",
+            "-- comment\n",
+            "local a = \"\\é\"\n",
+        ]));
+        let suffix = tc.draw(gs::text().max_size(60));
+        let _ = requires(&format!("{prefix}{noise}{suffix}"));
+
+        // When a clean top-level `require("target")` follows arbitrary
+        // non-ASCII identifier/comment noise on a new line, it is extracted.
+        let safe_comment = noise.replace(['\r', '\n'], " ");
+        let with_call = format!("{prefix}-- {safe_comment}\nlocal m = require(\"mod_a\")\n");
+        let found = requires(&with_call);
+        assert!(found.contains("mod_a"), "missed require in {with_call:?}");
+    }
 }

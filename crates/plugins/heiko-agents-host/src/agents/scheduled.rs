@@ -105,19 +105,29 @@ impl Agents {
                 let seconds = schedule::duration(&after).ok_or_else(|| {
                     format!("`{after}` is not a duration, like \"2h\"")
                 })?;
-                let at = now + seconds;
+                if seconds > LONGEST {
+                    return Err("A year ahead is the furthest".into());
+                }
+                let at = now
+                    .checked_add(seconds)
+                    .ok_or_else(|| "A year ahead is the furthest".to_owned())?;
                 (When::Once { at }, at)
             }
             (None, Some(on), None, None) => {
                 let at = clock::parse_local(clock, &on).ok_or_else(|| {
                     format!(
                         "`{on}` is not a local date and time, like \"{}\"",
-                        clock::local(clock, now + 86_400)
+                        clock::local(clock, now.saturating_add(86_400))
                     )
                 })?;
                 (When::Once { at }, at)
             }
             (None, None, Some(every), None) => {
+                if schedule::duration(&every)
+                    .is_some_and(|seconds| seconds > LONGEST)
+                {
+                    return Err("A year ahead is the furthest".into());
+                }
                 let when = When::Every { every };
                 let first = Schedule::repeating(&when)?
                     .expect("repeats")
@@ -141,14 +151,14 @@ impl Agents {
             }
         };
         if let When::Once { .. } = when
-            && next < now + SHORTEST
+            && next < now.saturating_add(SHORTEST)
         {
             return Err(format!(
                 "That is {}: a minute from now is the soonest",
                 clock::local(clock, next)
             ));
         }
-        if next > now + LONGEST
+        if next > now.saturating_add(LONGEST)
             || matches!(&when, When::Every { every }
                 if schedule::duration(every).is_some_and(|every| every > LONGEST))
         {

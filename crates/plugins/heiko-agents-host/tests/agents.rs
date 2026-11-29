@@ -1286,6 +1286,14 @@ fn a_schedule_it_cannot_keep_is_refused_and_says_why() {
         refused("x", json!({ "at": "09:00", "days": ["Someday"] }))
             .contains("not a day")
     );
+    assert!(
+        refused("x", json!({ "in": "9223372036854775807s" }))
+            .contains("A year ahead")
+    );
+    assert!(
+        refused("x", json!({ "every": "9223372036854775807s" }))
+            .contains("A year ahead")
+    );
     let empty: heiko_agents_host::Plan =
         serde_json::from_value(json!({ "name": "x", "note": " ", "in": "1h" }))
             .unwrap();

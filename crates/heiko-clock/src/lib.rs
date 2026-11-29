@@ -103,7 +103,7 @@ pub fn time_of_day(text: &str) -> Option<i64> {
 
 /// The local day `at` falls on, counted from 1970-01-01.
 fn local_days(at: i64, offset: i32) -> i64 {
-    (at + i64::from(offset)).div_euclid(DAY)
+    at.saturating_add(i64::from(offset)).div_euclid(DAY)
 }
 
 /// The local day `at` falls on, as `YYYY-MM-DD`.
@@ -183,7 +183,7 @@ pub fn weekday(clock: &dyn Clock, at: i64) -> usize {
 /// `at` as the host's local date and time, `YYYY-MM-DD HH:MM`: how an
 /// agent reads and writes a time of its own schedules.
 pub fn local(clock: &dyn Clock, at: i64) -> String {
-    let local = at + i64::from(clock.offset(at));
+    let local = at.saturating_add(i64::from(clock.offset(at)));
     let (year, month, day) = civil(local.div_euclid(DAY));
     let second = local.rem_euclid(DAY);
     format!(
@@ -719,5 +719,50 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
+    }
+
+    #[test]
+    fn i64_max_with_positive_offset_does_not_overflow() {
+        let clock = FakeClock::new(i64::MAX, 3600);
+        assert!(!local(&clock, i64::MAX).is_empty());
+        assert!(!day(&clock, i64::MAX).is_empty());
+        assert!(weekday(&clock, i64::MAX) < 7);
+
+        let clock_min = FakeClock::new(i64::MIN, -3600);
+        assert!(!local(&clock_min, i64::MIN).is_empty());
+        assert!(!day(&clock_min, i64::MIN).is_empty());
+        assert!(weekday(&clock_min, i64::MIN) < 7);
+    }
+
+    #[hegel::test(test_cases = 300)]
+    fn extreme_timestamps_and_offsets_never_overflow(tc: TestCase) {
+        let at = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![
+                i64::MIN,
+                i64::MIN + 1,
+                -86_400,
+                0,
+                1_760_000_000,
+                i64::MAX - 86_400,
+                i64::MAX - 1,
+                i64::MAX,
+            ]),
+            gs::integers::<i64>(),
+        ));
+        let offset = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![
+                i32::MIN,
+                -14 * 3600,
+                0,
+                14 * 3600,
+                i32::MAX,
+            ]),
+            gs::integers::<i32>(),
+        ));
+        let clock = FakeClock::new(at, offset);
+        let _ = local(&clock, at);
+        let _ = day(&clock, at);
+        let _ = stamp(at);
+        assert!(weekday(&clock, at) < 7);
     }
 }
