@@ -122,13 +122,31 @@ pub fn midnight(clock: &dyn Clock, at: i64) -> i64 {
     let wall = days * DAY;
     let in_day = |time: i64| local_days(time, clock.offset(time)) >= days;
     let guess = wall - i64::from(clock.offset(at));
-    let midnight = wall - i64::from(clock.offset(guess));
-    if midnight + i64::from(clock.offset(midnight)) == wall {
+    let mut midnight = wall - i64::from(clock.offset(guess));
+    // When clocks fall back onto 00:00, `midnight` can land on the second
+    // 00:00 while `midnight - 1` is already on `days`; step back to the
+    // earlier offset so we return the first instant of the day.
+    if in_day(midnight - 1) {
+        let earlier = wall - i64::from(clock.offset(midnight - 1));
+        if earlier < midnight {
+            midnight = earlier;
+        }
+    }
+    if midnight + i64::from(clock.offset(midnight)) == wall
+        && !in_day(midnight - 1)
+    {
         return midnight;
     }
-    // No 00:00 that day: the day began between the guess, still the
-    // day before, and the second guess, which is that day.
-    let (mut before, mut after) = (guess.min(midnight), guess.max(midnight));
+    // No 00:00 that day (or a transition crossing midnight): binary search
+    // for the first instant of `days`.
+    let mut before = guess.min(midnight);
+    let mut after = guess.max(midnight);
+    if in_day(before) {
+        before = wall - DAY;
+    }
+    if !in_day(after) {
+        after = at;
+    }
     if in_day(before) || !in_day(after) {
         return midnight;
     }
@@ -586,6 +604,21 @@ mod tests {
         let at = days * DAY + 12 * 3600;
         assert_eq!(midnight(&clock, at), days * DAY - 3600);
         assert_eq!(local(&clock, midnight(&clock, at)), "2026-03-29 00:00");
+    }
+
+    /// When clocks fall back onto 00:00, the day began at the first 00:00
+    /// (under the pre-transition offset), not the repeated second 00:00.
+    #[test]
+    fn midnight_picks_first_instant_when_clocks_fall_back_onto_midnight() {
+        let clock = StepClock {
+            change: 0,
+            before: 3600,
+            after: 0,
+        };
+        assert_eq!(midnight(&clock, 0), -3600);
+        assert_eq!(day(&clock, -3600), "1970-01-01");
+        assert_ne!(day(&clock, -3601), "1970-01-01");
+        assert_eq!(local(&clock, -3600), "1970-01-01 00:00");
     }
 
     /// Under a clock that changes once: a local time reads back as a
