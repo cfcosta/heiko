@@ -669,10 +669,22 @@ fn a_forge_reads_its_own_urls() {
             "{url}"
         );
     }
+    // Non-GitHub forge owners (underscores, dots, >39 chars) are accepted.
+    let long_owner = format!("org_name.v2_{}", "a".repeat(40));
+    assert_eq!(
+        repository_of(
+            "git.home.lan",
+            &format!("https://git.home.lan/{long_owner}/heiko.git")
+        )
+        .as_deref(),
+        Some(format!("{long_owner}/heiko").as_str())
+    );
     for url in [
         "https://git.home.lan.evil/me/heiko",
         "https://git.home.lan/me",
         "https://git.home.lan/me/heiko/extra",
+        "https://git.home.lan/../heiko",
+        "https://git.home.lan/-bad/heiko",
         "git@other:me/heiko.git",
     ] {
         assert_eq!(repository_of("git.home.lan", url), None, "{url}");

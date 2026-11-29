@@ -632,9 +632,13 @@ pub fn repository_of(host: &str, url: &str) -> Option<String> {
     let (owner, name) = path.split_once('/')?;
     let name = name.strip_suffix(".git").unwrap_or(name);
     let owner_ok = !owner.is_empty()
-        && owner.len() <= 39
+        && owner.len() <= 255
+        && owner != "."
+        && owner != ".."
         && !owner.starts_with('-')
-        && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        && owner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     let name_ok = !name.is_empty()
         && name != "."
         && name != ".."

@@ -222,8 +222,10 @@ impl Updated {
     }
 }
 
-/// The plugin name a run's links are stored under ([`Link`]).
-pub const WORKSPACE_PLUGIN: &str = "heiko-vcs";
+/// The record namespace under which the active `heiko.vcs` slot filler
+/// stores a run's [`Link`] records: the slot's own name, independent of
+/// which plugin fills `heiko.vcs`.
+pub const WORKSPACE_PLUGIN: &str = "heiko.vcs";
 
 /// A turn, and the commit that holds the files it left. Stored as the
 /// plugin's record after each turn, and for each change a landing

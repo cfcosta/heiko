@@ -184,18 +184,29 @@ impl Roles {
         }
     }
 
-    /// The color a plugin's name is written in, where it speaks.
+    /// The color a plugin's name is written in, where it speaks: a
+    /// deterministic accent from the theme's plugin palette for any
+    /// non-empty plugin name, treating built-in and user plugins alike.
     pub fn plugin(&self, name: &str) -> Option<Hsla> {
-        Some(match name {
-            "heiko-reasoning" => self.reasoning,
-            "heiko-memory" => self.memory,
-            "heiko-constitution" => self.rules,
-            "heiko-mcp" => self.mcp,
-            "heiko-compaction" | "heiko-fast-compaction" => self.look,
-            "heiko-codemode" => self.run,
-            "heiko-ask" => self.agent,
-            _ => return None,
-        })
+        if name.is_empty() {
+            return None;
+        }
+        let palette = [
+            self.reasoning,
+            self.memory,
+            self.rules,
+            self.mcp,
+            self.look,
+            self.run,
+            self.agent,
+        ];
+        // FNV-1a 64-bit: stable across runs and platforms.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in name.bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        Some(palette[(hash as usize) % palette.len()])
     }
 
     /// The color a tool of `kind` has its name written in.
@@ -755,5 +766,49 @@ mod tests {
         let under = t.under(t.roles.memory);
         assert_eq!(under.h, t.roles.memory.h);
         assert!(under.l < t.roles.memory.l / 2.);
+    }
+
+    #[test]
+    fn roles_plugin_colors_any_non_empty_plugin_deterministically() {
+        let t = Theme::tokyo_night();
+        assert_eq!(t.roles.plugin(""), None);
+        let a = t.roles.plugin("custom-user-plugin").unwrap();
+        assert_eq!(t.roles.plugin("custom-user-plugin"), Some(a));
+        let palette = [
+            t.roles.reasoning,
+            t.roles.memory,
+            t.roles.rules,
+            t.roles.mcp,
+            t.roles.look,
+            t.roles.run,
+            t.roles.agent,
+        ];
+        assert!(palette.contains(&a));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn roles_plugin_always_maps_non_empty_names_into_palette(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let t = Theme::tokyo_night();
+        let palette = [
+            t.roles.reasoning,
+            t.roles.memory,
+            t.roles.rules,
+            t.roles.mcp,
+            t.roles.look,
+            t.roles.run,
+            t.roles.agent,
+        ];
+        let name: String = tc.draw(gs::text().max_size(64));
+        match t.roles.plugin(&name) {
+            None => assert!(name.is_empty()),
+            Some(color) => {
+                assert!(!name.is_empty());
+                assert!(palette.contains(&color));
+                assert_eq!(t.roles.plugin(&name), Some(color));
+            }
+        }
     }
 }

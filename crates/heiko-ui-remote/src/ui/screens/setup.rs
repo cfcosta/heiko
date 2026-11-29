@@ -408,7 +408,7 @@ fn welcome_picture(t: &Theme) -> Div {
         .child(at(0., 161.).child(service_square(SIDE, Some("2"), false, t)))
         .child(at(362., 161.).child(service_square(SIDE, Some("1"), false, t)))
         .child(at(251., 21.).child(mono("repositories", Type::CAPTION, t.dim)))
-        .child(name(29., 229., "GitHub", t.dim))
+        .child(name(29., 229., "forge", t.dim))
         .child(name(391., 229., "your plan", t.dim))
         .child(name(210., 256., "heiko", t.text))
 }
@@ -533,7 +533,7 @@ fn picture(
                         link.above.clone().map(SharedString::from),
                         link.below.clone().map(SharedString::from),
                     ),
-                    "ChatGPT",
+                    view.title.clone(),
                     compact,
                     t,
                 )),
@@ -710,14 +710,14 @@ fn welcome(
 ) -> Div {
     let motion = &ws.setup_motion;
     let steps = [
-        ("Connect ChatGPT", "Runs use your ChatGPT plan."),
+        ("Connect a provider", "Runs use your configured model plan."),
         (
-            "Sign in with GitHub",
+            "Connect a forge",
             "Clone what you pick, open pull requests.",
         ),
         (
             "Pick repositories",
-            "Cloned into heiko's storage, versioned with jj.",
+            "Cloned into heiko's storage, with every turn versioned.",
         ),
     ];
     let rows = steps
@@ -731,9 +731,8 @@ fn welcome(
             motion,
             (
                 "Coding agents on your repositories",
-                "heiko runs agents on the repositories you choose, on your \
-                 ChatGPT plan. Every turn is a change you can go back to, \
-                 fork or compare.",
+                "heiko runs agents on the repositories you choose. Every turn \
+                 is a change you can go back to, fork or compare.",
             ),
             compact,
             t,
@@ -760,7 +759,7 @@ fn welcome(
             actions(compact).mt(sp(9.)).child(
                 main_action(
                     "get-started",
-                    "Continue with ChatGPT →",
+                    "Get started →",
                     BlockSize::Large,
                     compact,
                     t,

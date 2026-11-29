@@ -85,22 +85,35 @@ fn code(text: &str) -> String {
     code
 }
 
-/// Whether `code` names `plugin` as a path: `plugin::`.
+/// Whether `code` names `plugin` as a Rust path (`plugin::`) or as a
+/// quoted string literal (`"heiko-foo"` or `"heiko_foo"`).
 fn names(code: &str, plugin: &str) -> bool {
     let needle = format!("{plugin}::");
-    code.match_indices(&needle).any(|(at, _)| {
+    let path_hit = code.match_indices(&needle).any(|(at, _)| {
         code[..at]
             .chars()
             .last()
             .is_none_or(|before| !(before.is_alphanumeric() || before == '_'))
-    })
+    });
+    if path_hit {
+        return true;
+    }
+    let dashed = plugin.replace('_', "-");
+    let quoted_dashed = format!("\"{dashed}\"");
+    let quoted_underscored = format!("\"{plugin}\"");
+    code.contains(&quoted_dashed) || code.contains(&quoted_underscored)
 }
 
 #[test]
 fn the_kernel_names_no_plugin_but_what_is_listed() {
     let plugins = plugins();
     let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for krate in ["heiko-ui", "heiko-ui-remote"] {
+    for krate in [
+        "heiko-ui",
+        "heiko-ui-remote",
+        "heiko-ui-kit",
+        "heiko-ui-plugin",
+    ] {
         let mut files = Vec::new();
         sources(&crates().join(krate).join("src"), &mut files);
         for file in files {
