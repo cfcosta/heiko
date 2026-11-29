@@ -115,3 +115,91 @@ fn only_drawing_crates_depend_on_gpui() {
         violations.join("\n  ")
     );
 }
+
+/// Core plugin hosts stay decoupled from sibling plugin hosts: shared
+/// HTTP/secrets live in `heiko-net` and shared Luau VM runtime lives in
+/// `heiko-luau`, so sibling plugin hosts never pull each other's plugin
+/// implementations as normal dependencies.
+#[test]
+fn plugin_hosts_do_not_couple_directly_to_sibling_plugin_hosts() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.join("../..");
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--locked"])
+        .current_dir(&root)
+        .output()
+        .expect("cargo metadata failed to run");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let meta: Value =
+        serde_json::from_slice(&output.stdout).expect("valid metadata JSON");
+
+    let mut id_to_name: BTreeMap<String, String> = BTreeMap::new();
+    let mut name_to_id: BTreeMap<String, String> = BTreeMap::new();
+    for pkg in meta["packages"].as_array().unwrap() {
+        let id = pkg["id"].as_str().unwrap().to_owned();
+        let name = pkg["name"].as_str().unwrap().to_owned();
+        id_to_name.insert(id.clone(), name.clone());
+        name_to_id.insert(name, id);
+    }
+
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for node in meta["resolve"]["nodes"].as_array().unwrap() {
+        let id = node["id"].as_str().unwrap().to_owned();
+        let mut edges = Vec::new();
+        for dep in node["deps"].as_array().unwrap() {
+            let dep_pkg = dep["pkg"].as_str().unwrap().to_owned();
+            let non_dev = dep["dep_kinds"].as_array().unwrap().iter().any(|k| {
+                matches!(k["kind"].as_str(), None | Some("build"))
+            });
+            if non_dev {
+                edges.push(dep_pkg);
+            }
+        }
+        adj.insert(id, edges);
+    }
+
+    let forbidden: &[(&str, &str)] = &[
+        ("heiko-luau-plugins-host", "heiko-codemode-host"),
+        ("heiko-luau-plugins-host", "heiko-tools-host"),
+        ("heiko-agents-host", "heiko-tools-host"),
+        ("heiko-agents-host", "heiko-codemode-host"),
+        ("heiko-codemode-host", "heiko-tools-host"),
+        ("heiko-codemode-host", "heiko-luau-plugins-host"),
+        ("heiko-codemode-host", "heiko-agents-host"),
+        ("heiko-tools-host", "heiko-codemode-host"),
+        ("heiko-tools-host", "heiko-luau-plugins-host"),
+        ("heiko-tools-host", "heiko-agents-host"),
+    ];
+
+    let mut violations = Vec::new();
+    for &(from, to) in forbidden {
+        let start = &name_to_id[from];
+        let mut queue = VecDeque::new();
+        let mut visited = BTreeSet::new();
+        queue.push_back(start.clone());
+        visited.insert(start.clone());
+        while let Some(curr) = queue.pop_front() {
+            if id_to_name.get(&curr).is_some_and(|n| n == to) {
+                violations.push(format!("{from} reaches {to}"));
+                break;
+            }
+            if let Some(nexts) = adj.get(&curr) {
+                for next in nexts {
+                    if visited.insert(next.clone()) {
+                        queue.push_back(next.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Forbidden plugin-host coupling detected:\n  {}",
+        violations.join("\n  ")
+    );
+}

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use heiko_ai::message::Usage;
-use heiko_codemode_host::{ToolCall, ToolEntry, ToolReply};
+use heiko_luau::{ToolCall, ToolEntry, ToolReply};
 use heiko_decide::Decider;
 
 use crate::runtime::Reach;

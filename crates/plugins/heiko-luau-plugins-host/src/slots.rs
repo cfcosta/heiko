@@ -63,18 +63,18 @@ impl ModelReach {
 
 #[async_trait::async_trait]
 impl crate::runtime::Reach for ModelReach {
-    fn tools(&self) -> Vec<heiko_codemode_host::ToolEntry> {
+    fn tools(&self) -> Vec<heiko_luau::ToolEntry> {
         vec![
-            heiko_codemode_host::ToolEntry {
+            heiko_luau::ToolEntry {
                 name: "infer".into(),
                 description: "Asks the person's model one task.".into(),
                 input_schema:
-                    heiko_codemode_host::inference::InferRequest::parameters(),
+                    heiko_luau::inference::InferRequest::parameters(),
                 output_schema: None,
                 namespace: None,
                 sequential: false,
             },
-            heiko_codemode_host::ToolEntry {
+            heiko_luau::ToolEntry {
                 name: "infer_turn".into(),
                 description: "Asks the person's model one round of a task, \
                               offering the plugin's own tools."
@@ -89,8 +89,8 @@ impl crate::runtime::Reach for ModelReach {
 
     async fn call(
         &self,
-        call: heiko_codemode_host::ToolCall,
-    ) -> Result<heiko_codemode_host::ToolReply, String> {
+        call: heiko_luau::ToolCall,
+    ) -> Result<heiko_luau::ToolReply, String> {
         if call.name == "infer_turn" {
             let reply = match self.infer_turn(call.args).await {
                 Ok(value) => json!({ "ok": true, "value": value }),
@@ -102,7 +102,7 @@ impl crate::runtime::Reach for ModelReach {
                     reply
                 }
             };
-            return Ok(heiko_codemode_host::ToolReply::success(reply));
+            return Ok(heiko_luau::ToolReply::success(reply));
         }
         if call.name != "infer" {
             return Err(format!(
@@ -115,7 +115,7 @@ impl crate::runtime::Reach for ModelReach {
             Ok(value) => json!({ "ok": true, "value": value }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
-        Ok(heiko_codemode_host::ToolReply::success(reply))
+        Ok(heiko_luau::ToolReply::success(reply))
     }
 }
 
@@ -154,7 +154,7 @@ impl ModelReach {
         args: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         use heiko_ai::message::{Message, UserContent, UserMessage};
-        let request = heiko_codemode_host::inference::InferRequest::parse(args)?;
+        let request = heiko_luau::inference::InferRequest::parse(args)?;
         let model = self
             .model
             .as_ref()

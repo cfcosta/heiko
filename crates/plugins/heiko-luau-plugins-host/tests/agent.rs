@@ -935,7 +935,7 @@ fn a_run_hook_calls_the_model_and_decide_it_uses() {
         .iter()
         .map(|request| {
             let independent = request.settings.instructions.as_deref()
-                == Some(heiko_codemode_host::inference::INSTRUCTIONS);
+                == Some(heiko_luau::inference::INSTRUCTIONS);
             (request.settings.reasoning, independent)
         })
         .collect();

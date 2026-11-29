@@ -32,7 +32,7 @@ use mlua::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use heiko_codemode_host::value::{from_lua, to_lua};
+use heiko_luau::value::{from_lua, to_lua};
 use tokio_util::sync::CancellationToken;
 
 use crate::runtime::Modules;
@@ -265,7 +265,7 @@ impl Actor {
             .map_err(|error| error.to_string())?;
         let guard = Arc::new(LimitGuard::default());
         let made = (|| -> mlua::Result<Table> {
-            heiko_codemode_host::install_pure_globals(&lua)?;
+            heiko_luau::install_pure_globals(&lua)?;
             let globals = lua.globals();
             globals.raw_remove("require")?;
             // Steps are deterministic: no clock, no randomness.
@@ -294,7 +294,7 @@ impl Actor {
             loaded
         })();
         let actor =
-            made.map_err(|error| heiko_codemode_host::error_text(&error))?;
+            made.map_err(|error| heiko_luau::error_text(&error))?;
         Ok(Self {
             lua,
             actor,
@@ -455,7 +455,7 @@ impl Actor {
         heiko_perf::record("luau", &self.name, started.elapsed());
         let tripped = self.guard.disarm();
         let mapped =
-            result.map_err(|error| heiko_codemode_host::error_text(&error));
+            result.map_err(|error| heiko_luau::error_text(&error));
         (mapped, tripped)
     }
 }

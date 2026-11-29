@@ -53,7 +53,7 @@ use heiko_ai::{
     },
     responses::request::ReasoningEffort,
 };
-use heiko_codemode_host::{ToolCall as ScriptCall, ToolEntry, ToolReply};
+use heiko_luau::{ToolCall as ScriptCall, ToolEntry, ToolReply};
 use heiko_decide::Decider;
 
 use crate::{
@@ -2571,7 +2571,7 @@ impl Reach for RunReach {
 impl RunReach {
     async fn infer(&self, args: Value) -> Result<Value, Refused> {
         use heiko_ai::message::{UserContent, UserMessage};
-        use heiko_codemode_host::inference::{INSTRUCTIONS, InferRequest};
+        use heiko_luau::inference::{INSTRUCTIONS, InferRequest};
 
         use crate::infer::{Own, answer_text};
         if args.get("conversation").is_some()

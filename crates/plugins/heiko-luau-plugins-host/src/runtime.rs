@@ -22,7 +22,7 @@ use heiko_codemode::{
     modules::Definition,
     result::{Failure, Item},
 };
-use heiko_codemode_host::{
+use heiko_luau::{
     Host,
     Options,
     Request,
@@ -1933,7 +1933,7 @@ async fn run(
         cancel,
         inputs,
     };
-    let outcome = heiko_codemode_host::run(host, request).await;
+    let outcome = heiko_luau::run(host, request).await;
     if let Some(failure) = outcome.failure {
         let why = failure_text(&failure);
         return (Value::Null, Some(Failed { why }));
@@ -2138,14 +2138,14 @@ impl PluginHost {
             return Err("The decider is not available in this run".into());
         };
         let (request, shape) =
-            heiko_codemode_host::decide::request(function, &args["request"])?;
+            heiko_luau::decide::request(function, &args["request"])?;
         let response = client
             .ask(&request)
             .await
             .map_err(|error| error.to_string())?;
         let usage = response.usage();
         self.reach.charge(&usage);
-        let answer = heiko_codemode_host::decide::answer(&shape, &response)
+        let answer = heiko_luau::decide::answer(&shape, &response)
             .map_err(|error| error.to_string())?;
         Ok(vec![answer, json!(usage.cost.total)])
     }

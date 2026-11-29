@@ -18,7 +18,7 @@ use std::{
 
 use base64::Engine as _;
 use serde_json::{Value, json};
-use heiko_codemode_host::{ToolEntry, ToolReply};
+use heiko_luau::{ToolEntry, ToolReply};
 use tokio_util::sync::CancellationToken;
 
 /// The most a file read, or a blob, takes: 8 MiB, so a blob's base64

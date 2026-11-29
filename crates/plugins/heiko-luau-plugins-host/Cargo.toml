@@ -22,7 +22,7 @@ sha2.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-codemode.workspace = true
-heiko-codemode-host.workspace = true
+heiko-luau.workspace = true
 heiko-decide.workspace = true
 sqlx.workspace = true
 heiko-net.workspace = true

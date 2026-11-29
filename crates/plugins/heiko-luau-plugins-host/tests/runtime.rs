@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
 use serde_json::{Value, json};
-use heiko_codemode_host::{ToolCall, ToolEntry, ToolReply};
+use heiko_luau::{ToolCall, ToolEntry, ToolReply};
 use heiko_luau_plugins::{Hooks, Uses};
 use heiko_luau_plugins_host::runtime::{
     Context,

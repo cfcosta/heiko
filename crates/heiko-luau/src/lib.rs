@@ -1,0 +1,45 @@
+//! Shared Luau VM sandbox, JSON/value marshalling, tool/decider/inference
+//! host bridge, and script execution engine used by both
+//! `heiko-codemode-host` and `heiko-luau-plugins-host`.
+
+pub mod decide;
+mod engine;
+pub mod host;
+pub mod inference;
+pub mod inference_budget;
+pub mod json;
+pub mod options;
+pub mod search;
+pub mod signature;
+pub mod value;
+
+pub use engine::{
+    MAX_OUTPUT_BYTES,
+    MEMORY_LIMIT,
+    Request,
+    YIELD_EVERY,
+    error_text,
+    install_pure_globals,
+    run,
+};
+pub use heiko_codemode::{
+    CallRow,
+    CallStatus,
+    Failure,
+    Item,
+    Outcome,
+    PLUGIN,
+    Rendered,
+};
+use heiko_codemode::{
+    image,
+    inference_trace,
+    live,
+    modules,
+    result,
+    store,
+};
+pub use host::{Host, Namespace, ToolCall, ToolEntry, ToolReply};
+pub use options::{Options, Source, SourceError};
+pub use signature::describe;
+pub use tokio_util::sync::CancellationToken;

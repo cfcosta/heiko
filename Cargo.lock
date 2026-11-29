@@ -4456,6 +4456,7 @@ dependencies = [
  "heiko-ai",
  "heiko-codemode",
  "heiko-decide",
+ "heiko-luau",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
@@ -4541,6 +4542,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-luau"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "hegeltest",
+ "heiko-agent",
+ "heiko-ai",
+ "heiko-codemode",
+ "heiko-decide",
+ "heiko-testing",
+ "jsonschema",
+ "mlua",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "heiko-luau-plugins"
 version = "0.1.0"
 dependencies = [
@@ -4570,8 +4591,8 @@ dependencies = [
  "heiko-artifacts",
  "heiko-clock",
  "heiko-codemode",
- "heiko-codemode-host",
  "heiko-decide",
+ "heiko-luau",
  "heiko-luau-plugins",
  "heiko-net",
  "heiko-perf",

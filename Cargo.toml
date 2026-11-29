@@ -162,6 +162,7 @@ heiko-decide = { path = "crates/plugins/heiko-decide", version = "0.1.0" }
 heiko-mcp = { path = "crates/plugins/heiko-mcp", version = "0.1.0" }
 heiko-mcp-host = { path = "crates/plugins/heiko-mcp-host", version = "0.1.0" }
 heiko-ai = { path = "crates/heiko-ai", version = "0.1.0" }
+heiko-luau = { path = "crates/heiko-luau", version = "0.1.0" }
 heiko-net = { path = "crates/heiko-net", version = "0.1.0" }
 heiko-artifacts = { path = "crates/heiko-artifacts", version = "0.1.0" }
 heiko-store = { path = "crates/heiko-store", version = "0.1.0" }
