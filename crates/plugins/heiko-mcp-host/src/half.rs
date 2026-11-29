@@ -262,6 +262,24 @@ impl Host {
     /// Reads the scope's servers, and the shared ones, now.
     fn load(&self, scope: &Scope, settings: &Settings) -> Loaded {
         let user = Read::user(self.user_dir.as_deref());
+        let repo = Read::repo(scope.repo());
+        self.build_loaded(scope, settings, user, repo)
+    }
+
+    /// Async counterpart to [`Self::load`], reading config files via tokio.
+    async fn load_async(&self, scope: &Scope, settings: &Settings) -> Loaded {
+        let user = read_user_async(self.user_dir.as_deref()).await;
+        let repo = read_repo_async(scope.repo()).await;
+        self.build_loaded(scope, settings, user, repo)
+    }
+
+    fn build_loaded(
+        &self,
+        scope: &Scope,
+        settings: &Settings,
+        user: Read,
+        repo: Read,
+    ) -> Loaded {
         let added = self.servers.lock().expect("not poisoned").clone();
         let with_added = |mut sources: Sources, repo: Option<&Path>| {
             for server in &added {
@@ -276,9 +294,9 @@ impl Host {
         );
         let mut sources = match scope.repo() {
             None => shared.clone(),
-            Some(repo) => with_added(
-                Sources::from_reads(&user, settings, &Read::repo(Some(repo))),
-                Some(repo),
+            Some(repo_path) => with_added(
+                Sources::from_reads(&user, settings, &repo),
+                Some(repo_path),
             ),
         };
         if self.unattended(scope).is_some() {
@@ -294,8 +312,12 @@ impl Host {
         }
     }
 
-    fn sources(&self, scope: &Scope, settings: &Settings) -> Sources {
-        self.load(scope, settings).sources
+    async fn sources_async(
+        &self,
+        scope: &Scope,
+        settings: &Settings,
+    ) -> Sources {
+        self.load_async(scope, settings).await.sources
     }
 
     /// Whether the scope's server runs in the shared pool: it is the
@@ -318,6 +340,14 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// Async counterpart to [`Self::user_names`].
+    pub async fn user_names_async(&self) -> BTreeSet<String> {
+        match self.user_dir.as_deref() {
+            Some(dir) => user_file_names_async(dir).await,
+            None => BTreeSet::new(),
+        }
+    }
+
     /// The plugin of `repo` (or of the user's servers alone), built now
     /// if it was not, or again if its servers changed since.
     pub fn plugin(
@@ -327,6 +357,18 @@ impl Host {
     ) -> McpPlugin {
         let scope = Scope::of(repo);
         let loaded = self.load(&scope, settings);
+        self.fresh(scope, &loaded, true, None)
+            .expect("built when asked to")
+    }
+
+    /// Async counterpart to [`Self::plugin`].
+    pub async fn plugin_async(
+        &self,
+        repo: Option<&Path>,
+        settings: &Settings,
+    ) -> McpPlugin {
+        let scope = Scope::of(repo);
+        let loaded = self.load_async(&scope, settings).await;
         self.fresh(scope, &loaded, true, None)
             .expect("built when asked to")
     }
@@ -425,6 +467,57 @@ impl Host {
     pub fn servers(&self, repo: Option<&Path>, settings: &Settings) -> Servers {
         let scope = Scope::of(repo);
         let loaded = self.load(&scope, settings);
+        let grants = self
+            .user_dir
+            .as_deref()
+            .map(|dir| TokenStore::in_dir(dir).grants().unwrap_or_default());
+        self.build_servers(
+            scope,
+            loaded,
+            settings,
+            self.user_names(),
+            grants.as_deref(),
+            repo,
+        )
+    }
+
+    /// Async counterpart to [`Self::servers`].
+    pub async fn servers_async(
+        &self,
+        repo: Option<&Path>,
+        settings: &Settings,
+    ) -> Servers {
+        let scope = Scope::of(repo);
+        let loaded = self.load_async(&scope, settings).await;
+        let user_names = self.user_names_async().await;
+        let grants = match self.user_dir.as_deref() {
+            Some(dir) => Some(
+                TokenStore::in_dir(dir)
+                    .grants_async()
+                    .await
+                    .unwrap_or_default(),
+            ),
+            None => None,
+        };
+        self.build_servers(
+            scope,
+            loaded,
+            settings,
+            user_names,
+            grants.as_deref(),
+            repo,
+        )
+    }
+
+    fn build_servers(
+        &self,
+        scope: Scope,
+        loaded: Loaded,
+        settings: &Settings,
+        user_names: BTreeSet<String>,
+        grants: Option<&[Grant]>,
+        repo: Option<&Path>,
+    ) -> Servers {
         let built = self.fresh(scope, &loaded, false, None);
         let started = built.is_some();
         let sources = &loaded.sources;
@@ -453,7 +546,8 @@ impl Host {
             started,
             &shared,
             settings,
-            self.user_names(),
+            user_names,
+            grants,
             self.user_dir.as_deref(),
             repo,
         )
@@ -473,13 +567,14 @@ impl Host {
 
     /// The connection of `server` in `repo`'s scope (or the user's
     /// alone), its scope built if it was not.
-    fn connection(
+    async fn connection_async(
         &self,
         repo: Option<&Path>,
         settings: &Settings,
         server: &str,
     ) -> Result<Arc<Connection>, String> {
-        self.plugin(repo, settings)
+        self.plugin_async(repo, settings)
+            .await
             .connections()
             .iter()
             .find(|c| c.name() == server && c.config().enabled)
@@ -500,7 +595,7 @@ impl Host {
         server: &str,
         done: impl FnOnce(Result<Grant, String>) + Send + 'static,
     ) -> Result<String, String> {
-        let connection = self.connection(repo, settings, server)?;
+        let connection = self.connection_async(repo, settings, server).await?;
         let (store, request) = connection.sign_in_request()?;
         let key = request.key();
         let sign_in = tokio::time::timeout(
@@ -550,17 +645,17 @@ impl Host {
     /// Signs out of `server` in `repo`'s scope: forgets the grant's
     /// tokens, keeping its client, and connects every connection that
     /// used it again. Whether it was signed in.
-    pub fn sign_out(
+    pub async fn sign_out(
         &self,
         repo: Option<&Path>,
         settings: &Settings,
         server: &str,
     ) -> Result<bool, String> {
-        let connection = self.connection(repo, settings, server)?;
+        let connection = self.connection_async(repo, settings, server).await?;
         let (store, key) = connection
             .oauth()
             .ok_or_else(|| format!("`{server}` has no sign-in."))?;
-        let was = store.sign_out(&key).map_err(|error| {
+        let was = store.sign_out_async(&key).await.map_err(|error| {
             format!("cannot save {}: {error}", store.path().display())
         })?;
         let _runtime = self.runtime.enter();
@@ -595,12 +690,41 @@ impl Drop for Host {
     }
 }
 
+async fn read_file_async(path: &Path, origin: Origin) -> Read {
+    Read::from_result(path, origin, tokio::fs::read_to_string(path).await)
+}
+
+async fn read_user_async(user_dir: Option<&Path>) -> Read {
+    match user_dir {
+        Some(dir) => read_file_async(&dir.join(USER_FILE), Origin::User).await,
+        None => Read::default(),
+    }
+}
+
+async fn read_repo_async(repo: Option<&Path>) -> Read {
+    match repo {
+        Some(dir) => {
+            read_file_async(&dir.join(crate::config::REPO_FILE), Origin::Repo)
+                .await
+        }
+        None => Read::default(),
+    }
+}
+
 /// The names in `<dir>/mcp.json`'s `mcpServers`, whether their entries
 /// are valid or not.
 pub fn user_file_names(dir: &Path) -> BTreeSet<String> {
-    std::fs::read_to_string(dir.join(USER_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    parse_user_file_names(std::fs::read_to_string(dir.join(USER_FILE)).ok())
+}
+
+async fn user_file_names_async(dir: &Path) -> BTreeSet<String> {
+    parse_user_file_names(
+        tokio::fs::read_to_string(dir.join(USER_FILE)).await.ok(),
+    )
+}
+
+fn parse_user_file_names(text: Option<String>) -> BTreeSet<String> {
+    text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| {
             value.get("mcpServers")?.as_object().map(|servers| {
                 servers.keys().cloned().collect::<BTreeSet<String>>()
@@ -611,23 +735,23 @@ pub fn user_file_names(dir: &Path) -> BTreeSet<String> {
 
 /// The sign-in of `config` as the page shows it, when OAuth applies.
 fn auth_row(
-    store: Option<&TokenStore>,
+    grants: Option<&[Grant]>,
     config: &ServerConfig,
     connection: Option<&Arc<Connection>>,
 ) -> Option<AuthRow> {
     let Transport::Http(http) = &config.transport else {
         return None;
     };
-    let store = store.filter(|_| http.uses_oauth())?;
+    let grants = grants.filter(|_| http.uses_oauth())?;
     let key = GrantKey {
         url: http.url.clone(),
         client: http.oauth.as_ref().and_then(|o| o.client_id.clone()),
     };
-    let grant = store
-        .get(&key)
-        .ok()
-        .flatten()
-        .filter(Grant::is_signed_in)
+    let grant = grants
+        .iter()
+        .find(|grant| grant.key() == key)
+        .filter(|grant| grant.is_signed_in())
+        .cloned()
         .unwrap_or_default();
     Some(AuthRow {
         signed_in: grant.is_signed_in(),
@@ -683,6 +807,7 @@ fn servers_view(
     shared: &BTreeSet<String>,
     settings: &Settings,
     user_names: BTreeSet<String>,
+    grants: Option<&[Grant]>,
     user_dir: Option<&Path>,
     repo: Option<&Path>,
 ) -> Servers {
@@ -755,11 +880,7 @@ fn servers_view(
                 entry: (*origin == Origin::Settings)
                     .then(|| settings.servers.get(&config.name).cloned())
                     .flatten(),
-                auth: auth_row(
-                    user_dir.map(TokenStore::in_dir).as_ref(),
-                    config,
-                    connection,
-                ),
+                auth: auth_row(grants, config, connection),
             }
         })
         .collect();
@@ -800,7 +921,7 @@ impl Host {
         command: &str,
         arguments: &str,
     ) -> Result<String, String> {
-        let plugin = self.plugin(repo, settings);
+        let plugin = self.plugin_async(repo, settings).await;
         let cancel = tokio_util::sync::CancellationToken::new();
         tokio::time::timeout(
             PROMPT_WAIT,
@@ -1024,7 +1145,7 @@ impl heiko_ui_plugin::ToolSource for Outside {
         }
         Some(Box::pin(async move {
             let settings = self.settings();
-            let plugin = self.host.plugin(Some(checkout), &settings);
+            let plugin = self.host.plugin_async(Some(checkout), &settings).await;
             // A server that only now started lists its tools once it
             // connects.
             let cancel = tokio_util::sync::CancellationToken::new();
@@ -1118,13 +1239,13 @@ impl heiko_ui_plugin::ResourceSource for Outside {
 
 /// The repository's servers, started on its first run, when it has
 /// any that would connect.
-fn agent_plugins(
+async fn agent_plugins(
     host: &Host,
     run: &RunCtx,
     settings: &Settings,
 ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
     let scope = Scope::of(Some(&run.repo.checkout));
-    let loaded = host.load(&scope, settings);
+    let loaded = host.load_async(&scope, settings).await;
     if !loaded
         .sources
         .servers
@@ -1145,7 +1266,7 @@ fn agent_plugins(
     })])
 }
 
-fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
+async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     // Servers by name, connected where any repository connected it.
     let mut names = BTreeSet::new();
     let mut connected = BTreeSet::new();
@@ -1155,7 +1276,7 @@ fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     let scopes = std::iter::once(None)
         .chain(cx.repos.iter().map(|repo| Some(repo.checkout.as_path())));
     for repo in scopes {
-        let servers = host.servers(repo, settings);
+        let servers = host.servers_async(repo, settings).await;
         started |= servers.started;
         pending += servers.pending.len();
         for server in &servers.servers {
@@ -1188,12 +1309,13 @@ fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     }
 }
 
-fn data(host: &Host, cx: &HostCx) -> Servers {
-    host.servers(None, &cx.settings(NAME))
+async fn data(host: &Host, cx: &HostCx) -> Servers {
+    host.servers_async(None, &cx.settings(NAME)).await
 }
 
-fn repo_data(host: &Host, repo: &RepoCtx, cx: &HostCx) -> Servers {
-    host.servers(Some(&repo.checkout), &cx.settings(NAME))
+async fn repo_data(host: &Host, repo: &RepoCtx, cx: &HostCx) -> Servers {
+    host.servers_async(Some(&repo.checkout), &cx.settings(NAME))
+        .await
 }
 
 async fn act(
@@ -1258,6 +1380,7 @@ async fn act(
                 None => None,
             };
             host.sign_out(checkout.as_deref(), &settings, server)
+                .await
                 .map_err(anyhow::Error::msg)?;
         }
         Act::Reconnect { repo: name, server } => {
@@ -1265,7 +1388,7 @@ async fn act(
                 Some(name) => Some(repo(cx, name)?.checkout.clone()),
                 None => None,
             };
-            let plugin = host.plugin(checkout.as_deref(), &settings);
+            let plugin = host.plugin_async(checkout.as_deref(), &settings).await;
             let _runtime = host.runtime.enter();
             match server {
                 Some(server) => plugin.reconnect(server),
@@ -1285,14 +1408,15 @@ async fn act(
                 _ => None,
             };
             let scope = Scope::of(checkout.as_deref());
-            let sources = host.sources(&scope, &settings);
+            let sources = host.sources_async(&scope, &settings).await;
             if let Act::Enable { name, enabled, .. } = act {
                 enabling(&sources, scope.repo().is_some(), name, *enabled)
                     .map_err(anyhow::Error::msg)?;
             }
+            let user_names = host.user_names_async().await;
             let next = apply(
                 &settings,
-                &host.user_names(),
+                &user_names,
                 &sources.pending,
                 checkout.as_deref().map(repo_key).as_deref(),
                 act,
@@ -1321,7 +1445,7 @@ impl HostHalf for McpHost {
         run: &RunCtx,
         settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        agent_plugins(host, run, settings)
+        agent_plugins(host, run, settings).await
     }
 
     async fn catalog(
@@ -1330,11 +1454,11 @@ impl HostHalf for McpHost {
         cx: &HostCx,
         settings: &Settings,
     ) -> PluginInfo {
-        catalog(host, cx, settings)
+        catalog(host, cx, settings).await
     }
 
     async fn data(&self, host: &Host, cx: &HostCx) -> Servers {
-        data(host, cx)
+        data(host, cx).await
     }
 
     async fn repo_data(
@@ -1343,7 +1467,7 @@ impl HostHalf for McpHost {
         repo: &RepoCtx,
         cx: &HostCx,
     ) -> Servers {
-        repo_data(host, repo, cx)
+        repo_data(host, repo, cx).await
     }
 
     async fn act(

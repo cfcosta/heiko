@@ -97,7 +97,7 @@ pub async fn begin(
     let address =
         callback_address(oauth.callback_url.as_deref(), oauth.callback_port)?;
     let key = request.key();
-    let previous = store.get(&key).map_err(|error| {
+    let previous = store.get_async(&key).await.map_err(|error| {
         format!("cannot read {}: {error}", store.path().display())
     })?;
     let loopback = bind(&address, previous.as_ref(), oauth).await?;

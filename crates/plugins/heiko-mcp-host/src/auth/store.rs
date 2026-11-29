@@ -44,7 +44,12 @@ use rmcp::transport::auth::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ai::files::{create_private_dir, private_options, write_private};
+use heiko_ai::files::{
+    create_private_dir,
+    private_options,
+    write_private,
+    write_private_async,
+};
 
 /// The file, in heiko's configuration directory.
 pub const AUTH_FILE: &str = "mcp-auth.json";
@@ -192,9 +197,23 @@ impl TokenStore {
         Ok(self.read()?.grants)
     }
 
+    /// Async counterpart to [`Self::grants`].
+    pub async fn grants_async(&self) -> io::Result<Vec<Grant>> {
+        Ok(self.read_async().await?.grants)
+    }
+
     /// The grant for `key`.
     pub fn get(&self, key: &GrantKey) -> io::Result<Option<Grant>> {
         Ok(self.grants()?.into_iter().find(|grant| grant.key() == *key))
+    }
+
+    /// Async counterpart to [`Self::get`].
+    pub async fn get_async(&self, key: &GrantKey) -> io::Result<Option<Grant>> {
+        Ok(self
+            .grants_async()
+            .await?
+            .into_iter()
+            .find(|grant| grant.key() == *key))
     }
 
     /// Replaces the grant for `key` with what `change` makes of it
@@ -216,6 +235,25 @@ impl TokenStore {
         self.write(&file)
     }
 
+    /// Async counterpart to [`Self::update`], acquiring the lock file in
+    /// `spawn_blocking` and performing file I/O through tokio.
+    pub async fn update_async(
+        &self,
+        key: &GrantKey,
+        change: impl FnOnce(Option<Grant>) -> Option<Grant>,
+    ) -> io::Result<()> {
+        let _lock = self.lock_async("lock").await?;
+        let mut file = self.read_async().await?;
+        let at = file.grants.iter().position(|grant| grant.key() == *key);
+        let old = at.map(|at| file.grants.remove(at));
+        if let Some(mut new) = change(old) {
+            new.url.clone_from(&key.url);
+            new.client.clone_from(&key.client);
+            file.grants.insert(at.unwrap_or(file.grants.len()), new);
+        }
+        self.write_async(&file).await
+    }
+
     /// Saves `grant`, replacing the one of its key.
     pub fn put(&self, grant: Grant) -> io::Result<()> {
         let key = grant.key();
@@ -235,11 +273,30 @@ impl TokenStore {
         Ok(was)
     }
 
+    /// Async counterpart to [`Self::sign_out`].
+    pub async fn sign_out_async(&self, key: &GrantKey) -> io::Result<bool> {
+        let mut was = false;
+        self.update_async(key, |grant| {
+            let mut grant = grant?;
+            was = grant.is_signed_in();
+            grant.sign_out();
+            Some(grant)
+        })
+        .await?;
+        Ok(was)
+    }
+
     /// The sign-in `key` is under now, if signed in: it changes with
     /// each sign-in and sign-out, not with a refresh. An unreadable file
     /// reads as signed out.
     pub fn fingerprint(&self, key: &GrantKey) -> Option<String> {
         let grant = self.get(key).ok()??;
+        grant.is_signed_in().then_some(grant.signed_in?)
+    }
+
+    /// Async counterpart to [`Self::fingerprint`].
+    pub async fn fingerprint_async(&self, key: &GrantKey) -> Option<String> {
+        let grant = self.get_async(key).await.ok()??;
         grant.is_signed_in().then_some(grant.signed_in?)
     }
 
@@ -279,10 +336,35 @@ impl TokenStore {
         })
     }
 
+    async fn read_async(&self) -> io::Result<File> {
+        let text = match tokio::fs::read_to_string(&self.path).await {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(File::default());
+            }
+            Err(error) => return Err(error),
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{} is not a grants file: {error}",
+                    self.path.display()
+                ),
+            )
+        })
+    }
+
     fn write(&self, file: &File) -> io::Result<()> {
         let text = serde_json::to_string_pretty(file)
             .expect("the grants always print");
         write_private(&self.path, text.as_bytes())
+    }
+
+    async fn write_async(&self, file: &File) -> io::Result<()> {
+        let text = serde_json::to_string_pretty(file)
+            .expect("the grants always print");
+        write_private_async(&self.path, text.as_bytes()).await
     }
 
     /// Holds `<file>.<suffix>` locked until the guard drops.
@@ -301,6 +383,13 @@ impl TokenStore {
             .open(&path)?;
         file.lock()?;
         Ok(file)
+    }
+
+    async fn lock_async(&self, suffix: &'static str) -> io::Result<fs::File> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || store.lock(suffix))
+            .await
+            .map_err(io::Error::other)?
     }
 }
 
@@ -323,7 +412,8 @@ fn store_error(error: impl fmt::Display) -> AuthError {
 #[async_trait]
 impl CredentialStore for GrantCredentials {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
-        let Some(grant) = self.store.get(&self.key).map_err(store_error)?
+        let Some(grant) =
+            self.store.get_async(&self.key).await.map_err(store_error)?
         else {
             return Ok(None);
         };
@@ -359,7 +449,7 @@ impl CredentialStore for GrantCredentials {
             .and_then(|base| base.lock().expect("not poisoned").take());
         let fresh = base.is_some();
         self.store
-            .update(&self.key, |old| {
+            .update_async(&self.key, |old| {
                 let mut grant = base.or(old).unwrap_or_default();
                 grant.client_id = credentials.client_id.clone();
                 if credentials.issuer.is_some() {
@@ -377,12 +467,14 @@ impl CredentialStore for GrantCredentials {
                 }
                 Some(grant)
             })
+            .await
             .map_err(store_error)
     }
 
     async fn clear(&self) -> Result<(), AuthError> {
         self.store
-            .sign_out(&self.key)
+            .sign_out_async(&self.key)
+            .await
             .map(drop)
             .map_err(store_error)
     }
@@ -390,11 +482,7 @@ impl CredentialStore for GrantCredentials {
     async fn acquire_refresh_guard(
         &self,
     ) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        let store = self.store.clone();
-        let lock = tokio::task::spawn_blocking(move || store.lock("refresh"))
-            .await
-            .map_err(store_error)?
-            .map_err(store_error)?;
+        let lock = self.store.lock_async("refresh").await.map_err(store_error)?;
         Ok(Some(CredentialRefreshGuard::new(lock)))
     }
 }

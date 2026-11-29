@@ -1221,10 +1221,14 @@ pub struct Read {
 }
 
 impl Read {
-    /// Reads `path`, its errors marked as `origin`'s. A file that is not
-    /// there is no servers and no error.
-    pub fn file(path: &Path, origin: Origin) -> Self {
-        let text = match std::fs::read_to_string(path) {
+    /// Parses the result of reading `path`, marking errors as `origin`'s.
+    /// A missing file (`NotFound`) yields no servers and no error.
+    pub fn from_result(
+        path: &Path,
+        origin: Origin,
+        result: std::io::Result<String>,
+    ) -> Self {
+        let text = match result {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Self::default();
@@ -1254,6 +1258,12 @@ impl Read {
                 })
                 .collect(),
         }
+    }
+
+    /// Reads `path`, its errors marked as `origin`'s. A file that is not
+    /// there is no servers and no error.
+    pub fn file(path: &Path, origin: Origin) -> Self {
+        Self::from_result(path, origin, std::fs::read_to_string(path))
     }
 
     /// `<user_dir>/mcp.json`, when there is a user directory.

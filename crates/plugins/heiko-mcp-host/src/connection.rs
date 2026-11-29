@@ -557,11 +557,11 @@ impl Connection {
 
     /// Whether its grant changed (a sign-in or sign-out, here or in
     /// another process) since it last connected.
-    fn grant_changed(&self) -> bool {
+    async fn grant_changed(&self) -> bool {
         let Some((store, key)) = self.oauth() else {
             return false;
         };
-        let now = store.fingerprint(&key);
+        let now = store.fingerprint_async(&key).await;
         self.auth.lock().expect("auth lock").1 != now
     }
 
@@ -739,9 +739,10 @@ impl Connection {
     /// restart asks for meanwhile.
     async fn run_connect(self: Arc<Self>) {
         loop {
-            let seen = self
-                .oauth()
-                .and_then(|(store, key)| store.fingerprint(&key));
+            let seen = match self.oauth() {
+                Some((store, key)) => store.fingerprint_async(&key).await,
+                None => None,
+            };
             self.auth.lock().expect("auth lock").1 = seen;
             let outcome = tokio::time::timeout(CONNECT_TIMEOUT, self.open())
                 .await
@@ -866,7 +867,7 @@ impl Connection {
         cancel: &CancellationToken,
     ) -> Result<Arc<Session>, String> {
         loop {
-            if self.grant_changed() {
+            if self.grant_changed().await {
                 // Signed in or out since: the session's authorization is
                 // not the grant's any more.
                 let session =

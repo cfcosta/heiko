@@ -1041,13 +1041,10 @@ async fn the_host_signs_in_and_out() {
 
     // Watched from before the sign-out, so no change is missed.
     let mut changes = connection.watch();
-    let out = host.clone();
-    let was = tokio::task::spawn_blocking(move || {
-        out.sign_out(None, &heiko_mcp::config::Settings::default(), "remote")
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    let was = host
+        .sign_out(None, &heiko_mcp::config::Settings::default(), "remote")
+        .await
+        .unwrap();
     assert!(was);
     fake.revoke_access();
     tokio::time::timeout(Duration::from_secs(20), async {
