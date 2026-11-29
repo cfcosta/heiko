@@ -2373,9 +2373,10 @@ fn a_run_reads_the_repository_s_agents_file() {
     let asked: Vec<String> =
         llm.requests().iter().map(instructions_of).collect();
     assert_eq!(asked.len(), 6);
+    const AGENTS_HEADING: &str = "# The repository's instructions";
     for (at, instructions) in asked.iter().enumerate() {
         assert!(
-            instructions.contains(heiko_ui::host::AGENTS_HEADING),
+            instructions.contains(AGENTS_HEADING),
             "request {at}: {instructions}"
         );
     }
@@ -2400,7 +2401,9 @@ fn a_repository_without_an_agents_file_adds_nothing() {
     wait_until_done(&host, &main);
     let asked = llm.requests();
     assert_eq!(asked.len(), 1);
-    assert!(!instructions_of(&asked[0]).contains(heiko_ui::host::AGENTS_HEADING));
+    assert!(
+        !instructions_of(&asked[0]).contains("# The repository's instructions")
+    );
 }
 
 /// A chat can land and go on (ADR 0034): its work joins main, and it

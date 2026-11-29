@@ -1,0 +1,4 @@
+name = "heiko-agents-file"
+version = "0.1.0"
+description = "Loads the repository's AGENTS.md instructions into each run as it starts"
+entry = "src/plugin.luau"

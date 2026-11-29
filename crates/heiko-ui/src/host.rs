@@ -367,7 +367,6 @@ mod uploads;
 pub use self::{
     config::HostConfig,
     history::history,
-    instructions::{AGENTS_FILE, AGENTS_HEADING, AGENTS_LIMIT, agents_section},
     landing::{LANDING_INTENT, LandingStep},
     lanes::{ConflictsHook, DrainReport, QUEUE_PLUGIN},
     repos::NotAdded,
@@ -376,7 +375,7 @@ pub use self::{
 use self::{
     config::*,
     history::*,
-    instructions::{PluginContext, RepoInstructions},
+    instructions::PluginContext,
     pull_request::*,
     repos::*,
 };

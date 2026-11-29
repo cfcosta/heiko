@@ -2,6 +2,7 @@
 # The compactions rewrite in this order, the first rewrite winning: fast
 # pruning, then the tree, then the summary.
 plugins = [
+  "heiko-agents-file",
   "heiko-todo",
   "heiko-titles",
   "heiko-suggestions",

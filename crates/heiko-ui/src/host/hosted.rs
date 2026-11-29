@@ -605,9 +605,9 @@ impl Registered {
 
     /// `agent` with what the workspace of `run` brings, in the order
     /// every run declares them (ADR 0022): each plugin's tools with
-    /// state per workspace (`HostHalf::run_tools`), the VCS's parts,
-    /// then the repository's instructions, which come after the
-    /// workspace, as it makes the directory when the run starts.
+    /// state per workspace (`HostHalf::run_tools`), then the VCS's parts
+    /// (which make the workspace directory when the run starts, before
+    /// built-in Luau plugins such as `heiko-agents-file` read from it).
     pub(super) async fn on_workspace(
         &self,
         agent: Agent,
@@ -626,10 +626,7 @@ impl Registered {
         Ok(workspace
             .agent_plugins()
             .into_iter()
-            .fold(agent, Agent::boxed_plugin)
-            .plugin(RepoInstructions {
-                dir: workspace.dir(),
-            }))
+            .fold(agent, Agent::boxed_plugin))
     }
 
     /// `agent` with each plugin's agent plugins
