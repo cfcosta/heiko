@@ -159,4 +159,219 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
     cx.simulate_keystrokes("ctrl-5");
     cx.run_until_parked();
     assert_eq!(pressed(&events), [format!("\"ctrl-5\" \"{REPO}\"")]);
+
+    // Dynamically adding a Luau plugin with a brand-new shortcut (`alt-g`)
+    // and disabling `heiko-memory` updates bindings live on `set_catalog`:
+    // `alt-g` navigates to the new plugin's page, reserved keys (`ctrl-1`,
+    // `ctrl-c`, bare `a`) are ignored, and `ctrl-2` is released to `Keys`.
+    let custom_decl = heiko_luau_plugins::Declaration {
+        name: "custom-board".into(),
+        keys: [
+            ("alt-g".to_owned(), "board".to_owned()),
+            ("ctrl-1".to_owned(), "hijack".to_owned()),
+            ("ctrl-c".to_owned(), "hijack".to_owned()),
+            ("a".to_owned(), "hijack".to_owned()),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let disabled_memory = heiko_luau_plugins::Declaration {
+        name: heiko_luau_plugins::names::MEMORY.into(),
+        keys: [("ctrl-2".to_owned(), "notes".to_owned())].into(),
+        ..Default::default()
+    };
+    let updated_overview =
+        heiko_ui_plugin::PluginValue::typed(heiko_luau_plugins::Overview {
+            plugins: vec![
+                heiko_luau_plugins::Entry {
+                    name: heiko_luau_plugins::names::MEMORY.into(),
+                    description: String::new(),
+                    version: String::new(),
+                    standing: heiko_luau_plugins::Standing::Disabled,
+                    declaration: Some(disabled_memory),
+                    tests: Vec::new(),
+                    keeps_earlier: false,
+                    built_in: true,
+                    overrides_built_in: false,
+                    app: None,
+                },
+                heiko_luau_plugins::Entry {
+                    name: "custom-board".into(),
+                    description: String::new(),
+                    version: String::new(),
+                    standing: heiko_luau_plugins::Standing::Active,
+                    declaration: Some(custom_decl),
+                    tests: Vec::new(),
+                    keeps_earlier: false,
+                    built_in: false,
+                    overrides_built_in: false,
+                    app: None,
+                },
+            ],
+            ..Default::default()
+        });
+    workspace.update_in(&mut cx, |ws, _, cx| {
+        let mut catalog = Catalog {
+            repos: vec![Repo::new(REPO, "~/heiko-agent")],
+            open_repos: vec![REPO.into()],
+            ..Default::default()
+        };
+        catalog
+            .plugin_data
+            .insert(heiko_luau_plugins::NAME.into(), updated_overview);
+        ws.set_catalog(catalog, cx);
+    });
+    cx.run_until_parked();
+
+    // New arbitrary Luau plugin shortcut works immediately without restart.
+    cx.simulate_keystrokes("alt-g");
+    cx.run_until_parked();
+    workspace.read_with(&cx, |ws, _| {
+        assert_eq!(*ws.route(), {
+            let link = heiko_luau_plugins::ui::repo_page_link(
+                "custom-board",
+                "board",
+                REPO,
+            );
+            Route::Plugin {
+                plugin: heiko_luau_plugins::NAME.into(),
+                page: link.page,
+                params: link.params,
+            }
+        })
+    });
+
+    // Core `ctrl-1` is still protected from custom-board's hijack attempt.
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    workspace
+        .read_with(&cx, |ws, _| assert_eq!(*ws.route(), Tab::Runs.route()));
+
+    // With heiko-memory disabled, `ctrl-2` is released to `Keys`.
+    cx.simulate_keystrokes("ctrl-2");
+    cx.run_until_parked();
+    assert_eq!(
+        pressed(&events),
+        [
+            format!("\"ctrl-5\" \"{REPO}\""),
+            format!("\"ctrl-2\" \"{REPO}\""),
+        ]
+    );
+}
+
+/// Property model: for arbitrary plugin key declarations mixing valid
+/// shortcuts, reserved workspace/editing keys, bare typing keys, and
+/// invalid specs, `resolve_plugin_keys` never binds a reserved, bare, or
+/// invalid key, never produces duplicate keystrokes, and deterministically
+/// awards every eligible keystroke to the first plugin that declared it.
+#[hegel::test(test_cases = 100)]
+fn resolve_plugin_keys_conflict_and_reserved_property(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    use heiko_ui_remote::workspace::{
+        reserved_keystrokes, resolve_plugin_keys,
+    };
+
+    const PLUGINS: [&str; 5] = ["p0", "p1", "p2", "p3", "p4"];
+    const CANDIDATES: [&str; 16] = [
+        // Eligible shortcuts
+        "ctrl-2",
+        "ctrl-5",
+        "alt-g",
+        "alt-m",
+        "ctrl-shift-p",
+        "f6",
+        // Reserved workspace / editing / clipboard keys
+        "ctrl-1",
+        "ctrl-k",
+        "escape",
+        "backspace",
+        "ctrl-c",
+        "secondary-v",
+        // Bare typing keys (forbidden as global shortcuts)
+        "a",
+        "shift-a",
+        // Invalid / multi-stroke specs
+        "hyper-x",
+        "ctrl-x ctrl-s",
+    ];
+    const ELIGIBLE: [&str; 6] = [
+        "ctrl-2",
+        "ctrl-5",
+        "alt-g",
+        "alt-m",
+        "ctrl-shift-p",
+        "f6",
+    ];
+
+    let reserved = reserved_keystrokes();
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(5));
+    let declarations: Vec<(&'static str, Vec<String>)> = (0..count)
+        .map(|i| {
+            let keys = tc
+                .draw(
+                    gs::vecs(gs::sampled_from(CANDIDATES.to_vec())).max_size(6),
+                )
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            (PLUGINS[i], keys)
+        })
+        .collect();
+
+    let resolved = resolve_plugin_keys(&reserved, &declarations);
+
+    // Invariant 1: No reserved keystroke is ever bound.
+    for bound in &resolved {
+        assert!(
+            !reserved.iter().any(|r| r.key == bound.keystroke.key
+                && r.modifiers == bound.keystroke.modifiers),
+            "reserved keystroke leaked: {bound:?}"
+        );
+        // Only eligible candidates could possibly pass validation.
+        assert!(
+            ELIGIBLE.contains(&bound.key.as_str()),
+            "ineligible key leaked: {bound:?}"
+        );
+    }
+
+    // Invariant 2: No duplicate keystrokes in the resolved set.
+    for (i, a) in resolved.iter().enumerate() {
+        for b in &resolved[i + 1..] {
+            assert!(
+                !(a.keystroke.key == b.keystroke.key
+                    && a.keystroke.modifiers == b.keystroke.modifiers),
+                "duplicate keystroke: {a:?} vs {b:?}"
+            );
+        }
+    }
+
+    // Invariant 3: Oracle — every eligible key declared by any plugin is
+    // awarded to the exact first plugin in declaration order.
+    for key in ELIGIBLE {
+        let first_owner = declarations.iter().find_map(|(plugin, keys)| {
+            keys.iter().any(|k| k == key).then_some(*plugin)
+        });
+        let actual_owner = resolved
+            .iter()
+            .find(|b| b.key == key)
+            .map(|b| b.plugin);
+        assert_eq!(actual_owner, first_owner, "mismatch for key {key}");
+    }
+
+    // Invariant 4: Removing plugin 0 promotes the next claimant for every
+    // key plugin 0 previously held.
+    if declarations.len() > 1 {
+        let without_first = resolve_plugin_keys(&reserved, &declarations[1..]);
+        for key in ELIGIBLE {
+            let expected =
+                declarations[1..].iter().find_map(|(plugin, keys)| {
+                    keys.iter().any(|k| k == key).then_some(*plugin)
+                });
+            let actual = without_first
+                .iter()
+                .find(|b| b.key == key)
+                .map(|b| b.plugin);
+            assert_eq!(actual, expected, "promotion mismatch for key {key}");
+        }
+    }
 }

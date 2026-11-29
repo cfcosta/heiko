@@ -240,8 +240,10 @@ pub trait ErasedPlugin: Send + Sync {
         args: &str,
         env: Env<'_>,
     ) -> Option<Node>;
-    /// The keys it binds, in its manifest's order ([`Manifest::key`]).
+    /// The keys it binds statically, in its manifest's order ([`Manifest::key`]).
     fn keys(&self) -> Vec<&'static str>;
+    /// Dynamic keys listed from its current `data` ([`Manifest::listed_keys`]).
+    fn listed_keys(&self, data: &PluginValue) -> Vec<String>;
     /// What it declares of itself ([`UiPlugin::declaration`]).
     fn declaration(&self) -> &crate::Declaration;
     /// What it reads outside repositories ([`crate::Declaration::reads`]).
@@ -780,15 +782,32 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         self.manifest.keys.iter().map(|key| key.key).collect()
     }
 
+    fn listed_keys(&self, data: &PluginValue) -> Vec<String> {
+        let Some(listed) = &self.manifest.listed_keys else {
+            return Vec::new();
+        };
+        (listed.list)(data.get::<P::Data>())
+    }
+
     fn declaration(&self) -> &crate::Declaration {
         &self.declaration
     }
 
     fn press_key(&self, key: &str, at: &crate::KeyAt, env: Env<'_>) -> bool {
-        let Some(key) = self.manifest.keys.iter().find(|k| k.key == key) else {
+        if let Some(bound) = self.manifest.keys.iter().find(|k| k.key == key) {
+            return self
+                .with_view(env, |view| (bound.press)(at, view))
+                .is_some();
+        }
+        let Some(listed) = &self.manifest.listed_keys else {
             return false;
         };
-        self.with_view(env, |view| (key.press)(at, view)).is_some()
+        let active = (listed.list)(env.data.get::<P::Data>());
+        if !active.iter().any(|k| k == key) {
+            return false;
+        }
+        self.with_view(env, |view| (listed.press)(key, at, view))
+            .is_some()
     }
 
     fn read_prompt(&self, prompt: &str) -> Option<String> {

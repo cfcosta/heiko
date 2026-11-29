@@ -215,8 +215,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &ShowRuns, _, cx| {
                 ws.switch_tab(route::Tab::Runs, cx)
             }))
-            .on_action(cx.listener(|ws, key: &PluginKey, _, cx| {
-                ws.press_plugin_key(key.plugin, key.key, cx)
+            .on_key_down(cx.listener(|ws, event: &gpui::KeyDownEvent, _, cx| {
+                if let Some(bound) = ws.match_plugin_key(&event.keystroke) {
+                    let plugin = bound.plugin;
+                    let key = bound.key.clone();
+                    cx.stop_propagation();
+                    ws.press_plugin_key(plugin, &key, cx);
+                }
             }))
             .on_action(cx.listener(|ws, _: &ShowHistory, _, cx| {
                 ws.switch_tab(route::Tab::History, cx)

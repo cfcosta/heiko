@@ -103,13 +103,13 @@ actions!(
     ]
 );
 
-/// A key a plugin declared ([`heiko_ui_plugin::Manifest::key`]), pressed:
-/// the plugin runs what it does in the repository the person is in.
-#[derive(Clone, Debug, PartialEq, gpui::Action)]
-#[action(namespace = workspace, no_json)]
-pub struct PluginKey {
+/// One plugin keybinding after validation, reserved-key filtering, and
+/// deterministic conflict resolution (ADR 0068).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedPluginKey {
+    pub keystroke: gpui::Keystroke,
     pub plugin: &'static str,
-    pub key: &'static str,
+    pub key: String,
 }
 
 const CONTEXT: &str = "Workspace";
@@ -126,60 +126,119 @@ mod synced;
 
 pub use synced::Synced;
 
-/// Binds the workspace's keys, then the keys plugins declare that none
-/// of them takes. [`crate::init`] calls it.
+/// Binds the workspace's own core keys. Plugin keys (both static
+/// `Manifest::key` and dynamic `Manifest::listed_keys`) are resolved
+/// live per workspace via [`resolve_plugin_keys`] so newly activated,
+/// forked, or disabled Luau plugins take effect immediately (ADR 0068).
 pub fn bind_keys(cx: &mut App) {
-    let own = own_keys();
-    let plugins = plugin_keys(&own);
-    cx.bind_keys(own);
-    cx.bind_keys(plugins);
+    cx.bind_keys(own_keys());
 }
 
-/// The keys plugins declare, in the registry's order, each bound to its
-/// [`PluginKey`] unless a key of `own` or an earlier plugin's takes it:
-/// a key gpui cannot read, or one taken, is dropped, and said.
-fn plugin_keys(own: &[KeyBinding]) -> Vec<KeyBinding> {
-    let mut bound: Vec<(&'static str, KeyBinding)> = Vec::new();
-    for plugin in crate::plugins::registry().plugins() {
-        let name = plugin.name();
-        for key in plugin.keys() {
-            if key
-                .split_whitespace()
-                .any(|stroke| gpui::Keystroke::parse(stroke).is_err())
-            {
-                eprintln!(
-                    "heiko-ui-remote: {name} declares the key {key:?}, which \
-                     is not a key; it is dropped"
-                );
-                continue;
-            }
-            let binding = KeyBinding::new(
-                key,
-                PluginKey { plugin: name, key },
-                Some(CONTEXT),
-            );
-            let same =
-                |other: &KeyBinding| other.keystrokes() == binding.keystrokes();
-            if own.iter().any(same) {
-                eprintln!(
-                    "heiko-ui-remote: {name} declares {key}, which heiko binds; \
-                     it is dropped"
-                );
-                continue;
-            }
-            if let Some((first, _)) =
-                bound.iter().find(|(_, other)| same(other))
-            {
-                eprintln!(
-                    "heiko-ui-remote: {name} declares {key}, which {first} \
-                     declared first; it is dropped"
-                );
-                continue;
-            }
-            bound.push((name, binding));
+/// Whether two keystrokes represent the same physical shortcut (key +
+/// modifiers, ignoring platform-dependent `key_char`).
+fn same_keystroke(a: &gpui::Keystroke, b: &gpui::Keystroke) -> bool {
+    a.key == b.key && a.modifiers == b.modifiers
+}
+
+/// Whether `stroke` is eligible as a global plugin shortcut: it must
+/// carry a non-shift shortcut modifier (`control`, `alt`, `platform`, or
+/// `function`) or be a function key (`f1`–`f20`), so plugins can never
+/// hijack plain typing keys.
+fn is_shortcut_stroke(stroke: &gpui::Keystroke) -> bool {
+    let m = stroke.modifiers;
+    if m.control || m.alt || m.platform || m.function {
+        return true;
+    }
+    stroke
+        .key
+        .strip_prefix('f')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=20).contains(&n))
+}
+
+/// All keystrokes reserved by heiko's workspace navigation, text
+/// editing (`TextInput`), and terminal views. No plugin may shadow any
+/// of these strokes (ADR 0068).
+pub fn reserved_keystrokes() -> Vec<gpui::Keystroke> {
+    let mut strokes: Vec<gpui::Keystroke> = own_keys()
+        .into_iter()
+        .flat_map(|b| {
+            b.keystrokes()
+                .iter()
+                .map(|ks| ks.inner().clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for spec in [
+        "backspace",
+        "delete",
+        "left",
+        "right",
+        "shift-left",
+        "shift-right",
+        "home",
+        "end",
+        "enter",
+        "shift-enter",
+        "secondary-a",
+        "secondary-c",
+        "secondary-v",
+        "secondary-x",
+        "secondary-z",
+        "ctrl-a",
+        "ctrl-c",
+        "ctrl-v",
+        "ctrl-x",
+        "ctrl-z",
+        "ctrl-shift-c",
+        "ctrl-shift-z",
+    ] {
+        if let Ok(stroke) = gpui::Keystroke::parse(spec) {
+            strokes.push(stroke);
         }
     }
-    bound.into_iter().map(|(_, binding)| binding).collect()
+    strokes
+}
+
+/// Resolves plugin key declarations in registry/plugin order:
+/// - Drops empty, multi-stroke, or unparseable specs.
+/// - Drops bare typing keys without a shortcut modifier.
+/// - Drops any keystroke colliding with `reserved`.
+/// - First valid declarer wins deterministically on conflict.
+pub fn resolve_plugin_keys(
+    reserved: &[gpui::Keystroke],
+    declarations: &[(&'static str, Vec<String>)],
+) -> Vec<ResolvedPluginKey> {
+    let mut bound: Vec<ResolvedPluginKey> = Vec::new();
+    for (plugin, keys) in declarations {
+        for raw in keys {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.split_whitespace().count() != 1 {
+                continue;
+            }
+            let Ok(stroke) = gpui::Keystroke::parse(trimmed) else {
+                continue;
+            };
+            if !is_shortcut_stroke(&stroke) {
+                continue;
+            }
+            if reserved.iter().any(|r| same_keystroke(r, &stroke)) {
+                continue;
+            }
+            if bound
+                .iter()
+                .any(|other| same_keystroke(&other.keystroke, &stroke))
+            {
+                continue;
+            }
+            bound.push(ResolvedPluginKey {
+                keystroke: stroke,
+                plugin,
+                key: raw.clone(),
+            });
+        }
+    }
+    bound
 }
 
 /// The workspace's own keys.
@@ -691,6 +750,9 @@ pub struct Workspace {
     /// whether the composer takes the keys back now that none does.
     composer_replaced: std::cell::Cell<bool>,
     composer_back: std::cell::Cell<bool>,
+    /// Live resolved plugin keybindings (static `Manifest::key` plus
+    /// dynamic `Manifest::listed_keys`), updated on every catalog update.
+    plugin_keys: Vec<ResolvedPluginKey>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -897,6 +959,7 @@ impl Workspace {
             inspector_everywhere: false,
             composer_replaced: std::cell::Cell::new(false),
             composer_back: std::cell::Cell::new(false),
+            plugin_keys: Vec::new(),
             slash_selected: 0,
             slash_dismissed: None,
             slash_seen: String::new(),
@@ -931,9 +994,50 @@ impl Workspace {
             });
         });
         workspace.restore_repos();
+        workspace.rebuild_plugin_keys();
         workspace.mark_all_seen();
         workspace.sync_placeholder(cx);
         workspace
+    }
+
+    /// Rebuilds the live conflict-resolved plugin keybindings from the
+    /// plugin registry's static keys and each plugin's current catalog data.
+    pub(crate) fn rebuild_plugin_keys(&mut self) {
+        let unset = heiko_ui_plugin::PluginValue::default();
+        let declarations: Vec<(&'static str, Vec<String>)> =
+            crate::plugins::registry()
+                .plugins()
+                .map(|plugin| {
+                    let mut keys: Vec<String> = plugin
+                        .keys()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect();
+                    let data = self
+                        .catalog
+                        .plugin_data
+                        .get(plugin.name())
+                        .unwrap_or(&unset);
+                    for listed in plugin.listed_keys(data) {
+                        if !keys.contains(&listed) {
+                            keys.push(listed);
+                        }
+                    }
+                    (plugin.name(), keys)
+                })
+                .collect();
+        self.plugin_keys =
+            resolve_plugin_keys(&reserved_keystrokes(), &declarations);
+    }
+
+    /// Returns the resolved plugin key matching `stroke`, if any.
+    pub(crate) fn match_plugin_key(
+        &self,
+        stroke: &gpui::Keystroke,
+    ) -> Option<&ResolvedPluginKey> {
+        self.plugin_keys
+            .iter()
+            .find(|bound| same_keystroke(&bound.keystroke, stroke))
     }
 
     pub fn runs(&self) -> &[RunView] {
@@ -985,6 +1089,7 @@ impl Workspace {
         let signed_in = !self.catalog.pull_requests && catalog.pull_requests;
         self.catalog = catalog;
         self.restore_repos();
+        self.rebuild_plugin_keys();
         if signed_in {
             self.forge_signed_in(cx);
         }

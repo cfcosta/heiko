@@ -573,16 +573,12 @@ pub struct Declaration {
     /// again as what one holds changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
-    /// The keys it binds, of [`KEYS`], each to one of its pages of the
-    /// repository the person is in (`keys`).
+    /// The keys it binds, as gpui spells them (e.g. `ctrl-2`, `alt-g`),
+    /// each to one of its pages of the repository the person is in
+    /// (`keys`, ADR 0068).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
 }
-
-/// The keys heiko leaves to Luau plugins (ADR 0050, gap L): the first
-/// active plugin by name that binds one has it; heiko-memory binds
-/// `ctrl-2` to the repository's notes.
-pub const KEYS: &[&str] = &["ctrl-2"];
 
 /// The words under the effort picker's Auto, as a plugin that picks the
 /// effort says them.

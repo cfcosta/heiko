@@ -1410,9 +1410,27 @@ impl UiPlugin for LuauPluginsUi {
                 },
             )
         });
-        // Each key heiko leaves to Luau plugins, to the first that binds it.
-        let manifest = crate::KEYS.iter().fold(manifest, |manifest, key| {
-            manifest.key(key, move |at, view| {
+        // Dynamic manifest-declared keys from active Luau plugins,
+        // resolved in active plugin order (first claimant wins, ADR 0068).
+        let manifest = manifest.listed_keys(
+            |data| {
+                let mut keys = Vec::new();
+                for entry in &data.plugins {
+                    if !matches!(entry.standing, Standing::Active) {
+                        continue;
+                    }
+                    let Some(declaration) = &entry.declaration else {
+                        continue;
+                    };
+                    for key in declaration.keys.keys() {
+                        if !keys.contains(key) {
+                            keys.push(key.clone());
+                        }
+                    }
+                }
+                keys
+            },
+            |key, at, view| {
                 let Some(repo) = at.repo.clone() else {
                     return;
                 };
@@ -1420,14 +1438,14 @@ impl UiPlugin for LuauPluginsUi {
                     if !matches!(entry.standing, Standing::Active) {
                         return None;
                     }
-                    let page = entry.declaration.as_ref()?.keys.get(*key)?;
+                    let page = entry.declaration.as_ref()?.keys.get(key)?;
                     Some(repo_page_link(&entry.name, page, &repo))
                 });
                 if let Some(link) = bound {
                     view.handle.navigate(link);
                 }
-            })
-        });
+            },
+        );
         // On Home, what each plugin lists of the selected repository.
         let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
             manifest.contribute(points::HOME, move |at: &AtRepo, view| {

@@ -256,6 +256,17 @@ pub(crate) struct Key<P: UiPlugin> {
     pub(crate) press: Press<P>,
 }
 
+type ListKeys<P> =
+    Box<dyn Fn(&<P as UiPlugin>::Data) -> Vec<String> + Send + Sync>;
+type PressListedKey<P> =
+    Box<dyn for<'a> Fn(&str, &KeyAt, &mut ViewCx<'a, P>) + Send + Sync>;
+
+/// Keys listed from the plugin's data ([`Manifest::listed_keys`]).
+pub(crate) struct ListedKeys<P: UiPlugin> {
+    pub(crate) list: ListKeys<P>,
+    pub(crate) press: PressListedKey<P>,
+}
+
 /// Everything a plugin adds to the interface.
 pub struct Manifest<P: UiPlugin> {
     pub(crate) pages: Vec<Page<P>>,
@@ -265,6 +276,7 @@ pub struct Manifest<P: UiPlugin> {
     pub(crate) listed: Option<Listed<P>>,
     pub(crate) settings: Option<Draw<P>>,
     pub(crate) keys: Vec<Key<P>>,
+    pub(crate) listed_keys: Option<ListedKeys<P>>,
 }
 
 impl<P: UiPlugin> Default for Manifest<P> {
@@ -283,6 +295,7 @@ impl<P: UiPlugin> Manifest<P> {
             listed: None,
             settings: None,
             keys: Vec::new(),
+            listed_keys: None,
         }
     }
 
@@ -299,6 +312,26 @@ impl<P: UiPlugin> Manifest<P> {
     ) -> Self {
         self.keys.push(Key {
             key,
+            press: Box::new(press),
+        });
+        self
+    }
+
+    /// Keys that come and go with what the plugin knows (ADR 0068):
+    /// `list` gives the key specs (as gpui spells them, e.g. `ctrl-2`,
+    /// `alt-g`) from the plugin's data, and `press` runs when one is
+    /// pressed. A static [`Self::key`] wins over a listed key of the
+    /// same stroke.
+    pub fn listed_keys(
+        mut self,
+        list: impl Fn(&P::Data) -> Vec<String> + Send + Sync + 'static,
+        press: impl for<'a> Fn(&str, &KeyAt, &mut ViewCx<'a, P>)
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.listed_keys = Some(ListedKeys {
+            list: Box::new(list),
             press: Box::new(press),
         });
         self

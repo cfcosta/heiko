@@ -189,6 +189,7 @@ impl Workspace {
             inspector_everywhere: _,
             composer_replaced: _,
             composer_back: _,
+            plugin_keys: _,
         } = self;
         Synced {
             runs: runs.clone(),

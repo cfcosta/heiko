@@ -89,7 +89,7 @@ return heiko.plugin {
   pages = { board = function(params, model, env) end },  -- its pages, of a repository or of the app
   repo_nav = { label = "Todo", page = "board", icon = "list" },
   repo_menu = { label = "Todo", page = "board", icon = "list" },  -- in each repository's menu
-  keys = { ["ctrl-2"] = "board" },  -- a key heiko leaves to plugins, to a page of the repository
+  keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the repository
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
   repo_data = function(_, model, env) end,   -- what its entry under a repository shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
