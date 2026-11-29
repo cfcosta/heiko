@@ -2220,7 +2220,7 @@ impl PluginRun for LuauRun {
             "stop": format!("{:?}", run.stop),
             "turns": turn,
             "cost": run.usage.cost.total,
-            "usage": usage_json(&run.usage),
+            "usage": usage_json(run.usage),
             "text": run.text,
         });
         for active in inner.active().iter() {

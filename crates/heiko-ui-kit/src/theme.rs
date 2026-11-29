@@ -31,7 +31,7 @@ use gpui::{
     rgb,
     rgba,
 };
-pub use heiko_ui_data::theme::{Tone, ToolKind};
+pub use heiko_ui_data::theme::{Accent, Tone, ToolKind};
 
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
@@ -182,6 +182,34 @@ impl Roles {
             reach: c(rgb(0xe0af68)),
             people: c(rgb(0xbb9af7)),
         }
+    }
+
+    /// The theme color for a plugin-declared semantic [`Accent`] (ADR 0068).
+    pub fn accent(&self, accent: heiko_ui_data::theme::Accent) -> Hsla {
+        use heiko_ui_data::theme::Accent;
+        match accent {
+            Accent::Orange => self.reasoning,
+            Accent::Teal => self.memory,
+            Accent::Yellow => self.rules,
+            Accent::Cyan => self.mcp,
+            Accent::Blue => self.look,
+            Accent::Sky => self.run,
+            Accent::Purple => self.agent,
+            Accent::Green => self.branch,
+        }
+    }
+
+    /// The color a plugin's name is written in, preferring its declared
+    /// semantic [`Accent`] when present and falling back to [`Self::plugin`].
+    pub fn plugin_with(
+        &self,
+        name: &str,
+        declared: Option<heiko_ui_data::theme::Accent>,
+    ) -> Option<Hsla> {
+        if let Some(accent) = declared {
+            return Some(self.accent(accent));
+        }
+        self.plugin(name)
     }
 
     /// The color a plugin's name is written in, where it speaks: a
@@ -808,6 +836,52 @@ mod tests {
                 assert!(!name.is_empty());
                 assert!(palette.contains(&color));
                 assert_eq!(t.roles.plugin(&name), Some(color));
+            }
+        }
+    }
+
+    #[test]
+    fn roles_plugin_with_prefers_declared_accent_and_falls_back_to_hash() {
+        use heiko_ui_data::theme::Accent;
+        let t = Theme::tokyo_night();
+        for accent in Accent::ALL {
+            assert_eq!(Accent::named(accent.name()), Some(accent));
+            assert_eq!(
+                t.roles.plugin_with("any-plugin", Some(accent)),
+                Some(t.roles.accent(accent))
+            );
+        }
+        assert_eq!(Accent::named("neon-pink"), None);
+        assert_eq!(
+            t.roles.plugin_with("custom-user-plugin", None),
+            t.roles.plugin("custom-user-plugin")
+        );
+        assert_eq!(t.roles.plugin_with("", None), None);
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn roles_plugin_with_declared_accent_always_overrides_name_hash(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::{Generator, generators as gs};
+        use heiko_ui_data::theme::Accent;
+        let t = Theme::tokyo_night();
+        let name: String = tc.draw(gs::text().max_size(64));
+        let accent = tc.draw(gs::optional(
+            gs::sampled_from(Accent::ALL.to_vec()).print_as_debug(),
+        ));
+        match accent {
+            Some(declared) => {
+                assert_eq!(
+                    t.roles.plugin_with(&name, Some(declared)),
+                    Some(t.roles.accent(declared))
+                );
+            }
+            None => {
+                assert_eq!(
+                    t.roles.plugin_with(&name, None),
+                    t.roles.plugin(&name)
+                );
             }
         }
     }

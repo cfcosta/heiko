@@ -211,6 +211,7 @@ pub async fn catalog(
             settings: info.settings,
             ui: true,
             rewrites_keep_transcript: info.rewrites_keep_transcript,
+            accent: info.accent,
         });
         data.insert(name.clone(), hosted.plugin.data(&hosted.state, cx).await);
         saved.insert(name, settings);

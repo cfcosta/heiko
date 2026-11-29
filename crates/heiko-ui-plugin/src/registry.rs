@@ -483,6 +483,11 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     ) -> HostFuture<'a, PluginInfo> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
+            let info = self
+                .half
+                .catalog(self.host_of(host), &cx, settings.get())
+                .await;
+            let accent = info.accent.or(self.declaration.accent);
             PluginInfo {
                 name: self.plugin.name().to_owned(),
                 settings: self.manifest.settings.is_some(),
@@ -490,10 +495,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
                     .plugin
                     .rewrites_keep_transcript(),
                 reach: self.declaration.reach.clone(),
-                ..self
-                    .half
-                    .catalog(self.host_of(host), &cx, settings.get())
-                    .await
+                accent,
+                ..info
             }
         })
     }

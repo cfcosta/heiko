@@ -1080,3 +1080,48 @@ fn a_require_without_parentheses_counts_and_one_in_a_comment_does_not() {
     assert!(!modules["a"].dependencies().contains_key("b"));
     assert!(modules["b"].dependencies().contains_key("a"));
 }
+
+/// Plugins can declare a semantic accent in `heiko.toml` and/or
+/// `heiko.plugin { accent = ... }`; `heiko.plugin` takes precedence
+/// when both are set, and unknown accents are rejected cleanly (ADR 0068).
+#[test]
+fn plugin_accent_loads_from_manifest_or_luau_and_rejects_unknown() {
+    use heiko_luau_plugins_host::runtime::Manifest;
+    use heiko_testing::block_on_io;
+    use heiko_ui_data::theme::Accent;
+
+    // 1. From heiko.toml alone.
+    let mut files = Files::named("accent-toml");
+    files.manifest = Manifest::parse(
+        "name = \"accent-toml\"\nversion = \"0.1.0\"\ndescription = \"d\"\naccent = \"teal\"\n",
+    )
+    .unwrap();
+    files.source = "return require(\"heiko\").plugin {}".into();
+    let loaded = block_on_io(load("accent-toml", files)).unwrap();
+    assert_eq!(loaded.declaration.accent, Some(Accent::Teal));
+
+    // 2. From plugin.luau overriding heiko.toml.
+    let mut files = Files::named("accent-luau");
+    files.manifest = Manifest::parse(
+        "name = \"accent-luau\"\nversion = \"0.1.0\"\ndescription = \"d\"\naccent = \"teal\"\n",
+    )
+    .unwrap();
+    files.source = "return require(\"heiko\").plugin { accent = \"purple\" }".into();
+    let loaded = block_on_io(load("accent-luau", files)).unwrap();
+    assert_eq!(loaded.declaration.accent, Some(Accent::Purple));
+
+    // 3. Invalid accent in heiko.toml fails parse.
+    let err = Manifest::parse(
+        "name = \"bad\"\nversion = \"0.1.0\"\ndescription = \"d\"\naccent = \"magenta\"\n",
+    )
+    .unwrap_err();
+    assert!(err.contains("`accent`"), "{err}");
+
+    // 4. Invalid accent in plugin.luau fails load.
+    let files = Files {
+        source: "return require(\"heiko\").plugin { accent = \"magenta\" }".into(),
+        ..Files::named("bad-luau")
+    };
+    let err = block_on_io(load("bad-luau", files)).unwrap_err();
+    assert!(err.contains("accent `magenta`"), "{err}");
+}

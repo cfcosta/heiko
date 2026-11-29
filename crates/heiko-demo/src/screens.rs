@@ -1020,6 +1020,7 @@ fn yours(
                 }
                 _ => Some(Note::new("tests fail", Tone::Danger)),
             },
+            accent: entry.declaration.as_ref().and_then(|d| d.accent),
         })
         .collect();
     let info = heiko_ui_remote::catalog::PluginInfo {
@@ -1034,6 +1035,7 @@ fn yours(
         settings: true,
         ui: true,
         rewrites_keep_transcript: false,
+        accent: None,
     };
     let data = PluginValue::typed(overview);
     catalog.plugins.retain(|plugin| plugin.name != info.name);
@@ -1369,6 +1371,7 @@ fn agents(
         settings: true,
         ui: true,
         rewrites_keep_transcript: false,
+        accent: None,
     };
     let data = PluginValue::typed(overview.clone());
     catalog.plugins.retain(|plugin| plugin.name != info.name);

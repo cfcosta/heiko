@@ -564,5 +564,9 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
         group: heiko_ui_plugin::Group::Yours,
         seams,
         note,
+        accent: entry
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.accent),
     }
 }

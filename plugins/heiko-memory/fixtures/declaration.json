@@ -317,5 +317,6 @@
   ],
   "keys": {
     "ctrl-2": "notes"
-  }
+  },
+  "accent": "teal"
 }

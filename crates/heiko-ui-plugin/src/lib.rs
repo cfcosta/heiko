@@ -351,6 +351,9 @@ pub struct CatalogEntry {
     pub group: Group,
     pub seams: Vec<Seam>,
     pub note: Option<Note>,
+    /// Optional semantic accent token declared by the entry (ADR 0068).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<heiko_ui_data::theme::Accent>,
 }
 
 /// A plugin's entry on the Plugins screen. The registry sets its name,
@@ -379,6 +382,9 @@ pub struct PluginInfo {
     /// for a phone that has no plugins of its own (ADR 0046).
     #[serde(default)]
     pub rewrites_keep_transcript: bool,
+    /// Optional semantic accent token declared by the plugin (ADR 0068).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<heiko_ui_data::theme::Accent>,
 }
 
 /// A plugin's UI half: what it draws, wherever a run is shown.

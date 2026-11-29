@@ -17,6 +17,9 @@ pub struct Declaration {
     /// The plugins it comes before, where they are in the registry.
     pub before: Vec<&'static str>,
     pub reach: Reach,
+    /// Optional semantic accent token for the plugin's name and notes
+    /// (ADR 0068).
+    pub accent: Option<heiko_ui_data::theme::Accent>,
 }
 
 impl Declaration {
@@ -100,6 +103,12 @@ impl Declaration {
     /// and setup under its step.
     pub fn reads(mut self, paths: &[&str]) -> Self {
         self.reach.reads.extend(strings(paths));
+        self
+    }
+
+    /// Declares the semantic accent color the plugin speaks in (ADR 0068).
+    pub fn accent(mut self, accent: heiko_ui_data::theme::Accent) -> Self {
+        self.accent = Some(accent);
         self
     }
 }

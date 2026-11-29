@@ -73,5 +73,6 @@
     "no_decide": "Auto leaves the effort to the model: heiko-reasoning needs a TypeSafe key (Models)."
   },
   "continues": null,
-  "listed_commands": false
+  "listed_commands": false,
+  "accent": "orange"
 }

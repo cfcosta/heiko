@@ -71,5 +71,6 @@
   },
   "picker_auto": null,
   "continues": 10,
-  "listed_commands": false
+  "listed_commands": false,
+  "accent": "yellow"
 }

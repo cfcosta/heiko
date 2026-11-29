@@ -15,6 +15,54 @@ pub enum Tone {
     Quiet,
 }
 
+/// Semantic accent token a plugin declares for its name and notes
+/// (ADR 0068). Maps onto the theme's curated palette rather than raw
+/// colors so light/dark contrast stays consistent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    Orange,
+    Teal,
+    Yellow,
+    Cyan,
+    Blue,
+    Sky,
+    Purple,
+    Green,
+}
+
+impl Accent {
+    pub const ALL: [Self; 8] = [
+        Self::Orange,
+        Self::Teal,
+        Self::Yellow,
+        Self::Cyan,
+        Self::Blue,
+        Self::Sky,
+        Self::Purple,
+        Self::Green,
+    ];
+
+    /// The accent its name says: `teal`, `orange`, etc.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|accent| accent.name() == name)
+    }
+
+    /// Its name, as a plugin declares it in `heiko.toml` or `heiko.plugin`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Orange => "orange",
+            Self::Teal => "teal",
+            Self::Yellow => "yellow",
+            Self::Cyan => "cyan",
+            Self::Blue => "blue",
+            Self::Sky => "sky",
+            Self::Purple => "purple",
+            Self::Green => "green",
+        }
+    }
+}
+
 /// What a tool does (ADR 0060). It gives the tool's name its color, and
 /// its plugin declares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

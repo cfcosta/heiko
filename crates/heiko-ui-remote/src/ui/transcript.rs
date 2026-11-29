@@ -1590,7 +1590,10 @@ fn plugin_note(
     // A plugin speaks in its own color; a note that warns, in its tone.
     let ink = match note.tone {
         Tone::Danger | Tone::Warn | Tone::Good => t.tone(note.tone),
-        _ => t.roles.plugin(&note.plugin).unwrap_or(t.dim),
+        _ => t
+            .roles
+            .plugin_with(&note.plugin, crate::plugins::accent(&note.plugin))
+            .unwrap_or(t.dim),
     };
     let said = div()
         .flex_1()

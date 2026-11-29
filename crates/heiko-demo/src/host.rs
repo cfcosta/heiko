@@ -420,6 +420,7 @@ fn luau_built_ins(
                 .map(heiko_luau_plugins::Declaration::seams)
                 .unwrap_or_default(),
             note: None,
+            accent: entry.declaration.as_ref().and_then(|d| d.accent),
         })
         .collect();
     let info = PluginInfo {
@@ -434,6 +435,7 @@ fn luau_built_ins(
         settings: true,
         ui: true,
         rewrites_keep_transcript: false,
+        accent: None,
     };
     (info, PluginValue::typed(overview))
 }

@@ -266,6 +266,9 @@ pub struct PluginInfo {
     /// Whether its context rewrites keep the transcript.
     #[serde(default)]
     pub rewrites_keep_transcript: bool,
+    /// Optional semantic accent token declared by the plugin (ADR 0068).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<heiko_ui_kit::theme::Accent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

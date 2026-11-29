@@ -38,6 +38,7 @@ fn plugin(name: &str, group: Group) -> PluginInfo {
         settings: false,
         ui: true,
         rewrites_keep_transcript: false,
+        accent: None,
     }
 }
 
@@ -48,6 +49,7 @@ fn entry(name: &str, note: Option<Note>) -> CatalogEntry {
         group: Group::Yours,
         seams: Vec::new(),
         note,
+        accent: None,
     }
 }
 

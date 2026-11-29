@@ -109,6 +109,7 @@ fn open(
                 settings: false,
                 ui: true,
                 rewrites_keep_transcript: false,
+                accent: None,
             }],
             jobs,
             ..Default::default()

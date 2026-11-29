@@ -71,6 +71,7 @@ fn a_manifest_is_refused_for_what_is_wrong_with_it() {
             version: "0.1.0".into(),
             description: "Says \"hello\".".into(),
             entry: String::new(),
+            accent: None,
         }
     );
 }
@@ -331,6 +332,7 @@ fn a_manifest_heiko_writes_reads_back(tc: hegel::TestCase) {
             version: "0.1.0".to_owned(),
             description,
             entry: String::new(),
+            accent: None,
         }),
         "{text:?}"
     );

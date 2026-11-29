@@ -1602,6 +1602,8 @@ pub fn printed_qr_code(text: &str, size: f32, t: &Theme) -> Option<Div> {
 pub struct NoteHead {
     /// The plugin's name, beside its icon.
     pub plugin: String,
+    /// Optional plugin-declared semantic accent (ADR 0068).
+    pub accent: Option<heiko_ui_data::theme::Accent>,
     pub icon: Icon,
     pub tone: Tone,
     /// What it says, in marked-up prose.
@@ -1635,9 +1637,10 @@ pub fn note(
     // A plugin speaks in its own color; a note that warns, in its tone.
     let warns = matches!(head.tone, Tone::Danger | Tone::Warn);
     let ink = match head.tone {
-        Tone::Info | Tone::Quiet => {
-            t.roles.plugin(&head.plugin).unwrap_or(t.tone(head.tone))
-        }
+        Tone::Info | Tone::Quiet => t
+            .roles
+            .plugin_with(&head.plugin, head.accent)
+            .unwrap_or(t.tone(head.tone)),
         tone => t.tone(tone),
     };
     let header = div()

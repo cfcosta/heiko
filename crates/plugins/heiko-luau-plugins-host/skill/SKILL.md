@@ -90,6 +90,7 @@ return heiko.plugin {
   repo_nav = { label = "Todo", page = "board", icon = "list" },
   repo_menu = { label = "Todo", page = "board", icon = "list" },  -- in each repository's menu
   keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the repository
+  accent = "teal",                 -- optional theme accent: orange, teal, yellow, cyan, blue, sky, purple, green (also allowed in heiko.toml)
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
   repo_data = function(_, model, env) end,   -- what its entry under a repository shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off

@@ -433,6 +433,7 @@ fn catalog() -> Catalog {
                 settings: plugin.has_settings(),
                 ui: true,
                 rewrites_keep_transcript: plugin.rewrites_keep_transcript(),
+                accent: plugin.declaration().accent,
             })
             .collect(),
         repos: vec![Repo {

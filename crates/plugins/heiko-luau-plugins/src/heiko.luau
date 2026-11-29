@@ -1308,6 +1308,33 @@ local function page_of(what, name, pages)
 	end
 end
 
+local ACCENTS = {
+	orange = true,
+	teal = true,
+	yellow = true,
+	cyan = true,
+	blue = true,
+	sky = true,
+	purple = true,
+	green = true,
+}
+
+-- A plugin's semantic accent token, one of `ACCENTS`, or nil when omitted.
+local function accent_of(accent)
+	if accent == nil then
+		return nil
+	end
+	if type(accent) ~= "string" or not ACCENTS[accent] then
+		error(
+			"accent `"
+				.. tostring(accent)
+				.. "` is not valid: an accent is orange, teal, yellow, cyan, blue, sky, purple or green",
+			0
+		)
+	end
+	return accent
+end
+
 -- A tool's kind, one of `KINDS`, or nil when it declares none.
 local function kind_of(name, kind)
 	if kind ~= nil and not KINDS[kind] then
@@ -1435,6 +1462,7 @@ function heiko._describe(plugin)
 		} or nil,
 		drafts = plugin.drafts and heiko._strings(plugin.drafts, "drafts") or nil,
 		keys = plugin.keys and heiko._keys(plugin.keys, plugin.pages) or nil,
+		accent = accent_of(plugin.accent),
 		picker_auto = plugin.picker_auto and {
 			decide = tostring(plugin.picker_auto.decide),
 			no_decide = tostring(plugin.picker_auto.no_decide),

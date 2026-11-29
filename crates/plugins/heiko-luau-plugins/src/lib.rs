@@ -578,6 +578,10 @@ pub struct Declaration {
     /// (`keys`, ADR 0068).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
+    /// Optional semantic accent token for the plugin's name and notes
+    /// (declared in `heiko.toml` or `heiko.plugin`, ADR 0068).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<heiko_ui_data::theme::Accent>,
 }
 
 /// The words under the effort picker's Auto, as a plugin that picks the
@@ -1305,6 +1309,7 @@ mod tests {
             repo_menu: None,
             drafts: Vec::new(),
             keys: BTreeMap::new(),
+            accent: None,
         }
     }
 

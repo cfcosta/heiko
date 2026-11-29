@@ -76,6 +76,12 @@ pub fn read_prompt(prompt: &str) -> Option<String> {
 static KNOWN: std::sync::Mutex<Vec<(&'static str, bool)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Plugin-declared semantic accents learned from the latest catalog
+/// (top-level plugins and nested Luau entries, ADR 0068).
+static ACCENTS: std::sync::Mutex<
+    std::collections::BTreeMap<String, heiko_ui_kit::theme::Accent>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 /// `name`, kept for the process: a plugin's name as the registry has
 /// it, or as a phone learned it from the computer.
 pub fn intern(name: &str) -> &'static str {
@@ -106,6 +112,36 @@ pub(crate) fn know(plugins: &[crate::catalog::PluginInfo]) {
     *KNOWN
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = known;
+    let mut accents = std::collections::BTreeMap::new();
+    for plugin in plugins {
+        if let Some(accent) = plugin.accent {
+            accents.insert(plugin.name.clone(), accent);
+        }
+        for entry in &plugin.entries {
+            if let Some(accent) = entry.accent {
+                accents.insert(entry.name.clone(), accent);
+            }
+        }
+    }
+    *ACCENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = accents;
+}
+
+/// The semantic accent `plugin` declared in its manifest/declaration,
+/// if any (ADR 0068).
+pub fn accent(plugin: &str) -> Option<heiko_ui_kit::theme::Accent> {
+    if let Some(accent) = ACCENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(plugin)
+        .copied()
+    {
+        return Some(accent);
+    }
+    registry()
+        .get(plugin)
+        .and_then(|registered| registered.declaration().accent)
 }
 
 /// What a phone knows of `plugin` from the computer, if anything.

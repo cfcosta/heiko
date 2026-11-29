@@ -878,6 +878,7 @@ impl Host {
             settings: false,
             ui: false,
             rewrites_keep_transcript: false,
+            accent: None,
         }];
         let source = self.access_label();
         let slots = self.repos.lock().expect("not poisoned").clone();

@@ -51,6 +51,7 @@ fn catalog() -> Catalog {
             settings: false,
             ui: true,
             rewrites_keep_transcript: false,
+            accent: None,
         }],
         repos: vec![Repo {
             name: REPO.into(),

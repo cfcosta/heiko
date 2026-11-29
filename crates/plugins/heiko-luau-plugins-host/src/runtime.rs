@@ -69,6 +69,9 @@ pub struct Manifest {
     pub description: String,
     /// The entry's path in the folder; empty for the [`Root`]'s default.
     pub entry: String,
+    /// Optional semantic accent token for the plugin's name and notes
+    /// (ADR 0068).
+    pub accent: Option<heiko_ui_data::theme::Accent>,
 }
 
 /// `heiko.toml` as written.
@@ -79,6 +82,7 @@ struct WrittenManifest {
     version: String,
     description: String,
     entry: Option<String>,
+    accent: Option<String>,
 }
 
 impl Manifest {
@@ -130,11 +134,29 @@ impl Manifest {
                 )));
             }
         }
+        let accent = match written.accent {
+            None => None,
+            Some(ref raw) => {
+                let Some(accent) = heiko_ui_data::theme::Accent::named(raw)
+                else {
+                    let valid: Vec<&str> = heiko_ui_data::theme::Accent::ALL
+                        .iter()
+                        .map(|a| a.name())
+                        .collect();
+                    return Err(bad(format!(
+                        "`accent` is {raw:?}, not one of {}",
+                        valid.join(", ")
+                    )));
+                };
+                Some(accent)
+            }
+        };
         Ok(Self {
             name: written.name,
             version: written.version,
             description: written.description,
             entry,
+            accent,
         })
     }
 
@@ -160,6 +182,12 @@ impl Manifest {
             out.push_str(&format!(
                 "entry = {}\n",
                 toml::Value::from(self.entry.as_str())
+            ));
+        }
+        if let Some(accent) = self.accent {
+            out.push_str(&format!(
+                "accent = {}\n",
+                toml::Value::from(accent.name())
             ));
         }
         out
@@ -1108,6 +1136,9 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
     declaration
         .description
         .clone_from(&files.manifest.description);
+    if declaration.accent.is_none() {
+        declaration.accent = files.manifest.accent;
+    }
     // A nav's label is its name unless it says.
     if let Some(nav) = &mut declaration.nav
         && nav.label.is_empty()
