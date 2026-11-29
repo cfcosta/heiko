@@ -154,7 +154,7 @@ pub struct SlashCommand<P: UiPlugin> {
     /// command with arguments is written before it runs: picked from the
     /// menu, it fills the composer with `/name `.
     pub args: &'static str,
-    pub icon: heiko_ui_kit::assets::Icon,
+    pub icon: heiko_ui_data::assets::Icon,
     run: Run<P>,
     popover: Option<Popover<P>>,
 }
@@ -171,7 +171,7 @@ impl<P: UiPlugin> SlashCommand<P> {
             name,
             hint,
             args: "",
-            icon: heiko_ui_kit::assets::Icon::Plug,
+            icon: heiko_ui_data::assets::Icon::Plug,
             run: Box::new(run),
             popover: None,
         }
@@ -182,7 +182,7 @@ impl<P: UiPlugin> SlashCommand<P> {
         self
     }
 
-    pub fn icon(mut self, icon: heiko_ui_kit::assets::Icon) -> Self {
+    pub fn icon(mut self, icon: heiko_ui_data::assets::Icon) -> Self {
         self.icon = icon;
         self
     }
@@ -228,7 +228,7 @@ pub struct ListedCommand {
     /// What follows the name, as the menu shows it; empty when it takes
     /// nothing, and then picking it runs it.
     pub args: String,
-    pub icon: heiko_ui_kit::assets::Icon,
+    pub icon: heiko_ui_data::assets::Icon,
     /// Whether it has a popover while it is written
     /// ([`Manifest::listed_popover`]).
     pub popover: bool,
@@ -375,7 +375,7 @@ impl<P: UiPlugin> Manifest<P> {
             Some(crate::PluginStatus {
                 name: view.plugin.name().into(),
                 state: line(view.state?)?,
-                tone: heiko_ui_kit::theme::Tone::Quiet,
+                tone: heiko_ui_data::theme::Tone::Quiet,
             })
         })
     }

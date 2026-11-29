@@ -28,7 +28,7 @@ pub struct Step {
     pub action: Option<Node>,
     /// What the tool does, when its plugin says it here: its verb's
     /// color.
-    pub kind: Option<heiko_ui_kit::theme::ToolKind>,
+    pub kind: Option<heiko_ui_data::theme::ToolKind>,
     /// The call has no line: only its body shows, a note in its place,
     /// or nothing.
     pub lineless: bool,
@@ -93,7 +93,7 @@ impl Receipt {
 /// unless `n` is one: `1 line`, `1,204 lines`, `3 new lines`, `2
 /// matches`, `4 entries`.
 pub fn counted(n: usize, noun: &str) -> String {
-    let n_text = heiko_ui_kit::format::grouped(n);
+    let n_text = heiko_ui_data::format::grouped(n);
     if n == 1 {
         return format!("{n_text} {noun}");
     }
@@ -284,7 +284,7 @@ impl Body {
                 }
             }
             Self::Diff { text, path } => {
-                let len = heiko_ui_kit::diff::parse(text).len();
+                let len = heiko_ui_data::diff::parse(text).len();
                 let (shown, rest) = cut(len, peek::DIFF, "line");
                 Drawn {
                     node: Node::Diff {
@@ -334,7 +334,7 @@ impl Body {
 /// A diffstat's five squares: green by the share of lines added, red by
 /// the share removed.
 pub fn diffstat(added: usize, removed: usize) -> Node {
-    use heiko_ui_kit::diff;
+    use heiko_ui_data::diff;
     let (green, red) = diff::squares(added, removed);
     let squares = |count: usize, tone| Node::Toned {
         text: "■".repeat(count),
@@ -573,7 +573,7 @@ mod tests {
                     other => panic!("squares: {other:?}"),
                 })
                 .sum();
-            assert_eq!(squares, heiko_ui_kit::diff::SQUARES);
+            assert_eq!(squares, heiko_ui_data::diff::SQUARES);
         }
     }
 
@@ -605,7 +605,7 @@ mod tests {
             failed: None,
             waits: true,
             action: None,
-            kind: Some(heiko_ui_kit::theme::ToolKind::Search),
+            kind: Some(heiko_ui_data::theme::ToolKind::Search),
             lineless: false,
         };
         let json = serde_json::to_value(&step).unwrap();

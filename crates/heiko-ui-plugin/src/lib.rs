@@ -330,11 +330,11 @@ impl Group {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Note {
     pub text: String,
-    pub tone: heiko_ui_kit::theme::Tone,
+    pub tone: heiko_ui_data::theme::Tone,
 }
 
 impl Note {
-    pub fn new(text: impl Into<String>, tone: heiko_ui_kit::theme::Tone) -> Self {
+    pub fn new(text: impl Into<String>, tone: heiko_ui_data::theme::Tone) -> Self {
         Self {
             text: text.into(),
             tone,

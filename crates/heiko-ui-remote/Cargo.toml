@@ -38,6 +38,7 @@ heiko-store.workspace = true
 heiko-terminal.workspace = true
 heiko-ui-kit.workspace = true
 heiko-ui-plugin.workspace = true
+heiko-ui-tree.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 
 [[test]]

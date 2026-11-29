@@ -9,7 +9,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.7" }
 anyhow.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true
@@ -19,7 +18,7 @@ statig.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-store.workspace = true
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true
 uuid.workspace = true
@@ -30,7 +29,6 @@ testing = []
 
 [dev-dependencies]
 heiko-testing.workspace = true
-gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
 heiko-store-sqlite.workspace = true
 hegeltest.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "test-util"] }

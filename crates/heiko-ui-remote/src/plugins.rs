@@ -783,20 +783,20 @@ impl Workspace {
         origin: Origin,
         cx: &mut App,
     ) -> AnyElement {
-        use heiko_ui_plugin::tree::{Act, Draw};
+        use heiko_ui_tree::{Act, Draw};
 
         let asker = self.plugin_asker(plugin);
         let tree_inputs = self.tree_inputs.clone();
         let inputs = {
             let asker = asker.clone();
-            move |spec: heiko_ui_plugin::tree::InputSpec, cx: &mut App| {
+            move |spec: heiko_ui_tree::InputSpec, cx: &mut App| {
                 crate::tree_inputs::editor(&tree_inputs, &asker, spec, cx)
             }
         };
         let tree_widgets = self.tree_widgets.clone();
         let widgets = {
             let (tree_widgets, asker) = (tree_widgets.clone(), asker.clone());
-            move |spec: heiko_ui_plugin::tree::WidgetSpec, cx: &mut App| {
+            move |spec: heiko_ui_tree::WidgetSpec, cx: &mut App| {
                 crate::tree_widgets::widget(&tree_widgets, &asker, spec, cx)
             }
         };

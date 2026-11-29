@@ -1,0 +1,24 @@
+[package]
+autotests = false
+name = "heiko-ui-tree"
+description = "GPUI renderer for heiko-ui-plugin's view trees (ADR 0055): Draw, DraggedCard, and widget/input callback types."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.7" }
+heiko-ui-data.workspace = true
+heiko-ui-kit.workspace = true
+heiko-ui-plugin.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
+hegeltest.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

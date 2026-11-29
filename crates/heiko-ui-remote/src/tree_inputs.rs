@@ -8,7 +8,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use gpui::{App, AppContext as _, Entity};
 use serde_json::Value;
 use heiko_ui_kit::input::{InputEvent, TextInput};
-use heiko_ui_plugin::tree::{InputSpec, OnSubmit};
+use heiko_ui_tree::{InputSpec, OnSubmit};
 
 use crate::plugins::Asker;
 

@@ -342,8 +342,8 @@ mod tests {
         assert_eq!(serde_json::from_value::<ViewKey>(json).unwrap(), key);
     }
 
-    fn tone(tc: &TestCase) -> heiko_ui_kit::theme::Tone {
-        use heiko_ui_kit::theme::Tone;
+    fn tone(tc: &TestCase) -> heiko_ui_data::theme::Tone {
+        use heiko_ui_data::theme::Tone;
         let tones = [
             Tone::Quiet,
             Tone::Good,
@@ -374,7 +374,7 @@ mod tests {
                 tool: word(tc),
                 kind: tc.draw(gs::booleans()).then(|| {
                     tc.draw_silent(gs::sampled_from(
-                        heiko_ui_kit::theme::ToolKind::ALL.to_vec(),
+                        heiko_ui_data::theme::ToolKind::ALL.to_vec(),
                     ))
                 }),
                 subject: word(tc),
@@ -396,7 +396,7 @@ mod tests {
     /// and the requests a phone's window carries out.
     #[hegel::test(test_cases = 200)]
     fn outputs_and_requests_read_back_what_they_wrote(tc: TestCase) {
-        use heiko_ui_kit::assets::Icon;
+        use heiko_ui_data::assets::Icon;
 
         use crate::{
             NavEntry,
@@ -454,7 +454,7 @@ mod tests {
             action: tc.draw(gs::booleans()).then(|| node(&tc)),
             kind: tc.draw(gs::booleans()).then(|| {
                 tc.draw_silent(gs::sampled_from(
-                    heiko_ui_kit::theme::ToolKind::ALL.to_vec(),
+                    heiko_ui_data::theme::ToolKind::ALL.to_vec(),
                 ))
             }),
             waits: tc.draw(gs::booleans()),

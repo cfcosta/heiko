@@ -72,7 +72,7 @@ pub struct CommandInfo {
     pub name: String,
     pub hint: String,
     pub args: String,
-    pub icon: heiko_ui_kit::assets::Icon,
+    pub icon: heiko_ui_data::assets::Icon,
     /// Whether it has a popover while it is written.
     pub popover: bool,
 }

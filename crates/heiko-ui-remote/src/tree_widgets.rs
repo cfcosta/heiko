@@ -29,7 +29,7 @@ use heiko_ui_kit::{
     theme::{MONO, Theme, Type, theme},
     ticker::now,
 };
-use heiko_ui_plugin::tree::{TerminalSpec, TickerSpec, WidgetSpec};
+use heiko_ui_tree::{TerminalSpec, TickerSpec, WidgetSpec};
 
 use crate::plugins::Asker;
 
@@ -170,7 +170,7 @@ pub fn tree(
 fn area(
     widgets: &Rc<RefCell<TreeWidgets>>,
     handle: &Asker,
-    spec: heiko_ui_plugin::tree::KeysSpec,
+    spec: heiko_ui_tree::KeysSpec,
     cx: &mut App,
 ) -> AnyElement {
     use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};

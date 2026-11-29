@@ -5041,14 +5041,13 @@ dependencies = [
  "anyhow",
  "async-trait",
  "futures-util",
- "gpui-pre",
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "serde",
  "serde_json",
  "statig",
@@ -5078,6 +5077,7 @@ dependencies = [
  "heiko-tools",
  "heiko-ui-kit",
  "heiko-ui-plugin",
+ "heiko-ui-tree",
  "heiko-vcs",
  "serde",
  "serde_json",
@@ -5085,6 +5085,18 @@ dependencies = [
  "statig",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "heiko-ui-tree"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "hegeltest",
+ "heiko-ui-data",
+ "heiko-ui-kit",
+ "heiko-ui-plugin",
+ "serde_json",
 ]
 
 [[package]]

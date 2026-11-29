@@ -225,7 +225,7 @@ pub struct OutputCut {
 impl OutputCut {
     /// `kept 212 of 4,810 lines · 12k → 900 tokens`.
     pub fn label(&self) -> String {
-        use heiko_ui_kit::format::{grouped, tokens};
+        use heiko_ui_data::format::{grouped, tokens};
         format!(
             "kept {} of {} lines · {} → {} tokens",
             grouped(self.kept),
