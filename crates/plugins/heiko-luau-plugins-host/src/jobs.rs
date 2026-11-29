@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     registry::Registry,
     runtime::{Hook, JobRef},
-    slots::{ModelReach, context},
+    slots::context,
 };
 
 /// How often the host looks for jobs that are due: as often as the
@@ -171,11 +171,7 @@ pub async fn run(
             &Hook::Job(job.to_owned()),
             Value::Null,
             &cx,
-            registry.with_files(
-                &active.loaded.declaration,
-                None,
-                ModelReach::of(registry, &active, None),
-            ),
+            registry.reach(&active, None, None, None),
             cancel,
         )
         .await;

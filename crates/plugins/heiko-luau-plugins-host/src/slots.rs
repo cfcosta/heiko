@@ -33,8 +33,9 @@ pub(crate) fn context(
     }
 }
 
-/// What a hook outside any run reaches: `infer`, through the person's
-/// model, asking `model` with it.
+/// What a hook outside any run reaches: `infer` through the person's
+/// model and `decide` through the host's decider, gated strictly by
+/// `declaration.uses.*` (ADR 0067).
 pub(crate) struct ModelReach {
     model: Option<heiko_ui_plugin::PluginModel>,
     /// The model `uses.model` names, if it names one.
@@ -42,21 +43,25 @@ pub(crate) struct ModelReach {
     /// What `infer` asks when neither the call nor `uses.model` names a
     /// model: the run's, for `title`.
     fallback: Option<String>,
+    /// The host's decider, when available.
+    decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
 }
 
 impl ModelReach {
     /// What `active`'s hooks outside a run reach in `registry`: the model
-    /// `uses.model` names, else `fallback`.
-    pub(crate) fn of(
+    /// `uses.model` names, else `fallback`, plus `decide` (or the host's).
+    pub(crate) fn with_decide(
         registry: &Registry,
         active: &crate::agent::Active,
         fallback: Option<&str>,
+        decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
     ) -> std::sync::Arc<Self> {
         let declaration = &active.loaded.declaration;
         std::sync::Arc::new(Self {
             model: registry.model_of(&declaration.name),
             named: declaration.uses.model.clone(),
             fallback: fallback.map(str::to_owned),
+            decide: decide.or_else(|| registry.decide()),
         })
     }
 }
@@ -110,12 +115,22 @@ impl crate::runtime::Reach for ModelReach {
                 call.name
             ));
         }
-        // As `infer` answers in a run: `{ ok, value }`, or `{ ok, error }`.
+        // As `infer` answers in a run: `{ ok, value }`, or `{ ok, error, reason? }`.
         let reply = match self.infer(call.args).await {
             Ok(value) => json!({ "ok": true, "value": value }),
-            Err(error) => json!({ "ok": false, "error": error }),
+            Err(crate::infer::Refused { error, reason }) => {
+                let mut reply = json!({ "ok": false, "error": error });
+                if let Some(reason) = reason {
+                    reply["reason"] = json!(reason);
+                }
+                reply
+            }
         };
         Ok(heiko_luau::ToolReply::success(reply))
+    }
+
+    fn decide(&self) -> Option<std::sync::Arc<dyn heiko_decide::Decider>> {
+        self.decide.clone()
     }
 }
 
@@ -152,7 +167,7 @@ impl ModelReach {
     async fn infer(
         &self,
         args: serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, crate::infer::Refused> {
         use heiko_ai::message::{Message, UserContent, UserMessage};
         let request = heiko_luau::inference::InferRequest::parse(args)?;
         let model = self
@@ -175,9 +190,8 @@ impl ModelReach {
             .ask(&settings, &input, &[], &CancellationToken::new())
             .await
             .map_err(|error| error.to_string())?;
-        let text = crate::infer::answer_text(&answer)
-            .map_err(|refused| refused.error)?;
-        request.decode_answer(&text)
+        let text = crate::infer::answer_text(&answer)?;
+        Ok(request.decode_answer(&text)?)
     }
 }
 
@@ -237,13 +251,15 @@ impl Title for LuauTitle {
             else {
                 return Ok(None);
             };
+            let mut cx = context(&self.0, &active);
+            cx.store = self.0.store_of(&active.loaded.declaration, None).await;
             let outcome = active
                 .loaded
                 .call(
                     &Hook::Title,
                     json!({ "task": task, "model": run_model }),
-                    &context(&self.0, &active),
-                    ModelReach::of(&self.0, &active, Some(run_model)),
+                    &cx,
+                    self.0.reach(&active, None, None, Some(run_model)),
                     CancellationToken::new(),
                 )
                 .await;
@@ -285,14 +301,16 @@ impl Notify for LuauNotify {
             else {
                 return;
             };
+            let mut cx = context(&registry, &active);
+            cx.store = registry.store_of(&active.loaded.declaration, None).await;
             let outcome = active
                 .loaded
                 .call(
                     &Hook::Notify,
                     json!({ "title": notice.title, "body": notice.body }),
-                    &context(&registry, &active),
+                    &cx,
                     std::sync::Arc::new(crate::desktop::DesktopReach::new(
-                        ModelReach::of(&registry, &active, None),
+                        registry.reach(&active, None, None, None),
                         opened,
                     )),
                     CancellationToken::new(),
@@ -419,7 +437,7 @@ impl LuauForge {
                 &hook,
                 input,
                 &context,
-                ModelReach::of(&self.0, &active, None),
+                self.0.reach(&active, None, None, None),
                 CancellationToken::new(),
             )
             .await;
@@ -678,6 +696,7 @@ mod tests {
             model: Some(model.of("test")),
             named: Some("fake".into()),
             fallback: None,
+            decide: None,
         };
         let reply = reach
             .call(ToolCall {
@@ -688,6 +707,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reply.value["ok"], json!(false), "{reply:?}");
+        assert_eq!(reply.value["reason"], json!("length"), "{reply:?}");
         let err = reply.value["error"].as_str().unwrap_or_default();
         assert!(
             err.contains("output limit") || err.contains("cut off"),

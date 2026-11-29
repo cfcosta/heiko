@@ -97,6 +97,8 @@ struct Shared {
     runtime: Option<tokio::runtime::Handle>,
     /// The person's model, for `infer` in hooks outside any run.
     model: Option<heiko_ui_plugin::Model>,
+    /// The host's decider, for `decide` in hooks outside any run (ADR 0067).
+    decide: Option<Arc<dyn heiko_decide::Decider>>,
     /// Each plugin's store in each repository.
     stores: Arc<crate::store::Stores>,
     /// Where each plugin's blobs are kept (`ctx.blobs`).
@@ -253,6 +255,14 @@ impl PluginHost for Registry {
             Some(model) => registry.with_model(model.clone()),
             None => registry,
         };
+        let registry = match cx
+            .services
+            .get::<Arc<dyn heiko_decide::Decider>>()
+            .cloned()
+        {
+            Some(decide) => registry.with_decide(decide),
+            None => registry,
+        };
         // What draws from a store draws again once a hook wrote it.
         let changer = cx.clone();
         let registry = registry.with_stores(Arc::new(
@@ -303,6 +313,7 @@ impl Registry {
             config: None,
             runtime: None,
             model: None,
+            decide: None,
             stores: Arc::new(crate::store::Stores::memory()),
             blobs: std::env::temp_dir().join("heiko-luau-blobs"),
             skills: None,
@@ -483,6 +494,37 @@ impl Registry {
     pub fn model_of(&self, plugin: &str) -> Option<heiko_ui_plugin::PluginModel> {
         let model = self.0.model.as_ref()?;
         model.signed_in().then(|| model.of(plugin))
+    }
+
+    /// The registry, asking `decide` for `decide` in hooks outside any run
+    /// (ADR 0067).
+    pub fn with_decide(self, decide: Arc<dyn heiko_decide::Decider>) -> Self {
+        let shared = Arc::into_inner(self.0)
+            .expect("the decider is given before the registry is shared");
+        Self(Arc::new(Shared {
+            decide: Some(decide),
+            ..shared
+        }))
+    }
+
+    /// The host's decider, when configured.
+    pub fn decide(&self) -> Option<Arc<dyn heiko_decide::Decider>> {
+        self.0.decide.clone()
+    }
+
+    /// Uniform `Reach` for any hook of `active` outside a run (ADR 0067):
+    /// provides `infer`, `decide`, and `files` strictly according to
+    /// `active.loaded.declaration.uses.*`.
+    pub fn reach(
+        &self,
+        active: &Active,
+        repo: Option<&str>,
+        decide: Option<Arc<dyn heiko_decide::Decider>>,
+        fallback_model: Option<&str>,
+    ) -> Arc<dyn crate::runtime::Reach> {
+        let base =
+            crate::slots::ModelReach::with_decide(self, active, fallback_model, decide);
+        self.with_files(&active.loaded.declaration, repo, base)
     }
 
     /// The registry, calling hooks asked from outside the host's runtime
@@ -690,7 +732,8 @@ impl Registry {
             crate::files::Files::new(&declaration.uses.files, None, None)
         });
         let context = self.app_context(active).await;
-        app_view(active, files, &context).await
+        let reach = self.reach(active, None, None, None);
+        app_view_with(active, files.root_paths(), reach, &context).await
     }
 
     /// What an `app` hook of `active`'s runs in: no run, no repository.
@@ -735,11 +778,7 @@ impl Registry {
                         &crate::runtime::Hook::Action(action.clone()),
                         args,
                         &context,
-                        self.with_files(
-                            &active.loaded.declaration,
-                            None,
-                            Arc::new(crate::runtime::ActionReach(decide)),
-                        ),
+                        self.reach(&active, None, decide, None),
                         CancellationToken::new(),
                     )
                     .await;
@@ -787,12 +826,7 @@ impl Registry {
                 continue;
             };
             let context = self.repo_context(&active, repo).await;
-            // What it reads of its folders there, as its pages do.
-            let reach = self.with_files(
-                &active.loaded.declaration,
-                Some(repo),
-                Arc::new(crate::runtime::NoReach),
-            );
+            let reach = self.reach(&active, Some(repo), None, None);
             let outcome = active
                 .loaded
                 .call(
@@ -843,7 +877,7 @@ impl Registry {
                         &crate::runtime::Hook::Recover,
                         serde_json::json!({ "runs": runs }),
                         &context,
-                        Arc::new(crate::runtime::NoReach),
+                        self.reach(&active, Some(repo), None, None),
                         CancellationToken::new(),
                     )
                     .await;
@@ -885,11 +919,7 @@ impl Registry {
         if !drafts.is_empty() {
             input["drafts"] = serde_json::json!(drafts);
         }
-        let reach = self.with_files(
-            &active.loaded.declaration,
-            repo.map(String::as_str),
-            Arc::new(crate::runtime::NoReach),
-        );
+        let reach = self.reach(&active, repo.map(String::as_str), None, None);
         let outcome = active
             .loaded
             .call(
@@ -944,11 +974,7 @@ impl Registry {
         };
         let mut context = self.app_context(&active).await;
         context.run["picked"] = serde_json::json!(picked);
-        let reach = self.with_files(
-            declaration,
-            None,
-            Arc::new(crate::runtime::NoReach),
-        );
+        let reach = self.reach(&active, None, None, None);
         let outcome = active
             .loaded
             .call(
@@ -1032,11 +1058,7 @@ impl Registry {
                 &crate::runtime::Hook::Action(action.to_owned()),
                 args,
                 &context,
-                self.with_files(
-                    &active.loaded.declaration,
-                    Some(repo),
-                    Arc::new(crate::runtime::ActionReach(decide)),
-                ),
+                self.reach(&active, Some(repo), decide, None),
                 CancellationToken::new(),
             )
             .await;
@@ -1663,11 +1685,11 @@ impl Registry {
             store: self.store_of(&loaded.declaration, repo).await,
             job: None,
         };
-        let reach = self.with_files(
-            &loaded.declaration,
-            repo,
-            Arc::new(crate::runtime::ActionReach(decide.clone())),
-        );
+        let active_for_reach = Active {
+            loaded: loaded.clone(),
+            settings: context.settings.clone(),
+        };
+        let reach = self.reach(&active_for_reach, repo, decide.clone(), None);
         // On a run going on, the action is a message to the run's own
         // mailbox (ADR 0056): it changes the one model, between the steps
         // of the hooks under way, and the run keeps what it did.
@@ -1792,11 +1814,19 @@ impl Registry {
             }
         }
         if loaded.declaration.hooks.view && live.is_none() {
+            // Fresh `env` right before drawing `view()` so `env.now` reflects
+            // the time after any awaited commands completed (ADR 0067).
+            let draw_env = serde_json::json!({
+                "run": context.run,
+                "now": crate::agent::now(),
+                "settings": context.settings,
+                "models": crate::runtime::plan_models(),
+            });
             match mailbox
                 .draw(
                     &Hook::View.path(),
                     None,
-                    &env,
+                    &draw_env,
                     Hook::View.limit_for(&loaded.declaration),
                 )
                 .await
@@ -2178,13 +2208,13 @@ fn merge_built_in(state: &mut State) {
 
 /// What `active`'s `app` keeps in `context`, its tools' folders read
 /// through `files`, and the commands it lists and the page it draws of it
-/// (ADR 0050, gap K): what the registry draws, and the demo.
+/// (ADR 0050, gap K): what the demo draws.
 pub async fn app_view(
     active: &Active,
     files: crate::files::Files,
     context: &crate::runtime::Context,
 ) -> heiko_luau_plugins::AppView {
-    use crate::runtime::{Hook, NoReach, Reach, WithFiles};
+    use crate::runtime::{NoReach, Reach, WithFiles};
     let declaration = &active.loaded.declaration;
     let roots = files.root_paths();
     let reach: Arc<dyn Reach> = if declaration.uses.files.is_empty() {
@@ -2195,6 +2225,17 @@ pub async fn app_view(
             files: Arc::new(files),
         })
     };
+    app_view_with(active, roots, reach, context).await
+}
+
+async fn app_view_with(
+    active: &Active,
+    roots: Vec<String>,
+    reach: Arc<dyn crate::runtime::Reach>,
+    context: &crate::runtime::Context,
+) -> heiko_luau_plugins::AppView {
+    use crate::runtime::Hook;
+    let declaration = &active.loaded.declaration;
     let call = |hook: Hook, input: serde_json::Value| {
         let reach = reach.clone();
         async move {

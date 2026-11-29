@@ -98,9 +98,10 @@ pub struct Mailbox {
     actor: Arc<tokio::sync::Mutex<Actor>>,
     keep: Arc<dyn Keep>,
     next: AtomicU64,
-    /// What it draws after a step that changed the model, and the `env`
-    /// the drawing gets (updated before each hook runs).
-    drawing: Option<(Vec<String>, std::sync::Mutex<Value>)>,
+    /// What it draws after a step that changed the model, and a live
+    /// provider producing the `env` passed to `view()` on every draw
+    /// (ADR 0067).
+    drawing: Option<(Vec<String>, Arc<dyn Fn() -> Value + Send + Sync>)>,
     /// Where each call under way places what it keeps, by hook id.
     places: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
@@ -152,17 +153,15 @@ impl Mailbox {
         }
     }
 
-    /// Draws `path` with `env` after each step that changes the model.
-    pub fn drawing(mut self, path: Vec<String>, env: Value) -> Self {
-        self.drawing = Some((path, std::sync::Mutex::new(env)));
+    /// Draws `path` with a live `env` produced by `env` after each step
+    /// that changes the model (ADR 0067).
+    pub fn drawing(
+        mut self,
+        path: Vec<String>,
+        env: impl Fn() -> Value + Send + Sync + 'static,
+    ) -> Self {
+        self.drawing = Some((path, Arc::new(env)));
         self
-    }
-
-    /// Updates the `env` passed to `view` on subsequent draws.
-    pub fn set_draw_env(&self, env: Value) {
-        if let Some((_, kept)) = &self.drawing {
-            *kept.lock().unwrap_or_else(|e| e.into_inner()) = env;
-        }
     }
 
     /// Runs the hook at `path` with `input` and `env` to its end: each of
@@ -301,12 +300,7 @@ impl Mailbox {
             .drawing
             .as_ref()
             .filter(|_| self.keep.draws())
-            .map(|(path, env)| {
-                (
-                    path.clone(),
-                    env.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-                )
-            });
+            .map(|(path, env)| (path.clone(), env()));
         let taken = message.clone();
         // A `Cancel` message IS the delivery of cancellation to the hook:
         // do not abort its delivery with the already-cancelled token, or a

@@ -121,7 +121,7 @@ pub struct LuauPlugins(Arc<Inner>);
 struct Inner {
     versions: Arc<dyn Versions>,
     /// The versions as last taken, in the order they are active.
-    active: Mutex<Arc<Vec<Active>>>,
+    active: Arc<Mutex<Arc<Vec<Active>>>>,
     /// `{ kind, repo, model }`: what `ctx.run` says besides the run's id
     /// and turn.
     run: Value,
@@ -196,6 +196,8 @@ struct RunState {
     /// Times each plugin's `before_stop` kept the run going.
     continued: HashMap<String, u32>,
     turn: u32,
+    /// Shared live turn counter read by mailbox `view()` draws (ADR 0067).
+    live_turn: Arc<std::sync::atomic::AtomicU32>,
     /// The current turn's text and its calls, by id.
     text: String,
     names: HashMap<String, String>,
@@ -223,7 +225,7 @@ impl LuauPlugins {
         decide: Option<Arc<dyn Decider>>,
     ) -> Self {
         Self(Arc::new(Inner {
-            active: Mutex::new(Arc::new(active.clone())),
+            active: Arc::new(Mutex::new(Arc::new(active.clone()))),
             versions: Arc::new(Fixed(active)),
             run,
             decide,
@@ -329,7 +331,7 @@ impl LuauPlugins {
     ) -> Self {
         let active = versions.now().await;
         Self(Arc::new(Inner {
-            active: Mutex::new(Arc::new(active)),
+            active: Arc::new(Mutex::new(Arc::new(active))),
             versions,
             run,
             decide,
@@ -636,7 +638,6 @@ impl Inner {
             "settings": context.settings,
             "models": crate::runtime::plan_models(),
         });
-        mailbox.set_draw_env(env.clone());
         let limit = hook.limit_for(&active.loaded.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(input);
@@ -761,11 +762,36 @@ impl Inner {
             None => Mailbox::new(actor, keep),
         };
         if active.loaded.declaration.hooks.view {
-            let context = self.context(&ctx.run, state, active);
-            mailbox = mailbox.drawing(
-                Hook::View.path(),
-                json!({ "run": context.run, "settings": context.settings }),
-            );
+            let mut run_base = match &self.run {
+                Value::Object(fields) => fields.clone(),
+                _ => serde_json::Map::new(),
+            };
+            run_base.insert("id".into(), json!(ctx.run.0));
+            run_base.insert("decide".into(), json!(self.decide.is_some()));
+            let live_turn = state.live_turn.clone();
+            let active_ref = self.active.clone();
+            let plugin_name = name.clone();
+            let fallback_settings = active.settings.clone();
+            mailbox = mailbox.drawing(Hook::View.path(), move || {
+                let mut run = run_base.clone();
+                run.insert(
+                    "turn".into(),
+                    json!(live_turn.load(std::sync::atomic::Ordering::Relaxed)),
+                );
+                let settings = active_ref
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .find(|item| item.loaded.declaration.name == plugin_name)
+                    .map(|item| item.settings.clone())
+                    .unwrap_or_else(|| fallback_settings.clone());
+                json!({
+                    "run": Value::Object(run),
+                    "now": now(),
+                    "settings": settings,
+                    "models": crate::runtime::plan_models(),
+                })
+            });
         }
         let mailbox = Arc::new(mailbox);
         if let Some(dispatch) = &self.dispatch {
@@ -1851,7 +1877,7 @@ impl PluginRun for LuauRun {
                         input.clone(),
                         &self.state,
                         ctx,
-                        Arc::new(NoReach),
+                        inner.reach(active, ctx, None),
                     )
                     .await;
             }
@@ -1861,6 +1887,9 @@ impl PluginRun for LuauRun {
             match event {
                 RunEvent::TurnStart { turn, .. } => {
                     state.turn = *turn;
+                    state
+                        .live_turn
+                        .store(*turn, std::sync::atomic::Ordering::Relaxed);
                     state.text.clear();
                     state.calls.clear();
                     None

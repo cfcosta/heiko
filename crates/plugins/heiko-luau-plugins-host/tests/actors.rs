@@ -1241,11 +1241,12 @@ return heiko.plugin({
         });
     }
 
-    /// Pin: `Mailbox::set_draw_env` refreshes the `env` passed to `view()`
-    /// between steps, and cancelling a `CancellationToken` aborts a spinning
-    /// actor step promptly.
+    /// Pin (ADR 0067): `Mailbox::drawing` invokes its live `env` provider on
+    /// every post-step `view()` draw (including after `await` yields), and
+    /// cancelling a `CancellationToken` aborts a spinning actor step promptly.
     #[test]
     fn draw_env_updates_between_steps_and_cancel_aborts_spinning_step() {
+        use std::sync::atomic::{AtomicU32, Ordering};
         use heiko_luau_plugins_host::mailbox::Keep;
 
         #[derive(Default)]
@@ -1295,12 +1296,16 @@ return heiko.plugin({
             );
             let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
             let views = Arc::new(Views::default());
-            let mailbox = Arc::new(
-                Mailbox::new(actor, views.clone())
-                    .drawing(path(&["view"]), json!({ "run": { "turn": 1 } })),
-            );
+            let turn = Arc::new(AtomicU32::new(1));
+            let turn_for_draw = turn.clone();
+            let mailbox = Arc::new(Mailbox::new(actor, views.clone()).drawing(
+                path(&["view"]),
+                move || {
+                    json!({ "run": { "turn": turn_for_draw.load(Ordering::Relaxed) } })
+                },
+            ));
 
-            mailbox.set_draw_env(json!({ "run": { "turn": 2 } }));
+            turn.store(2, Ordering::Relaxed);
             let ended = mailbox
                 .call(
                     path(&["actions", "bump"]),
@@ -1313,9 +1318,25 @@ return heiko.plugin({
                 )
                 .await;
             assert!(matches!(ended, Ended::Value { .. }));
+            turn.store(3, Ordering::Relaxed);
+            let ended2 = mailbox
+                .call(
+                    path(&["actions", "bump"]),
+                    json!({}),
+                    json!({}),
+                    &executor,
+                    LIMIT,
+                    &CancellationToken::new(),
+                    None,
+                )
+                .await;
+            assert!(matches!(ended2, Ended::Value { .. }));
             assert_eq!(
                 views.0.lock().unwrap().as_slice(),
-                &[json!({ "text": "turn=2 n=1" })]
+                &[
+                    json!({ "text": "turn=2 n=1" }),
+                    json!({ "text": "turn=3 n=2" }),
+                ]
             );
 
             // Cancel a spinning step well before its 5s limit.
@@ -1449,5 +1470,181 @@ return heiko.plugin({{
             out
         );
         assert_ne!(out.value, json!("leaked"));
+    }
+
+    /// Property oracle (ADR 0067): across hook kinds outside a run
+    /// (`app_action`, `repo_action`, `repo_data`, `page`, `job`), capabilities
+    /// (`decide`, `store`, `files`) are granted symmetrically and strictly
+    /// according to `declaration.uses.*`.
+    #[hegel::test(test_cases = 24)]
+    fn symmetric_reach_strictly_matches_uses_declaration_model(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        use heiko_decide::{
+            Answer as DecideAnswer,
+            DecideError,
+            Decider,
+            Request as DecideRequest,
+            Response as DecideResponse,
+        };
+        use heiko_luau_plugins_host::{
+            registry::Registry,
+            runtime::Manifest,
+        };
+        use heiko_vcs_host::Identity;
+
+        struct ConstantDecider;
+        #[async_trait]
+        impl Decider for ConstantDecider {
+            async fn ask(
+                &self,
+                request: &DecideRequest,
+            ) -> Result<DecideResponse, DecideError> {
+                let answers = request
+                    .questions
+                    .keys()
+                    .map(|id| {
+                        (id.clone(), DecideAnswer::Predicate { predicate: 0.9 })
+                    })
+                    .collect();
+                Ok(heiko_decide::fake::response(answers, request))
+            }
+        }
+
+        let uses_decide: bool = tc.draw(gs::booleans());
+        let uses_store: bool = tc.draw(gs::booleans());
+        let uses_files: bool = tc.draw(gs::booleans());
+        let hook_kind: u8 = tc.draw(gs::integers().min_value(0).max_value(3));
+
+        let files_clause = if uses_files { r#"{"repository"}"# } else { "{}" };
+        let source = format!(
+            r#"
+local heiko = require("heiko")
+local cmd = heiko.cmd
+local function probe()
+  local ok_decide = pcall(function()
+    return heiko.await(cmd.decide.ask({{
+      questions = {{ q = {{ kind = "predicate", question = "ok?" }} }},
+    }}))
+  end)
+  local ok_store = pcall(function()
+    heiko.await(cmd.store.put("k", "v"))
+    return heiko.await(cmd.store.get("k"))
+  end)
+  local ok_files = pcall(function()
+    return heiko.await(cmd.files.roots())
+  end)
+  return {{ decide = ok_decide, store = ok_store, files = ok_files }}
+end
+return heiko.plugin({{
+  uses = {{
+    decide = {uses_decide},
+    store = {uses_store},
+    files = {files_clause},
+  }},
+  actions = {{ check = function() return probe() end }},
+  repo_data = function() return probe() end,
+  jobs = {{
+    tick = {{
+      every = 60,
+      run = function(_, model)
+        local r = probe()
+        model.decide = r.decide
+        model.store = r.store
+        model.files = r.files
+      end,
+    }},
+  }},
+}})
+"#
+        );
+
+        let home = tempfile::tempdir().unwrap();
+        let files = Files {
+            manifest: Manifest::parse(&Manifest::text("probe", "Probe."))
+                .unwrap(),
+            source,
+            ..Files::named("probe")
+        };
+        let loaded = block_on_io(load("probe", files)).unwrap();
+        let repo_dir = home.path().join("repo-data");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let registry = Registry::at(
+            home.path().join("plugins"),
+            home.path().join("allowed.json"),
+            Identity::default(),
+            || {},
+        )
+        .with_built_in(vec![loaded])
+        .with_decide(Arc::new(ConstantDecider));
+        block_on_io(registry.load_built_in());
+        registry.knows_repositories(&[heiko_ui_plugin::RepoCtx {
+            id: heiko_ui_plugin::RepoId("r1".into()),
+            name: "r1".into(),
+            remote: None,
+            folder: None,
+            dir: repo_dir.clone(),
+            checkout: repo_dir.clone(),
+            workspaces: repo_dir,
+        }]);
+
+        let expected = json!({
+            "decide": uses_decide,
+            "store": uses_store,
+            "files": uses_files,
+        });
+        match hook_kind {
+            0 => {
+                let out = block_on_io(registry.app_action(
+                    "probe",
+                    "check",
+                    json!({}),
+                    None,
+                    None,
+                ))
+                .unwrap();
+                assert_eq!(out, expected, "app_action mismatch");
+            }
+            1 => {
+                let out = block_on_io(registry.repo_action(
+                    "probe",
+                    "r1",
+                    "check",
+                    json!({}),
+                    None,
+                    None,
+                ))
+                .unwrap();
+                assert_eq!(out, expected, "repo_action mismatch");
+            }
+            2 => {
+                let out = block_on_io(registry.repo_data("r1"));
+                assert_eq!(out.0["probe"], expected, "repo_data mismatch");
+            }
+            _ => {
+                let dir = home.path().join("jobs");
+                let ticks = heiko_luau_plugins_host::jobs::Ticks::default();
+                let job_ref = heiko_luau_plugins_host::runtime::JobRef {
+                    stores: registry.stores(),
+                    conversations: None,
+                };
+                block_on_io(heiko_luau_plugins_host::jobs::run(
+                    &registry,
+                    "probe",
+                    "tick",
+                    &dir,
+                    &ticks,
+                    job_ref,
+                    CancellationToken::new(),
+                ))
+                .unwrap();
+                let saved: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(dir.join("probe.tick.json")).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(saved["state"], expected, "job mismatch");
+            }
+        }
     }
 }
