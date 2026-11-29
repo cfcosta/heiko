@@ -192,12 +192,17 @@ impl ExecCommand {
     }
 
     /// The shell to run, per [`choose_shell`].
-    fn resolve_shell(&self) -> PathBuf {
-        choose_shell(
-            self.shell.as_deref(),
-            Path::new("/bin/bash").exists(),
-            which("bash").as_deref(),
-        )
+    async fn resolve_shell_async(&self) -> PathBuf {
+        if let Some(path) = self.shell.as_deref() {
+            return path.to_owned();
+        }
+        let bin_bash = tokio::fs::try_exists("/bin/bash").await.unwrap_or(false);
+        let bash_on_path = if bin_bash {
+            None
+        } else {
+            which_async("bash").await
+        };
+        choose_shell(None, bin_bash, bash_on_path.as_deref())
     }
 
     /// What the command starts through. A cancel while the launcher
@@ -247,8 +252,11 @@ impl AgentTool for ExecCommand {
         );
         let dir = match &args.workdir {
             Some(workdir) => {
-                let dir = self.root.resolve_checked(workdir)?;
-                if !dir.is_dir() {
+                let dir = self.root.resolve_checked_async(workdir).await?;
+                let is_dir = tokio::fs::metadata(&dir)
+                    .await
+                    .is_ok_and(|meta| meta.is_dir());
+                if !is_dir {
                     return Err(format!(
                         "workdir is not a directory: {}",
                         dir.display()
@@ -259,7 +267,7 @@ impl AgentTool for ExecCommand {
             }
             None => self.root.dir().to_owned(),
         };
-        let shell = self.resolve_shell();
+        let shell = self.resolve_shell_async().await;
         let launch = self.launch(&ctx).await?;
         let command = Command::new(&shell)
             .arg("-c")
@@ -631,16 +639,21 @@ pub fn choose_shell(
 }
 
 /// The first executable named `name` on `PATH`.
-fn which(name: &str) -> Option<PathBuf> {
+async fn which_async(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| is_executable(candidate))
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if is_executable_async(&candidate).await {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
-fn is_executable(path: &Path) -> bool {
+async fn is_executable_async(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
+    tokio::fs::metadata(path)
+        .await
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
 }

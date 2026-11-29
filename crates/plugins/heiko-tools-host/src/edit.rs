@@ -97,7 +97,7 @@ impl AgentTool for Edit {
             ));
         }
 
-        let resolved = self.root.resolve_checked(&args.path)?;
+        let resolved = self.root.resolve_checked_async(&args.path).await?;
         let _guard = lock::lock(&resolved).await;
 
         if ctx.cancel.is_cancelled() {

@@ -274,12 +274,11 @@ impl Project {
     async fn make(
         open: impl FnOnce() -> Result<ProjectRepo, VcsError> + Send + 'static,
     ) -> Result<Self, VcsError> {
-        tokio::task::spawn_blocking(open)
+        tokio::task::spawn_blocking(move || open().map(Self::from))
             .await
             .unwrap_or_else(|error| {
                 std::panic::resume_unwind(error.into_panic())
             })
-            .map(Self::from)
     }
 
     /// Runs `job` on the repository once the jobs before it are done, on

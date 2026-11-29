@@ -629,9 +629,14 @@ impl Plugin for Codemode {
                 .is_none()
         {
             let scratch = modules::fold(&records);
-            let pin = repository
-                .snapshot(&ctx.run.0, &scratch)
-                .map_err(PluginError::from)?;
+            let repository = repository.clone();
+            let run_id = ctx.run.0.to_string();
+            let pin = tokio::task::spawn_blocking(move || {
+                repository.snapshot(&run_id, &scratch)
+            })
+            .await
+            .map_err(|error| PluginError::from(error.to_string()))?
+            .map_err(PluginError::from)?;
             let record = store::Record::RepositoryPin(pin);
             ctx.record(&record).await.map_err(PluginError::from)?;
             ctx.report(

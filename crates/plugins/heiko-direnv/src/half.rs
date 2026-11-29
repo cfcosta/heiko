@@ -41,7 +41,7 @@ impl HostHalf for DirenvHost {
         repo: &RepoCtx,
         _settings: &Settings,
     ) -> Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>> {
-        host.launcher(repo)
+        host.launcher_async(repo).await
     }
 
     async fn catalog(
@@ -73,7 +73,7 @@ impl HostHalf for DirenvHost {
         repo: &RepoCtx,
         _cx: &HostCx,
     ) -> RepoData {
-        host.repo_data(repo)
+        host.repo_data_async(repo).await
     }
 
     async fn act(

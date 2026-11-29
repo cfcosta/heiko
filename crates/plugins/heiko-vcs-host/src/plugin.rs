@@ -167,7 +167,8 @@ impl PluginRun for MarkListings {
         let Some(dir) = details.get("dir").and_then(Value::as_str) else {
             return Ok(());
         };
-        let Some(prefix) = repo_path(self.0.root(), Path::new(dir)) else {
+        let Some(prefix) = repo_path(self.0.root(), Path::new(dir)).await
+        else {
             return Ok(());
         };
         // A listing without marks beats a failed call.
@@ -181,14 +182,14 @@ impl PluginRun for MarkListings {
 
 /// `dir` as a path in the repository (`""` for its root, else ending in
 /// `/`), when it lies inside `root`.
-fn repo_path(root: &Path, dir: &Path) -> Option<String> {
-    let canonical = |path: &Path| {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-    };
-    let relative = canonical(dir)
-        .strip_prefix(canonical(root))
-        .ok()?
-        .to_owned();
+async fn repo_path(root: &Path, dir: &Path) -> Option<String> {
+    let dir_canon = tokio::fs::canonicalize(dir)
+        .await
+        .unwrap_or_else(|_| dir.to_owned());
+    let root_canon = tokio::fs::canonicalize(root)
+        .await
+        .unwrap_or_else(|_| root.to_owned());
+    let relative = dir_canon.strip_prefix(&root_canon).ok()?.to_owned();
     let mut prefix = String::new();
     for part in relative.components() {
         prefix.push_str(part.as_os_str().to_str()?);
@@ -362,17 +363,24 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_directory_outside_the_workspace_has_no_repo_path() {
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn a_directory_outside_the_workspace_has_no_repo_path() {
         let root = tempfile::tempdir().unwrap();
         let inside = root.path().join("crates/a");
         std::fs::create_dir_all(&inside).unwrap();
         let outside = tempfile::tempdir().unwrap();
-        assert_eq!(repo_path(root.path(), root.path()).as_deref(), Some(""));
         assert_eq!(
-            repo_path(root.path(), &inside).as_deref(),
+            repo_path(root.path(), root.path()).await.as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            repo_path(root.path(), &inside).await.as_deref(),
             Some("crates/a/")
         );
-        assert_eq!(repo_path(root.path(), outside.path()), None);
+        assert_eq!(repo_path(root.path(), outside.path()).await, None);
     }
 }

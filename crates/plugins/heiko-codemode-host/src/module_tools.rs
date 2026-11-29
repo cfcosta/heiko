@@ -264,11 +264,14 @@ impl AgentTool for ModuleTool {
                 let definition =
                     Definition::new(name, source, signatures, dependencies)
                         .map_err(ToolError::from)?;
-                compile(
-                    definition.name(),
-                    definition.version(),
-                    definition.source(),
-                )?;
+                let compile_name = definition.name().to_owned();
+                let compile_version = definition.version().to_owned();
+                let compile_source = definition.source().to_owned();
+                tokio::task::spawn_blocking(move || {
+                    compile(&compile_name, &compile_version, &compile_source)
+                })
+                .await
+                .map_err(|error| ToolError::from(error.to_string()))??;
                 let record = store::Record::Module(Record::Define {
                     definition: definition.clone(),
                 });

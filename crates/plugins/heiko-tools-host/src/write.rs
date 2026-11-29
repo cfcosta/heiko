@@ -65,7 +65,7 @@ impl AgentTool for Write {
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let args: WriteArgs = serde_json::from_value(args)?;
-        let resolved = self.root.resolve_checked(&args.path)?;
+        let resolved = self.root.resolve_checked_async(&args.path).await?;
         let _guard = lock::lock(&resolved).await;
 
         if ctx.cancel.is_cancelled() {

@@ -82,8 +82,13 @@ struct Workspace {
 
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
-        let direnv = Direnv::find(&cx.plugin_dir(NAME));
-        Ok(Self::with_direnv(cx, direnv))
+        let dir = cx.plugin_dir(NAME);
+        let direnv = tokio::task::spawn_blocking(move || Direnv::find(&dir))
+            .await
+            .map_err(anyhow::Error::from)?;
+        let host = Self::with_direnv_unwritten(cx, direnv);
+        host.0.write_config_async().await;
+        Ok(host)
     }
 }
 
@@ -91,6 +96,12 @@ impl Host {
     /// A host running `direnv` (none: the plugin is off), for tests and
     /// for [`PluginHost::new`].
     pub fn with_direnv(cx: &HostCx, direnv: Option<Direnv>) -> Self {
+        let host = Self::with_direnv_unwritten(cx, direnv);
+        host.0.write_config();
+        host
+    }
+
+    fn with_direnv_unwritten(cx: &HostCx, direnv: Option<Direnv>) -> Self {
         let settings: Settings = cx.settings(NAME);
         let (records, mut receive) =
             tokio::sync::mpsc::unbounded_channel::<(RunId, Record)>();
@@ -117,7 +128,6 @@ impl Host {
             workspaces: Mutex::default(),
             records,
         };
-        inner.write_config();
         Self(Arc::new(inner))
     }
 
@@ -130,6 +140,19 @@ impl Host {
     pub fn launcher(&self, repo: &RepoCtx) -> Option<Arc<dyn Launcher>> {
         self.0.direnv.as_ref()?;
         self.0.know(repo);
+        Some(Arc::new(RepoEnvironment {
+            host: self.clone(),
+            repo: repo.name.clone(),
+        }))
+    }
+
+    /// Async counterpart to [`Self::launcher`].
+    pub async fn launcher_async(
+        &self,
+        repo: &RepoCtx,
+    ) -> Option<Arc<dyn Launcher>> {
+        self.0.direnv.as_ref()?;
+        self.0.know_async(repo).await;
         Some(Arc::new(RepoEnvironment {
             host: self.clone(),
             repo: repo.name.clone(),
@@ -149,6 +172,17 @@ impl Host {
     pub fn repo_data(&self, repo: &RepoCtx) -> RepoData {
         RepoData {
             envrc: repo.checkout.join(ENVRC).is_file(),
+            direnv: self.installed(),
+        }
+    }
+
+    /// Async counterpart to [`Self::repo_data`].
+    pub async fn repo_data_async(&self, repo: &RepoCtx) -> RepoData {
+        let envrc = tokio::fs::metadata(repo.checkout.join(ENVRC))
+            .await
+            .is_ok_and(|meta| meta.is_file());
+        RepoData {
+            envrc,
             direnv: self.installed(),
         }
     }
@@ -174,7 +208,7 @@ impl Host {
             allowed.clone()
         };
         self.0.cx.save_settings(NAME, &Settings { repos }).await?;
-        self.0.write_config();
+        self.0.write_config_async().await;
         let dirs: Vec<PathBuf> = self
             .0
             .workspaces
@@ -219,7 +253,7 @@ impl Host {
     /// `run` works in `dir` of `repo`: it hears of the workspace's
     /// changes from now on, and of where it stands now, unless it
     /// loaded already or has nothing to load.
-    fn attend(&self, run: RunId, repo: &str, dir: &Path) {
+    async fn attend(&self, run: RunId, repo: &str, dir: &Path) {
         let known = {
             let mut workspaces =
                 self.0.workspaces.lock().expect("not poisoned");
@@ -230,13 +264,13 @@ impl Host {
             *workspace.status.borrow() != Status::Unknown
         };
         // Looked at the first time, the run heard as it changed.
-        let status = self.0.look(&self.0, repo, dir);
+        let status = self.0.look_async(&self.0, repo, dir).await;
         if known
             && !matches!(
                 status,
                 Status::Ready | Status::Absent | Status::Unknown
             )
-            && let Some(record) = record_of(&status, repo, dir)
+            && let Some(record) = record_of_async(&status, repo, dir).await
         {
             let _ = self.0.records.send((run, record));
         }
@@ -258,26 +292,59 @@ impl Inner {
         }
     }
 
+    async fn know_async(&self, repo: &RepoCtx) {
+        let changed = self
+            .roots
+            .lock()
+            .expect("not poisoned")
+            .insert(repo.name.clone(), repo.workspaces.clone())
+            .is_none_or(|before| before != repo.workspaces);
+        if changed {
+            self.write_config_async().await;
+        }
+    }
+
+    fn allowed_roots(&self) -> Vec<PathBuf> {
+        let allowed = self.allowed.lock().expect("not poisoned").clone();
+        self.roots
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|(name, _)| allowed.get(*name) == Some(&true))
+            .map(|(_, root)| root.clone())
+            .collect()
+    }
+
     /// Writes heiko's direnv configuration, allowing the repositories the
     /// person allowed.
     fn write_config(&self) {
         let Some(direnv) = &self.direnv else {
             return;
         };
-        let allowed = self.allowed.lock().expect("not poisoned").clone();
-        let roots: Vec<PathBuf> = self
-            .roots
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|(name, _)| allowed.get(*name) == Some(&true))
-            .map(|(_, root)| root.clone())
-            .collect();
+        let roots = self.allowed_roots();
         if let Err(error) = crate::config::write(
             &direnv.config,
             direnv.user_config.as_deref(),
             &roots,
         ) {
+            eprintln!(
+                "{NAME}: cannot write heiko's direnv configuration: {error}"
+            );
+        }
+    }
+
+    async fn write_config_async(&self) {
+        let Some(direnv) = &self.direnv else {
+            return;
+        };
+        let roots = self.allowed_roots();
+        if let Err(error) = crate::config::write_async(
+            &direnv.config,
+            direnv.user_config.as_deref(),
+            &roots,
+        )
+        .await
+        {
             eprintln!(
                 "{NAME}: cannot write heiko's direnv configuration: {error}"
             );
@@ -303,24 +370,52 @@ impl Inner {
 
     /// Where `dir` stands, looking at it the first time: nothing to
     /// load, the person to ask, or its load started.
-    fn look(&self, me: &Arc<Self>, repo: &str, dir: &Path) -> Status {
+    async fn look_async(&self, me: &Arc<Self>, repo: &str, dir: &Path) -> Status {
         let first = {
             let mut workspaces = self.workspaces.lock().expect("not poisoned");
             let workspace = self.entry(&mut workspaces, repo, dir);
             *workspace.status.borrow() == Status::Unknown
         };
         if first {
-            if self.direnv.is_none() || !dir.join(ENVRC).is_file() {
+            let has_envrc = self.direnv.is_some()
+                && tokio::fs::metadata(dir.join(ENVRC))
+                    .await
+                    .is_ok_and(|meta| meta.is_file());
+            if !has_envrc {
                 self.set(dir, Status::Absent);
             } else {
-                match self.allowed.lock().expect("not poisoned").get(repo) {
-                    None => self.set(dir, Status::Asking),
+                let decision = self
+                    .allowed
+                    .lock()
+                    .expect("not poisoned")
+                    .get(repo)
+                    .copied();
+                match decision {
+                    None => self.set_asking(dir).await,
                     Some(false) => self.set(dir, Status::Off),
                     Some(true) => self.load(me, dir),
                 }
             }
         }
         self.watch(dir).borrow().clone()
+    }
+
+    async fn set_asking(&self, dir: &Path) {
+        let envrc = envrc_text_async(dir).await;
+        let (repo, runs) = {
+            let mut workspaces = self.workspaces.lock().expect("not poisoned");
+            let Some(workspace) = workspaces.get_mut(dir) else {
+                return;
+            };
+            workspace.generation += 1;
+            workspace.again = false;
+            workspace.status.send_replace(Status::Asking);
+            (workspace.repo.clone(), workspace.runs.clone())
+        };
+        let record = Record::Asked { repo, envrc };
+        for run in runs {
+            let _ = self.records.send((run, record.clone()));
+        }
     }
 
     fn watch(&self, dir: &Path) -> watch::Receiver<Status> {
@@ -413,7 +508,9 @@ fn record_of(status: &Status, repo: &str, dir: &Path) -> Option<Record> {
         Status::Unknown | Status::Absent => return None,
         Status::Asking => Record::Asked {
             repo: repo.to_owned(),
-            envrc: envrc_text(dir),
+            envrc: truncate_envrc(
+                std::fs::read_to_string(dir.join(ENVRC)).unwrap_or_default(),
+            ),
         },
         Status::Loading => Record::Loading { since: now_ms() },
         Status::Ready => Record::Loaded,
@@ -426,9 +523,29 @@ fn record_of(status: &Status, repo: &str, dir: &Path) -> Option<Record> {
     })
 }
 
+async fn record_of_async(
+    status: &Status,
+    repo: &str,
+    dir: &Path,
+) -> Option<Record> {
+    if matches!(status, Status::Asking) {
+        return Some(Record::Asked {
+            repo: repo.to_owned(),
+            envrc: envrc_text_async(dir).await,
+        });
+    }
+    record_of(status, repo, dir)
+}
+
 /// The `.envrc` in `dir`, as much as the question shows.
-fn envrc_text(dir: &Path) -> String {
-    let text = std::fs::read_to_string(dir.join(ENVRC)).unwrap_or_default();
+async fn envrc_text_async(dir: &Path) -> String {
+    let text = tokio::fs::read_to_string(dir.join(ENVRC))
+        .await
+        .unwrap_or_default();
+    truncate_envrc(text)
+}
+
+fn truncate_envrc(text: String) -> String {
     if text.len() <= ENVRC_SHOWN {
         return text;
     }
@@ -537,10 +654,14 @@ struct RepoEnvironment {
 impl Launcher for RepoEnvironment {
     async fn launch(&self, dir: &Path) -> Launch {
         let inner = &self.host.0;
-        if inner.direnv.is_none() || !dir.join(ENVRC).is_file() {
+        let has_envrc = inner.direnv.is_some()
+            && tokio::fs::metadata(dir.join(ENVRC))
+                .await
+                .is_ok_and(|meta| meta.is_file());
+        if !has_envrc {
             return Launch::default();
         }
-        inner.look(inner, &self.repo, dir);
+        inner.look_async(inner, &self.repo, dir).await;
         let mut watch = inner.watch(dir);
         let status = match watch.wait_for(|status| !status.waits()).await {
             Ok(status) => status.clone(),
@@ -603,7 +724,7 @@ impl PluginRun for Attend {
             return;
         }
         self.done = true;
-        self.host.attend(run.clone(), &self.repo, &self.dir);
+        self.host.attend(run.clone(), &self.repo, &self.dir).await;
     }
 }
 

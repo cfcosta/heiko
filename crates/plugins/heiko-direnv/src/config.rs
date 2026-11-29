@@ -70,6 +70,16 @@ pub fn merged(user: Option<&str>, roots: &[PathBuf]) -> Result<String, String> {
     toml::to_string(&table).map_err(|error| error.to_string())
 }
 
+/// Async counterpart to [`user_toml`].
+pub async fn user_toml_async(dir: &Path) -> Option<String> {
+    for name in ["direnv.toml", "config.toml"] {
+        if let Ok(text) = tokio::fs::read_to_string(dir.join(name)).await {
+            return Some(text);
+        }
+    }
+    None
+}
+
 /// Writes heiko's configuration into `dir` from the person's in `user`
 /// (none when they have no directory), allowing `roots`: the merged
 /// `direnv.toml`, and links to their `lib` and `direnvrc`.
@@ -94,6 +104,42 @@ pub fn write(
         {
             std::os::unix::fs::symlink(&target, &link)
                 .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Async counterpart to [`write`], performing filesystem I/O via tokio.
+pub async fn write_async(
+    dir: &Path,
+    user: Option<&Path>,
+    roots: &[PathBuf],
+) -> Result<(), String> {
+    let user_text = match user {
+        Some(dir) => user_toml_async(dir).await,
+        None => None,
+    };
+    let text = merged(user_text.as_deref(), roots)?;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|error| error.to_string())?;
+    let staged = dir.join("direnv.toml.new");
+    tokio::fs::write(&staged, text)
+        .await
+        .map_err(|error| error.to_string())?;
+    tokio::fs::rename(&staged, dir.join("direnv.toml"))
+        .await
+        .map_err(|error| error.to_string())?;
+    for name in ["lib", "direnvrc"] {
+        let link = dir.join(name);
+        let _ = tokio::fs::remove_file(&link).await;
+        if let Some(user_dir) = user {
+            let target = user_dir.join(name);
+            if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+                tokio::fs::symlink(&target, &link)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
         }
     }
     Ok(())

@@ -79,6 +79,12 @@ impl Root {
         std::fs::canonicalize(&self.dir).unwrap_or_else(|_| normalize(&self.dir))
     }
 
+    async fn canonical_root_async(&self) -> PathBuf {
+        tokio::fs::canonicalize(&self.dir)
+            .await
+            .unwrap_or_else(|_| normalize(&self.dir))
+    }
+
     /// Whether `path` lies inside this root (checking symlinks on the
     /// deepest existing ancestor). Always `true` when unconfined.
     pub fn contains(&self, path: &Path) -> bool {
@@ -140,6 +146,65 @@ impl Root {
         let candidate = self.resolve(input);
         self.check_confined(&candidate)
             .map_err(|()| format!("path is outside the workspace: {input}"))
+    }
+
+    /// Async counterpart to [`Self::resolve_checked`], canonicalizing
+    /// through tokio's files without blocking a Tokio worker.
+    pub async fn resolve_checked_async(
+        &self,
+        input: &str,
+    ) -> Result<PathBuf, String> {
+        if !self.confined {
+            return Ok(self.resolve(input));
+        }
+        let cleaned = clean_input(input);
+        if cleaned == "~" || cleaned.starts_with("~/") {
+            return Err(format!("path is outside the workspace: {input}"));
+        }
+        let candidate = self.resolve(input);
+        self.check_confined_async(&candidate)
+            .await
+            .map_err(|()| format!("path is outside the workspace: {input}"))
+    }
+
+    async fn check_confined_async(
+        &self,
+        candidate: &Path,
+    ) -> Result<PathBuf, ()> {
+        let canon_root = self.canonical_root_async().await;
+        let lexical_root = normalize(&self.dir);
+        let lexical = normalize(candidate);
+        if !lexical.starts_with(&lexical_root)
+            && !lexical.starts_with(&canon_root)
+        {
+            return Err(());
+        }
+        let mut probe = lexical.as_path();
+        let mut tail = Vec::new();
+        loop {
+            match tokio::fs::canonicalize(probe).await {
+                Ok(canon) => {
+                    if !canon.starts_with(&canon_root) {
+                        return Err(());
+                    }
+                    let mut out = canon;
+                    for part in tail.into_iter().rev() {
+                        out.push(part);
+                    }
+                    return Ok(out);
+                }
+                Err(_) => {
+                    let Some(name) = probe.file_name() else {
+                        return Err(());
+                    };
+                    tail.push(name.to_os_string());
+                    let Some(parent) = probe.parent() else {
+                        return Err(());
+                    };
+                    probe = parent;
+                }
+            }
+        }
     }
 
     /// [`Self::resolve_read`], rejecting any escape outside `self.dir`
