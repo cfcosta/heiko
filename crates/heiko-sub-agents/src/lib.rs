@@ -293,6 +293,30 @@ impl Default for SubAgents {
     }
 }
 
+/// Maximum already-taken sub-agent records retained in memory so long-running
+/// main chats do not grow `children` without bound.
+const MAX_TAKEN: usize = 64;
+
+fn prune_taken(children: &mut Vec<Child>) {
+    prune_taken_by(children, |c| matches!(c.life.state(), State::Taken { .. }));
+}
+
+fn prune_taken_by<T>(items: &mut Vec<T>, is_taken: impl Fn(&T) -> bool) {
+    let taken_count = items.iter().filter(|item| is_taken(item)).count();
+    let mut excess = taken_count.saturating_sub(MAX_TAKEN);
+    if excess == 0 {
+        return;
+    }
+    items.retain(|item| {
+        if excess > 0 && is_taken(item) {
+            excess -= 1;
+            false
+        } else {
+            true
+        }
+    });
+}
+
 impl SubAgents {
     /// Sub-agents whose events go to `events`, and whose ends `on_end`
     /// hears.
@@ -411,9 +435,12 @@ impl SubAgents {
     /// Takes `run`, once it ended, to land it or report it: one taker
     /// gets it, the others learn it went.
     pub fn take(&self, run: &RunId) -> Taken {
-        self.tell(run, &Event::Take)
+        let taken = self
+            .tell(run, &Event::Take)
             .and_then(|answer| answer.taken)
-            .unwrap_or(Taken::Unknown)
+            .unwrap_or(Taken::Unknown);
+        self.with(prune_taken);
+        taken
     }
 
     /// Whether someone took `run` ([`Self::take`]); `None` when it is
@@ -998,5 +1025,40 @@ mod tests {
         life.handle_with_context(&Event::Stop, &mut answer);
         assert!(!answer.stopped && !answer.cancel, "{answer:?}");
         assert!(matches!(life.state(), State::Checking { stopped: false }));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn prune_taken_caps_taken_children_and_never_drops_active_ones(
+        tc: TestCase,
+    ) {
+        let total = tc.draw(gs::integers::<usize>().min_value(1).max_value(120));
+        let mut items: Vec<(usize, bool)> = Vec::with_capacity(total);
+        let mut active_ids = Vec::new();
+        let mut taken_ids = Vec::new();
+        for i in 0..total {
+            let is_taken = tc.draw(gs::booleans());
+            if is_taken {
+                taken_ids.push(i);
+            } else {
+                active_ids.push(i);
+            }
+            items.push((i, is_taken));
+        }
+        prune_taken_by(&mut items, |(_, taken)| *taken);
+
+        let kept_taken: Vec<_> = items
+            .iter()
+            .filter(|(_, taken)| *taken)
+            .map(|(id, _)| *id)
+            .collect();
+        let kept_active: Vec<_> = items
+            .iter()
+            .filter(|(_, taken)| !*taken)
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(kept_active, active_ids, "must never prune active children");
+        assert!(kept_taken.len() <= MAX_TAKEN);
+        let expect_taken_start = taken_ids.len().saturating_sub(MAX_TAKEN);
+        assert_eq!(kept_taken, &taken_ids[expect_taken_start..]);
     }
 }

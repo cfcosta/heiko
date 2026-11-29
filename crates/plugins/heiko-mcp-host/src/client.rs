@@ -512,9 +512,11 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// The `resources/unsubscribe` requests going, by resource.
-type Unsubscribing =
-    Arc<Mutex<std::collections::BTreeMap<String, tokio::task::JoinHandle<()>>>>;
+/// The `resources/unsubscribe` requests going, by resource, tagged with a
+/// monotonic sequence number so each completed task removes only its own entry.
+type Unsubscribing = Arc<
+    Mutex<std::collections::BTreeMap<String, (u64, tokio::task::JoinHandle<()>)>>,
+>;
 
 /// What a server offers besides tools, from its capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -557,14 +559,44 @@ impl Drop for ResourceSub {
             Some(SubEnd::Listen(task)) => task.abort(),
             Some(SubEnd::Legacy(peer, uri, unsubscribing)) => {
                 if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    static UNSUB_SEQ: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(1);
+                    let seq = UNSUB_SEQ.fetch_add(1, Ordering::Relaxed);
                     let request = ClientRequest::UnsubscribeRequest(
                         UnsubscribeRequest::new(UnsubscribeRequestParams::new(
                             uri.clone(),
                         )),
                     );
+                    let cleanup_map = unsubscribing.clone();
+                    let cleanup_uri = uri.clone();
                     // Until the server answers: a subscribe after it is
-                    // then one the server keeps.
+                    // then one the server keeps. Remove our own entry on
+                    // completion so `unsubscribing` never leaks.
                     let going = runtime.spawn(async move {
+                        struct RemoveOnDone {
+                            map: Unsubscribing,
+                            uri: String,
+                            seq: u64,
+                        }
+                        impl Drop for RemoveOnDone {
+                            fn drop(&mut self) {
+                                let mut map = self
+                                    .map
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                if map
+                                    .get(&self.uri)
+                                    .is_some_and(|(s, _)| *s == self.seq)
+                                {
+                                    map.remove(&self.uri);
+                                }
+                            }
+                        }
+                        let _cleanup = RemoveOnDone {
+                            map: cleanup_map,
+                            uri: cleanup_uri,
+                            seq,
+                        };
                         if let Ok(sent) = peer
                             .send_request_with_option(
                                 request,
@@ -579,8 +611,8 @@ impl Drop for ResourceSub {
                     });
                     unsubscribing
                         .lock()
-                        .expect("unsubscribing lock")
-                        .insert(uri, going);
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(uri, (seq, going));
                 }
             }
             None => {}
@@ -815,7 +847,8 @@ impl Session {
             .unsubscribing
             .lock()
             .expect("unsubscribing lock")
-            .remove(uri);
+            .remove(uri)
+            .map(|(_, handle)| handle);
         if let Some(going) = going {
             tokio::select! {
                 biased;

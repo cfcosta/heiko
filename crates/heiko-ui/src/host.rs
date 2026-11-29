@@ -751,6 +751,17 @@ impl Host {
         if closed {
             list.closed.push(run.0.to_string());
         }
+        drop(list);
+        if closed {
+            self.idle.lock().expect("not poisoned").remove(run);
+            self.drafts.lock().expect("not poisoned").remove(run);
+            self.previews.lock().expect("not poisoned").remove(run);
+            self.sessions.lock().expect("not poisoned").remove(run);
+            self.prs.lock().expect("not poisoned").remove(run);
+            self.unread.lock().expect("not poisoned").remove(run);
+            self.unshown.lock().expect("not poisoned").remove(run);
+            self.lanes.lock().expect("not poisoned").remove(run);
+        }
         Ok(())
     }
 

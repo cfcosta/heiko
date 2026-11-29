@@ -1157,27 +1157,32 @@ impl Registry {
         files: Files,
         allowed: &BTreeMap<String, Allowed>,
     ) -> Option<Loaded> {
+        const MAX_TRIED: usize = 64;
         let digest = files.digest();
-        let tried = {
-            let mut tried = self.0.tried.lock().await;
-            match tried.get(&digest) {
-                Some(known) => known.clone(),
-                None => {
-                    let known = match load(name, files).await {
-                        Ok(loaded) => {
-                            let tests =
-                                loaded.test(CancellationToken::new()).await;
-                            if tests.iter().all(|test| test.passed) {
-                                Tried::Passed(Box::new(loaded))
-                            } else {
-                                Tried::Broken
-                            }
+        let cached = self.0.tried.lock().await.get(&digest).cloned();
+        let tried = match cached {
+            Some(known) => known,
+            None => {
+                // Load and test outside the `tried` mutex so concurrent
+                // lookups for other digests do not stall behind one plugin's
+                // test suite.
+                let known = match load(name, files).await {
+                    Ok(loaded) => {
+                        let tests = loaded.test(CancellationToken::new()).await;
+                        if tests.iter().all(|test| test.passed) {
+                            Tried::Passed(Box::new(loaded))
+                        } else {
+                            Tried::Broken
                         }
-                        Err(_) => Tried::Broken,
-                    };
-                    tried.insert(digest, known.clone());
-                    known
+                    }
+                    Err(_) => Tried::Broken,
+                };
+                let mut tried = self.0.tried.lock().await;
+                if tried.len() >= MAX_TRIED && !tried.contains_key(&digest) {
+                    tried.pop_first();
                 }
+                tried.insert(digest, known.clone());
+                known
             }
         };
         let Tried::Passed(loaded) = tried else {

@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     config::Exposure,
     connection::{Connection, State},
-    results::{resource_contents, text_block, truncate},
+    results::text_block,
 };
 
 /// Lists servers' resources.
@@ -319,7 +319,9 @@ impl ResourceTool {
         let value = json!({ key: items });
         let text = serde_json::to_string_pretty(&value).unwrap_or_default();
         Ok(ToolOutput {
-            content: vec![text_block(truncate(&text, &self.spill))],
+            content: vec![text_block(
+                crate::results::truncate_async(&text, &self.spill).await,
+            )],
             details: None,
             structured: Some(value),
         })
@@ -369,7 +371,11 @@ impl ResourceTool {
                     .collect()
             })
             .unwrap_or_default();
-        let mut content = resource_contents(&contents, &self.spill);
+        let mut content = crate::results::resource_contents_async(
+            contents.clone(),
+            self.spill.clone(),
+        )
+        .await;
         if content.is_empty() {
             content
                 .push(text_block(format!("[Resource {uri} has no contents]")));

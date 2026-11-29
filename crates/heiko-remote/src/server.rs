@@ -44,6 +44,10 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(15);
 /// A phone not heard from for this long is gone.
 const IDLE: Duration = Duration::from_secs(45);
+/// Maximum queued outbound frames per phone before treating it as stalled.
+const CONN_QUEUE: usize = 256;
+/// Maximum time allowed for a single WebSocket frame write before dropping.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct ServerConfig {
     pub listen: SocketAddr,
@@ -260,7 +264,7 @@ enum Command {
     Hello {
         conn: ConnId,
         hello: Hello,
-        out: UnboundedSender<Out>,
+        out: mpsc::Sender<Out>,
     },
     Up {
         conn: ConnId,
@@ -278,7 +282,7 @@ enum Out {
 
 struct Conn {
     device: String,
-    out: UnboundedSender<Out>,
+    out: mpsc::Sender<Out>,
 }
 
 struct State {
@@ -298,21 +302,32 @@ impl State {
                 Command::Transient(body) => {
                     let (down, to) = self.feed.transient(body);
                     let frame = to_frame(&down);
-                    for conn in
-                        to.iter().filter_map(|conn| self.conns.get(conn))
-                    {
-                        let _ = conn.out.send(Out::Frame(frame.clone()));
+                    let mut stalled = Vec::new();
+                    for id in to {
+                        if let Some(conn) = self.conns.get(&id)
+                            && conn.out.try_send(Out::Frame(frame.clone())).is_err()
+                        {
+                            stalled.push(id);
+                        }
+                    }
+                    for id in stalled {
+                        self.leave(id);
                     }
                 }
                 Command::TransientTo(device, body) => {
                     let (down, to) = self.feed.transient(body);
                     let frame = to_frame(&down);
-                    for conn in to
-                        .iter()
-                        .filter_map(|conn| self.conns.get(conn))
-                        .filter(|conn| conn.device == device)
-                    {
-                        let _ = conn.out.send(Out::Frame(frame.clone()));
+                    let mut stalled = Vec::new();
+                    for id in to {
+                        if let Some(conn) = self.conns.get(&id)
+                            && conn.device == device
+                            && conn.out.try_send(Out::Frame(frame.clone())).is_err()
+                        {
+                            stalled.push(id);
+                        }
+                    }
+                    for id in stalled {
+                        self.leave(id);
                     }
                 }
                 Command::Snapshot(conn, bodies) => self.snapshot(conn, bodies),
@@ -322,7 +337,7 @@ impl State {
                     self.conns.retain(|conn_id, conn| {
                         let keep = conn.device != id;
                         if !keep {
-                            let _ = conn.out.send(Out::Close);
+                            let _ = conn.out.try_send(Out::Close);
                             feed.leave(*conn_id);
                             cut = true;
                         }
@@ -368,8 +383,16 @@ impl State {
     fn broadcast(&mut self, body: Value) {
         let (down, to) = self.feed.broadcast(body);
         let frame = to_frame(&down);
-        for conn in to.iter().filter_map(|conn| self.conns.get(conn)) {
-            let _ = conn.out.send(Out::Frame(frame.clone()));
+        let mut stalled = Vec::new();
+        for id in to {
+            if let Some(conn) = self.conns.get(&id)
+                && conn.out.try_send(Out::Frame(frame.clone())).is_err()
+            {
+                stalled.push(id);
+            }
+        }
+        for id in stalled {
+            self.leave(id);
         }
     }
 
@@ -379,7 +402,9 @@ impl State {
         else {
             return;
         };
-        let _ = conn.out.send(Out::Frame(to_frame(&down)));
+        if conn.out.try_send(Out::Frame(to_frame(&down))).is_err() {
+            self.leave(id);
+        }
     }
 
     /// A phone pairs or resumes. Its device is saved before it is
@@ -389,7 +414,7 @@ impl State {
         &mut self,
         id: ConnId,
         hello: Hello,
-        out: UnboundedSender<Out>,
+        out: mpsc::Sender<Out>,
     ) {
         if hello.version() != VERSION {
             return refuse(&out, Refusal::Version { speaks: VERSION });
@@ -403,16 +428,25 @@ impl State {
             return close(&out);
         }
         let joined = self.feed.join(id, last_seq);
-        let _ = out.send(Out::Frame(to_frame(&Answer::Welcome {
-            version: VERSION,
-            host: self.host.clone(),
-            device: device.id.clone(),
-            token,
-            resumed: matches!(joined, Joined::Replay(_)),
-        })));
+        if out
+            .try_send(Out::Frame(to_frame(&Answer::Welcome {
+                version: VERSION,
+                host: self.host.clone(),
+                device: device.id.clone(),
+                token,
+                resumed: matches!(joined, Joined::Replay(_)),
+            })))
+            .is_err()
+        {
+            self.feed.leave(id);
+            return;
+        }
         if let Joined::Replay(missed) = &joined {
             for down in missed {
-                let _ = out.send(Out::Frame(to_frame(down)));
+                if out.try_send(Out::Frame(to_frame(down))).is_err() {
+                    self.feed.leave(id);
+                    return;
+                }
             }
         }
         self.conns.insert(
@@ -502,16 +536,18 @@ impl State {
         if taken {
             let _ = self.events.send(ServerEvent::Up { conn, device, body });
         }
-        let _ = out.send(Out::Frame(to_frame(&Down::Ack { up })));
+        if out.try_send(Out::Frame(to_frame(&Down::Ack { up }))).is_err() {
+            self.leave(conn);
+        }
     }
 }
 
-fn close(out: &UnboundedSender<Out>) {
-    let _ = out.send(Out::Close);
+fn close(out: &mpsc::Sender<Out>) {
+    let _ = out.try_send(Out::Close);
 }
 
-fn refuse(out: &UnboundedSender<Out>, reason: Refusal) {
-    let _ = out.send(Out::Frame(to_frame(&Answer::Refused { reason })));
+fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
+    let _ = out.try_send(Out::Frame(to_frame(&Answer::Refused { reason })));
     close(out);
 }
 
@@ -561,7 +597,7 @@ async fn serve(
     let Ok(hello) = hello else {
         return;
     };
-    let (out, mut outgoing) = mpsc::unbounded_channel();
+    let (out, mut outgoing) = mpsc::channel(CONN_QUEUE);
     if commands.send(Command::Hello { conn, hello, out }).is_err() {
         return;
     }
@@ -572,12 +608,15 @@ async fn serve(
         tokio::select! {
             out = outgoing.recv() => match out {
                 Some(Out::Frame(text)) => {
-                    if sink.send(Message::text(text)).await.is_err() {
+                    if !matches!(
+                        timeout(WRITE_TIMEOUT, sink.send(Message::text(text))).await,
+                        Ok(Ok(()))
+                    ) {
                         break;
                     }
                 }
                 Some(Out::Close) | None => {
-                    let _ = sink.send(Message::Close(None)).await;
+                    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
                     break;
                 }
             },
@@ -593,7 +632,10 @@ async fn serve(
             },
             _ = ping.tick() => {
                 if heard.elapsed() > IDLE
-                    || sink.send(Message::Ping(Vec::new().into())).await.is_err()
+                    || !matches!(
+                        timeout(WRITE_TIMEOUT, sink.send(Message::Ping(Vec::new().into()))).await,
+                        Ok(Ok(()))
+                    )
                 {
                     break;
                 }
@@ -638,5 +680,49 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn stalled_connection_is_evicted_when_outbound_queue_fills() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = Arc::new(
+            DevicesFile::load(dir.path(), Arc::new(crate::SystemClock))
+                .await
+                .unwrap(),
+        );
+        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let mut state = State {
+            feed: Feed::new(0),
+            conns: HashMap::new(),
+            devices,
+            host: "host".into(),
+            events: events_tx,
+        };
+        // Register a connection whose receiver is never drained (`_rx` held).
+        let (tx, _rx) = mpsc::channel(CONN_QUEUE);
+        let conn_id = ConnId(1);
+        state.feed.join(conn_id, None);
+        state.conns.insert(
+            conn_id,
+            Conn {
+                device: "phone-1".into(),
+                out: tx,
+            },
+        );
+        // Move `conn_id` past `NeedSnapshot` so broadcasts target it.
+        state.snapshot(conn_id, Vec::new());
+        // Broadcast more than `CONN_QUEUE` messages; stalled peer must be
+        // evicted once its bounded queue fills.
+        for i in 0..(CONN_QUEUE + 8) {
+            state.broadcast(serde_json::json!({ "n": i }));
+        }
+        assert!(
+            !state.conns.contains_key(&conn_id),
+            "stalled connection should have been evicted"
+        );
+        assert!(matches!(
+            events_rx.try_recv(),
+            Ok(ServerEvent::Left { device }) if device == "phone-1"
+        ));
     }
 }

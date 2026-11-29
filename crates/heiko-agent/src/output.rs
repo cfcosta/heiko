@@ -88,6 +88,41 @@ pub fn truncated(
     )
 }
 
+/// Async counterpart to [`truncated`], saving spilled output via an async
+/// closure without blocking a Tokio worker thread.
+pub async fn truncated_async<F, Fut>(
+    full: &str,
+    max_tokens: u64,
+    save: F,
+) -> String
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = io::Result<PathBuf>>,
+{
+    let Cut::Cut {
+        head,
+        tail,
+        original_tokens,
+        removed_tokens,
+    } = cut(full, max_tokens)
+    else {
+        return full.to_owned();
+    };
+    let lines = full.lines().count().max(1);
+    let saved = match save(full.to_owned()).await {
+        Ok(path) => format!(
+            "[Full output: {} (read it with offset/limit)]",
+            path.display()
+        ),
+        Err(error) => format!("[Full output could not be saved: {error}]"),
+    };
+    format!(
+        "Warning: truncated output (original token count: \
+         {original_tokens})\nTotal output lines: {lines}\n\n{head}…\
+         {removed_tokens} tokens truncated…{tail}\n\n{saved}"
+    )
+}
+
 /// Where output too large for the model is kept: new files
 /// `<prefix>-<hex>.<extension>` in a directory, readable by their owner
 /// only, since the directory may be shared.
@@ -137,11 +172,58 @@ impl Spill {
         }
     }
 
-    /// A new file holding `bytes`.
+    /// A new file holding `bytes`, removing the partial file on write error.
     pub fn write(&self, bytes: &[u8], extension: &str) -> io::Result<PathBuf> {
         let (path, mut file) = self.create(extension)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all())
+        {
+            let _ = std::fs::remove_file(&path);
+            return Err(error);
+        }
+        Ok(path)
+    }
+
+    /// Async counterpart to [`Self::create`].
+    pub async fn create_async(
+        &self,
+        extension: &str,
+    ) -> io::Result<(PathBuf, tokio::fs::File)> {
+        loop {
+            let path = self.dir.join(format!(
+                "{}-{}.{extension}",
+                self.prefix,
+                unique()
+            ));
+            let mut opts = tokio::fs::OpenOptions::new();
+            opts.write(true).create_new(true).mode(0o600);
+            match opts.open(&path).await {
+                Ok(file) => return Ok((path, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Async counterpart to [`Self::write`], writing and syncing through
+    /// tokio's files and removing the partial file on error.
+    pub async fn write_async(
+        &self,
+        bytes: &[u8],
+        extension: &str,
+    ) -> io::Result<PathBuf> {
+        use tokio::io::AsyncWriteExt as _;
+        let (path, mut file) = self.create_async(extension).await?;
+        let res = async {
+            file.write_all(bytes).await?;
+            file.sync_all().await
+        }
+        .await;
+        if let Err(error) = res {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
         Ok(path)
     }
 }
@@ -156,4 +238,51 @@ fn unique() -> String {
         .map_or(0, |since| since.as_nanos()) as u64;
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{:08x}{:016x}{:016x}", std::process::id(), nanos, counter)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn spill_write_async_and_truncated_async_match_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let spill = Spill::new(dir.path(), "test-spill");
+        let payload = "line\n".repeat(400);
+
+        let path = spill.write_async(payload.as_bytes(), "txt").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), payload);
+
+        let out = truncated_async(&payload, 20, |full| {
+            let spill = spill.clone();
+            async move { spill.write_async(full.as_bytes(), "txt").await }
+        })
+        .await;
+        assert!(out.contains("Warning: truncated output"));
+        assert!(out.contains("[Full output: "));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn truncated_async_matches_sync_behavior(tc: hegel::TestCase) {
+        let text = tc.draw(gs::text().max_size(400));
+        let budget = tc.draw(gs::integers::<u64>().min_value(1).max_value(120));
+        let fixed_path = PathBuf::from("/tmp/fixed-spill.txt");
+
+        let sync_out = truncated(&text, budget, |_| Ok(fixed_path.clone()));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let async_out = rt.block_on(truncated_async(&text, budget, |_| {
+            let p = fixed_path.clone();
+            async move { Ok(p) }
+        }));
+        assert_eq!(sync_out, async_out);
+    }
 }

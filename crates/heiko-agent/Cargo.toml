@@ -25,7 +25,7 @@ serde.workspace = true
 serde_json.workspace = true
 statig.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
 tokio-util.workspace = true
 uuid.workspace = true
 heiko-ai.workspace = true

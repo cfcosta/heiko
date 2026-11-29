@@ -776,7 +776,7 @@ impl AgentTool for CodemodeTool {
             plugin: plugin.clone(),
             repository_required: self.repository_required,
         });
-        let outcome = run(
+        let mut outcome = run(
             host,
             Request {
                 call_id: ctx.call_id().to_owned(),
@@ -787,11 +787,16 @@ impl AgentTool for CodemodeTool {
             },
         )
         .await;
-        let rendered = outcome.render(max_output_tokens);
+        let store_writes = outcome.store.take();
+        let rendered = tokio::task::spawn_blocking(move || {
+            outcome.render(max_output_tokens)
+        })
+        .await
+        .map_err(|error| format!("failed to render script output: {error}"))?;
         let mut is_error = rendered.is_error;
         let mut content: Vec<InputBlock> =
             rendered.content.into_iter().map(block).collect();
-        if let Some(writes) = outcome.store.filter(|writes| !writes.is_empty())
+        if let Some(writes) = store_writes.filter(|writes| !writes.is_empty())
             && let Err(error) =
                 plugin.try_publish(&store::Record::Store(writes)).await
         {

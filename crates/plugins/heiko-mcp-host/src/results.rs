@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 use heiko_agent::{
-    output::{Spill, estimate_tokens, truncated},
+    output::{Spill, estimate_tokens, truncated, truncated_async},
     tool::ToolOutput,
 };
 use heiko_ai::message::{ImageContent, InputBlock, TextContent};
@@ -31,6 +31,42 @@ pub fn truncate(text: &str, spill: &Spill) -> String {
     truncated(text, TEXT_TOKENS, |full| {
         spill.write(full.as_bytes(), "txt")
     })
+}
+
+/// Async counterpart to [`truncate`], spilling via [`Spill::write_async`].
+pub async fn truncate_async(text: &str, spill: &Spill) -> String {
+    let spill = spill.clone();
+    truncated_async(text, TEXT_TOKENS, |full| async move {
+        spill.write_async(full.as_bytes(), "txt").await
+    })
+    .await
+}
+
+/// Async counterpart to [`map_result`], offloading base64 decoding and any
+/// spill file writes off the Tokio worker threads.
+pub async fn map_result_async(
+    server: String,
+    tool: String,
+    result: Value,
+    spill: Spill,
+) -> Mapped {
+    tokio::task::spawn_blocking(move || map_result(&server, &tool, &result, &spill))
+        .await
+        .unwrap_or_else(|_| Mapped {
+            output: ToolOutput::text("MCP tool result rendering panicked"),
+            is_error: true,
+        })
+}
+
+/// Async counterpart to [`resource_contents`], offloading base64 decoding and
+/// any spill file writes off the Tokio worker threads.
+pub async fn resource_contents_async(
+    contents: Vec<Value>,
+    spill: Spill,
+) -> Vec<InputBlock> {
+    tokio::task::spawn_blocking(move || resource_contents(&contents, &spill))
+        .await
+        .unwrap_or_default()
 }
 
 /// The text a call that failed without any says.

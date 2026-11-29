@@ -120,8 +120,12 @@ impl HostHalf for ToolsHost {
         };
         // heiko's directory for the repository, not the project's root: a
         // local repository's is the person's folder.
-        let artifacts =
-            Bytes::new(run.repo.dir.join("artifacts"), Quotas::default())?;
+        let artifacts_dir = run.repo.dir.join("artifacts");
+        let artifacts = tokio::task::spawn_blocking(move || {
+            Bytes::new(artifacts_dir, Quotas::default())
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
         // The commands it leaves running stay for its next turn.
         let running = host
             .processes

@@ -58,6 +58,22 @@ pub fn worth_compacting(tokens: u64, window: u64) -> bool {
     tokens >= window / 2
 }
 
+/// Maximum idle-compaction tracking entries retained in memory at once.
+const MAX_IDLE: usize = 256;
+
+fn evict_idle_if_full(map: &mut HashMap<RunId, Idle>, keep: &RunId) {
+    if map.len() < MAX_IDLE || map.contains_key(keep) {
+        return;
+    }
+    if let Some(evict) = map
+        .iter()
+        .find(|(id, entry)| *id != keep && entry.compacting.is_none())
+        .map(|(id, _)| id.clone())
+    {
+        map.remove(&evict);
+    }
+}
+
 impl Host {
     /// Notes what a turn of `run` left: the context its request held,
     /// with the reply.
@@ -66,11 +82,9 @@ impl Host {
         run: &RunId,
         usage: &heiko_ai::message::Usage,
     ) {
-        idle.lock()
-            .expect("not poisoned")
-            .entry(run.clone())
-            .or_default()
-            .tokens =
+        let mut idle = idle.lock().expect("not poisoned");
+        evict_idle_if_full(&mut idle, run);
+        idle.entry(run.clone()).or_default().tokens =
             usage.input + usage.cache_read + usage.cache_write + usage.output;
     }
 
@@ -80,11 +94,9 @@ impl Host {
         run: &RunId,
         request: Settings,
     ) {
-        idle.lock()
-            .expect("not poisoned")
-            .entry(run.clone())
-            .or_default()
-            .request = Some(request);
+        let mut idle = idle.lock().expect("not poisoned");
+        evict_idle_if_full(&mut idle, run);
+        idle.entry(run.clone()).or_default().request = Some(request);
     }
 
     /// Watches `run`, a chat whose turn just ended, while it is idle: if
@@ -97,6 +109,7 @@ impl Host {
         }
         let generation = {
             let mut idle = self.idle.lock().expect("not poisoned");
+            evict_idle_if_full(&mut idle, run);
             let entry = idle.entry(run.clone()).or_default();
             entry.generation += 1;
             entry.generation

@@ -366,7 +366,8 @@ impl Command {
             unsafe { AsyncFd::register_with_interest(master, Interest::READABLE) }
                 .map_err(io::Error::from)?;
 
-        let (to_terminal, from_reader) = std_mpsc::channel();
+        const TERMINAL_QUEUE: usize = 256;
+        let (to_terminal, from_reader) = std_mpsc::sync_channel(TERMINAL_QUEUE);
         let (events, receiver) = mpsc::unbounded_channel();
         let options = Options {
             size: self.size,
@@ -456,6 +457,22 @@ enum Feed {
     Exited(Option<ExitStatus>),
 }
 
+async fn send_feed(
+    tx: &std_mpsc::SyncSender<Feed>,
+    mut msg: Feed,
+) -> bool {
+    loop {
+        match tx.try_send(msg) {
+            Ok(()) => return true,
+            Err(std_mpsc::TrySendError::Full(returned)) => {
+                msg = returned;
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Err(std_mpsc::TrySendError::Disconnected(_)) => return false,
+        }
+    }
+}
+
 /// Reads the terminal until end of file after the process exits, or
 /// until it has been idle for `idle` once the process has exited, then
 /// hands the status over. Closing the master when it returns hangs up
@@ -464,7 +481,7 @@ async fn read(
     master: AsyncFd<OwnedFd>,
     mut child: tokio::process::Child,
     idle: Duration,
-    to_terminal: std_mpsc::Sender<Feed>,
+    to_terminal: std_mpsc::SyncSender<Feed>,
 ) {
     let mut buffer = vec![0u8; READ_BUFFER];
     let mut status = None;
@@ -494,7 +511,14 @@ async fn read(
                     // Linux reports a hung-up terminal as EIO.
                     Ok(Ok(0) | Err(_)) => eof = true,
                     Ok(Ok(n)) => {
-                        let _ = to_terminal.send(Feed::Output(buffer[..n].to_vec()));
+                        if !send_feed(
+                            &to_terminal,
+                            Feed::Output(buffer[..n].to_vec()),
+                        )
+                        .await
+                        {
+                            return;
+                        }
                         if exited {
                             sleep.as_mut().reset(tokio::time::Instant::now() + idle);
                         }
@@ -513,7 +537,14 @@ async fn read(
                     match read_now(&mut buffer) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            let _ = to_terminal.send(Feed::Output(buffer[..n].to_vec()));
+                            if !send_feed(
+                                &to_terminal,
+                                Feed::Output(buffer[..n].to_vec()),
+                            )
+                            .await
+                            {
+                                return;
+                            }
                         }
                     }
                 }
@@ -521,7 +552,7 @@ async fn read(
             }
         }
     }
-    let _ = to_terminal.send(Feed::Exited(status));
+    let _ = send_feed(&to_terminal, Feed::Exited(status)).await;
 }
 
 /// The terminal thread: feeds every chunk to a recording [`Terminal`]
@@ -588,10 +619,14 @@ fn feed(
                 {
                     failure = Some(error.to_string());
                 }
-                let _ = events.send(Event::Output(bytes));
+                if events.send(Event::Output(bytes)).is_err() {
+                    return;
+                }
                 let recorded = terminal.take_recorded();
-                if !recorded.is_empty() {
-                    let _ = events.send(Event::Text(recorded));
+                if !recorded.is_empty()
+                    && events.send(Event::Text(recorded)).is_err()
+                {
+                    return;
                 }
                 preview_due = true;
             }

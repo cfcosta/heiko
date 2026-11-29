@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     connection::{CallFailure, Connection, Progress, ToolInfo},
     info::Annotations,
-    results::map_result,
+    results::map_result_async,
 };
 
 /// The most bytes of a result's `structuredContent`, as JSON, a call's
@@ -98,8 +98,13 @@ impl McpTool {
             .call(&self.info.name, args, &|_| {}, cancel)
             .await
             .map_err(|failure| failure.to_string())?;
-        let mapped =
-            map_result(self.server(), &self.info.name, &result, &self.spill);
+        let mapped = map_result_async(
+            self.server().to_owned(),
+            self.info.name.clone(),
+            result.clone(),
+            self.spill.clone(),
+        )
+        .await;
         if mapped.is_error {
             return Err(mapped.output.text_content());
         }
@@ -245,12 +250,13 @@ impl AgentTool for McpTool {
             .await;
         match result {
             Ok(result) => {
-                let mapped = map_result(
-                    self.server(),
-                    &self.info.name,
-                    &result,
-                    &self.spill,
-                );
+                let mapped = map_result_async(
+                    self.server().to_owned(),
+                    self.info.name.clone(),
+                    result,
+                    self.spill.clone(),
+                )
+                .await;
                 let mut output = mapped.output;
                 output.details = Some(self.details(output.structured.as_ref()));
                 if mapped.is_error {

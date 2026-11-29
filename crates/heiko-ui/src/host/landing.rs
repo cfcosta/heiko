@@ -111,8 +111,15 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<Landing> {
+        const MAX_PREVIEWS: usize = 128;
         let landing = self.land_dry(child, Reading::Preview).await?;
-        self.previews.lock().expect("not poisoned").insert(
+        let mut previews = self.previews.lock().expect("not poisoned");
+        if previews.len() >= MAX_PREVIEWS && !previews.contains_key(child)
+            && let Some(evict) = previews.keys().next().cloned()
+        {
+            previews.remove(&evict);
+        }
+        previews.insert(
             child.clone(),
             Preview {
                 changes: landing.changes.len(),

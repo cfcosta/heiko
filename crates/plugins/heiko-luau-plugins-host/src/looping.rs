@@ -101,20 +101,35 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     for other in spec["plugins"].as_array().into_iter().flatten() {
         let other_name = other["name"]
             .as_str()
-            .ok_or("a plugin of `plugins` names one of heiko's own")?;
-        let files = crate::built_in::files(other_name)?;
-        let loaded = load(other_name, files)
+            .ok_or("a plugin of `plugins` names one of heiko's own")?
+            .to_owned();
+        let name_for_load = other_name.clone();
+        let files = tokio::task::spawn_blocking(move || {
+            crate::built_in::files(&name_for_load)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        let loaded = load(&other_name, files)
             .await
             .map_err(|error| format!("{other_name} does not load: {error}"))?;
         others.push((loaded, other["settings"].clone()));
     }
-    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let written = workspace(&dir.path().join("work"), &spec["files"])?;
-    if spec["skills"].is_object() {
-        workspace(&dir.path().join("skills"), &spec["skills"])?;
-    }
-    workspace(&dir.path().join("data"), &spec["data"])?;
-    workspace(&dir.path().join("repository"), &spec["repository"])?;
+    let spec_files = spec["files"].clone();
+    let spec_skills = spec["skills"].clone();
+    let spec_data = spec["data"].clone();
+    let spec_repository = spec["repository"].clone();
+    let (dir, written) = tokio::task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let written = workspace(&dir.path().join("work"), &spec_files)?;
+        if spec_skills.is_object() {
+            workspace(&dir.path().join("skills"), &spec_skills)?;
+        }
+        workspace(&dir.path().join("data"), &spec_data)?;
+        workspace(&dir.path().join("repository"), &spec_repository)?;
+        Ok::<_, String>((dir, written))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let llm = model(&spec["model"])?;
     let looped = Looped {
         name: name.clone(),
@@ -160,8 +175,15 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     let blobs =
         crate::files::blobs_dir(&dir.path().join("blobs"), &name, &repo);
     came["blobs"] = read_back(&blobs, &came["state"]).await;
-    came["data"] = tree(&dir.path().join("data"));
-    came["repository"] = tree(&dir.path().join("repository"));
+    let data_dir = dir.path().join("data");
+    let repo_dir = dir.path().join("repository");
+    let (data_tree, repo_tree) = tokio::task::spawn_blocking(move || {
+        (tree(&data_dir), tree(&repo_dir))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    came["data"] = data_tree;
+    came["repository"] = repo_tree;
     Ok(came)
 }
 

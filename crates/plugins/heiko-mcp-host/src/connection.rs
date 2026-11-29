@@ -1114,7 +1114,15 @@ impl Connection {
         }
         let id = self.watches.fetch_add(1, Ordering::SeqCst);
         let (sender, updates) = mpsc::unbounded_channel();
-        let _subscribing = self.subscribing.lock().await;
+        let _subscribing = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                return Err(WatchError::Failed(format!(
+                    "the subscription to {uri} was cancelled"
+                )));
+            }
+            guard = self.subscribing.lock() => guard,
+        };
         let joined = {
             let mut watched = self.watched.lock().expect("watch lock");
             match watched.get_mut(uri) {

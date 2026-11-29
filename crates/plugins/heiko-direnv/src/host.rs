@@ -93,6 +93,16 @@ impl PluginHost for Host {
 }
 
 impl Host {
+    /// Drops cached direnv state for a closed workspace directory so
+    /// `workspaces` does not grow without bound.
+    pub fn forget_workspace(&self, dir: &Path) {
+        self.0
+            .workspaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(dir);
+    }
+
     /// A host running `direnv` (none: the plugin is off), for tests and
     /// for [`PluginHost::new`].
     pub fn with_direnv(cx: &HostCx, direnv: Option<Direnv>) -> Self {
