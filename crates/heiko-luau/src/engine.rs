@@ -29,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_util::{StreamExt, future::join_all, stream};
+use futures_util::{StreamExt, stream};
 use mlua::{
     Function,
     Lua,
@@ -1657,14 +1657,28 @@ fn type_name(value: &LuaValue) -> &'static str {
     }
 }
 
-/// Runs `functions` as threads at once and waits for all of them.
-/// `Ok(Err(message))` when an argument is not a function.
+/// Maximum functions accepted by a single `parallel(...)` call.
+const MAX_PARALLEL: usize = 64;
+
+/// Maximum concurrent threads polled at once inside `parallel(...)`, matching
+/// `map(...)`'s upper concurrency bound.
+const MAX_PARALLEL_CONCURRENCY: usize = 32;
+
+/// Runs `functions` as threads with bounded concurrency and waits for all of
+/// them, preserving argument order. `Ok(Err(message))` when an argument is
+/// not a function or the count exceeds [`MAX_PARALLEL`].
 async fn run_parallel(
     lua: &Lua,
     state: &Arc<State>,
     functions: MultiValue,
 ) -> mlua::Result<Result<Vec<mlua::Result<MultiValue>>, String>> {
-    let mut threads = Vec::with_capacity(functions.len());
+    let count = functions.len();
+    if count > MAX_PARALLEL {
+        return Ok(Err(format!(
+            "parallel: at most {MAX_PARALLEL} functions (got {count})"
+        )));
+    }
+    let mut callbacks = Vec::with_capacity(count);
     for (i, value) in functions.into_iter().enumerate() {
         let LuaValue::Function(function) = value else {
             return Ok(Err(format!(
@@ -1673,18 +1687,31 @@ async fn run_parallel(
                 type_name(&value)
             )));
         };
-        threads.push(lua.create_thread(function)?);
+        callbacks.push((i, function));
     }
-    let mut running = Vec::with_capacity(threads.len());
-    for thread in &threads {
-        state.own(thread);
-        running.push(thread.clone().into_async::<MultiValue>(())?);
+    let mut settled: Vec<Option<mlua::Result<MultiValue>>> =
+        (0..count).map(|_| None).collect();
+    let tasks = futures_util::stream::iter(callbacks.into_iter().map(
+        |(index, function)| {
+            let lua = lua.clone();
+            let state = Arc::clone(state);
+            async move {
+                let thread = lua.create_thread(function)?;
+                state.own(&thread);
+                let result =
+                    thread.clone().into_async::<MultiValue>(())?.await;
+                state.disown(&thread);
+                Ok::<_, mlua::Error>((index, result))
+            }
+        },
+    ))
+    .buffer_unordered(MAX_PARALLEL_CONCURRENCY);
+    futures_util::pin_mut!(tasks);
+    while let Some(step) = tasks.next().await {
+        let (index, result) = step?;
+        settled[index] = Some(result);
     }
-    let results = join_all(running).await;
-    for thread in &threads {
-        state.disown(thread);
-    }
-    Ok(Ok(results))
+    Ok(Ok(settled.into_iter().flatten().collect()))
 }
 
 /// Maps a dense, marked array with at most `concurrency` running callbacks.
@@ -1878,5 +1905,72 @@ mod tests {
             weak.upgrade().is_none(),
             "suspended host future / Luau VM leaked after run future dropped"
         );
+    }
+
+    struct EmptyHost;
+
+    #[async_trait::async_trait]
+    impl Host for EmptyHost {
+        fn tools(&self) -> Vec<crate::ToolEntry> {
+            Vec::new()
+        }
+
+        async fn call_tool(
+            &self,
+            _call: crate::ToolCall,
+        ) -> Result<crate::ToolReply, String> {
+            Err("no tools".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn parallel_enforces_argument_limit_and_preserves_order() {
+        let host: Arc<dyn Host> = Arc::new(EmptyHost);
+        let too_many = format!(
+            "local fns = {{}}\n\
+             for i = 1, {} do fns[i] = function() return i end end\n\
+             return parallel(table.unpack(fns))",
+            MAX_PARALLEL + 1
+        );
+        let outcome = run(
+            host.clone(),
+            Request {
+                call_id: "p1".into(),
+                source: crate::options::parse(&too_many).unwrap(),
+                store: Snapshot::default(),
+                cancel: CancellationToken::new(),
+                inputs: Vec::new(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(
+                outcome.failure,
+                Some(Failure::Error(ref msg)) if msg.contains("at most 64")
+            ),
+            "expected parallel limit error, got {:?}",
+            outcome.failure
+        );
+
+        // Within limit (above concurrency=32) completes and preserves order.
+        let ordered = "local fns = {}\n\
+            for i = 1, 40 do fns[i] = function() return i * 10 end end\n\
+            local r = { parallel(table.unpack(fns)) }\n\
+            for i = 1, 40 do\n\
+                assert(r[i] == i * 10, 'order mismatch at ' .. i)\n\
+            end\n\
+            return #r";
+        let outcome = run(
+            host,
+            Request {
+                call_id: "p2".into(),
+                source: crate::options::parse(ordered).unwrap(),
+                store: Snapshot::default(),
+                cancel: CancellationToken::new(),
+                inputs: Vec::new(),
+            },
+        )
+        .await;
+        assert_eq!(outcome.failure, None);
     }
 }

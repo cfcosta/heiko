@@ -2489,7 +2489,7 @@ async fn store_op(
     let value = match op {
         "get" => session.get(&text("key")?).await?.unwrap_or(Value::Null),
         "put" => {
-            session.put(&text("key")?, call.args["value"].clone());
+            session.try_put(&text("key")?, call.args["value"].clone())?;
             Value::Null
         }
         "delete" => {
@@ -2523,7 +2523,7 @@ async fn store_op(
             for (key, value) in
                 call.args["put"].as_object().into_iter().flatten()
             {
-                session.put(key, value.clone());
+                session.try_put(key, value.clone())?;
             }
             for key in call.args["delete"].as_array().into_iter().flatten() {
                 if let Some(key) = key.as_str() {
@@ -2642,6 +2642,8 @@ impl std::fmt::Debug for Executor {
 
 /// Maximum number of commands a single `heiko.all(...)` may fan out.
 const MAX_ALL_FANOUT: usize = 64;
+/// Maximum total commands across a nested `heiko.all(...)` tree.
+const MAX_ALL_TOTAL: usize = 64;
 /// Maximum nesting depth of `heiko.all(...)` commands.
 const MAX_ALL_DEPTH: usize = 4;
 
@@ -2808,13 +2810,15 @@ impl Executor {
         &self,
         command: &crate::actor::Command,
     ) -> crate::actor::Answer {
-        self.run_depth(command, 0).await
+        let total = std::sync::atomic::AtomicUsize::new(0);
+        self.run_depth(command, 0, &total).await
     }
 
     async fn run_depth(
         &self,
         command: &crate::actor::Command,
         depth: usize,
+        total: &std::sync::atomic::AtomicUsize,
     ) -> crate::actor::Answer {
         if command.op == "all" {
             if depth >= MAX_ALL_DEPTH {
@@ -2837,10 +2841,20 @@ impl Executor {
                     commands.len()
                 ));
             }
+            let leaf_count =
+                commands.iter().filter(|c| c.op != "all").count();
+            let used = total
+                .fetch_add(leaf_count, std::sync::atomic::Ordering::Relaxed)
+                + leaf_count;
+            if used > MAX_ALL_TOTAL {
+                return crate::actor::Answer::failed(format!(
+                    "`heiko.all` accepts at most {MAX_ALL_TOTAL} total commands across nested calls"
+                ));
+            }
             let answers = futures_util::future::join_all(
                 commands
                     .iter()
-                    .map(|command| Box::pin(self.run_depth(command, depth + 1))),
+                    .map(|command| Box::pin(self.run_depth(command, depth + 1, total))),
             )
             .await;
             return crate::actor::Answer::of(json!(answers));
@@ -3086,5 +3100,59 @@ mod tests {
         let with_call = format!("{prefix}-- {safe_comment}\nlocal m = require(\"mod_a\")\n");
         let found = requires(&with_call);
         assert!(found.contains("mod_a"), "missed require in {with_call:?}");
+    }
+
+    #[tokio::test]
+    async fn nested_heiko_all_enforces_total_command_budget() {
+        let stores = Arc::new(crate::store::Stores::memory());
+        let own = stores.of("p", crate::store::APP).await.unwrap();
+        let exec = test_executor(stores, own);
+
+        // 8 groups of 10 leaf commands = 80 > MAX_ALL_TOTAL (64), even though
+        // each level has <= MAX_ALL_FANOUT (64) and depth <= MAX_ALL_DEPTH (4).
+        let leaf = json!({ "op": "store_get", "args": { "key": "k" } });
+        let group = json!({ "op": "all", "args": vec![leaf; 10] });
+        let nested = cmd("all", json!(vec![group; 8]));
+        let answer = exec.run(&nested).await;
+        // At least one nested group must fail with the total-command cap.
+        let text = serde_json::to_string(&answer).unwrap();
+        assert!(
+            text.contains("total commands"),
+            "expected nested heiko.all total cap failure, got {text}"
+        );
+    }
+
+    #[hegel::test(test_cases = 50)]
+    fn random_nested_heiko_all_trees_respect_total_budget(tc: hegel::TestCase) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let groups = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+        let per_group =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+        let total_leaves = groups * per_group;
+
+        rt.block_on(async move {
+            let stores = Arc::new(crate::store::Stores::memory());
+            let own = stores.of("p", crate::store::APP).await.unwrap();
+            let exec = test_executor(stores, own);
+            let leaf = json!({ "op": "store_get", "args": { "key": "k" } });
+            let group = json!({ "op": "all", "args": vec![leaf; per_group] });
+            let nested = cmd("all", json!(vec![group; groups]));
+            let answer = exec.run(&nested).await;
+            let text = serde_json::to_string(&answer).unwrap();
+            if total_leaves > MAX_ALL_TOTAL {
+                assert!(
+                    text.contains("total commands"),
+                    "expected cap failure for {groups}x{per_group}={total_leaves}, got {text}"
+                );
+            } else {
+                assert!(
+                    !text.contains("total commands"),
+                    "unexpected cap failure for {groups}x{per_group}={total_leaves}: {text}"
+                );
+            }
+        });
     }
 }

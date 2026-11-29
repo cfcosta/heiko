@@ -131,6 +131,16 @@ impl std::fmt::Debug for Mailbox {
     }
 }
 
+/// Maximum awaited command steps a single hook invocation may take.
+const MAX_HOOK_STEPS: usize = 256;
+
+/// Maximum wall-clock duration a single hook invocation may run.
+const MAX_HOOK_WALL: Duration = Duration::from_secs(300);
+
+/// Maximum duration for carrying out a step's given commands while holding
+/// the actor lock.
+const GIVE_LIMIT: Duration = Duration::from_secs(30);
+
 impl Mailbox {
     pub fn new(actor: Actor, keep: Arc<dyn Keep>) -> Self {
         Self {
@@ -216,7 +226,23 @@ impl Mailbox {
         cancel: &CancellationToken,
     ) -> (Ended, Option<Value>) {
         let id = id.to_owned();
+        let deadline = tokio::time::Instant::now() + MAX_HOOK_WALL;
+        let mut steps = 0usize;
         loop {
+            steps += 1;
+            if steps > MAX_HOOK_STEPS {
+                let error = format!(
+                    "the hook exceeded the {MAX_HOOK_STEPS}-step limit"
+                );
+                return (Ended::Error { error }, None);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let error = format!(
+                    "the hook exceeded its {} s wall-clock budget",
+                    MAX_HOOK_WALL.as_secs()
+                );
+                return (Ended::Error { error }, None);
+            }
             let waits = match self
                 .step(&message, executor, limit, Some(cancel))
                 .await
@@ -246,6 +272,13 @@ impl Mailbox {
                 () = cancel.cancelled() => Message::Cancel {
                     id: id.clone(),
                     why: "it was cancelled".into(),
+                },
+                () = tokio::time::sleep_until(deadline) => Message::Cancel {
+                    id: id.clone(),
+                    why: format!(
+                        "the hook exceeded its {} s wall-clock budget",
+                        MAX_HOOK_WALL.as_secs()
+                    ),
                 },
                 answer = executor.run(&command) => answer.to(&id),
             };
@@ -293,7 +326,19 @@ impl Mailbox {
         .await?;
         let (before, mut step, mut drawn, quiet) = ran?;
         self.keep.taken(message).await;
-        if let Err(why) = executor.give(&step.given).await {
+        let given = match tokio::time::timeout(
+            GIVE_LIMIT,
+            executor.give(&step.given),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => Err(format!(
+                "carrying out the step's commands exceeded {} s",
+                GIVE_LIMIT.as_secs()
+            )),
+        };
+        if let Err(why) = given {
             self.keep.not_given(&why).await;
             // A step is one with its writes (ADR 0056): roll the in-memory
             // actor model back to `before` so uncommitted mutations never

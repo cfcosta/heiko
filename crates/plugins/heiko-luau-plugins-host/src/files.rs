@@ -25,6 +25,9 @@ use tokio_util::sync::CancellationToken;
 /// reaches a phone in one message.
 pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Maximum directory entries returned by `files_list`.
+const MAX_LIST_ENTRIES: usize = 10_000;
+
 /// The most a plugin's blobs in a repository take in all: 1 GiB.
 const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -275,17 +278,23 @@ impl Files {
         }
         let path = self.resolve(input).await?;
         if name == "files_remote" {
-            let remote = crate::remote::of_folder_async(&path).await.map(|url| {
-                json!({
-                    "normalized": crate::remote::normalize(&url),
-                    "url": url,
-                })
-            });
+            let roots = self.canonical_roots().await;
+            let remote = crate::remote::of_folder_confined_async(&path, &roots)
+                .await
+                .map(|url| {
+                    json!({
+                        "normalized": crate::remote::normalize(&url),
+                        "url": url,
+                    })
+                });
             return Ok(ToolReply::success(remote.unwrap_or(Value::Null)));
         }
         let value = match name {
             "files_read" => read(input, &path, args).await?,
-            "files_list" => list(input, &path).await?,
+            "files_list" => {
+                let roots = self.canonical_roots().await;
+                list(input, &path, &roots).await?
+            }
             "files_image" => image(input, &path).await?,
             "files_frontmatter" => frontmatter(input, &path).await?,
             "blobs_put" => self.put(input, &path).await?,
@@ -294,6 +303,16 @@ impl Files {
             }
         };
         Ok(ToolReply::success(value))
+    }
+
+    async fn canonical_roots(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for root in self.roots() {
+            if let Ok(canon) = tokio::fs::canonicalize(&root).await {
+                out.push(canon);
+            }
+        }
+        out
     }
 
     /// Where the path `input` names really is, when one of the declared
@@ -467,19 +486,35 @@ impl Files {
             .blobs
             .clone()
             .ok_or("this hook keeps no blobs: it is in no repository")?;
-        let size = size(input, path).await?;
-        if size > MAX_BYTES {
-            return Err(format!(
-                "{input} is {size} bytes; a blob is at most {MAX_BYTES} bytes."
-            ));
-        }
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|error| format!("Cannot read {input}: {error}"))?;
+        let bytes = read_bounded(input, path, MAX_BYTES, "a blob").await?;
         put_bytes(dir, bytes)
             .await
             .map_err(|error| format!("Cannot keep {input}: {error:#}"))
     }
+}
+
+/// Reads up to `max` bytes from `path` without a stat-then-read TOCTOU race.
+async fn read_bounded(
+    input: &str,
+    path: &Path,
+    max: u64,
+    what: &str,
+) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncReadExt as _;
+    let cannot =
+        |error: std::io::Error| format!("Cannot read {input}: {error}");
+    let file = tokio::fs::File::open(path).await.map_err(cannot)?;
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(cannot)?;
+    if bytes.len() as u64 > max {
+        return Err(format!(
+            "{input} is larger than {max} bytes; {what} is at most {max} bytes."
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Where `path` really is, made or not: its nearest ancestor that is
@@ -546,7 +581,17 @@ async fn write(input: &str, path: &Path, text: &str) -> Result<(), String> {
         std::process::id(),
         WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    tokio::fs::write(&temporary, text).await.map_err(failed)?;
+    let written: std::io::Result<()> = async {
+        use tokio::io::AsyncWriteExt as _;
+        let mut file = tokio::fs::File::create(&temporary).await?;
+        file.write_all(text.as_bytes()).await?;
+        file.sync_all().await
+    }
+    .await;
+    if let Err(error) = written {
+        let _ = tokio::fs::remove_file(&temporary).await;
+        return Err(failed(error));
+    }
     if let Err(error) = tokio::fs::rename(&temporary, path).await {
         let _ = tokio::fs::remove_file(&temporary).await;
         return Err(failed(error));
@@ -691,8 +736,13 @@ async fn read(input: &str, path: &Path, args: &Value) -> Result<Value, String> {
     })
 }
 
-/// What the folder at `path` holds, by name.
-async fn list(input: &str, path: &Path) -> Result<Value, String> {
+/// What the folder at `path` holds, by name, confined to `roots` and capped
+/// at [`MAX_LIST_ENTRIES`].
+async fn list(
+    input: &str,
+    path: &Path,
+    roots: &[PathBuf],
+) -> Result<Value, String> {
     let mut entries = tokio::fs::read_dir(path)
         .await
         .map_err(|error| format!("Cannot list {input}: {error}"))?;
@@ -702,8 +752,25 @@ async fn list(input: &str, path: &Path) -> Result<Value, String> {
         .await
         .map_err(|error| format!("Cannot list {input}: {error}"))?
     {
-        // Through a link, as a folder linked in is one.
-        let meta = tokio::fs::metadata(entry.path()).await.ok();
+        if found.len() >= MAX_LIST_ENTRIES {
+            break;
+        }
+        let entry_path = entry.path();
+        let meta = match tokio::fs::symlink_metadata(&entry_path).await {
+            Ok(sym) if sym.file_type().is_symlink() => {
+                // Only dereference a symlink if its canonical target stays
+                // inside an allowed root, so symlinks cannot probe metadata
+                // of files outside the sandbox.
+                match tokio::fs::canonicalize(&entry_path).await {
+                    Ok(canon) if roots.iter().any(|r| canon.starts_with(r)) => {
+                        tokio::fs::metadata(&canon).await.ok()
+                    }
+                    _ => None,
+                }
+            }
+            Ok(meta) => Some(meta),
+            Err(_) => None,
+        };
         // When it was last written, in milliseconds since 1970.
         let modified = meta
             .as_ref()
@@ -724,14 +791,24 @@ async fn list(input: &str, path: &Path) -> Result<Value, String> {
 /// The file's size, and the image its bytes are: never by its
 /// extension.
 async fn image(input: &str, path: &Path) -> Result<Value, String> {
+    use tokio::io::AsyncReadExt as _;
     let size = size(input, path).await?;
     let mut info = json!({ "size": size });
     if size > MAX_BYTES {
         return Ok(info);
     }
-    let bytes = tokio::fs::read(path)
+    let cannot =
+        |error: std::io::Error| format!("Cannot read {input}: {error}");
+    let file = tokio::fs::File::open(path).await.map_err(cannot)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
         .await
-        .map_err(|error| format!("Cannot read {input}: {error}"))?;
+        .map_err(cannot)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        info["size"] = json!(bytes.len() as u64);
+        return Ok(info);
+    }
     if let Some(mime) = detect(&bytes) {
         info["mime"] = json!(mime);
         if let Some((width, height)) = dimensions(&bytes, mime) {
@@ -886,4 +963,44 @@ fn front_keys(front: &str) -> Result<Vec<Value>, String> {
             Some(json!({ "key": key.to_string(), "kind": kind, "text": text }))
         })
         .collect())
+}
+
+#[cfg(all(test, unix))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn files_list_does_not_leak_outside_symlink_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let inside = dir.path().join("inside");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(inside.join("local.txt"), b"hello").unwrap();
+        std::fs::write(outside.join("secret.txt"), b"secret-content-123456")
+            .unwrap();
+        symlink(inside.join("local.txt"), inside.join("in_link")).unwrap();
+        symlink(outside.join("secret.txt"), inside.join("out_link")).unwrap();
+        symlink(&outside, inside.join("out_dir_link")).unwrap();
+
+        let roots = vec![std::fs::canonicalize(&inside).unwrap()];
+        let listed = list(".", &inside, &roots).await.unwrap();
+        let arr = listed.as_array().unwrap();
+        let by_name = |name: &str| {
+            arr.iter()
+                .find(|v| v["name"].as_str() == Some(name))
+                .unwrap()
+        };
+        assert_eq!(by_name("in_link")["size"], json!(5));
+        assert_eq!(by_name("out_link")["size"], json!(0));
+        assert_eq!(by_name("out_link")["dir"], json!(false));
+        assert_eq!(by_name("out_dir_link")["dir"], json!(false));
+        assert_eq!(by_name("out_dir_link")["size"], json!(0));
+    }
 }

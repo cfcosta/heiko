@@ -11,7 +11,9 @@ use heiko_codemode_host::options::{self, Options};
 
 #[hegel::composite]
 fn options_value(tc: &TestCase) -> (Option<u64>, Option<u64>) {
-    let tokens = tc.draw(gs::optional(gs::integers::<u64>()));
+    let tokens = tc.draw(gs::optional(
+        gs::integers::<u64>().max_value(options::MAX_OUTPUT_TOKENS),
+    ));
     let timeout = tc.draw(gs::optional(
         gs::integers::<u64>()
             .min_value(1)
@@ -81,7 +83,37 @@ fn options_line_errors() {
         fails("-- @options: {\"max_output_tokens\": -1}\nx()")
             .starts_with("`max_output_tokens`")
     );
+    assert!(
+        fails(&format!(
+            "-- @options: {{\"max_output_tokens\": {}}}\nx()",
+            options::MAX_OUTPUT_TOKENS + 1
+        ))
+        .starts_with("`max_output_tokens`")
+    );
+    assert!(
+        fails(&format!(
+            "-- @options: {{\"timeout_ms\": {}}}\nx()",
+            options::MAX_TIMEOUT_MS + 1
+        ))
+        .starts_with("`timeout_ms`")
+    );
     let plain = options::parse("return 1").unwrap();
     assert_eq!(plain.options.max_output_tokens(), 10_000);
     assert_eq!(plain.options.timeout_ms, None);
+}
+
+#[hegel::test(test_cases = 150)]
+fn options_line_refuses_out_of_bound_limits(tc: TestCase) {
+    let over_tokens = tc.draw(
+        gs::integers::<u64>().min_value(options::MAX_OUTPUT_TOKENS + 1),
+    );
+    let input =
+        format!("-- @options: {{\"max_output_tokens\": {over_tokens}}}\nreturn 1");
+    assert!(options::parse(&input).is_err());
+
+    let over_timeout =
+        tc.draw(gs::integers::<u64>().min_value(options::MAX_TIMEOUT_MS + 1));
+    let input =
+        format!("-- @options: {{\"timeout_ms\": {over_timeout}}}\nreturn 1");
+    assert!(options::parse(&input).is_err());
 }

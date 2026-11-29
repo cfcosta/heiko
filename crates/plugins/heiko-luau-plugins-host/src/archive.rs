@@ -66,6 +66,9 @@ pub fn write(dir: &Path, path: &str, text: &str) -> Result<(), String> {
     })
 }
 
+/// Maximum bytes written to a single archive file (16 MiB).
+pub const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Async counterpart to [`write`], writing and syncing through tokio's files.
 pub async fn write_async(
     dir: &Path,
@@ -73,6 +76,12 @@ pub async fn write_async(
     text: &str,
 ) -> Result<(), String> {
     use tokio::io::AsyncWriteExt as _;
+    if text.len() > MAX_ARCHIVE_BYTES {
+        return Err(format!(
+            "cannot archive {} bytes; an archive is at most {MAX_ARCHIVE_BYTES} bytes",
+            text.len()
+        ));
+    }
     let path = Path::new(path);
     let name = path
         .file_name()
@@ -94,8 +103,16 @@ pub async fn write_async(
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create_new(true).mode(0o600);
         let mut file = options.open(path).await?;
-        file.write_all(text.as_bytes()).await?;
-        file.sync_all().await
+        if let Err(error) = async {
+            file.write_all(text.as_bytes()).await?;
+            file.sync_all().await
+        }
+        .await
+        {
+            let _ = tokio::fs::remove_file(path).await;
+            return Err(error);
+        }
+        Ok(())
     }
     .await;
     written.map_err(|error| {

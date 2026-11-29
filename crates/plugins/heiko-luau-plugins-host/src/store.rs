@@ -32,6 +32,21 @@ use sqlx::{
     },
 };
 
+/// Maximum bytes in a single KV key.
+pub const MAX_KEY_BYTES: usize = 4 * 1024;
+
+/// Maximum serialized JSON bytes in a single KV value.
+pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
+
+/// Maximum rows returned by a single `store_list` prefix scan.
+pub const MAX_LIST_ROWS: usize = 10_000;
+
+/// Maximum open SQLite KV pools cached in [`Stores`].
+const MAX_OPEN_STORES: usize = 128;
+
+/// Maximum bytes in a repository store name.
+const MAX_REPO_NAME_BYTES: usize = 128;
+
 /// Lets a number of writes through, then fails every one after: as if
 /// heiko died there. For the crash model.
 #[derive(Debug, Default)]
@@ -175,10 +190,12 @@ impl Kv {
         let hex: String =
             prefix.bytes().map(|byte| format!("{byte:02X}")).collect();
         let rows = sqlx::query(
-            "SELECT key, value FROM kv WHERE substr(hex(key), 1, ?) = ?",
+            "SELECT key, value FROM kv WHERE substr(hex(key), 1, ?) = ? \
+             ORDER BY key LIMIT ?",
         )
         .bind(hex.len() as i64)
         .bind(hex)
+        .bind(MAX_LIST_ROWS as i64)
         .fetch_all(&self.pool)
         .await
         .map_err(|error| error.to_string())?;
@@ -221,6 +238,25 @@ impl Session {
         self.written.insert(key.to_owned(), Some(value));
     }
 
+    /// Like [`Self::put`], enforcing [`MAX_KEY_BYTES`] and [`MAX_VALUE_BYTES`].
+    pub fn try_put(&mut self, key: &str, value: Value) -> Result<(), String> {
+        if key.len() > MAX_KEY_BYTES {
+            return Err(format!(
+                "store key is {} bytes; at most {MAX_KEY_BYTES} bytes",
+                key.len()
+            ));
+        }
+        let encoded = value.to_string();
+        if encoded.len() > MAX_VALUE_BYTES {
+            return Err(format!(
+                "store value is {} bytes; at most {MAX_VALUE_BYTES} bytes",
+                encoded.len()
+            ));
+        }
+        self.written.insert(key.to_owned(), Some(value));
+        Ok(())
+    }
+
     pub fn delete(&mut self, key: &str) {
         self.written.insert(key.to_owned(), None);
     }
@@ -244,7 +280,7 @@ impl Session {
                 }
             }
         }
-        Ok(found.into_iter().collect())
+        Ok(found.into_iter().take(MAX_LIST_ROWS).collect())
     }
 
     /// Writes what the hook wrote so far, in one transaction, keeping the
@@ -352,10 +388,31 @@ impl Stores {
         plugin: &str,
         repo: &str,
     ) -> Result<Arc<Kv>, String> {
+        if repo.is_empty()
+            || repo.len() > MAX_REPO_NAME_BYTES
+            || repo.bytes().any(|b| b == 0)
+        {
+            return Err(format!(
+                "`{repo}` is not a valid repository store name"
+            ));
+        }
         let key = (plugin.to_owned(), repo.to_owned());
         let mut open = self.open.lock().await;
         if let Some(kv) = open.get(&key) {
             return Ok(kv.clone());
+        }
+        if open.len() >= MAX_OPEN_STORES {
+            if let Some(evict) = open
+                .iter()
+                .find(|(_, kv)| Arc::strong_count(kv) == 1)
+                .map(|(k, _)| k.clone())
+            {
+                open.remove(&evict);
+            } else {
+                return Err(format!(
+                    "too many plugin stores are open at once (limit {MAX_OPEN_STORES})"
+                ));
+            }
         }
         let fuse = self
             .fuse
@@ -450,4 +507,90 @@ fn safe(repo: &str) -> String {
             other => format!("%{other:02x}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use hegel::generators as gs;
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn store_enforces_key_value_repo_and_pool_limits() {
+        let stores = Stores::memory();
+        assert!(stores.of("p", "").await.is_err());
+        assert!(stores.of("p", "bad\0name").await.is_err());
+        assert!(
+            stores
+                .of("p", &"a".repeat(MAX_REPO_NAME_BYTES + 1))
+                .await
+                .is_err()
+        );
+
+        let kv = stores.of("p", "ok").await.unwrap();
+        let mut session = kv.session().await;
+        assert!(
+            session
+                .try_put(&"k".repeat(MAX_KEY_BYTES + 1), json!(1))
+                .is_err()
+        );
+        assert!(
+            session
+                .try_put("k", json!("x".repeat(MAX_VALUE_BYTES + 1)))
+                .is_err()
+        );
+        session.try_put("ok", json!("value")).unwrap();
+        session.commit().await.unwrap();
+
+        // Opening more than MAX_OPEN_STORES idle stores evicts idle pools
+        // so the map stays bounded at MAX_OPEN_STORES.
+        drop(kv);
+        for i in 0..(MAX_OPEN_STORES + 16) {
+            let _ = stores.of("p", &format!("r-{i}")).await.unwrap();
+        }
+        assert!(stores.open.lock().await.len() <= MAX_OPEN_STORES);
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn store_try_put_boundary_matches_limits(tc: hegel::TestCase) {
+        let key_len = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![
+                0usize,
+                1,
+                MAX_KEY_BYTES,
+                MAX_KEY_BYTES + 1,
+            ]),
+            gs::integers::<usize>().max_value(MAX_KEY_BYTES + 32),
+        ));
+        let str_len = tc.draw(hegel::one_of!(
+            gs::sampled_from(vec![
+                0usize,
+                16,
+                MAX_VALUE_BYTES - 2,
+                MAX_VALUE_BYTES - 1,
+            ]),
+            gs::integers::<usize>().max_value(64),
+        ));
+        let key = "k".repeat(key_len);
+        let value = json!("v".repeat(str_len));
+        let encoded_len = value.to_string().len();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+            let mut session = kv.session().await;
+            let res = session.try_put(&key, value);
+            let should_ok =
+                key_len <= MAX_KEY_BYTES && encoded_len <= MAX_VALUE_BYTES;
+            assert_eq!(res.is_ok(), should_ok);
+        });
+    }
 }

@@ -6,8 +6,11 @@ use serde_json::{Map, Value};
 /// Output tokens a script may print when its options do not say.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 10_000;
 
-/// The largest `timeout_ms`: 2^31 − 1, as pi allows.
-pub const MAX_TIMEOUT_MS: u64 = (1 << 31) - 1;
+/// Largest `max_output_tokens` a script may ask for in `@options`.
+pub const MAX_OUTPUT_TOKENS: u64 = 200_000;
+
+/// Largest `timeout_ms` a script may ask for in `@options`: 10 minutes.
+pub const MAX_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 
 const PREFIX: &str = "-- @options:";
 
@@ -101,14 +104,17 @@ fn parse_options(json: &str) -> Result<Options, SourceError> {
     let mut options = Options::default();
     for (key, value) in map {
         match key.as_str() {
-            "max_output_tokens" => {
-                let Some(tokens) = value.as_u64() else {
-                    return fail(
-                        "`max_output_tokens` must be a non-negative integer.",
-                    );
-                };
-                options.max_output_tokens = Some(tokens);
-            }
+            "max_output_tokens" => match value.as_u64() {
+                Some(tokens) if tokens <= MAX_OUTPUT_TOKENS => {
+                    options.max_output_tokens = Some(tokens);
+                }
+                _ => {
+                    return fail(format!(
+                        "`max_output_tokens` must be a non-negative integer \
+                         up to {MAX_OUTPUT_TOKENS}."
+                    ));
+                }
+            },
             "timeout_ms" => match value.as_u64() {
                 Some(ms) if (1..=MAX_TIMEOUT_MS).contains(&ms) => {
                     options.timeout_ms = Some(ms);
