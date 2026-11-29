@@ -301,6 +301,9 @@ pub struct SetupStep {
     pub doing: String,
 }
 
+/// A path and its raw bytes inside a repository tree.
+pub type RepoFile = (String, Vec<u8>);
+
 /// What keeps the repositories' code: what fills [`VCS`].
 pub trait Vcs: Send + Sync {
     /// The project at `root`, opened, or made as `how` says.
@@ -683,4 +686,30 @@ pub trait Repository: Send + Sync {
         owners: Vec<Owner>,
         held: Held,
     ) -> HostFuture<'_, anyhow::Result<()>>;
+
+    /// The commit id of the repository's trunk branch.
+    fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>>;
+
+    /// Every file under `prefix` at `commit`, as `(path, bytes)` pairs.
+    fn files_under<'a>(
+        &'a self,
+        commit: &'a str,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<RepoFile>>>;
+
+    /// The commit description of `commit`.
+    fn description_of<'a>(
+        &'a self,
+        commit: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>>;
+
+    /// Replaces `folder` on trunk with `files` (or removes it when
+    /// `files` is empty) in a single commit with `description`, returning
+    /// the new trunk commit id.
+    fn commit_folder_on_trunk<'a>(
+        &'a self,
+        folder: &'a str,
+        files: &'a [RepoFile],
+        description: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>>;
 }

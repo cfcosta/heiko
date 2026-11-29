@@ -162,6 +162,12 @@ impl Env for Host {
         Some(self.conversation.clone())
     }
 
+    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
+        Some(Arc::new(heiko_vcs_host::JjVcs {
+            identity: Identity::default(),
+        }))
+    }
+
     fn grant<'a>(
         &'a self,
         run: &'a str,
@@ -577,11 +583,11 @@ fn a_version_that_fails_is_heard_as_an_event() {
     )
     .unwrap();
     let trunk = broken.trunk().unwrap();
-    block_on_io(f.agents.registry().reload(
-        "greet",
-        &heiko_vcs_host::Project::from(broken),
-        &trunk,
-    ));
+    let repo = heiko_vcs_host::JjRepository::new(
+        heiko_vcs_host::Project::from(broken),
+        Identity::default(),
+    );
+    block_on_io(f.agents.registry().reload("greet", &repo, &trunk));
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::Waiting, "the version before is live");

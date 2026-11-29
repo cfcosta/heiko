@@ -211,6 +211,9 @@ impl Agents {
     /// has run (`HostHalf::resume`).
     pub(crate) fn bind(&self, cx: &HostCx) {
         self.0.env.bind(cx);
+        if let Some(vcs) = self.0.env.vcs() {
+            self.0.registry.bind_vcs(vcs);
+        }
     }
     /// The agents under `root`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
@@ -242,7 +245,7 @@ impl Agents {
         let registry = Registry::at(
             root.clone(),
             dir.join("versions.json"),
-            env.identity(),
+            env.vcs(),
             clock.clone(),
             move || refresher.refresh(),
             move |agent, event| {

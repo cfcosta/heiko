@@ -4796,6 +4796,7 @@ dependencies = [
  "futures-util",
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
+ "heiko-vcs-host",
  "rustix",
  "serde_json",
  "tempfile",

@@ -22,7 +22,7 @@ use heiko_luau_plugins_host::{
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, JjRepository, Project, ProjectRepo};
 
 const HAND_OFF: &str = r#"
 local heiko = require("heiko")
@@ -141,13 +141,10 @@ fn registry(home: &std::path::Path) -> Registry {
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    let registry = Registry::at(
-        home.join("x"),
-        home.join("allowed.json"),
-        Identity::default(),
-        || {},
-    );
-    block_on_io(registry.reload(&Project::from(repo), &trunk));
+    let registry =
+        Registry::at(home.join("x"), home.join("allowed.json"), || {});
+    let jj = JjRepository::new(Project::from(repo), Identity::default());
+    block_on_io(registry.reload(&jj, &trunk));
     let grown =
         match block_on_io(registry.overview()).plugins[0].standing.clone() {
             heiko_luau_plugins::Standing::Waiting { grown } => grown,
@@ -465,10 +462,10 @@ return heiko.plugin {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
-    block_on_io(registry.reload(&Project::from(repo), &trunk));
+    let jj = JjRepository::new(Project::from(repo), Identity::default());
+    block_on_io(registry.reload(&jj, &trunk));
     let chats = Arc::new(Chats::default());
 
     for action in ["start_chat", "steer_chat", "ui_start", "ui_open", "ui_setup"] {

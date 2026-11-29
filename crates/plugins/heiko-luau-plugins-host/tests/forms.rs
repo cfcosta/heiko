@@ -86,13 +86,13 @@ fn registry(home: &std::path::Path) -> Registry {
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    let registry = Registry::at(
-        home.join("x"),
-        home.join("allowed.json"),
+    let registry =
+        Registry::at(home.join("x"), home.join("allowed.json"), || {});
+    let jj = heiko_vcs_host::JjRepository::new(
+        Project::from(repo),
         Identity::default(),
-        || {},
     );
-    block_on_io(registry.reload(&Project::from(repo), &trunk));
+    block_on_io(registry.reload(&jj, &trunk));
     let overview = block_on_io(registry.overview());
     assert!(
         matches!(

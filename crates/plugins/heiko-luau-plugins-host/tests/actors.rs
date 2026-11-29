@@ -1492,7 +1492,6 @@ return heiko.plugin({{
             registry::Registry,
             runtime::Manifest,
         };
-        use heiko_vcs_host::Identity;
 
         struct ConstantDecider;
         #[async_trait]
@@ -1573,7 +1572,6 @@ return heiko.plugin({{
         let registry = Registry::at(
             home.path().join("plugins"),
             home.path().join("allowed.json"),
-            Identity::default(),
             || {},
         )
         .with_built_in(vec![loaded])

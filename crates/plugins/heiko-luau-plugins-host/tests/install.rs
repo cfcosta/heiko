@@ -11,14 +11,18 @@
 use heiko_luau_plugins::Standing;
 use heiko_luau_plugins_host::{packages, registry::Registry, scaffold};
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, JjRepository, JjVcs, Project};
 
 #[test]
 fn an_installed_package_is_a_version_on_trunk() {
     let home = tempfile::tempdir().unwrap();
     let data = home.path().join("data");
+    let vcs = JjVcs {
+        identity: Identity::default(),
+    };
     let folder = scaffold::write(home.path(), "greeter").unwrap();
-    let installed = block_on_io(packages::install(&folder, &data)).unwrap();
+    let installed =
+        block_on_io(packages::install(&folder, &data, &vcs)).unwrap();
     assert_eq!(installed.name, "greeter");
     let root = data.join(heiko_luau_plugins::repository::ROOT);
     assert_eq!(installed.repository, root);
@@ -46,13 +50,10 @@ fn an_installed_package_is_a_version_on_trunk() {
     );
 
     // It reaches nothing past its state, so it is active by itself.
-    let registry = Registry::at(
-        root,
-        home.path().join("allowed.json"),
-        Identity::default(),
-        || {},
-    );
-    block_on_io(registry.reload(&project, &trunk));
+    let registry =
+        Registry::at(root, home.path().join("allowed.json"), || {});
+    let repo = JjRepository::new(project.clone(), Identity::default());
+    block_on_io(registry.reload(&repo, &trunk));
     let overview = block_on_io(registry.overview());
     let greeter = overview
         .plugins
@@ -66,7 +67,8 @@ fn an_installed_package_is_a_version_on_trunk() {
     let text = std::fs::read_to_string(&test).unwrap();
     std::fs::write(&test, text.replace("\"Hello, Ada!\"", "\"Hi, Ada!\""))
         .unwrap();
-    let error = block_on_io(packages::install(&folder, &data)).unwrap_err();
+    let error =
+        block_on_io(packages::install(&folder, &data, &vcs)).unwrap_err();
     assert!(error.contains("its tests fail"), "{error}");
     assert_eq!(project.blocking().trunk().unwrap(), trunk);
 }

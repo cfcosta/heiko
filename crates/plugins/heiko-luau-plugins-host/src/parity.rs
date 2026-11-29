@@ -150,6 +150,9 @@ pub fn service(name: &str) -> Option<Luau> {
         names::IDENTITY => Luau::Excluded(
             "the host's own, to check and land the plugins repository",
         ),
+        names::VCS => Luau::Excluded(
+            "the host's own repository service, used by host halves to read and commit trunks",
+        ),
         names::TURN_HOOKS => Luau::Hook("turn_end"),
         names::RUN_COMMANDS
         | names::RUN_WAKE

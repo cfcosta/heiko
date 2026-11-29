@@ -100,6 +100,12 @@ impl Env for Host {
         Some(self.conversation.clone())
     }
 
+    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
+        Some(Arc::new(heiko_vcs_host::JjVcs {
+            identity: Identity::default(),
+        }))
+    }
+
     fn secrets(&self, agent: &str) -> SecretStore {
         let store = self.secrets.clone();
         SecretStore::of_agent(
@@ -327,10 +333,11 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
     )
     .unwrap();
     let trunk = next.trunk().unwrap();
-    f.agents
-        .registry()
-        .reload("watch", &Project::from(next), &trunk)
-        .await;
+    let repo = heiko_vcs_host::JjRepository::new(
+        Project::from(next),
+        Identity::default(),
+    );
+    f.agents.registry().reload("watch", &repo, &trunk).await;
     f.agents.tick().await;
     tokio::time::timeout(Duration::from_secs(10), seen.notified())
         .await

@@ -805,10 +805,13 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
     let registry = heiko_luau_plugins_host::registry::Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        heiko_vcs_host::Identity::default(),
         || {},
     );
-    block_on_io(registry.reload(&heiko_vcs_host::Project::from(repo), &trunk));
+    let jj = heiko_vcs_host::JjRepository::new(
+        heiko_vcs_host::Project::from(repo),
+        heiko_vcs_host::Identity::default(),
+    );
+    block_on_io(registry.reload(&jj, &trunk));
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("mark", json!({})))
         .turn(|t| t.tool_call("click", json!({})))

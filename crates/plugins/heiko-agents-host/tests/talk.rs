@@ -128,6 +128,12 @@ impl Env for HostEnv {
         Some(self.0.clone())
     }
 
+    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
+        Some(Arc::new(heiko_vcs_host::JjVcs {
+            identity: Identity::default(),
+        }))
+    }
+
     fn secrets(&self, agent: &str) -> SecretStore {
         let store = self.0.secrets.get().expect("the fixture sets it").clone();
         SecretStore::of_agent(

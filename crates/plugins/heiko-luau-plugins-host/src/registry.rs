@@ -25,8 +25,11 @@ pub use heiko_luau_plugins::{
     REPO,
     repository::{ROOT, first_files},
 };
-use heiko_ui_plugin::{HostCx, PluginHost};
-use heiko_vcs_host::{Identity, Project};
+use heiko_ui_plugin::{
+    HostCx,
+    PluginHost,
+    vcs::{Open, Repository, Vcs},
+};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -55,8 +58,8 @@ pub struct Registry(Arc<Shared>);
 
 struct Shared {
     root: PathBuf,
-    /// What the repository is opened with.
-    identity: Identity,
+    /// Repository operations provided via `heiko.vcs` (ADR 0069).
+    vcs: std::sync::OnceLock<Arc<dyn Vcs>>,
     /// Where what the person allowed is kept.
     allowed_path: PathBuf,
     /// Where the plugins the person disabled are kept (ADR 0066).
@@ -236,7 +239,6 @@ impl PluginHost for Registry {
         let registry = Self::at(
             cx.dir.join(ROOT),
             cx.plugin_dir(crate::NAME).join("allowed.json"),
-            cx.services.get::<Identity>().cloned().unwrap_or_default(),
             move || refresher.refresh(),
         )
         .with_settings(move || reader.settings(crate::NAME))
@@ -276,6 +278,10 @@ impl PluginHost for Registry {
                 .get::<heiko_ui_plugin::SkillsDir>()
                 .map(|dir| dir.0.clone()),
         );
+        let registry = match cx.services.get::<Arc<dyn Vcs>>().cloned() {
+            Some(vcs) => registry.with_vcs(vcs),
+            None => registry,
+        };
         registry.load_built_in().await;
         let weak = Arc::downgrade(&registry.0);
         let task = cx.runtime.spawn(async move {
@@ -287,19 +293,18 @@ impl PluginHost for Registry {
 }
 
 impl Registry {
-    /// A registry of the plugins repository at `root`, opened as
-    /// `identity`, keeping what the person allowed at `allowed`;
-    /// `refresh` redraws the catalog. Empty until it reads trunk.
+    /// A registry of the plugins repository at `root`, keeping what the
+    /// person allowed at `allowed`; `refresh` redraws the catalog.
+    /// Empty until it reads trunk via the bound [`Vcs`] service.
     pub fn at(
         root: PathBuf,
         allowed: PathBuf,
-        identity: Identity,
         refresh: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let disabled_path = allowed.with_file_name("disabled.json");
         Self(Arc::new(Shared {
             root,
-            identity,
+            vcs: std::sync::OnceLock::new(),
             allowed_path: allowed,
             disabled_path,
             allowing: tokio::sync::Mutex::new(()),
@@ -1282,26 +1287,39 @@ impl Registry {
     }
 
     /// Reads trunk every [`POLL`], and reloads when it moved. Runs for
-    /// the host's life.
+    /// Binds the [`Vcs`] service used to open, read, and commit the
+    /// plugins repository (called in `HostHalf::resume`, ADR 0069).
+    pub fn bind_vcs(&self, vcs: Arc<dyn Vcs>) {
+        let _ = self.0.vcs.set(vcs);
+    }
+
+    /// Builder attaching [`Vcs`] for standalone callers and tests.
+    pub fn with_vcs(self, vcs: Arc<dyn Vcs>) -> Self {
+        let _ = self.0.vcs.set(vcs);
+        self
+    }
+
+    /// Reads trunk every [`POLL`] once [`Vcs`] is bound, reloading when
+    /// it moves. Runs for the host's life.
     async fn watch_weak(weak: std::sync::Weak<Shared>) {
-        let mut project: Option<Project> = None;
+        let mut repo: Option<Arc<dyn Repository>> = None;
         loop {
             {
                 let Some(shared) = weak.upgrade() else {
                     break;
                 };
                 let registry = Self(shared);
-                if project.is_none() {
-                    project = Project::open(
-                        registry.0.root.clone(),
-                        registry.0.identity.clone(),
-                    )
-                    .await
-                    .ok();
+                if repo.is_none()
+                    && let Some(vcs) = registry.0.vcs.get()
+                {
+                    repo = vcs
+                        .open(&registry.0.root, Open::Existing)
+                        .await
+                        .ok();
                 }
-                if let Some(open) = &project {
+                if let Some(open) = &repo {
                     let read = open
-                        .run(|repo| repo.trunk())
+                        .trunk()
                         .await
                         .map_err(|error| error.to_string());
                     let (moved, shown) = {
@@ -1313,7 +1331,7 @@ impl Registry {
                         (moved, overview.error != before)
                     };
                     if moved && let Ok(trunk) = &read {
-                        registry.reload(open, trunk).await;
+                        registry.reload(open.as_ref(), trunk).await;
                     } else if shown {
                         (registry.0.refresh)();
                     }
@@ -1325,15 +1343,14 @@ impl Registry {
 
     /// Loads and tests every plugin at `trunk`, activates what may
     /// activate, and redraws the catalog.
-    pub async fn reload(&self, project: &Project, trunk: &str) {
+    pub async fn reload(&self, repo: &dyn Repository, trunk: &str) {
         let _allowing = self.0.allowing.lock().await;
-        self.reload_inner(project, trunk).await;
+        self.reload_inner(repo, trunk).await;
     }
 
     /// Loads and tests trunk's plugins while the caller holds `allowing`.
-    async fn reload_inner(&self, project: &Project, trunk: &str) {
-        let at = trunk.to_owned();
-        let read = project.run(move |repo| repo.files_under(&at, "")).await;
+    async fn reload_inner(&self, repo: &dyn Repository, trunk: &str) {
+        let read = repo.files_under(trunk, "").await;
         let files = match read {
             Ok(files) => files,
             Err(error) => {
@@ -1914,18 +1931,16 @@ impl Registry {
             disabled.insert(plugin.to_owned());
         }
         write_disabled(&self.0.disabled_path, &disabled).await;
-        let open = Project::open(
-            self.0.root.clone(),
-            self.0.identity.clone(),
-        )
-        .await
-        .ok();
-        let trunk = match &open {
-            Some(project) => project.run(|repo| repo.trunk()).await.ok(),
+        let open = match self.0.vcs.get() {
+            Some(vcs) => vcs.open(&self.0.root, Open::Existing).await.ok(),
             None => None,
         };
-        if let (Some(project), Some(trunk)) = (&open, trunk.as_deref()) {
-            self.reload_inner(project, trunk).await;
+        let trunk = match &open {
+            Some(repo) => repo.trunk().await.ok(),
+            None => None,
+        };
+        if let (Some(repo), Some(trunk)) = (&open, trunk.as_deref()) {
+            self.reload_inner(repo.as_ref(), trunk).await;
         } else {
             let mut state = self.0.state.write().await;
             state.disabled = disabled;
@@ -1942,6 +1957,11 @@ impl Registry {
     /// activate once tests pass (ADR 0066).
     pub async fn fork_built_in(&self, plugin: &str) -> anyhow::Result<()> {
         let _allowing = self.0.allowing.lock().await;
+        let vcs = self
+            .0
+            .vcs
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("no VCS service bound"))?;
         let shipped = self
             .0
             .built_in
@@ -1960,16 +1980,12 @@ impl Registry {
             Ok(paths) => paths,
             Err(_) => shipped.files.to_paths(),
         };
-        let project = Project::open_or_init(
-            self.0.root.clone(),
-            self.0.identity.clone(),
-            first_files(),
-        )
-        .await?;
-        let folder = plugin.to_owned();
+        let repo = vcs
+            .open(&self.0.root, Open::OrInit(first_files()))
+            .await?;
         let desc = format!("Fork built-in {plugin}");
-        let trunk = project
-            .run(move |repo| repo.commit_folder_on_trunk(&folder, &paths, &desc))
+        let trunk = repo
+            .commit_folder_on_trunk(plugin, &paths, &desc)
             .await?;
         let mut allowed = read_allowed(&self.0.allowed_path).await;
         allowed.insert(
@@ -1980,7 +1996,7 @@ impl Registry {
             },
         );
         write_allowed(&self.0.allowed_path, &allowed).await;
-        self.reload_inner(&project, &trunk).await;
+        self.reload_inner(repo.as_ref(), &trunk).await;
         Ok(())
     }
 
@@ -1988,26 +2004,24 @@ impl Registry {
     /// its approval entry, and restores the shipped built-in (ADR 0066).
     pub async fn revert_built_in(&self, plugin: &str) -> anyhow::Result<()> {
         let _allowing = self.0.allowing.lock().await;
+        let vcs = self
+            .0
+            .vcs
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("no VCS service bound"))?;
         let is_built_in = self
             .0
             .built_in
             .iter()
             .any(|loaded| loaded.declaration.name == plugin);
         anyhow::ensure!(is_built_in, "{plugin} is not a built-in plugin");
-        let project = Project::open(
-            self.0.root.clone(),
-            self.0.identity.clone(),
-        )
-        .await?;
-        let folder = plugin.to_owned();
+        let repo = vcs.open(&self.0.root, Open::Existing).await?;
         let desc = format!("Revert {plugin} to built-in");
-        let trunk = project
-            .run(move |repo| repo.commit_folder_on_trunk(&folder, &[], &desc))
-            .await?;
+        let trunk = repo.commit_folder_on_trunk(plugin, &[], &desc).await?;
         let mut allowed = read_allowed(&self.0.allowed_path).await;
         allowed.remove(plugin);
         write_allowed(&self.0.allowed_path, &allowed).await;
-        self.reload_inner(&project, &trunk).await;
+        self.reload_inner(repo.as_ref(), &trunk).await;
         Ok(())
     }
 

@@ -152,6 +152,12 @@ impl Env for Host {
         Some(self.conversation.clone())
     }
 
+    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
+        Some(Arc::new(heiko_vcs_host::JjVcs {
+            identity: Identity::default(),
+        }))
+    }
+
     fn secrets(&self, agent: &str) -> SecretStore {
         let store = self.secrets.clone();
         SecretStore::of_agent(
@@ -424,10 +430,11 @@ async fn a_new_version_without_the_trigger_stops_watching() {
     )
     .unwrap();
     let trunk = next.trunk().unwrap();
-    f.agents
-        .registry()
-        .reload("watch", &Project::from(next), &trunk)
-        .await;
+    let repo = heiko_vcs_host::JjRepository::new(
+        Project::from(next),
+        Identity::default(),
+    );
+    f.agents.registry().reload("watch", &repo, &trunk).await;
     f.until("it stops watching", || async {
         server.watching.load(Ordering::SeqCst) == 0
     })

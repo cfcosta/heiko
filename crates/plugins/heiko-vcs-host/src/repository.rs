@@ -574,6 +574,58 @@ impl vcs::Repository for JjRepository {
             Ok(())
         })
     }
+
+    fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>> {
+        Box::pin(async move {
+            Ok(self.project.run(|project| project.trunk()).await?)
+        })
+    }
+
+    fn files_under<'a>(
+        &'a self,
+        commit: &'a str,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<(String, Vec<u8>)>>> {
+        let (commit, prefix) = (commit.to_owned(), prefix.to_owned());
+        Box::pin(async move {
+            Ok(self
+                .project
+                .run(move |project| project.files_under(&commit, &prefix))
+                .await?)
+        })
+    }
+
+    fn description_of<'a>(
+        &'a self,
+        commit: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        let commit = commit.to_owned();
+        Box::pin(async move {
+            Ok(self
+                .project
+                .run(move |project| project.description_of(&commit))
+                .await?)
+        })
+    }
+
+    fn commit_folder_on_trunk<'a>(
+        &'a self,
+        folder: &'a str,
+        files: &'a [(String, Vec<u8>)],
+        description: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        let folder = folder.to_owned();
+        let files = files.to_vec();
+        let description = description.to_owned();
+        Box::pin(async move {
+            Ok(self
+                .project
+                .run(move |project| {
+                    project.commit_folder_on_trunk(&folder, &files, &description)
+                })
+                .await?)
+        })
+    }
 }
 
 /// The commits on `head`'s stack, the model's and those its children

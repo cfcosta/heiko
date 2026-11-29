@@ -154,6 +154,13 @@ impl HostHalf for LuauPluginsHost {
     /// Starts the Luau plugins' jobs as they come due, for as long as
     /// heiko runs: each through the host's jobs, which show it going.
     async fn resume(&self, host: &Self::Host, cx: &HostCx) {
+        if let Some(vcs) = cx
+            .services
+            .get::<std::sync::Arc<dyn heiko_ui_plugin::vcs::Vcs>>()
+            .cloned()
+        {
+            host.bind_vcs(vcs);
+        }
         host.lists_repositories(&cx.repos);
         // What the plugins held for runs the last heiko left cut off goes.
         let repos: Vec<String> =

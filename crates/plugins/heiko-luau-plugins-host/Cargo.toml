@@ -40,7 +40,6 @@ saphyr = { version = "0.2.2", default-features = false }
 heiko-luau-plugins.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
-heiko-vcs-host.workspace = true
 # A forge's repository from a Git URL in any form Git takes.
 gix.workspace = true
 # `built_in::runtime`: heiko-plugin and the app start one before anything else.
@@ -64,6 +63,7 @@ notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 image = { workspace = true, features = ["png"] }
 hegeltest.workspace = true
 heiko-plugins.workspace = true
+heiko-vcs-host.workspace = true
 async-trait.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 heiko-agent.workspace = true

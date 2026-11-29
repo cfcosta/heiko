@@ -29,7 +29,7 @@ use heiko_luau_plugins_host::runtime::{
     evaluate,
     run_tests,
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_ui_plugin::vcs::{Open, Repository, Vcs};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -121,11 +121,11 @@ struct Shared {
     root: PathBuf,
     /// Where [`Kept`] is kept.
     kept_path: PathBuf,
-    /// What the agents' repositories are opened with.
-    identity: Identity,
+    /// Repository operations provided via `heiko.vcs` (ADR 0069).
+    vcs: std::sync::OnceLock<Arc<dyn Vcs>>,
     clock: Arc<dyn Clock>,
     agents: std::sync::RwLock<BTreeMap<String, Read>>,
-    projects: Mutex<BTreeMap<String, Project>>,
+    repos: Mutex<BTreeMap<String, Arc<dyn Repository>>>,
     /// Asks the interface to draw the catalog again.
     refresh: Box<dyn Fn() + Send + Sync>,
     /// Tells an agent a version of it failed: an event for its queue.
@@ -136,28 +136,37 @@ struct Shared {
 type Tell = Box<dyn Fn(&str, Event) + Send + Sync>;
 
 impl Registry {
-    /// A registry of the agents under `root`, opened as `identity`,
+    /// A registry of the agents under `root`, opened through `vcs`,
     /// keeping what it must across restarts at `kept`. `refresh` redraws
     /// the catalog; `failed` takes the event an agent hears when a
     /// version of it fails. Empty until it reads the agents' trunks.
     pub fn at(
         root: PathBuf,
         kept: PathBuf,
-        identity: Identity,
+        vcs: Option<Arc<dyn Vcs>>,
         clock: Arc<dyn Clock>,
         refresh: impl Fn() + Send + Sync + 'static,
         failed: impl Fn(&str, Event) + Send + Sync + 'static,
     ) -> Self {
+        let cell = std::sync::OnceLock::new();
+        if let Some(vcs) = vcs {
+            let _ = cell.set(vcs);
+        }
         Self(Arc::new(Shared {
             root,
             kept_path: kept,
-            identity,
+            vcs: cell,
             clock,
             agents: std::sync::RwLock::default(),
-            projects: Mutex::default(),
+            repos: Mutex::default(),
             refresh: Box::new(refresh),
             failed: Box::new(failed),
         }))
+    }
+
+    /// Binds [`Vcs`] once `HostHalf::provide` has run (ADR 0069).
+    pub fn bind_vcs(&self, vcs: Arc<dyn Vcs>) {
+        let _ = self.0.vcs.set(vcs);
     }
 
     /// Every agent as last read, by name.
@@ -198,16 +207,16 @@ impl Registry {
             gone
         };
         self.0
-            .projects
+            .repos
             .lock()
             .await
             .retain(|name, _| names.contains(name));
         let mut changed = !gone.is_empty();
         for name in names {
-            let Some(project) = self.project(&name).await else {
+            let Some(repo) = self.repo(&name).await else {
                 continue;
             };
-            let Ok(trunk) = project.run(|repo| repo.trunk()).await else {
+            let Ok(trunk) = repo.trunk().await else {
                 continue;
             };
             let seen = self
@@ -218,7 +227,7 @@ impl Registry {
                 .get(&name)
                 .and_then(|read| read.trunk.clone());
             if seen.as_deref() != Some(trunk.as_str()) {
-                self.reload(&name, &project, &trunk).await;
+                self.reload(&name, repo.as_ref(), &trunk).await;
                 changed = false;
             }
         }
@@ -227,24 +236,30 @@ impl Registry {
         }
     }
 
-    /// `name`'s project, opened once it exists.
-    async fn project(&self, name: &str) -> Option<Project> {
-        let mut projects = self.0.projects.lock().await;
-        if let Some(project) = projects.get(name) {
-            return Some(project.clone());
+    /// `name`'s repository, opened once it exists.
+    async fn repo(&self, name: &str) -> Option<Arc<dyn Repository>> {
+        let mut repos = self.0.repos.lock().await;
+        if let Some(repo) = repos.get(name) {
+            return Some(repo.clone());
         }
-        let project =
-            Project::open(self.0.root.join(name), self.0.identity.clone())
-                .await
-                .ok()?;
-        projects.insert(name.to_owned(), project.clone());
-        Some(project)
+        let vcs = self.0.vcs.get()?;
+        let repo = vcs
+            .open(&self.0.root.join(name), Open::Existing)
+            .await
+            .ok()?;
+        repos.insert(name.to_owned(), repo.clone());
+        Some(repo)
     }
 
     /// Loads and tests `name` at `trunk`, makes it live if it passes,
     /// tells the agent if it does not, and redraws the catalog.
-    pub async fn reload(&self, name: &str, project: &Project, trunk: &str) {
-        let tried = try_commit(name, project, trunk).await;
+    pub async fn reload(
+        &self,
+        name: &str,
+        repo: &dyn Repository,
+        trunk: &str,
+    ) {
+        let tried = try_commit(name, repo, trunk).await;
         let mut kept = read_kept(&self.0.kept_path).await;
         let mut agent_kept = kept.get(name).cloned().unwrap_or_default();
         let mut read = self
@@ -285,7 +300,7 @@ impl Registry {
                     && let Some(commit) = agent_kept.live.clone()
                     && commit != trunk
                 {
-                    let earlier = try_commit(name, project, &commit).await;
+                    let earlier = try_commit(name, repo, &commit).await;
                     if let (Some(version), Some(live)) =
                         (earlier.version, earlier.live)
                     {
@@ -333,15 +348,10 @@ struct Tried {
 }
 
 /// Reads `name`'s folder at `commit`, loads it and runs its tests.
-async fn try_commit(name: &str, project: &Project, commit: &str) -> Tried {
-    let at = commit.to_owned();
-    let paths = project
-        .run(move |repo| repo.files_under(&at, ""))
-        .await
-        .unwrap_or_default();
-    let at = commit.to_owned();
-    let summary = project
-        .run(move |repo| repo.description_of(&at))
+async fn try_commit(name: &str, repo: &dyn Repository, commit: &str) -> Tried {
+    let paths = repo.files_under(commit, "").await.unwrap_or_default();
+    let summary = repo
+        .description_of(commit)
         .await
         .ok()
         .and_then(|text| text.lines().next().map(str::to_owned))

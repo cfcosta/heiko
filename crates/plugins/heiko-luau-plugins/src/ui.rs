@@ -1188,7 +1188,7 @@ impl UiPlugin for LuauPluginsUi {
             .fills(&crate::SLOTS)
             .services(&[
                 heiko_ui_plugin::services::names::WORKSPACE_DIR,
-                heiko_ui_plugin::services::names::IDENTITY,
+                heiko_ui_plugin::services::names::VCS,
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::CONVERSATIONS,
                 // Each turn's commit, for `turn_end` (ADR 0050, gap L).

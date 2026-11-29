@@ -198,7 +198,10 @@ fn main() -> ExitCode {
 
 /// `install`: whether the package passed and is committed.
 async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
-    match packages::install(folder, &packages::data_dir()).await {
+    let vcs = heiko_vcs_host::JjVcs {
+        identity: heiko_vcs_host::Identity::default(),
+    };
+    match packages::install(folder, &packages::data_dir(), &vcs).await {
         Ok(installed) => {
             if asked.json {
                 println!("{}", json!(installed));

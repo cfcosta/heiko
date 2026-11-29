@@ -21,7 +21,7 @@ use heiko_agents_host::{
     registry::{Registry, VERSION_TRIGGER},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, JjRepository, JjVcs, Project, ProjectRepo};
 
 const EVENING: &str = r#"
 local heiko = require("heiko")
@@ -55,7 +55,7 @@ fn project(
     n: usize,
     agent: Option<&str>,
     test: Option<&str>,
-) -> (Project, String) {
+) -> (JjRepository, String) {
     let mut files = vec![(
         "AGENTS.md".to_owned(),
         "# greet\n\nGreets people.\n".to_owned(),
@@ -73,7 +73,10 @@ fn project(
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    (Project::from(repo), trunk)
+    (
+        JjRepository::new(Project::from(repo), Identity::default()),
+        trunk,
+    )
 }
 
 /// What a registry told agents, by agent.
@@ -86,7 +89,9 @@ fn open(home: &Path) -> (Registry, Told) {
     let registry = Registry::at(
         home.join("agents"),
         home.join("versions.json"),
-        Identity::default(),
+        Some(Arc::new(JjVcs {
+            identity: Identity::default(),
+        })),
         Arc::new(FakeClock::new(1_000, 0)),
         || {},
         move |agent, event| {
@@ -182,7 +187,7 @@ fn a_version_that_does_not_load_says_why() {
     )
     .unwrap();
     let trunk = other.trunk().unwrap();
-    let v2 = Project::from(other);
+    let v2 = JjRepository::new(Project::from(other), Identity::default());
     block_on_io(registry.reload("greet", &v2, &trunk));
     let error = block_on_io(registry.agents())["greet"]
         .error

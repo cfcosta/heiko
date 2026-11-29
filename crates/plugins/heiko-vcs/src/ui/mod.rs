@@ -282,6 +282,7 @@ impl UiPlugin for VcsUi {
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         heiko_ui_plugin::Declaration::new()
             .fills(&[heiko_ui_plugin::vcs::VCS.name()])
+            .provides(&[heiko_ui_plugin::services::names::VCS])
             .seams(&[
                 heiko_ui_plugin::Seam::Tools,
                 heiko_ui_plugin::Seam::Start,

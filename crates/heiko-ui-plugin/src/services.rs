@@ -44,9 +44,11 @@ pub mod names {
     /// The computer's window, as phones mirror it
     /// (`Arc<dyn crate::app::App>`).
     pub const APP: &str = "heiko.app";
+    /// Repository operations (`Arc<dyn crate::vcs::Vcs>`, ADR 0069).
+    pub const VCS: &str = "heiko.vcs";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 14] = [
+    pub const ALL: [&str; 15] = [
         WORKSPACE_DIR,
         SKILLS_DIR,
         TURN_HOOKS,
@@ -61,6 +63,7 @@ pub mod names {
         MODEL,
         IDENTITY,
         APP,
+        VCS,
     ];
 }
 

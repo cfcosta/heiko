@@ -19,7 +19,7 @@ use heiko_luau_plugins_host::{
     runtime::{Files, Loaded, Manifest, load},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, JjRepository, JjVcs, Project, ProjectRepo};
 
 const TOOL_ONLY: &str = r#"
 local heiko = require("heiko")
@@ -61,6 +61,12 @@ fn described(plugin: &str) -> &'static str {
     }
 }
 
+fn jj_vcs() -> Arc<dyn heiko_ui_plugin::vcs::Vcs> {
+    Arc::new(JjVcs {
+        identity: Identity::default(),
+    })
+}
+
 /// A project whose trunk holds the plugin `greet` with `plugin` and,
 /// when given, a test file.
 fn project(
@@ -68,7 +74,7 @@ fn project(
     n: usize,
     plugin: &str,
     test: Option<&str>,
-) -> (Project, String) {
+) -> (JjRepository, String) {
     let mut files = vec![
         (
             "greet/heiko.toml".to_owned(),
@@ -86,7 +92,10 @@ fn project(
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    (Project::from(repo), trunk)
+    (
+        JjRepository::new(Project::from(repo), Identity::default()),
+        trunk,
+    )
 }
 
 fn standing(registry: &Registry) -> Standing {
@@ -120,7 +129,6 @@ fn versions_activate_wait_or_keep_the_one_before() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         move || {
             seen.fetch_add(1, Ordering::SeqCst);
         },
@@ -199,7 +207,6 @@ fn what_was_allowed_is_kept() {
     let first = Registry::at(
         home.path().join("x"),
         allowed.clone(),
-        Identity::default(),
         || {},
     );
     block_on_io(first.reload(&v1, &trunk));
@@ -209,7 +216,6 @@ fn what_was_allowed_is_kept() {
     let second = Registry::at(
         home.path().join("x"),
         allowed,
-        Identity::default(),
         || {},
     );
     block_on_io(second.reload(&v1, &trunk));
@@ -237,7 +243,6 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, PAGED, None);
@@ -296,7 +301,6 @@ fn a_workspace_runs_its_own_passing_versions() {
     let registry = Registry::at(
         home.path().join("none"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let names = |registry: &Registry| -> Vec<String> {
@@ -335,7 +339,6 @@ fn a_workspace_is_ready_when_what_it_changes_passes() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let ready = || block_on_io(registry.ready(workspace.path()));
@@ -394,7 +397,6 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, COUNTER, None);
@@ -459,7 +461,6 @@ fn a_plugin_fills_the_title_and_compaction_slots() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let title = LuauTitle(registry.clone());
@@ -549,7 +550,6 @@ return heiko.plugin {{
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
     .with_runtime(runtime.handle().clone());
@@ -601,7 +601,6 @@ fn a_plugin_fills_the_forge_slot() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
     .with_config(home.path().join("config"));
@@ -722,7 +721,6 @@ fn a_title_hook_asks_the_persons_model() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
     .with_model(model);
@@ -760,7 +758,6 @@ fn a_plugins_job_runs_when_due_and_keeps_its_state() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, COUNTS, None);
@@ -864,7 +861,6 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, STEPS, None);
@@ -928,7 +924,6 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
     .with_built_in(vec![shipped()]);
@@ -964,7 +959,8 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    block_on_io(registry.reload(&Project::from(repo), &trunk));
+    let jj = JjRepository::new(Project::from(repo), Identity::default());
+    block_on_io(registry.reload(&jj, &trunk));
     assert_eq!(names(&registry), ["greet"]);
     let overview = block_on_io(registry.overview());
     let entries: Vec<(&str, bool, bool)> = overview
@@ -1021,7 +1017,6 @@ fn a_plugins_page_of_a_repository_reads_and_writes_its_store_there() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, LISTS, None);
@@ -1107,7 +1102,6 @@ fn recover_lets_go_of_what_dead_runs_held() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, CLAIMS, None);
@@ -1180,7 +1174,6 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, APP_PAGES, None);
@@ -1265,7 +1258,6 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     );
     let (v1, trunk) = project(home.path(), 1, SLOW, None);
@@ -1315,7 +1307,6 @@ fn workspace_plugin_cannot_shadow_built_in_name() {
     let registry = Registry::at(
         home.path().join("none"),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
     .with_built_in(vec![built_in]);
@@ -1367,9 +1358,9 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     let registry = Registry::at(
         root.clone(),
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
+    .with_vcs(jj_vcs())
     .with_built_in(vec![
         make_built_in("alpha", "Shipped alpha."),
         make_built_in("beta", "Shipped beta."),
@@ -1389,6 +1380,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     // Code-only edit (no new capabilities) activates automatically.
     let project =
         block_on_io(Project::open(root.clone(), Identity::default())).unwrap();
+    let jj = JjRepository::new(project.clone(), Identity::default());
     let edited_files = vec![
         (
             "heiko.toml".to_owned(),
@@ -1401,7 +1393,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         repo.commit_folder_on_trunk("alpha", &edited_files, "Edit alpha")
     }))
     .unwrap();
-    block_on_io(registry.reload(&project, &trunk));
+    block_on_io(registry.reload(&jj, &trunk));
     let active = block_on_io(registry.active());
     assert_eq!(active.len(), 2);
     assert_eq!(active[0].loaded.declaration.name, "alpha");
@@ -1422,7 +1414,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         repo.commit_folder_on_trunk("alpha", &grown_files, "Grow alpha")
     }))
     .unwrap();
-    block_on_io(registry.reload(&project, &trunk));
+    block_on_io(registry.reload(&jj, &trunk));
     let active = block_on_io(registry.active());
     assert_eq!(
         active
@@ -1461,7 +1453,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         repo.commit_folder_on_trunk("alpha", &broken_files, "Break alpha")
     }))
     .unwrap();
-    block_on_io(registry.reload(&project, &trunk));
+    block_on_io(registry.reload(&jj, &trunk));
     assert!(matches!(
         block_on_io(registry.overview()).plugins[0].standing,
         Standing::Broken { .. }
@@ -1495,7 +1487,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         repo.commit_folder_on_trunk("alpha", &manual, "Manual alpha")
     }))
     .unwrap();
-    block_on_io(registry.reload(&project, &trunk));
+    block_on_io(registry.reload(&jj, &trunk));
     assert!(matches!(
         block_on_io(registry.overview()).plugins[0].standing,
         Standing::Waiting { .. }
@@ -1523,15 +1515,15 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    let project = Project::from(repo);
+    let project = JjRepository::new(Project::from(repo), Identity::default());
 
     let make_registry = || {
         Registry::at(
             root.clone(),
             allowed.clone(),
-            Identity::default(),
             || {},
         )
+        .with_vcs(jj_vcs())
         .with_built_in(vec![shipped()])
     };
     let registry = make_registry();
@@ -1592,9 +1584,9 @@ fn forked_built_in_in_workspace_activates_and_fails_closed() {
     let registry = Registry::at(
         root,
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
+    .with_vcs(jj_vcs())
     .with_built_in(vec![built_in]);
     block_on_io(registry.load_built_in());
     block_on_io(registry.fork_built_in("greet")).unwrap();
@@ -1677,12 +1669,13 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
         Vec::new(),
     ))
     .unwrap();
+    let jj = JjRepository::new(project.clone(), Identity::default());
     let registry = Registry::at(
         root,
         home.path().join("allowed.json"),
-        Identity::default(),
         || {},
     )
+    .with_vcs(jj_vcs())
     .with_built_in(vec![
         make_built_in(names[0], shipped_desc[0]),
         make_built_in(names[1], shipped_desc[1]),
@@ -1744,7 +1737,7 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                     repo.commit_folder_on_trunk(&folder, &files, "cap0")
                 }))
                 .unwrap();
-                block_on_io(registry.reload(&project, &trunk));
+                block_on_io(registry.reload(&jj, &trunk));
                 model[idx].trunk = Some(TrunkKind::Cap0("Custom cap0."));
                 if !model[idx].disabled && model[idx].allowed_cap.is_some() {
                     // Activating a narrower declaration narrows `allowed.json`.
@@ -1767,7 +1760,7 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                     repo.commit_folder_on_trunk(&folder, &files, "cap1")
                 }))
                 .unwrap();
-                block_on_io(registry.reload(&project, &trunk));
+                block_on_io(registry.reload(&jj, &trunk));
                 model[idx].trunk = Some(TrunkKind::Cap1("Custom cap1."));
             }
             6 => {
@@ -1787,7 +1780,7 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                     repo.commit_folder_on_trunk(&folder, &files, "failing")
                 }))
                 .unwrap();
-                block_on_io(registry.reload(&project, &trunk));
+                block_on_io(registry.reload(&jj, &trunk));
                 model[idx].trunk = Some(TrunkKind::Failing);
             }
             7 => {
@@ -1806,7 +1799,7 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                     repo.commit_folder_on_trunk(&folder, &files, "broken")
                 }))
                 .unwrap();
-                block_on_io(registry.reload(&project, &trunk));
+                block_on_io(registry.reload(&jj, &trunk));
                 model[idx].trunk = Some(TrunkKind::Broken);
             }
             _ => {

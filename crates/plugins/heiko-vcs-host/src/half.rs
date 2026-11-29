@@ -8,6 +8,7 @@ use heiko_ui_plugin::{
     HostHalf,
     PluginInfo,
     Prompt,
+    Provide,
     RunCtx,
     RunKind,
     slots::Fills,
@@ -68,5 +69,12 @@ impl HostHalf for VcsHost {
 
     fn fill(&self, host: &JjVcs, fills: &mut Fills) {
         fills.fill(&VCS, Arc::new(host.clone()) as Arc<dyn vcs::Vcs>);
+    }
+
+    fn provide(&self, host: &JjVcs, services: &mut Provide<'_>) {
+        services.offer(
+            heiko_ui_plugin::services::names::VCS,
+            Arc::new(host.clone()) as Arc<dyn vcs::Vcs>,
+        );
     }
 }

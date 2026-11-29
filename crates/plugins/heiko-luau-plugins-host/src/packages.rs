@@ -321,7 +321,11 @@ pub struct Installed {
 /// makes it, if it is not there), replacing a folder of the same name.
 /// The plugin is then a new version like any other: active once the
 /// person allows what it reaches.
-pub async fn install(folder: &Path, data: &Path) -> Result<Installed, String> {
+pub async fn install(
+    folder: &Path,
+    data: &Path,
+    vcs: &dyn heiko_ui_plugin::vcs::Vcs,
+) -> Result<Installed, String> {
     let read = folder.to_owned();
     let (files, built_in_names) = tokio::task::spawn_blocking(move || {
         let files = self::read(&read)?;
@@ -363,23 +367,24 @@ pub async fn install(folder: &Path, data: &Path) -> Result<Installed, String> {
         ));
     }
     let repository = data.join(heiko_luau_plugins::repository::ROOT);
-    let (at, from) = (repository.clone(), folder.to_owned());
+    let from = folder.to_owned();
     let description = format!("install {name} {version}");
-    let folder_name = name.clone();
-    let commit = tokio::task::spawn_blocking(move || {
-        let project = heiko_vcs_host::ProjectRepo::open_or_init(
-            &at,
-            heiko_vcs_host::Identity::default(),
-            &heiko_luau_plugins::repository::first_files(),
+    let files = tokio::task::spawn_blocking(move || package_files(&from))
+        .await
+        .map_err(|error| error.to_string())??;
+    let open = vcs
+        .open(
+            &repository,
+            heiko_ui_plugin::vcs::Open::OrInit(
+                heiko_luau_plugins::repository::first_files(),
+            ),
         )
-        .map_err(|error| format!("{}: {error}", at.display()))?;
-        let files = package_files(&from)?;
-        project
-            .commit_folder_on_trunk(&folder_name, &files, &description)
-            .map_err(|error| format!("{}: {error}", at.display()))
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+        .await
+        .map_err(|error| format!("{}: {error}", repository.display()))?;
+    let commit = open
+        .commit_folder_on_trunk(&name, &files, &description)
+        .await
+        .map_err(|error| format!("{}: {error}", repository.display()))?;
     Ok(Installed {
         name,
         version,

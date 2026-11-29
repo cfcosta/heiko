@@ -583,6 +583,39 @@ impl Repository for FusedRepository {
             Err(error) => closed(error),
         }
     }
+
+    fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>> {
+        self.inner.trunk()
+    }
+
+    fn files_under<'a>(
+        &'a self,
+        commit: &'a str,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<(String, Vec<u8>)>>> {
+        self.inner.files_under(commit, prefix)
+    }
+
+    fn description_of<'a>(
+        &'a self,
+        commit: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        self.inner.description_of(commit)
+    }
+
+    fn commit_folder_on_trunk<'a>(
+        &'a self,
+        folder: &'a str,
+        files: &'a [(String, Vec<u8>)],
+        description: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        match self.fuse.write("commit_folder_on_trunk") {
+            Ok(()) => self
+                .inner
+                .commit_folder_on_trunk(folder, files, description),
+            Err(error) => closed(error),
+        }
+    }
 }
 
 /// What the model answers, read from the turn's message: `«write f»`

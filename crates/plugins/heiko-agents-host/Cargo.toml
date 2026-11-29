@@ -33,7 +33,6 @@ heiko-tools.workspace = true
 heiko-artifacts.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
-heiko-vcs-host.workspace = true
 # What an `mcp` trigger read last, as a digest.
 sha2.workspace = true
 tokio = { workspace = true, features = ["net"] }
@@ -45,6 +44,7 @@ heiko-clock.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
+heiko-vcs-host.workspace = true
 regex.workspace = true
 heiko-testing.workspace = true
 tempfile.workspace = true

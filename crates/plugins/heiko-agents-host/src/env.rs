@@ -19,8 +19,8 @@ use heiko_ui_plugin::{
     ResourceWatch,
     WatchError,
     registry::HostFuture,
+    vcs::Vcs,
 };
-use heiko_vcs_host::Identity;
 
 /// What the agents reach of the host.
 pub trait Env: Send + Sync {
@@ -122,10 +122,9 @@ pub trait Env: Send + Sync {
         Box::pin(async { Err("this host reads no MCP resources".into()) })
     }
 
-    /// Who the agents' repositories are opened as, and the jj config
-    /// they follow. The default reads none.
-    fn identity(&self) -> Identity {
-        Identity::default()
+    /// Repository operations (`heiko.vcs`, ADR 0069), when bound.
+    fn vcs(&self) -> Option<Arc<dyn Vcs>> {
+        None
     }
 }
 
@@ -133,6 +132,7 @@ pub trait Env: Send + Sync {
 pub struct HostEnv {
     cx: HostCx,
     grants: OnceLock<ArtifactGrants>,
+    vcs: OnceLock<Arc<dyn Vcs>>,
 }
 
 impl HostEnv {
@@ -141,7 +141,11 @@ impl HostEnv {
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
             let _ = grants.set(service);
         }
-        Self { cx, grants }
+        let vcs = OnceLock::new();
+        if let Some(service) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
+            let _ = vcs.set(service);
+        }
+        Self { cx, grants, vcs }
     }
 }
 
@@ -150,12 +154,8 @@ impl Env for HostEnv {
         self.cx.refresh();
     }
 
-    fn identity(&self) -> Identity {
-        self.cx
-            .services
-            .get::<Identity>()
-            .cloned()
-            .unwrap_or_default()
+    fn vcs(&self) -> Option<Arc<dyn Vcs>> {
+        self.vcs.get().cloned()
     }
 
     fn settings(&self, agent: &str) -> Settings {
@@ -267,6 +267,9 @@ impl Env for HostEnv {
     fn bind(&self, cx: &HostCx) {
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
             let _ = self.grants.set(service);
+        }
+        if let Some(service) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
+            let _ = self.vcs.set(service);
         }
     }
 
