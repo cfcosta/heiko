@@ -122,11 +122,32 @@ pub async fn test(
     cancel: CancellationToken,
     progress: &Progress,
 ) -> Result<Vec<TestResult>, String> {
+    test_with(
+        files,
+        folder,
+        fixtures,
+        cancel,
+        progress,
+        &crate::runtime::TestOptions::default(),
+    )
+    .await
+}
+
+/// [`test`], configured by `options` (`--filter`, `--seed`, `--cases`,
+/// `--reproduce`, `--timeout`).
+pub async fn test_with(
+    files: Files,
+    folder: &Path,
+    fixtures: Fixtures,
+    cancel: CancellationToken,
+    progress: &Progress,
+    options: &crate::runtime::TestOptions,
+) -> Result<Vec<TestResult>, String> {
     let name = files.manifest.name.clone();
     let loaded = load(&name, files)
         .await
         .map_err(|error| format!("{name} does not load: {error}"))?;
-    let tested = loaded.tested(cancel, progress).await;
+    let tested = loaded.tested_with(cancel, progress, options).await;
     let mut results = tested.results;
     let mut made: Vec<(String, Value)> = tested
         .fixtures
@@ -145,10 +166,12 @@ pub async fn test(
     })
     .await
     .map_err(|error| error.to_string())?;
-    for result in &held {
-        progress.tell(Step::Ended(result));
+    for result in held {
+        if options.matches(&result.file, &result.name) {
+            progress.tell(Step::Ended(&result));
+            results.push(result);
+        }
     }
-    results.extend(held);
     Ok(results)
 }
 

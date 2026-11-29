@@ -1294,12 +1294,25 @@ impl Loaded {
         cancel: CancellationToken,
         progress: &Progress,
     ) -> Tested {
-        run_all(
+        self.tested_with(cancel, progress, &TestOptions::default())
+            .await
+    }
+
+    /// [`Self::tested`], configured by `options` (`--filter`, `--seed`,
+    /// `--cases`, `--reproduce`, `--timeout`).
+    pub async fn tested_with(
+        &self,
+        cancel: CancellationToken,
+        progress: &Progress,
+        options: &TestOptions,
+    ) -> Tested {
+        run_all_with(
             &self.declaration.name,
             self.modules.clone(),
             &self.files,
             cancel,
             progress,
+            options,
         )
         .await
     }
@@ -1370,6 +1383,32 @@ pub struct Made {
     pub value: Value,
 }
 
+/// Options controlling which tests run and how Hegel properties are configured
+/// (`heiko-plugin test`).
+#[derive(Debug, Clone, Default)]
+pub struct TestOptions {
+    /// Only run tests whose file or name contains this substring.
+    pub filter: Option<String>,
+    /// Override the deterministic per-property Hegel seed.
+    pub seed: Option<u64>,
+    /// Override the per-property case count (clamped to `1..=MOST_CASES`).
+    pub cases: Option<u64>,
+    /// Replay a Hegel reproduce blob without editing `.luau` files.
+    pub reproduce: Option<String>,
+    /// Override the per-property timeout (defaults to `PROPERTY_LIMIT`).
+    pub timeout: Option<Duration>,
+}
+
+impl TestOptions {
+    /// Whether `file` or `name` matches `self.filter` (always true when no
+    /// filter is set).
+    pub fn matches(&self, file: &str, name: &str) -> bool {
+        self.filter.as_deref().is_none_or(|filter| {
+            file.contains(filter) || name.contains(filter)
+        })
+    }
+}
+
 /// Runs `files`' tests against `modules`, each file in a fresh VM,
 /// reaching nothing; `name` names the folder. A file that fails outside
 /// its cases is one failed result, named after the file.
@@ -1398,6 +1437,27 @@ pub async fn run_all(
     files: &Files,
     cancel: CancellationToken,
     progress: &Progress,
+) -> Tested {
+    run_all_with(
+        name,
+        modules,
+        files,
+        cancel,
+        progress,
+        &TestOptions::default(),
+    )
+    .await
+}
+
+/// [`run_all`], configured by `options` so filtered runs skip unselected
+/// properties and loops and CLI overrides apply to every property.
+pub async fn run_all_with(
+    name: &str,
+    modules: Arc<Modules>,
+    files: &Files,
+    cancel: CancellationToken,
+    progress: &Progress,
+    options: &TestOptions,
 ) -> Tested {
     use futures_util::future::{BoxFuture, join_all};
 
@@ -1473,9 +1533,14 @@ pub async fn run_all(
             continue;
         }
         for case in value["cases"].as_array().into_iter().flatten() {
+            let case_name =
+                case["name"].as_str().unwrap_or_default().to_owned();
+            if !options.matches(file, &case_name) {
+                continue;
+            }
             slots.push(Slot::Done(progress.ended(TestResult {
                 file: file.clone(),
-                name: case["name"].as_str().unwrap_or_default().to_owned(),
+                name: case_name,
                 passed: case["passed"] == true,
                 error: case["error"].as_str().map(str::to_owned),
                 millis: case["millis"].as_u64(),
@@ -1494,14 +1559,16 @@ pub async fn run_all(
             };
             match error {
                 Some(error) => {
-                    slots.push(Slot::Done(progress.ended(TestResult {
-                        file: file.clone(),
-                        name: format!("fixture {name}"),
-                        passed: false,
-                        error: Some(error),
-                        kind: TestKind::Fixture,
-                        ..TestResult::default()
-                    })))
+                    if options.matches(file, &format!("fixture {name}")) {
+                        slots.push(Slot::Done(progress.ended(TestResult {
+                            file: file.clone(),
+                            name: format!("fixture {name}"),
+                            passed: false,
+                            error: Some(error),
+                            kind: TestKind::Fixture,
+                            ..TestResult::default()
+                        })));
+                    }
                 }
                 None => fixtures.push(Made {
                     file: file.clone(),
@@ -1521,9 +1588,12 @@ pub async fn run_all(
                     TestKind::Property
                 },
             };
+            if !options.matches(file, &property.name) {
+                continue;
+            }
             // What it took the last time, or the cases it asks for, a
             // machine's each a run of steps.
-            let asks = property.cases.unwrap_or(CASES)
+            let asks = options.cases.or(property.cases).unwrap_or(CASES)
                 * if property.kind == TestKind::Machine {
                     10
                 } else {
@@ -1538,14 +1608,18 @@ pub async fn run_all(
                 file: file.clone(),
                 script: property_script(source, module, subject),
             };
-            let (cancel, progress) = (cancel.clone(), progress.clone());
+            let (cancel, progress, prop_opts) =
+                (cancel.clone(), progress.clone(), options.clone());
             slots.push(Slot::Pending(pending.len()));
             pending.push(Box::pin(async move {
                 let telling = progress.clone();
                 let prop_file = source.file.clone();
                 let prop_name = property.name.clone();
                 let result = crate::pool::run(cost, move || async move {
-                    run_property(&source, property, &cancel, &telling).await
+                    run_property(
+                        &source, property, &cancel, &telling, &prop_opts,
+                    )
+                    .await
                 })
                 .await
                 .unwrap_or_else(|why| TestResult {
@@ -1562,6 +1636,9 @@ pub async fn run_all(
         for each in value["loops"].as_array().into_iter().flatten() {
             let loop_name =
                 each["name"].as_str().unwrap_or_default().to_owned();
+            if !options.matches(file, &loop_name) {
+                continue;
+            }
             let cost = crate::pool::took(name, file, &loop_name).unwrap_or(300);
             let script = loop_script(source, module, subject);
             let (modules, shared, cancel, progress) = (
@@ -1624,7 +1701,7 @@ const CASES: u64 = 100;
 const MOST_CASES: u64 = 1000;
 
 /// How long a property may go on finding and shrinking its failures.
-const PROPERTY_LIMIT: Duration = Duration::from_secs(30);
+const PROPERTY_LIMIT: Duration = Duration::from_secs(90);
 
 /// A property a test file registered: `t.property(name, check, opts)`.
 struct Property {
@@ -1744,6 +1821,7 @@ async fn run_property(
     property: Property,
     cancel: &CancellationToken,
     progress: &Progress,
+    options: &TestOptions,
 ) -> TestResult {
     use crate::hegel::{Driver, Run, Settings};
     let began = std::time::Instant::now();
@@ -1756,9 +1834,16 @@ async fn run_property(
         millis: Some(millis(began.elapsed())),
         ..TestResult::default()
     };
+    let limit = options.timeout.unwrap_or(PROPERTY_LIMIT);
     let settings = Settings {
-        cases: property.cases.unwrap_or(CASES).clamp(1, MOST_CASES),
-        seed: seed(&source.digest, &source.file, &property.name),
+        cases: options
+            .cases
+            .or(property.cases)
+            .unwrap_or(CASES)
+            .clamp(1, MOST_CASES),
+        seed: options
+            .seed
+            .unwrap_or_else(|| seed(&source.digest, &source.file, &property.name)),
     };
     progress.tell(Step::Began {
         file: &source.file,
@@ -1766,7 +1851,11 @@ async fn run_property(
         kind: property.kind,
         cases: Some(settings.cases),
     });
-    let run = match Run::start(&settings, property.reproduce.as_deref()) {
+    let reproduce = options
+        .reproduce
+        .as_deref()
+        .or(property.reproduce.as_deref());
+    let run = match Run::start(&settings, reproduce) {
         Ok(run) => run,
         Err(error) => {
             return result(Some(format!("hegel could not start: {error}")));
@@ -1783,9 +1872,7 @@ async fn run_property(
         });
     });
     let driver = Arc::new(std::sync::Mutex::new(Driver::telling(
-        run,
-        PROPERTY_LIMIT,
-        on_case,
+        run, limit, on_case,
     )));
     let mut reaches = Reaches::none(&source.name);
     reaches.hegel = Some(driver.clone());
@@ -1798,7 +1885,7 @@ async fn run_property(
             "__property".to_owned(),
             Value::String(property.name.clone()),
         )],
-        PROPERTY_LIMIT + TEST_LIMIT,
+        limit + TEST_LIMIT,
         cancel.clone(),
     )
     .await;

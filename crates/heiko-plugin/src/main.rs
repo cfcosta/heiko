@@ -33,12 +33,13 @@
 
 mod tree;
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use serde_json::json;
 use heiko_luau_plugins_host::{
     built_in,
     packages::{self, Fixtures, Package},
+    runtime::TestOptions,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -52,14 +53,18 @@ commands:
   test     run each package's tests
 
 options:
-  --json            print what was found as one JSON value
-  --filter <text>   test: only the tests with <text> in their file or name
-  --verbose         test: every test, also under packages that pass
-  --bless           test: write the fixtures the tests make
-  --watch           test: run again each time a package changes
-  --jobs <n>        test: run n tests at once, else one a core
-  --in <dir>        new: the folder to write it in, else the one it is run in
-  --built-in        new: one of heiko's own, in the checkout's plugins/
+  --json              print what was found as one JSON value
+  --filter <text>     test: only the tests with <text> in their file or name
+  --seed <u64>        test: override the Hegel seed for every property
+  --cases <n>         test: override the Hegel case count (1..=1000)
+  --reproduce <blob>  test: replay a Hegel failure blob without editing .luau
+  --timeout <secs>    test: override the per-property timeout in seconds
+  --verbose           test: every test, also under packages that pass
+  --bless             test: write the fixtures the tests make
+  --watch             test: run again each time a package changes
+  --jobs <n>          test: run n tests at once, else one a core
+  --in <dir>          new: the folder to write it in, else the one it is run in
+  --built-in          new: one of heiko's own, in the checkout's plugins/
 
 With no folder: the folder it is run in when it holds a heiko.toml, else
 every plugin heiko comes with.";
@@ -75,6 +80,10 @@ struct Asked {
     built_in: bool,
     within: Option<PathBuf>,
     filter: Option<String>,
+    seed: Option<u64>,
+    cases: Option<u64>,
+    reproduce: Option<String>,
+    timeout: Option<Duration>,
     jobs: Option<usize>,
 }
 
@@ -91,6 +100,10 @@ fn parse(args: &[String]) -> Result<Asked, String> {
         built_in: false,
         within: None,
         filter: None,
+        seed: None,
+        cases: None,
+        reproduce: None,
+        timeout: None,
         jobs: None,
     };
     while let Some(arg) = args.next() {
@@ -109,6 +122,36 @@ fn parse(args: &[String]) -> Result<Asked, String> {
                 asked.filter =
                     Some(args.next().ok_or("--filter takes a text")?.clone());
             }
+            "--seed" => {
+                let seed = args
+                    .next()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .ok_or("--seed takes an unsigned integer")?;
+                asked.seed = Some(seed);
+            }
+            "--cases" => {
+                let cases = args
+                    .next()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("--cases takes a number of cases, at least 1")?;
+                asked.cases = Some(cases);
+            }
+            "--reproduce" => {
+                asked.reproduce = Some(
+                    args.next()
+                        .ok_or("--reproduce takes a Hegel blob")?
+                        .clone(),
+                );
+            }
+            "--timeout" => {
+                let secs = args
+                    .next()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("--timeout takes a number of seconds, at least 1")?;
+                asked.timeout = Some(Duration::from_secs(secs));
+            }
             "--jobs" => {
                 let jobs = args
                     .next()
@@ -122,6 +165,9 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             }
             folder => asked.folders.push(PathBuf::from(folder)),
         }
+    }
+    if asked.bless && asked.filter.is_some() {
+        return Err("--bless cannot be used with --filter".to_owned());
     }
     Ok(asked)
 }
@@ -385,30 +431,32 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
             asked.filter.clone(),
         )
     });
+    let options = TestOptions {
+        filter: asked.filter.clone(),
+        seed: asked.seed,
+        cases: asked.cases,
+        reproduce: asked.reproduce.clone(),
+        timeout: asked.timeout,
+    };
     // Every package at once: their tests share the pool, the longest of
     // all of them first.
     let outcomes = futures_util::future::join_all(packages.into_iter().map(
         |Package { folder, files }| {
             let tree = tree.as_ref();
+            let options = options.clone();
             async move {
                 let name = files.manifest.name.clone();
                 let progress =
                     tree.map(|tree| tree.begin(&name)).unwrap_or_default();
-                let tested = packages::test(
+                let outcome = packages::test_with(
                     files,
                     &folder,
                     fixtures,
                     CancellationToken::new(),
                     &progress,
+                    &options,
                 )
                 .await;
-                let outcome = match tested {
-                    Ok(results) => Ok(results
-                        .into_iter()
-                        .filter(|test| kept(asked, test))
-                        .collect::<Vec<_>>()),
-                    Err(error) => Err(error),
-                };
                 if let Some(tree) = tree {
                     tree.end(&name, outcome.as_deref().map_err(String::as_str));
                 }
@@ -444,13 +492,6 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
         None => println!("{}", json!(found)),
     }
     all
-}
-
-/// Whether `--filter` keeps `test`.
-fn kept(asked: &Asked, test: &heiko_luau_plugins::TestResult) -> bool {
-    asked.filter.as_deref().is_none_or(|filter| {
-        test.file.contains(filter) || test.name.contains(filter)
-    })
 }
 
 /// What each test took the last time, kept in heiko's cache folder for the
@@ -494,5 +535,46 @@ mod timings {
             let _ = tokio::fs::create_dir_all(dir).await;
             let _ = tokio::fs::write(path, text).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parse_hegel_cli_options() {
+        let asked = parse(&args(&[
+            "test",
+            "plugins/heiko-goal",
+            "--filter",
+            "goal",
+            "--seed",
+            "42",
+            "--cases",
+            "25",
+            "--reproduce",
+            "BLOB123",
+            "--timeout",
+            "15",
+        ]))
+        .expect("valid flags");
+        assert_eq!(asked.filter.as_deref(), Some("goal"));
+        assert_eq!(asked.seed, Some(42));
+        assert_eq!(asked.cases, Some(25));
+        assert_eq!(asked.reproduce.as_deref(), Some("BLOB123"));
+        assert_eq!(asked.timeout, Some(Duration::from_secs(15)));
+    }
+
+    #[test]
+    fn parse_rejects_bless_with_filter_and_bad_numbers() {
+        assert!(parse(&args(&["test", "--bless", "--filter", "x"])).is_err());
+        assert!(parse(&args(&["test", "--cases", "0"])).is_err());
+        assert!(parse(&args(&["test", "--timeout", "0"])).is_err());
+        assert!(parse(&args(&["test", "--seed", "not-a-num"])).is_err());
     }
 }

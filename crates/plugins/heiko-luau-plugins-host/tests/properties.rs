@@ -557,3 +557,44 @@ t.hooks("bad", {
         reserved[0]
     );
 }
+
+/// `TestOptions` pushes `--filter` down so unselected properties never run,
+/// and applies `--cases`, `--seed`, and `--reproduce` overrides cleanly.
+#[test]
+fn test_options_filter_skips_unselected_and_overrides_cases_and_seed() {
+    use heiko_luau_plugins_host::runtime::{Progress, TestOptions, load};
+    let source = r#"
+local t = require("heiko").test
+local g = t.gen
+t.property("alpha_keep", function(draw)
+  local n = draw(g.integers({ min = 1, max = 5 }))
+  t.equal(n >= 1 and n <= 5, true)
+end, { cases = 200 })
+t.property("beta_skip", function(draw)
+  draw(g.integers({ min = 1, max = 5 }))
+  error("should never have been executed")
+end)
+"#;
+    let files = Files {
+        source: PLUGIN.into(),
+        tests: BTreeMap::from([("t".to_owned(), source.to_owned())]),
+        ..Files::named("p")
+    };
+    let loaded = block_on_io(load("p", files)).unwrap();
+    let options = TestOptions {
+        filter: Some("alpha_keep".to_owned()),
+        seed: Some(12345),
+        cases: Some(7),
+        reproduce: None,
+        timeout: None,
+    };
+    let tested = block_on_io(loaded.tested_with(
+        CancellationToken::new(),
+        &Progress::default(),
+        &options,
+    ));
+    assert_eq!(tested.results.len(), 1);
+    assert_eq!(tested.results[0].name, "alpha_keep");
+    assert!(tested.results[0].passed, "{:?}", tested.results[0]);
+    assert_eq!(tested.results[0].cases, Some(7));
+}
