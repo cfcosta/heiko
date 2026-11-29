@@ -97,3 +97,28 @@ fn spill_files_are_new_private_and_named() {
     names.dedup();
     assert_eq!(names.len(), paths.len());
 }
+
+/// Any number of rapid spill writes in one directory always create
+/// distinct, private, hex-named files holding their exact payload.
+#[hegel::test(test_cases = 30)]
+fn rapid_spills_always_produce_distinct_private_files(tc: TestCase) {
+    let dir = tempfile::tempdir().unwrap();
+    let spill = Spill::new(dir.path(), "heiko-prop");
+    let payloads: Vec<String> = tc.draw(
+        gs::vecs(gs::text().max_size(32))
+            .min_size(1)
+            .max_size(32),
+    );
+    let mut paths = Vec::with_capacity(payloads.len());
+    for payload in &payloads {
+        let path = spill.write(payload.as_bytes(), "txt").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), *payload);
+        paths.push(path);
+    }
+    let count = paths.len();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), count);
+}

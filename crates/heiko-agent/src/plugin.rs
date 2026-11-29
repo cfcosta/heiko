@@ -449,6 +449,7 @@ impl std::fmt::Debug for RunPlan {
 impl RunPlan {
     pub(crate) fn new(
         input: String,
+        images: Vec<heiko_ai::message::ImageContent>,
         instructions: Option<String>,
         reasoning: Option<ReasoningEffort>,
         model: String,
@@ -457,7 +458,7 @@ impl RunPlan {
     ) -> Self {
         Self {
             input,
-            images: Vec::new(),
+            images,
             context: Vec::new(),
             instructions,
             reasoning,

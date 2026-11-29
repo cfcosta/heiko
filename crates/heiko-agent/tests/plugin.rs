@@ -2007,3 +2007,141 @@ fn an_idle_compaction_of_a_run_resumed_meanwhile_stores_nothing() {
         assert_eq!(store.transcript(&outcome.run.0).await.unwrap(), before);
     });
 }
+
+#[derive(Clone)]
+struct ImageEditor {
+    seen: Arc<Mutex<Vec<String>>>,
+    mode: ImageEdit,
+}
+
+struct EmptyRun;
+impl PluginRun for EmptyRun {}
+
+#[derive(Debug, Clone, Copy)]
+enum ImageEdit {
+    Keep,
+    Drop,
+    Append,
+    Replace,
+}
+
+#[async_trait]
+impl Plugin for ImageEditor {
+    fn name(&self) -> &str {
+        "image-editor"
+    }
+
+    async fn start(
+        &self,
+        plan: &mut RunPlan,
+        _ctx: &PluginCtx,
+    ) -> Result<Box<dyn PluginRun>, PluginError> {
+        *self.seen.lock().unwrap() =
+            plan.images.iter().map(|img| img.data.clone()).collect();
+        let added = || heiko_ai::message::ImageContent {
+            data: "added".into(),
+            mime_type: "image/png".into(),
+        };
+        match self.mode {
+            ImageEdit::Keep => {}
+            ImageEdit::Drop => plan.images.clear(),
+            ImageEdit::Append => plan.images.push(added()),
+            ImageEdit::Replace => plan.images = vec![added()],
+        }
+        Ok(Box::new(EmptyRun))
+    }
+}
+
+fn run_with_image_editor(
+    input_data: &[String],
+    mode: ImageEdit,
+) -> (Vec<String>, Vec<String>) {
+    block_on(async {
+        let model = ScriptedModel::new().turn(|t| t.text("ok"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let plugin = ImageEditor {
+            seen: seen.clone(),
+            mode,
+        };
+        let images: Vec<heiko_ai::message::ImageContent> = input_data
+            .iter()
+            .map(|data| heiko_ai::message::ImageContent {
+                data: data.clone(),
+                mime_type: "image/png".into(),
+            })
+            .collect();
+        let input = heiko_agent::agent::Input::from("describe").images(images);
+        let outcome = Agent::new(model.clone())
+            .plugin(plugin)
+            .run(input, &store)
+            .await
+            .unwrap();
+        let transcript = store.transcript(&outcome.run.0).await.unwrap();
+        let first: Message = match transcript.first() {
+            Some(heiko_store::Entry::Message { body, .. }) => {
+                serde_json::from_str(body).unwrap()
+            }
+            other => panic!("expected first user message, got {other:?}"),
+        };
+        let sent: Vec<String> = match first {
+            Message::User(user) => match user.content {
+                UserContent::Text(_) => Vec::new(),
+                UserContent::Blocks(blocks) => blocks
+                    .into_iter()
+                    .filter_map(|block| match block {
+                        InputBlock::Image(img) => Some(img.data),
+                        InputBlock::Text(_) => None,
+                    })
+                    .collect(),
+            },
+            other => panic!("expected first user message, got {other:?}"),
+        };
+        let seen = seen.lock().unwrap().clone();
+        (seen, sent)
+    })
+}
+
+/// `Plugin::start` sees the input's images and any edits it makes to
+/// `plan.images` survive into the first user message.
+#[hegel::test(test_cases = 40)]
+fn start_sees_and_edits_input_images(tc: hegel::TestCase) {
+    let inputs: Vec<String> = tc.draw(
+        hegel::generators::vecs(
+            hegel::generators::text()
+                .alphabet("abcd")
+                .min_size(1)
+                .max_size(6),
+        )
+        .max_size(4),
+    );
+    let mode = [
+        ImageEdit::Keep,
+        ImageEdit::Drop,
+        ImageEdit::Append,
+        ImageEdit::Replace,
+    ][tc.draw(hegel::generators::integers::<usize>().max_value(3))];
+    let (seen, sent) = run_with_image_editor(&inputs, mode);
+    assert_eq!(seen, inputs);
+    let mut want = inputs;
+    match mode {
+        ImageEdit::Keep => {}
+        ImageEdit::Drop => want.clear(),
+        ImageEdit::Append => want.push("added".into()),
+        ImageEdit::Replace => want = vec!["added".into()],
+    }
+    assert_eq!(sent, want);
+}
+
+/// Pin: `plan.images` used to be initialized empty and overwritten after
+/// `Plugin::start`, hiding user images and wiping plugin edits.
+#[test]
+fn start_sees_input_images_and_keeps_plugin_edits() {
+    let inputs = vec!["img1".to_owned(), "img2".to_owned()];
+    let (seen, sent) = run_with_image_editor(&inputs, ImageEdit::Append);
+    assert_eq!(seen, inputs);
+    assert_eq!(sent, vec!["img1", "img2", "added"]);
+    let (seen, sent) = run_with_image_editor(&inputs, ImageEdit::Drop);
+    assert_eq!(seen, inputs);
+    assert!(sent.is_empty());
+}

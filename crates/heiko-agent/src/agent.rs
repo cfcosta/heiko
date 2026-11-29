@@ -740,6 +740,7 @@ impl Resumed {
         };
         let mut plan = RunPlan::new(
             String::new(),
+            Vec::new(),
             request.instructions.clone(),
             request.reasoning,
             request.model.clone(),
@@ -761,7 +762,7 @@ impl Resumed {
                 plugin.start_idle(&plan, &ctx).await.map_err(|error| {
                     AgentError::Plugin {
                         plugin: plugin.name().to_owned(),
-                        message: error.to_string(),
+                        message: crate::error::describe(&error),
                     }
                 })?;
             if let Some(run) = started {
@@ -1205,6 +1206,7 @@ async fn run_task(
     keep_own_reasoning(&mut prelude, &agent.0.model);
     let mut plan = RunPlan::new(
         input.text,
+        input.images,
         agent.0.instructions.clone(),
         agent.0.reasoning,
         agent.0.model.clone(),
@@ -1242,7 +1244,7 @@ async fn run_task(
             Err(error) => {
                 let error = AgentError::Plugin {
                     plugin: plugin.name().to_owned(),
-                    message: error.to_string(),
+                    message: crate::error::describe(&error),
                 };
                 return Err(
                     fail_start(&record, &mut plugins, &history, error).await
@@ -1293,7 +1295,6 @@ async fn run_task(
             );
         }
     };
-    plan.images = input.images;
     let first = first_message(plan.context, plan.input, plan.images);
     let result = Runner {
         record: record.clone(),

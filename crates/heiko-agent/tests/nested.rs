@@ -1132,3 +1132,415 @@ fn changes_to_a_file_run_in_the_order_they_were_made(tc: hegel::TestCase) {
         assert!(beside, "{calls:?} (nested: {nested})");
     }
 }
+
+/// A tool that declares `mutates` on `args["file"]` and optionally spawns
+/// nested calls to itself (in parallel or sequentially) on the same or
+/// another file.
+#[derive(Clone, Default)]
+struct NestedMutator {
+    log: Arc<Mutex<Vec<NestedMutation>>>,
+    deadlocks: Arc<Mutex<Vec<String>>>,
+}
+
+#[derive(Debug, Clone)]
+struct NestedMutation {
+    id: String,
+    file: String,
+    start: Instant,
+    end: Instant,
+}
+
+#[async_trait]
+impl AgentTool for NestedMutator {
+    fn name(&self) -> &str {
+        "nested_mutate"
+    }
+    fn description(&self) -> &str {
+        "Mutates a file and optionally spawns nested mutations."
+    }
+    fn parameters(&self) -> &Value {
+        static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        SCHEMA.get_or_init(|| json!({"type": "object"}))
+    }
+    fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
+        Some(args["file"].as_str()?.into())
+    }
+    async fn call(
+        &self,
+        args: Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let start = Instant::now();
+        let file = args["file"].as_str().unwrap_or_default().to_owned();
+        let id = args["id"].as_str().unwrap_or_default().to_owned();
+        let ms = args["ms"].as_u64().unwrap_or(0);
+        if ms > 0 {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        if let Some(children) = args["children"].as_array() {
+            let parallel = args["parallel"].as_bool().unwrap_or(false);
+            if parallel {
+                let mut set = tokio::task::JoinSet::new();
+                for child in children.iter().cloned() {
+                    let ctx = ctx.clone();
+                    let cid =
+                        child["id"].as_str().unwrap_or_default().to_owned();
+                    set.spawn(async move {
+                        (cid, ctx.call("nested_mutate", child).await)
+                    });
+                }
+                while let Some(res) = set.join_next().await {
+                    let (cid, res) = res.unwrap();
+                    if let Err(error) = res {
+                        assert!(
+                            error.to_string().contains("waiting on"),
+                            "unexpected child error: {error}"
+                        );
+                        self.deadlocks.lock().unwrap().push(cid);
+                    }
+                }
+            } else {
+                for child in children {
+                    let cid =
+                        child["id"].as_str().unwrap_or_default().to_owned();
+                    if let Err(error) =
+                        ctx.call("nested_mutate", child.clone()).await
+                    {
+                        assert!(
+                            error.to_string().contains("waiting on"),
+                            "unexpected child error: {error}"
+                        );
+                        self.deadlocks.lock().unwrap().push(cid);
+                    }
+                }
+            }
+        }
+        self.log.lock().unwrap().push(NestedMutation {
+            id,
+            file,
+            start,
+            end: Instant::now(),
+        });
+        Ok(ToolOutput::text("ok"))
+    }
+}
+
+/// Any mix of top-level parallel mutating calls that themselves spawn
+/// nested mutating calls (same-file or cross-file) never deadlocks,
+/// non-ancestor calls on the same file never overlap, and every call
+/// either runs or is cleanly rejected as a cross-file cycle.
+#[hegel::test(test_cases = 50)]
+fn nested_mutators_on_shared_paths_never_deadlock_or_overlap(
+    tc: hegel::TestCase,
+) {
+    let files = ["a.txt", "b.txt"];
+    let top_count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let mut specs = Vec::new();
+    let mut expected_ids = Vec::new();
+    let mut all_same_file_children = true;
+    for i in 0..top_count {
+        let file = files[tc.draw(gs::integers::<usize>().max_value(1))];
+        let ms = tc.draw(gs::integers::<u64>().max_value(10));
+        let child_count = tc.draw(gs::integers::<usize>().max_value(3));
+        let parallel = tc.draw(gs::booleans());
+        let parent_id = format!("t{i}");
+        expected_ids.push(parent_id.clone());
+        let mut children = Vec::new();
+        for j in 0..child_count {
+            let cfile = if tc.draw(gs::booleans()) {
+                file
+            } else {
+                files[tc.draw(gs::integers::<usize>().max_value(1))]
+            };
+            if cfile != file {
+                all_same_file_children = false;
+            }
+            let cms = tc.draw(gs::integers::<u64>().max_value(6));
+            let cid = format!("t{i}/c{j}");
+            expected_ids.push(cid.clone());
+            children.push(json!({
+                "id": cid,
+                "file": cfile,
+                "ms": cms,
+            }));
+        }
+        specs.push(json!({
+            "id": parent_id,
+            "file": file,
+            "ms": ms,
+            "parallel": parallel,
+            "children": children,
+        }));
+    }
+
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let tool = NestedMutator::default();
+        let log = tool.log.clone();
+        let deadlocks = tool.deadlocks.clone();
+        let llm = ScriptedModel::new()
+            .turn(move |mut t| {
+                for spec in &specs {
+                    t = t.tool_call("nested_mutate", spec.clone());
+                }
+                t
+            })
+            .turn(|t| t.text("done"));
+        let agent = Agent::new(llm).tool(tool);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            agent.run("go", &store),
+        )
+        .await
+        .expect("nested mutators must never deadlock")
+        .unwrap();
+        assert_eq!(outcome.stop, heiko_agent::event::StopReason::Stop);
+
+        let ran = log.lock().unwrap().clone();
+        let rejected = deadlocks.lock().unwrap().clone();
+        if all_same_file_children {
+            assert!(
+                rejected.is_empty(),
+                "same-file nesting must never reject: {rejected:?}"
+            );
+        }
+        let mut accounted: Vec<String> = ran
+            .iter()
+            .map(|entry| entry.id.clone())
+            .chain(rejected)
+            .collect();
+        accounted.sort();
+        expected_ids.sort();
+        assert_eq!(accounted, expected_ids);
+
+        // No two unrelated (non-ancestor) mutations on the same file overlap.
+        let is_ancestor = |a: &str, b: &str| {
+            b.starts_with(a) && b.as_bytes().get(a.len()) == Some(&b'/')
+        };
+        for (i, a) in ran.iter().enumerate() {
+            for b in &ran[i + 1..] {
+                if a.file != b.file
+                    || is_ancestor(&a.id, &b.id)
+                    || is_ancestor(&b.id, &a.id)
+                {
+                    continue;
+                }
+                assert!(
+                    a.end <= b.start || b.end <= a.start,
+                    "unrelated mutations overlapped on {}: {a:?} vs {b:?}",
+                    a.file
+                );
+            }
+        }
+    });
+}
+
+/// Pin (found by `nested_mutators_on_shared_paths_never_deadlock_or_overlap`):
+/// `t0` holds `a.txt` and nests `b.txt`, while `t1` holds `b.txt` and nests
+/// `a.txt`. Cycle detection rejects the cycle-closing call cleanly instead
+/// of hanging forever.
+#[test]
+fn cross_file_nested_mutations_detect_deadlock_instead_of_hanging() {
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let tool = NestedMutator::default();
+        let deadlocks = tool.deadlocks.clone();
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "nested_mutate",
+                    json!({
+                        "id": "t0",
+                        "file": "a.txt",
+                        "ms": 10,
+                        "children": [
+                            { "id": "t0/c0", "file": "b.txt", "ms": 0 },
+                        ],
+                    }),
+                )
+                .tool_call(
+                    "nested_mutate",
+                    json!({
+                        "id": "t1",
+                        "file": "b.txt",
+                        "ms": 10,
+                        "children": [
+                            { "id": "t1/c0", "file": "a.txt", "ms": 0 },
+                        ],
+                    }),
+                )
+            })
+            .turn(|t| t.text("done"));
+        let agent = Agent::new(llm).tool(tool);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            agent.run("go", &store),
+        )
+        .await
+        .expect("AB-BA nested mutations must not deadlock")
+        .unwrap();
+        assert_eq!(outcome.stop, heiko_agent::event::StopReason::Stop);
+        assert!(
+            !deadlocks.lock().unwrap().is_empty(),
+            "one side of the AB-BA cycle must be rejected cleanly"
+        );
+    });
+}
+
+/// Pin: top-level `t0` mutates `a.txt` and spawns nested `t0/c0` mutating
+/// `a.txt` while top-level `t1` is queued behind `t0` on `a.txt`. Must not
+/// deadlock (`t0 -> t0/c0 -> t1 -> t0`) and `t1` must start only after `t0`
+/// finishes.
+#[test]
+fn nested_mutator_on_same_path_with_queued_sibling_does_not_deadlock() {
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let tool = NestedMutator::default();
+        let log = tool.log.clone();
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "nested_mutate",
+                    json!({
+                        "id": "t0",
+                        "file": "a.txt",
+                        "ms": 15,
+                        "children": [
+                            { "id": "t0/c0", "file": "a.txt", "ms": 5 },
+                            { "id": "t0/c1", "file": "a.txt", "ms": 5 },
+                        ],
+                        "parallel": true,
+                    }),
+                )
+                .tool_call(
+                    "nested_mutate",
+                    json!({ "id": "t1", "file": "a.txt", "ms": 0 }),
+                )
+            })
+            .turn(|t| t.text("done"));
+        let agent = Agent::new(llm).tool(tool);
+        tokio::time::timeout(Duration::from_secs(5), agent.run("go", &store))
+            .await
+            .expect("must not deadlock")
+            .unwrap();
+        let ran = log.lock().unwrap().clone();
+        let find = |id: &str| ran.iter().find(|m| m.id == id).unwrap().clone();
+        let t0 = find("t0");
+        let c0 = find("t0/c0");
+        let c1 = find("t0/c1");
+        let t1 = find("t1");
+        // Parallel siblings under t0 serialize cleanly on a.txt.
+        assert!(c1.start >= c0.end, "{c0:?} vs {c1:?}");
+        // Queued top-level sibling t1 waits until t0 (and its children) end.
+        assert!(t1.start >= t0.end, "{t0:?} vs {t1:?}");
+    });
+}
+
+/// Pin: cancelling a run interrupts a mutating call still waiting in the
+/// mutation queue behind a slow predecessor, without waiting for the
+/// predecessor's full duration.
+#[test]
+fn cancelled_mutator_waiting_on_slow_predecessor_stops_immediately() {
+    struct SlowThenMutate;
+    #[async_trait]
+    impl AgentTool for SlowThenMutate {
+        fn name(&self) -> &str {
+            "slow_mutate"
+        }
+        fn description(&self) -> &str {
+            "Mutates a file."
+        }
+        fn parameters(&self) -> &Value {
+            static SCHEMA: std::sync::OnceLock<Value> =
+                std::sync::OnceLock::new();
+            SCHEMA.get_or_init(|| json!({"type": "object"}))
+        }
+        fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
+            Some(args["file"].as_str()?.into())
+        }
+        async fn call(
+            &self,
+            args: Value,
+            ctx: ToolCtx,
+        ) -> Result<ToolOutput, ToolError> {
+            let ms = args["ms"].as_u64().unwrap_or(0);
+            tokio::select! {
+                () = ctx.cancel.cancelled() => {
+                    Err(ToolError::output(ToolOutput::text("cancelled")))
+                }
+                () = tokio::time::sleep(Duration::from_millis(ms)) => {
+                    Ok(ToolOutput::text("ok"))
+                }
+            }
+        }
+    }
+
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "slow_mutate",
+                    json!({ "file": "a.txt", "ms": 30_000 }),
+                )
+                .tool_call(
+                    "slow_mutate",
+                    json!({ "file": "a.txt", "ms": 0 }),
+                )
+            })
+            .turn(|t| t.text("never"));
+        let agent = Agent::new(llm).tool(SlowThenMutate);
+        let run = agent.start("go", &store);
+        let control = run.control();
+        let canceller = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            control.cancel();
+        });
+        let outcome =
+            tokio::time::timeout(Duration::from_secs(3), run.outcome())
+                .await
+                .expect("cancellation must unblock waiting mutator")
+                .unwrap();
+        canceller.await.unwrap();
+        assert_eq!(outcome.stop, heiko_agent::event::StopReason::Cancelled);
+    });
+}
+
+/// Pin: a panicking tool returns a tool error to the model instead of
+/// unwinding and crashing the entire runner task.
+#[test]
+fn panicking_tool_returns_error_instead_of_crashing_runner() {
+    struct Boom;
+    #[async_trait]
+    impl AgentTool for Boom {
+        fn name(&self) -> &str {
+            "boom"
+        }
+        fn description(&self) -> &str {
+            "Panics."
+        }
+        fn parameters(&self) -> &Value {
+            static SCHEMA: std::sync::OnceLock<Value> =
+                std::sync::OnceLock::new();
+            SCHEMA.get_or_init(|| json!({"type": "object"}))
+        }
+        async fn call(
+            &self,
+            _args: Value,
+            _ctx: ToolCtx,
+        ) -> Result<ToolOutput, ToolError> {
+            panic!("boom inside tool");
+        }
+    }
+
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let llm = ScriptedModel::new()
+            .turn(|t| t.tool_call("boom", json!({})))
+            .turn(|t| t.text("recovered"));
+        let agent = Agent::new(llm).tool(Boom);
+        let outcome = agent.run("go", &store).await.unwrap();
+        assert_eq!(outcome.stop, heiko_agent::event::StopReason::Stop);
+        assert_eq!(outcome.text, "recovered");
+    });
+}

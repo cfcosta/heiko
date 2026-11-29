@@ -82,9 +82,19 @@ pub(super) struct Batch {
     requests: mpsc::UnboundedSender<NestedRequest>,
     /// Each nested call's parent, for its updates' events.
     parents: HashMap<Arc<str>, Arc<str>>,
-    /// For each file a call changes, when the last call made to change
-    /// it ends: the next one waits for it (`AgentTool::mutates`).
-    mutations: HashMap<std::path::PathBuf, Ended>,
+    /// For each file a call changes, the active calls changing or waiting
+    /// to change it, in submission order (`AgentTool::mutates`).
+    mutations: HashMap<std::path::PathBuf, Vec<Mutation>>,
+    /// Active mutation-queue edges: `waiter -> holders` it waits for.
+    mutation_waits: HashMap<Arc<str>, Vec<Arc<str>>>,
+    /// Active parent-to-child edges: `parent -> active nested children`.
+    active_children: HashMap<Arc<str>, Vec<Arc<str>>>,
+}
+
+/// An active call that mutates a file.
+struct Mutation {
+    id: Arc<str>,
+    ended: Ended,
 }
 
 /// When a call ends, however it ends: its sender is dropped with its
@@ -101,6 +111,139 @@ impl Batch {
         {
             self.scopes.remove(&key);
         }
+    }
+
+    /// Removes wait-for bookkeeping once call `id` has finished.
+    fn release_waits(&mut self, id: &str) {
+        self.mutation_waits.remove(id);
+        self.active_children.remove(id);
+        if let Some(parent) = self.parents.get(id).cloned()
+            && let Some(children) = self.active_children.get_mut(&parent)
+        {
+            children.retain(|child| child.as_ref() != id);
+            if children.is_empty() {
+                self.active_children.remove(&parent);
+            }
+        }
+    }
+
+    /// Ancestors of `id`, nearest parent first.
+    fn ancestors(&self, id: &str) -> Vec<Arc<str>> {
+        let mut out = Vec::new();
+        let mut cur = id;
+        while let Some(parent) = self.parents.get(cur) {
+            out.push(parent.clone());
+            cur = parent;
+        }
+        out
+    }
+
+    /// Whether `candidate` is nested strictly under `ancestor`.
+    fn is_descendant(&self, candidate: &str, ancestor: &str) -> bool {
+        let mut cur = candidate;
+        while let Some(parent) = self.parents.get(cur) {
+            if parent.as_ref() == ancestor {
+                return true;
+            }
+            cur = parent;
+        }
+        false
+    }
+
+    /// Whether any call in `starts` transitively waits on `id` or an
+    /// ancestor of `id` via active mutation queues or nested children.
+    fn would_cycle(
+        &self,
+        id: &str,
+        ancestors: &[Arc<str>],
+        starts: &[Arc<str>],
+    ) -> bool {
+        let is_target = |node: &str| {
+            node == id || ancestors.iter().any(|anc| anc.as_ref() == node)
+        };
+        let mut seen: std::collections::HashSet<&str> =
+            std::collections::HashSet::new();
+        let mut stack: Vec<&str> =
+            starts.iter().map(Arc::as_ref).collect();
+        while let Some(node) = stack.pop() {
+            if is_target(node) {
+                return true;
+            }
+            if !seen.insert(node) {
+                continue;
+            }
+            if let Some(waits) = self.mutation_waits.get(node) {
+                stack.extend(waits.iter().map(Arc::as_ref));
+            }
+            if let Some(children) = self.active_children.get(node) {
+                stack.extend(children.iter().map(Arc::as_ref));
+            }
+        }
+        false
+    }
+
+    /// Registers a mutating call on `path`, returning the predecessors it
+    /// must wait for and the guard sender dropped when this call ends.
+    ///
+    /// If an ancestor already holds `path`, this call executes inside that
+    /// ancestor's turn: it waits only for earlier sibling descendants of
+    /// that nearest mutating ancestor, never for the ancestor itself or
+    /// external calls queued behind the ancestor. Returns `Err` if waiting
+    /// would form a cross-file cycle (e.g., A holds f1 and nests f2 while
+    /// B holds f2 and nests f1).
+    fn register_mutation(
+        &mut self,
+        path: std::path::PathBuf,
+        id: Arc<str>,
+    ) -> Result<(Vec<Ended>, oneshot::Sender<()>), String> {
+        let ancestors = self.ancestors(&id);
+        let owner = {
+            let entries = self.mutations.entry(path.clone()).or_default();
+            entries.retain(|entry| entry.ended.peek().is_none());
+            ancestors
+                .iter()
+                .find(|anc| entries.iter().any(|entry| &entry.id == *anc))
+                .cloned()
+        };
+        let entries = self.mutations.get(&path).expect("inserted above");
+        let predecessors: Vec<(Arc<str>, Ended)> = match owner {
+            Some(ref owner) => entries
+                .iter()
+                .filter(|entry| {
+                    !ancestors.contains(&entry.id)
+                        && self.is_descendant(&entry.id, owner)
+                })
+                .map(|entry| (entry.id.clone(), entry.ended.clone()))
+                .collect(),
+            None => entries
+                .iter()
+                .map(|entry| (entry.id.clone(), entry.ended.clone()))
+                .collect(),
+        };
+        let wait_ids: Vec<Arc<str>> =
+            predecessors.iter().map(|(pid, _)| pid.clone()).collect();
+        if !wait_ids.is_empty() && self.would_cycle(&id, &ancestors, &wait_ids)
+        {
+            return Err(format!(
+                "cannot mutate {}: another active call is already waiting on \
+                 this call's path",
+                path.display()
+            ));
+        }
+        if !wait_ids.is_empty() {
+            self.mutation_waits.insert(id.clone(), wait_ids);
+        }
+        let before: Vec<Ended> =
+            predecessors.into_iter().map(|(_, ended)| ended).collect();
+        let (ended, end) = oneshot::channel();
+        self.mutations
+            .get_mut(&path)
+            .expect("inserted above")
+            .push(Mutation {
+                id,
+                ended: futures_util::FutureExt::shared(end),
+            });
+        Ok((before, ended))
     }
 }
 
@@ -154,6 +297,8 @@ impl Runner {
             requests: requests_tx,
             parents: HashMap::new(),
             mutations: HashMap::new(),
+            mutation_waits: HashMap::new(),
+            active_children: HashMap::new(),
         };
         let mut skipped = Vec::new();
         self.launch(&mut groups, &mut batch, &mut skipped);
@@ -318,6 +463,7 @@ impl Runner {
             scope,
             result,
         } = finished;
+        batch.release_waits(&call.id);
         self.end_scope(batch, scope).await;
         let (mut output, is_error) = match result {
             Ok(output) => (output, false),
@@ -488,7 +634,7 @@ impl Runner {
                 workflow: self.workflow.clone(),
                 events: self.events.clone(),
                 children: self.children.clone(),
-                call: id,
+                call: id.clone(),
                 turn: batch.turn.clone(),
                 stored: self.last_seq.load(Ordering::SeqCst),
             }),
@@ -505,28 +651,53 @@ impl Runner {
         };
         let args = call.args.clone();
         let tool = tool.tool;
+        if let Origin::Nested { ref parent, .. } = origin {
+            batch
+                .active_children
+                .entry(parent.clone())
+                .or_default()
+                .push(id.clone());
+        }
         // A call that changes a file takes its place after the last one
         // made to change it, here, in the order the calls were made.
         let (before, ended) = match tool.mutates(&args) {
-            Some(path) => {
-                let (ended, end) = oneshot::channel();
-                let before = batch
-                    .mutations
-                    .insert(path, futures_util::FutureExt::shared(end));
-                (before, Some(ended))
-            }
-            None => (None, None),
+            Some(path) => match batch.register_mutation(path, id) {
+                Ok((before, ended)) => (before, Some(ended)),
+                Err(message) => {
+                    open.store(false, Ordering::SeqCst);
+                    batch.pending.push(Box::pin(async move {
+                        Finished {
+                            origin,
+                            call,
+                            scope: key,
+                            result: Err(ToolError::Message(message)),
+                        }
+                    }));
+                    return;
+                }
+            },
+            None => (Vec::new(), None),
         };
         // A task of its own, so it keeps running while the loop awaits a
         // hook: a hook may wait on what the call holds, as the Luau
         // plugins' hooks wait on the run state their tools hold.
         let running = Running(tokio::spawn(async move {
-            if let Some(before) = before {
-                // Ended, or dropped with its task: either lets this go.
-                let _ = before.await;
-            }
             let _ended = ended;
             let updates = ctx.updates.clone();
+            if !before.is_empty() {
+                let wait = futures_util::future::join_all(before);
+                tokio::select! {
+                    biased;
+                    () = ctx.cancel.cancelled() => {
+                        updates.close();
+                        open.store(false, Ordering::SeqCst);
+                        return Err(ToolError::output(ToolOutput::text(
+                            CANCELLED,
+                        )));
+                    }
+                    _ = wait => {}
+                }
+            }
             let result = tool.call(args, ctx).await;
             updates.close();
             open.store(false, Ordering::SeqCst);
@@ -555,9 +726,7 @@ impl std::future::Future for Running {
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Self::Output> {
         std::pin::Pin::new(&mut self.0).poll(cx).map(|joined| {
-            joined.unwrap_or_else(|error| {
-                std::panic::resume_unwind(error.into_panic())
-            })
+            joined.unwrap_or_else(|error| Err(ToolError::Join(error)))
         })
     }
 }

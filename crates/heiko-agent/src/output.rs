@@ -116,17 +116,25 @@ impl Spill {
 
     /// A new, empty file, never one already there.
     pub fn create(&self, extension: &str) -> io::Result<(PathBuf, File)> {
-        let path = self.dir.join(format!(
-            "{}-{:016x}.{extension}",
-            self.prefix,
-            unique()
-        ));
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        Ok((path, file))
+        loop {
+            let path = self.dir.join(format!(
+                "{}-{}.{extension}",
+                self.prefix,
+                unique()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+            {
+                Ok(file) => return Ok((path, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// A new file holding `bytes`.
@@ -138,13 +146,14 @@ impl Spill {
     }
 }
 
-/// A number no other call in this process gives, and unlikely in
-/// another's: the clock, the process id and a counter, mixed.
-fn unique() -> u128 {
+/// A hex token no other call in this process gives, and unlikely in
+/// another's: process id, clock nanos, and a monotonic counter kept in
+/// disjoint fields so they can never cancel out.
+fn unique() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
+        .map_or(0, |since| since.as_nanos()) as u64;
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-    nanos ^ (u128::from(std::process::id()) << 64) ^ u128::from(counter)
+    format!("{:08x}{:016x}{:016x}", std::process::id(), nanos, counter)
 }
