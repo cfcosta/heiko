@@ -45,7 +45,7 @@ pub use heiko_agents::{NAME, ROOT, SKILL};
 /// The host's clock and local days (heiko-clock), which chats' and Luau
 /// plugins' local times go by too.
 pub use heiko_clock as clock;
-use heiko_luau_plugins_host::runtime::{MANIFEST, Manifest, Root};
+use heiko_ui_plugin::luau::{MANIFEST, Manifest, Root};
 
 /// An agent's repository as a package (ADR 0051): `heiko.toml`, its entry
 /// `src/agent.luau`, required as `agent`, with its modules beside it and

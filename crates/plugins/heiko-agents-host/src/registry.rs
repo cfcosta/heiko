@@ -22,14 +22,10 @@ use heiko_agents::{
     Version,
     event::{Event, Kind},
 };
-use heiko_luau_plugins_host::runtime::{
-    Files,
-    MANIFEST,
-    Modules,
-    evaluate,
-    run_tests,
+use heiko_ui_plugin::{
+    luau::{CompiledPackage, LuauPackages, MANIFEST},
+    vcs::{Open, Repository, Vcs},
 };
-use heiko_ui_plugin::vcs::{Open, Repository, Vcs};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -75,8 +71,7 @@ pub struct Declaration {
 pub struct Live {
     pub commit: String,
     pub declared: Declared,
-    pub files: Files,
-    pub modules: Arc<Modules>,
+    pub package: Arc<dyn CompiledPackage>,
 }
 
 impl std::fmt::Debug for Live {
@@ -123,6 +118,9 @@ struct Shared {
     kept_path: PathBuf,
     /// Repository operations provided via `heiko.vcs` (ADR 0069).
     vcs: std::sync::OnceLock<Arc<dyn Vcs>>,
+    /// Luau package compilation/evaluation provided via `heiko.luau-packages`
+    /// (ADR 0069).
+    luau: std::sync::OnceLock<Arc<dyn LuauPackages>>,
     clock: Arc<dyn Clock>,
     agents: std::sync::RwLock<BTreeMap<String, Read>>,
     repos: Mutex<BTreeMap<String, Arc<dyn Repository>>>,
@@ -136,14 +134,16 @@ struct Shared {
 type Tell = Box<dyn Fn(&str, Event) + Send + Sync>;
 
 impl Registry {
-    /// A registry of the agents under `root`, opened through `vcs`,
-    /// keeping what it must across restarts at `kept`. `refresh` redraws
-    /// the catalog; `failed` takes the event an agent hears when a
-    /// version of it fails. Empty until it reads the agents' trunks.
+    /// A registry of the agents under `root`, opened through `vcs` and
+    /// compiled through `luau`, keeping what it must across restarts at
+    /// `kept`. `refresh` redraws the catalog; `failed` takes the event
+    /// an agent hears when a version of it fails. Empty until it reads
+    /// the agents' trunks.
     pub fn at(
         root: PathBuf,
         kept: PathBuf,
         vcs: Option<Arc<dyn Vcs>>,
+        luau: Option<Arc<dyn LuauPackages>>,
         clock: Arc<dyn Clock>,
         refresh: impl Fn() + Send + Sync + 'static,
         failed: impl Fn(&str, Event) + Send + Sync + 'static,
@@ -152,10 +152,15 @@ impl Registry {
         if let Some(vcs) = vcs {
             let _ = cell.set(vcs);
         }
+        let luau_cell = std::sync::OnceLock::new();
+        if let Some(luau) = luau {
+            let _ = luau_cell.set(luau);
+        }
         Self(Arc::new(Shared {
             root,
             kept_path: kept,
             vcs: cell,
+            luau: luau_cell,
             clock,
             agents: std::sync::RwLock::default(),
             repos: Mutex::default(),
@@ -167,6 +172,11 @@ impl Registry {
     /// Binds [`Vcs`] once `HostHalf::provide` has run (ADR 0069).
     pub fn bind_vcs(&self, vcs: Arc<dyn Vcs>) {
         let _ = self.0.vcs.set(vcs);
+    }
+
+    /// Binds [`LuauPackages`] once `HostHalf::provide` has run (ADR 0069).
+    pub fn bind_luau(&self, luau: Arc<dyn LuauPackages>) {
+        let _ = self.0.luau.set(luau);
     }
 
     /// Every agent as last read, by name.
@@ -259,7 +269,7 @@ impl Registry {
         repo: &dyn Repository,
         trunk: &str,
     ) {
-        let tried = try_commit(name, repo, trunk).await;
+        let tried = try_commit(name, repo, trunk, self.0.luau.get()).await;
         let mut kept = read_kept(&self.0.kept_path).await;
         let mut agent_kept = kept.get(name).cloned().unwrap_or_default();
         let mut read = self
@@ -300,7 +310,9 @@ impl Registry {
                     && let Some(commit) = agent_kept.live.clone()
                     && commit != trunk
                 {
-                    let earlier = try_commit(name, repo, &commit).await;
+                    let earlier =
+                        try_commit(name, repo, &commit, self.0.luau.get())
+                            .await;
                     if let (Some(version), Some(live)) =
                         (earlier.version, earlier.live)
                     {
@@ -348,7 +360,12 @@ struct Tried {
 }
 
 /// Reads `name`'s folder at `commit`, loads it and runs its tests.
-async fn try_commit(name: &str, repo: &dyn Repository, commit: &str) -> Tried {
+async fn try_commit(
+    name: &str,
+    repo: &dyn Repository,
+    commit: &str,
+    luau: Option<&Arc<dyn LuauPackages>>,
+) -> Tried {
     let paths = repo.files_under(commit, "").await.unwrap_or_default();
     let summary = repo
         .description_of(commit)
@@ -380,7 +397,15 @@ async fn try_commit(name: &str, repo: &dyn Repository, commit: &str) -> Tried {
         live: false,
         error: None,
     };
-    let loaded = match load(name, &paths).await {
+    let Some(luau) = luau else {
+        version.error = Some("no Luau runtime bound".to_owned());
+        return Tried {
+            version: Some(version),
+            live: None,
+            purpose,
+        };
+    };
+    let loaded = match load(name, &paths, luau.as_ref()).await {
         Ok(loaded) => loaded,
         Err(error) => {
             version.error = Some(error);
@@ -391,10 +416,8 @@ async fn try_commit(name: &str, repo: &dyn Repository, commit: &str) -> Tried {
             };
         }
     };
-    let (files, modules, declared) = loaded;
-    version.tests =
-        run_tests(name, modules.clone(), &files, CancellationToken::new())
-            .await;
+    let (package, declared) = loaded;
+    version.tests = package.run_tests(name, CancellationToken::new()).await;
     let failed = version.tests.iter().filter(|test| !test.passed).count();
     if failed > 0 {
         version.error = Some(match failed {
@@ -412,8 +435,7 @@ async fn try_commit(name: &str, repo: &dyn Repository, commit: &str) -> Tried {
         live: Some(Live {
             commit: commit.to_owned(),
             declared,
-            files,
-            modules,
+            package,
         }),
         purpose,
     }
@@ -424,30 +446,26 @@ async fn try_commit(name: &str, repo: &dyn Repository, commit: &str) -> Tried {
 async fn load(
     name: &str,
     paths: &[(String, Vec<u8>)],
-) -> Result<(Files, Arc<Modules>, Declared), String> {
-    let files = Files::from_paths(paths, AGENT)?;
-    let modules = Arc::new(files.modules_async().await?);
+    luau: &dyn LuauPackages,
+) -> Result<(Arc<dyn CompiledPackage>, Declared), String> {
+    let package = luau.compile(paths, AGENT).await?;
     let script = "local heiko = require(\"heiko\")\n\
                   return heiko._describe_agent(require(\"agent\"))\n";
-    let value = evaluate(
-        name,
-        modules.clone(),
-        script.into(),
-        DESCRIBE_LIMIT,
-        CancellationToken::new(),
-    )
-    .await?;
-    let entry = files.entry().to_owned();
+    let value = package
+        .evaluate(name, script.into(), DESCRIBE_LIMIT, CancellationToken::new())
+        .await?;
+    let entry = package.entry().to_owned();
+    let manifest = package.manifest();
     let mut declared: Declared = serde_json::from_value(value)
         .map_err(|error| format!("{entry}: {error}"))?;
-    if files.manifest.name != name {
+    if manifest.name != name {
         return Err(format!(
             "{MANIFEST}: the agent is named `{}`, but its repository is `{name}`",
-            files.manifest.name
+            manifest.name
         ));
     }
-    declared.name.clone_from(&files.manifest.name);
-    declared.description.clone_from(&files.manifest.description);
+    declared.name.clone_from(&manifest.name);
+    declared.description.clone_from(&manifest.description);
     for trigger in &declared.triggers {
         let checked = match &trigger.kind {
             TriggerKind::Schedule { .. } => {
@@ -462,7 +480,7 @@ async fn load(
             format!("{entry}: trigger `{}`: {error}", trigger.name)
         })?;
     }
-    Ok((files, modules, declared))
+    Ok((package, declared))
 }
 
 /// The event an agent hears when `version` of it failed: what failed,

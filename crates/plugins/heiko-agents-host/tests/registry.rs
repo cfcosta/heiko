@@ -92,6 +92,7 @@ fn open(home: &Path) -> (Registry, Told) {
         Some(Arc::new(JjVcs {
             identity: Identity::default(),
         })),
+        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime)),
         Arc::new(FakeClock::new(1_000, 0)),
         || {},
         move |agent, event| {

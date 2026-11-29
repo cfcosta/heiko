@@ -1195,6 +1195,7 @@ impl UiPlugin for LuauPluginsUi {
                 heiko_ui_plugin::services::names::TURN_HOOKS,
                 heiko_decide::SERVICE,
             ])
+            .provides(&[heiko_ui_plugin::services::names::LUAU_PACKAGES])
     }
 
     /// The plugins repository (ADR 0027): one, made the first time heiko

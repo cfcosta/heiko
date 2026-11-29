@@ -22,9 +22,9 @@ heiko-agent.workspace = true
 heiko-agents.workspace = true
 # heiko's TLS, which a `wss` stream dials through.
 heiko-ai.workspace = true
-# An agent's folder is read, built and tested as a Luau plugin's is.
+# An agent's folder is read, built and tested as a Luau plugin's is,
+# via heiko-ui-plugin::luau::LuauPackages (ADR 0069).
 heiko-luau-plugins.workspace = true
-heiko-luau-plugins-host.workspace = true
 # heiko's HTTP client and secret store, which an agent's requests name keys from.
 heiko-net.workspace = true
 # Whose records an agent's artifact grants are.
@@ -44,6 +44,7 @@ heiko-clock.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
+heiko-luau-plugins-host.workspace = true
 heiko-vcs-host.workspace = true
 regex.workspace = true
 heiko-testing.workspace = true

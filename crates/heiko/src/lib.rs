@@ -56,3 +56,96 @@ pub fn install() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeSet,
+        path::{Path, PathBuf},
+    };
+
+    fn workspace_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/")
+            .parent()
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    fn dependency_names(manifest: &Path) -> BTreeSet<String> {
+        let text = std::fs::read_to_string(manifest)
+            .unwrap_or_else(|e| panic!("read {}: {e}", manifest.display()));
+        let parsed: toml::Value = toml::from_str(&text)
+            .unwrap_or_else(|e| panic!("parse {}: {e}", manifest.display()));
+        parsed
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .map(|table| table.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn plugin_crates(root: &Path) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for entry in std::fs::read_dir(root.join("crates/plugins")).unwrap() {
+            let entry = entry.unwrap();
+            let manifest = entry.path().join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            let parsed: toml::Value = toml::from_str(&text).unwrap();
+            if let Some(name) = parsed
+                .get("package")
+                .and_then(|pkg| pkg.get("name"))
+                .and_then(toml::Value::as_str)
+            {
+                names.insert(name.to_owned());
+            }
+        }
+        names
+    }
+
+    /// Pin (ADR 0069): `heiko-ui` is plugin-agnostic and must not depend on
+    /// any crate under `crates/plugins/` in `[dependencies]`.
+    #[test]
+    fn heiko_ui_depends_on_no_plugin_crates() {
+        let root = workspace_root();
+        let plugins = plugin_crates(&root);
+        let ui_deps = dependency_names(&root.join("crates/heiko-ui/Cargo.toml"));
+        let leaked: Vec<&String> = ui_deps.intersection(&plugins).collect();
+        assert!(
+            leaked.is_empty(),
+            "heiko-ui [dependencies] must not depend on plugin crates: \
+             {leaked:?}"
+        );
+    }
+
+    /// Pin (ADR 0069): no `*-host` plugin crate may depend on another
+    /// `*-host` plugin crate in `[dependencies]`; cross-plugin coordination
+    /// goes through `heiko-ui-plugin` service traits.
+    #[test]
+    fn host_plugin_crates_never_depend_on_sibling_host_plugin_crates() {
+        let root = workspace_root();
+        let host_crates: BTreeSet<String> = plugin_crates(&root)
+            .into_iter()
+            .filter(|name| name.ends_with("-host"))
+            .collect();
+        assert!(!host_crates.is_empty());
+
+        let mut violations = Vec::new();
+        for crate_name in &host_crates {
+            let manifest =
+                root.join("crates/plugins").join(crate_name).join("Cargo.toml");
+            let deps = dependency_names(&manifest);
+            for dep in deps.intersection(&host_crates) {
+                violations.push(format!("{crate_name} -> {dep}"));
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "host plugin crates must not depend on sibling host crates: \
+             {violations:?}"
+        );
+    }
+}

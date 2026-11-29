@@ -17,6 +17,82 @@ use heiko_ui_plugin::{HostCx, HostHalf, Link, PluginInfo, RepoCtx, RunCtx};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LuauPluginsHost;
 
+/// `heiko.luau-packages` service implementation backed by `crate::runtime`
+/// (ADR 0069).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LuauPackageRuntime;
+
+struct LoadedPackage {
+    files: crate::runtime::Files,
+    modules: std::sync::Arc<crate::runtime::Modules>,
+}
+
+impl heiko_ui_plugin::luau::CompiledPackage for LoadedPackage {
+    fn entry(&self) -> &str {
+        self.files.entry()
+    }
+
+    fn manifest(&self) -> &heiko_ui_plugin::luau::Manifest {
+        &self.files.manifest
+    }
+
+    fn evaluate<'a>(
+        &'a self,
+        name: &'a str,
+        script: String,
+        limit: std::time::Duration,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            crate::runtime::evaluate(
+                name,
+                self.modules.clone(),
+                script,
+                limit,
+                cancel,
+            )
+            .await
+        })
+    }
+
+    fn run_tests<'a>(
+        &'a self,
+        name: &'a str,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        Vec<heiko_ui_plugin::luau::TestResult>,
+    > {
+        Box::pin(async move {
+            crate::runtime::run_tests(
+                name,
+                self.modules.clone(),
+                &self.files,
+                cancel,
+            )
+            .await
+        })
+    }
+}
+
+impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
+    fn compile<'a>(
+        &'a self,
+        paths: &'a [(String, Vec<u8>)],
+        root: heiko_ui_plugin::luau::Root,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        Result<std::sync::Arc<dyn heiko_ui_plugin::luau::CompiledPackage>, String>,
+    > {
+        Box::pin(async move {
+            let files = crate::runtime::Files::from_paths(paths, root)?;
+            let modules = std::sync::Arc::new(files.modules_async().await?);
+            Ok(std::sync::Arc::new(LoadedPackage { files, modules })
+                as std::sync::Arc<dyn heiko_ui_plugin::luau::CompiledPackage>)
+        })
+    }
+}
+
 /// The versions one run has active, with the person's settings: trunk's,
 /// or for a run in the plugins repository, its workspace's where they
 /// may be.
@@ -269,6 +345,21 @@ impl HostHalf for LuauPluginsHost {
             }
         });
         host.track_task(task.abort_handle());
+    }
+
+    /// Offers the Luau package compiler/evaluator service so sibling host
+    /// halves (such as `heiko-agents-host`) stay decoupled from
+    /// `heiko-luau-plugins-host` (ADR 0069).
+    fn provide(
+        &self,
+        _host: &Self::Host,
+        services: &mut heiko_ui_plugin::Provide<'_>,
+    ) {
+        services.offer(
+            heiko_ui_plugin::services::names::LUAU_PACKAGES,
+            std::sync::Arc::new(LuauPackageRuntime)
+                as std::sync::Arc<dyn heiko_ui_plugin::luau::LuauPackages>,
+        );
     }
 
     /// Fills the slots a Luau plugin may fill with stand-ins that ask

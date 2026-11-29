@@ -18,6 +18,7 @@ use heiko_ui_plugin::{
     HostRecord,
     ResourceWatch,
     WatchError,
+    luau::LuauPackages,
     registry::HostFuture,
     vcs::Vcs,
 };
@@ -126,6 +127,12 @@ pub trait Env: Send + Sync {
     fn vcs(&self) -> Option<Arc<dyn Vcs>> {
         None
     }
+
+    /// Luau package compilation and evaluation (`heiko.luau-packages`,
+    /// ADR 0069), when bound.
+    fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
+        None
+    }
 }
 
 /// The host's [`Env`], over what it gives every plugin.
@@ -133,6 +140,7 @@ pub struct HostEnv {
     cx: HostCx,
     grants: OnceLock<ArtifactGrants>,
     vcs: OnceLock<Arc<dyn Vcs>>,
+    luau_packages: OnceLock<Arc<dyn LuauPackages>>,
 }
 
 impl HostEnv {
@@ -145,7 +153,18 @@ impl HostEnv {
         if let Some(service) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
             let _ = vcs.set(service);
         }
-        Self { cx, grants, vcs }
+        let luau_packages = OnceLock::new();
+        if let Some(service) =
+            cx.services.get::<Arc<dyn LuauPackages>>().cloned()
+        {
+            let _ = luau_packages.set(service);
+        }
+        Self {
+            cx,
+            grants,
+            vcs,
+            luau_packages,
+        }
     }
 }
 
@@ -156,6 +175,10 @@ impl Env for HostEnv {
 
     fn vcs(&self) -> Option<Arc<dyn Vcs>> {
         self.vcs.get().cloned()
+    }
+
+    fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
+        self.luau_packages.get().cloned()
     }
 
     fn settings(&self, agent: &str) -> Settings {
@@ -270,6 +293,11 @@ impl Env for HostEnv {
         }
         if let Some(service) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
             let _ = self.vcs.set(service);
+        }
+        if let Some(service) =
+            cx.services.get::<Arc<dyn LuauPackages>>().cloned()
+        {
+            let _ = self.luau_packages.set(service);
         }
     }
 

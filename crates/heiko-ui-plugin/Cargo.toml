@@ -20,6 +20,7 @@ heiko-store.workspace = true
 heiko-ui-data.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true
+toml.workspace = true
 uuid.workspace = true
 
 [features]

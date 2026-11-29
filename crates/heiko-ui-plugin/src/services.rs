@@ -46,9 +46,12 @@ pub mod names {
     pub const APP: &str = "heiko.app";
     /// Repository operations (`Arc<dyn crate::vcs::Vcs>`, ADR 0069).
     pub const VCS: &str = "heiko.vcs";
+    /// Luau package compilation and evaluation
+    /// (`Arc<dyn crate::luau::LuauPackages>`, ADR 0069).
+    pub const LUAU_PACKAGES: &str = "heiko.luau-packages";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 15] = [
+    pub const ALL: [&str; 16] = [
         WORKSPACE_DIR,
         SKILLS_DIR,
         TURN_HOOKS,
@@ -64,6 +67,7 @@ pub mod names {
         IDENTITY,
         APP,
         VCS,
+        LUAU_PACKAGES,
     ];
 }
 

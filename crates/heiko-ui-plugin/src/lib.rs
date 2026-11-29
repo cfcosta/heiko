@@ -36,6 +36,7 @@ pub mod host;
 pub mod jobs;
 pub mod kinds;
 pub mod loop_;
+pub mod luau;
 pub mod manifest;
 pub mod model;
 pub mod notify;

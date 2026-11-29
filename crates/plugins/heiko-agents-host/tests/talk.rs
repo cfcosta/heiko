@@ -134,6 +134,12 @@ impl Env for HostEnv {
         }))
     }
 
+    fn luau_packages(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
+        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+    }
+
     fn secrets(&self, agent: &str) -> SecretStore {
         let store = self.0.secrets.get().expect("the fixture sets it").clone();
         SecretStore::of_agent(

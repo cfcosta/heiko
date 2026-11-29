@@ -153,6 +153,9 @@ pub fn service(name: &str) -> Option<Luau> {
         names::VCS => Luau::Excluded(
             "the host's own repository service, used by host halves to read and commit trunks",
         ),
+        names::LUAU_PACKAGES => Luau::Excluded(
+            "the host's own Luau package compiler/runner service, used by host halves to evaluate packages",
+        ),
         names::TURN_HOOKS => Luau::Hook("turn_end"),
         names::RUN_COMMANDS
         | names::RUN_WAKE

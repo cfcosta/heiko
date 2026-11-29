@@ -46,3 +46,6 @@ ashpd = { version = "0.13", default-features = false, features = [
   "async-io",
   "settings",
 ] }
+
+[dev-dependencies]
+toml.workspace = true

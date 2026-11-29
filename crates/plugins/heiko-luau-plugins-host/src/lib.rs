@@ -36,7 +36,7 @@ pub mod slots;
 pub mod store;
 pub mod testing;
 
-pub use half::LuauPluginsHost;
+pub use half::{LuauPackageRuntime, LuauPluginsHost};
 // What a plugin declares, from the interface half, by the paths the
 // host half has always used.
 use heiko_luau_plugins::{

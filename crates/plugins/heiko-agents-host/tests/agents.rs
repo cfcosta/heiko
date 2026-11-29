@@ -168,6 +168,12 @@ impl Env for Host {
         }))
     }
 
+    fn luau_packages(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
+        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+    }
+
     fn grant<'a>(
         &'a self,
         run: &'a str,

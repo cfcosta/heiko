@@ -39,8 +39,7 @@ use heiko_agents::{
     TriggerKind,
     event::{Batch, Event, Kind},
 };
-use heiko_luau_plugins_host::runtime::{evaluate, long_string};
-use heiko_ui_plugin::{By, HostCx, PluginHost, Turn};
+use heiko_ui_plugin::{By, HostCx, PluginHost, Turn, luau::long_string};
 use tokio::{
     sync::{Mutex, mpsc},
     task::JoinSet,
@@ -214,6 +213,9 @@ impl Agents {
         if let Some(vcs) = self.0.env.vcs() {
             self.0.registry.bind_vcs(vcs);
         }
+        if let Some(luau) = self.0.env.luau_packages() {
+            self.0.registry.bind_luau(luau);
+        }
     }
     /// The agents under `root`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
@@ -246,6 +248,7 @@ impl Agents {
             root.clone(),
             dir.join("versions.json"),
             env.vcs(),
+            env.luau_packages(),
             clock.clone(),
             move || refresher.refresh(),
             move |agent, event| {
@@ -683,14 +686,10 @@ impl Agents {
             trigger = long_string(trigger),
             result = long_string(&result),
         );
-        let found = evaluate(
-            agent,
-            live.modules.clone(),
-            script,
-            ITEMS_LIMIT,
-            CancellationToken::new(),
-        )
-        .await?;
+        let found = live
+            .package
+            .evaluate(agent, script, ITEMS_LIMIT, CancellationToken::new())
+            .await?;
         poll::items(found)
     }
 

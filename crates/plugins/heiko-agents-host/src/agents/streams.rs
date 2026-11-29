@@ -354,14 +354,10 @@ impl Agents {
             frame = long_string(&frame),
             state = long_string(&state),
         );
-        let parsed = evaluate(
-            agent,
-            live.modules.clone(),
-            script,
-            PARSE_LIMIT,
-            CancellationToken::new(),
-        )
-        .await?;
+        let parsed = live
+            .package
+            .evaluate(agent, script, PARSE_LIMIT, CancellationToken::new())
+            .await?;
         let state = parsed.get("state").cloned().unwrap_or_else(|| json!({}));
         let event = match parsed.get("event") {
             None | Some(Value::Null) => None,
