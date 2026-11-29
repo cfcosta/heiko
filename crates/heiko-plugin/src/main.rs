@@ -435,7 +435,7 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
             }
         }
     }
-    timings::keep(took);
+    timings::keep_async(took).await;
     match tree {
         Some(tree) => tree.finish(),
         None => println!("{}", json!(found)),
@@ -475,17 +475,21 @@ mod timings {
 
     /// Keeps `took` over what was kept. A cache: when it cannot be
     /// written, the next run orders its tests by what they ask for.
-    pub fn keep(took: Vec<(String, u64)>) {
+    pub async fn keep_async(took: Vec<(String, u64)>) {
         let Some(path) = path() else {
             return;
         };
-        let mut kept = read();
+        let mut kept: HashMap<String, u64> = tokio::fs::read(&path)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         kept.extend(took);
         if let (Some(dir), Ok(text)) =
             (path.parent(), serde_json::to_vec(&kept))
         {
-            let _ = std::fs::create_dir_all(dir);
-            let _ = std::fs::write(path, text);
+            let _ = tokio::fs::create_dir_all(dir).await;
+            let _ = tokio::fs::write(path, text).await;
         }
     }
 }

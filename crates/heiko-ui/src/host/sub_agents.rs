@@ -90,12 +90,18 @@ impl Host {
             .any(|agents| agents.is_running(run))
     }
 
-    /// Whether `run` is a sub-agent whose end went by, while its work
-    /// is checked.
-    pub(super) fn sub_agent_ending(&self, run: &RunId) -> bool {
-        self.all_sub_agents()
-            .iter()
-            .any(|agents| agents.is_ending(run))
+    /// Waits for `run` if it is a sub-agent whose end went by while its
+    /// work is checked. Returns whether it waited.
+    pub(super) async fn settle_sub_agent(&self, run: &RunId) -> bool {
+        let Some(agents) = self
+            .all_sub_agents()
+            .into_iter()
+            .find(|agents| agents.is_ending(run))
+        else {
+            return false;
+        };
+        let _ = agents.ended(run).await;
+        true
     }
 
     /// How to steer `run`, a sub-agent still running.

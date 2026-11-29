@@ -13,17 +13,13 @@
 use std::{
     fmt::Write as _,
     io::{IsTerminal, Write as _},
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread::JoinHandle,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use heiko_luau_plugins::{TestKind, TestResult};
 use heiko_luau_plugins_host::runtime::{Progress, Step};
+use tokio::task::AbortHandle;
 
 /// How the tree is shown.
 #[derive(Debug, Clone, Copy)]
@@ -53,8 +49,7 @@ impl Look {
 /// The tree being printed, as the packages' tests run.
 pub struct Tree {
     state: Arc<Mutex<State>>,
-    stop: Arc<AtomicBool>,
-    ticker: Option<JoinHandle<()>>,
+    ticker: Option<AbortHandle>,
 }
 
 impl Tree {
@@ -75,23 +70,28 @@ impl Tree {
             shrinks: 0,
             properties: false,
         }));
-        let stop = Arc::new(AtomicBool::new(false));
-        let ticker = look.live.then(|| {
-            let (state, stop) = (state.clone(), stop.clone());
-            std::thread::spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(TICK);
-                    let mut state = state.lock().expect("not poisoned");
-                    state.frame += 1;
-                    state.redraw();
-                }
+        let ticker = look
+            .live
+            .then(|| {
+                tokio::runtime::Handle::try_current().ok().map(|runtime| {
+                    let state = state.clone();
+                    runtime
+                        .spawn(async move {
+                            let mut ticks = tokio::time::interval(TICK);
+                            ticks.tick().await;
+                            loop {
+                                ticks.tick().await;
+                                let mut state =
+                                    state.lock().expect("not poisoned");
+                                state.frame += 1;
+                                state.redraw();
+                            }
+                        })
+                        .abort_handle()
+                })
             })
-        });
-        Self {
-            state,
-            stop,
-            ticker,
-        }
+            .flatten();
+        Self { state, ticker }
     }
 
     /// Begins the package `name`: where its tests' progress goes.
@@ -120,22 +120,24 @@ impl Tree {
     /// Tells every failure again, and the summary.
     pub fn finish(mut self) {
         self.stop_ticker();
-        let state = self.state.lock().expect("not poisoned");
-        let mut out = String::new();
-        for failure in &state.failures {
+        let out = {
+            let state = self.state.lock().expect("not poisoned");
+            let mut out = String::new();
+            for failure in &state.failures {
+                out.push('\n');
+                out.push_str(&state.recap(failure));
+            }
             out.push('\n');
-            out.push_str(&state.recap(failure));
-        }
-        out.push('\n');
-        out.push_str(&state.summary());
+            out.push_str(&state.summary());
+            out
+        };
         print!("{out}");
         let _ = std::io::stdout().flush();
     }
 
     fn stop_ticker(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
         if let Some(ticker) = self.ticker.take() {
-            let _ = ticker.join();
+            ticker.abort();
         }
     }
 }

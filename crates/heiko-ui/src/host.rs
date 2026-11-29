@@ -210,6 +210,9 @@ pub struct Host {
     /// Each run going on: how to steer and cancel it, and whether its
     /// end went by.
     runs: Arc<Mutex<HashMap<RunId, Going>>>,
+    /// Notified whenever a run finishes ending and is removed from `runs`
+    /// ([`Host::settle`]).
+    settled: Arc<tokio::sync::Notify>,
     /// Each repository's main chat's sub-agents, which run beside it
     /// and outlive its turns (ADR 0026), by repository.
     sub_agents: Mutex<HashMap<String, SubAgents>>,
@@ -537,6 +540,7 @@ impl Host {
             jobs: Arc::default(),
             plugin_jobs,
             runs: Arc::default(),
+            settled: Arc::default(),
             sub_agents: Mutex::default(),
             unread: Arc::default(),
             events,
@@ -755,14 +759,21 @@ impl Host {
     /// with it. A run still working is not waited on.
     async fn settle(&self, run: &RunId) {
         loop {
-            let ending = matches!(
+            // Register the waiter before inspecting `self.runs` so a
+            // removal right after the check cannot miss the wakeup.
+            let notified = self.settled.notified();
+            let run_ending = matches!(
                 self.runs.lock().expect("not poisoned").get(run),
                 Some(going) if going.is_ending()
-            ) || self.sub_agent_ending(run);
-            if !ending || !self.is_running(run) {
-                return;
+            );
+            if run_ending {
+                notified.await;
+                continue;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if self.settle_sub_agent(run).await {
+                continue;
+            }
+            return;
         }
     }
 
@@ -1561,6 +1572,7 @@ impl Host {
             .insert(id.clone(), Going::live(run.control()));
         let events = self.events.clone();
         let runs = self.runs.clone();
+        let settled = self.settled.clone();
         let idle = self.idle.clone();
         let (stored, on_stored) = tokio::sync::oneshot::channel();
         let mut stored = Some(stored);
@@ -1610,6 +1622,7 @@ impl Host {
                 Host::run_ended(&idle, &id, outcome.request);
             }
             runs.lock().expect("not poisoned").remove(&id);
+            settled.notify_waiters();
         });
         (id, Started(Some(on_stored)))
     }

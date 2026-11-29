@@ -32,7 +32,10 @@ use rustix::{
     pty::OpenptFlags,
     termios::Winsize,
 };
-use tokio::{io::unix::AsyncFd, sync::mpsc};
+use tokio::{
+    io::{Interest, unix::AsyncFd},
+    sync::mpsc,
+};
 
 use crate::{
     error::Error,
@@ -336,12 +339,21 @@ impl Command {
         rustix::io::ioctl_fionbio(&master, true).map_err(io::Error::from)?;
         let input = self
             .interactive
-            .then(|| master.try_clone().map(|fd| Input(Arc::new(fd))))
+            .then(|| {
+                let fd = master.try_clone()?;
+                // SAFETY: `fd` is an `OwnedFd` owned by the `AsyncFd` until
+                // dropped, so its descriptor stays open and unchanged.
+                let async_fd =
+                    unsafe { AsyncFd::register_with_interest(fd, Interest::WRITABLE) }
+                        .map_err(io::Error::from)?;
+                Ok::<_, io::Error>(Input(Arc::new(async_fd)))
+            })
             .transpose()?;
         // SAFETY: `master` is an `OwnedFd` the `AsyncFd` owns from here
         // on, so its descriptor stays open and the same until it drops.
         let master =
-            unsafe { AsyncFd::register(master) }.map_err(io::Error::from)?;
+            unsafe { AsyncFd::register_with_interest(master, Interest::READABLE) }
+                .map_err(io::Error::from)?;
 
         let (to_terminal, from_reader) = std_mpsc::channel();
         let (events, receiver) = mpsc::unbounded_channel();
@@ -381,20 +393,22 @@ pub struct Run {
 /// Cloneable and `Send`. Writing after the program is gone fails or is
 /// dropped.
 #[derive(Debug, Clone)]
-pub struct Input(Arc<OwnedFd>);
+pub struct Input(Arc<AsyncFd<OwnedFd>>);
 
 impl Input {
-    /// Writes all of `bytes` to the terminal, waiting while its input
-    /// queue is full.
+    /// Writes all of `bytes` to the terminal, waiting for readiness while
+    /// its input queue is full.
     pub async fn write(&self, mut bytes: &[u8]) -> io::Result<()> {
         while !bytes.is_empty() {
-            match rustix::io::write(&*self.0, bytes) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(n) => bytes = &bytes[n..],
-                Err(rustix::io::Errno::AGAIN) => {
-                    tokio::time::sleep(Duration::from_millis(2)).await;
-                }
-                Err(error) => return Err(error.into()),
+            let mut guard = self.0.writable().await?;
+            match guard.try_io(|inner| {
+                rustix::io::write(inner.get_ref(), bytes)
+                    .map_err(io::Error::from)
+            }) {
+                Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(Ok(n)) => bytes = &bytes[n..],
+                Ok(Err(error)) => return Err(error),
+                Err(_would_block) => continue,
             }
         }
         Ok(())
