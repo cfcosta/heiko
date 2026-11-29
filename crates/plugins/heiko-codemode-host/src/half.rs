@@ -79,15 +79,9 @@ impl HostHalf for CodemodeHost {
                     run,
                     request_id,
                     decision,
-                } => {
-                    let cx = cx.clone();
-                    tokio::task::spawn_blocking(move || {
-                        approve_or_decline(&cx, &run, &request_id, decision)
-                    })
+                } => approve_or_decline(cx, &run, &request_id, decision)
                     .await
-                    .map_err(|error| error.to_string())?
-                    .map_err(|error| format!("Promotion: {error}"))
-                }
+                    .map_err(|error| format!("Promotion: {error}")),
             }
         }
         .await;
@@ -99,13 +93,9 @@ impl HostHalf for CodemodeHost {
 }
 
 /// Decides a promotion request, under the repository's manifest lock.
-/// Blocks: it holds a file lock across its reads of the store, so it
-/// runs in `spawn_blocking` (ADR 0028).
-#[allow(
-    clippy::disallowed_methods,
-    reason = "runs in spawn_blocking, holding a file lock across its store reads (ADR 0028)"
-)]
-fn approve_or_decline(
+/// Acquires and mutates the file lock in `spawn_blocking`, while holding
+/// the `Send` lock file across async store reads and writes.
+async fn approve_or_decline(
     cx: &HostCx,
     run: &RunId,
     request_id: &str,
@@ -114,8 +104,9 @@ fn approve_or_decline(
     use heiko_ui_plugin::{HOST_RECORD, HostRecord};
 
     let host_records = cx
-        .runtime
-        .block_on(cx.store.plugin_entries_everywhere(HOST_RECORD))
+        .store
+        .plugin_entries_everywhere(HOST_RECORD)
+        .await
         .map_err(|error| error.to_string())?;
     let own_hosts: Vec<_> = host_records
         .iter()
@@ -133,10 +124,15 @@ fn approve_or_decline(
         repo.dir.join("codemode-modules"),
     );
     // Serialize the Store decision check and manifest mutation across hosts.
-    let manifest_lock = repository.lock_manifest()?;
+    let repo_for_lock = repository.clone();
+    let manifest_lock =
+        tokio::task::spawn_blocking(move || repo_for_lock.lock_manifest())
+            .await
+            .map_err(|error| error.to_string())??;
     let raw_records = cx
-        .runtime
-        .block_on(cx.store.records(&run.0, PLUGIN))
+        .store
+        .records(&run.0, PLUGIN)
+        .await
         .map_err(|error| error.to_string())?;
     let records: Vec<Value> = raw_records
         .iter()
@@ -150,8 +146,9 @@ fn approve_or_decline(
         return Err("promotion belongs to another run".into());
     }
     let matching_requests = cx
-        .runtime
-        .block_on(cx.store.plugin_entries_everywhere(PLUGIN))
+        .store
+        .plugin_entries_everywhere(PLUGIN)
+        .await
         .map_err(|error| error.to_string())?
         .into_iter()
         .map(|(owner, body)| {
@@ -207,9 +204,12 @@ fn approve_or_decline(
             return Err("promotion was already approved".into());
         }
         Some(promotion::Decision::Approved) => {
-            return if repository
-                .has_receipt_with_lock(&request, &manifest_lock)?
-            {
+            let has_receipt = tokio::task::spawn_blocking(move || {
+                repository.has_receipt_with_lock(&request, &manifest_lock)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            return if has_receipt {
                 Ok(())
             } else {
                 Err("approved terminal record has no repository receipt".into())
@@ -217,14 +217,25 @@ fn approve_or_decline(
         }
         _ => {}
     }
-    if decision == promotion::Decision::Declined
-        && repository.has_receipt_with_lock(&request, &manifest_lock)?
-    {
-        return Err("promotion was already activated; retry approval to store its terminal record".into());
-    }
-    if decision == promotion::Decision::Approved {
-        repository.approve_with_lock(&request, &manifest_lock)?;
-    }
+    let request_for_fs = request.clone();
+    let _manifest_lock = tokio::task::spawn_blocking(move || {
+        if decision == promotion::Decision::Declined
+            && repository
+                .has_receipt_with_lock(&request_for_fs, &manifest_lock)?
+        {
+            return Err(
+                "promotion was already activated; retry approval to store its \
+                 terminal record"
+                    .into(),
+            );
+        }
+        if decision == promotion::Decision::Approved {
+            repository.approve_with_lock(&request_for_fs, &manifest_lock)?;
+        }
+        Ok::<_, String>(manifest_lock)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     if previous.is_none() {
         let terminal = promotion::Terminal {
             request_id: request.id,
@@ -236,13 +247,12 @@ fn approve_or_decline(
             promotion::Record::Decided(terminal),
         ))
         .map_err(|error| error.to_string())?;
-        cx.runtime
-            .block_on(cx.publish(run, &body))
-            .map_err(|error| {
-                format!(
-                    "terminal record could not be stored; retry this decision: {error}"
-                )
-            })?;
+        cx.publish(run, &body).await.map_err(|error| {
+            format!(
+                "terminal record could not be stored; retry this decision: \
+                 {error}"
+            )
+        })?;
     }
     Ok(())
 }

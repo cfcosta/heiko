@@ -183,29 +183,19 @@ pub async fn prune_artifacts(
     dir: PathBuf,
     repo: &str,
 ) -> anyhow::Result<PruneReport> {
-    let (store, repo) = (store.clone(), repo.to_owned());
-    let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || prune(dir, &store, &repo, &runtime))
-        .await?
-}
-
-/// Prunes `repo`'s artifacts under the publication lock, which it holds
-/// across its read of the store: a file lock, so it runs in
-/// `spawn_blocking` (ADR 0028).
-#[allow(
-    clippy::disallowed_methods,
-    reason = "runs in spawn_blocking, holding a file lock across its store read (ADR 0028)"
-)]
-fn prune(
-    dir: PathBuf,
-    store: &Store,
-    repo: &str,
-    runtime: &tokio::runtime::Handle,
-) -> anyhow::Result<PruneReport> {
-    let bytes = Bytes::new(dir, Quotas::default())?;
-    let lease = bytes.lock_publication()?;
-    let roots = runtime.block_on(retained_roots(store, repo))?;
-    Ok(bytes.prune_with_roots(roots, &lease)?)
+    let (bytes, lease) = tokio::task::spawn_blocking(move || {
+        let bytes = Bytes::new(dir, Quotas::default())?;
+        let lease = bytes.lock_publication()?;
+        Ok::<_, anyhow::Error>((bytes, lease))
+    })
+    .await??;
+    let roots = retained_roots(store, repo).await?;
+    tokio::task::spawn_blocking(move || {
+        let report = bytes.prune_with_roots(roots, &lease)?;
+        drop(lease);
+        Ok::<_, anyhow::Error>(report)
+    })
+    .await?
 }
 
 #[cfg(test)]
