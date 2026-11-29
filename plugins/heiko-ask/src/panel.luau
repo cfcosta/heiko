@@ -64,7 +64,7 @@ end
 
 -- A tab's word where it is the one in view: bright, and not a link.
 local function current(label)
-	return ui.rich("**" .. string.gsub(label, "[*`]", "") .. "**")
+	return ui.rich("**" .. heiko.text.escape_rich(label) .. "**")
 end
 
 -- A word per question, marked once answered, and one to review, a dot
@@ -143,7 +143,7 @@ local function question_view(key, questions, draft, focus)
 	local previews = false
 	if not question.multi_select then
 		for _, choice in ipairs(question.options) do
-			if choice.preview ~= nil then
+			if heiko.values.opt(choice.preview) ~= nil then
 				previews = true
 			end
 		end
@@ -180,11 +180,12 @@ local function question_view(key, questions, draft, focus)
 		local side = {}
 		if not focused then
 			table.insert(side, ui.toned("Write your own answer.", "neutral"))
-		elseif not chosen[at] and focused.description ~= nil then
+		elseif not chosen[at] and heiko.values.opt(focused.description) ~= nil then
 			table.insert(side, ui.toned(focused.description, "neutral"))
 		end
-		if focused and focused.preview ~= nil then
-			table.insert(side, ui.code(nil, focused.preview))
+		local preview = focused and heiko.values.opt(focused.preview) or nil
+		if preview ~= nil then
+			table.insert(side, ui.code(nil, preview))
 		end
 		table.insert(pieces, ui.stack(side))
 	end
@@ -270,12 +271,13 @@ function panel.card(questions, reply, waiting)
 		local answer = answers and answers[i] or nil
 		local said = {}
 		if answer then
-			table.insert(said, ui.rich("**" .. ask.answer_text(answer) .. "**"))
+			table.insert(said, ui.rich("**" .. heiko.text.escape_rich(ask.answer_text(answer)) .. "**"))
 		else
 			table.insert(said, ui.toned(question.question, "neutral"))
 		end
-		if answer and answer.note ~= nil then
-			table.insert(said, ui.row({ ui.toned("note", "info", true), ui.toned(answer.note, "neutral") }))
+		local note = answer and heiko.values.opt(answer.note) or nil
+		if note ~= nil then
+			table.insert(said, ui.row({ ui.toned("note", "info", true), ui.toned(note, "neutral") }))
 		end
 		table.insert(rows, { ui.toned(question.header, "neutral"), ui.stack(said) })
 	end

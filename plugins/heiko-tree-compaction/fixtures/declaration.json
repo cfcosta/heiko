@@ -52,6 +52,7 @@
       "name": "zoom",
       "description": "Open the line id+n of the compacted conversation (<chat>) into the two lines of n/2 under it; n = 1 gives the message whole.",
       "parameters": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "description": "The line's first message: the `id` of `id+n`.",
@@ -60,7 +61,7 @@
           },
           "n": {
             "description": "How many messages the line covers: the `n` of `id+n`.",
-            "minimum": 0,
+            "minimum": 1,
             "type": "integer"
           }
         },

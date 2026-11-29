@@ -336,8 +336,41 @@ t.property("a long conversation keeps its effort", function(draw)
 	t.equal(choice.runs_at, expected)
 	if choice.kept_for_cache ~= nil then
 		t.equal(long and ran ~= picked, true)
-		t.equal(choice.kept_for_cache >= effort.STICKY_TOKENS, true)
+		t.equal(choice.kept_for_cache, prefix)
 	else
 		t.equal(not long or ran == picked, true)
 	end
+end)
+
+t.case("rewritten ends the lease so before_request redecides on the next turn", function()
+	local calls = 0
+	local fake = {
+		ask = function()
+			calls += 1
+			local p = calls == 1 and { 1, 0, 0 } or { 0, 0, 1 }
+			local probs = {}
+			for n, v in ipairs(p) do
+				probs[tostring(n - 1)] = v
+			end
+			return {
+				effort = { probabilities = probs, confidence = 0.95 },
+				lease = { choice = "user_turn" },
+			}, 0.001
+		end,
+	}
+	local r = run({
+		decide = fake,
+		settings = { redecide = true, threshold = effort.DEFAULT_THRESHOLD },
+		transcript = { { role = "assistant", text = "still working" } },
+	})
+	r:start(starting({}))
+	-- First request uses the start pick without redeciding.
+	t.equal(r:before_request({ turn = 1, effort = "low" }), nil)
+	-- While lease holds and nothing was rewritten, no redecision happens.
+	t.equal(r:before_request({ turn = 2, effort = "low" }), nil)
+	t.equal(calls, 1)
+	-- Context rewrite invalidates the lease; next request redecides to high.
+	r:rewritten({})
+	t.equal(r:before_request({ turn = 3, effort = "low" }), heiko.effort("high"))
+	t.equal(calls, 2)
 end)

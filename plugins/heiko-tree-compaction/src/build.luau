@@ -75,7 +75,7 @@ local function recent(history, id)
 	local left = build.RECENT_CHARS
 	for at = id, summarized + 1, -1 do
 		local line = first_chars(heiko.text.one_line(tree.line(history.entries[at])), RECENT_ENTRY_CHARS)
-		local chars = utf8.len(line)
+		local chars = utf8.len(line) or #line
 		if chars > left then
 			break
 		end
@@ -122,11 +122,7 @@ end
 -- `text`'s first `bytes` bytes, a character the cut would split left
 -- out.
 function build.cut_bytes(text, bytes)
-	local ending = math.min(bytes, #text)
-	while ending > 0 and ending < #text and bit32.band(string.byte(text, ending + 1), 0xC0) == 0x80 do
-		ending -= 1
-	end
-	return string.sub(text, 1, ending)
+	return (heiko.text.cut_bytes(text, bytes))
 end
 
 -- What a line over the limit is sent back with: its size, and the line

@@ -37,6 +37,7 @@
 -- problem, with what came of it, the run and the model. A fix that failed
 -- stays, so a later run does not try it again blind, and one from another
 -- model may not hold for this one.
+local heiko = require("heiko")
 local text = require("text")
 local toml = require("toml")
 
@@ -516,18 +517,18 @@ end
 -- A copy of `note`, its lists and tables its own.
 function M.copy(note)
 	local out = table.clone(note)
-	out.tags = table.clone(note.tags or {})
+	out.tags = heiko.values.copy_list(note.tags or {})
 	out.source = table.clone(note.source)
-	out.source.files = table.clone(note.source.files or {})
+	out.source.files = heiko.values.copy_list(note.source.files or {})
 	if note.source.imported then
 		out.source.imported = table.clone(note.source.imported)
 	end
-	out.links = {}
+	out.links = array({})
 	for _, link in ipairs(note.links or {}) do
 		table.insert(out.links, table.clone(link))
 	end
 	if note.attempts then
-		out.attempts = {}
+		out.attempts = array({})
 		for _, attempt in ipairs(note.attempts) do
 			table.insert(out.attempts, table.clone(attempt))
 		end

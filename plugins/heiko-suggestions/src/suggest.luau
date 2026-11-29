@@ -53,16 +53,7 @@ end
 
 -- `value` trimmed, its last `chars` characters when it is longer.
 local function tail(value, chars)
-	value = text.trim(value or "")
-	local codes = text.codes(value)
-	if #codes <= chars then
-		return value
-	end
-	local kept = {}
-	for at = #codes - chars + 1, #codes do
-		table.insert(kept, utf8.char(codes[at]))
-	end
-	return "…" .. table.concat(kept)
+	return text.clip(text.trim(value or ""), 0, chars)
 end
 
 -- `value` trimmed, its first `chars` characters when it is longer.
@@ -78,7 +69,7 @@ end
 -- `{ asks, answer, calls }`, or nil when the person said nothing in it.
 function suggest.digest(messages)
 	local asks, calls, answer = {}, {}, nil
-	local results = {}
+	local results_by_id, positional, has_ids = {}, {}, false
 	for _, message in ipairs(messages or {}) do
 		if message.role == "user" then
 			local said = tail(message.text, suggest.ASK_CHARS)
@@ -90,18 +81,29 @@ function suggest.digest(messages)
 				answer = message.text
 			end
 			for _, call in ipairs(message.calls or {}) do
-				table.insert(calls, { name = call.name })
+				table.insert(calls, { id = call.id, name = call.name })
 			end
 		elseif message.role == "toolResult" then
-			table.insert(results, head(message.text, suggest.RESULT_CHARS))
+			local snippet = head(message.text, suggest.RESULT_CHARS)
+			if message.call ~= nil then
+				has_ids = true
+				results_by_id[message.call] = snippet
+			end
+			table.insert(positional, snippet)
 		end
 	end
 	if #asks == 0 then
 		return nil
 	end
-	-- A result answers the call before it, in order.
+	-- Pair results by call id when transcripts carry them; fall back to
+	-- positional order for transcripts without ids.
 	for at, call in ipairs(calls) do
-		call.result = results[at]
+		if has_ids and call.id ~= nil then
+			call.result = results_by_id[call.id]
+		else
+			call.result = positional[at]
+		end
+		call.id = nil
 	end
 	local function last(list, count)
 		local out = {}
@@ -209,7 +211,7 @@ end
 suggest.KEEP_TURNED_DOWN = 20
 
 function suggest.merge(list, answered, run, model, at, count)
-	local out = {}
+	local out = array({})
 	local down = 0
 	for at_ = #list, 1, -1 do
 		local s = list[at_]

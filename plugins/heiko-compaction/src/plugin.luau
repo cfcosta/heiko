@@ -134,7 +134,7 @@ return heiko.plugin({
 	},
 	-- The effort the run starts at, which its summaries ask at.
 	start = function(input, model, env)
-		model.effort = input.effort
+		model.effort = heiko.values.opt(input.effort)
 	end,
 	rewrite_context = function(view, model, env)
 		local settings = env.settings
@@ -147,6 +147,8 @@ return heiko.plugin({
 			if why ~= nil then
 				error(why, 0)
 			end
+			model.failures = 0
+			model.retry_at = nil
 			return rewritten
 		end
 		-- Whoever offers an idle run judged it worth compacting.
@@ -158,6 +160,8 @@ return heiko.plugin({
 			if why ~= nil then
 				error(why, 0)
 			end
+			model.failures = 0
+			model.retry_at = nil
 			return rewritten
 		end
 		local due = view.turn >= (model.retry_at or 0)
@@ -177,6 +181,7 @@ return heiko.plugin({
 			return nil
 		end
 		model.failures = 0
+		model.retry_at = nil
 		return rewritten
 	end,
 	view = function(model, env)

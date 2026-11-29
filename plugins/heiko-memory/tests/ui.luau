@@ -469,7 +469,7 @@ t.case("the person's notes are a page of the app, and its sidebar entry counts t
 	local page = run:app_page_of("notes", {})
 	t.equal(find(page, "header").title, "Your notes")
 	t.equal(#slips(page), 1)
-	t.equal(run:app().nav.detail, "1 notes")
+	t.equal(run:app().nav.detail, "1 note")
 	t.equal(run:repo_data().nav.detail, "0 notes")
 end)
 

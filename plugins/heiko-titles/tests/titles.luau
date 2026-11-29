@@ -22,6 +22,21 @@ t.case("writes none when switched off", function()
 	t.equal(run:title({ task = "anything", model = "m" }), nil)
 end)
 
+t.case("returns nil on model refusal or non-table answer", function()
+	local refused = t.run({
+		infer = function()
+			return { ok = false, error = "refused" }
+		end,
+	})
+	t.equal(refused:title({ task = "anything", model = "m" }), nil)
+	local malformed = t.run({
+		infer = function()
+			return { ok = true, value = "plain string" }
+		end,
+	})
+	t.equal(malformed:title({ task = "anything", model = "m" }), nil)
+end)
+
 t.case("an answer cleaned to nothing is no title", function()
 	t.equal(titles.clean(" ... "), nil)
 	t.equal(titles.clean("Why?!"), "Why")

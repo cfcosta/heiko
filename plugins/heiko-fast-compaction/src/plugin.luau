@@ -187,10 +187,15 @@ local function pass(view, model, settings)
 	-- Archives are written only for a rewrite that happens; one that
 	-- cannot be written fails the pass rather than cut a result the
 	-- model could not read back.
-	for _, archive in ipairs(archives) do
-		local ok, failed = pcall(heiko.await, heiko.cmd.archive.write(archive.path, archive.text))
-		if not ok then
-			return nil, tostring(failed)
+	if #archives > 0 then
+		local writes = {}
+		for _, archive in ipairs(archives) do
+			table.insert(writes, heiko.cmd.archive.write(archive.path, archive.text))
+		end
+		for _, reply in ipairs(heiko.all(writes)) do
+			if not reply.ok then
+				return nil, tostring(reply.error)
+			end
 		end
 	end
 	local function counted(action)
@@ -250,7 +255,7 @@ local function pass(view, model, settings)
 			call_id = call.call_id,
 			tool = call.tool,
 			input = heiko.text.cut(argument(call.input), 120),
-			tokens = estimate.div_ceil(utf8.len(call.input) + call.result_chars, 4),
+			tokens = estimate.div_ceil((utf8.len(call.input) or #call.input) + call.result_chars, 4),
 			matters = decision and decision.keep_call or json.null,
 			verbatim = decision and decision.keep_result or json.null,
 			decision = decision and decision.action or "pinned",
@@ -423,7 +428,7 @@ local function ledger_page(state_now)
 	local rows = {}
 	for _, entry in ipairs(state_now.ledger or {}) do
 		local odds = function(p)
-			if p == json.null then
+			if p == nil or p == json.null then
 				return ui.toned("·", "neutral", true)
 			end
 			return ui.row({

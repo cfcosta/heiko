@@ -55,7 +55,7 @@ local function heads_up(note)
 	-- A stack's own piece, so a long line wraps.
 	local children = { muted and ui.toned(note.line, "neutral") or ui.title(note.line) }
 	if note.status == "learned" and note.explain then
-		table.insert(children, ui.stack({ ui.rich("**" .. note.explain.title .. "**"), ui.list(note.explain.bullets) }))
+		table.insert(children, ui.stack({ ui.rich("**" .. heiko.text.escape_rich(note.explain.title) .. "**"), ui.list(note.explain.bullets) }))
 	end
 	local last = actions(note)
 	if note.status == "knew" then
@@ -80,8 +80,10 @@ return heiko.plugin({
 		default = { enabled = false, family = "chat" },
 		view = function(settings, _, env)
 			local families = { "chat" }
+			local seen = { chat = true }
 			for _, model in ipairs(env.models) do
-				if model.family then
+				if model.family and not seen[model.family] then
+					seen[model.family] = true
 					table.insert(families, model.family)
 				end
 			end
@@ -91,6 +93,7 @@ return heiko.plugin({
 				for _, model in ipairs(env.models) do
 					if model.family == settings.family then
 						reads = "Reads with " .. model.id .. "."
+						break
 					end
 				end
 			end
@@ -143,21 +146,21 @@ return heiko.plugin({
 		-- The notes as they are now: the person may have answered one
 		-- while the transcript came.
 		state = watch.state(model)
-		local ok, answer = pcall(heiko.await, heiko.cmd.infer({
+		local answer = heiko.infer({
 			task = watch.INSTRUCTIONS
 				.. "\n\n"
 				.. watch.input(watch.conversation(transcript), watch.seen(state), watch.known(state)),
 			context = json.null,
 			model = family(env.settings),
-		}))
+		})
 		-- And again, after the side request.
 		state = watch.state(model)
-		if not ok then
+		if not answer.ok or type(answer.value) ~= "string" then
 			watch.dropped(state, steps)
-			heiko.log("dropped at step " .. steps .. ": " .. tostring(answer))
+			heiko.log("dropped at step " .. steps .. ": " .. tostring(answer.error or "non-text reply"))
 			return nil
 		end
-		local reply, why = watch.parse(answer)
+		local reply, why = watch.parse(answer.value)
 		if reply == nil then
 			watch.dropped(state, steps)
 			heiko.log("dropped at step " .. steps .. ": " .. why)

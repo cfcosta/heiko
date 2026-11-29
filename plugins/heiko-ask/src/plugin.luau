@@ -3,14 +3,14 @@
 -- takes one to four questions, each with two to four choices, one or
 -- several to pick, and a preview per choice. The person can always
 -- write their own answer instead, and add a note to any answer. The
--- call waits (`heiko.ask`) until the answers come, the person declines,
+-- call waits (`heiko.cmd.ask`) until the answers come, the person declines,
 -- or the run is cancelled; the answers are the call's result, so the
 -- turn goes on without a new message.
 --
 -- While a call waits, its panel takes the composer's place, on the
 -- computer and on phones: what the person picks, writes and notes is
 -- the run's state, each key and click one of the actions below, and
--- Send gives the call its answers (`heiko.answer`).
+-- Send gives the call its answers (`heiko.cmd.answer`).
 local heiko = require("heiko")
 local ui = heiko.ui
 local ask = require("ask")

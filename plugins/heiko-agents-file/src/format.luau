@@ -1,5 +1,6 @@
 -- Formats a repository's AGENTS.md into the instructions section added when
 -- a run starts (ADR 0020, ADR 0070).
+local heiko = require("heiko")
 
 local M = {}
 
@@ -9,18 +10,7 @@ M.HEADING = "# The repository's instructions"
 
 -- Cuts `text` to at most `limit` bytes without splitting a UTF-8 character.
 function M.cut_utf8(text: string, limit: number): (string, boolean)
-	if #text <= limit then
-		return text, false
-	end
-	local cut_at = limit + 1
-	while cut_at > 1 do
-		local b = string.byte(text, cut_at)
-		if b == nil or b < 0x80 or b >= 0xC0 then
-			break
-		end
-		cut_at -= 1
-	end
-	return string.sub(text, 1, cut_at - 1), true
+	return heiko.text.cut_bytes(text, limit)
 end
 
 -- Trims trailing ASCII whitespace, matching Rust's `trim_end` on ASCII.
@@ -30,11 +20,14 @@ end
 
 -- Builds the instructions section for `text` read from `AGENTS.md`, cutting
 -- at `limit` (default `M.LIMIT`) on a UTF-8 character boundary with a note
--- when longer.
-function M.section(text: string, limit: number?): string
+-- when longer. Returns `nil` when `text` is blank.
+function M.section(text: string, limit: number?): string?
 	local cap = limit or M.LIMIT
 	local kept, cut = M.cut_utf8(text, cap)
 	local body = trim_end(kept)
+	if heiko.text.trim(body) == "" then
+		return nil
+	end
 	local out = M.HEADING
 		.. "\n\nThese are the instructions of the repository you work in, from "
 		.. M.FILE

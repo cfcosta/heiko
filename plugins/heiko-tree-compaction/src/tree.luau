@@ -28,13 +28,15 @@ tree.ENTRY_CHARS = 30000
 -- `text` cut to `ENTRY_CHARS` characters, its head and its tail kept
 -- around a note of what was cut.
 function tree.cap(text)
-	local total = utf8.len(text)
+	local total = utf8.len(text) or #text
 	if total <= tree.ENTRY_CHARS then
 		return text
 	end
 	local keep = tree.ENTRY_CHARS // 2
-	local head = string.sub(text, 1, utf8.offset(text, keep + 1) - 1)
-	local tail = string.sub(text, utf8.offset(text, total - keep + 1))
+	local head_end = utf8.offset(text, keep + 1)
+	local tail_start = utf8.offset(text, total - keep + 1)
+	local head = head_end and string.sub(text, 1, head_end - 1) or string.sub(text, 1, keep)
+	local tail = tail_start and string.sub(text, tail_start) or string.sub(text, #text - keep + 1)
 	return head .. "\n[… " .. (total - 2 * keep) .. " characters cut …]\n" .. tail
 end
 
@@ -168,9 +170,11 @@ function tree.restore(entries, nodes, view)
 	local kept = {}
 	for key, text in pairs(nodes) do
 		local level, index = string.match(key, "^(%d+):(%d+)$")
-		local node = tree.node(tonumber(level), tonumber(index))
-		if tree.ending(node) <= total then
-			kept[key] = text
+		if level ~= nil and index ~= nil then
+			local node = tree.node(tonumber(level), tonumber(index))
+			if tree.ending(node) <= total then
+				kept[key] = text
+			end
 		end
 	end
 	local history = { entries = entries, nodes = kept, view = {} }

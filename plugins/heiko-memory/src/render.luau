@@ -190,7 +190,7 @@ function M.serialize(messages)
 			for _, call in ipairs(message.calls or {}) do
 				local parts = {}
 				local args = call.args or {}
-				for _, key in ipairs(call.order or {}) do
+				for _, key in ipairs(call.order or heiko.values.sorted_keys(args)) do
 					table.insert(parts, json.encode(key) .. ":" .. json.encode(args[key]))
 				end
 				table.insert(out, "[call " .. call.name .. "]\n{" .. table.concat(parts, ",") .. "}\n\n")

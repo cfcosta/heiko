@@ -61,17 +61,8 @@ end
 function titles.request(task)
 	local prefix = instructions() .. "\n\nUser prompt:\n"
 	local room = math.max(titles.PROMPT_MAX_BYTES - #prefix, 0)
-	local kept = {}
-	local used = 0
-	for _, code in utf8.codes(heiko.text.trim(task)) do
-		local char = utf8.char(code)
-		if used + #char > room then
-			break
-		end
-		used += #char
-		table.insert(kept, char)
-	end
-	return prefix .. table.concat(kept)
+	local kept = heiko.text.cut_bytes(heiko.text.trim(task), room)
+	return prefix .. kept
 end
 
 local QUOTES = {}
@@ -84,13 +75,17 @@ local CLOSERS = { [0x2E] = true, [0x3F] = true, [0x21] = true }
 -- white space, or a final `.`, `?` or `!`, and at most MAX_CHARS. nil
 -- when it comes out empty.
 function titles.clean(title)
+	if type(title) ~= "string" then
+		return nil
+	end
 	local quoted = strip(heiko.text.trim(title), QUOTES, "both")
 	local joined = heiko.text.one_line(quoted)
 	local cut = heiko.text.trim(strip(joined, CLOSERS, "end"))
 	if cut == "" then
 		return nil
 	end
-	return (heiko.text.prefix(cut, titles.MAX_CHARS))
+	local out = heiko.text.trim((heiko.text.prefix(cut, titles.MAX_CHARS)))
+	return out ~= "" and out or nil
 end
 
 return titles

@@ -25,6 +25,10 @@ return heiko.plugin({
 		if not ok or type(text) ~= "string" then
 			return nil
 		end
-		return heiko.start({ instructions = format.section(text) })
+		local instructions = format.section(text)
+		if instructions == nil then
+			return nil
+		end
+		return heiko.start({ instructions = instructions })
 	end,
 })

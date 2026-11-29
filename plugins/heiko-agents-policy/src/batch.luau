@@ -1,5 +1,6 @@
 -- Event batch formatting (`[events · N · span]`), one-line `heard` summary,
 -- and agent-to-agent ping-pong hop counting (ADR 0037, ADR 0070).
+local heiko = require("heiko")
 
 local M = {}
 
@@ -39,22 +40,6 @@ function M.field(text: string): string
 	return string.sub(padded, 2, #padded - 1)
 end
 
--- Cuts `text` to at most `limit` bytes without splitting a UTF-8 character.
-local function cut_utf8(text: string, limit: number): string
-	if #text <= limit then
-		return text
-	end
-	local cut_at = limit + 1
-	while cut_at > 1 do
-		local b = string.byte(text, cut_at)
-		if b == nil or b < 0x80 or b >= 0xC0 then
-			break
-		end
-		cut_at -= 1
-	end
-	return string.sub(text, 1, cut_at - 1)
-end
-
 -- Encodes `data` as compact JSON, cutting at `M.INLINE_DATA` bytes on a UTF-8
 -- character boundary with a note when longer.
 function M.inline(data: any): string
@@ -62,7 +47,8 @@ function M.inline(data: any): string
 	if #encoded <= M.INLINE_DATA then
 		return encoded
 	end
-	return cut_utf8(encoded, M.INLINE_DATA) .. " … (cut: " .. tostring(#encoded) .. " bytes in all)"
+	local cut = heiko.text.cut_bytes(encoded, M.INLINE_DATA)
+	return cut .. " … (cut: " .. tostring(#encoded) .. " bytes in all)"
 end
 
 -- One-line summary of what triggers a turn heard (consecutive duplicates
@@ -260,34 +246,6 @@ local function as_nonneg_int(v: any): number?
 	return nil
 end
 
-local function split_lines(text: string): { string }
-	local lines = {}
-	local pos = 1
-	local n = #text
-	if n == 0 then
-		return lines
-	end
-	while pos <= n do
-		local nl = string.find(text, "\n", pos, true)
-		if nl == nil then
-			local line = string.sub(text, pos)
-			if string.sub(line, -1) == "\r" then
-				line = string.sub(line, 1, -2)
-			end
-			table.insert(lines, line)
-			break
-		else
-			local line = string.sub(text, pos, nl - 1)
-			if string.sub(line, -1) == "\r" then
-				line = string.sub(line, 1, -2)
-			end
-			table.insert(lines, line)
-			pos = nl + 1
-		end
-	end
-	return lines
-end
-
 local function split_sep(text: string, sep: string): { string }
 	local out = {}
 	local pos = 1
@@ -306,7 +264,7 @@ end
 -- Computes `{ next_hops, max_hops }` for an agent message sent in a turn that
 -- heard `input`.
 function M.hops_of(input: string): { [string]: any }
-	local lines = split_lines(input)
+	local lines = heiko.text.lines(input)
 	if #lines == 0 then
 		return { next_hops = 1, max_hops = M.MAX_HOPS }
 	end

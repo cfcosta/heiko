@@ -30,15 +30,6 @@ function ledger.merge(by_id, decisions)
 	end
 end
 
--- A copy of the ledger, to stage a pass on.
-function ledger.copy(by_id)
-	local out = {}
-	for id, decision in pairs(by_id) do
-		out[id] = table.clone(decision)
-	end
-	return out
-end
-
 -- The decisions, by call id in order.
 function ledger.list(by_id)
 	local ids = {}
@@ -62,7 +53,7 @@ end
 -- holds an image or runs past `head + 120` characters.
 function ledger.cuts(message, head)
 	return string.find(message.text, ledger.TRUNCATED, 1, true) == nil
-		and ((message.images or 0) > 0 or utf8.len(message.text) > head + 120)
+		and ((message.images or 0) > 0 or (utf8.len(message.text) or #message.text) > head + 120)
 end
 
 -- Gives every result the ledger would cut, and that has no archive yet,
@@ -85,7 +76,7 @@ end
 -- note says to re-run the tool.
 function ledger.cut_text(message, head, archive)
 	local text = message.text
-	local length = utf8.len(text)
+	local length = utf8.len(text) or #text
 	local kept = string.sub(text, 1, (utf8.offset(text, head + 1) or #text + 1) - 1)
 	if head > 0 then
 		kept ..= "\n"

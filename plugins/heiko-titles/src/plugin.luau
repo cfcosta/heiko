@@ -25,12 +25,15 @@ return heiko.plugin({
 		if not env.settings.on then
 			return nil
 		end
-		local answer = heiko.await(heiko.cmd.infer({
+		local answer = heiko.infer({
 			task = titles.request(run.task),
 			context = json.null,
 			schema = titles.SCHEMA,
 			effort = "low",
-		}))
-		return titles.clean(answer.title)
+		})
+		if not answer.ok or type(answer.value) ~= "table" or type(answer.value.title) ~= "string" then
+			return nil
+		end
+		return titles.clean(answer.value.title)
 	end,
 })

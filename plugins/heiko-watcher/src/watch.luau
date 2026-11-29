@@ -114,7 +114,7 @@ function watch.chat_text(line)
 		word = {}
 	end
 	for _, code in utf8.codes(line) do
-		if not control(code) or code == 0x20 then
+		if not control(code) then
 			if alphanumeric(code) then
 				table.insert(word, utf8.char(code))
 			else
@@ -200,15 +200,6 @@ function watch.input(conversation, seen, known)
 		.. "\n</conversation>"
 end
 
-local function sorted_keys(map)
-	local keys = {}
-	for key in pairs(map) do
-		table.insert(keys, key)
-	end
-	table.sort(keys)
-	return keys
-end
-
 -- The conversation as the side request reads it, from
 -- `cmd.transcript()`: flat text, tool results cut to their first
 -- RESULT_CHARS characters.
@@ -226,9 +217,10 @@ function watch.conversation(messages)
 			end
 			for _, call in ipairs(message.calls or {}) do
 				local args = {}
+				local call_args = call.args or {}
 				-- In the order the model gave them.
-				for _, key in ipairs(call.order or sorted_keys(call.args or {})) do
-					table.insert(args, key .. "=" .. json.encode(call.args[key]))
+				for _, key in ipairs(call.order or heiko.values.sorted_keys(call_args)) do
+					table.insert(args, key .. "=" .. json.encode(call_args[key]))
 				end
 				table.insert(parts, "[Agent ran]: " .. call.name .. "(" .. table.concat(args, ", ") .. ")")
 			end
@@ -237,7 +229,8 @@ function watch.conversation(messages)
 			-- long.
 			local stop = utf8.offset(text, watch.RESULT_CHARS + 1)
 			local cut = stop and string.sub(text, 1, stop - 1) or text
-			local more = stop and (utf8.len(text) - watch.RESULT_CHARS) or 0
+			local total = utf8.len(text) or #text
+			local more = stop and (total - watch.RESULT_CHARS) or 0
 			if more > 0 then
 				table.insert(parts, "[Result]: " .. cut .. "\n[... " .. more .. " more characters]")
 			else
@@ -246,26 +239,6 @@ function watch.conversation(messages)
 		end
 	end
 	return table.concat(parts, "\n\n")
-end
-
--- `text`'s lines, as Rust's `lines` gives them: split at "\n", a final
--- "\r" dropped from each, no empty last line.
-local function lines_of(text)
-	local out = {}
-	local from = 1
-	while from <= #text do
-		local stop = string.find(text, "\n", from, true)
-		local line = string.sub(text, from, (stop or #text + 1) - 1)
-		if string.sub(line, -1) == "\r" then
-			line = string.sub(line, 1, -2)
-		end
-		table.insert(out, line)
-		if stop == nil then
-			break
-		end
-		from = stop + 1
-	end
-	return out
 end
 
 -- The value of the line `key: value`, trimmed.
@@ -358,7 +331,7 @@ function watch.parse(text)
 			return nil, watch.UNREADABLE.quoted
 		end
 	end
-	local lines = lines_of(text)
+	local lines = heiko.text.lines(text)
 	local line = field(lines[1] or "", "learn")
 	if line == nil then
 		return nil, watch.UNREADABLE.no_learn
@@ -375,7 +348,7 @@ function watch.parse(text)
 	if line == "" then
 		return nil, watch.UNREADABLE.no_line
 	end
-	local length = utf8.len(line)
+	local length = utf8.len(line) or #line
 	if length > watch.MAX_LINE then
 		return nil, "the note's line has " .. length .. " characters, over " .. watch.MAX_LINE
 	end

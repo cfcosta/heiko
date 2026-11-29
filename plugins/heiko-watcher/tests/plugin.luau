@@ -121,3 +121,17 @@ t.case("the person's pick of family is the model asked", function()
 	run:before_request({ replies = 5 })
 	t.equal(asked[1].model, "luna")
 end)
+
+t.case("settings view deduplicates families and picks newest model first", function()
+	local run = t.run({
+		settings = { enabled = true, family = "luna" },
+		models = {
+			{ id = "gpt-6.2-luna", family = "luna" },
+			{ id = "gpt-6.0-luna", family = "luna" },
+			{ id = "gpt-6.1-sol", family = "sol" },
+		},
+	})
+	local view = json.encode(run:settings_view())
+	t.equal(string.find(view, '"options":["chat","luna","sol"]', 1, true) ~= nil, true, view)
+	t.equal(string.find(view, "Reads with gpt-6.2-luna.", 1, true) ~= nil, true, view)
+end)

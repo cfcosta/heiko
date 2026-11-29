@@ -1,5 +1,7 @@
 -- Schedule parsing, next-due calculation, and self-scheduled plan validation
 -- for autonomous agents (ADR 0037, ADR 0070).
+local heiko = require("heiko")
+local opt = heiko.values.opt
 
 local M = {}
 
@@ -178,13 +180,6 @@ local function after_firing(
 	end
 	local ref = if now > due then now else due
 	return first_after(sched, ref, day_midnights, day_weekdays)
-end
-
-local function opt(v: any): any
-	if v == nil or v == json.null then
-		return nil
-	end
-	return v
 end
 
 -- Evaluates `agent_policy.next_due`.

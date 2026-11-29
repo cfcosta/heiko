@@ -1,16 +1,11 @@
 -- Event coalescing window, retry backoff, status derivation, and daily token
 -- cap gating for autonomous agents (ADR 0037, ADR 0070).
+local heiko = require("heiko")
+local opt = heiko.values.opt
 
 local M = {}
 
 M.RETRY_SECS = 30
-
-local function opt(v: any): any
-	if v == nil or v == json.null then
-		return nil
-	end
-	return v
-end
 
 -- Effective token cap on `day`: base `daily_cap` plus today's extra allowance
 -- when `extra_day == day`.

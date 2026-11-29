@@ -108,11 +108,14 @@ end
 -- `text` cut to its first `most` characters, with pi's note of how many
 -- more there were.
 function compaction.truncate(text, most)
-	local total = utf8.len(text)
+	local total = utf8.len(text) or #text
 	if total <= most then
 		return text
 	end
 	local cut = utf8.offset(text, most + 1)
+	if cut == nil then
+		return string.sub(text, 1, most) .. "\n\n[... " .. (total - most) .. " more characters truncated]"
+	end
 	return string.sub(text, 1, cut - 1) .. "\n\n[... " .. (total - most) .. " more characters truncated]"
 end
 
@@ -122,6 +125,9 @@ local function string_end(text, from)
 	local at = from + 1
 	while true do
 		local found = string.find(text, '["\\]', at)
+		if found == nil then
+			return #text
+		end
 		if string.sub(text, found, found) == '"' then
 			return found
 		end

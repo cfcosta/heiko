@@ -77,30 +77,6 @@ local function first_kept(messages, keep)
 	return cuts[1]
 end
 
--- The model's answers to `requests`, asked at once, in order: each as
--- its envelope, `{ ok, value, error }`, which `heiko.all` keeps whole.
-local function infer_all(requests)
-	local commands = {}
-	for _, request in ipairs(requests) do
-		table.insert(commands, heiko.cmd.infer(request))
-	end
-	local answers = heiko.all(commands)
-	local out = {}
-	for at = 1, #requests do
-		local answer = answers[at]
-		local envelope = answer and answer.ok and (answer.values or {})[1]
-		if answer == nil then
-			envelope = { ok = false, error = "the model gave no answer" }
-		elseif not answer.ok then
-			envelope = { ok = false, error = answer.error }
-		elseif type(envelope) ~= "table" then
-			envelope = { ok = false, error = "the model gave no answer" }
-		end
-		table.insert(out, envelope)
-	end
-	return out
-end
-
 -- Folds the messages before the kept tail into the history and puts the
 -- view in their place. Nothing when the tail is all there is; nil and
 -- why when a line could not be built, the history left as it was.
@@ -125,7 +101,7 @@ local function compact(view, model, env)
 			tree.push(history, entry)
 		end
 	end
-	local grown, why = build.grow(history, settings.view_bytes, infer_all, { jobs = settings.jobs, effort = model.effort })
+	local grown, why = build.grow(history, settings.view_bytes, heiko.infer_all, { jobs = settings.jobs, effort = model.effort })
 	if grown == nil then
 		return nil, why
 	end
@@ -189,9 +165,10 @@ return heiko.plugin({
 				type = "object",
 				properties = {
 					id = { type = "integer", minimum = 0, description = "The line's first message: the `id` of `id+n`." },
-					n = { type = "integer", minimum = 0, description = "How many messages the line covers: the `n` of `id+n`." },
+					n = { type = "integer", minimum = 1, description = "How many messages the line covers: the `n` of `id+n`." },
 				},
 				required = { "id", "n" },
+				additionalProperties = false,
 			},
 			when = "on",
 			call = function(args, model, env)
@@ -219,7 +196,7 @@ return heiko.plugin({
 	},
 	-- The effort the run starts at, which its lines are built at.
 	start = function(input, model, env)
-		model.effort = input.effort
+		model.effort = heiko.values.opt(input.effort)
 	end,
 	rewrite_context = function(view, model, env)
 		local settings = env.settings
@@ -233,6 +210,8 @@ return heiko.plugin({
 			if why ~= nil then
 				error(why, 0)
 			end
+			model.failures = 0
+			model.retry_at = nil
 			return rewritten
 		end
 		local window = view.window
@@ -255,6 +234,7 @@ return heiko.plugin({
 			return nil
 		end
 		model.failures = 0
+		model.retry_at = nil
 		return rewritten
 	end,
 	view = function(state, env)
@@ -264,7 +244,7 @@ return heiko.plugin({
 		elseif (state.compactions or 0) == 0 then
 			line = "watching the window"
 		else
-			line = state.compacted.entries .. " messages in " .. state.compacted.lines .. " lines"
+			line = heiko.count.plural(state.compacted.entries, "message") .. " in " .. heiko.count.plural(state.compacted.lines, "line")
 		end
 		return { status = ui.status(line, nil, "neutral") }
 	end,

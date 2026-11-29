@@ -168,7 +168,7 @@ function ask.read(args)
 		if type(question.options) ~= "table" then
 			return nil, at .. ": missing field `options`"
 		end
-		local multi = question.multi_select
+		local multi = heiko.values.opt(question.multi_select)
 		if multi ~= nil and type(multi) ~= "boolean" then
 			return nil, at .. ": `multi_select` is not a boolean"
 		end

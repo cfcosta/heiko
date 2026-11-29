@@ -749,7 +749,7 @@ local plugin = heiko.plugin({
 		local book = notebook(scopes.user, env)
 		local imports = import.imports(env_of(env))
 		return {
-			nav = { detail = #book .. " notes" },
+			nav = { detail = heiko.count.plural(#book, "note") },
 			you = { notes = #book, edited = book[1] and book[1].edited or nil },
 			imports = imports,
 			menu = ui_import.menu(imports),
@@ -780,7 +780,7 @@ local plugin = heiko.plugin({
 		local book = notebook(memory.scopes().repository, env)
 		local imports = import.imports(env_of(env))
 		return {
-			nav = { detail = #book .. " notes" },
+			nav = { detail = heiko.count.plural(#book, "note") },
 			notes = #book,
 			edited = book[1] and book[1].edited or nil,
 			banner = (imports.banners or {})[env.run.repo],

@@ -144,19 +144,20 @@ return heiko.plugin({
 		state.status = nil
 		state.plan = nil
 		state.first = env.run.id
-		state.effort_now = input.effort
+		local chosen_effort = heiko.values.opt(input.effort)
+		state.effort_now = chosen_effort
 		state.task = text_of(input.input)
 		state.instructions = effort.instructions(text_of(input.instructions))
 		state.levels = effort.levels(input.efforts)
 		if not env.run.decide then
-			state.starting = input.effort and ("off · effort set to " .. input.effort) or "off · no TypeSafe key"
+			state.starting = chosen_effort and ("off · effort set to " .. tostring(chosen_effort)) or "off · no TypeSafe key"
 			return nil
 		end
 		-- With the decider, every run leaves its context to the next message,
 		-- so a long conversation keeps an effort someone chose too.
 		state.active = env.run.id
-		if input.effort ~= nil then
-			state.starting = "off · effort set to " .. input.effort
+		if chosen_effort ~= nil then
+			state.starting = "off · effort set to " .. tostring(chosen_effort)
 			return nil
 		end
 		state.starting = "picks the effort as the run starts"
@@ -203,7 +204,8 @@ return heiko.plugin({
 		if state.active ~= env.run.id then
 			return nil
 		end
-		state.effort_now = request.effort
+		local req_effort = heiko.values.opt(request.effort)
+		state.effort_now = req_effort
 		if state.first == env.run.id then
 			state.first = nil
 			return nil
@@ -221,7 +223,7 @@ return heiko.plugin({
 			return nil
 		end
 		state.rewritten = nil
-		local asked = effort.step_state(state.task, state.instructions, request.effort, messages)
+		local asked = effort.step_state(state.task, state.instructions, req_effort, messages)
 		local choice, why = ask(env, state.levels, asked, true)
 		-- And again after the decider answered.
 		state = effort.state(model)
@@ -229,18 +231,18 @@ return heiko.plugin({
 			return nil
 		end
 		if choice == nil then
-			effort.record_error(state, "The decider could not score the step: " .. why, request.effort, request.turn)
+			effort.record_error(state, "The decider could not score the step: " .. why, req_effort, request.turn)
 			return nil
 		end
 		state.lease = choice.lease
 		local chosen = choice.verdict == "chose" and choice.effort or nil
-		local runs_at = chosen or request.effort
+		local runs_at = chosen or req_effort
 		choice.step = asked.step
 		choice.turn = request.turn
 		choice.runs_at = runs_at
 		effort.record_choice(state, choice)
 		state.effort_now = runs_at
-		if chosen ~= nil and chosen ~= request.effort then
+		if chosen ~= nil and chosen ~= req_effort then
 			return heiko.effort(chosen)
 		end
 		return nil

@@ -244,7 +244,7 @@ fn the_constitution_blocks_a_call_that_breaks_a_rule() {
     // A rule saved the way the Constitution page saves one.
     write_rule(&host, "No unwrap.", "write.content");
     assert_eq!(kept(&host)["rules"], 1);
-    assert_eq!(kept(&host)["nav"]["detail"], "1 rules");
+    assert_eq!(kept(&host)["nav"]["detail"], "1 rule");
     let drawn = page(&host);
     assert!(
         drawn.contains(

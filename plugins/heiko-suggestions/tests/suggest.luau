@@ -30,6 +30,27 @@ t.case("a conversation comes to the person's last words, the calls and the last 
 	t.equal(digest.answer, "It races on the clock.")
 end)
 
+t.case("tool results pair by call id when transcripts carry ids", function()
+	local digest = suggest.digest({
+		said("user", "check both"),
+		said("assistant", "", {
+			calls = {
+				{ id = "c1", name = "first_tool" },
+				{ id = "c2", name = "second_tool" },
+				{ id = "c3", name = "third_tool" },
+			},
+		}),
+		-- c1 missing (e.g., cancelled/skipped), c3 returned before c2.
+		said("toolResult", "out-3", { call = "c3" }),
+		said("toolResult", "out-2", { call = "c2" }),
+	})
+	t.equal(digest.calls, {
+		{ name = "first_tool" },
+		{ name = "second_tool", result = "out-2" },
+		{ name = "third_tool", result = "out-3" },
+	})
+end)
+
 t.case("a conversation where the person said nothing asks for nothing", function()
 	t.equal(suggest.digest({}), nil)
 	t.equal(suggest.digest({ said("user", "  "), said("assistant", "hi") }), nil)

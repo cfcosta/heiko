@@ -24,14 +24,23 @@ t.case("start loads AGENTS.md from workspace and skips when missing", function()
 	local absent = t.run({ files = {} })
 	local empty_plan = absent:start({})
 	t.equal(empty_plan, nil)
+
+	local blank = t.run({ files = { ["AGENTS.md"] = "   \n\t \n" } })
+	t.equal(blank:start({}), nil)
+	t.equal(format.section("  \n"), nil)
 end)
+
+local HEAD = format.HEADING
+	.. "\n\nThese are the instructions of the repository you work in, from "
+	.. format.FILE
+	.. " at its root. Follow them.\n\n"
 
 t.case("start truncates an oversized AGENTS.md cleanly on a UTF-8 boundary", function()
 	-- 32766 'a' bytes + 4-byte crab emoji = 32770 bytes (> 32768)
 	local oversized = string.rep("a", format.LIMIT - 2) .. "🦀tail"
 	local r = t.run({ files = { ["AGENTS.md"] = oversized } })
 	local plan = r:start({})
-	local expected_prefix = format.section("") .. string.rep("a", format.LIMIT - 2)
+	local expected_prefix = HEAD .. string.rep("a", format.LIMIT - 2)
 	t.equal(string.sub(plan.instructions, 1, #expected_prefix), expected_prefix)
 	t.equal(
 		string.find(plan.instructions, "\n\n%[AGENTS%.md was cut here: it is longer than 32 KiB%.", 1) ~= nil,
@@ -74,8 +83,11 @@ t.property("the section keeps the longest UTF-8 prefix within the byte limit", f
 	end
 
 	local section = format.section(text)
-	local head = format.section("")
-	t.equal(string.sub(head, 1, #format.HEADING), format.HEADING)
+	if text == "" then
+		t.equal(section, nil)
+		return
+	end
+	t.equal(string.sub(HEAD, 1, #format.HEADING), format.HEADING)
 
 	if #text > format.LIMIT then
 		-- Compute exact expected longest valid UTF-8 prefix <= LIMIT.
@@ -90,11 +102,11 @@ t.property("the section keeps the longest UTF-8 prefix within the byte limit", f
 			kept_len = char_end
 			pos = char_end + 1
 		end
-		local expected = head .. string.sub(text, 1, kept_len)
+		local expected = HEAD .. string.sub(text, 1, kept_len)
 		t.equal(string.sub(section, 1, #expected), expected)
 		local note = string.sub(section, #expected + 1)
 		t.equal(string.sub(note, 1, 24), "\n\n[AGENTS.md was cut her")
 	else
-		t.equal(section, head .. text)
+		t.equal(section, HEAD .. text)
 	end
 end, { cases = 60 })
