@@ -302,7 +302,16 @@ local function start_chat(store, at, id)
 	end
 	issues.claim(store, at, id, "starting")
 	bump(store)
-	return heiko.start_chat({ text = opening(issue), ["then"] = "started", args = { issue = id } })
+	local ok, started = pcall(heiko.await, heiko.cmd.chats.start({ text = opening(issue) }))
+	if not ok then
+		issues.let_go(store, at, id, "starting", nil)
+		bump(store)
+		return id .. " was not started: " .. tostring(started)
+	end
+	issues.let_go(store, at, id, "starting", nil)
+	issues.claim(store, at, id, started.run)
+	bump(store)
+	return "Started the chat " .. started.run .. " on " .. id .. ", which holds it."
 end
 
 -- The step at `at` of the run's, done and naming `id`.
@@ -715,12 +724,40 @@ local tools = {
 				error(issue.id .. " is held by the run " .. issue.claim, 0)
 			end
 			local where = args.to and ("the chat " .. args.to) or "a new chat"
-			return heiko.allow({
+			local answer = heiko.await(heiko.cmd.allow({
 				title = (args.to and "Send " or "Start a chat on ") .. issue.id .. (args.to and (" to " .. args.to) or ""),
 				text = "**" .. issue.title .. "**, in " .. where .. ", with it claimed there.",
-				action = "dispatch",
-				args = { issue = issue.id, to = args.to, from = env.run.id },
-			})
+			}))
+			if not answer.allowed then
+				if answer.reason ~= nil and answer.reason ~= "" then
+					return "The person did not allow it: " .. answer.reason
+				end
+				return "The person did not allow it."
+			end
+			-- Re-read store after awaiting the person: another run or action
+			-- may have claimed the issue meanwhile.
+			store = store_of()
+			issue = issues.find(issues.all(store), args.id)
+			if issue.claim and issue.claim ~= env.run.id and issue.claim ~= args.to then
+				return issue.id .. " is held by the run " .. issue.claim .. " now: nothing was started"
+			end
+			local at = heiko.now(env)
+			if args.to then
+				local ok, err = pcall(heiko.await, heiko.cmd.chats.steer({ run = args.to, text = opening(issue) }))
+				if not ok then
+					return issue.id .. " was not sent: " .. tostring(err)
+				end
+				if issue.claim and issue.claim ~= args.to then
+					issues.let_go(store, at, issue.id, issue.claim, "Sent to the chat " .. args.to .. ".", "the person")
+				end
+				issues.claim(store, at, issue.id, args.to)
+				bump(store)
+				return "Sent " .. issue.id .. " to the chat " .. args.to .. ", which holds it."
+			end
+			if issue.claim == env.run.id then
+				issues.let_go(store, at, issue.id, env.run.id, nil)
+			end
+			return start_chat(store, at, issue.id)
 		end,
 		subject = "id",
 	},
@@ -1236,49 +1273,6 @@ local actions = {
 	start = function(args, model, env)
 		return start_chat(store_of(), heiko.now(env), args.issue)
 	end,
-	-- A chat started on `issue`, or why it did not: it holds the issue.
-	started = function(args, model, env)
-		local store = store_of()
-		local at = heiko.now(env)
-		if args.error then
-			issues.let_go(store, at, args.issue, "starting", nil)
-			bump(store)
-			return args.issue .. " was not started: " .. args.error
-		end
-		issues.let_go(store, at, args.issue, "starting", nil)
-		issues.claim(store, at, args.issue, args.run)
-		bump(store)
-		return "Started the chat " .. args.run .. " on " .. args.issue .. ", which holds it."
-	end,
-	-- What a run asked with todo_dispatch, once the person allows it.
-	dispatch = function(args, model, env)
-		local store = store_of()
-		local issue = issues.find(issues.all(store), args.issue)
-		if issue.claim and issue.claim ~= args.from and issue.claim ~= args.to then
-			return issue.id .. " is held by the run " .. issue.claim .. " now: nothing was started"
-		end
-		if args.to then
-			return heiko.steer_chat({ run = args.to, text = opening(issue), ["then"] = "sent", args = { issue = issue.id, from = args.from } })
-		end
-		if issue.claim == args.from then
-			issues.let_go(store, heiko.now(env), issue.id, args.from, nil)
-		end
-		return start_chat(store, heiko.now(env), issue.id)
-	end,
-	sent = function(args, model, env)
-		if args.error then
-			return args.issue .. " was not sent: " .. args.error
-		end
-		local store = store_of()
-		local at = heiko.now(env)
-		local issue = issues.find(issues.all(store), args.issue)
-		if issue.claim and issue.claim ~= args.run then
-			issues.let_go(store, at, issue.id, issue.claim, "Sent to the chat " .. args.run .. ".", "the person")
-		end
-		issues.claim(store, at, args.issue, args.run)
-		bump(store)
-		return "Sent " .. args.issue .. " to the chat " .. args.run .. ", which holds it."
-	end,
 	ask = function(args, model, env)
 		store_of().put("ask", { kind = args.kind, issue = args.issue })
 		bump(STORE)
@@ -1348,7 +1342,7 @@ local actions = {
 		local issue = issues.comment(store, heiko.now(env), id, args.text, "the person")
 		bump(store)
 		if issue.claim and issue.claim ~= "starting" then
-			return heiko.steer_chat({ run = issue.claim, text = "On " .. issue.id .. ": " .. args.text })
+			heiko.await(heiko.cmd.chats.steer({ run = issue.claim, text = "On " .. issue.id .. ": " .. args.text }))
 		end
 	end,
 	-- Undoes a change a run's card shows.

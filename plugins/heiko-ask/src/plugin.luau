@@ -166,7 +166,8 @@ local function acting(step)
 				return nil
 			end
 			-- The state stays as it is: the run takes the answers.
-			return heiko.answer({ call = call.call, answers = reply.answers })
+			heiko.await(heiko.cmd.answer({ call = call.call, answers = reply.answers }))
+			return nil
 		end
 		if follows == "write_other" then
 			focus.other += 1
@@ -215,13 +216,21 @@ return heiko.plugin({
 				if why ~= nil then
 					error(why, 0)
 				end
-				table.insert(calls_of(model), {
+				local entry = {
 					call = env.run.call,
 					ask = questions,
 					draft = ask.draft(questions),
 					focus = focus_start(),
-				})
-				return heiko.ask({ questions = form(questions), action = "answered" })
+				}
+				table.insert(calls_of(model), entry)
+				local reply = heiko.await(heiko.cmd.ask({ questions = form(questions) }))
+				local call = call_of(model, env.run.call) or entry
+				call.reply = reply
+				local headers = {}
+				for _, question in ipairs(call.ask.questions) do
+					table.insert(headers, question.header)
+				end
+				return heiko.reply(ask.reply_text(call.ask, reply), { headers = headers, declined = reply.declined == true })
 			end,
 			-- What was asked, by the questions' headers, and whether the
 			-- person answered (ADR 0064); the answers show under the line.
@@ -298,28 +307,8 @@ return heiko.plugin({
 			if call == nil then
 				return nil
 			end
-			return heiko.answer({ call = call.call, declined = true })
-		end,
-		-- The answers reached the call: the model reads them.
-		answered = function(args, model, env)
-			local call = call_of(model, args.call)
-			if call == nil then
-				error("no call " .. tostring(args.call) .. " asked", 0)
-			end
-			local reply
-			if args.declined then
-				reply = { declined = true }
-			else
-				reply = { answers = args.answers }
-			end
-			call.reply = reply
-			-- The call's step reads what was asked and whether it was
-			-- answered.
-			local headers = {}
-			for _, question in ipairs(call.ask.questions) do
-				table.insert(headers, question.header)
-			end
-			return heiko.reply(ask.reply_text(call.ask, reply), { headers = headers, declined = args.declined == true })
+			heiko.await(heiko.cmd.answer({ call = call.call, declined = true }))
+			return nil
 		end,
 	},
 	view = function(state, env)

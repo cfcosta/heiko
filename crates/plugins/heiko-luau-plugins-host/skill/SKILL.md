@@ -109,7 +109,7 @@ call is about, shown while it runs, and `kind` (look, search, change,
 run, reach or people) colors its name. A tool with `when = "on"` is offered only while the
 boolean setting `on` is on. One with `model_only = true` is the model's
 alone, never a script's: a tool whose call waits for the person
-(`heiko.ask`) should be, as a script's call ends with the script. In a
+(`heiko.cmd.ask`) should be, as a script's call ends with the script. In a
 tool's `call`, `env.run.call` is the call's id.
 
 ### Hooks
@@ -131,7 +131,7 @@ env)` with `input = { call, result }`, and `settings.view` is
 and none of them may await.
 
 A tool's `step` runs once, when its call ends (for a call that asked
-with `heiko.ask` or `heiko.allow`, once the person answered, reading
+with `heiko.cmd.ask` or `heiko.cmd.allow`, once the person answered, reading
 what the action answered), and heiko keeps it with
 the result and draws the line (ADR 0064): the tool's name, the
 `subject`, the `receipt` and, folded under it, the `body`. The receipt
@@ -502,10 +502,12 @@ so far, to count steps without reading it.
   `heiko.result(text, options)`,
   `heiko.rewrite(rewrite)`, `heiko.effort(level)`,
   `heiko.continue(message)`.
-- `heiko.start_chat`, `heiko.steer_chat` and `heiko.allow`: what an action
-  or a tool answers to start or steer a chat (below).
-- `heiko.ask` and `heiko.answer`: what a tool answers to ask the person a
-  form, and what an action answers to give it the answers (below).
+- `heiko.cmd.chats.start`, `heiko.cmd.chats.steer` and `heiko.cmd.allow`:
+  typed Elm commands for starting/steering chats and asking human approval.
+- `heiko.cmd.ask` and `heiko.cmd.answer`: typed Elm commands for tool forms
+  and action answers.
+- `heiko.cmd.interface(action, args)`: typed Elm command asking the UI to
+  perform a host/own action.
 - `heiko.cmd`, the commands; `heiko.await(command)`, `heiko.all(commands)`,
   `heiko.give(command)` and `heiko.log(text)` (above).
 - `heiko.secret(name)`: a secret in an HTTP request (above).
@@ -746,7 +748,7 @@ message; `heiko.steer` cuts into a turn going on; `heiko.composer` puts
 `heiko.alert` shows `title` and `message`; `heiko.details` opens the run's
 details; `heiko.pane` opens the run's pane; `heiko.open_run` opens the run
 `run`; `heiko.cancel` stops the run, as its Stop button does. An action of the
-plugin's own may end in one of them as well: it answers `heiko.interface("composer", { text = "..." })`, and once what
+plugin's own may end in one of them as well: it gives `heiko.give(heiko.cmd.interface("composer", { text = "..." }))`, and once what
 it did to the model is kept, heiko does that on the action's run.
 
 A plugin's `commands` are slash commands in the composer's menu, each
@@ -754,7 +756,7 @@ with its `description`, what follows it (`args`, such as
 `"<version>"`) and an `icon`. Typed in a chat, `/name text` runs
 `run(text, model, env)` on that chat's model, as an action does. Typed
 outside a chat, it runs with `env.run.id` empty and an empty model: what it
-keeps is dropped, and `heiko.interface("send", { text })` starts a chat
+keeps is dropped, and `heiko.give(heiko.cmd.interface("send", { text }))` starts a chat
 with `text`. In tests,
 `run:action("/name", { text = "..." })`. A chat started with `/name
 text` takes its title from `text`, its leading `--flag value` pairs
@@ -840,39 +842,28 @@ params })`) open them of that repository.
 repository, with `input.runs`, the runs heiko found cut off when it last
 closed: what the plugin keeps for them it lets go of there.
 
-An action never waits on a chat: it answers what it asks, and heiko
-carries it out once the action ended and its store is kept.
-`heiko.start_chat{ repo?, text, ["then"] = "claimed", args = { ... } }`
-starts a chat in `repo` (the action's own when it names none) on the
-person's `text`; `heiko.steer_chat{ run, text, ["then"], args }` says
-`text` to the chat `run`, cutting into a turn going on. Then
-`actions[then]` is called with `args` and the chat's `run` (and
-`repo`), or with `error` when it could not be done.
+With `uses = { chats = true }`, hooks and actions start or steer chats
+directly via Elm commands: `local started = heiko.await(heiko.cmd.chats.start{
+repo?, text })` starts a chat in `repo` (the hook's own when it names none)
+and returns `{ run, repo }`; `heiko.await(heiko.cmd.chats.steer{ run, text })`
+says `text` to the chat `run`, cutting into a turn going on, and returns
+`{ run }`.
 
-A tool asks the person first: it answers `heiko.allow{ title, text?,
-action, args }`, and the run shows a card, on phones too, saying what it
-would do, with Allow and Deny. The first answer takes it. Allowed,
-`actions[action]` is carried out with `args` as the person's own, and
-the model reads what it answered; denied, the model reads why; a run
-that ends first withdraws it. A person's own click never asks.
+A tool asks the person first by awaiting `local ans =
+heiko.await(heiko.cmd.allow{ title, text? })`: the run shows an Allow/Deny
+card (on phones too), and the first answer resolves the await with
+`{ allowed = bool, reason = string }`; a run that ends first raises an error
+and withdraws the card.
 
-A tool asks the person a form and waits for the answers: it answers
-`heiko.ask{ questions, action }`, one to four questions, each
+A tool asks the person a form by mutating `model` (with `env.run.call`) so
+`view` draws the form in `composer`, then awaiting `local reply =
+heiko.await(heiko.cmd.ask{ questions })` (one to four questions, each
 `{ question, header, options = { { label, description, preview } },
-multi_select, other }`, at least one choice each, its labels written
-and each once, `other = true` taking the person's own answer. Keep in
-`model` what the form needs, with `env.run.call`: the plugin's view
-draws it, in `composer`, on the computer and on phones, and its buttons
-and keys are the plugin's actions on the run's model. One of them
-answers `heiko.answer{ call, answers }`, each answer `{ picked = { labels
-}, other?, note? }` in the questions' order, or `heiko.answer{ call,
-declined = true }`. The first answers that fit, from whichever device,
-take the form; answers that do not fit, or that come once it is taken,
-are that action's error, and the form waits on. An action that answers
-should leave the model as it was: the run takes the answers from there.
-Then `actions[action]` is called in the run with `{ call, answers }` or
-`{ call, declined = true }`, and the model reads what it answers. A
-run cancelled first ends the call with an error.
+multi_select, other }`). A UI action delivers the person's response with
+`heiko.await(heiko.cmd.answer{ call, answers })` (or `{ call, declined = true }`);
+the first valid answer resumes the awaiting tool directly with `{ answers }`
+or `{ declined = true }`, and invalid or duplicate answers raise in the action.
+A run cancelled first ends the awaiting call with an error.
 
 ### Files and blobs
 
@@ -939,7 +930,7 @@ page = function(app, model, env)     -- the page `nav` opens
 end,
 commands = {                         -- in place of a table of commands
   list = function(app) return { name = { description = "...", args = "what to do", icon = "skill" } } end,
-  run = function(name, text, model, env) return heiko.interface("send", { text = "/" .. name .. " " .. text }) end,
+  run = function(name, text, model, env) heiko.give(heiko.cmd.interface("send", { text = "/" .. name .. " " .. text })) end,
 },
 ```
 
@@ -958,7 +949,7 @@ does, with `cmd.files` and the plugin's store of the app, and it is
 drawn again as what `app` keeps changes. A page reads what the inputs
 `drafts` names hold as `params.drafts`, drawn again as they change. A
 button may name `heiko.open` (`{ page, params, repo }`), and an action
-answer `heiko.interface("open", { ... })`: one of the plugin's own pages,
+give `heiko.give(heiko.cmd.interface("open", { ... }))`: one of the plugin's own pages,
 of `repo` or of the app. What `app` keeps as `menu`, a piece, is drawn
 in each repository's menu, after its `repo_menu` entry.
 `ui.switch(label, detail, on, action, args)` is a switch whose flip
@@ -1086,8 +1077,14 @@ t.case("what it checks", function()
     id = "r1", repo = "heiko",       -- the run's id and repository, else "test"
     settings = { ... },            -- else the defaults
     state = { ... },               -- the model, else {}
-    tools = { read = "text" },     -- what cmd.tool answers, by name: a value, or a function of the args;
-                                   -- `infer` here answers cmd.infer, as `{ ok, value }`
+    tools = { read = "text" },     -- what cmd.tool answers, by name (declared in uses.tools)
+    infer = function(req) return { ok = true, value = ... } end,
+                                   -- single-shot cmd.infer or infer{ tools }' rounds (fn or list)
+    measure = function(rw) return { before = 1000, after = 500 } end,
+    archive = { path = fn, write = fn }, -- or leave nil to record into run.archive
+    allow = { allowed = true, reason = "" }, -- cmd.allow fake; recorded in run.allows
+    ask = { answers = { ... } },   -- cmd.ask fake (or use run:begin_tool); recorded in run.asks
+    chats = { start = fn, steer = fn }, -- cmd.chats.start/steer fakes; recorded in run.chats
     store = { ... },               -- the store's keys to start from
     transcript = { ... },          -- what cmd.transcript() answers, with uses.transcript
     models = { ... },              -- env.models, else none

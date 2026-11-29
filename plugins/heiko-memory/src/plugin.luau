@@ -838,7 +838,7 @@ local plugin = heiko.plugin({
 			local request = table.clone(args.request or {})
 			request.act = "import"
 			import.act(env_of(env), request)
-			return heiko.interface("open", { page = "import" })
+			heiko.give(heiko.cmd.interface("open", { page = "import" }))
 		end,
 		-- What the setup step chose so far.
 		setup_choose = function(args)
@@ -852,7 +852,7 @@ local plugin = heiko.plugin({
 				request.act = "import"
 				import.act(env_of(env), request)
 			end
-			return heiko.interface("setup_done")
+			heiko.give(heiko.cmd.interface("setup_done"))
 		end,
 	},
 

@@ -1,12 +1,9 @@
-//! A form a run's tool asks the person (ADR 0050, gap C): one to four
-//! questions, each with its choices and, if it says so, the person's own
-//! answer. The tool answers `heiko.ask{ questions, action }` and its call
-//! waits, as one that answers `heiko.allow` does; the plugin's view draws
-//! the form, and one of its actions gives the answers
-//! (`heiko.answer{ call, answers }`), from whichever device answers
-//! first. The host holds the answers to what was asked, then calls
-//! `actions[action]` in the run with them, and the model reads what it
-//! answers.
+//! A form a run's tool asks the person (ADR 0050 gap C, ADR 0067): one to
+//! four questions, each with its choices and, if it says so, the person's
+//! own answer. The tool awaits `heiko.cmd.ask{ questions }` while the
+//! plugin's view draws the form; an action delivers the person's answer
+//! via `heiko.cmd.answer{ call, answers }` (or `declined = true`) from
+//! whichever device answers first, resuming the awaiting tool directly.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,14 +11,10 @@ use serde_json::Value;
 /// The most questions one form asks.
 pub const MAX_QUESTIONS: usize = 4;
 
-/// What a tool asks: `heiko.ask`'s answer.
+/// What a tool asks via `heiko.cmd.ask`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Form {
     pub questions: Vec<Question>,
-    /// The plugin's action called in the run once the person answered,
-    /// with `{ call, answers }` or `{ call, declined }`.
-    #[serde(default)]
-    pub action: Option<String>,
 }
 
 /// One question of a form.
@@ -87,29 +80,25 @@ where
     }
 }
 
-/// What `value`, a tool's answer, asks the person: its `heiko_ask`.
-pub fn asked(value: &Value) -> Option<Result<Form, String>> {
-    let asked = value.get("heiko_ask")?;
-    Some(
-        serde_json::from_value::<Form>(asked.clone())
-            .map_err(|error| format!("`heiko_ask` is not a form: {error}"))
-            .and_then(|form| form.check().map(|()| form)),
-    )
+/// Parses and checks `heiko.cmd.ask` arguments into a [`Form`].
+pub fn parse_form(args: &Value) -> Result<Form, String> {
+    let form: Form = serde_json::from_value(args.clone())
+        .map_err(|error| format!("`heiko.cmd.ask` is not a form: {error}"))?;
+    form.check()?;
+    Ok(form)
 }
 
-/// What an action's answer gives a waiting call: its `heiko_answer`, the
-/// call and the reply.
-pub fn answered(value: &Value) -> Option<Result<(String, Reply), String>> {
-    let answer = value.get("heiko_answer")?;
-    let call = answer["call"].as_str().unwrap_or_default().to_owned();
-    if answer["declined"].as_bool() == Some(true) {
-        return Some(Ok((call, Reply::Declined { declined: true })));
+/// Parses `heiko.cmd.answer` arguments into `(call_id, Reply)`.
+pub fn parse_answer(args: &Value) -> Result<(String, Reply), String> {
+    let call = args["call"].as_str().unwrap_or_default().to_owned();
+    if args["declined"].as_bool() == Some(true) {
+        return Ok((call, Reply::Declined { declined: true }));
     }
-    Some(
-        serde_json::from_value::<Vec<Answer>>(answer["answers"].clone())
-            .map(|answers| (call, Reply::Answered { answers }))
-            .map_err(|error| format!("`heiko_answer` holds no answers: {error}")),
-    )
+    serde_json::from_value::<Vec<Answer>>(args["answers"].clone())
+        .map(|answers| (call, Reply::Answered { answers }))
+        .map_err(|error| {
+            format!("`heiko.cmd.answer` holds no answers: {error}")
+        })
 }
 
 impl Form {
@@ -278,8 +267,8 @@ mod tests {
         let mut wrong = form();
         wrong.questions[0].options.clear();
         assert!(wrong.check().unwrap_err().starts_with("Question 1"));
-        let asked = asked(&json!({ "heiko_ask": { "questions": {} } }));
-        assert!(asked.unwrap().is_err(), "an empty table asks nothing");
+        let parsed = parse_form(&json!({ "questions": {} }));
+        assert!(parsed.is_err(), "an empty table asks nothing");
     }
 
     /// Answers fit when each question has its own, in order, one where

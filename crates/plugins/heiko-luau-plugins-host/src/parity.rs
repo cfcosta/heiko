@@ -165,7 +165,7 @@ pub fn service(name: &str) -> Option<Luau> {
             "carrying the window to phones is the phones plugin's",
         ),
         names::MODEL => Luau::Hook("infer"),
-        names::CONVERSATIONS => Luau::Hook("heiko.start_chat"),
+        names::CONVERSATIONS => Luau::Hook("heiko.cmd.chats.start"),
         // heiko-skills' directory.
         names::SKILLS_DIR => {
             Luau::Excluded("a plugin's own, given to the plugin that reads it")

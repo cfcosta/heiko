@@ -107,7 +107,8 @@ t.case("a goal outlives the run and takes what the interface changes", function(
 	t.equal(first.state.goal.status, "stopped")
 
 	-- Stopped: Keep going adds continuations, and a finished chat goes on.
-	t.equal(first:action("act", { what = "keep_going" }), heiko.interface("send", { text = goal.KEEP_GOING }))
+	first:action("act", { what = "keep_going" })
+	t.equal(first.interfaces[#first.interfaces], { action = "send", args = { text = goal.KEEP_GOING } })
 	t.equal(first.state.goal.status, "active")
 	t.equal(first.state.goal.max_continuations, 11)
 	-- Paused: the next message is not checked.
@@ -169,25 +170,27 @@ end)
 t.case("the command sets the goal of a chat going on, or starts one", function()
 	local live = run({ decide = decide({ 0.9 }), live = true })
 	live:start({ input = "work" })
-	local steer = live:action("/goal", { text = "it ships", drafts = { ["goal-continuations"] = "4" } })
-	t.equal(steer, heiko.interface("steer", { text = goal.set_input("it ships") }))
+	live:action("/goal", { text = "it ships", drafts = { ["goal-continuations"] = "4" } })
+	t.equal(live.interfaces[#live.interfaces], { action = "steer", args = { text = goal.set_input("it ships") } })
 	t.equal(live.state.goal.max_continuations, 4)
 	-- Limits typed with the command win over the popover's.
 	local done = run({ decide = decide({ 0.9 }) })
-	local sent = done:action("/goal", { text = "--budget 1m it ships", drafts = { ["goal-budget"] = "9" } })
-	t.equal(sent, heiko.interface("send", { text = "/goal --continuations 10 --budget 1m it ships" }))
+	done:action("/goal", { text = "--budget 1m it ships", drafts = { ["goal-budget"] = "9" } })
+	t.equal(done.interfaces[#done.interfaces], { action = "send", args = { text = "/goal --continuations 10 --budget 1m it ships" } })
 	t.equal(done.state.goal, nil, "the message sets it as it starts")
 	-- A condition that would not read back plain is sent quoted.
-	local quoted = done:action("/goal", { text = '"clear"' })
-	t.equal(quoted, heiko.interface("send", { text = '/goal --continuations 10 --budget 2m "clear"' }))
+	done:action("/goal", { text = '"clear"' })
+	t.equal(done.interfaces[#done.interfaces], { action = "send", args = { text = '/goal --continuations 10 --budget 2m "clear"' } })
 	-- The popover's budget is read short, and said short.
-	local drafted = done:action("/goal", { text = "it ships", drafts = { ["goal-budget"] = "500K" } })
-	t.equal(drafted, heiko.interface("send", { text = "/goal --continuations 10 --budget 500k it ships" }))
+	done:action("/goal", { text = "it ships", drafts = { ["goal-budget"] = "500K" } })
+	t.equal(done.interfaces[#done.interfaces], { action = "send", args = { text = "/goal --continuations 10 --budget 500k it ships" } })
 	-- Without a key, it says what goals need.
 	local keyless = run({})
-	t.equal(keyless:action("/goal", { text = "it ships" }).heiko_interface.action, "alert")
+	keyless:action("/goal", { text = "it ships" })
+	t.equal(keyless.interfaces[#keyless.interfaces].action, "alert")
 	-- `/goal` alone stays in the composer, to be written.
-	t.equal(done:action("/goal", { text = "" }), heiko.interface("composer", { text = "/goal " }))
+	done:action("/goal", { text = "" })
+	t.equal(done.interfaces[#done.interfaces], { action = "composer", args = { text = "/goal " } })
 end)
 
 -- The banner's buttons follow where the goal stands, and Edit puts the
@@ -209,8 +212,8 @@ t.property("the banner's buttons follow the goal", function(draw)
 	for _, label in ipairs(labels[status]) do
 		t.equal(string.find(banner, '"label":"' .. label .. '"', 1, true) ~= nil, true, label)
 	end
-	local edit = r:action("act", { what = "edit" })
-	t.equal(edit, heiko.interface("composer", { text = "/goal " .. (status == "met" and "" or "it works") }))
+	r:action("act", { what = "edit" })
+	t.equal(r.interfaces[#r.interfaces], { action = "composer", args = { text = "/goal " .. (status == "met" and "" or "it works") } })
 end)
 
 -- The tokens a run used while its stop went unchecked (the decider failed, or

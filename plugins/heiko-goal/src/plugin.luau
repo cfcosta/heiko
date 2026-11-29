@@ -398,11 +398,12 @@ return heiko.plugin({
 				goal.clear(state)
 			elseif args.what == "edit" then
 				local condition = g.status == "met" and "" or g.condition
-				return heiko.interface("composer", { text = "/goal " .. condition })
+				heiko.give(heiko.cmd.interface("composer", { text = "/goal " .. condition }))
 			elseif args.what == "keep_going" then
 				-- Without a key nothing would check it, so it says so.
 				if not env.run.decide then
-					return heiko.interface("alert", { title = "Goals need the decider", message = NEEDS_DECIDE .. "go on." })
+					heiko.give(heiko.cmd.interface("alert", { title = "Goals need the decider", message = NEEDS_DECIDE .. "go on." }))
+					return nil
 				end
 				if g.status == "paused" then
 					goal.resume(state)
@@ -411,7 +412,7 @@ return heiko.plugin({
 				end
 				-- A finished conversation goes on.
 				if not env.run.live then
-					return heiko.interface("send", { text = goal.KEEP_GOING })
+					heiko.give(heiko.cmd.interface("send", { text = goal.KEEP_GOING }))
 				end
 			end
 			return nil
@@ -433,14 +434,16 @@ return heiko.plugin({
 				local command = goal.parse(typed)
 				if command == nil then
 					-- `/goal` alone is not a goal yet: it stays, to be written.
-					return heiko.interface("composer", { text = "/goal " })
+					heiko.give(heiko.cmd.interface("composer", { text = "/goal " }))
+					return nil
 				end
 				if command.kind == "clear" then
 					goal.clear(state)
 					return nil
 				end
 				if not env.run.decide then
-					return heiko.interface("alert", { title = "Goals need the decider", message = NEEDS_DECIDE .. "set the goal again." })
+					heiko.give(heiko.cmd.interface("alert", { title = "Goals need the decider", message = NEEDS_DECIDE .. "set the goal again." }))
+					return nil
 				end
 				-- Limits typed with the command win over the popover's.
 				local continuations, budget = command.continuations, command.budget
@@ -452,10 +455,11 @@ return heiko.plugin({
 					-- A run going on that started without the decider keeps the goal
 					-- for when it goes on, and nothing tells the model now.
 					goal.set(state, condition, continuations, budget)
-					return heiko.interface("alert", {
+					heiko.give(heiko.cmd.interface("alert", {
 						title = "The goal is checked from the next message",
 						message = "This run started without a TypeSafe key, so nothing checks the goal while it goes on. It is kept, and checked once the conversation goes on.",
-					})
+					}))
+					return nil
 				end
 				if env.run.live then
 					-- A run going on takes it at its next stop, and the model
@@ -463,11 +467,12 @@ return heiko.plugin({
 					goal.set(state, condition, continuations, budget)
 					local input = goal.set_input(condition)
 					say(state, input, { goal = condition })
-					return heiko.interface("steer", { text = input })
+					heiko.give(heiko.cmd.interface("steer", { text = input }))
+					return nil
 				end
 				-- A finished conversation goes on with it; outside a chat, a
 				-- new one starts.
-				return heiko.interface("send", { text = command_text(condition, continuations, budget) })
+				heiko.give(heiko.cmd.interface("send", { text = command_text(condition, continuations, budget) }))
 			end,
 		},
 	},

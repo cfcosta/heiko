@@ -91,6 +91,9 @@ impl Keep for KeepLogs {
     }
 }
 
+/// Live `env` provider invoked on every post-step `view()` draw (ADR 0067).
+type DrawEnv = Arc<dyn Fn() -> Value + Send + Sync>;
+
 /// A model's actor, and the hooks it drives.
 pub struct Mailbox {
     /// Owned by the lock: a step takes its guard to a thread that may
@@ -101,7 +104,7 @@ pub struct Mailbox {
     /// What it draws after a step that changed the model, and a live
     /// provider producing the `env` passed to `view()` on every draw
     /// (ADR 0067).
-    drawing: Option<(Vec<String>, Arc<dyn Fn() -> Value + Send + Sync>)>,
+    drawing: Option<(Vec<String>, DrawEnv)>,
     /// Where each call under way places what it keeps, by hook id.
     places: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
@@ -266,20 +269,38 @@ impl Mailbox {
                 let error = "the hook neither ended nor awaits".into();
                 return (Ended::Error { error }, None);
             };
-            message = tokio::select! {
-                biased;
-                () = cancel.cancelled() => Message::Cancel {
-                    id: id.clone(),
-                    why: "it was cancelled".into(),
-                },
-                () = tokio::time::sleep_until(deadline) => Message::Cancel {
-                    id: id.clone(),
-                    why: format!(
-                        "the hook exceeded its {} s wall-clock budget",
-                        MAX_HOOK_WALL.as_secs()
-                    ),
-                },
-                answer = executor.run(&command) => answer.to(&id),
+            // `allow` and `ask` observe run cancellation directly so they can
+            // publish withdrawal records (`Record::Answered { Withdrawn }`) and
+            // return their exact cancellation error before the command drops
+            // (ADR 0067).
+            message = if matches!(command.op.as_str(), "allow" | "ask") {
+                tokio::select! {
+                    biased;
+                    () = tokio::time::sleep_until(deadline) => Message::Cancel {
+                        id: id.clone(),
+                        why: format!(
+                            "the hook exceeded its {} s wall-clock budget",
+                            MAX_HOOK_WALL.as_secs()
+                        ),
+                    },
+                    answer = executor.run(&command) => answer.to(&id),
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => Message::Cancel {
+                        id: id.clone(),
+                        why: "it was cancelled".into(),
+                    },
+                    () = tokio::time::sleep_until(deadline) => Message::Cancel {
+                        id: id.clone(),
+                        why: format!(
+                            "the hook exceeded its {} s wall-clock budget",
+                            MAX_HOOK_WALL.as_secs()
+                        ),
+                    },
+                    answer = executor.run(&command) => answer.to(&id),
+                }
             };
         }
     }
@@ -302,11 +323,17 @@ impl Mailbox {
             .filter(|_| self.keep.draws())
             .map(|(path, env)| (path.clone(), env()));
         let taken = message.clone();
-        // A `Cancel` message IS the delivery of cancellation to the hook:
-        // do not abort its delivery with the already-cancelled token, or a
-        // cancel for an already-ended hook would be recorded in the journal.
+        // A `Cancel` message or a failed `Answer` IS the delivery of
+        // cancellation/error to the hook: let the VM unwind cleanly instead of
+        // aborting delivery with the already-cancelled token.
         let cancel_vm = cancel
-            .filter(|_| !matches!(message, Message::Cancel { .. }))
+            .filter(|_| {
+                !matches!(
+                    message,
+                    Message::Cancel { .. }
+                        | Message::Answer { ok: false, .. }
+                )
+            })
             .cloned();
         let (actor, ran) = on_vm(actor, move |actor| {
             let before = actor.model().ok();

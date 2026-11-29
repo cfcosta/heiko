@@ -22,15 +22,8 @@ use heiko_codemode::{
     modules::Definition,
     result::{Failure, Item},
 };
-use heiko_luau::{
-    Host,
-    Options,
-    Request,
-    Source,
-    ToolCall,
-    ToolEntry,
-    ToolReply,
-};
+use heiko_luau::{Host, Options, Request, Source, ToolEntry};
+pub use heiko_luau::{ToolCall, ToolReply};
 use heiko_decide::Decider;
 use heiko_luau_plugins::{HEIKO_TEST_MODULE, TestKind};
 use tokio_util::sync::CancellationToken;
@@ -1250,6 +1243,12 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
 }
 
 impl Loaded {
+    /// Starts a fresh plugin actor initialized with `model`.
+    pub fn actor(&self, model: &Value) -> Result<crate::actor::Actor, String> {
+        crate::actor::Actor::new(&self.modules, "plugin", model)
+            .map(|actor| actor.named(&self.declaration.name))
+    }
+
     /// Calls `hook` with `input` and `context`, reaching only what
     /// `reach` gives and the plugin's `uses` allows. A hook the plugin
     /// does not have answers `null` and leaves the state.
@@ -1956,6 +1955,8 @@ struct Reaches {
     archive: bool,
     /// Folders it reads (`uses.files`).
     files: bool,
+    /// Starting, steering, and waking chats (`uses.chats`).
+    chats: bool,
     /// The property case its draws come from, while a property runs
     /// (ADR 0049).
     hegel: Option<crate::hegel::Shared>,
@@ -1992,6 +1993,7 @@ impl Reaches {
             transcript: uses.transcript,
             archive: uses.archive,
             files: !uses.files.is_empty(),
+            chats: uses.chats,
             hegel: None,
             job: None,
         }
@@ -2008,6 +2010,7 @@ impl Reaches {
             transcript: false,
             archive: false,
             files: false,
+            chats: false,
             hegel: None,
             job: None,
         }
@@ -2041,6 +2044,7 @@ async fn run(
         transcript: reaches.transcript,
         archive: reaches.archive,
         files: reaches.files,
+        chats: reaches.chats,
         hegel: reaches.hegel,
         job: reaches.job,
     });
@@ -2107,6 +2111,8 @@ struct PluginHost {
     archive: bool,
     /// Whether its tools read folders it declares (`uses.files`).
     files: bool,
+    /// Whether it starts, steers, or wakes chats (`uses.chats`).
+    chats: bool,
     /// The case a property's draws come from, while one runs.
     hegel: Option<crate::hegel::Shared>,
     job: Option<Arc<JobReaches>>,
@@ -2221,6 +2227,8 @@ impl PluginHost {
             || (self.transcript && name == "transcript")
             || (self.archive && matches!(name, "archive_path" | "archive_write"))
             || (self.files && crate::files::Files::handles(name))
+            || (self.chats && matches!(name, "chat_start" | "chat_steer"))
+            || matches!(name, "allow" | "ask" | "answer" | "interface")
             // Sizes only, where the hook holds the run's conversation.
             || name == "measure"
             // Only the notify slot's reach offers it (ADR 0050).
@@ -2517,6 +2525,7 @@ impl Host for PluginHost {
                 "infer" | "infer_turn" => "uses.infer",
                 "transcript" => "uses.transcript",
                 "archive_path" | "archive_write" => "uses.archive",
+                "chat_start" | "chat_steer" => "uses.chats",
                 "files_write" | "files_remove" | "files_rename"
                 | "files_mkdir" => "uses.writes",
                 name if crate::files::Files::handles(name) => "uses.files",
@@ -2849,6 +2858,7 @@ impl Executor {
             transcript: reaches.transcript,
             archive: reaches.archive,
             files: reaches.files,
+            chats: reaches.chats,
             hegel: None,
             job: job.clone(),
         });

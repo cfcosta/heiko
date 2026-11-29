@@ -174,7 +174,7 @@ return heiko.plugin({
 		answer = function(args, model)
 			watch.answered(watch.state(model), args.key, args.answer)
 			if args.answer == "chatted" then
-				return heiko.interface("composer", { text = watch.chat_text(args.line) })
+				heiko.give(heiko.cmd.interface("composer", { text = watch.chat_text(args.line) }))
 			end
 			return nil
 		end,

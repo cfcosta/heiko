@@ -463,6 +463,7 @@ impl Inner {
         let base: Arc<dyn Reach> = if !uses.infer
             && !uses.decide
             && !uses.archive
+            && !uses.chats
             && transcript.is_none()
             && rewriting.is_none()
         {
@@ -481,6 +482,8 @@ impl Inner {
                 rewriting: rewriting
                     .map(|messages| Arc::from(messages.to_vec())),
                 archive: self.archive.clone(),
+                chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
+                repo: self.run["repo"].as_str().map(str::to_owned),
             })
         };
         match self.files_of(active) {
@@ -2087,7 +2090,7 @@ impl AgentTool for LuauTool {
         };
         let files = inner.files_of(&active);
         let uses = &active.loaded.declaration.uses;
-        let run = (uses.infer || uses.archive).then(|| RunReach {
+        let run = (uses.infer || uses.archive || uses.chats).then(|| RunReach {
             plugin: plugin.clone(),
             decide: inner.decide.clone(),
             named: uses.model.clone(),
@@ -2099,13 +2102,18 @@ impl AgentTool for LuauTool {
             conversation: None,
             rewriting: None,
             archive: inner.archive.clone(),
+            chats: inner.dispatch.as_ref().and_then(|d| d.chats.clone()),
+            repo: inner.run["repo"].as_str().map(str::to_owned),
         });
         let reach: Arc<dyn Reach> = Arc::new(ToolReach {
+            plugin_name: self.plugin.clone(),
             ctx: ctx.clone(),
             plugin: plugin.clone(),
             decide: inner.decide.clone(),
             files,
             run,
+            dispatch: inner.dispatch.clone(),
+            repo: inner.run["repo"].as_str().map(str::to_owned),
         });
         let failures = failures_of(&state.failures, &self.plugin);
         let ready = inner
@@ -2166,12 +2174,6 @@ impl AgentTool for LuauTool {
             .into());
         };
         drop(state);
-        if let Some(asked) = crate::chats::ask(&value) {
-            return self.ask_first(asked?, &args, &ctx, &plugin).await;
-        }
-        if let Some(form) = crate::forms::asked(&value) {
-            return self.ask_form(form?, &args, &ctx, &plugin).await;
-        }
         let (text, value) = replied(value);
         let step = if self.spec.step {
             let input = json!({ "call": args, "result": value });
@@ -2219,240 +2221,22 @@ fn replied(value: Value) -> (String, Value) {
     }
 }
 
-impl LuauTool {
-    /// The tool's step (ADR 0064) for a call with `args` that answered
-    /// `value`, once the person answered what it asked: none when its
-    /// table has no `step`, or its plugin is not active any more.
-    async fn step_after_asking(
-        &self,
-        args: &Value,
-        value: &Value,
-        ctx: &ToolCtx,
-        plugin: &PluginCtx,
-    ) -> Option<Value> {
-        if !self.spec.step {
-            return None;
-        }
-        let inner = &self.plugins.0;
-        let active = inner.plugin(&self.plugin)?;
-        let shared = inner.run_state(&ctx.run);
-        inner
-            .call_unlocked(
-                &active,
-                Hook::Step(self.spec.name.clone()),
-                json!({ "call": args, "result": value }),
-                &shared,
-                plugin,
-                Arc::new(NoReach),
-            )
-            .await
-    }
-}
-
-impl LuauTool {
-    /// Asks the person to allow what the call asked (`heiko.allow`), with
-    /// no hook going meanwhile: a card in the run and on phones, which
-    /// the first answer takes. Allowed, the plugin's action carries it
-    /// out as the person's own, and the model reads what it answered;
-    /// denied, the model reads why; the run ending first withdraws it.
-    async fn ask_first(
-        &self,
-        ask: crate::chats::Ask,
-        args: &Value,
-        ctx: &ToolCtx,
-        plugin: &PluginCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        use heiko_luau_plugins::Outcome;
-        let inner = &self.plugins.0;
-        let dispatch = inner
-            .dispatch
-            .as_ref()
-            .ok_or("this host asks the person nothing")?;
-        let repo = inner.run["repo"]
-            .as_str()
-            .ok_or("this run works in no repository")?
-            .to_owned();
-        let call = ctx.call_id().to_owned();
-        let waiting = dispatch.allows.wait(&ctx.run.0, &call, ());
-        plugin
-            .publish(&Record::Asked {
-                plugin: self.plugin.clone(),
-                call_id: call.clone(),
-                title: ask.title.clone(),
-                text: ask.text.clone(),
-            })
-            .await;
-        // A plugin's records reach the interface with the run's next
-        // event, and none comes while the call waits: this update is one,
-        // so the Allow card shows now.
-        ctx.updates.send(ToolOutput::text(format!(
-            "Waiting for the person: {}",
-            ask.title
-        )));
-        // A run that ended takes no answer, even one that came as it did.
-        let answer = tokio::select! {
-            biased;
-            () = ctx.cancel.cancelled() => None,
-            answer = waiting.answer() => answer,
-        }
-        .filter(|_| !ctx.cancel.is_cancelled());
-        let outcome = match &answer {
-            Some(answer) if answer.allowed => Outcome::Allowed,
-            Some(_) => Outcome::Denied,
-            None => Outcome::Withdrawn,
-        };
-        plugin
-            .publish(&Record::Answered {
-                plugin: self.plugin.clone(),
-                call_id: call,
-                outcome,
-            })
-            .await;
-        let answer =
-            answer.ok_or("the run ended before the person answered")?;
-        if !answer.allowed {
-            return Ok(ToolOutput::text(if answer.reason.is_empty() {
-                "The person did not allow it.".to_owned()
-            } else {
-                format!("The person did not allow it: {}", answer.reason)
-            }));
-        }
-        let value = dispatch
-            .registry
-            .repo_action(
-                &self.plugin,
-                &repo,
-                &ask.action,
-                ask.args,
-                dispatch.chats.as_deref(),
-                // What a call the person allowed does is the tool's,
-                // with no decider of its own.
-                None,
-            )
-            .await
-            .map_err(|error| format!("{error:#}"))?;
-        let (text, value) = match value {
-            Value::Null => (
-                "The person allowed it, and it is done.".to_owned(),
-                Value::Null,
-            ),
-            value => replied(value),
-        };
-        let step = self.step_after_asking(args, &value, ctx, plugin).await;
-        Ok(ToolOutput {
-            details: Some(json!({
-                "plugin": self.plugin,
-                "value": value,
-                "step": step,
-                "kind": self.spec.kind,
-            })),
-            ..ToolOutput::text(text)
-        })
-    }
-}
-
-impl LuauTool {
-    /// Asks the person the form the call asked (`heiko.ask`), with no hook
-    /// going meanwhile: the plugin's view draws it, in the run and on
-    /// phones, and the first answers that fit, from one of its actions,
-    /// take it. Then its `action` is called in the run with them, and
-    /// the model reads what it answers; a run cancelled first ends the
-    /// call with an error.
-    async fn ask_form(
-        &self,
-        form: crate::forms::Form,
-        args: &Value,
-        ctx: &ToolCtx,
-        plugin: &PluginCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        let inner = &self.plugins.0;
-        let dispatch = inner
-            .dispatch
-            .as_ref()
-            .ok_or("this host asks the person nothing")?;
-        let call = ctx.call_id().to_owned();
-        let action = form.action.clone();
-        let waiting = dispatch.forms.wait(
-            &ctx.run.0,
-            &call,
-            crate::forms::Asked {
-                plugin: self.plugin.clone(),
-                form,
-            },
-        );
-        // A plugin's records reach the interface with the run's next
-        // event, and none comes while the call waits: this update is one,
-        // so the form shows now.
-        ctx.updates
-            .send(ToolOutput::text("Waiting for the person to answer."));
-        // A run that ended takes no answer, even one that came as it did.
-        let reply = tokio::select! {
-            biased;
-            () = ctx.cancel.cancelled() => None,
-            reply = waiting.answer() => reply,
-        }
-        .filter(|_| !ctx.cancel.is_cancelled());
-        let reply =
-            reply.ok_or("The run was cancelled before the person answered.")?;
-        let mut given = serde_json::to_value(&reply)?;
-        let value = match action {
-            Some(action) => {
-                given["call"] = json!(call);
-                let shared = inner.run_state(&ctx.run);
-                let Some(active) = inner.plugin(&self.plugin) else {
-                    return Err(format!(
-                        "{} is not active any more",
-                        self.plugin
-                    )
-                    .into());
-                };
-                inner
-                    .call_unlocked(
-                        &active,
-                        Hook::Action(action),
-                        given.clone(),
-                        &shared,
-                        plugin,
-                        inner.reach_with_files(&active, plugin),
-                    )
-                    .await
-                    .ok_or_else(|| {
-                        format!(
-                            "{} could not take the answers; its plugin's page \
-                             says why",
-                            self.spec.name
-                        )
-                    })?
-            }
-            None => given.clone(),
-        };
-        let (text, value) = replied(value);
-        let step = self.step_after_asking(args, &value, ctx, plugin).await;
-        let details = json!({
-            "plugin": self.plugin,
-            "value": given,
-            "step": step,
-            "kind": self.spec.kind,
-        });
-        Ok(ToolOutput {
-            details: Some(details),
-            structured: Some(given),
-            ..ToolOutput::text(text)
-        })
-    }
-}
-
-/// What a plugin's tool handler reaches: the run's tools, through the
-/// loop, and the decider.
+/// What a plugin's tool handler reaches: the run's tools, the decider,
+/// files, model/archive/chats, and human approval/form commands (`allow`,
+/// `ask`) (ADR 0067).
 struct ToolReach {
+    plugin_name: String,
     ctx: ToolCtx,
     plugin: PluginCtx,
     decide: Option<Arc<dyn Decider>>,
     /// What `ctx.files` and `ctx.blobs` reach, with `uses.files`.
     files: Option<Arc<crate::files::Files>>,
-    /// Model and archive reach when `uses.infer` or `uses.archive` is
-    /// declared.
+    /// Model, archive, and chat reach when declared in `uses.*`.
     run: Option<RunReach>,
+    /// Host dispatch handles (`allows`, `forms`, `chats`).
+    dispatch: Option<Dispatch>,
+    /// The run's repository name, if any.
+    repo: Option<String>,
 }
 
 #[async_trait]
@@ -2486,6 +2270,104 @@ impl Reach for ToolReach {
             && crate::files::Files::handles(&call.name)
         {
             return files.call(&call.name, &call.args).await;
+        }
+        match call.name.as_str() {
+            "allow" => {
+                use heiko_luau_plugins::Outcome;
+                let ask = crate::chats::AllowRequest::parse(&call.args)?;
+                let dispatch = self
+                    .dispatch
+                    .as_ref()
+                    .ok_or("this host asks the person nothing")?;
+                let call_id = self.ctx.call_id().to_owned();
+                let waiting = dispatch.allows.wait(&self.ctx.run.0, &call_id, ());
+                self.plugin
+                    .publish(&Record::Asked {
+                        plugin: self.plugin_name.clone(),
+                        call_id: call_id.clone(),
+                        title: ask.title.clone(),
+                        text: ask.text.clone(),
+                    })
+                    .await;
+                self.ctx.updates.send(ToolOutput::text(format!(
+                    "Waiting for the person: {}",
+                    ask.title
+                )));
+                let answer = tokio::select! {
+                    biased;
+                    () = self.ctx.cancel.cancelled() => None,
+                    answer = waiting.answer() => answer,
+                }
+                .filter(|_| !self.ctx.cancel.is_cancelled());
+                let outcome = match &answer {
+                    Some(answer) if answer.allowed => Outcome::Allowed,
+                    Some(_) => Outcome::Denied,
+                    None => Outcome::Withdrawn,
+                };
+                self.plugin
+                    .publish(&Record::Answered {
+                        plugin: self.plugin_name.clone(),
+                        call_id,
+                        outcome,
+                    })
+                    .await;
+                let answer = answer
+                    .ok_or("the run ended before the person answered")?;
+                return Ok(ToolReply::success(json!({
+                    "allowed": answer.allowed,
+                    "reason": answer.reason,
+                })));
+            }
+            "ask" => {
+                let form = crate::forms::parse_form(&call.args)?;
+                let dispatch = self
+                    .dispatch
+                    .as_ref()
+                    .ok_or("this host asks the person nothing")?;
+                let call_id = self.ctx.call_id().to_owned();
+                let waiting = dispatch.forms.wait(
+                    &self.ctx.run.0,
+                    &call_id,
+                    crate::forms::Asked {
+                        plugin: self.plugin_name.clone(),
+                        form,
+                    },
+                );
+                self.ctx.updates.send(ToolOutput::text(
+                    "Waiting for the person to answer.",
+                ));
+                let reply = tokio::select! {
+                    biased;
+                    () = self.ctx.cancel.cancelled() => None,
+                    reply = waiting.answer() => reply,
+                }
+                .filter(|_| !self.ctx.cancel.is_cancelled());
+                let reply = reply.ok_or(
+                    "The run was cancelled before the person answered.",
+                )?;
+                let value = serde_json::to_value(&reply)
+                    .map_err(|error| error.to_string())?;
+                return Ok(ToolReply::success(value));
+            }
+            "chat_start" => {
+                let chats =
+                    self.dispatch.as_ref().and_then(|d| d.chats.as_deref());
+                return crate::chats::start(
+                    chats,
+                    self.repo.as_deref(),
+                    &call.args,
+                )
+                .await
+                .map(ToolReply::success);
+            }
+            "chat_steer" => {
+                let chats =
+                    self.dispatch.as_ref().and_then(|d| d.chats.as_deref());
+                return crate::chats::steer(chats, &call.args)
+                    .await
+                    .map(ToolReply::success);
+            }
+            _ => {}
         }
         if let Some(run) = &self.run
             && matches!(
@@ -2540,6 +2422,10 @@ struct RunReach {
     rewriting: Option<Arc<[Message]>>,
     /// Where `ctx.archive` keeps its files.
     archive: std::path::PathBuf,
+    /// The host's chats, for `chat_start` / `chat_steer` (`uses.chats`).
+    chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+    /// The run's repository name, if any.
+    repo: Option<String>,
 }
 
 #[async_trait]
@@ -2618,6 +2504,20 @@ impl Reach for RunReach {
                 };
                 crate::archive::write_async(&self.archive, path, text).await?;
                 return Ok(ToolReply::success(Value::Null));
+            }
+            "chat_start" => {
+                return crate::chats::start(
+                    self.chats.as_deref(),
+                    self.repo.as_deref(),
+                    &call.args,
+                )
+                .await
+                .map(ToolReply::success);
+            }
+            "chat_steer" => {
+                return crate::chats::steer(self.chats.as_deref(), &call.args)
+                    .await
+                    .map(ToolReply::success);
             }
             _ => {}
         }

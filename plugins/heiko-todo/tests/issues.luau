@@ -139,26 +139,41 @@ t.case("an issue filed while one is held is found while it, and a step becomes i
 end)
 
 t.case("dispatch asks the person, and once allowed starts a chat that holds the issue", function()
-	local run = t.run({ id = "r1" })
+	local run = t.run({
+		id = "r1",
+		allow = { allowed = true, reason = "" },
+		chats = {
+			start = function(chat)
+				return { run = "r-new", repo = chat.repo }
+			end,
+		},
+	})
 	local id = run:tool("todo_create", { title = "fix it" }).issue.id
-	local asked = run:tool("todo_dispatch", { id = id }).heiko_allow
-	t.equal(asked.action, "dispatch")
-	local start = run:action("dispatch", asked.args).heiko_chat
-	t.equal(start["then"], "started")
-	t.equal(run:tool("todo_show", { id = id }).issue.claim, "starting")
-	run:action("started", { issue = id, run = "r-new", repo = "test" })
+	local said = run:tool("todo_dispatch", { id = id })
+	t.equal(#run.allows, 1)
+	t.equal(#run.chats, 1)
+	t.equal(run.chats[1].kind, "start")
+	t.equal(string.find(said, "r-new", 1, true) ~= nil, true, said)
 	t.equal(run:tool("todo_show", { id = id }).issue.claim, "r-new")
 end)
 
 t.case("a dispatch for an issue another run took meanwhile is refused, naming it", function()
 	local shared = {}
-	local run = t.run({ id = "r1", store = shared })
-	local id = run:tool("todo_create", { title = "fix it" }).issue.id
-	local asked = run:tool("todo_dispatch", { id = id }).heiko_allow
-	t.run({ id = "r2", store = shared }):tool("todo_claim", { id = id })
-	local said = run:action("dispatch", asked.args)
+	local id
+	local run = t.run({
+		id = "r1",
+		store = shared,
+		allow = function()
+			-- Another run claims the issue while the person is deciding.
+			t.run({ id = "r2", store = shared }):tool("todo_claim", { id = id })
+			return { allowed = true, reason = "" }
+		end,
+	})
+	id = run:tool("todo_create", { title = "fix it" }).issue.id
+	local said = run:tool("todo_dispatch", { id = id })
 	t.equal(type(said), "string")
 	t.equal(string.find(said, "r2", 1, true) ~= nil, true, said)
+	t.equal(#run.chats, 0)
 end)
 
 t.case("the band shows the issue held and the steps; the row its id", function()
@@ -194,7 +209,10 @@ t.case("the board's columns hold what the model says, and a move is its action",
 	t.equal(cards.ready, { a })
 	t.equal(cards.blocked, { b })
 	-- To In progress starts a chat on it.
-	t.equal(run:action("move", { card = a, from = "ready", to = "in_progress" }).heiko_chat["then"], "started")
+	run:action("move", { card = a, from = "ready", to = "in_progress" })
+	t.equal(#run.chats, 1)
+	t.equal(run.chats[1].kind, "start")
+	t.equal(run:tool("todo_show", { id = a }).issue.claim, "chat_1")
 	-- To Done asks why, then closes with the reason.
 	run:action("move", { card = b, from = "blocked", to = "done" })
 	run:action("close", { text = "not needed" })

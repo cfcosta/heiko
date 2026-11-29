@@ -55,7 +55,7 @@ end
 -- each an action and its arguments, and the view drawn from it.
 local function demo_of(id, call_id, asked, steps)
 	local r = t.run({ id = id, live = true })
-	r:tool("ask", asked, call_id)
+	r:begin_tool("ask", asked, call_id)
 	for _, step in ipairs(steps) do
 		r:action(step[1], step[2])
 	end

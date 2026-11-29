@@ -199,7 +199,56 @@ cmd.chats = {
 	wake = function(run, text)
 		return command("chat_wake", { run = tostring(run), text = tostring(text) })
 	end,
+	start = function(chat)
+		return command("chat_start", {
+			repo = chat.repo and tostring(chat.repo) or nil,
+			text = tostring(chat.text),
+		})
+	end,
+	steer = function(chat)
+		return command("chat_steer", {
+			run = tostring(chat.run),
+			text = tostring(chat.text),
+		})
+	end,
 }
+
+-- Asks the person to allow a tool's action (`{ title, text? }`), awaiting
+-- `{ allowed = bool, reason = string }` (ADR 0067).
+function cmd.allow(ask)
+	return command("allow", {
+		title = tostring(ask.title),
+		text = ask.text and tostring(ask.text) or "",
+	})
+end
+
+-- Asks the person a form of 1..4 questions from a tool (`{ questions }`),
+-- awaiting `{ answers = { ... } }` or `{ declined = true }` (ADR 0067).
+function cmd.ask(form)
+	return command("ask", {
+		questions = form.questions or array({}),
+	})
+end
+
+-- Delivers the person's answer to a waiting `cmd.ask` call from an action:
+-- `{ call, answers? }` or `{ call, declined = true }` (ADR 0067).
+function cmd.answer(answer)
+	return command("answer", {
+		call = tostring(answer.call),
+		answers = answer.answers or json.null,
+		declined = answer.declined == true,
+	})
+end
+
+-- Asks the interface to carry out a host/own UI action (`composer`, `send`,
+-- `steer`, `start`, `alert`, `copy`, `open`, `setup_done`, `details`, etc.)
+-- validated against the plugin's declared capabilities (ADR 0067).
+function cmd.interface(action, args)
+	return command("interface", {
+		action = tostring(action),
+		args = args or {},
+	})
+end
 
 -- A host tool `uses.tools` names, with its args: carried under its own
 -- `tool_call` op so tool names never collide with built-in host ops (ADR 0067).

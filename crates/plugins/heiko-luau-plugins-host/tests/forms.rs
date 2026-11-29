@@ -30,13 +30,16 @@ return heiko.plugin { tools = {
       model_only = true,
       call = function(args, model, env)
         model.call = env.run.call
-        return heiko.ask {
+        local reply = heiko.await(heiko.cmd.ask {
           questions = { {
             question = "Which?", header = "Pick", other = true,
             options = { { label = "A" }, { label = "B" } },
           } },
-          action = "answered",
-        }
+        })
+        model.reply = reply
+        if reply.declined then return heiko.reply("declined", {}) end
+        local picked = reply.answers[1].picked[1]
+        return heiko.reply("picked " .. picked .. " for " .. env.run.call, { picked = picked })
       end,
       step = function(input)
         return { subject = "Pick", receipt = { ui.receipt.stamp(input.result.picked or "declined") } }
@@ -45,22 +48,16 @@ return heiko.plugin { tools = {
     bad = {
       description = "Asks nothing.",
       call = function(args, model, env)
-        return heiko.ask { questions = array({}) }
+        return heiko.await(heiko.cmd.ask { questions = array({}) })
       end,
     },
   },
   actions = {
     pick = function(args, model, env)
-      return heiko.answer { call = model.call, answers = { { picked = { args.label } } } }
+      heiko.await(heiko.cmd.answer { call = model.call, answers = { { picked = { args.label } } } })
     end,
     decline = function(args, model, env)
-      return heiko.answer { call = model.call, declined = true }
-    end,
-    answered = function(args, model, env)
-      model.reply = args
-      if args.declined then return heiko.reply("declined", {}) end
-      local picked = args.answers[1].picked[1]
-      return heiko.reply("picked " .. picked .. " for " .. args.call, { picked = picked })
+      heiko.await(heiko.cmd.answer { call = model.call, declined = true })
     end,
   },
   view = function(state, env)
@@ -278,7 +275,7 @@ fn the_first_answer_takes_the_form_from_whichever_device() {
     );
     assert_eq!(
         asked.state["reply"],
-        json!({ "call": "call_0|fc_0", "answers": [{ "picked": ["B"] }] })
+        json!({ "answers": [{ "picked": ["B"] }] })
     );
 }
 

@@ -143,7 +143,7 @@ return heiko.plugin({
 				expires_in = start.expires_in,
 				interval = start.interval,
 			})
-			return heiko.interface("copy", { text = code.code, url = "https://" .. code.url })
+			heiko.give(cmd.interface("copy", { text = code.code, url = "https://" .. code.url }))
 		end,
 		sign_out = function(_, _, env)
 			heiko.give(cmd.secrets.forget(github.SECRET))

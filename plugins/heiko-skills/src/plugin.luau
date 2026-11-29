@@ -187,7 +187,7 @@ return heiko.plugin({
 			return listed
 		end,
 		run = function(name, text)
-			return heiko.interface("send", { text = text == "" and ("/" .. name) or ("/" .. name .. " " .. text) })
+			heiko.give(heiko.cmd.interface("send", { text = text == "" and ("/" .. name) or ("/" .. name .. " " .. text) }))
 		end,
 	},
 })

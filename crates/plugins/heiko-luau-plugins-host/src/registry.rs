@@ -216,7 +216,7 @@ pub struct ActionCall<'a> {
     pub state: &'a serde_json::Value,
     pub settings: Option<&'a serde_json::Value>,
     /// What it asks of the chats goes to.
-    pub chats: Option<&'a dyn heiko_ui_plugin::Conversations>,
+    pub chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// The host's decider, for a plugin that uses it.
     pub decide: Option<Arc<dyn heiko_decide::Decider>>,
     /// Whether the run is going on, and a decider key saved, as the
@@ -513,7 +513,7 @@ impl Registry {
     }
 
     /// Uniform `Reach` for any hook of `active` outside a run (ADR 0067):
-    /// provides `infer`, `decide`, and `files` strictly according to
+    /// provides `infer`, `decide`, `chats`, and `files` strictly according to
     /// `active.loaded.declaration.uses.*`.
     pub fn reach(
         &self,
@@ -522,8 +522,30 @@ impl Registry {
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
     ) -> Arc<dyn crate::runtime::Reach> {
-        let base =
-            crate::slots::ModelReach::with_decide(self, active, fallback_model, decide);
+        self.action_reach(active, repo, decide, fallback_model, None, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn action_reach(
+        &self,
+        active: &Active,
+        repo: Option<&str>,
+        decide: Option<Arc<dyn heiko_decide::Decider>>,
+        fallback_model: Option<&str>,
+        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+        forms: Option<(crate::forms::Forms, String, String)>,
+        interface: Option<crate::slots::InterfaceSink>,
+    ) -> Arc<dyn crate::runtime::Reach> {
+        let base = crate::slots::ModelReach::full(
+            self,
+            active,
+            repo,
+            fallback_model,
+            decide,
+            chats,
+            forms,
+            interface,
+        );
         self.with_files(&active.loaded.declaration, repo, base)
     }
 
@@ -751,66 +773,72 @@ impl Registry {
     }
 
     /// Carries out `plugin`'s `actions[action]` with `args` from its page of
-    /// the app (ADR 0050, gap K), following what it asks of the interface;
-    /// the page is drawn again after.
+    /// the app (ADR 0050 gap K, ADR 0067); the page is drawn again after.
     pub async fn app_action(
         &self,
         plugin: &str,
         action: &str,
         args: serde_json::Value,
-        chats: Option<&dyn heiko_ui_plugin::Conversations>,
+        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<serde_json::Value> {
-        let hook = |action: String, args: serde_json::Value| {
-            let decide = decide.clone();
-            async move {
-                let active = self
-                    .plugin(plugin)
-                    .await
-                    .ok_or_else(|| format!("{plugin} is not active"))?;
-                let mut context = self.app_context(&active).await;
-                if let Some(run) = context.run.as_object_mut() {
-                    run.insert("decide".into(), serde_json::json!(decide.is_some()));
-                }
-                let outcome = active
-                    .loaded
-                    .call(
-                        &crate::runtime::Hook::Action(action.clone()),
-                        args,
-                        &context,
-                        self.reach(&active, None, decide, None),
-                        CancellationToken::new(),
-                    )
-                    .await;
-                match outcome.error {
-                    Some(error) => Err(format!("{plugin}'s {action}: {error}")),
-                    None => Ok(outcome.value),
-                }
-            }
-        };
+        let (value, _) = self
+            .app_action_with_interface(plugin, action, args, chats, decide)
+            .await?;
+        Ok(value)
+    }
+
+    /// Like [`Self::app_action`], also returning any interface action
+    /// requested via `heiko.cmd.interface` (ADR 0067).
+    pub async fn app_action_with_interface(
+        &self,
+        plugin: &str,
+        action: &str,
+        args: serde_json::Value,
+        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+        decide: Option<Arc<dyn heiko_decide::Decider>>,
+    ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
         let active = self
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
         let built_in = self.is_built_in(plugin).await;
-        let uses_chats = active.loaded.declaration.uses.chats;
-        let value = hook(action.to_owned(), args)
-            .await
-            .map_err(anyhow::Error::msg)?;
-        let followed =
-            crate::chats::follow(value, chats, None, uses_chats, hook)
-                .await
-                .and_then(|value| {
-                    validate_interface(
-                        &active.loaded.declaration,
-                        built_in,
-                        &value,
-                    )?;
-                    Ok(value)
-                })
-                .map_err(|error| anyhow::anyhow!("{plugin}'s {action}: {error}"));
+        let mut context = self.app_context(&active).await;
+        if let Some(run) = context.run.as_object_mut() {
+            run.insert(
+                "decide".into(),
+                serde_json::json!(decide.is_some() || self.decide().is_some()),
+            );
+        }
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let sink = crate::slots::InterfaceSink {
+            declaration: active.loaded.declaration.clone(),
+            built_in,
+            recorded: recorded.clone(),
+        };
+        let reach =
+            self.action_reach(&active, None, decide, None, chats, None, Some(sink));
+        let outcome = active
+            .loaded
+            .call(
+                &crate::runtime::Hook::Action(action.to_owned()),
+                args,
+                &context,
+                reach,
+                CancellationToken::new(),
+            )
+            .await;
         self.0.state.write().await.app = None;
-        followed
+        match outcome.error {
+            Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
+            None => {
+                let interface = recorded
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                Ok((outcome.value, interface))
+            }
+        }
     }
 
     /// What each active plugin keeps of `repo` (`repo_data`), by plugin.
@@ -998,73 +1026,78 @@ impl Registry {
     }
 
     /// Carries out `plugin`'s `actions[action]` with `args` from one of
-    /// its pages of `repo`: on its store there, with no run's state; then
-    /// what it asks of the chats, through `chats` ([`crate::chats::follow`]).
+    /// its pages of `repo`: on its store there, with no run's state
+    /// (ADR 0067).
     pub async fn repo_action(
         &self,
         plugin: &str,
         repo: &str,
         action: &str,
         args: serde_json::Value,
-        chats: Option<&dyn heiko_ui_plugin::Conversations>,
+        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<serde_json::Value> {
-        let active = self
-            .plugin(plugin)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let built_in = self.is_built_in(plugin).await;
-        let uses_chats = active.loaded.declaration.uses.chats;
-        let value = self
-            .repo_hook(plugin, repo, action, args, decide.clone())
+        let (value, _) = self
+            .repo_action_with_interface(
+                plugin, repo, action, args, chats, decide,
+            )
             .await?;
-        crate::chats::follow(value, chats, Some(repo), uses_chats, |next, args| {
-            let decide = decide.clone();
-            async move {
-                self.repo_hook(plugin, repo, &next, args, decide)
-                    .await
-                    .map_err(|error| format!("{error:#}"))
-            }
-        })
-        .await
-        .and_then(|value| {
-            validate_interface(&active.loaded.declaration, built_in, &value)?;
-            Ok(value)
-        })
-        .map_err(|error| anyhow::anyhow!("{plugin}'s {action}: {error}"))
+        Ok(value)
     }
 
-    /// `plugin`'s `actions[action]` with `args` in `repo`: what it
-    /// answered.
-    async fn repo_hook(
+    /// Like [`Self::repo_action`], also returning any interface action
+    /// requested via `heiko.cmd.interface` (ADR 0067).
+    pub async fn repo_action_with_interface(
         &self,
         plugin: &str,
         repo: &str,
         action: &str,
         args: serde_json::Value,
+        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
-    ) -> anyhow::Result<serde_json::Value> {
+    ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
         let active = self
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
+        let built_in = self.is_built_in(plugin).await;
         let mut context = self.repo_context(&active, repo).await;
-        // Whether the decider answers here, as a run's `env.run.decide` says: the
-        // action reaches the one it is given.
-        context.run["decide"] = serde_json::json!(decide.is_some());
+        context.run["decide"] =
+            serde_json::json!(decide.is_some() || self.decide().is_some());
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let sink = crate::slots::InterfaceSink {
+            declaration: active.loaded.declaration.clone(),
+            built_in,
+            recorded: recorded.clone(),
+        };
+        let reach = self.action_reach(
+            &active,
+            Some(repo),
+            decide,
+            None,
+            chats,
+            None,
+            Some(sink),
+        );
         let outcome = active
             .loaded
             .call(
                 &crate::runtime::Hook::Action(action.to_owned()),
                 args,
                 &context,
-                self.reach(&active, Some(repo), decide, None),
+                reach,
                 CancellationToken::new(),
             )
             .await;
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
-            None => Ok(outcome.value),
+            None => {
+                let interface = recorded
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                Ok((outcome.value, interface))
+            }
         }
     }
 
@@ -1685,11 +1718,26 @@ impl Registry {
             store: self.store_of(&loaded.declaration, repo).await,
             job: None,
         };
+        let built_in = self.is_built_in(plugin).await;
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let sink = crate::slots::InterfaceSink {
+            declaration: loaded.declaration.clone(),
+            built_in,
+            recorded: recorded.clone(),
+        };
         let active_for_reach = Active {
             loaded: loaded.clone(),
             settings: context.settings.clone(),
         };
-        let reach = self.reach(&active_for_reach, repo, decide.clone(), None);
+        let reach = self.action_reach(
+            &active_for_reach,
+            repo,
+            decide.clone(),
+            None,
+            chats,
+            Some((self.forms(), plugin.to_owned(), run.to_owned())),
+            Some(sink),
+        );
         // On a run going on, the action is a message to the run's own
         // mailbox (ADR 0056): it changes the one model, between the steps
         // of the hooks under way, and the run keeps what it did.
@@ -1760,59 +1808,10 @@ impl Registry {
         // the model of a run not going on, whole.
         done.changed = live.is_none() && outcome.state != *state;
         done.state = outcome.state;
-        // The answers to a form a call waits on, given to it: one that
-        // does not fit, or comes once it is taken, is the action's error.
-        if let Some(answered) = crate::forms::answered(&outcome.value) {
-            let given = answered.and_then(|(call, reply)| {
-                crate::forms::answer(&self.forms(), plugin, run, &call, reply)
-                    .map_err(|error| format!("{error:#}"))
-            });
-            if let Err(error) = given {
-                done.error = Some((format!("actions.{action}"), error));
-            }
-        }
-        let built_in = self.is_built_in(plugin).await;
-        let uses_chats = loaded.declaration.uses.chats;
-        let followed = match repo {
-            Some(repo) => {
-                crate::chats::follow(
-                    outcome.value,
-                    chats,
-                    Some(repo),
-                    uses_chats,
-                    |next, args| {
-                        let decide = decide.clone();
-                        async move {
-                            self.repo_hook(plugin, repo, &next, args, decide)
-                                .await
-                                .map_err(|error| format!("{error:#}"))
-                        }
-                    },
-                )
-                .await
-            }
-            None => {
-                crate::chats::follow(
-                    outcome.value,
-                    chats,
-                    None,
-                    uses_chats,
-                    |next, _| async move {
-                        Err(format!("`{next}` needs the run's repository"))
-                    },
-                )
-                .await
-            }
-        };
-        match followed.and_then(|value| {
-            validate_interface(&loaded.declaration, built_in, &value)?;
-            Ok(value)
-        }) {
-            Ok(value) => done.interface = value.get("heiko_interface").cloned(),
-            Err(error) => {
-                done.error = Some((format!("actions.{action}"), error));
-            }
-        }
+        done.interface = recorded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if loaded.declaration.hooks.view && live.is_none() {
             // Fresh `env` right before drawing `view()` so `env.now` reflects
             // the time after any awaited commands completed (ADR 0067).
@@ -2021,25 +2020,6 @@ impl Registry {
             .iter()
             .any(|(entry, _)| entry.name == plugin)
     }
-}
-
-/// Validates any `heiko_interface` request returned by a plugin action against
-/// its declared capabilities and built-in status.
-fn validate_interface(
-    declaration: &Declaration,
-    built_in: bool,
-    value: &serde_json::Value,
-) -> Result<(), String> {
-    let Some(asked) = value.get("heiko_interface") else {
-        return Ok(());
-    };
-    let action = asked["action"].as_str().unwrap_or_default();
-    heiko_luau_plugins::allows_interface_action(
-        declaration,
-        built_in,
-        action,
-        &asked["args"],
-    )
 }
 
 /// The plugin folders in a workspace `dir`: each top-level folder with a

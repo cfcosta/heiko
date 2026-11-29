@@ -781,6 +781,76 @@ function test.run(spec)
 			return answer or "started"
 		end)
 	end
+	-- Elm chat, allow, ask/answer, and interface commands (ADR 0067).
+	local chats_asked = array({})
+	local allows_asked = array({})
+	local asks_asked = array({})
+	local answers_given = array({})
+	local interfaces_asked = array({})
+	if plugin.uses and plugin.uses.chats then
+		local next_chat = 0
+		fakes.chat_start = function(args)
+			local repo = args.repo or (spec.repo or "test")
+			table.insert(chats_asked, { kind = "start", repo = repo, text = args.text })
+			local handler = spec.chats and spec.chats.start
+			if type(handler) == "function" then
+				local res = handler({ repo = repo, text = args.text })
+				if type(res) == "string" then
+					return { run = res, repo = repo }
+				end
+				return res
+			end
+			next_chat += 1
+			return { run = "chat_" .. next_chat, repo = repo }
+		end
+		fakes.chat_steer = function(args)
+			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })
+			local handler = spec.chats and spec.chats.steer
+			if type(handler) == "function" then
+				local res = handler({ run = args.run, text = args.text })
+				if res ~= nil then
+					return res
+				end
+			end
+			return { run = args.run }
+		end
+	end
+	fakes.allow = function(args)
+		table.insert(allows_asked, { title = args.title, text = args.text or "" })
+		local handler = spec.allow
+		if type(handler) == "function" then
+			return handler(args)
+		elseif type(handler) == "table" then
+			return handler
+		end
+		return { allowed = true, reason = "" }
+	end
+	fakes.ask = function(args)
+		table.insert(asks_asked, { questions = args.questions })
+		local handler = spec.ask
+		if type(handler) == "function" then
+			return handler(args)
+		elseif type(handler) == "table" then
+			return handler
+		end
+		error("this test's run gives no `ask` answer", 0)
+	end
+	fakes.answer = function(args)
+		local entry = {
+			call = args.call,
+			answers = args.answers ~= json.null and args.answers or nil,
+			declined = args.declined == true,
+		}
+		table.insert(answers_given, entry)
+		if type(spec.answer) == "function" then
+			spec.answer(entry)
+		end
+		return json.null
+	end
+	fakes.interface = function(args)
+		table.insert(interfaces_asked, { action = args.action, args = args.args or {} })
+		return json.null
+	end
 	-- The conversation `ctx.transcript()` gives: `spec.transcript`.
 	if plugin.uses and plugin.uses.transcript then
 		fakes.transcript = function()
@@ -797,6 +867,11 @@ function test.run(spec)
 		-- Each round `infer{ tools }` asked.
 		infers = infers,
 		woken = woken,
+		chats = chats_asked,
+		allows = allows_asked,
+		asks = asks_asked,
+		answers = answers_given,
+		interfaces = interfaces_asked,
 		job_state = spec.job_state or {},
 		state = spec.state or {},
 		-- Which secrets are set, by name: what `ctx.secrets` and `keep` left.
@@ -1019,6 +1094,60 @@ function test.run(spec)
 			return value.heiko_reply.text, value.heiko_reply.data
 		end
 		return value
+	end
+	-- Starts a tool hook up to its first awaited command (or end), returning a
+	-- pending handle (`h.waits`, `h:answer(val)`, `h:fail(err)`, `h:cancel(why)`)
+	-- for testing interleaved actor hooks and UI actions (ADR 0056, ADR 0067).
+	function run:begin_tool(name, args, call_id)
+		local tool = need((plugin.tools or {})[name], "tool " .. name)
+		local of = table.clone(run.data.run)
+		of.call = call_id or "call_1"
+		local actor = actor_of("state")
+		local env = {
+			run = of,
+			now = run.data.now,
+			settings = run.data.settings,
+			models = run.data.models,
+		}
+		next_id += 1
+		local id = "h" .. next_id
+		local handle = { id = id, done = false }
+		local function unwrap_reply(value)
+			if value == json.null then
+				return nil
+			end
+			if type(value) == "table" and type(value.heiko_reply) == "table" then
+				return value.heiko_reply.text, value.heiko_reply.data
+			end
+			return value
+		end
+		local function take_step(msg)
+			local before = deep_copy(actor.model)
+			local step = actor.deliver(msg)
+			after(actor, before, step, id)
+			handle.waits = step.waits[id]
+			if step.ended[id] ~= nil then
+				handle.done = true
+				local ended = step.ended[id]
+				if ended.error ~= nil then
+					error(ended.error, 0)
+				end
+				return unwrap_reply(ended.value)
+			end
+			return nil
+		end
+		take_step({ kind = "call", id = id, hook = tool.call, input = args or {}, env = env })
+		function handle:answer(value)
+			local values = { if value == nil then json.null else value }
+			return take_step({ kind = "answer", id = id, ok = true, values = values })
+		end
+		function handle:fail(err)
+			return take_step({ kind = "answer", id = id, ok = false, error = tostring(err) })
+		end
+		function handle:cancel(why)
+			return take_step({ kind = "cancel", id = id, why = tostring(why or "cancelled") })
+		end
+		return handle
 	end
 	-- Moves the run's clock to `iso`.
 	function run:at(iso)

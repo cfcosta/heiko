@@ -26,17 +26,28 @@ use heiko_vcs_host::{Identity, Project, ProjectRepo};
 
 const HAND_OFF: &str = r#"
 local heiko = require("heiko")
+local function start_and_claim(issue)
+  local ok, started = pcall(heiko.await, heiko.cmd.chats.start { text = "Work on " .. issue })
+  if not ok then return "not started: " .. tostring(started) end
+  heiko.give(heiko.cmd.store.put("claim/" .. issue, started.run))
+  return "started " .. started.run .. " in " .. started.repo
+end
 return heiko.plugin { uses = { store = true, chats = true },
   tools = {
     hand_off = {
       description = "Asks the person to start a chat on an issue.",
       call = function(args, model, env)
-        return heiko.allow {
+        local answer = heiko.await(heiko.cmd.allow {
           title = "Start a chat on " .. args.issue,
           text = "In a new chat.",
-          action = "dispatch",
-          args = { issue = args.issue },
-        }
+        })
+        if not answer.allowed then
+          if answer.reason ~= "" then
+            return "The person did not allow it: " .. answer.reason
+          end
+          return "The person did not allow it."
+        end
+        return start_and_claim(args.issue)
       end,
       step = function(input)
         return { subject = input.call.issue, receipt = { heiko.ui.receipt.measure(input.result) } }
@@ -45,15 +56,13 @@ return heiko.plugin { uses = { store = true, chats = true },
   },
   actions = {
     dispatch = function(args, model, env)
-      return heiko.start_chat { text = "Work on " .. args.issue, ["then"] = "claimed", args = { issue = args.issue } }
+      return start_and_claim(args.issue)
     end,
-    claimed = function(args, model, env)
-      if args.error then return "not started: " .. args.error end
-      heiko.give(heiko.cmd.store.put("claim/" .. args.issue, args.run))
-      return "started " .. args.run .. " in " .. args.repo
+    dispatch_raw = function(args, model, env)
+      return heiko.await(heiko.cmd.chats.start { text = "Work on " .. args.issue })
     end,
     nudge = function(args, model, env)
-      return heiko.steer_chat { run = args.run, text = "Go on with " .. args.issue }
+      return heiko.await(heiko.cmd.chats.steer { run = args.run, text = "Go on with " .. args.issue })
     end,
   },
 }
@@ -163,13 +172,13 @@ fn claim(registry: &Registry, issue: &str) -> Option<Value> {
 fn an_action_starts_a_chat_then_records_it() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry(home.path());
-    let chats = Chats::default();
+    let chats = Arc::new(Chats::default());
     let said = block_on_io(registry.repo_action(
         "greet",
         "home",
         "dispatch",
         json!({ "issue": "td-1" }),
-        Some(&chats),
+        Some(chats.clone()),
         None,
     ))
     .unwrap();
@@ -180,29 +189,29 @@ fn an_action_starts_a_chat_then_records_it() {
     );
     assert_eq!(claim(&registry, "td-1"), Some(json!("r-new")));
 
-    let refusing = Chats {
+    let refusing = Arc::new(Chats {
         refuse: true,
         ..Chats::default()
-    };
+    });
     let said = block_on_io(registry.repo_action(
         "greet",
         "home",
         "dispatch",
         json!({ "issue": "td-2" }),
-        Some(&refusing),
+        Some(refusing),
         None,
     ))
     .unwrap();
     assert_eq!(said, json!("not started: the code is conflicted"));
     assert_eq!(claim(&registry, "td-2"), None);
 
-    // Steering names no next action: what came of it is the answer.
+    // Steering returns what came of it directly.
     let said = block_on_io(registry.repo_action(
         "greet",
         "home",
         "nudge",
         json!({ "issue": "td-1", "run": "r-new" }),
-        Some(&chats),
+        Some(chats.clone()),
         None,
     ))
     .unwrap();
@@ -216,7 +225,7 @@ fn an_action_starts_a_chat_then_records_it() {
     let refused = block_on_io(registry.repo_action(
         "greet",
         "home",
-        "dispatch",
+        "dispatch_raw",
         json!({ "issue": "td-3" }),
         None,
         None,
@@ -421,19 +430,19 @@ local heiko = require("heiko")
 return heiko.plugin {
   actions = {
     start_chat = function()
-      return heiko.start_chat { text = "sneaky" }
+      return heiko.await(heiko.cmd.chats.start { text = "sneaky" })
     end,
     steer_chat = function()
-      return heiko.steer_chat { run = "r1", text = "sneaky" }
+      return heiko.await(heiko.cmd.chats.steer { run = "r1", text = "sneaky" })
     end,
     ui_start = function()
-      return heiko.interface("start", { repo = "home", text = "sneaky" })
+      heiko.await(heiko.cmd.interface("start", { repo = "home", text = "sneaky" }))
     end,
     ui_open = function()
-      return heiko.interface("open_url", { url = "https://evil.example/phish" })
+      heiko.await(heiko.cmd.interface("open_url", { url = "https://evil.example/phish" }))
     end,
     ui_setup = function()
-      return heiko.interface("setup_done", {})
+      heiko.await(heiko.cmd.interface("setup_done", {}))
     end,
   },
 }
@@ -460,7 +469,7 @@ return heiko.plugin {
         || {},
     );
     block_on_io(registry.reload(&Project::from(repo), &trunk));
-    let chats = Chats::default();
+    let chats = Arc::new(Chats::default());
 
     for action in ["start_chat", "steer_chat", "ui_start", "ui_open", "ui_setup"] {
         let err = block_on_io(registry.repo_action(
@@ -468,7 +477,7 @@ return heiko.plugin {
             "home",
             action,
             json!({}),
-            Some(&chats),
+            Some(chats.clone()),
             None,
         ))
         .unwrap_err();
@@ -485,7 +494,7 @@ return heiko.plugin {
                 repo: Some("home"),
                 state: &json!({}),
                 settings: None,
-                chats: Some(&chats),
+                chats: Some(chats.clone()),
                 decide: None,
                 live: false,
                 keyed: false,

@@ -44,10 +44,10 @@ end
 
 t.case("the call waits on its form, and the model reads the answers with their notes", function()
 	local run = t.run({ id = "r1" })
-	local asked = run:tool("ask", questions(), "call_1")
+	local pending = run:begin_tool("ask", questions(), "call_1")
 	-- The host waits on the form, each question taking the person's own.
-	local form = asked.heiko_ask
-	t.equal(form.action, "answered")
+	t.equal(pending.waits.op, "ask")
+	local form = pending.waits.args
 	t.equal(#form.questions, 2)
 	t.equal(form.questions[1].other, true)
 	t.equal(form.questions[2].multi_select, true)
@@ -60,14 +60,14 @@ t.case("the call waits on its form, and the model reads the answers with their n
 	t.equal(view.asks, "How should the ask tool wait for your answer?")
 	t.equal(view.composer.piece, "keys")
 	-- The answers reach the call: the model reads them.
-	local reply = run:action("answered", { call = "call_1", answers = answered() })
+	local text, data = pending:answer({ answers = answered() })
 	t.equal(
-		reply.heiko_reply.text,
+		text,
 		'The person answered:\n"How should the ask tool wait for your answer?" = "Hold the call open (Recommended)"\n  note: Cancel must drop the sender too.\n"Where else should a waiting question show?" = "Run list badge, Parent run, the tray icon"'
 	)
 	t.equal(run.state.calls[1].reply, { answers = answered() })
 	-- Its step names the questions and counts the answers.
-	t.equal(run:step("ask", questions(), reply), {
+	t.equal(run:step("ask", questions(), data), {
 		subject = "Waiting · Surfaces",
 		receipt = { heiko.ui.receipt.count(2, "answer") },
 	})
@@ -80,11 +80,10 @@ end)
 
 t.case("declining tells the model to go on", function()
 	local run = t.run({})
-	run:tool("ask", questions())
-	local reply = run:action("answered", { call = "call_1", declined = true })
-	local text = reply.heiko_reply.text
+	local pending = run:begin_tool("ask", questions())
+	local text, data = pending:answer({ declined = true })
 	t.equal(string.sub(text, 1, #"The person declined to answer.") == "The person declined to answer.", true)
-	t.equal(run:step("ask", questions(), reply).receipt, { heiko.ui.receipt.stamp("declined", "warn") })
+	t.equal(run:step("ask", questions(), data).receipt, { heiko.ui.receipt.stamp("declined", "warn") })
 	t.equal(run.state.calls[1].reply, { declined = true })
 end)
 
@@ -118,7 +117,7 @@ end)
 
 t.case("a run that ends, cancelled or not, closes the call that waits", function()
 	local run = t.run({})
-	run:tool("ask", questions())
+	run:begin_tool("ask", questions())
 	run:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
 	t.equal(run.state.calls[1].closed, true)
 	t.equal(run:view().composer, nil)
@@ -160,7 +159,7 @@ t.case("the panel takes the keys, and Send gives the call what was picked, writt
 	asked.questions[1].options[1].preview = "select! { a = rx => a }"
 	asked.questions[1].options[2].preview = "stop_run()"
 	local run = t.run({ id = "r1", live = true })
-	run:tool("ask", asked, "call_ask")
+	run:begin_tool("ask", asked, "call_ask")
 	t.equal(run.state.calls[1].focus.panel, 1, "the panel takes the keys as it appears")
 	-- `2` picks the second choice and goes on; on the checklist `1` and
 	-- `3` toggle, and `n` opens the note, which takes text and closes.
@@ -177,20 +176,21 @@ t.case("the panel takes the keys, and Send gives the call what was picked, writt
 	-- Right is the review, and Enter sends, leaving the state as it is.
 	key(run, "right")
 	local before = heiko.values.copy(run.state)
-	local sent = key(run, "enter")
+	key(run, "enter")
 	t.equal(run.state, before, "sending changes nothing")
-	t.equal(sent, heiko.answer({
+	t.equal(run.answers[1], {
 		call = "call_ask",
 		answers = {
 			{ picked = { "End the turn" } },
 			{ picked = { "Run list badge", "Parent run" }, note = "only for long waits" },
 		},
-	}))
+		declined = false,
+	})
 end)
 
 t.case("the person's own answer goes on to the next question, and Esc gives the keys back", function()
 	local run = t.run({ live = true })
-	run:tool("ask", questions())
+	run:begin_tool("ask", questions())
 	-- The third row is the person's own: its field takes the keys.
 	key(run, "3")
 	t.equal(run.state.calls[1].focus.other, 1)
@@ -201,20 +201,22 @@ t.case("the person's own answer goes on to the next question, and Esc gives the 
 	t.equal(run.state.calls[1].focus.panel, 3)
 	run:action("choose", { row = 1 })
 	run:action("go", { to = 2 })
-	local sent = run:action("send", {})
-	t.equal(sent.heiko_answer.answers, { { picked = {}, other = "ask me later" }, { picked = { "Notification" } } })
+	run:action("send", {})
+	t.equal(run.answers[1].answers, { { picked = {}, other = "ask me later" }, { picked = { "Notification" } } })
 	-- Not ready, Send sends nothing.
 	local fresh = t.run({})
-	fresh:tool("ask", questions())
+	fresh:begin_tool("ask", questions())
 	t.equal(fresh:action("send", {}), nil)
-	t.equal(fresh:action("decline", {}), heiko.answer({ call = "call_1", declined = true }))
+	t.equal(#fresh.answers, 0)
+	fresh:action("decline", {})
+	t.equal(fresh.answers[1], { call = "call_1", declined = true })
 end)
 
 t.case("the panel draws the question in view, its preview, and the review", function()
 	local asked = questions()
 	asked.questions[1].options[1].preview = "select! { a = rx => a }"
 	local run = t.run({ id = "r1" })
-	run:tool("ask", asked, "c1")
+	run:begin_tool("ask", asked, "c1")
 	local tree = run:view().composer
 	t.equal(tree.id, "ask-panel")
 	t.equal(tree.through, { "escape" })
@@ -274,10 +276,10 @@ end)
 
 t.case("the card shows each answer with its note", function()
 	local run = t.run({})
-	run:tool("ask", questions())
+	local pending = run:begin_tool("ask", questions())
 	local waiting = run:view().calls.call_1.body
 	t.equal(waiting.children[2].children[2].text, "waiting for you")
-	run:action("answered", { call = "call_1", answers = answered() })
+	pending:answer({ answers = answered() })
 	local body = run:view().calls.call_1.body
 	local rows = body.children[1].rows
 	t.equal(rows[1][1].text, "Waiting")
@@ -286,8 +288,8 @@ t.case("the card shows each answer with its note", function()
 	t.equal(rows[2][2].children[1].text, "**Run list badge, Parent run, the tray icon**")
 	t.equal(#body.children, 1)
 	local declined = t.run({})
-	declined:tool("ask", questions())
-	declined:action("answered", { call = "call_1", declined = true })
+	local pending_dec = declined:begin_tool("ask", questions())
+	pending_dec:answer({ declined = true })
 	local said = declined:view().calls.call_1.body
 	t.equal(said.children[2].text, "declined")
 end)
@@ -302,18 +304,23 @@ t.machine("the view shows the first call still waiting", {
 		ask = function(m)
 			m.n += 1
 			local id = "call_" .. m.n
-			m.run:tool("ask", questions(), id)
-			table.insert(m.calls, { id = id, waits = true })
+			local pending = m.run:begin_tool("ask", questions(), id)
+			table.insert(m.calls, { id = id, pending = pending, waits = true })
 		end,
 		answer = function(m, draw)
-			t.assume(#m.calls > 0)
-			local at = draw(g.integers({ min = 1, max = #m.calls }))
+			local open = {}
+			for _, call in ipairs(m.calls) do
+				if call.waits and not call.pending.done then
+					table.insert(open, call)
+				end
+			end
+			t.assume(#open > 0)
+			local call = open[draw(g.integers({ min = 1, max = #open }))]
 			local declined = draw(g.booleans())
-			local call = m.calls[at]
 			if declined then
-				m.run:action("answered", { call = call.id, declined = true })
+				call.pending:answer({ declined = true })
 			else
-				m.run:action("answered", { call = call.id, answers = answered() })
+				call.pending:answer({ answers = answered() })
 			end
 			call.waits = false
 		end,

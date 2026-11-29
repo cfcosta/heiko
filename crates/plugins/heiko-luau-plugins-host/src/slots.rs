@@ -33,9 +33,17 @@ pub(crate) fn context(
     }
 }
 
+/// Action-scoped collector for `heiko.cmd.interface(action, args)` (ADR 0067).
+pub(crate) struct InterfaceSink {
+    pub declaration: crate::Declaration,
+    pub built_in: bool,
+    pub recorded: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+}
+
 /// What a hook outside any run reaches: `infer` through the person's
-/// model and `decide` through the host's decider, gated strictly by
-/// `declaration.uses.*` (ADR 0067).
+/// model, `decide` through the host's decider, `chat_start`/`chat_steer`
+/// through `chats`, `answer` through `forms`, and `interface` through
+/// `InterfaceSink`, gated strictly by `declaration.uses.*` (ADR 0067).
 pub(crate) struct ModelReach {
     model: Option<heiko_ui_plugin::PluginModel>,
     /// The model `uses.model` names, if it names one.
@@ -45,23 +53,44 @@ pub(crate) struct ModelReach {
     fallback: Option<String>,
     /// The host's decider, when available.
     decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
+    /// The host's chats and default repository, for `chat_start`/`chat_steer`.
+    chats: Option<(
+        std::sync::Arc<dyn heiko_ui_plugin::Conversations>,
+        Option<String>,
+    )>,
+    /// Waiting forms, plugin name, and run id, for `answer`.
+    forms: Option<(crate::forms::Forms, String, String)>,
+    /// Interface command collector, for action hooks.
+    interface: Option<InterfaceSink>,
 }
 
 impl ModelReach {
     /// What `active`'s hooks outside a run reach in `registry`: the model
-    /// `uses.model` names, else `fallback`, plus `decide` (or the host's).
-    pub(crate) fn with_decide(
+    /// `uses.model` names, else `fallback`, plus `decide` (or the host's)
+    /// and `chats` (or the host's).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn full(
         registry: &Registry,
         active: &crate::agent::Active,
+        repo: Option<&str>,
         fallback: Option<&str>,
         decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
+        chats: Option<std::sync::Arc<dyn heiko_ui_plugin::Conversations>>,
+        forms: Option<(crate::forms::Forms, String, String)>,
+        interface: Option<InterfaceSink>,
     ) -> std::sync::Arc<Self> {
         let declaration = &active.loaded.declaration;
+        let chats = chats
+            .or_else(|| registry.chats())
+            .map(|c| (c, repo.map(str::to_owned)));
         std::sync::Arc::new(Self {
             model: registry.model_of(&declaration.name),
             named: declaration.uses.model.clone(),
             fallback: fallback.map(str::to_owned),
             decide: decide.or_else(|| registry.decide()),
+            chats,
+            forms,
+            interface,
         })
     }
 }
@@ -96,24 +125,73 @@ impl crate::runtime::Reach for ModelReach {
         &self,
         call: heiko_luau::ToolCall,
     ) -> Result<heiko_luau::ToolReply, String> {
-        if call.name == "infer_turn" {
-            let reply = match self.infer_turn(call.args).await {
-                Ok(value) => json!({ "ok": true, "value": value }),
-                Err(crate::infer::Refused { error, reason }) => {
-                    let mut reply = json!({ "ok": false, "error": error });
-                    if let Some(reason) = reason {
-                        reply["reason"] = json!(reason);
+        match call.name.as_str() {
+            "chat_start" => {
+                let (chats, repo) = match &self.chats {
+                    Some((c, r)) => (Some(c.as_ref()), r.as_deref()),
+                    None => (None, None),
+                };
+                return crate::chats::start(chats, repo, &call.args)
+                    .await
+                    .map(heiko_luau::ToolReply::success);
+            }
+            "chat_steer" => {
+                let chats = self.chats.as_ref().map(|(c, _)| c.as_ref());
+                return crate::chats::steer(chats, &call.args)
+                    .await
+                    .map(heiko_luau::ToolReply::success);
+            }
+            "answer" => {
+                let Some((forms, plugin, run)) = &self.forms else {
+                    return Err(
+                        "`heiko.cmd.answer` can only be called from a run's action"
+                            .into(),
+                    );
+                };
+                let (call_id, reply) = crate::forms::parse_answer(&call.args)?;
+                crate::forms::answer(forms, plugin, run, &call_id, reply)
+                    .map_err(|error| format!("{error:#}"))?;
+                return Ok(heiko_luau::ToolReply::success(
+                    serde_json::Value::Null,
+                ));
+            }
+            "interface" => {
+                let Some(sink) = &self.interface else {
+                    return Err(
+                        "`heiko.cmd.interface` can only be called from an action"
+                            .into(),
+                    );
+                };
+                let action = call.args["action"].as_str().unwrap_or_default();
+                heiko_luau_plugins::allows_interface_action(
+                    &sink.declaration,
+                    sink.built_in,
+                    action,
+                    &call.args["args"],
+                )?;
+                *sink.recorded.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(call.args);
+                return Ok(heiko_luau::ToolReply::success(
+                    serde_json::Value::Null,
+                ));
+            }
+            "infer_turn" => {
+                let reply = match self.infer_turn(call.args).await {
+                    Ok(value) => json!({ "ok": true, "value": value }),
+                    Err(crate::infer::Refused { error, reason }) => {
+                        let mut reply = json!({ "ok": false, "error": error });
+                        if let Some(reason) = reason {
+                            reply["reason"] = json!(reason);
+                        }
+                        reply
                     }
-                    reply
-                }
-            };
-            return Ok(heiko_luau::ToolReply::success(reply));
-        }
-        if call.name != "infer" {
-            return Err(format!(
-                "`{}` cannot be called outside a run",
-                call.name
-            ));
+                };
+                return Ok(heiko_luau::ToolReply::success(reply));
+            }
+            "infer" => {}
+            other => {
+                return Err(format!("`{other}` cannot be called outside a run"));
+            }
         }
         // As `infer` answers in a run: `{ ok, value }`, or `{ ok, error, reason? }`.
         let reply = match self.infer(call.args).await {
@@ -697,6 +775,9 @@ mod tests {
             named: Some("fake".into()),
             fallback: None,
             decide: None,
+            chats: None,
+            forms: None,
+            interface: None,
         };
         let reply = reach
             .call(ToolCall {

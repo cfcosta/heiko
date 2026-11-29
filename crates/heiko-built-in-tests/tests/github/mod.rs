@@ -13,7 +13,6 @@ use heiko_luau_plugins_host::runtime::{
     Files,
     Hook,
     Loaded,
-    NoReach,
     PLUGIN,
     StoreRef,
     load,
@@ -100,6 +99,23 @@ impl Luau {
 
     /// What `hook` answers with `input`, or why it failed.
     pub fn call(&self, hook: Hook, input: Value) -> Result<Value, String> {
+        struct AcceptInterface;
+        #[async_trait::async_trait]
+        impl heiko_luau_plugins_host::runtime::Reach for AcceptInterface {
+            async fn call(
+                &self,
+                call: heiko_luau_plugins_host::runtime::ToolCall,
+            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String> {
+                if call.name == "interface" {
+                    return Ok(
+                        heiko_luau_plugins_host::runtime::ToolReply::success(
+                            Value::Null,
+                        ),
+                    );
+                }
+                Err(format!("`{}` cannot be called from this hook", call.name))
+            }
+        }
         let context = Context {
             run: json!({ "kind": "app" }),
             now: json!({ "unix": self.now.get() }),
@@ -113,7 +129,7 @@ impl Luau {
             &hook,
             input,
             &context,
-            std::sync::Arc::new(NoReach),
+            std::sync::Arc::new(AcceptInterface),
             CancellationToken::new(),
         ));
         match outcome.error {

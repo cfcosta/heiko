@@ -455,43 +455,82 @@ fn publish(
     }
 }
 
-/// A host for the workspace's heiko-ask: the calls that ask, the actions
-/// its panel sends, and the answers they give.
+/// A host for the workspace's heiko-ask: holds each run's actor while its
+/// `ask` tool awaits `heiko.cmd.ask`, serves UI actions, and delivers
+/// `heiko.cmd.answer` directly back to the awaiting actor (ADR 0067).
 struct Serving {
     loaded: Loaded,
     events: Events,
-    /// The answers given, by run: `heiko_answer` as the actions gave it.
+    /// Per-run actor paused on `heiko.cmd.ask`.
+    actors: std::collections::HashMap<String, heiko_luau_plugins_host::actor::Actor>,
+    /// The answers given, by run: `{ call, answers?, declined }` as sent via
+    /// `heiko.cmd.answer`.
     sent: Vec<(String, Value)>,
 }
 
 impl Serving {
-    /// `run`'s call asks `asked`.
+    /// `run`'s call asks `asked`, pausing the actor on `heiko.cmd.ask`.
     fn ask(
-        &self,
+        &mut self,
         workspace: &Entity<Workspace>,
         cx: &mut VisualTestContext,
         run: &RunId,
         asked: Value,
     ) {
-        let (_, state) = call(
-            &self.loaded,
-            Hook::Tool("ask".into()),
-            asked,
-            run,
-            json!({}),
+        let actor = self.loaded.actor(&json!({})).unwrap();
+        let step = actor
+            .deliver(
+                &heiko_luau_plugins_host::actor::Message::Call {
+                    id: "ask".into(),
+                    path: Hook::Tool("ask".into()).path(),
+                    input: asked,
+                    env: json!({
+                        "run": { "id": run.0.as_ref(), "kind": "main", "call": "call_ask", "live": true },
+                        "now": {},
+                        "settings": {},
+                        "models": [],
+                    }),
+                },
+                std::time::Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(
+            step.waits.get("ask").map(|c| c.op.as_str()),
+            Some("ask"),
+            "ask tool must pause on heiko.cmd.ask"
         );
+        self.actors.insert(run.0.to_string(), actor);
         workspace
-            .update(cx, |ws, cx| publish(ws, &self.loaded, run, state, cx));
+            .update(cx, |ws, cx| publish(ws, &self.loaded, run, step.model, cx));
         cx.run_until_parked();
     }
 
     /// Carries out the actions the panel sent, as the host does, until
-    /// none is left: what changed is published, and answers are kept.
+    /// none is left: what changed is published, and answers are delivered
+    /// to the waiting actor.
     fn serve(
         &mut self,
         workspace: &Entity<Workspace>,
         cx: &mut VisualTestContext,
     ) {
+        struct CaptureAnswer(Arc<std::sync::Mutex<Option<Value>>>);
+
+        #[async_trait::async_trait]
+        impl heiko_luau_plugins_host::runtime::Reach for CaptureAnswer {
+            async fn call(
+                &self,
+                call: heiko_luau_plugins_host::runtime::ToolCall,
+            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String> {
+                if call.name == "answer" {
+                    *self.0.lock().unwrap() = Some(call.args);
+                    return Ok(heiko_luau_plugins_host::runtime::ToolReply::success(
+                        Value::Null,
+                    ));
+                }
+                Err(format!("unexpected op {}", call.name))
+            }
+        }
+
         loop {
             cx.run_until_parked();
             let asked: Vec<WorkspaceEvent> =
@@ -524,31 +563,48 @@ impl Serving {
                 };
                 assert_eq!(plugin, heiko_luau_plugins::names::ASK);
                 let run = RunId(run.as_str().into());
-                let (value, after) = call(
-                    &self.loaded,
-                    Hook::Action(action),
+                let captured = Arc::new(std::sync::Mutex::new(None));
+                let context = Context {
+                    run: json!({ "id": run.0.as_ref(), "kind": "main", "call": "call_ask", "live": true }),
+                    now: json!({}),
+                    settings: json!({}),
+                    state: state.clone(),
+                    secrets: None,
+                    store: None,
+                    job: None,
+                };
+                let outcome = block_on_io(self.loaded.call(
+                    &Hook::Action(action),
                     args,
-                    &run,
-                    state.clone(),
-                );
-                if let Some(answer) = value.get("heiko_answer") {
+                    &context,
+                    Arc::new(CaptureAnswer(captured.clone())),
+                    CancellationToken::new(),
+                ));
+                assert_eq!(outcome.error, None);
+                let after = outcome.state;
+                let answer = captured.lock().unwrap().take();
+                if let Some(answer) = answer {
                     assert_eq!(after, state, "sending changes nothing");
                     self.sent.push((run.0.to_string(), answer.clone()));
-                    // The run takes the answers: the call has its reply.
                     let reply = if answer["declined"] == true {
-                        json!({ "call": answer["call"], "declined": true })
+                        json!({ "declined": true })
                     } else {
-                        json!({ "call": answer["call"], "answers": answer["answers"] })
+                        json!({ "answers": answer["answers"] })
                     };
-                    let (_, answered) = call(
-                        &self.loaded,
-                        Hook::Action("answered".into()),
-                        reply,
-                        &run,
-                        after,
-                    );
+                    let actor = self.actors.remove(run.0.as_ref()).unwrap();
+                    let step = actor
+                        .deliver(
+                            &heiko_luau_plugins_host::actor::Message::Answer {
+                                id: "ask".into(),
+                                ok: true,
+                                values: vec![reply],
+                                error: None,
+                            },
+                            std::time::Duration::from_secs(2),
+                        )
+                        .unwrap();
                     workspace.update(cx, |ws, cx| {
-                        publish(ws, &self.loaded, &run, answered, cx)
+                        publish(ws, &self.loaded, &run, step.model, cx)
                     });
                 } else if after != state {
                     workspace.update(cx, |ws, cx| {
@@ -592,6 +648,7 @@ fn open(
         Serving {
             loaded: plugin(),
             events,
+            actors: Default::default(),
             sent: Vec::new(),
         },
     )

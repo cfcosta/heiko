@@ -116,7 +116,6 @@
     "models": false
   },
   "actions": [
-    "answered",
     "choose",
     "decline",
     "go",

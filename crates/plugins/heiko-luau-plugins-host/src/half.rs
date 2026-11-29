@@ -375,7 +375,6 @@ impl HostHalf for LuauPluginsHost {
         let action: Act = serde_json::from_value(action)?;
         host.lists_repositories(&cx.repos);
         let chats = cx.conversations();
-        let chats = chats.as_deref();
         // The host's decider, for an action of a plugin that uses it.
         let host_decide = || {
             cx.services
@@ -422,11 +421,16 @@ impl HostHalf for LuauPluginsHost {
                 action,
                 args,
             } => {
-                let value = host
-                    .app_action(&plugin, &action, args, chats, host_decide())
+                let (_, interface) = host
+                    .app_action_with_interface(
+                        &plugin,
+                        &action,
+                        args,
+                        chats,
+                        host_decide(),
+                    )
                     .await?;
-                // What it asks the interface, as a run's action does.
-                if let Some(interface) = value.get("heiko_interface").cloned() {
+                if let Some(interface) = interface {
                     let done = heiko_luau_plugins::ActionDone {
                         plugin,
                         run: String::new(),
@@ -446,8 +450,8 @@ impl HostHalf for LuauPluginsHost {
                 action,
                 args,
             } => {
-                let value = host
-                    .repo_action(
+                let (_, interface) = host
+                    .repo_action_with_interface(
                         &plugin,
                         &repo,
                         &action,
@@ -456,9 +460,7 @@ impl HostHalf for LuauPluginsHost {
                         host_decide(),
                     )
                     .await?;
-                // What it asks the interface, as an app's action does
-                // (ADR 0050, gap L).
-                if let Some(interface) = value.get("heiko_interface").cloned() {
+                if let Some(interface) = interface {
                     let done = heiko_luau_plugins::ActionDone {
                         plugin,
                         run: String::new(),
