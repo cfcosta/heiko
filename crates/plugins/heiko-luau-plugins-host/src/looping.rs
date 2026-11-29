@@ -133,12 +133,28 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
             .map_err(|error| error.to_string())?;
         looped.all(&store).await
     });
-    let mut came = tokio::time::timeout(LOOP_LIMIT, ran)
-        .await
-        .map_err(|_| {
-            format!("the loop ran past its {} s", LOOP_LIMIT.as_secs())
-        })?
-        .map_err(|error| error.to_string())??;
+    struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            if let Some(handle) = self.0.take() {
+                handle.abort();
+            }
+        }
+    }
+    let mut abort_guard = AbortOnDrop(Some(ran.abort_handle()));
+    let mut came = match tokio::time::timeout(LOOP_LIMIT, ran).await {
+        Ok(joined) => {
+            abort_guard.0 = None;
+            joined.map_err(|error| error.to_string())??
+        }
+        Err(_) => {
+            drop(abort_guard);
+            return Err(format!(
+                "the loop ran past its {} s",
+                LOOP_LIMIT.as_secs()
+            ));
+        }
+    };
     came["workspace"] = written;
     let repo = came["repo"].as_str().unwrap_or("test").to_owned();
     let blobs =

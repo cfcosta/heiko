@@ -193,6 +193,23 @@ impl HostHalf for LuauPluginsHost {
                         let going = going.clone();
                         let refresh = host_cx.clone();
                         tokio::spawn(async move {
+                            struct GoingGuard {
+                                going: std::sync::Arc<
+                                    std::sync::Mutex<
+                                        std::collections::HashSet<String>,
+                                    >,
+                                >,
+                                id: String,
+                            }
+                            impl Drop for GoingGuard {
+                                fn drop(&mut self) {
+                                    self.going
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .remove(&self.id);
+                                }
+                            }
+                            let _guard = GoingGuard { going, id };
                             match crate::jobs::run(
                                 &registry,
                                 &due.plugin,
@@ -213,7 +230,6 @@ impl HostHalf for LuauPluginsHost {
                                     eprintln!("{}: {error:#}", crate::NAME);
                                 }
                             }
-                            going.lock().expect("not poisoned").remove(&id);
                         });
                         continue;
                     }

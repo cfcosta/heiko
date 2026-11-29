@@ -92,11 +92,70 @@ impl Reach for DesktopReach {
     }
 }
 
+/// Maximum concurrent desktop-notification click-watcher threads so
+/// repeated notifications cannot leak OS threads or D-Bus connections.
+const MAX_WATCHERS: usize = 16;
+
+struct WatcherSlots {
+    active: std::sync::atomic::AtomicUsize,
+    limit: usize,
+}
+
+impl WatcherSlots {
+    const fn new(limit: usize) -> Self {
+        Self {
+            active: std::sync::atomic::AtomicUsize::new(0),
+            limit,
+        }
+    }
+
+    fn try_acquire(&'static self) -> Option<WatcherGuard> {
+        use std::sync::atomic::Ordering;
+        let mut current = self.active.load(Ordering::Acquire);
+        loop {
+            if current >= self.limit {
+                return None;
+            }
+            match self.active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(WatcherGuard { slots: self }),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+struct WatcherGuard {
+    slots: &'static WatcherSlots,
+}
+
+impl Drop for WatcherGuard {
+    fn drop(&mut self) {
+        self.slots
+            .active
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+static WATCHERS: WatcherSlots = WatcherSlots::new(MAX_WATCHERS);
+
 /// Shows a notice on a thread of its own, which waits for a click.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn show(title: String, body: String, opened: Opened) {
+    let Some(guard) = WATCHERS.try_acquire() else {
+        eprintln!(
+            "heiko-notify: skipping notification waiter ({MAX_WATCHERS} active)"
+        );
+        return;
+    };
     let spawned = std::thread::Builder::new().name("heiko-notice".into()).spawn(
         move || {
+            let _guard = guard;
             let shown = notify_rust::Notification::new()
                 .appname("heiko")
                 .summary(&title)
@@ -127,3 +186,60 @@ pub fn show(title: String, body: String, opened: Opened) {
 
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 pub fn show(_: String, _: String, _: Opened) {}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    #[test]
+    fn watcher_slots_enforce_limit_and_release_on_drop() {
+        static TEST_SLOTS: WatcherSlots = WatcherSlots::new(3);
+        let g1 = TEST_SLOTS.try_acquire().unwrap();
+        let g2 = TEST_SLOTS.try_acquire().unwrap();
+        let g3 = TEST_SLOTS.try_acquire().unwrap();
+        assert!(TEST_SLOTS.try_acquire().is_none());
+        drop(g2);
+        let g4 = TEST_SLOTS.try_acquire().unwrap();
+        assert!(TEST_SLOTS.try_acquire().is_none());
+        drop((g1, g3, g4));
+        assert_eq!(
+            TEST_SLOTS.active.load(std::sync::atomic::Ordering::Acquire),
+            0
+        );
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn watcher_slots_never_exceed_limit_across_acquire_release_sequences(
+        tc: hegel::TestCase,
+    ) {
+        static PROP_SLOTS: WatcherSlots = WatcherSlots::new(4);
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(40));
+        let mut held = Vec::new();
+        for _ in 0..steps {
+            if tc.draw(gs::booleans()) {
+                match PROP_SLOTS.try_acquire() {
+                    Some(g) => {
+                        assert!(held.len() < 4);
+                        held.push(g);
+                    }
+                    None => assert_eq!(held.len(), 4),
+                }
+            } else if !held.is_empty() {
+                let idx =
+                    tc.draw(gs::integers::<usize>().max_value(held.len() - 1));
+                held.swap_remove(idx);
+            }
+            assert_eq!(
+                PROP_SLOTS.active.load(std::sync::atomic::Ordering::Acquire),
+                held.len()
+            );
+        }
+        drop(held);
+        assert_eq!(
+            PROP_SLOTS.active.load(std::sync::atomic::Ordering::Acquire),
+            0
+        );
+    }
+}

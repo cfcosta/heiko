@@ -216,8 +216,25 @@ async fn drive(
         }
         Err(error) => return Err(Failure::Sandbox(error_text(&error))),
     };
+    // Always reset suspended threads and break Lua <-> Rust future cycles on
+    // any exit path, including dropping this future on abort or timeout.
+    struct CloseGuard<'a> {
+        lua: &'a Lua,
+        state: &'a State,
+        thread: Thread,
+    }
+    impl Drop for CloseGuard<'_> {
+        fn drop(&mut self) {
+            close(self.lua, self.state, &self.thread);
+        }
+    }
+    let guard = CloseGuard {
+        lua: &lua,
+        state,
+        thread,
+    };
     let ended = {
-        let script = match thread.clone().into_async::<MultiValue>(()) {
+        let script = match guard.thread.clone().into_async::<MultiValue>(()) {
             Ok(script) => script,
             Err(error) => return Err(Failure::Sandbox(error_text(&error))),
         };
@@ -252,7 +269,7 @@ async fn drive(
         }
         (_, Ended::Cancelled | Ended::TimedOut) => unreachable!("stop is set"),
     };
-    close(&lua, state, &thread);
+    drop(guard);
     outcome
 }
 
@@ -288,14 +305,18 @@ fn close(lua: &Lua, state: &State, main: &Thread) {
     let threads: Vec<Thread> = state
         .threads
         .lock()
-        .expect("not poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .drain()
         .map(|(_, thread)| thread)
         .chain(std::iter::once(main.clone()))
         .collect();
     // Cached tables/functions can refer to require closures, so break that
     // Lua -> Rust -> Lua ownership path before collecting the VM.
-    state.modules.lock().expect("not poisoned").clear();
+    state
+        .modules
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     lua.remove_interrupt();
     if let Ok(noop) = lua.create_function(|_, ()| Ok(())) {
         for thread in &threads {
@@ -1779,6 +1800,10 @@ async fn run_map(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 mod tests {
     use super::*;
 
@@ -1791,5 +1816,67 @@ mod tests {
             "codemode:1: boom"
         );
         assert_eq!(with_line("boom".into(), ""), "boom");
+    }
+
+    struct HangingHost {
+        started: Arc<tokio::sync::Notify>,
+        token: Arc<()>,
+    }
+
+    #[async_trait::async_trait]
+    impl Host for HangingHost {
+        fn tools(&self) -> Vec<crate::ToolEntry> {
+            vec![crate::ToolEntry {
+                name: "hang".into(),
+                description: "never returns".into(),
+                input_schema: serde_json::json!({ "type": "object" }),
+                output_schema: None,
+                namespace: None,
+                sequential: false,
+            }]
+        }
+
+        async fn call_tool(
+            &self,
+            _call: crate::ToolCall,
+        ) -> Result<crate::ToolReply, String> {
+            let _held = Arc::clone(&self.token);
+            self.started.notify_one();
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_run_future_breaks_vm_thread_cycle() {
+        let token = Arc::new(());
+        let weak = Arc::downgrade(&token);
+        let started = Arc::new(tokio::sync::Notify::new());
+        let host = Arc::new(HangingHost {
+            started: Arc::clone(&started),
+            token,
+        });
+        let request = Request {
+            call_id: "c1".into(),
+            source: crate::options::parse("tools.hang({})").unwrap(),
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        };
+        {
+            let fut = run(host, request);
+            tokio::pin!(fut);
+            tokio::select! {
+                _ = &mut fut => panic!("hanging tool must not finish"),
+                () = started.notified() => {}
+            }
+        }
+        // Dropping the run future while suspended inside `tools.hang` must
+        // execute `CloseGuard`, resetting the coroutine and freeing the
+        // suspended host-call future (which holds the only strong `token`).
+        assert!(
+            weak.upgrade().is_none(),
+            "suspended host future / Luau VM leaked after run future dropped"
+        );
     }
 }

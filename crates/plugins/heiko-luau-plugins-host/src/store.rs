@@ -247,8 +247,9 @@ impl Session {
         Ok(found.into_iter().collect())
     }
 
-    /// Writes what the hook wrote, in one transaction.
-    pub async fn commit(self) -> Result<(), String> {
+    /// Writes what the hook wrote so far, in one transaction, keeping the
+    /// session open.
+    pub async fn flush(&mut self) -> Result<(), String> {
         if self.written.is_empty() {
             return Ok(());
         }
@@ -279,10 +280,16 @@ impl Session {
         }
         self.kv.fuse.take()?;
         tx.commit().await.map_err(fail)?;
+        self.written.clear();
         if let Some(changed) = &self.kv.changed {
             changed();
         }
         Ok(())
+    }
+
+    /// Writes what the hook wrote, in one transaction.
+    pub async fn commit(mut self) -> Result<(), String> {
+        self.flush().await
     }
 }
 

@@ -2538,13 +2538,18 @@ async fn store_op(
 }
 
 /// A job's reach across repositories: its plugin's store in each, a
-/// session opened as the job first names it, and the chats it wakes.
+/// session opened as the job first names it (or pre-acquired in canonical
+/// order for multi-command batches), and the chats it wakes.
 struct JobReaches {
     plugin: String,
     stores: Arc<crate::store::Stores>,
     conversations: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+    /// The plugin's own store (`ctx.store`), if already acquired in this turn,
+    /// so `repo_store_*` targeting the same `Kv` shares its session instead
+    /// of self-deadlocking.
+    own_store: Option<(Arc<crate::store::Kv>, SessionRef)>,
     sessions: tokio::sync::Mutex<
-        std::collections::BTreeMap<String, crate::store::Session>,
+        std::collections::BTreeMap<String, SessionRef>,
     >,
 }
 
@@ -2585,20 +2590,31 @@ impl JobReaches {
             .ok_or_else(|| format!("`{}` needs its `repo`", call.name))?
             .to_owned();
         let op = call.name.strip_prefix("repo_store_").unwrap_or_default();
-        let mut sessions = self.sessions.lock().await;
-        if !sessions.contains_key(&repo) {
-            let kv = self.stores.of(&self.plugin, &repo).await?;
-            sessions.insert(repo.clone(), kv.session().await);
-        }
-        let session = sessions.get_mut(&repo).expect("just opened");
-        store_op(session, op, call).await
+        let session = {
+            let mut sessions = self.sessions.lock().await;
+            if let Some(existing) = sessions.get(&repo) {
+                existing.clone()
+            } else {
+                let kv = self.stores.of(&self.plugin, &repo).await?;
+                let session = match &self.own_store {
+                    Some((own_kv, own_session)) if Arc::ptr_eq(&kv, own_kv) => {
+                        own_session.clone()
+                    }
+                    _ => Arc::new(tokio::sync::Mutex::new(kv.session().await)),
+                };
+                sessions.insert(repo.clone(), session.clone());
+                session
+            }
+        };
+        let mut guard = session.lock().await;
+        store_op(&mut guard, op, call).await
     }
 
     /// Keeps what the job wrote to each store, and lets go of them.
     async fn commit(&self) -> Result<(), String> {
         let sessions = std::mem::take(&mut *self.sessions.lock().await);
         for (_, session) in sessions {
-            session.commit().await?;
+            session.lock().await.flush().await?;
         }
         Ok(())
     }
@@ -2661,32 +2677,85 @@ impl Executor {
         }
     }
 
-    /// A host for one turn, acquiring the store's session only when
-    /// `acquire_store` is true.
-    async fn host(
+    /// A host for one turn, pre-acquiring every KV store session referenced by
+    /// `commands` in canonical `Arc<Kv>` pointer order so concurrent batches
+    /// cannot AB-BA deadlock and `store_*` + `repo_store_*` on the same store
+    /// share one session without self-deadlocking.
+    async fn host_for(
         &self,
-        acquire_store: bool,
-    ) -> (Arc<PluginHost>, Option<SessionRef>, Option<Arc<JobReaches>>) {
-        let session = match (
-            acquire_store,
-            &self.store,
-            self.declaration.uses.store,
-        ) {
-            (true, Some(store), true) => {
-                Some(Arc::new(tokio::sync::Mutex::new(store.0.session().await)))
-            }
-            _ => None,
+        commands: &[crate::actor::Command],
+    ) -> Result<(Arc<PluginHost>, Option<SessionRef>, Option<Arc<JobReaches>>), String>
+    {
+        let acquire_store = commands.iter().any(|c| needs_store(&c.op));
+        let own_kv = if acquire_store && self.declaration.uses.store {
+            self.store.as_ref().map(|store| store.0.clone())
+        } else {
+            None
         };
+
+        let mut repo_kvs: Vec<(String, Arc<crate::store::Kv>)> = Vec::new();
+        if self.declaration.uses.chats
+            && let Some(job) = &self.job
+        {
+            let mut repos = std::collections::BTreeSet::new();
+            for command in commands {
+                if command.op.starts_with("repo_store_")
+                    && let Some(repo) = command.args["repo"].as_str()
+                {
+                    repos.insert(repo.to_owned());
+                }
+            }
+            for repo in repos {
+                let kv = job.stores.of(&self.declaration.name, &repo).await?;
+                repo_kvs.push((repo, kv));
+            }
+        }
+
+        // Deduplicate every unique `Kv` by pointer identity and acquire their
+        // sessions in strict ascending pointer order to eliminate AB-BA and
+        // self-deadlock.
+        let mut to_lock: Vec<(usize, Arc<crate::store::Kv>)> = Vec::new();
+        if let Some(kv) = &own_kv {
+            to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
+        }
+        for (_, kv) in &repo_kvs {
+            to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
+        }
+        to_lock.sort_by_key(|(ptr, _)| *ptr);
+        to_lock.dedup_by_key(|(ptr, _)| *ptr);
+
+        let mut locked: std::collections::HashMap<usize, SessionRef> =
+            std::collections::HashMap::with_capacity(to_lock.len());
+        for (ptr, kv) in to_lock {
+            let session = Arc::new(tokio::sync::Mutex::new(kv.session().await));
+            locked.insert(ptr, session);
+        }
+
+        let session = own_kv.as_ref().map(|kv| {
+            locked
+                .get(&(Arc::as_ptr(kv) as usize))
+                .expect("just locked")
+                .clone()
+        });
         let job = self
             .job
             .as_ref()
             .filter(|_| self.declaration.uses.chats)
             .map(|job| {
+                let mut pre_sessions = std::collections::BTreeMap::new();
+                for (repo, kv) in &repo_kvs {
+                    let s = locked
+                        .get(&(Arc::as_ptr(kv) as usize))
+                        .expect("just locked")
+                        .clone();
+                    pre_sessions.insert(repo.clone(), s);
+                }
                 Arc::new(JobReaches {
                     plugin: self.declaration.name.clone(),
                     stores: job.stores.clone(),
                     conversations: job.conversations.clone(),
-                    sessions: Default::default(),
+                    own_store: own_kv.zip(session.clone()),
+                    sessions: tokio::sync::Mutex::new(pre_sessions),
                 })
             });
         let reaches = Reaches::of(&self.declaration, self.secrets.as_deref());
@@ -2704,7 +2773,7 @@ impl Executor {
             hegel: None,
             job: job.clone(),
         });
-        (host, session, job)
+        Ok((host, session, job))
     }
 
     /// What it writes to its stores goes in whole.
@@ -2712,12 +2781,22 @@ impl Executor {
         session: Option<SessionRef>,
         job: Option<Arc<JobReaches>>,
     ) -> Result<(), String> {
+        let mut unique: Vec<(usize, SessionRef)> = Vec::new();
         if let Some(job) = job {
-            job.commit().await?;
+            let sessions = std::mem::take(&mut *job.sessions.lock().await);
+            for (_, s) in sessions {
+                unique.push((Arc::as_ptr(&s) as usize, s));
+            }
+            drop(job);
         }
-        if let Some(session) = session {
-            match Arc::into_inner(session) {
-                Some(session) => session.into_inner().commit().await?,
+        if let Some(s) = session {
+            unique.push((Arc::as_ptr(&s) as usize, s));
+        }
+        unique.sort_by_key(|(ptr, _)| *ptr);
+        unique.dedup_by_key(|(ptr, _)| *ptr);
+        for (_, s) in unique {
+            match Arc::into_inner(s) {
+                Some(s) => s.into_inner().commit().await?,
                 None => return Err("the store was still in use".into()),
             }
         }
@@ -2766,7 +2845,11 @@ impl Executor {
             .await;
             return crate::actor::Answer::of(json!(answers));
         }
-        let (host, session, job) = self.host(needs_store(&command.op)).await;
+        let (host, session, job) =
+            match self.host_for(std::slice::from_ref(command)).await {
+                Ok(parts) => parts,
+                Err(error) => return crate::actor::Answer::failed(error),
+            };
         let answer = execute(&host, command).await;
         drop(host);
         match (answer, Self::commit(session, job).await) {
@@ -2786,8 +2869,7 @@ impl Executor {
         if commands.is_empty() {
             return Ok(());
         }
-        let acquire_store = commands.iter().any(|c| needs_store(&c.op));
-        let (host, session, job) = self.host(acquire_store).await;
+        let (host, session, job) = self.host_for(commands).await?;
         for command in commands {
             execute(&host, command).await?;
         }
@@ -2805,10 +2887,169 @@ async fn execute(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 mod tests {
+    use std::time::Duration;
+
     use hegel::generators as gs;
 
     use super::*;
+
+    struct EmptyReach;
+    impl Reach for EmptyReach {}
+
+    fn test_executor(
+        stores: Arc<crate::store::Stores>,
+        own: Arc<crate::store::Kv>,
+    ) -> Executor {
+        let mut declaration = Declaration {
+            name: "p".into(),
+            ..Declaration::default()
+        };
+        declaration.uses.store = true;
+        declaration.uses.chats = true;
+        Executor {
+            declaration,
+            modules: Arc::default(),
+            reach: Arc::new(EmptyReach),
+            secrets: None,
+            store: Some(StoreRef(own)),
+            job: Some(JobRef {
+                stores,
+                conversations: None,
+            }),
+        }
+    }
+
+    fn cmd(op: &str, args: Value) -> crate::actor::Command {
+        crate::actor::Command {
+            op: op.into(),
+            args,
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_ab_ba_and_same_store_batches_never_deadlock() {
+        let stores = Arc::new(crate::store::Stores::memory());
+        let app_kv = stores.of("p", crate::store::APP).await.unwrap();
+        let a_kv = stores.of("p", "repo-a").await.unwrap();
+        let b_kv = stores.of("p", "repo-b").await.unwrap();
+        let exec = Arc::new(test_executor(stores.clone(), app_kv.clone()));
+
+        // Self-deadlock pin: `store_put` and `repo_store_put(".app")` target
+        // the exact same `Kv` in one batch.
+        let self_batch = vec![
+            cmd("store_put", json!({ "key": "k1", "value": 1 })),
+            cmd(
+                "repo_store_put",
+                json!({ "repo": crate::store::APP, "key": "k2", "value": 2 }),
+            ),
+        ];
+        tokio::time::timeout(Duration::from_secs(2), exec.give(&self_batch))
+            .await
+            .expect("self-store batch must not deadlock")
+            .unwrap();
+        let all_app = app_kv.everything().await.unwrap();
+        assert_eq!(all_app.get("k1"), Some(&json!(1)));
+        assert_eq!(all_app.get("k2"), Some(&json!(2)));
+
+        // AB-BA pin: opposing orders `(repo-a, repo-b)` vs `(repo-b, repo-a)`
+        // run concurrently across many rounds without deadlocking.
+        for round in 0..25 {
+            let e1 = exec.clone();
+            let e2 = exec.clone();
+            let b1 = vec![
+                cmd(
+                    "repo_store_put",
+                    json!({ "repo": "repo-a", "key": format!("a{round}"), "value": 1 }),
+                ),
+                cmd(
+                    "repo_store_put",
+                    json!({ "repo": "repo-b", "key": format!("b{round}"), "value": 1 }),
+                ),
+            ];
+            let b2 = vec![
+                cmd(
+                    "repo_store_put",
+                    json!({ "repo": "repo-b", "key": format!("b2_{round}"), "value": 2 }),
+                ),
+                cmd(
+                    "repo_store_put",
+                    json!({ "repo": "repo-a", "key": format!("a2_{round}"), "value": 2 }),
+                ),
+            ];
+            let (r1, r2) = tokio::time::timeout(
+                Duration::from_secs(3),
+                async move { tokio::join!(e1.give(&b1), e2.give(&b2)) },
+            )
+            .await
+            .expect("AB-BA concurrent batches must not deadlock");
+            r1.unwrap();
+            r2.unwrap();
+        }
+        assert_eq!(a_kv.everything().await.unwrap().len(), 50);
+        assert_eq!(b_kv.everything().await.unwrap().len(), 50);
+    }
+
+    #[hegel::test(test_cases = 60)]
+    fn random_concurrent_multi_repo_batches_complete_without_deadlock(
+        tc: hegel::TestCase,
+    ) {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let repos = ["repo-a", "repo-b", "repo-c", crate::store::APP];
+        let worker_count =
+            tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+        let mut batches = Vec::with_capacity(worker_count);
+        for w in 0..worker_count {
+            let ops =
+                tc.draw(gs::integers::<usize>().min_value(1).max_value(5));
+            let mut batch = Vec::with_capacity(ops);
+            for step in 0..ops {
+                let use_own = tc.draw(gs::booleans());
+                let key = format!("w{w}_s{step}");
+                if use_own {
+                    batch.push(cmd(
+                        "store_put",
+                        json!({ "key": key, "value": step }),
+                    ));
+                } else {
+                    let repo = repos[tc.draw(
+                        gs::integers::<usize>().max_value(repos.len() - 1),
+                    )];
+                    batch.push(cmd(
+                        "repo_store_put",
+                        json!({ "repo": repo, "key": key, "value": step }),
+                    ));
+                }
+            }
+            batches.push(batch);
+        }
+
+        rt.block_on(async move {
+            let stores = Arc::new(crate::store::Stores::memory());
+            let own = stores.of("p", crate::store::APP).await.unwrap();
+            let exec = Arc::new(test_executor(stores.clone(), own));
+            let results = tokio::time::timeout(
+                Duration::from_secs(5),
+                futures_util::future::join_all(batches.iter().map(|batch| {
+                    let exec = exec.clone();
+                    async move { exec.give(batch).await }
+                })),
+            )
+            .await
+            .expect("concurrent multi-repo batches deadlocked");
+            for res in results {
+                res.unwrap();
+            }
+        });
+    }
 
     #[test]
     fn requires_handles_utf8_bom_and_non_ascii_without_panicking() {
