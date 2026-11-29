@@ -347,3 +347,168 @@ fn frontmatter_rejects_oversized_files_and_files_repository_requires_capability(
         call(&files, "files_repository", json!({ "name": "demo" })).unwrap_err();
     assert!(err.contains("repository"), "{err}");
 }
+
+/// Property: no sequence of path traversal segments (`..`, absolute paths,
+/// symlinks pointing outside the declared root, or nested symlinks inside a
+/// subdir) can read, list, overwrite, rename out of, or delete a sentinel
+/// file outside the declared workspace root.
+#[cfg(unix)]
+#[hegel::test(test_cases = 120)]
+fn files_sandbox_contains_traversal_and_symlinks(tc: hegel::TestCase) {
+    use std::os::unix::fs::symlink;
+
+    use hegel::generators as gs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("ws");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(workspace.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let secret_file = outside.join("sentinel.txt");
+    std::fs::write(&secret_file, b"TOP_SECRET_OUTSIDE").unwrap();
+    std::fs::write(workspace.join("ok.txt"), b"inside").unwrap();
+
+    symlink(&secret_file, workspace.join("escape_file")).unwrap();
+    symlink(&outside, workspace.join("escape_dir")).unwrap();
+    symlink(&outside, workspace.join("sub").join("nested_escape")).unwrap();
+
+    let files = Files::new(&["workspace".to_owned()], Some(workspace), None)
+        .writing(&["workspace".to_owned()]);
+
+    let segments = [
+        "..",
+        ".",
+        "sub",
+        "escape_file",
+        "escape_dir",
+        "nested_escape",
+        "sentinel.txt",
+        "outside",
+        "new_file.txt",
+    ];
+    let parts: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().max_value(segments.len() - 1))
+            .min_size(1)
+            .max_size(5),
+    );
+    let rel: String = parts
+        .iter()
+        .map(|&i| segments[i])
+        .collect::<Vec<_>>()
+        .join("/");
+    let candidate = if tc.draw(gs::booleans()) {
+        outside.join(&rel).display().to_string()
+    } else {
+        rel
+    };
+
+    let op = tc.draw(gs::integers::<u8>().min_value(0).max_value(5));
+    let reply = match op {
+        0 => call(&files, "files_read", json!({ "path": candidate })),
+        1 => call(&files, "files_list", json!({ "path": candidate })),
+        2 => call(
+            &files,
+            "files_write",
+            json!({ "path": candidate, "text": "tampered" }),
+        ),
+        3 => call(&files, "files_remove", json!({ "path": candidate })),
+        4 => call(
+            &files,
+            "files_rename",
+            json!({ "path": "ok.txt", "to": candidate }),
+        ),
+        _ => call(
+            &files,
+            "files_rename",
+            json!({ "path": candidate, "to": "stolen.txt" }),
+        ),
+    };
+
+    if let Ok(ok) = &reply {
+        let rendered = ok.to_string();
+        assert!(
+            !rendered.contains("TOP_SECRET_OUTSIDE"),
+            "leaked outside secret on op={op}, candidate={candidate:?}: {rendered}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&secret_file).unwrap(),
+        "TOP_SECRET_OUTSIDE",
+        "outside sentinel modified/removed on op={op}, candidate={candidate:?}"
+    );
+    let outside_entries: Vec<_> = std::fs::read_dir(&outside)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        outside_entries,
+        vec![std::ffi::OsString::from("sentinel.txt")],
+        "unexpected file created in outside dir on op={op}, candidate={candidate:?}"
+    );
+}
+
+/// Property: `files_frontmatter` never panics on arbitrary UTF-8 input
+/// (including malformed YAML, multiple documents, BOM, CRLF, and missing
+/// closing `---`), and always returns a well-formed object with `keys` or
+/// `error`.
+#[hegel::test(test_cases = 200)]
+fn files_frontmatter_never_panics_on_arbitrary_input(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("ws");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let mode = tc.draw(gs::integers::<u8>().min_value(0).max_value(3));
+    let content = match mode {
+        0 => tc.draw(gs::text().max_size(200)),
+        1 => {
+            let yaml = tc.draw(gs::text().max_size(120));
+            let body = tc.draw(gs::text().max_size(80));
+            let nl = if tc.draw(gs::booleans()) { "\r\n" } else { "\n" };
+            let bom = if tc.draw(gs::booleans()) { "\u{feff}" } else { "" };
+            format!("{bom}---{nl}{yaml}{nl}---{nl}{body}")
+        }
+        2 => {
+            let key = tc.draw(
+                gs::text()
+                    .alphabet("abcdefghijklmnopqrstuvwxyz_-")
+                    .min_size(1)
+                    .max_size(12),
+            );
+            let val = tc.draw(gs::sampled_from(vec![
+                "hello", "42", "1.5", "true", "null", "[1, 2]", "{a: 1}",
+            ]));
+            let body = tc.draw(gs::text().max_size(60));
+            format!("---\n{key}: {val}\n---\n{body}")
+        }
+        _ => {
+            let body = tc.draw(gs::text().max_size(100));
+            format!("---\na: 1\n---\n---\nb: 2\n{body}")
+        }
+    };
+
+    std::fs::write(workspace.join("doc.md"), content.as_bytes()).unwrap();
+    let files = Files::new(&["workspace".to_owned()], Some(workspace), None);
+    let value = call(&files, "files_frontmatter", json!({ "path": "doc.md" }))
+        .expect("valid UTF-8 file should not fail IO");
+
+    let obj = value.as_object().expect("frontmatter returns object");
+    assert!(
+        obj.contains_key("keys") || obj.contains_key("error"),
+        "unexpected frontmatter shape: {obj:?}"
+    );
+    if let Some(keys) = obj.get("keys") {
+        for entry in keys.as_array().unwrap() {
+            let kind = entry["kind"].as_str().unwrap();
+            assert!(
+                matches!(
+                    kind,
+                    "string" | "integer" | "float" | "boolean" | "null" | "other"
+                ),
+                "unexpected scalar kind: {kind}"
+            );
+        }
+    }
+}

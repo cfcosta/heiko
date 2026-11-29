@@ -677,6 +677,70 @@ fn scrubbed_text_never_holds_a_secret(tc: TestCase) {
     assert_eq!(scrub.bytes(&bytes), want);
 }
 
+/// Adversarial property: even when secrets share characters, overlap, are
+/// substrings of one another, collide with `[secret:...]` syntax, or appear
+/// directly adjacent with no separator, `Scrub::text` and `Scrub::bytes`
+/// never leave any scrubbed secret value intact (when names do not embed the
+/// secret value itself) and always preserve valid UTF-8 for UTF-8 inputs.
+#[hegel::test(test_cases = 200)]
+fn scrub_handles_overlapping_adjacent_and_marker_colliding_secrets(
+    tc: TestCase,
+) {
+    let base: String = tc.draw(
+        gs::text()
+            .alphabet("ab01_:[]")
+            .min_size(4)
+            .max_size(10),
+    );
+    let prefix = base[..4].to_owned();
+    let extended = format!("{base}XY");
+    let marker_like = format!("[secret:{base}]");
+
+    let mut map = BTreeMap::new();
+    map.insert("s1".to_owned(), base.clone());
+    map.insert("s2".to_owned(), prefix.clone());
+    map.insert("s3".to_owned(), extended.clone());
+    map.insert("s4".to_owned(), marker_like.clone());
+
+    let pieces = [
+        base.as_str(),
+        prefix.as_str(),
+        extended.as_str(),
+        marker_like.as_str(),
+        "",
+        " ",
+        "[secret:s1]",
+        "plain",
+    ];
+    let indices: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().max_value(pieces.len() - 1))
+            .min_size(1)
+            .max_size(10),
+    );
+    let mut text = String::new();
+    for idx in indices {
+        text.push_str(pieces[idx]);
+    }
+
+    let scrub = Scrub::new(&map);
+    let scrubbed = scrub.text(&text);
+    for secret in [&base, &prefix, &extended, &marker_like] {
+        // Replacement markers are `[secret:s1]`..`[secret:s4]`, none of which
+        // can equal a 4+ char secret drawn from `ab01_:[]` unless the secret
+        // itself is a substring of `[secret:s1]`.
+        let in_marker = ["[secret:s1]", "[secret:s2]", "[secret:s3]", "[secret:s4]"]
+            .iter()
+            .any(|m| m.contains(secret.as_str()));
+        if !in_marker {
+            assert!(
+                !scrubbed.contains(secret.as_str()),
+                "secret {secret:?} leaked in {scrubbed:?} from {text:?}"
+            );
+        }
+    }
+    assert_eq!(scrub.bytes(text.as_bytes()), scrubbed.as_bytes());
+}
+
 /// Each agent's keys are a file of its own: one agent's store never
 /// holds another's (ADR 0037).
 #[test]
@@ -691,14 +755,22 @@ fn each_agent_s_keys_are_its_own() {
     assert!(block_on(theirs.names()).unwrap().is_empty());
 }
 
-/// Property: any agent name containing `/`, `\`, `..`, NUL, or a leading
-/// dot (or empty) is rejected by `SecretStore::of_agent` without touching
-/// disk.
-#[hegel::test(test_cases = 60)]
+/// Adversarial property: `SecretStore::of_agent` rejects path traversal,
+/// hidden dotfiles, NUL bytes, and separators without touching disk, and every
+/// accepted agent name writes strictly inside the canonical `secrets/` folder.
+#[hegel::test(test_cases = 120)]
 fn secret_store_of_agent_rejects_traversal_names(tc: hegel::TestCase) {
-    use hegel::generators as gs;
     let dir = tempfile::tempdir().unwrap();
-    let name: String = tc.draw(gs::text().max_size(32));
+    let segments = [
+        "", ".", "..", "/", "\\", "\0", ".env", "a", "b1", "-", "_", "foo/bar",
+        "../escape", "a\\b", ".hidden", "ok_agent",
+    ];
+    let parts: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().max_value(segments.len() - 1))
+            .min_size(0)
+            .max_size(4),
+    );
+    let name: String = parts.into_iter().map(|i| segments[i]).collect();
     let store = SecretStore::of_agent(dir.path(), &name);
     let valid = heiko_tools_host::secrets::valid_agent_name(&name);
     if !valid {
@@ -708,10 +780,15 @@ fn secret_store_of_agent_rejects_traversal_names(tc: hegel::TestCase) {
             "wrote for {name:?}"
         );
     } else {
-        assert_eq!(
-            store.path(),
-            dir.path().join("secrets").join(format!("{name}.json"))
+        block_on(store.set("k", "secret-val")).unwrap();
+        let canonical_root =
+            std::fs::canonicalize(dir.path().join("secrets")).unwrap();
+        let canonical_file = std::fs::canonicalize(store.path()).unwrap();
+        assert!(
+            canonical_file.starts_with(&canonical_root),
+            "{canonical_file:?} escaped {canonical_root:?}"
         );
+        assert_eq!(canonical_file.parent(), Some(canonical_root.as_path()));
     }
 }
 
