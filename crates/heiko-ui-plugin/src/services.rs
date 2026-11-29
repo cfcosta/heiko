@@ -46,8 +46,9 @@ pub mod names {
     pub const APP: &str = "heiko.app";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 13] = [
+    pub const ALL: [&str; 14] = [
         WORKSPACE_DIR,
+        SKILLS_DIR,
         TURN_HOOKS,
         RUN_COMMANDS,
         RUN_WAKE,

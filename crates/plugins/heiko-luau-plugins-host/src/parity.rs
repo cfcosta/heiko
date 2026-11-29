@@ -167,7 +167,7 @@ pub fn service(name: &str) -> Option<Luau> {
         names::MODEL => Luau::Hook("infer"),
         names::CONVERSATIONS => Luau::Hook("heiko.start_chat"),
         // heiko-skills' directory.
-        "heiko.skills-dir" => {
+        names::SKILLS_DIR => {
             Luau::Excluded("a plugin's own, given to the plugin that reads it")
         }
         _ => return None,

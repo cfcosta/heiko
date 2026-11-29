@@ -20,10 +20,16 @@ use serde_json::Value;
 
 /// A plugin's value: typed once a plugin reads it, JSON while it
 /// travels. Clones share the typed value until one changes it.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct PluginValue {
     json: OnceLock<Value>,
     typed: OnceLock<Typed>,
+}
+
+impl Default for PluginValue {
+    fn default() -> Self {
+        Self::from_json(Value::Null)
+    }
 }
 
 #[derive(Clone)]
@@ -91,8 +97,9 @@ impl PluginValue {
     /// The value as JSON, as it travels.
     pub fn json(&self) -> &Value {
         self.json.get_or_init(|| {
-            let typed = self.typed.get().expect("a value is typed or JSON");
-            (typed.encode)(&*typed.value)
+            self.typed
+                .get()
+                .map_or(Value::Null, |typed| (typed.encode)(&*typed.value))
         })
     }
 
@@ -192,8 +199,8 @@ mod tests {
         use hegel::generators as gs;
         let list: Vec<u32> =
             tc.draw(gs::vecs(gs::integers::<u32>()).max_size(5));
-        // 0: typed, 1: its JSON, 2: JSON of another shape.
-        let source: u8 = tc.draw(gs::integers::<u8>().max_value(2));
+        // 0: typed, 1: its JSON, 2: JSON of another shape, 3: default (null).
+        let source: u8 = tc.draw(gs::integers::<u8>().max_value(3));
         let other = || -> serde_json::Value {
             match tc.draw(gs::integers::<u8>().max_value(3)) {
                 0 => serde_json::json!({ "not": "a list" }),
@@ -208,8 +215,11 @@ mod tests {
                 PluginValue::from_json(serde_json::to_value(&list).unwrap()),
                 list,
             ),
-            _ => (PluginValue::from_json(other()), Vec::new()),
+            2 => (PluginValue::from_json(other()), Vec::new()),
+            _ => (PluginValue::default(), Vec::new()),
         };
+        let _ = format!("{value:?}");
+        let _ = value.json();
         let more: u32 = tc.draw(gs::integers());
         assert_eq!(value.get::<Vec<u32>>(), &first);
         let before = value.clone();
@@ -223,6 +233,20 @@ mod tests {
                 .unwrap();
         assert_eq!(sent.get::<Vec<u32>>(), &expected);
         assert_eq!(sent, value);
-        assert!(PluginValue::default().is_null());
+        let empty = PluginValue::default();
+        assert!(empty.is_null());
+        assert_eq!(empty.json(), &Value::Null);
+    }
+
+    /// Pin: `PluginValue::default()` must never panic on `.json()`, `==`,
+    /// `Debug`, or `Serialize`.
+    #[test]
+    fn default_value_serializes_and_compares_as_null() {
+        let value = PluginValue::default();
+        assert!(value.is_null());
+        assert_eq!(value.json(), &Value::Null);
+        assert_eq!(value, PluginValue::from_json(Value::Null));
+        assert_eq!(format!("{value:?}"), "Null");
+        assert_eq!(serde_json::to_string(&value).unwrap(), "null");
     }
 }

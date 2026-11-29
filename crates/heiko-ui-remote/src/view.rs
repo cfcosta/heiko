@@ -1664,10 +1664,9 @@ impl RunView {
             RunEvent::TurnEnd { usage, .. } => (
                 "Usage",
                 format!(
-                    "in {} out {} {}",
+                    "in {} out {}",
                     tokens(usage.input),
-                    tokens(usage.output),
-                    usd(usage.cost.total)
+                    tokens(usage.output)
                 ),
             ),
             RunEvent::ContextRewritten {
@@ -1695,9 +1694,7 @@ impl RunView {
             RunEvent::PluginError {
                 plugin, message, ..
             } => ("PluginError", format!("{plugin}: {message}")),
-            RunEvent::RunEnd { stop, cost, .. } => {
-                ("RunEnd", format!("{stop:?} {}", usd(*cost)))
-            }
+            RunEvent::RunEnd { stop, .. } => ("RunEnd", format!("{stop:?}")),
             // Deltas are too many to list.
             _ => return,
         };
@@ -2814,5 +2811,36 @@ mod tests {
         view.context.used = 100;
         let parts = view.context_parts().unwrap();
         assert_eq!((parts.fixed, parts.conversation), (0, 100));
+    }
+
+    /// Pin: event log lines show tokens and stop reason, never dollar
+    /// amounts (subscription plan invariant).
+    #[test]
+    fn event_log_never_shows_dollar_amounts() {
+        let mut view = view();
+        view.apply(&RunEvent::TurnEnd {
+            run: run(),
+            turn: 1,
+            usage: Usage {
+                input: 1200,
+                output: 340,
+                cost: UsageCost {
+                    total: 1.25,
+                    ..UsageCost::default()
+                },
+                ..Usage::default()
+            },
+        });
+        view.apply(&RunEvent::RunEnd {
+            run: run(),
+            parent: None,
+            stop: StopReason::Stop,
+            cost: 1.25,
+        });
+        assert!(
+            view.log.iter().all(|line| !line.text.contains('$')),
+            "event log must not display dollars: {:?}",
+            view.log
+        );
     }
 }
