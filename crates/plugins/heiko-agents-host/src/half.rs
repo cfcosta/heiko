@@ -96,6 +96,10 @@ impl HostHalf for AgentsHost {
         host.overview().await
     }
 
+    async fn resume(&self, host: &Agents, cx: &HostCx) {
+        host.bind(cx);
+    }
+
     /// What the interface asks: an agent made, more allowed today, an
     /// agent paused or resumed, a command sent to it. Making one answers
     /// `{ "repo": name }`.

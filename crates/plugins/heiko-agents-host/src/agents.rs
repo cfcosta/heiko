@@ -130,7 +130,7 @@ impl PluginHost for Agents {
         let agents = Self::at(
             cx.dir.join(ROOT),
             cx.plugin_dir(NAME),
-            Arc::new(HostEnv(cx.clone())),
+            Arc::new(HostEnv::new(cx.clone())),
             Arc::new(SystemClock),
         );
         // Its repositories' MCP servers connect without the person and
@@ -173,6 +173,11 @@ impl heiko_ui_plugin::UnattendedSource for Agents {
 }
 
 impl Agents {
+    /// Binds services provided by other plugins once `HostHalf::provide`
+    /// has run (`HostHalf::resume`).
+    pub(crate) fn bind(&self, cx: &HostCx) {
+        self.0.env.bind(cx);
+    }
     /// The agents under `root`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
     /// the registry's scans are called.
@@ -613,7 +618,7 @@ impl Agents {
             .await
             .ok_or("no version of it is live")?;
         let result = result.to_string();
-        if result.len() > heiko_tools_host::http::MAX_JSON_BYTES {
+        if result.len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("the answer is longer than a poll reads".into());
         }
         let script = format!(
@@ -926,7 +931,7 @@ impl Agents {
                     "`{agent}` cannot name an agent"
                 );
                 anyhow::ensure!(
-                    heiko_tools_host::secrets::valid_name(&name),
+                    heiko_net::secrets::valid_name(&name),
                     "`{name}` cannot name a secret: letters, digits, `_`, `-` and `.`"
                 );
                 self.0.env.secrets(&agent).set(&name, &value).await?;

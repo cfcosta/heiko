@@ -8,10 +8,9 @@ use std::{io::Cursor, path::Path};
 use serde_json::{Value, json};
 use heiko_agents::event::INLINE_DATA;
 use heiko_artifacts::{Bytes, Quotas};
-use heiko_tools_host::artifact_grant::{
+use heiko_tools::artifact_grant::{
     ArtifactGrant,
     ArtifactMetadata,
-    ArtifactRecord,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -54,7 +53,7 @@ pub async fn keep<F, Fut>(
     grant: F,
 ) -> Result<Value, String>
 where
-    F: FnOnce(Value) -> Fut,
+    F: FnOnce(ArtifactGrant) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
     let text = data.to_string();
@@ -76,14 +75,12 @@ where
         digest: artifact.digest().to_owned(),
         size_bytes: artifact.size_bytes(),
     };
-    let record = ArtifactRecord::ArtifactGrant(ArtifactGrant {
+    let record = ArtifactGrant {
         artifact: metadata.clone(),
         owner_run_id: run.to_owned(),
         source: "heiko-agents event".to_owned(),
         source_complete: Some(true),
-    });
-    let record = serde_json::to_value(&record)
-        .map_err(|error| format!("cannot grant the data: {error}"))?;
+    };
     grant(record)
         .await
         .map_err(|error| format!("cannot grant the data: {error:#}"))?;

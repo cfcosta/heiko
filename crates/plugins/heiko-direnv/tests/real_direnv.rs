@@ -72,7 +72,8 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
         dir.path().join("heiko"),
         vec![repo.clone()],
         Arc::new(|_| {}),
-    );
+    )
+    .scoped(heiko_direnv::NAME, &[]);
     let host = Host::with_direnv(&cx, Some(direnv.clone()));
     runtime.block_on(host.decide("repo", true)).unwrap();
     let launcher = host.launcher(&repo).unwrap();

@@ -188,6 +188,7 @@ impl Fixture {
             }],
             Arc::new(|_| {}),
         )
+        .scoped(heiko_codemode::PLUGIN, &[])
     }
 
     fn act(&self, request: &Request, decision: Decision) -> Option<Value> {
@@ -406,7 +407,8 @@ fn wrong_run_repository_duplicate_and_store_payload_cannot_authorize() {
             workspaces: f.path.join("different"),
         }],
         Arc::new(|_| {}),
-    );
+    )
+    .scoped(heiko_codemode::PLUGIN, &[]);
     let action = serde_json::to_value(Action::Promote {
         run: f.run.clone(),
         request_id: request.id.clone(),

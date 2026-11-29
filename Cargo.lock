@@ -4270,6 +4270,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-luau-plugins",
+ "heiko-tools",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "regex",
@@ -4293,9 +4294,9 @@ dependencies = [
  "heiko-clock",
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
+ "heiko-net",
  "heiko-testing",
  "heiko-tools",
- "heiko-tools-host",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-vcs-host",
@@ -4572,13 +4573,13 @@ dependencies = [
  "heiko-codemode-host",
  "heiko-decide",
  "heiko-luau-plugins",
+ "heiko-net",
  "heiko-perf",
  "heiko-plugins",
  "heiko-scripted",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
- "heiko-tools-host",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-vcs-host",
@@ -4673,6 +4674,20 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "heiko-net"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "heiko-ai",
+ "regex",
+ "reqwest",
+ "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]
@@ -4917,6 +4932,7 @@ dependencies = [
 name = "heiko-tools"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "hegeltest",
  "heiko-agent",
@@ -4943,6 +4959,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-artifacts",
+ "heiko-net",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-terminal",

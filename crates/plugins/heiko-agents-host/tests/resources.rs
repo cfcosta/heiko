@@ -23,7 +23,7 @@ use std::{
 use serde_json::{Value, json};
 use heiko_agents::{Settings, Trigger, event::Message};
 use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
-use heiko_tools_host::secrets::SecretStore;
+use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{
     Conversations,
     ResourceWatch,

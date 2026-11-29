@@ -170,6 +170,11 @@ pub fn service(name: &str) -> Option<Luau> {
         names::SKILLS_DIR => {
             Luau::Excluded("a plugin's own, given to the plugin that reads it")
         }
+        // heiko-tools' artifact-grant service for host plugins.
+        "heiko.artifact-grants" => Luau::Excluded(
+            "grants artifacts on behalf of host plugins without exposing \
+             heiko-tools' records directly",
+        ),
         _ => return None,
     };
     Some(luau)

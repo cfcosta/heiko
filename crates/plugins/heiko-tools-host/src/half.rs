@@ -12,7 +12,12 @@ use heiko_agent::plugin::Plugin;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas};
 use heiko_tools::{
     ToolsUi,
-    artifact_grant::fold_grants,
+    artifact_grant::{
+        ArtifactGrants,
+        ArtifactRecord,
+        SERVICE as ARTIFACT_GRANTS,
+        fold_grants,
+    },
     ui::{Action, ActionReply, NAME},
 };
 use heiko_ui_plugin::{
@@ -22,6 +27,7 @@ use heiko_ui_plugin::{
     PluginHost,
     PluginInfo,
     Prompt,
+    Provide,
     RepoCtx,
     RunCommands,
     RunCtx,
@@ -50,6 +56,7 @@ pub struct Tools {
     #[cfg(unix)]
     processes: Mutex<HashMap<PathBuf, Processes>>,
     config: Option<PathBuf>,
+    cx: HostCx,
 }
 
 impl PluginHost for Tools {
@@ -58,6 +65,7 @@ impl PluginHost for Tools {
             #[cfg(unix)]
             processes: Mutex::default(),
             config: cx.config_dir().map(Path::to_owned),
+            cx: cx.clone(),
         })
     }
 }
@@ -163,6 +171,22 @@ impl HostHalf for ToolsHost {
             instructions: Some(INSTRUCTIONS.to_owned()),
             context: None,
         }
+    }
+
+    fn provide(&self, host: &Tools, services: &mut Provide<'_>) {
+        let cx = host.cx.clone();
+        services.offer(
+            ARTIFACT_GRANTS,
+            ArtifactGrants::new(move |run, grant| {
+                let cx = cx.clone();
+                async move {
+                    let body = serde_json::to_value(
+                        ArtifactRecord::ArtifactGrant(grant),
+                    )?;
+                    cx.publish(&run, &body).await
+                }
+            }),
+        );
     }
 
     async fn catalog(

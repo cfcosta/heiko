@@ -71,7 +71,7 @@ impl HostHalf for CodemodeHost {
                         validate_selection(&records, &name, &version)?;
                     let body = serde_json::to_value(Record::Module(selection))
                         .map_err(|error| error.to_string())?;
-                    cx.publish(&run, PLUGIN, &body)
+                    cx.publish(&run, &body)
                         .await
                         .map_err(|error| error.to_string())
                 }
@@ -237,7 +237,7 @@ fn approve_or_decline(
         ))
         .map_err(|error| error.to_string())?;
         cx.runtime
-            .block_on(cx.publish(run, PLUGIN, &body))
+            .block_on(cx.publish(run, &body))
             .map_err(|error| {
                 format!(
                     "terminal record could not be stored; retry this decision: {error}"

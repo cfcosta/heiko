@@ -839,7 +839,7 @@ pub fn secrets_of(
     plugin: &str,
 ) -> std::path::PathBuf {
     config
-        .join(heiko_tools_host::secrets::AGENTS_DIR)
+        .join(heiko_net::secrets::AGENTS_DIR)
         .join("plugins")
         .join(format!("{plugin}.json"))
 }
@@ -1845,7 +1845,7 @@ struct Reaches {
 struct Network {
     hosts: Vec<String>,
     secrets: Vec<String>,
-    store: Option<heiko_tools_host::secrets::SecretStore>,
+    store: Option<heiko_net::secrets::SecretStore>,
 }
 
 impl Reaches {
@@ -1862,7 +1862,7 @@ impl Reaches {
             network: (!uses.network.is_empty()).then(|| Network {
                 hosts: uses.network.clone(),
                 secrets: uses.secrets.clone(),
-                store: secrets.map(heiko_tools_host::secrets::SecretStore::new),
+                store: secrets.map(heiko_net::secrets::SecretStore::new),
             }),
             store: None,
             transcript: uses.transcript,
@@ -1996,7 +1996,7 @@ impl PluginHost {
         network: &Network,
         args: &Value,
     ) -> Result<ToolReply, String> {
-        use heiko_tools_host::http;
+        use heiko_net::http;
         // `keep` is the host's, not the request's (gap H).
         let mut sent = args.clone();
         let keep_spec = sent
@@ -2023,7 +2023,7 @@ impl PluginHost {
         let store = match &network.store {
             Some(store) => store,
             None if names.is_empty() => {
-                empty = heiko_tools_host::secrets::SecretStore::new(
+                empty = heiko_net::secrets::SecretStore::new(
                     std::path::PathBuf::from("/nonexistent/heiko-secrets.json"),
                 );
                 &empty

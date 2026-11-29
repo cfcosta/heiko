@@ -34,7 +34,8 @@ use heiko_agents_host::{
     message_data,
 };
 use heiko_testing::block_on_io;
-use heiko_tools_host::{artifact_grant::ArtifactMetadata, secrets::SecretStore};
+use heiko_net::secrets::SecretStore;
+use heiko_tools::artifact_grant::ArtifactMetadata;
 use heiko_ui_plugin::{
     Conversations,
     HostHalf,

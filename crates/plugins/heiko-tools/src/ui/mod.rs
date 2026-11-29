@@ -586,6 +586,7 @@ impl UiPlugin for ToolsUi {
                 heiko_ui_plugin::services::names::RUN_COMMANDS,
                 heiko_ui_plugin::services::names::AGENT_REPO,
             ])
+            .provides(&[crate::artifact_grant::SERVICE])
     }
 
     fn manifest(&self) -> Manifest<Self> {

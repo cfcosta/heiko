@@ -138,15 +138,39 @@ impl Services {
         value.value.downcast_ref()
     }
 
+    /// The plugin this view is scoped to, or `None` on an unscoped host
+    /// view.
+    pub fn scope_plugin(&self) -> Option<&'static str> {
+        self.scope.as_ref().map(|scope| scope.plugin)
+    }
+
     /// The view of `plugin`, which declared `names`: the kernel's values
     /// and the services it named.
+    ///
+    /// Monotonically attenuating: calling `scoped` on an already-scoped
+    /// view can never change the owning plugin or widen its declared
+    /// service names.
     pub fn scoped(&self, plugin: &'static str, names: &[String]) -> Self {
-        Self {
-            values: Arc::clone(&self.values),
-            scope: Some(Arc::new(Scope {
+        let scope = match &self.scope {
+            None => Scope {
                 plugin,
                 names: names.to_vec(),
-            })),
+            },
+            Some(existing) => Scope {
+                plugin: existing.plugin,
+                names: existing
+                    .names
+                    .iter()
+                    .filter(|name| {
+                        names.iter().any(|allowed| allowed == *name)
+                    })
+                    .cloned()
+                    .collect(),
+            },
+        };
+        Self {
+            values: Arc::clone(&self.values),
+            scope: Some(Arc::new(scope)),
         }
     }
 
@@ -266,6 +290,64 @@ mod tests {
         assert_eq!(undeclared.get::<Text>(), None);
         assert_eq!(services.get::<Text>(), Some(&Text("named".to_owned())));
         assert_eq!(services.names(), BTreeSet::from(["text"]));
+    }
+
+    #[test]
+    fn re_scoping_a_scoped_view_cannot_impersonate_or_widen() {
+        let services = Services::default()
+            .offer("text", Text("secret".to_owned()))
+            .offer("num", Number(7));
+        let owner = services.scoped("owner", &["text".to_owned()]);
+        assert_eq!(owner.scope_plugin(), Some("owner"));
+        assert_eq!(owner.get::<Text>(), Some(&Text("secret".to_owned())));
+        assert_eq!(owner.get::<Number>(), None);
+
+        // Attempting to re-scope as another plugin with wider names must
+        // keep the original owner and intersect allowed names.
+        let attempted =
+            owner.scoped("victim", &["text".to_owned(), "num".to_owned()]);
+        assert_eq!(attempted.scope_plugin(), Some("owner"));
+        assert_eq!(attempted.get::<Text>(), Some(&Text("secret".to_owned())));
+        assert_eq!(attempted.get::<Number>(), None);
+
+        let narrowed = owner.scoped("victim", &["num".to_owned()]);
+        assert_eq!(narrowed.scope_plugin(), Some("owner"));
+        assert_eq!(narrowed.get::<Text>(), None);
+        assert_eq!(narrowed.get::<Number>(), None);
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn scoped_attenuation_is_monotonic(tc: hegel::TestCase) {
+        let services = Services::default()
+            .offer("text", Text("t".to_owned()))
+            .offer("num", Number(42));
+        let first_names: Vec<String> = [
+            ("text", tc.draw(gs::booleans())),
+            ("num", tc.draw(gs::booleans())),
+        ]
+        .into_iter()
+        .filter(|(_, keep)| *keep)
+        .map(|(name, _)| name.to_owned())
+        .collect();
+        let second_names: Vec<String> = [
+            ("text", tc.draw(gs::booleans())),
+            ("num", tc.draw(gs::booleans())),
+        ]
+        .into_iter()
+        .filter(|(_, keep)| *keep)
+        .map(|(name, _)| name.to_owned())
+        .collect();
+
+        let first = services.scoped("plugin-a", &first_names);
+        let second = first.scoped("plugin-b", &second_names);
+
+        assert_eq!(second.scope_plugin(), Some("plugin-a"));
+        let expected_text = first_names.iter().any(|n| n == "text")
+            && second_names.iter().any(|n| n == "text");
+        let expected_num = first_names.iter().any(|n| n == "num")
+            && second_names.iter().any(|n| n == "num");
+        assert_eq!(second.get::<Text>().is_some(), expected_text);
+        assert_eq!(second.get::<Number>().is_some(), expected_num);
     }
 
     #[test]

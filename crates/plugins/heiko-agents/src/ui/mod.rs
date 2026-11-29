@@ -428,6 +428,7 @@ impl UiPlugin for AgentsUi {
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,
                 heiko_ui_plugin::services::names::UNATTENDED,
                 heiko_ui_plugin::services::names::IDENTITY,
+                heiko_tools::artifact_grant::SERVICE,
             ])
     }
 

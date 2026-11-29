@@ -433,7 +433,8 @@ fn host_action_revalidates_persisted_records_and_publishes_selection() {
         std::path::PathBuf::from("/tmp/heiko-codemode-ui-test"),
         vec![],
         Arc::new(|_| {}),
-    );
+    )
+    .scoped(PLUGIN, &[]);
     let action = |name: &str, version: &str| {
         serde_json::to_value(Action::Select {
             run: run.clone(),

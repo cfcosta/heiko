@@ -17,6 +17,8 @@ heiko-ai.workspace = true
 heiko-luau-plugins.workspace = true
 # A run's id, to open an agent's conversation.
 heiko-agent.workspace = true
+# Artifact grants service name (`heiko_tools::artifact_grant::SERVICE`).
+heiko-tools.workspace = true
 # Its UI (ADR 0017).
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true

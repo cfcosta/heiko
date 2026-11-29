@@ -532,7 +532,7 @@ impl Registry {
         let path = self
             .secrets_of(plugin)
             .ok_or_else(|| anyhow::anyhow!("this host keeps no secrets"))?;
-        heiko_tools_host::secrets::SecretStore::new(path)
+        heiko_net::secrets::SecretStore::new(path)
             .set(name, value)
             .await?;
         // What `app` keeps may say who is signed in: read it again.

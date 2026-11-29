@@ -87,7 +87,10 @@ impl SecretStore {
 
     fn check_valid(&self) -> io::Result<()> {
         if let Some(reason) = &self.invalid {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, reason.clone()));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                reason.clone(),
+            ));
         }
         Ok(())
     }

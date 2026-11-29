@@ -98,7 +98,8 @@ impl Fixture {
             self.dir.path().join("heiko"),
             vec![self.repo.clone()],
             Arc::new(|_| {}),
-        );
+        )
+        .scoped(heiko_direnv::NAME, &[]);
         Host::with_direnv(&cx, direnv)
     }
 

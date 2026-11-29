@@ -26,6 +26,7 @@ similar.workspace = true
 heiko-agent.workspace = true
 heiko-artifacts.workspace = true
 heiko-ai.workspace = true
+heiko-net.workspace = true
 heiko-terminal.workspace = true
 heiko-tools.workspace = true
 heiko-store.workspace = true

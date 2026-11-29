@@ -211,7 +211,7 @@ impl Agents {
             .read()
             .await
             .map_err(|error| format!("heiko's secret store: {error}"))?;
-        let scrub = heiko_tools_host::secrets::Scrub::new(&secrets);
+        let scrub = heiko_net::secrets::Scrub::new(&secrets);
         let last_id = self
             .with_kept(agent, |kept| {
                 kept.streams
@@ -343,7 +343,7 @@ impl Agents {
             .await
             .ok_or("no version of it is live")?;
         let (frame, state) = (frame.to_string(), state.to_string());
-        if state.len() > heiko_tools_host::http::MAX_JSON_BYTES {
+        if state.len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("its state is longer than a stream keeps".into());
         }
         let script = format!(

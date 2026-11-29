@@ -383,7 +383,7 @@ impl LuauForge {
         fill: &heiko_luau_plugins::ForgeFill,
     ) -> Option<String> {
         let path = self.0.secrets_of(&active.loaded.declaration.name)?;
-        let secrets = heiko_tools_host::secrets::SecretStore::new(path)
+        let secrets = heiko_net::secrets::SecretStore::new(path)
             .read()
             .await
             .ok()?;

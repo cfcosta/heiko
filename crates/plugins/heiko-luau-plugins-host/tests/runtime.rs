@@ -694,7 +694,7 @@ async fn a_plugin_reaches_the_hosts_and_secrets_it_declares() {
     let config = tempfile::tempdir().unwrap();
     let secrets =
         heiko_luau_plugins_host::runtime::secrets_of(config.path(), "pings");
-    heiko_tools_host::secrets::SecretStore::new(&secrets)
+    heiko_net::secrets::SecretStore::new(&secrets)
         .set("token", "s3cr3t-value")
         .await
         .unwrap();

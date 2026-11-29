@@ -109,3 +109,94 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
         .unwrap();
     assert!(denied["error"].as_str().unwrap().contains("not granted"));
 }
+
+#[test]
+fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
+    use std::sync::{Arc, Mutex};
+
+    use heiko_agent::tool::RunId;
+    use heiko_store::{NewRun, RunKind};
+    use heiko_tools::{
+        ToolsUi,
+        artifact_grant::{
+            ArtifactGrant,
+            ArtifactGrants,
+            ArtifactMetadata,
+            SERVICE,
+            fold_grants,
+        },
+    };
+    use heiko_tools_host::ToolsHost;
+    use heiko_ui_plugin::{HostCx, Push, Registry, Services};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let run = RunId("run-1".into());
+    runtime
+        .block_on(store.create_run(&NewRun {
+            id: &run.0,
+            workflow_id: None,
+            agent: "test",
+            kind: RunKind::Root,
+            model: "fake",
+            turns: 0,
+        }))
+        .unwrap();
+    let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
+    let heard = pushes.clone();
+    let cx = HostCx::new(
+        store.clone(),
+        runtime.handle().clone(),
+        Services::default(),
+        tempfile::tempdir().unwrap().path().to_path_buf(),
+        Vec::new(),
+        Arc::new(move |push| heard.lock().unwrap().push(push)),
+    );
+    let registry = Registry::new().with(ToolsUi).host(ToolsHost);
+    let plugin = registry.plugins().next().unwrap();
+    let state = runtime.block_on(plugin.host(&cx)).unwrap();
+    let services = plugin.provide(&state, Services::default());
+
+    // Undeclared consumer does not get the service.
+    assert!(services.scoped("other", &[]).get::<ArtifactGrants>().is_none());
+
+    // Declared consumer gets the service.
+    let declared = services.scoped("heiko-agents", &[SERVICE.to_owned()]);
+    let grants = declared.get::<ArtifactGrants>().expect("service offered");
+
+    let valid = ArtifactGrant {
+        artifact: ArtifactMetadata {
+            id: "0199b283-f06a-722b-8c75-476700ee3488".into(),
+            digest: "a".repeat(64),
+            size_bytes: 12,
+        },
+        owner_run_id: "run-1".into(),
+        source: "heiko-agents event".into(),
+        source_complete: Some(true),
+    };
+    runtime.block_on(grants.grant(&run, valid.clone())).unwrap();
+
+    // Empty owner or source is rejected.
+    let mut bad = valid.clone();
+    bad.source = String::new();
+    assert!(runtime.block_on(grants.grant(&run, bad)).is_err());
+
+    // Stored under heiko-tools and folds back cleanly.
+    let raw: Vec<serde_json::Value> = runtime
+        .block_on(store.records(&run.0, heiko_tools::ui::NAME))
+        .unwrap()
+        .into_iter()
+        .map(|s| serde_json::from_str(&s).unwrap())
+        .collect();
+    let folded = fold_grants(&raw).unwrap();
+    assert_eq!(folded.get(&valid.artifact.id), Some(&valid));
+    let pushed = pushes.lock().unwrap();
+    assert_eq!(pushed.len(), 1);
+    assert!(matches!(
+        &pushed[0],
+        Push::Record { plugin, .. } if plugin == heiko_tools::ui::NAME
+    ));
+}

@@ -32,6 +32,7 @@ impl Host {
         let mut fills = hosted::fills(&self.hosted);
         fills.picks_from(&self.ui_state());
         *self.slots.lock().expect("not poisoned") = fills;
+        let cx = self.host_cx();
         self.setting_up(hosted::resume(&self.hosted, &cx));
     }
 

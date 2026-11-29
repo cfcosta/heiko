@@ -835,15 +835,21 @@ impl HostCx {
             .collect())
     }
 
-    /// Stores `body` as `plugin`'s record with `run`, and hands it to the
-    /// interface, which folds it as if the run had published it: an
+    /// Stores `body` as this plugin's record with `run`, and hands it to
+    /// the interface, which folds it as if the run had published it: an
     /// interface's own change to a plugin's state (pause a goal).
+    ///
+    /// Uses the owning plugin stamped by [`HostCx::scoped`], so a plugin
+    /// cannot forge another plugin's records. Fails on an unscoped
+    /// [`HostCx`].
     pub async fn publish(
         &self,
         run: &RunId,
-        plugin: &str,
         body: &Value,
     ) -> anyhow::Result<()> {
+        let plugin = self.services.scope_plugin().ok_or_else(|| {
+            anyhow::anyhow!("HostCx::publish requires a plugin-scoped HostCx")
+        })?;
         let entry = Entry::Plugin {
             plugin: plugin.to_owned(),
             body: body.to_string(),
@@ -1130,5 +1136,115 @@ mod tests {
         assert_eq!(cx.settings_in::<u32>("a", "y"), 1);
         assert_eq!(cx.settings_in::<u32>("b", "x"), 0);
         assert!(cx.conversations().is_none());
+    }
+
+    #[test]
+    fn publish_enforces_scoped_plugin_ownership_and_rejects_unscoped() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let run = RunId("run-1".into());
+        runtime
+            .block_on(store.create_run(&heiko_store::NewRun {
+                id: &run.0,
+                workflow_id: None,
+                agent: "test",
+                kind: heiko_store::RunKind::Root,
+                model: "test-model",
+                turns: 0,
+            }))
+            .unwrap();
+        let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
+        let heard = pushes.clone();
+        let unscoped = HostCx::new(
+            store.clone(),
+            runtime.handle().clone(),
+            Services::default(),
+            PathBuf::from("/data/heiko"),
+            Vec::new(),
+            Arc::new(move |push| heard.lock().unwrap().push(push)),
+        );
+        let body = serde_json::json!({ "kind": "note", "n": 1 });
+
+        // Unscoped context cannot publish records.
+        assert!(runtime.block_on(unscoped.publish(&run, &body)).is_err());
+        assert!(pushes.lock().unwrap().is_empty());
+
+        // Scoped context always tags records with its own plugin name,
+        // even after an attempted re-scope to another plugin.
+        let scoped = unscoped.scoped("heiko-alpha", &[]);
+        let forged = scoped.scoped("heiko-tools", &[]);
+        runtime.block_on(forged.publish(&run, &body)).unwrap();
+
+        let tools_records =
+            runtime.block_on(store.records(&run.0, "heiko-tools")).unwrap();
+        assert!(tools_records.is_empty());
+        let alpha_records =
+            runtime.block_on(store.records(&run.0, "heiko-alpha")).unwrap();
+        assert_eq!(alpha_records.len(), 1);
+        let pushed = pushes.lock().unwrap();
+        assert_eq!(pushed.len(), 1);
+        match &pushed[0] {
+            Push::Record { plugin, .. } => assert_eq!(plugin, "heiko-alpha"),
+            other => panic!("expected Push::Record, got {other:?}"),
+        }
+    }
+
+    #[hegel::test(test_cases = 50)]
+    fn publish_always_tags_records_with_initial_owner(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let owners = ["plugin-a", "plugin-b", "plugin-c"];
+        let owner = tc.draw(gs::sampled_from(owners.to_vec()));
+        let attempts: Vec<&'static str> =
+            tc.draw(gs::vecs(gs::sampled_from(owners.to_vec())).max_size(4));
+        let payload = tc.draw(gs::integers::<u32>());
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let run = RunId("run-prop".into());
+        runtime
+            .block_on(store.create_run(&heiko_store::NewRun {
+                id: &run.0,
+                workflow_id: None,
+                agent: "test",
+                kind: heiko_store::RunKind::Root,
+                model: "test-model",
+                turns: 0,
+            }))
+            .unwrap();
+        let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
+        let heard = pushes.clone();
+        let base = HostCx::new(
+            store.clone(),
+            runtime.handle().clone(),
+            Services::default(),
+            PathBuf::from("/data/heiko"),
+            Vec::new(),
+            Arc::new(move |push| heard.lock().unwrap().push(push)),
+        );
+        let mut cx = base.scoped(owner, &[]);
+        for target in attempts {
+            cx = cx.scoped(target, &[]);
+        }
+        let body = serde_json::json!({ "v": payload });
+        runtime.block_on(cx.publish(&run, &body)).unwrap();
+
+        for candidate in owners {
+            let stored =
+                runtime.block_on(store.records(&run.0, candidate)).unwrap();
+            if candidate == owner {
+                assert_eq!(stored.len(), 1);
+            } else {
+                assert!(stored.is_empty());
+            }
+        }
+        let pushed = pushes.lock().unwrap();
+        assert_eq!(pushed.len(), 1);
+        assert!(matches!(&pushed[0], Push::Record { plugin, .. } if plugin == owner));
     }
 }

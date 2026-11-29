@@ -15,7 +15,7 @@ use heiko_agents::{
     TriggerKind,
     event::{Event, Kind},
 };
-use heiko_tools_host::{http, secrets::SecretStore};
+use heiko_net::{http, secrets::SecretStore};
 use tokio_util::sync::CancellationToken;
 
 use crate::schedule::{self, SHORTEST};

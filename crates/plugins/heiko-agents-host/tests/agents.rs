@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use heiko_agents::{Act, Settings, Status, event::Message};
 use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
 use heiko_testing::block_on_io;
-use heiko_tools_host::secrets::SecretStore;
+use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
 use heiko_vcs_host::{Identity, ProjectRepo};
 
@@ -165,8 +165,12 @@ impl Env for Host {
     fn grant<'a>(
         &'a self,
         run: &'a str,
-        record: Value,
+        grant: heiko_tools::artifact_grant::ArtifactGrant,
     ) -> HostFuture<'a, anyhow::Result<()>> {
+        let record = serde_json::to_value(
+            heiko_tools::artifact_grant::ArtifactRecord::ArtifactGrant(grant),
+        )
+        .expect("artifact grant serializes");
         self.grants.lock().unwrap().push((run.to_owned(), record));
         Box::pin(async { Ok(()) })
     }
@@ -1033,7 +1037,7 @@ fn data_too_large_for_a_message_is_kept_as_an_artifact() {
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].0, "main-of-greet");
     let folded =
-        heiko_tools_host::artifact_grant::fold_grants(&[grants[0].1.clone()])
+        heiko_tools::artifact_grant::fold_grants(&[grants[0].1.clone()])
             .unwrap();
     let grant = &folded[&id];
     assert_eq!(grant.owner_run_id, "main-of-greet");

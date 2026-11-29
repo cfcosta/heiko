@@ -99,7 +99,7 @@ impl Host {
             while let Some((run, record)) = receive.recv().await {
                 let body =
                     serde_json::to_value(&record).expect("a record serializes");
-                if let Err(error) = publisher.publish(&run, NAME, &body).await {
+                if let Err(error) = publisher.publish(&run, &body).await {
                     eprintln!("{NAME}: cannot store a record: {error:#}");
                 }
             }

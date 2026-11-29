@@ -1,11 +1,60 @@
 //! CodingTools artifact grants stored as plugin records.
 //! This module stays available without host tools so clients can display grants.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use heiko_agent::tool::RunId;
 use uuid::Uuid;
+
+/// The service `heiko-tools` provides so other plugins (such as
+/// `heiko-agents`) can grant artifacts to runs without forging
+/// `heiko-tools`'s plugin records directly.
+pub const SERVICE: &str = "heiko.artifact-grants";
+
+type GrantFn = dyn Fn(
+        RunId,
+        ArtifactGrant,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>
+    + Send
+    + Sync;
+
+/// Grants an artifact to a run as `heiko-tools`'s own record.
+#[derive(Clone)]
+pub struct ArtifactGrants {
+    grant: Arc<GrantFn>,
+}
+
+impl ArtifactGrants {
+    pub fn new<F, Fut>(grant: F) -> Self
+    where
+        F: Fn(RunId, ArtifactGrant) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        Self {
+            grant: Arc::new(move |run, record| Box::pin(grant(run, record))),
+        }
+    }
+
+    /// Publishes `grant` for `run` after validating its required fields.
+    pub async fn grant(
+        &self,
+        run: &RunId,
+        grant: ArtifactGrant,
+    ) -> anyhow::Result<()> {
+        if grant.owner_run_id.is_empty() || grant.source.is_empty() {
+            anyhow::bail!("artifact grant requires owner_run_id and source");
+        }
+        (self.grant)(run.clone(), grant).await
+    }
+}
+
+impl std::fmt::Debug for ArtifactGrants {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArtifactGrants").finish_non_exhaustive()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactMetadata {

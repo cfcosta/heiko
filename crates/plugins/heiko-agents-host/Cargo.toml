@@ -25,10 +25,9 @@ heiko-ai.workspace = true
 # An agent's folder is read, built and tested as a Luau plugin's is.
 heiko-luau-plugins.workspace = true
 heiko-luau-plugins-host.workspace = true
-# heiko's secret store, which an agent's requests name keys from, and the
-# grants its runs read artifacts by.
-heiko-tools-host.workspace = true
-# Whose records those grants are.
+# heiko's HTTP client and secret store, which an agent's requests name keys from.
+heiko-net.workspace = true
+# Whose records an agent's artifact grants are.
 heiko-tools.workspace = true
 # An event's data too large for its message.
 heiko-artifacts.workspace = true

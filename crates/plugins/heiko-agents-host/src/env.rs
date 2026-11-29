@@ -2,11 +2,15 @@
 //! the tokens its runs used, and its conversation. [`HostEnv`] is the host's;
 //! tests give their own.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use serde_json::Value;
 use heiko_agents::{NAME, Settings};
-use heiko_tools_host::secrets::SecretStore;
+use heiko_net::secrets::SecretStore;
+use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
 use heiko_ui_plugin::{
     Conversations,
     HOST_RECORD,
@@ -92,16 +96,20 @@ pub trait Env: Send + Sync {
         Box::pin(std::future::pending())
     }
 
-    /// Stores `record`, a grant of heiko-tools' (`artifact_read` reads its
+    /// Stores `grant`, a grant of heiko-tools' (`artifact_read` reads its
     /// grants from them), with the run `run`: an agent's main chat, so
     /// its runs read the artifact an event's data was kept as.
     fn grant<'a>(
         &'a self,
         _run: &'a str,
-        _record: Value,
+        _grant: ArtifactGrant,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async { anyhow::bail!("this host grants no artifacts") })
     }
+
+    /// Binds services provided by other plugins once all plugin host
+    /// states have been constructed (`HostHalf::resume`).
+    fn bind(&self, _cx: &HostCx) {}
 
     /// Reads the MCP resource `uri` of `server` for the agent checked
     /// out at `checkout`: its `ReadResourceResult` as JSON.
@@ -122,15 +130,28 @@ pub trait Env: Send + Sync {
 }
 
 /// The host's [`Env`], over what it gives every plugin.
-pub struct HostEnv(pub HostCx);
+pub struct HostEnv {
+    cx: HostCx,
+    grants: OnceLock<ArtifactGrants>,
+}
+
+impl HostEnv {
+    pub fn new(cx: HostCx) -> Self {
+        let grants = OnceLock::new();
+        if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
+            let _ = grants.set(service);
+        }
+        Self { cx, grants }
+    }
+}
 
 impl Env for HostEnv {
     fn refresh(&self) {
-        self.0.refresh();
+        self.cx.refresh();
     }
 
     fn identity(&self) -> Identity {
-        self.0
+        self.cx
             .services
             .get::<Identity>()
             .cloned()
@@ -138,7 +159,7 @@ impl Env for HostEnv {
     }
 
     fn settings(&self, agent: &str) -> Settings {
-        self.0.settings_in(NAME, agent)
+        self.cx.settings_in(NAME, agent)
     }
 
     fn save_settings(
@@ -148,7 +169,7 @@ impl Env for HostEnv {
     ) -> HostFuture<'_, anyhow::Result<()>> {
         let agent = agent.to_owned();
         Box::pin(async move {
-            self.0.save_settings_in(NAME, &agent, &settings).await
+            self.cx.save_settings_in(NAME, &agent, &settings).await
         })
     }
 
@@ -160,7 +181,7 @@ impl Env for HostEnv {
         let agent = agent.to_owned();
         Box::pin(async move {
             let mut runs: Vec<String> = self
-                .0
+                .cx
                 .records_everywhere(HOST_RECORD)
                 .await?
                 .into_iter()
@@ -177,7 +198,7 @@ impl Env for HostEnv {
                     continue;
                 }
                 runs.extend(
-                    self.0
+                    self.cx
                         .store
                         .subagents(&run)
                         .await?
@@ -187,7 +208,7 @@ impl Env for HostEnv {
             }
             let runs: Vec<String> = seen.into_iter().collect();
             Ok(self
-                .0
+                .cx
                 .store
                 .tokens_since(&runs, &crate::clock::stamp(since))
                 .await?)
@@ -195,12 +216,12 @@ impl Env for HostEnv {
     }
 
     fn conversations(&self) -> Option<Arc<dyn Conversations>> {
-        self.0.conversations()
+        self.cx.conversations()
     }
 
     fn secrets(&self, agent: &str) -> SecretStore {
-        let dir = self.0.config_dir().map_or_else(
-            || self.0.dir.join("config"),
+        let dir = self.cx.config_dir().map_or_else(
+            || self.cx.dir.join("config"),
             std::path::Path::to_path_buf,
         );
         SecretStore::of_agent(&dir, agent)
@@ -213,7 +234,7 @@ impl Env for HostEnv {
         args: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            match self.0.outside_tools() {
+            match self.cx.outside_tools() {
                 Some(tools) => tools.call(checkout, name, args).await,
                 None => Err("this host calls no tools outside a run".into()),
             }
@@ -236,21 +257,30 @@ impl Env for HostEnv {
         server: &'a str,
     ) -> HostFuture<'a, ()> {
         Box::pin(async move {
-            match self.0.outside_resources() {
+            match self.cx.outside_resources() {
                 Some(resources) => resources.changed(checkout, server).await,
                 None => std::future::pending().await,
             }
         })
     }
 
+    fn bind(&self, cx: &HostCx) {
+        if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
+            let _ = self.grants.set(service);
+        }
+    }
+
     fn grant<'a>(
         &'a self,
         run: &'a str,
-        record: Value,
+        grant: ArtifactGrant,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            let Some(grants) = self.grants.get() else {
+                anyhow::bail!("this host grants no artifacts");
+            };
             let run = heiko_agent::tool::RunId(run.into());
-            self.0.publish(&run, heiko_tools::ui::NAME, &record).await
+            grants.grant(&run, grant).await
         })
     }
 
@@ -261,7 +291,7 @@ impl Env for HostEnv {
         uri: &'a str,
     ) -> HostFuture<'a, Result<ResourceWatch, WatchError>> {
         Box::pin(async move {
-            match self.0.outside_resources() {
+            match self.cx.outside_resources() {
                 Some(resources) => resources.watch(checkout, server, uri).await,
                 None => Err(WatchError::Failed(
                     "this host watches no MCP resources".into(),
@@ -277,7 +307,7 @@ impl Env for HostEnv {
         uri: &'a str,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            match self.0.outside_resources() {
+            match self.cx.outside_resources() {
                 Some(resources) => resources.read(checkout, server, uri).await,
                 None => Err("this host reads no MCP resources".into()),
             }

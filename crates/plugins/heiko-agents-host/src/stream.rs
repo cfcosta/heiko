@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use heiko_agents::{StreamVia, TriggerKind};
 use heiko_ai::http::Dialer;
-use heiko_tools_host::http;
+use heiko_net::http;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::{
     WebSocketStream,

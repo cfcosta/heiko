@@ -35,7 +35,7 @@ pub mod path;
 #[cfg(unix)]
 pub mod plugin;
 pub mod read;
-pub mod secrets;
+pub use heiko_net::secrets;
 pub mod truncate;
 pub mod write;
 
