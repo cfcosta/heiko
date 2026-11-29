@@ -7,7 +7,12 @@
 //! from a [`Dialer`]: [`Tls`] reaches the real hosts (the WebSocket
 //! dials through it too), tests dial a simulated network.
 
-use std::{fmt, future::Future, io, sync::Arc};
+use std::{
+    fmt,
+    future::Future,
+    io,
+    sync::{Arc, LazyLock},
+};
 
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -66,22 +71,35 @@ impl Dialer for Tls {
     }
 }
 
+/// Shared TLS configuration built once per process so repeated dials
+/// reuse the parsed Mozilla root certificate store.
+fn shared_tls_config() -> Arc<ClientConfig> {
+    static CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+        let roots = RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        Arc::new(
+            ClientConfig::builder_with_provider(Arc::new(
+                ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+        )
+    });
+    Arc::clone(&CONFIG)
+}
+
 /// heiko's TLS for every client it opens: rustls, the `ring` provider and
 /// Mozilla's roots from `webpki-roots`, with no system certificate
 /// store and no native crypto build.
 pub fn tls_config() -> ClientConfig {
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
+    (*shared_tls_config()).clone()
 }
 
 fn tls_connector() -> TlsConnector {
-    TlsConnector::from(Arc::new(tls_config()))
+    TlsConnector::from(shared_tls_config())
 }
 
 /// A request to send.

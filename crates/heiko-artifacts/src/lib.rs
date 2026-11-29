@@ -9,10 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Read, Seek, SeekFrom, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{OpenOptionsExt, PermissionsExt},
-    },
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -262,7 +259,8 @@ impl Bytes {
             .set_permissions(Permissions::from_mode(0o400))?;
         staging.as_file().sync_all()?;
 
-        let _lock = PublicationLock::acquire(&self.0.lock_path)?;
+        let _lock =
+            PublicationLock::acquire(&self.0.lock_path, Some(cancellation))?;
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -384,7 +382,7 @@ impl Bytes {
     /// Lock before collecting persisted roots; keep this through pruning.
     pub fn lock_publication(&self) -> Result<PublicationLease> {
         Ok(PublicationLease {
-            _guard: PublicationLock::acquire(&self.0.lock_path)?,
+            _guard: PublicationLock::acquire(&self.0.lock_path, None)?,
             lock_path: self.0.lock_path.clone(),
         })
     }
@@ -514,18 +512,29 @@ fn retained_bytes(objects: &Path) -> Result<u64> {
 struct PublicationLock(File);
 
 impl PublicationLock {
-    fn acquire(path: &Path) -> Result<Self> {
+    fn acquire(
+        path: &Path,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let Some(cancel) = cancel else {
+            file.lock()?;
+            return Ok(Self(file));
+        };
+        let mut delay = std::time::Duration::from_millis(1);
         loop {
-            // SAFETY: `file` owns a valid descriptor throughout this call.
-            let status =
-                unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-            if status == 0 {
-                return Ok(Self(file));
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
             }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(Error::Io(error));
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(std::time::Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(Error::Io(error));
+                }
             }
         }
     }
@@ -533,8 +542,7 @@ impl PublicationLock {
 
 impl Drop for PublicationLock {
     fn drop(&mut self) {
-        // SAFETY: `self.0` remains open until after this destructor returns.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        let _ = self.0.unlock();
     }
 }
 

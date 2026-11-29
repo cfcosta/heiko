@@ -13,7 +13,6 @@ anyhow.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true
 jsonschema.workspace = true
-libc.workspace = true
 mlua.workspace = true
 serde.workspace = true
 serde_json.workspace = true

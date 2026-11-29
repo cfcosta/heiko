@@ -125,6 +125,7 @@ impl Mirrored {
                 echo(Feed {
                     body,
                     transient: transient(update),
+                    target: None,
                 });
             }
             if !matches!(update, HostUpdate::Views { .. }) {
@@ -193,6 +194,7 @@ fn answer(
                 send(Feed {
                     body,
                     transient: true,
+                    target: Some(device),
                 });
             }
         }
@@ -228,6 +230,7 @@ fn refresh_views(
             send(Feed {
                 body,
                 transient: true,
+                target: None,
             });
         }
     });

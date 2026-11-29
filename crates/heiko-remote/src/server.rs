@@ -160,6 +160,12 @@ impl ServerHandle {
         self.command(Command::Transient(body));
     }
 
+    /// Sends `body` only to connections belonging to `device`, unnumbered
+    /// and not kept for replay ([`Down::Transient`]).
+    pub fn send_transient(&self, device: &str, body: Value) {
+        self.command(Command::TransientTo(device.to_owned(), body));
+    }
+
     /// Answers a [`ServerEvent::NeedSnapshot`].
     pub fn snapshot(&self, conn: ConnId, bodies: Vec<Value>) {
         self.command(Command::Snapshot(conn, bodies));
@@ -241,6 +247,7 @@ impl ServerHandle {
 enum Command {
     Broadcast(Value),
     Transient(Value),
+    TransientTo(String, Value),
     Snapshot(ConnId, Vec<Value>),
     Revoked(String),
     Stop,
@@ -287,6 +294,17 @@ impl State {
                     let frame = to_frame(&down);
                     for conn in
                         to.iter().filter_map(|conn| self.conns.get(conn))
+                    {
+                        let _ = conn.out.send(Out::Frame(frame.clone()));
+                    }
+                }
+                Command::TransientTo(device, body) => {
+                    let (down, to) = self.feed.transient(body);
+                    let frame = to_frame(&down);
+                    for conn in to
+                        .iter()
+                        .filter_map(|conn| self.conns.get(conn))
+                        .filter(|conn| conn.device == device)
                     {
                         let _ = conn.out.send(Out::Frame(frame.clone()));
                     }

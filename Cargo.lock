@@ -4342,7 +4342,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "hegeltest",
- "libc",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -4463,7 +4462,6 @@ dependencies = [
  "heiko-ui-data",
  "heiko-ui-plugin",
  "jsonschema",
- "libc",
  "mlua",
  "serde",
  "serde_json",
@@ -4658,10 +4656,10 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "libc",
  "mlua",
  "reqwest",
  "rmcp",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -4775,11 +4773,11 @@ dependencies = [
  "heiko-ui-data",
  "heiko-ui-plugin",
  "if-addrs",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "whoami",
 ]
 
 [[package]]

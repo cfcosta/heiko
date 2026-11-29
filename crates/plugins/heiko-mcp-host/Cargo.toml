@@ -16,7 +16,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 statig.workspace = true
 http = "1"
-libc.workspace = true
+rustix.workspace = true
 reqwest.workspace = true
 # The MCP client (docs/research/codemode-libraries.md). Its API moves
 # between majors, so only `src/client.rs` touches it. No default

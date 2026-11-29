@@ -33,11 +33,18 @@ use heiko_ui_tree::{TerminalSpec, TickerSpec, WidgetSpec};
 
 use crate::plugins::Asker;
 
+/// Maximum cached entries per widget map in a single window.
+const MAX_SCREENS: usize = 64;
+const MAX_PICTURES: usize = 128;
+const MAX_TREES: usize = 128;
+const MAX_AREAS: usize = 128;
+
 /// One terminal's screen, and what it was fed.
 struct Screen {
     view: Entity<TerminalView>,
     fed: Vec<u8>,
     size: (u16, u16),
+    used: u64,
 }
 
 /// Every tree widget's view in one window, by plugin and key.
@@ -46,14 +53,82 @@ pub struct TreeWidgets {
     screens: HashMap<String, Screen>,
     tickers: HashMap<String, Ticking>,
     pictures: HashMap<String, Picture>,
+    picture_used: HashMap<String, u64>,
     /// Each fetched tree: when it was asked for, until its answer comes.
     trees: HashMap<String, Fetching>,
+    tree_used: HashMap<String, u64>,
     /// Each area that takes the keys: its focus, and the focus number it
     /// last took them for.
-    areas: HashMap<String, (gpui::FocusHandle, Option<u64>)>,
+    areas: HashMap<String, (gpui::FocusHandle, Option<u64>, u64)>,
+    tick: u64,
     /// While the composer's place is drawn after holding the composer: an
     /// area drawn there takes the keys, whatever its focus number.
     pub(crate) composer_anew: bool,
+}
+
+impl TreeWidgets {
+    fn touch(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
+    }
+
+    fn evict_screens(&mut self) {
+        while self.screens.len() >= MAX_SCREENS {
+            let Some(oldest) = self
+                .screens
+                .iter()
+                .min_by_key(|(_, s)| s.used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.screens.remove(&oldest);
+        }
+    }
+
+    fn evict_pictures(&mut self) {
+        while self.pictures.len() >= MAX_PICTURES {
+            let Some(oldest) = self
+                .pictures
+                .keys()
+                .min_by_key(|k| self.picture_used.get(*k).copied().unwrap_or(0))
+                .cloned()
+            else {
+                break;
+            };
+            self.pictures.remove(&oldest);
+            self.picture_used.remove(&oldest);
+        }
+    }
+
+    fn evict_trees(&mut self) {
+        while self.trees.len() >= MAX_TREES {
+            let Some(oldest) = self
+                .trees
+                .keys()
+                .min_by_key(|k| self.tree_used.get(*k).copied().unwrap_or(0))
+                .cloned()
+            else {
+                break;
+            };
+            self.trees.remove(&oldest);
+            self.tree_used.remove(&oldest);
+        }
+    }
+
+    fn evict_areas(&mut self) {
+        while self.areas.len() >= MAX_AREAS {
+            let Some(oldest) = self
+                .areas
+                .iter()
+                .min_by_key(|(_, (_, _, used))| *used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.areas.remove(&oldest);
+        }
+    }
 }
 
 /// A tree's image, as far as the window has it.
@@ -157,7 +232,13 @@ pub fn tree(
         Some(Fetching::Waiting(at)) if at.elapsed() < RETRY => None,
         _ => {
             let waiting = Fetching::Waiting(std::time::Instant::now());
-            widgets.borrow_mut().trees.insert(id, waiting);
+            {
+                let mut all = widgets.borrow_mut();
+                all.evict_trees();
+                let used = all.touch();
+                all.tree_used.insert(id.clone(), used);
+                all.trees.insert(id, waiting);
+            }
             handle.fetch(key.to_owned(), fetch.clone(), cx);
             None
         }
@@ -179,10 +260,15 @@ fn area(
     let (focus, refocus) = {
         let mut all = widgets.borrow_mut();
         let composer_anew = all.composer_anew;
-        let (focus, last) = all
+        if !all.areas.contains_key(&id) {
+            all.evict_areas();
+        }
+        let now = all.touch();
+        let (focus, last, used) = all
             .areas
             .entry(id)
-            .or_insert_with(|| (cx.focus_handle(), None));
+            .or_insert_with(|| (cx.focus_handle(), None, now));
+        *used = now;
         let refocus =
             spec.focus.is_some() && (spec.focus != *last || composer_anew);
         *last = spec.focus;
@@ -255,7 +341,13 @@ fn picture(
     let picture = picture.unwrap_or_else(|| {
         let waiting =
             Picture::Waiting(spec.mime.clone(), std::time::Instant::now());
-        widgets.borrow_mut().pictures.insert(id, waiting.clone());
+        {
+            let mut all = widgets.borrow_mut();
+            all.evict_pictures();
+            let used = all.touch();
+            all.picture_used.insert(id.clone(), used);
+            all.pictures.insert(id, waiting.clone());
+        }
         handle.fetch(spec.key.clone(), spec.fetch.clone(), cx);
         waiting
     });
@@ -345,6 +437,8 @@ fn tick(
         return text;
     }
     let drawn = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+    all.tickers
+        .retain(|_, ticking| ticking.drawn.get().elapsed() <= SHOWN_FOR);
     let (shown, handle) = (drawn.clone(), handle.clone());
     let timer = cx.spawn(async move |cx| {
         loop {
@@ -453,10 +547,11 @@ fn view(
                 true
             });
             if fed_all {
-                if let Some(screen) =
-                    terminals.borrow_mut().screens.get_mut(&id)
-                {
+                let mut all = terminals.borrow_mut();
+                let now = all.touch();
+                if let Some(screen) = all.screens.get_mut(&id) {
                     screen.fed = spec.bytes.clone();
+                    screen.used = now;
                 }
                 Some(view)
             } else {
@@ -475,12 +570,16 @@ fn view(
                 options(spec.cols, spec.rows, spec.shown, &t),
                 cx,
             )?;
-            terminals.borrow_mut().screens.insert(
+            let mut all = terminals.borrow_mut();
+            all.evict_screens();
+            let used = all.touch();
+            all.screens.insert(
                 id,
                 Screen {
                     view: view.clone(),
                     fed: spec.bytes,
                     size,
+                    used,
                 },
             );
             view

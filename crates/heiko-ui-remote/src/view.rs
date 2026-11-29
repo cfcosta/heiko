@@ -1909,7 +1909,7 @@ fn line_count(text: &str) -> Option<String> {
     }
 }
 
-pub use heiko_ui_kit::format::{clock, fine_usd, grouped, tokens, usd};
+pub use heiko_ui_kit::format::{clock, grouped, tokens, usd};
 
 #[cfg(test)]
 mod tests {

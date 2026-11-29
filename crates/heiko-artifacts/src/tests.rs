@@ -749,25 +749,38 @@ fn invalid_root_aborts_before_sweeping_any_object() {
 /// lock now, without waiting: what a prune in another process would
 /// find.
 fn lock_is_free(directory: &tempfile::TempDir) -> bool {
-    use std::os::fd::AsRawFd as _;
     let file = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(directory.path().join(".publish.lock"))
         .unwrap();
-    // SAFETY: `file` owns a valid descriptor throughout these calls.
-    let status =
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if status == 0 {
-        // SAFETY: as above; the lock is released before `file` closes.
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        return true;
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            true
+        }
+        Err(std::fs::TryLockError::WouldBlock) => false,
+        Err(std::fs::TryLockError::Error(error)) => {
+            panic!("unexpected try_lock error: {error}")
+        }
     }
-    assert_eq!(
-        io::Error::last_os_error().raw_os_error(),
-        Some(libc::EWOULDBLOCK)
-    );
-    false
+}
+
+#[test]
+fn publish_cancels_while_waiting_for_publication_lock() {
+    let (_directory, bytes) = storage(Quotas::default());
+    let _held = bytes.lock_publication().unwrap();
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        trigger.cancel();
+    });
+    let err = bytes
+        .publish_reader(Cursor::new(b"blocked"), &cancel)
+        .unwrap_err();
+    handle.join().unwrap();
+    assert!(matches!(err, Error::Cancelled), "expected Cancelled, got {err:?}");
 }
 
 /// A publication's lease holds the lock a prune takes until the grant

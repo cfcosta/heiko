@@ -29,6 +29,10 @@ pub(crate) struct Toolbox {
     by_name: HashMap<String, usize>,
     /// Each source, with the index of its plugin.
     sources: Vec<(Arc<dyn ToolSource>, usize)>,
+    /// Compiled schemas for dynamic `ToolSource` tools, keyed by
+    /// `(name, serialized parameters)` so repeated nested/MCP calls avoid
+    /// recompiling `jsonschema` validators.
+    source_schemas: std::sync::Mutex<HashMap<(String, String), Arc<ArgumentSchema>>>,
 }
 
 impl Toolbox {
@@ -53,6 +57,7 @@ impl Toolbox {
             tools: unique,
             by_name,
             sources,
+            source_schemas: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -96,14 +101,34 @@ impl Toolbox {
                     model_only_seen = true;
                     continue;
                 }
-                let schema = ArgumentSchema::new(tool.parameters()).map_err(
-                    |error| {
-                        format!("Tool {name} has an invalid schema: {error}")
-                    },
-                )?;
+                let cache_key =
+                    (name.to_owned(), tool.parameters().to_string());
+                let cached = self
+                    .source_schemas
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&cache_key)
+                    .cloned();
+                let schema = match cached {
+                    Some(schema) => schema,
+                    None => {
+                        let compiled =
+                            Arc::new(ArgumentSchema::new(tool.parameters())
+                                .map_err(|error| {
+                                    format!(
+                                        "Tool {name} has an invalid schema: {error}"
+                                    )
+                                })?);
+                        self.source_schemas
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(cache_key, Arc::clone(&compiled));
+                        compiled
+                    }
+                };
                 return Ok(LoopTool {
                     tool,
-                    schema: Arc::new(schema),
+                    schema,
                     owner: Some(*owner),
                 });
             }

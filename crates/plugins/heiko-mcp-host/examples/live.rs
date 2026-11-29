@@ -476,7 +476,12 @@ async fn main() -> Result<(), Error> {
     // The HTTP server is ours: end its group.
     if let Some(pid) = setup.http.id() {
         // SAFETY: signals the process group this example started.
-        unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
+        if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
+            let _ = rustix::process::kill_process_group(
+                p,
+                rustix::process::Signal::TERM,
+            );
+        }
     }
     let _ =
         tokio::time::timeout(Duration::from_secs(5), setup.http.wait()).await;
@@ -1064,7 +1069,12 @@ async fn resilience(mcp: &McpPlugin, setup: &mut Setup, report: &mut Report) {
         .collect();
     for pid in &stdio {
         // SAFETY: a server process this example's plugin started.
-        unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        if let Some(p) = rustix::process::Pid::from_raw(*pid as i32) {
+            let _ = rustix::process::kill_process(
+                p,
+                rustix::process::Signal::KILL,
+            );
+        }
     }
     let dropped = wait_until(Duration::from_secs(5), || {
         everything.status().state == State::Disconnected
@@ -1087,7 +1097,12 @@ async fn resilience(mcp: &McpPlugin, setup: &mut Setup, report: &mut Report) {
     let http = find("everything_http");
     if let Some(pid) = setup.http.id() {
         // SAFETY: the process group this example started.
-        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
+            let _ = rustix::process::kill_process_group(
+                p,
+                rustix::process::Signal::KILL,
+            );
+        }
     }
     let _ = setup.http.wait().await;
     let down = http_down(setup.http_port).await;

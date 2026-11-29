@@ -17,6 +17,9 @@ pub struct Feed {
     /// An answer, which a phone that missed it asks again: sent to the
     /// phones there now, unnumbered and not kept.
     pub transient: bool,
+    /// When `Some(device)`, deliver only to that specific device instead
+    /// of broadcasting to every connected phone.
+    pub target: Option<String>,
 }
 
 /// Where the window sends what phones are sent, on its own thread, in

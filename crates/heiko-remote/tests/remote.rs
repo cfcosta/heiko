@@ -207,6 +207,32 @@ async fn a_transient_message_reaches_who_is_there_and_is_not_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn unicast_transient_reaches_only_target_device() {
+    let mut host = host().await;
+    let (mut phone_a, creds_a) = host.pair().await;
+    let _ = recv(&mut phone_a).await;
+    let (mut phone_b, _creds_b) = host.pair().await;
+    let _ = recv(&mut phone_b).await;
+
+    host.handle
+        .send_transient(&creds_a.device, json!({"only": "a"}));
+    host.handle.broadcast(json!("after"));
+
+    let a_first = recv(&mut phone_a).await;
+    assert_eq!(
+        a_first,
+        Down::Transient {
+            body: json!({"only": "a"})
+        }
+    );
+    assert_eq!(body(recv(&mut phone_a).await), json!("after"));
+
+    // Phone B must NOT have seen the unicast transient; its very next
+    // message is the broadcast `"after"`.
+    assert_eq!(body(recv(&mut phone_b).await), json!("after"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_phone_away_too_long_gets_a_snapshot() {
     let mut host = host().await;
     let (mut phone, credentials) = host.pair().await;

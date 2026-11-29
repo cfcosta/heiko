@@ -62,7 +62,14 @@ impl Settings {
     async fn save(&self, dir: &Path) -> std::io::Result<()> {
         tokio::fs::create_dir_all(dir).await?;
         let text = serde_json::to_string_pretty(self)?;
-        tokio::fs::write(Self::path(dir), text).await
+        let target = Self::path(dir);
+        let temp = dir.join(format!(".settings-{}.tmp", std::process::id()));
+        tokio::fs::write(&temp, text).await?;
+        if let Err(error) = tokio::fs::rename(&temp, &target).await {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -350,7 +357,10 @@ impl Phones {
         let sink = server.clone();
         self.inner.window.mirror(Some(Arc::new(move |feed: Feed| {
             if feed.transient {
-                sink.broadcast_transient(feed.body);
+                match feed.target {
+                    Some(device) => sink.send_transient(&device, feed.body),
+                    None => sink.broadcast_transient(feed.body),
+                }
             } else {
                 sink.broadcast(feed.body);
             }
@@ -535,14 +545,8 @@ fn reachable(
 
 /// This computer's name, as phones show it.
 fn host_name() -> String {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer is valid for its whole length, and gethostname
-    // writes at most that many bytes.
-    let written =
-        unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(0);
-    match std::str::from_utf8(&buffer[..end]) {
-        Ok(name) if written == 0 && !name.is_empty() => name.to_owned(),
+    match whoami::hostname() {
+        Ok(name) if !name.is_empty() => name,
         _ => "this computer".into(),
     }
 }

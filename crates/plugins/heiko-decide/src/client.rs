@@ -1,6 +1,10 @@
 //! The HTTP client for TypeSafe's System One endpoint.
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use serde_json::json;
@@ -62,13 +66,15 @@ impl fmt::Debug for TypeSafe {
 
 impl TypeSafe {
     pub fn new(api_key: impl Into<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(heiko_ai::http::tls_config())
-            .timeout(ATTEMPT_TIMEOUT)
-            .build()
-            .expect("a static client configuration builds");
+        static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+            reqwest::Client::builder()
+                .tls_backend_preconfigured(heiko_ai::http::tls_config())
+                .timeout(ATTEMPT_TIMEOUT)
+                .build()
+                .expect("a static client configuration builds")
+        });
         Self {
-            http,
+            http: HTTP.clone(),
             api_key: api_key.into().into(),
             url: SYSTEM_ONE_URL.to_owned(),
             model: DEFAULT_MODEL.to_owned(),

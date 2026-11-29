@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use hegel::generators as gs;
-use heiko_ui_kit::format::{clock, fine_usd, grouped, tokens, usd};
+use heiko_ui_kit::format::{clock, grouped, tokens, usd};
 
 /// A count reads back as itself once its commas go, and the commas cut
 /// it into threes from the right: the first group holds one to three
@@ -95,28 +95,21 @@ fn read_usd(text: &str) -> (f64, i32) {
     (digits.parse().unwrap(), places as i32)
 }
 
-/// Dollar amounts read back within half a unit: the amount [`usd`] or
-/// [`fine_usd`] writes is within half of its last place of the amount
-/// given, with three places under a dollar, two from it, and four
-/// under a cent for `fine_usd`. A rounding error of the doubles aside.
+/// Dollar amounts read back within half a unit: the amount [`usd`]
+/// writes is within half of its last place of the amount given, with
+/// three places under a dollar and two from it. A rounding error of the
+/// doubles aside.
 #[hegel::test(test_cases = 1000)]
 fn dollar_amounts_read_back_within_half_a_unit(tc: hegel::TestCase) {
     let amount = tc.draw(dollars());
-    for (text, fine) in [(usd(amount), false), (fine_usd(amount), true)] {
-        let (read, places) = read_usd(&text);
-        let expected = if fine && amount < 0.01 {
-            4
-        } else if read < 1.0 {
-            3
-        } else {
-            2
-        };
-        assert_eq!(places, expected, "{amount} as {text}");
-        let half = 0.5 * 10f64.powi(-places);
-        let slack = amount.abs().max(1.0) * 4.0 * f64::EPSILON;
-        assert!(
-            (read - amount).abs() <= half + slack,
-            "{amount} as {text}"
-        );
-    }
+    let text = usd(amount);
+    let (read, places) = read_usd(&text);
+    let expected = if read < 1.0 { 3 } else { 2 };
+    assert_eq!(places, expected, "{amount} as {text}");
+    let half = 0.5 * 10f64.powi(-places);
+    let slack = amount.abs().max(1.0) * 4.0 * f64::EPSILON;
+    assert!(
+        (read - amount).abs() <= half + slack,
+        "{amount} as {text}"
+    );
 }

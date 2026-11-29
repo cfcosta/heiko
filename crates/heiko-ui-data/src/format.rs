@@ -37,16 +37,6 @@ pub fn usd(amount: f64) -> String {
     }
 }
 
-/// A decider cost, which is often a fraction of a cent: to four places
-/// under a cent, else as [`usd`].
-pub fn fine_usd(amount: f64) -> String {
-    if amount < 0.01 {
-        format!("${amount:.4}")
-    } else {
-        usd(amount)
-    }
-}
-
 pub fn clock(duration: Duration) -> String {
     let secs = duration.as_secs();
     format!("{}:{:02}", secs / 60, secs % 60)

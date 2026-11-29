@@ -649,6 +649,10 @@ pub fn repository_of(host: &str, url: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 mod tests {
     use std::sync::Arc;
 
@@ -659,13 +663,9 @@ mod tests {
     use super::*;
     use crate::runtime::Reach as _;
 
-    #[test]
-    fn model_reach_infer_rejects_truncated_length_stop_reason() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+    #[tokio::test]
+    async fn model_reach_infer_rejects_truncated_length_stop_reason() {
+        let store = heiko_store_sqlite::memory().await.unwrap();
         let llm = Arc::new(
             ScriptedModel::new()
                 .turn(|t| t.text("partial").stop(StopReason::Length)),
@@ -679,12 +679,13 @@ mod tests {
             named: Some("fake".into()),
             fallback: None,
         };
-        let reply = rt
-            .block_on(reach.call(ToolCall {
+        let reply = reach
+            .call(ToolCall {
                 id: "c1".into(),
                 name: "infer".into(),
                 args: json!({ "task": "summarize", "context": "hello" }),
-            }))
+            })
+            .await
             .unwrap();
         assert_eq!(reply.value["ok"], json!(false), "{reply:?}");
         let err = reply.value["error"].as_str().unwrap_or_default();

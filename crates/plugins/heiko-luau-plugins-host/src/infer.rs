@@ -199,9 +199,6 @@ impl Own {
                         text"
                 .into());
         }
-        if fields.contains_key("schema") {
-            return Err("a request of the plugin's own takes no schema".into());
-        }
         Ok(Self {
             blocks,
             earlier,

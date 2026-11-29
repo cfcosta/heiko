@@ -26,6 +26,42 @@ use crate::{
 /// How long a picture asked for waits before it is asked for again.
 pub const RETRY: Duration = Duration::from_secs(10);
 
+/// Maximum number of decoded transcript pictures retained per window.
+const MAX_PICTURES: usize = 256;
+
+fn insert_bounded(
+    pictures: &mut std::collections::HashMap<String, Shown>,
+    key: String,
+    value: Shown,
+) {
+    if !pictures.contains_key(&key) {
+        while pictures.len() >= MAX_PICTURES {
+            let victim = pictures
+                .iter()
+                .find(|(_, v)| matches!(v, Shown::Failed(_)))
+                .or_else(|| {
+                    pictures
+                        .iter()
+                        .filter_map(|(k, v)| match v {
+                            Shown::Waiting(at) => Some((k, *at)),
+                            _ => None,
+                        })
+                        .min_by_key(|(_, at)| *at)
+                        .and_then(|(k, _)| pictures.get_key_value(k))
+                })
+                .or_else(|| pictures.iter().next())
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    pictures.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+    pictures.insert(key, value);
+}
+
 /// A picture, as far as the window has it.
 #[derive(Clone)]
 pub enum Shown {
@@ -42,9 +78,11 @@ impl Workspace {
         image: &ImageContent,
         shown: Arc<gpui::Image>,
     ) {
-        self.pictures
-            .borrow_mut()
-            .insert(Picture::of(image).key, Shown::Ready(shown));
+        insert_bounded(
+            &mut self.pictures.borrow_mut(),
+            Picture::of(image).key,
+            Shown::Ready(shown),
+        );
     }
 
     /// `picture` of `run`, as far as the window has it; asks the host
@@ -64,7 +102,11 @@ impl Workspace {
             Some(shown) => return shown.clone(),
         }
         let now = Instant::now();
-        pictures.insert(picture.key.clone(), Shown::Waiting(now));
+        insert_bounded(
+            &mut pictures,
+            picture.key.clone(),
+            Shown::Waiting(now),
+        );
         cx.emit(WorkspaceEvent::Picture {
             run: run.clone(),
             picture: picture.clone(),
@@ -100,9 +142,54 @@ impl Workspace {
                 error.unwrap_or("the host has no such image").to_owned(),
             ),
         };
-        self.pictures
-            .borrow_mut()
-            .insert(picture.key.clone(), shown);
+        insert_bounded(
+            &mut self.pictures.borrow_mut(),
+            picture.key.clone(),
+            shown,
+        );
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    #[test]
+    fn pictures_map_stays_bounded_at_max_pictures() {
+        let mut map = HashMap::new();
+        for i in 0..(MAX_PICTURES + 40) {
+            insert_bounded(
+                &mut map,
+                format!("pic-{i}"),
+                Shown::Waiting(Instant::now()),
+            );
+            assert!(map.len() <= MAX_PICTURES);
+        }
+        assert_eq!(map.len(), MAX_PICTURES);
+    }
+
+    #[hegel::test(test_cases = 50)]
+    fn pictures_eviction_never_exceeds_cap(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let ops: Vec<(u16, bool)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<u16>().max_value(320),
+                gs::booleans(),
+            ))
+            .max_size(320),
+        );
+        let mut map = HashMap::new();
+        for (id, failed) in ops {
+            let value = if failed {
+                Shown::Failed("err".into())
+            } else {
+                Shown::Waiting(Instant::now())
+            };
+            insert_bounded(&mut map, format!("k-{id}"), value);
+            assert!(map.len() <= MAX_PICTURES);
+        }
     }
 }

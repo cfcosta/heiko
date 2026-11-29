@@ -146,11 +146,6 @@ pub fn rule(t: &Theme) -> Div {
         .bg(t.hairline)
 }
 
-/// The heavy rule a section's title sits on.
-pub fn heavy_rule(t: &Theme) -> Div {
-    div().w_full().h(rems(0.125)).flex_shrink_0().bg(t.rule)
-}
-
 /// A section's head: its title in the display face, `meta` in small
 /// muted print at the right when there is one, over the heavy rule.
 pub fn section_header(
@@ -637,53 +632,12 @@ pub fn counted_mark(count: usize, state: State, t: &Theme) -> Div {
         .child(mark(state, t))
 }
 
-/// A count on a small filled square: a conversation's unread replies.
-pub fn unread_count(count: usize, t: &Theme) -> Div {
-    mono(count.to_string(), Type::MICRO, t.roles.on_primary)
-        .flex_shrink_0()
-        .min_w(rems(1.125))
-        .h(rems(1.125))
-        .px(sp(1.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(t.accent)
-        .font_weight(weight::EMPHASIS)
-}
-
 pub fn dot(color: Hsla, size: f32) -> Div {
     div()
         .size(rems((size) / 16.))
         .flex_shrink_0()
         .rounded(radius::FULL)
         .bg(color)
-}
-
-/// A dot in a faint ring of its color: something running now.
-pub fn live_dot(color: Hsla, size: f32) -> Div {
-    div()
-        .size(rems((size * 1.75) / 16.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .child(dot(color, size))
-}
-
-/// A status as a plain mark: a dot and words in `color`, with no fill.
-pub fn status_mark(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .gap(sp(1.5))
-        .text_color(color)
-        .typeset(Type::CAPTION)
-        .child(dot(color, 6.))
-        .child(text.into())
 }
 
 /// A stamp: a word or two in mono, outlined in its tone over a hard
@@ -828,11 +782,6 @@ pub fn slip(content: impl IntoElement, tone: Tone, t: &Theme) -> Div {
     slip_in(content, t.tone(tone), false, t)
 }
 
-/// A [`slip`] with a dashed outline: one proposed, not kept yet.
-pub fn dashed_slip(content: impl IntoElement, tone: Tone, t: &Theme) -> Div {
-    slip_in(content, t.tone(tone), true, t)
-}
-
 /// A name in mono, underlined as a word the person can change, with an
 /// optional leading icon: a branch, a repository, a model.
 pub fn chip(
@@ -973,15 +922,6 @@ pub fn labelled_ticks(
                 ),
             ),
         )
-}
-
-/// A strip of ticks, each in its own color: a whole in its parts.
-pub fn colored_ticks(colors: &[Hsla], _: &Theme) -> Div {
-    div().flex().w_full().gap(rems(0.1875)).children(
-        colors.iter().map(|color| {
-            div().flex_1().min_w(rems(0.)).h(rems(0.625)).bg(*color)
-        }),
-    )
 }
 
 /// A share as ticks `height` px tall: `share` of them in `fill`, the
@@ -1655,28 +1595,6 @@ pub fn printed_qr_code(text: &str, size: f32, t: &Theme) -> Option<Div> {
             .flex_shrink_0()
             .shadow(offset(4., t.offset)),
     )
-}
-
-/// A repository's mark: its letter in mono, dark on a flat block of
-/// its color, 20 px in the sidebar and 26 px on a phone.
-pub fn repo_mark(name: &str, size: f32, t: &Theme) -> Div {
-    let letter = name
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map_or("?".into(), |c| c.to_lowercase().to_string());
-    let mark = t.mark(name);
-    div()
-        .size(rems((size) / 16.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius::SELECTED)
-        .bg(mark)
-        .text_color(t.roles.on_primary)
-        .typeset(Type::MICRO.sized(size * 0.6).mono())
-        .font_weight(weight::EMPHASIS)
-        .child(letter)
 }
 
 /// What a plugin's note in a transcript says in its header.

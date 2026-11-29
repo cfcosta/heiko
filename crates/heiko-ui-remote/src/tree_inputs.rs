@@ -12,6 +12,9 @@ use heiko_ui_tree::{InputSpec, OnSubmit};
 
 use crate::plugins::Asker;
 
+/// Maximum number of live plugin input editors retained per window.
+const MAX_EDITORS: usize = 128;
+
 /// One input's editor, and what it knows of its draft.
 struct Editor {
     input: Entity<TextInput>,
@@ -24,12 +27,38 @@ struct Editor {
     on_submit: Option<OnSubmit>,
     /// The focus number it last took the keys for.
     focused: Option<u64>,
+    /// Access sequence number for LRU eviction.
+    used: u64,
+    /// Dropped automatically when this editor is evicted.
+    _subscriptions: [gpui::Subscription; 2],
 }
 
 /// Every input's editor in one window, by plugin and key.
 #[derive(Default)]
 pub struct TreeInputs {
     editors: HashMap<String, Editor>,
+    tick: u64,
+}
+
+impl TreeInputs {
+    fn touch(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
+    }
+
+    fn evict_if_full(&mut self) {
+        while self.editors.len() >= MAX_EDITORS {
+            let Some(oldest) = self
+                .editors
+                .iter()
+                .min_by_key(|(_, editor)| editor.used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.editors.remove(&oldest);
+        }
+    }
 }
 
 /// The editor of `spec`'s input for `plugin`, made the first time from
@@ -43,7 +72,9 @@ pub fn editor(
     let id = format!("{}\u{0}{}", handle.plugin(), spec.key);
     let found = {
         let mut all = inputs.borrow_mut();
+        let now = all.touch();
         all.editors.get_mut(&id).map(|editor| {
+            editor.used = now;
             editor.on_submit = spec.on_submit.clone();
             let refocus = spec.focus.is_some() && spec.focus != editor.focused;
             editor.focused = spec.focus;
@@ -120,10 +151,13 @@ fn make(
         input.set_text(draft.clone(), cx);
         input
     });
-    {
+    let observe = {
         let (inputs, handle, id) =
-            (inputs.clone(), handle.clone(), id.to_owned());
+            (Rc::downgrade(inputs), handle.clone(), id.to_owned());
         cx.observe(&input, move |input, cx| {
+            let Some(inputs) = inputs.upgrade() else {
+                return;
+            };
             let text = input.read(cx).text().to_owned();
             {
                 let mut all = inputs.borrow_mut();
@@ -144,11 +178,13 @@ fn make(
             let value = (!text.is_empty()).then(|| Value::String(text));
             handle.set_ui(key.clone(), value, cx);
         })
-        .detach();
-    }
-    {
-        let (inputs, id) = (inputs.clone(), id.to_owned());
+    };
+    let subscribe = {
+        let (inputs, id) = (Rc::downgrade(inputs), id.to_owned());
         cx.subscribe(&input, move |_, event: &InputEvent, cx| {
+            let Some(inputs) = inputs.upgrade() else {
+                return;
+            };
             let InputEvent::Submit(text) = event;
             let on_submit = inputs
                 .borrow()
@@ -159,18 +195,24 @@ fn make(
                 on_submit(text.clone(), cx);
             }
         })
-        .detach();
+    };
+    {
+        let mut all = inputs.borrow_mut();
+        all.evict_if_full();
+        let used = all.touch();
+        all.editors.insert(
+            id.to_owned(),
+            Editor {
+                input: input.clone(),
+                shown: draft,
+                sent: Vec::new(),
+                on_submit,
+                focused: focus,
+                used,
+                _subscriptions: [observe, subscribe],
+            },
+        );
     }
-    inputs.borrow_mut().editors.insert(
-        id.to_owned(),
-        Editor {
-            input: input.clone(),
-            shown: draft,
-            sent: Vec::new(),
-            on_submit,
-            focused: focus,
-        },
-    );
     input
 }
 

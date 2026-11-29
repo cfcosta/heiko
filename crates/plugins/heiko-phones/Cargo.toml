@@ -11,7 +11,7 @@ publish.workspace = true
 default = ["host"]
 # The host half: the server phones connect to, its settings and the
 # computer's addresses.
-host = ["dep:heiko-remote", "dep:tokio", "dep:if-addrs", "dep:libc"]
+host = ["dep:heiko-remote", "dep:tokio", "dep:if-addrs", "dep:whoami"]
 
 [dependencies]
 anyhow.workspace = true
@@ -21,7 +21,7 @@ heiko-agent.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 if-addrs = { workspace = true, optional = true }
-libc = { workspace = true, optional = true }
+whoami = { workspace = true, optional = true }
 heiko-remote = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = [
   "fs",

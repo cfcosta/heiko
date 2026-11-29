@@ -1633,15 +1633,14 @@ async fn log_stderr(server: String, stderr: tokio::process::ChildStderr) {
 /// SIGTERM to the process group `group`, then SIGKILL after
 /// [`KILL_GRACE`] if any of it is still there.
 async fn end_group(group: i32) {
-    let alive = || {
-        // SAFETY: kill with signal 0 only checks the group exists.
-        unsafe { libc::kill(-group, 0) == 0 }
+    let Some(pid) = rustix::process::Pid::from_raw(group) else {
+        return;
     };
+    let alive = || rustix::process::test_kill_process_group(pid).is_ok();
     if !alive() {
         return;
     }
-    // SAFETY: signals the group the server leads; nothing else is in it.
-    unsafe { libc::kill(-group, libc::SIGTERM) };
+    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
     let deadline = tokio::time::Instant::now() + KILL_GRACE;
     while tokio::time::Instant::now() < deadline {
         if !alive() {
@@ -1649,8 +1648,7 @@ async fn end_group(group: i32) {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // SAFETY: as above.
-    unsafe { libc::kill(-group, libc::SIGKILL) };
+    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
 }
 
 /// The error for an answer that is not the one asked for.

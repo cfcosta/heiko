@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::Write,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -39,7 +39,7 @@ pub(crate) struct ManifestLock(File);
 
 impl Drop for ManifestLock {
     fn drop(&mut self) {
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        let _ = self.0.unlock();
     }
 }
 
@@ -280,9 +280,7 @@ impl RepositoryModules {
             .mode(0o600)
             .open(self.dir.join(".selected.lock"))
             .map_err(|error| error.to_string())?;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
+        file.lock().map_err(|error| error.to_string())?;
         Ok(ManifestLock(file))
     }
 

@@ -123,15 +123,20 @@ pub const SAVE_SOON: Duration = Duration::from_secs(1);
 impl PluginHost for Agents {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
         // The skill an agent's conversation reads to write itself, as
-        // this build has it.
+        // this build has it, and the `bwrap` sandbox probe (both run off
+        // the Tokio async worker threads).
         let skills = cx.dir.join(heiko_ui_plugin::SHIPPED_SKILLS);
-        tokio::task::spawn_blocking(move || crate::skill::install(&skills))
-            .await??;
-        let agents = Self::at(
+        let bwrap = tokio::task::spawn_blocking(move || {
+            crate::skill::install(&skills)?;
+            Ok::<_, anyhow::Error>(crate::sandbox::usable_bwrap())
+        })
+        .await??;
+        let agents = Self::at_with_bwrap(
             cx.dir.join(ROOT),
             cx.plugin_dir(NAME),
             Arc::new(HostEnv::new(cx.clone())),
             Arc::new(SystemClock),
+            bwrap,
         );
         // Its repositories' MCP servers connect without the person and
         // start only in its sandbox (ADR 0037).
@@ -187,6 +192,22 @@ impl Agents {
         env: Arc<dyn Env>,
         clock: Arc<dyn Clock>,
     ) -> Self {
+        Self::at_with_bwrap(
+            root,
+            dir,
+            env,
+            clock,
+            crate::sandbox::usable_bwrap(),
+        )
+    }
+
+    fn at_with_bwrap(
+        root: PathBuf,
+        dir: PathBuf,
+        env: Arc<dyn Env>,
+        clock: Arc<dyn Clock>,
+        bwrap: Result<PathBuf, String>,
+    ) -> Self {
         let (tell, told) = mpsc::unbounded_channel();
         let refresher = env.clone();
         let registry = Registry::at(
@@ -214,7 +235,7 @@ impl Agents {
             polled: Mutex::default(),
             tasks: Mutex::default(),
             homes: dir.join("homes"),
-            bwrap: crate::sandbox::usable_bwrap(),
+            bwrap,
             streams: streams::Streams::default(),
             resources: resources::Resources::default(),
         }))
