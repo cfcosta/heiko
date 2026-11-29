@@ -53,12 +53,8 @@ impl Host {
             .save(
                 || self.ui_state(),
                 async move |state| {
-                    if let Some(dir) = path.parent() {
-                        tokio::fs::create_dir_all(dir).await?;
-                    }
-                    tokio::fs::write(&path, serde_json::to_string(&state)?)
-                        .await?;
-                    Ok(())
+                    let json = serde_json::to_string(&state)?;
+                    super::write_atomic(&path, json.as_bytes()).await
                 },
             )
             .await

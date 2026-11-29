@@ -276,11 +276,8 @@ impl RepoList {
     }
 
     pub(super) async fn save(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(dir) = path.parent() {
-            tokio::fs::create_dir_all(dir).await?;
-        }
-        tokio::fs::write(path, serde_json::to_string_pretty(self)?).await?;
-        Ok(())
+        let json = serde_json::to_string_pretty(self)?;
+        super::write_atomic(path, json.as_bytes()).await
     }
 
     /// The id of the repository listed as `name`.

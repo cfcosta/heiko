@@ -89,16 +89,52 @@ use crate::{
     workspace::{Workspace, WorkspaceEvent},
 };
 
+/// Writes `bytes` to `path` atomically via a sibling temporary file,
+/// `sync_all`, and rename, cleaning up the temp file on failure.
+pub(crate) async fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    static SEQ: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written: std::io::Result<()> = async {
+        let mut file = tokio::fs::File::create(&tmp).await?;
+        file.write_all(bytes).await?;
+        file.sync_all().await
+    }
+    .await;
+    if let Err(error) = written {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(error.into());
+    }
+    if let Err(error) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 /// Writes `settings` to `path`, making its directory.
 pub(crate) async fn write_settings(
     path: &Path,
     settings: &ModelSettings,
 ) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent() {
-        tokio::fs::create_dir_all(dir).await?;
-    }
-    tokio::fs::write(path, serde_json::to_string_pretty(settings)?).await?;
-    Ok(())
+    let json = serde_json::to_string_pretty(settings)?;
+    write_atomic(path, json.as_bytes()).await
 }
 
 /// One file's saves, one at a time, each writing what is kept in memory
@@ -1581,6 +1617,7 @@ impl Host {
         let mut stored = Some(stored);
         self.runtime.spawn(async move {
             let id = run.id();
+            let mut ended_sent = false;
             {
                 let mut stream = run.events();
                 while let Some(event) = stream.next().await {
@@ -1595,6 +1632,7 @@ impl Host {
                     // stops in a moment (`Host::settle`).
                     match &event {
                         RunEvent::RunEnd { run, .. } if *run == id => {
+                            ended_sent = true;
                             if let Some(going) =
                                 runs.lock().expect("not poisoned").get_mut(&id)
                             {
@@ -1621,8 +1659,23 @@ impl Host {
                 let why = outcome.as_ref().err().map(ToString::to_string);
                 let _ = stored.send(Err(why));
             }
-            if let Ok(outcome) = outcome {
-                Host::run_ended(&idle, &id, outcome.request);
+            match outcome {
+                Ok(outcome) => {
+                    Host::run_ended(&idle, &id, outcome.request);
+                }
+                Err(error) => {
+                    eprintln!("heiko-ui: run {} failed: {error}", id.0);
+                    if !ended_sent {
+                        let _ = events.send(RunEvent::RunEnd {
+                            run: id.clone(),
+                            parent: None,
+                            stop: heiko_agent::event::StopReason::Error(
+                                error.to_string(),
+                            ),
+                            cost: 0.0,
+                        });
+                    }
+                }
             }
             runs.lock().expect("not poisoned").remove(&id);
             settled.notify_waiters();
@@ -2366,6 +2419,24 @@ mod tests {
             heiko_chatgpt::not_eligible(&ChatGptError::PlanUsageDisabled),
             None
         );
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn write_atomic_replaces_whole_and_cleans_up_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        write_atomic(&path, b"{\"v\":1}").await.unwrap();
+        write_atomic(&path, b"{\"v\":2}").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"v\":2}");
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["settings.json".to_owned()]);
     }
 }
 

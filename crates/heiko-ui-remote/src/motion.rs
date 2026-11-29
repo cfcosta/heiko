@@ -272,24 +272,59 @@ pub fn saved_zoom(path: &Path) -> Option<f32> {
 }
 
 /// Saves `zoom` in the interface settings at `path`, keeping what else
-/// the file says.
+/// the file says. Fails instead of clobbering unrelated keys when an
+/// existing file cannot be read or parsed as a JSON object, and replaces
+/// the file atomically via a synced sibling temp file.
 pub fn save_zoom(path: &Path, zoom: f32) -> std::io::Result<()> {
-    let mut settings = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| {
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
-                &text,
+    use std::io::Write as _;
+    let mut settings = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<
+            serde_json::Map<String, serde_json::Value>,
+        >(&text)
+        .map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("existing interface settings are invalid JSON: {error}"),
             )
-            .ok()
-        })
-        .unwrap_or_default();
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            serde_json::Map::new()
+        }
+        Err(error) => return Err(error),
+    };
     settings.insert("zoom".into(), serde_json::json!(zoom));
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let text = serde_json::to_string_pretty(&settings)
-        .map_err(std::io::Error::other)?;
-    std::fs::write(path, text + "\n")
+        .map_err(std::io::Error::other)?
+        + "\n";
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    static SEQ: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// `reduce_motion` from the interface settings at `path`, when the file
@@ -507,5 +542,80 @@ mod tests {
             );
             assert_eq!(tracked.changed(), previous != current);
         }
+    }
+
+    #[test]
+    fn save_zoom_preserves_unrelated_keys_and_refuses_corrupt_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("interface.json");
+
+        // Fresh creation works and leaves no temp files behind.
+        save_zoom(&path, 1.25).unwrap();
+        assert_eq!(saved_zoom(&path), Some(1.25));
+
+        // Unrelated keys survive zoom updates.
+        std::fs::write(
+            &path,
+            r#"{"reduce_motion": true, "custom": "keep"}"#,
+        )
+        .unwrap();
+        save_zoom(&path, 1.5).unwrap();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap())
+                .unwrap();
+        assert_eq!(parsed["reduce_motion"], serde_json::json!(true));
+        assert_eq!(parsed["custom"], serde_json::json!("keep"));
+        assert_eq!(saved_zoom(&path), Some(1.5));
+
+        // Corrupt existing JSON is refused and NOT overwritten.
+        let corrupt = "{not valid json";
+        std::fs::write(&path, corrupt).unwrap();
+        assert!(save_zoom(&path, 2.0).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+
+        // No leftover sibling `.tmp` files remain.
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["interface.json".to_owned()]);
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn save_zoom_preserves_arbitrary_unrelated_keys_atomically(
+        tc: hegel::TestCase,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("interface.json");
+        let count = tc.draw(gs::integers::<usize>().max_value(6));
+        let mut initial = serde_json::Map::new();
+        for i in 0..count {
+            let key = format!("k_{i}");
+            let val = tc.draw(gs::integers::<i32>().min_value(-100).max_value(100));
+            initial.insert(key, serde_json::json!(val));
+        }
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&initial).unwrap(),
+        )
+        .unwrap();
+        let zoom = tc.draw(
+            gs::sampled_from(vec![0.75f32, 1.0, 1.25, 1.5, 2.0]),
+        );
+        save_zoom(&path, zoom).unwrap();
+
+        let after: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap())
+                .unwrap();
+        assert_eq!(saved_zoom(&path), Some(zoom));
+        for (k, v) in initial {
+            assert_eq!(after.get(&k), Some(&v), "lost key {k}");
+        }
+        let leftover = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftover, 0);
     }
 }

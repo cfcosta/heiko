@@ -300,8 +300,22 @@ impl Mailbox {
             // leak into subsequent steps or the persisted quiet checkpoint.
             if let Some(before) = before {
                 let restored = before.clone();
-                let _ = on_vm(actor, move |actor| actor.restore(&restored)).await;
-                step.model = before;
+                match on_vm(actor, move |actor| actor.restore(&restored)).await
+                {
+                    Ok((_, Ok(()))) => {
+                        step.model = before;
+                    }
+                    Ok((_, Err(error))) | Err(error) => {
+                        eprintln!(
+                            "heiko-luau-plugins: rollback failed after give \
+                             error ({why}): {error}"
+                        );
+                        return Err(format!(
+                            "what the step gave was not carried out ({why}), \
+                             and rolling back the plugin model failed: {error}"
+                        ));
+                    }
+                }
             }
             step.changed = false;
             drawn = None;

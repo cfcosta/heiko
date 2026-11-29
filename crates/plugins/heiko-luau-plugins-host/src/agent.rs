@@ -784,10 +784,16 @@ impl Inner {
                 );
                 let mailbox = mailbox.clone();
                 let cancel = ctx.cancel.child_token();
+                let plugin_name = name.clone();
                 tokio::spawn(async move {
-                    mailbox
+                    if let crate::actor::Ended::Error { error } = mailbox
                         .resume(&id, &executor, RESUME_LIMIT, &cancel)
                         .await
+                    {
+                        eprintln!(
+                            "heiko-luau-plugins: resumed hook {id} of {plugin_name} failed: {error}"
+                        );
+                    }
                 });
             }
         }
