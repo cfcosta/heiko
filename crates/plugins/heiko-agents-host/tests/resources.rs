@@ -164,6 +164,12 @@ impl Env for Host {
         Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
     }
 
+    fn agent_policy(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
+        Some(crate::built_in_policy())
+    }
+
     fn secrets(&self, agent: &str) -> SecretStore {
         let store = self.secrets.clone();
         SecretStore::of_agent(

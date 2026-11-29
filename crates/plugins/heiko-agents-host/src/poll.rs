@@ -18,7 +18,10 @@ use heiko_agents::{
 use heiko_net::{http, secrets::SecretStore};
 use tokio_util::sync::CancellationToken;
 
-use crate::schedule::{self, SHORTEST};
+use crate::clock;
+
+/// The shortest interval a poll may have: a poll costs a request each time.
+const SHORTEST: i64 = 60;
 
 /// How many keys a poll keeps: the oldest go first.
 pub const KEYS: usize = 10_000;
@@ -33,7 +36,7 @@ const BACK_OFF_MAX: i64 = 3600;
 /// `every` as seconds, or why a poll cannot go by it: a poll costs a
 /// request each time, and at least a minute goes between two.
 pub fn every(every: &str) -> Result<i64, String> {
-    let seconds = schedule::duration(every)
+    let seconds = clock::duration(every)
         .ok_or_else(|| format!("`{every}` is not a duration, like \"15m\""))?;
     if seconds < SHORTEST {
         return Err(format!(

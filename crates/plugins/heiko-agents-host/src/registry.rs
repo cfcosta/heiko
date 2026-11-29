@@ -23,13 +23,14 @@ use heiko_agents::{
     event::{Event, Kind},
 };
 use heiko_ui_plugin::{
+    agent_policy::{AgentPolicy, ScheduleEvalInput},
     luau::{CompiledPackage, LuauPackages, MANIFEST},
     vcs::{Open, Repository, Vcs},
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::{AGENT, clock::Clock, schedule::Schedule};
+use crate::{AGENT, clock::Clock};
 
 /// How often each agent's trunk is read for a change.
 const POLL: Duration = Duration::from_secs(2);
@@ -121,6 +122,9 @@ struct Shared {
     /// Luau package compilation/evaluation provided via `heiko.luau-packages`
     /// (ADR 0069).
     luau: std::sync::OnceLock<Arc<dyn LuauPackages>>,
+    /// Autonomous agent orchestration policy provided via `heiko.agent-policy`
+    /// (ADR 0070).
+    policy: std::sync::OnceLock<Arc<dyn AgentPolicy>>,
     clock: Arc<dyn Clock>,
     agents: std::sync::RwLock<BTreeMap<String, Read>>,
     repos: Mutex<BTreeMap<String, Arc<dyn Repository>>>,
@@ -161,6 +165,7 @@ impl Registry {
             kept_path: kept,
             vcs: cell,
             luau: luau_cell,
+            policy: std::sync::OnceLock::new(),
             clock,
             agents: std::sync::RwLock::default(),
             repos: Mutex::default(),
@@ -177,6 +182,11 @@ impl Registry {
     /// Binds [`LuauPackages`] once `HostHalf::provide` has run (ADR 0069).
     pub fn bind_luau(&self, luau: Arc<dyn LuauPackages>) {
         let _ = self.0.luau.set(luau);
+    }
+
+    /// Binds [`AgentPolicy`] once `HostHalf::provide` has run (ADR 0070).
+    pub fn bind_policy(&self, policy: Arc<dyn AgentPolicy>) {
+        let _ = self.0.policy.set(policy);
     }
 
     /// Every agent as last read, by name.
@@ -269,7 +279,15 @@ impl Registry {
         repo: &dyn Repository,
         trunk: &str,
     ) {
-        let tried = try_commit(name, repo, trunk, self.0.luau.get()).await;
+        let tried = try_commit(
+            name,
+            repo,
+            trunk,
+            self.0.luau.get(),
+            self.0.policy.get(),
+            self.0.clock.as_ref(),
+        )
+        .await;
         let mut kept = read_kept(&self.0.kept_path).await;
         let mut agent_kept = kept.get(name).cloned().unwrap_or_default();
         let mut read = self
@@ -310,9 +328,15 @@ impl Registry {
                     && let Some(commit) = agent_kept.live.clone()
                     && commit != trunk
                 {
-                    let earlier =
-                        try_commit(name, repo, &commit, self.0.luau.get())
-                            .await;
+                    let earlier = try_commit(
+                        name,
+                        repo,
+                        &commit,
+                        self.0.luau.get(),
+                        self.0.policy.get(),
+                        self.0.clock.as_ref(),
+                    )
+                    .await;
                     if let (Some(version), Some(live)) =
                         (earlier.version, earlier.live)
                     {
@@ -365,6 +389,8 @@ async fn try_commit(
     repo: &dyn Repository,
     commit: &str,
     luau: Option<&Arc<dyn LuauPackages>>,
+    policy: Option<&Arc<dyn AgentPolicy>>,
+    clock: &dyn Clock,
 ) -> Tried {
     let paths = repo.files_under(commit, "").await.unwrap_or_default();
     let summary = repo
@@ -405,7 +431,7 @@ async fn try_commit(
             purpose,
         };
     };
-    let loaded = match load(name, &paths, luau.as_ref()).await {
+    let loaded = match load(name, &paths, luau.as_ref(), policy, clock).await {
         Ok(loaded) => loaded,
         Err(error) => {
             version.error = Some(error);
@@ -447,6 +473,8 @@ async fn load(
     name: &str,
     paths: &[(String, Vec<u8>)],
     luau: &dyn LuauPackages,
+    policy: Option<&Arc<dyn AgentPolicy>>,
+    clock: &dyn Clock,
 ) -> Result<(Arc<dyn CompiledPackage>, Declared), String> {
     let package = luau.compile(paths, AGENT).await?;
     let script = "local heiko = require(\"heiko\")\n\
@@ -466,11 +494,27 @@ async fn load(
     }
     declared.name.clone_from(&manifest.name);
     declared.description.clone_from(&manifest.description);
+    let now = clock.now();
+    let (day_midnights, day_weekdays) = crate::agents::local_week(clock, now);
     for trigger in &declared.triggers {
         let checked = match &trigger.kind {
-            TriggerKind::Schedule { .. } => {
-                Schedule::of(&trigger.kind).map(|_| ())
-            }
+            TriggerKind::Schedule { every, at, days } => match policy {
+                Some(policy) => policy
+                    .next_due(ScheduleEvalInput {
+                        every: every.clone(),
+                        at: at.clone(),
+                        days: days.clone(),
+                        after: now,
+                        fired_due: None,
+                        day_midnights: day_midnights.clone(),
+                        day_weekdays: day_weekdays.clone(),
+                    })
+                    .await
+                    .map(|_| ()),
+                None => Err(
+                    "no active plugin fills heiko.agent-policy".to_owned()
+                ),
+            },
             TriggerKind::Poll { every, .. } => {
                 crate::poll::every(every).map(|_| ())
             }

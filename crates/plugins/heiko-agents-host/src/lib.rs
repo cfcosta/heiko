@@ -7,7 +7,6 @@
 //! - [`Agents`]: the agents on this host: their events, queued and
 //!   delivered to their conversations, and what the interface reads.
 //! - `registry`: each agent's versions, and the one that is live.
-//! - `schedule`: when a schedule comes due.
 //! - `poll`: what a poll fires, once per new item.
 //! - `stream`: a stream's connection and its frames.
 //! - `state`: each agent's queue and schedules, kept across restarts.
@@ -28,7 +27,6 @@ pub mod poll;
 pub mod registry;
 pub mod resource;
 pub mod sandbox;
-pub mod schedule;
 pub mod skill;
 pub mod state;
 pub mod stream;
@@ -38,7 +36,7 @@ pub use agents::{
     Agents,
     SAVE_SOON,
     scheduled::{MAX_SCHEDULED, Made, Plan},
-    talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, hops_of, message_data},
+    talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, message_data},
 };
 pub use half::AgentsHost;
 pub use heiko_agents::{NAME, ROOT, SKILL};

@@ -9,11 +9,7 @@
 //! the question waits on its page, and the answer comes back as an
 //! event in a later turn.
 
-use std::sync::{
-    Arc,
-    OnceLock,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -24,15 +20,16 @@ use heiko_agent::{
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
 
-use crate::{Agents, MAX_SCHEDULED, NAME, Plan, hops_of};
+use crate::{Agents, MAX_SCHEDULED, NAME, Plan};
 
 /// The tools of one run of the agent `agent`.
 pub struct AgentTools {
     agents: Agents,
     agent: String,
-    /// How far a message this run sends goes ([`hops_of`]): set as it
-    /// starts, from what woke it.
-    hops: Arc<AtomicU64>,
+    /// How far a message this run sends goes (`Agents::hops_of`): set as it
+    /// starts, from what woke it. Fails closed if `heiko.agent-policy` is
+    /// missing or errors.
+    hops: Arc<Mutex<Result<u64, String>>>,
 }
 
 impl AgentTools {
@@ -40,7 +37,7 @@ impl AgentTools {
         Self {
             agents,
             agent,
-            hops: Arc::new(AtomicU64::new(1)),
+            hops: Arc::new(Mutex::new(Ok(1))),
         }
     }
 }
@@ -90,7 +87,12 @@ impl Plugin for AgentTools {
         plan: &mut RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        self.hops.store(hops_of(&plan.input), Ordering::Relaxed);
+        let next_hops = self
+            .agents
+            .hops_of(&plan.input)
+            .await
+            .map(|check| check.next_hops);
+        *self.hops.lock().expect("not poisoned") = next_hops;
         Ok(Box::new(()))
     }
 }
@@ -288,7 +290,7 @@ impl AgentTool for Pending {
 struct Send {
     agents: Agents,
     agent: String,
-    hops: Arc<AtomicU64>,
+    hops: Arc<Mutex<Result<u64, String>>>,
 }
 
 #[derive(Deserialize)]
@@ -333,7 +335,12 @@ impl AgentTool for Send {
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let args: SendArgs = serde_json::from_value(args)?;
-        let hops = self.hops.load(Ordering::Relaxed);
+        let hops = self
+            .hops
+            .lock()
+            .expect("not poisoned")
+            .clone()
+            .map_err(ToolError::Message)?;
         self.agents
             .send(&self.agent, &args.to, &args.text, hops)
             .await

@@ -18,6 +18,7 @@ use heiko_ui_plugin::{
     HostRecord,
     ResourceWatch,
     WatchError,
+    agent_policy::AgentPolicy,
     luau::LuauPackages,
     registry::HostFuture,
     vcs::Vcs,
@@ -133,6 +134,12 @@ pub trait Env: Send + Sync {
     fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
         None
     }
+
+    /// Autonomous agent orchestration policy (`heiko.agent-policy`,
+    /// ADR 0070), when bound.
+    fn agent_policy(&self) -> Option<Arc<dyn AgentPolicy>> {
+        None
+    }
 }
 
 /// The host's [`Env`], over what it gives every plugin.
@@ -141,6 +148,7 @@ pub struct HostEnv {
     grants: OnceLock<ArtifactGrants>,
     vcs: OnceLock<Arc<dyn Vcs>>,
     luau_packages: OnceLock<Arc<dyn LuauPackages>>,
+    agent_policy: OnceLock<Arc<dyn AgentPolicy>>,
 }
 
 impl HostEnv {
@@ -159,11 +167,18 @@ impl HostEnv {
         {
             let _ = luau_packages.set(service);
         }
+        let agent_policy = OnceLock::new();
+        if let Some(service) =
+            cx.services.get::<Arc<dyn AgentPolicy>>().cloned()
+        {
+            let _ = agent_policy.set(service);
+        }
         Self {
             cx,
             grants,
             vcs,
             luau_packages,
+            agent_policy,
         }
     }
 }
@@ -179,6 +194,10 @@ impl Env for HostEnv {
 
     fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
         self.luau_packages.get().cloned()
+    }
+
+    fn agent_policy(&self) -> Option<Arc<dyn AgentPolicy>> {
+        self.agent_policy.get().cloned()
     }
 
     fn settings(&self, agent: &str) -> Settings {
@@ -298,6 +317,11 @@ impl Env for HostEnv {
             cx.services.get::<Arc<dyn LuauPackages>>().cloned()
         {
             let _ = self.luau_packages.set(service);
+        }
+        if let Some(service) =
+            cx.services.get::<Arc<dyn AgentPolicy>>().cloned()
+        {
+            let _ = self.agent_policy.set(service);
         }
     }
 

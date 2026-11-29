@@ -37,9 +37,22 @@ use heiko_agents::{
     Status,
     Trigger,
     TriggerKind,
-    event::{Batch, Event, Kind},
+    event::{Event, Kind},
 };
-use heiko_ui_plugin::{By, HostCx, PluginHost, Turn, luau::long_string};
+use heiko_ui_plugin::{
+    By,
+    HostCx,
+    PluginHost,
+    Turn,
+    agent_policy::{
+        AgentPolicy,
+        BatchEvent,
+        BatchInput,
+        DeliveryInput,
+        ScheduleEvalInput,
+    },
+    luau::long_string,
+};
 use tokio::{
     sync::{Mutex, mpsc},
     task::JoinSet,
@@ -53,7 +66,6 @@ use crate::{
     env::{Env, HostEnv},
     poll::{self, Polled},
     registry::{Read, Registry},
-    schedule::Schedule,
     state::{Due, Kept, Store},
 };
 
@@ -66,14 +78,26 @@ mod streams;
 /// How often schedules and queues are looked at.
 const TICK: Duration = Duration::from_secs(1);
 
-/// How long a turn that did not start waits to be tried again.
-const RETRY: i64 = 30;
-
 /// How long a day's use, as counted, is good for.
 const USE_FOR: i64 = 30;
 
 /// How long reading a poll's items in its agent's Luau may take.
 const ITEMS_LIMIT: Duration = Duration::from_secs(2);
+
+/// Precomputes 8 days of local midnights and weekday indices (`0 = Mon .. 6 = Sun`)
+/// starting at the local day of `after`, for `heiko.agent-policy` schedule
+/// evaluation (ADR 0070).
+pub(crate) fn local_week(clock: &dyn Clock, after: i64) -> (Vec<i64>, Vec<usize>) {
+    let midnight = clock::midnight(clock, after);
+    let mut midnights = Vec::with_capacity(8);
+    let mut weekdays = Vec::with_capacity(8);
+    for day in 0..8 {
+        let day_midnight = midnight.saturating_add(day * 86_400);
+        midnights.push(day_midnight);
+        weekdays.push(clock::weekday(clock, day_midnight));
+    }
+    (midnights, weekdays)
+}
 
 /// Aborts tracked background tasks when the owning host drops.
 #[derive(Default)]
@@ -216,6 +240,18 @@ impl Agents {
         if let Some(luau) = self.0.env.luau_packages() {
             self.0.registry.bind_luau(luau);
         }
+        if let Some(policy) = self.0.env.agent_policy() {
+            self.0.registry.bind_policy(policy);
+        }
+    }
+
+    /// The active `heiko.agent-policy` provider, or a fail-closed error when
+    /// none is bound (ADR 0070).
+    pub(crate) fn policy(&self) -> Result<Arc<dyn AgentPolicy>, String> {
+        self.0
+            .env
+            .agent_policy()
+            .ok_or_else(|| "no active plugin fills heiko.agent-policy".to_owned())
     }
     /// The agents under `root`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
@@ -255,6 +291,9 @@ impl Agents {
                 let _ = tell.send((agent.to_owned(), event));
             },
         );
+        if let Some(policy) = env.agent_policy() {
+            registry.bind_policy(policy);
+        }
         Self(Arc::new(Inner {
             root,
             registry,
@@ -466,41 +505,129 @@ impl Agents {
     /// Keeps `agent`'s schedules as its live version declares them, and
     /// queues those that came due. Whether anything changed.
     async fn fire_schedules(&self, agent: &str, read: &Read, now: i64) -> bool {
-        let declared: Vec<(String, TriggerKind, Schedule)> = read
+        let declared: Vec<(String, TriggerKind)> = read
             .live
             .iter()
             .flat_map(|live| &live.declared.triggers)
-            .filter_map(|trigger| {
-                Schedule::of(&trigger.kind).ok().map(|schedule| {
-                    (trigger.name.clone(), trigger.kind.clone(), schedule)
-                })
-            })
+            .filter(|trigger| matches!(trigger.kind, TriggerKind::Schedule { .. }))
+            .map(|trigger| (trigger.name.clone(), trigger.kind.clone()))
             .collect();
-        let clock = self.0.clock.clone();
-        self.with_kept(agent, |kept| {
-            let before = kept.clone();
-            kept.schedules.retain(|name, _| {
-                declared.iter().any(|(known, ..)| known == name)
-            });
-            for (name, kind, schedule) in &declared {
-                let current = kept
-                    .schedules
-                    .get(name)
-                    .is_some_and(|due| due.kind == *kind);
-                if !current {
-                    kept.schedules.insert(
-                        name.clone(),
-                        Due {
-                            kind: kind.clone(),
-                            next: schedule.first_after(now, clock.as_ref()),
-                        },
+        let (pruned, missing, due_now) = self
+            .with_kept(agent, |kept| {
+                let before_len = kept.schedules.len();
+                kept.schedules.retain(|name, _| {
+                    declared.iter().any(|(known, _)| known == name)
+                });
+                let pruned = kept.schedules.len() != before_len;
+                let mut missing = Vec::new();
+                let mut due_now = Vec::new();
+                for (name, kind) in &declared {
+                    match kept.schedules.get(name) {
+                        Some(due) if due.kind == *kind => {
+                            if due.next <= now {
+                                due_now.push((
+                                    name.clone(),
+                                    kind.clone(),
+                                    due.next,
+                                ));
+                            }
+                        }
+                        _ => missing.push((name.clone(), kind.clone())),
+                    }
+                }
+                (pruned, missing, due_now)
+            })
+            .await;
+        if missing.is_empty() && due_now.is_empty() {
+            return pruned;
+        }
+        let policy = match self.policy() {
+            Ok(policy) => policy,
+            Err(error) => {
+                eprintln!("{NAME}: {agent}: cannot evaluate schedules: {error}");
+                return pruned;
+            }
+        };
+        let (day_midnights, day_weekdays) =
+            local_week(self.0.clock.as_ref(), now);
+        let mut initialized = Vec::with_capacity(missing.len());
+        for (name, kind) in missing {
+            let TriggerKind::Schedule { every, at, days } = &kind else {
+                continue;
+            };
+            match policy
+                .next_due(ScheduleEvalInput {
+                    every: every.clone(),
+                    at: at.clone(),
+                    days: days.clone(),
+                    after: now,
+                    fired_due: None,
+                    day_midnights: day_midnights.clone(),
+                    day_weekdays: day_weekdays.clone(),
+                })
+                .await
+            {
+                Ok(next) => initialized.push((name, kind, next)),
+                Err(error) => {
+                    eprintln!(
+                        "{NAME}: {agent}: schedule `{name}`: {error}"
                     );
                 }
-                let due = kept.schedules.get_mut(name).expect("just kept");
-                if due.next <= now {
-                    let fired = due.next;
-                    due.next =
-                        schedule.after_firing(fired, now, clock.as_ref());
+            }
+        }
+        let mut advanced = Vec::with_capacity(due_now.len());
+        for (name, kind, fired) in due_now {
+            let TriggerKind::Schedule { every, at, days } = &kind else {
+                continue;
+            };
+            let (midnights, weekdays) = if fired > now {
+                local_week(self.0.clock.as_ref(), fired)
+            } else {
+                (day_midnights.clone(), day_weekdays.clone())
+            };
+            match policy
+                .next_due(ScheduleEvalInput {
+                    every: every.clone(),
+                    at: at.clone(),
+                    days: days.clone(),
+                    after: now,
+                    fired_due: Some(fired),
+                    day_midnights: midnights,
+                    day_weekdays: weekdays,
+                })
+                .await
+            {
+                Ok(next) => advanced.push((name, kind, fired, next)),
+                Err(error) => {
+                    eprintln!(
+                        "{NAME}: {agent}: schedule `{name}`: {error}"
+                    );
+                }
+            }
+        }
+        if initialized.is_empty() && advanced.is_empty() {
+            return pruned;
+        }
+        let applied = self
+            .with_kept(agent, |kept| {
+                let before = kept.clone();
+                for (name, kind, next) in initialized {
+                    let same = kept
+                        .schedules
+                        .get(&name)
+                        .is_some_and(|due| due.kind == kind);
+                    if !same {
+                        kept.schedules.insert(name, Due { kind, next });
+                    }
+                }
+                for (name, kind, fired, next) in advanced {
+                    let Some(due) = kept.schedules.get_mut(&name) else {
+                        continue;
+                    };
+                    if due.kind != kind || due.next != fired {
+                        continue;
+                    }
+                    due.next = next;
                     kept.fired.insert(name.clone(), now);
                     kept.queue.push(Event {
                         trigger: name.clone(),
@@ -510,10 +637,10 @@ impl Agents {
                         data: json!({ "due": fired }),
                     });
                 }
-            }
-            *kept != before
-        })
-        .await
+                *kept != before
+            })
+            .await;
+        pruned || applied
     }
 
     /// Waits for every poll going to end: for tests, which tick by
@@ -759,39 +886,95 @@ impl Agents {
     /// Starts a turn of `agent` on the events that waited long enough,
     /// if it may take one now. Whether anything changed.
     async fn deliver(&self, agent: &str, now: i64) -> bool {
-        let settings = self.0.env.settings(agent);
-        let window = settings.window_secs as i64;
-        let ready = self
+        let queued = self
             .with_kept(agent, |kept| {
-                let oldest = kept.queue.iter().map(|event| event.at).min()?;
-                let waited = now >= oldest + window;
-                let retry = kept.retry_at.is_none_or(|at| now >= at);
-                (waited && retry && !kept.paused).then_some(())
+                (!kept.queue.is_empty()).then(|| {
+                    (
+                        kept.paused,
+                        kept.retry_at,
+                        kept.queue.iter().map(|event| event.at).min(),
+                        kept.queue.len(),
+                    )
+                })
             })
             .await;
-        if ready.is_none() {
+        let Some((paused, retry_at, queue_oldest, queue_len)) = queued else {
             return false;
-        }
+        };
         let Some(conversations) = self.0.env.conversations() else {
             return false;
         };
-        if conversations.running(agent) {
-            return false;
-        }
+        let running = conversations.running(agent);
         let used = self.count_used(agent, now).await;
+        let settings = self.0.env.settings(agent);
         let day = clock::day(self.0.clock.as_ref(), now);
-        if used >= settings.cap_on(&day) {
+        let policy = match self.policy() {
+            Ok(policy) => policy,
+            Err(error) => {
+                eprintln!("{NAME}: {agent}: cannot deliver: {error}");
+                return false;
+            }
+        };
+        let decision = match policy
+            .decide_delivery(DeliveryInput {
+                now,
+                day,
+                paused,
+                running,
+                retry_at,
+                queue_oldest,
+                queue_len,
+                used_today: used,
+                daily_cap: settings.daily_cap,
+                extra_today: settings.extra_today,
+                extra_day: settings.extra_day.clone(),
+                window_secs: settings.window_secs,
+            })
+            .await
+        {
+            Ok(decision) => decision,
+            Err(error) => {
+                eprintln!(
+                    "{NAME}: {agent}: agent_policy.decide_delivery: {error}"
+                );
+                return false;
+            }
+        };
+        if !decision.deliver {
             return false;
         }
         let batch = self.with_kept(agent, |kept| kept.queue.clone()).await;
         let events = self
             .keep_large(agent, batch.clone(), conversations.as_ref())
             .await;
-        let text = Batch { events }.message(self.0.clock.offset(now));
+        let formatted = match policy
+            .format_batch(BatchInput {
+                events: events
+                    .iter()
+                    .map(|event| BatchEvent {
+                        trigger: event.trigger.clone(),
+                        kind: event.kind.as_str().to_owned(),
+                        id: event.id.clone(),
+                        at: event.at,
+                        data: event.data.clone(),
+                    })
+                    .collect(),
+                utc_offset: self.0.clock.offset(now),
+            })
+            .await
+        {
+            Ok(formatted) => formatted,
+            Err(error) => {
+                eprintln!(
+                    "{NAME}: {agent}: agent_policy.format_batch: {error}"
+                );
+                return false;
+            }
+        };
         let started = conversations
             .turn(Turn {
                 repo: agent.to_owned(),
-                text,
+                text: formatted.message,
                 by: By::Heiko,
                 model: settings.model(),
                 effort: settings.effort().to_owned(),
@@ -807,12 +990,12 @@ impl Agents {
                 kept.retry_at = None;
                 kept.last = Some(Last {
                     at: now,
-                    line: heard(&batch),
+                    line: formatted.heard,
                 });
             }
             Err(error) => {
                 eprintln!("{NAME}: {agent}'s turn did not start: {error:#}");
-                kept.retry_at = Some(now + RETRY);
+                kept.retry_at = Some(now + decision.retry_secs);
             }
         })
         .await;
@@ -831,6 +1014,7 @@ impl Agents {
         let conversations = self.0.env.conversations();
         let open = self.0.streams.open().await;
         let watching = self.0.resources.open().await;
+        let policy = self.policy();
         let mut agents = Vec::new();
         for (name, read) in self.0.registry.agents().await {
             let settings = self.0.env.settings(&name);
@@ -852,18 +1036,58 @@ impl Agents {
                 .expect("not poisoned")
                 .get(&name)
                 .map_or(0, |(used, _)| *used);
-            let cap = settings.cap_on(&day);
             let running = conversations
                 .as_ref()
                 .is_some_and(|conversations| conversations.running(&name));
-            let status = match (&read.live, &read.error) {
-                (None, Some(error)) => Status::Broken {
-                    error: error.clone(),
-                },
-                _ if kept.paused => Status::Paused,
-                _ if running => Status::Working,
-                _ if used >= cap => Status::AtCap,
-                _ => Status::Waiting,
+            let policy_decision = match &policy {
+                Ok(policy) => policy
+                    .decide_delivery(DeliveryInput {
+                        now,
+                        day: day.clone(),
+                        paused: kept.paused,
+                        running,
+                        retry_at: kept.retry_at,
+                        queue_oldest: kept
+                            .queue
+                            .iter()
+                            .map(|event| event.at)
+                            .min(),
+                        queue_len: kept.queue.len(),
+                        used_today: used,
+                        daily_cap: settings.daily_cap,
+                        extra_today: settings.extra_today,
+                        extra_day: settings.extra_day.clone(),
+                        window_secs: settings.window_secs,
+                    })
+                    .await,
+                Err(error) => Err(error.clone()),
+            };
+            let (cap, status) = match (&read.live, &read.error, policy_decision)
+            {
+                (None, Some(error), Ok(decision)) => (
+                    decision.cap_today,
+                    Status::Broken {
+                        error: error.clone(),
+                    },
+                ),
+                (None, Some(error), Err(_)) => (
+                    settings.cap_on(&day),
+                    Status::Broken {
+                        error: error.clone(),
+                    },
+                ),
+                (_, _, Err(error)) => {
+                    (settings.cap_on(&day), Status::Broken { error })
+                }
+                (_, _, Ok(decision)) => {
+                    let status = match decision.status.as_str() {
+                        "paused" => Status::Paused,
+                        "working" => Status::Working,
+                        "at_cap" => Status::AtCap,
+                        _ => Status::Waiting,
+                    };
+                    (decision.cap_today, status)
+                }
             };
             let triggers = read
                 .live
@@ -1115,16 +1339,5 @@ impl Agents {
                 effort: settings.effort().to_owned(),
             })
             .await
-    }
-}
-
-/// What a turn heard, in a line: the triggers its events came from.
-fn heard(batch: &[Event]) -> String {
-    let mut triggers: Vec<&str> =
-        batch.iter().map(|event| event.trigger.as_str()).collect();
-    triggers.dedup();
-    match batch.len() {
-        1 => format!("heard {}", triggers[0]),
-        n => format!("heard {n} events: {}", triggers.join(", ")),
     }
 }

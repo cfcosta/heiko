@@ -1,9 +1,7 @@
-//! What an agent schedules for itself from its conversation (ADR 0037):
-//! once, or again and again, kept in heiko's state beside its queue rather
-//! than in its `src/agent.luau`. Each fires an event with the note the agent
-//! left itself, the person sees them on its page and may cancel them,
-//! and one that came due while heiko was closed fires once, as a declared
-//! schedule does.
+//! What an agent schedules for itself from its conversation (ADR 0037,
+//! ADR 0070): once, or again and again, kept in heiko's state beside its
+//! queue rather than in its `src/agent.luau`. Validation and next-due
+//! calculation are delegated to `heiko.agent-policy`.
 
 use serde::Deserialize;
 use serde_json::json;
@@ -12,12 +10,14 @@ use heiko_agents::{
     When,
     event::{Event, Kind},
 };
-
-use super::{Agents, talk::MAX_TEXT};
-use crate::{
-    clock,
-    schedule::{self, LONGEST, SHORTEST, Schedule},
+use heiko_ui_plugin::agent_policy::{
+    PlanInput,
+    ScheduleEvalInput,
+    ValidatedWhen,
 };
+
+use super::{Agents, local_week};
+use crate::{NAME, clock};
 
 /// The most an agent may have scheduled at once: one that schedules in
 /// a loop stops here, not at its cap.
@@ -55,16 +55,6 @@ pub struct Made {
     pub replaced: bool,
 }
 
-/// Whether `name` can name a schedule: lower-case letters, digits, `-`
-/// and `_`, starting with a letter, at most 40.
-fn valid_name(name: &str) -> bool {
-    (1..=40).contains(&name.len())
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name.chars().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
-        })
-}
-
 impl Agents {
     /// Schedules `plan` for `agent`, in place of one of the same name.
     /// Why not, in words for the agent.
@@ -73,114 +63,83 @@ impl Agents {
         agent: &str,
         plan: Plan,
     ) -> Result<Made, String> {
+        let policy = self.policy()?;
         let now = self.0.clock.now();
-        let name = plan.name.trim().to_owned();
-        if !valid_name(&name) {
-            return Err(format!(
-                "`{name}` cannot name a schedule: lower-case letters, digits, \
-                 `-` and `_`, starting with a letter, at most 40"
-            ));
-        }
-        let declared = self.0.registry.live(agent).await.is_some_and(|live| {
-            live.declared
-                .triggers
-                .iter()
-                .any(|known| known.name == name)
-        });
-        if declared || name == "ask" {
-            return Err(format!(
-                "`{name}` is a trigger of yours already: name it otherwise"
-            ));
-        }
-        let note = plan.note.trim().to_owned();
-        if note.is_empty() {
-            return Err("Leave yourself a note: what to do then".into());
-        }
-        if note.chars().count() > MAX_TEXT {
-            return Err(format!("Keep the note under {MAX_TEXT} characters"));
-        }
         let clock = self.0.clock.as_ref();
-        let (when, next) = match (plan.after, plan.on, plan.every, plan.at) {
-            (Some(after), None, None, None) => {
-                let seconds = schedule::duration(&after).ok_or_else(|| {
-                    format!("`{after}` is not a duration, like \"2h\"")
-                })?;
-                if seconds > LONGEST {
-                    return Err("A year ahead is the furthest".into());
-                }
-                let at = now
-                    .checked_add(seconds)
-                    .ok_or_else(|| "A year ahead is the furthest".to_owned())?;
-                (When::Once { at }, at)
-            }
-            (None, Some(on), None, None) => {
-                let at = clock::parse_local(clock, &on).ok_or_else(|| {
-                    format!(
-                        "`{on}` is not a local date and time, like \"{}\"",
-                        clock::local(clock, now.saturating_add(86_400))
-                    )
-                })?;
-                (When::Once { at }, at)
-            }
-            (None, None, Some(every), None) => {
-                if schedule::duration(&every)
-                    .is_some_and(|seconds| seconds > LONGEST)
-                {
-                    return Err("A year ahead is the furthest".into());
-                }
-                let when = When::Every { every };
-                let first = Schedule::repeating(&when)?
-                    .expect("repeats")
-                    .first_after(now, clock);
-                (when, first)
-            }
-            (None, None, None, Some(at)) => {
-                let when = When::Daily {
-                    at,
-                    days: plan.days,
-                };
-                let first = Schedule::repeating(&when)?
-                    .expect("repeats")
-                    .first_after(now, clock);
-                (when, first)
-            }
-            _ => {
-                return Err("Say when with one of `in` or `on`, for once, or \
-                            `every` or `at`, for again and again"
-                    .into());
-            }
+        let trimmed_name = plan.name.trim().to_owned();
+        let declared_triggers: Vec<String> = self
+            .0
+            .registry
+            .live(agent)
+            .await
+            .map(|live| {
+                live.declared
+                    .triggers
+                    .iter()
+                    .map(|known| known.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (current_count, replacing) = self
+            .with_kept(agent, |kept| {
+                (
+                    kept.scheduled.len(),
+                    kept.scheduled.contains_key(&trimmed_name),
+                )
+            })
+            .await;
+        let on_parsed = plan
+            .on
+            .as_deref()
+            .and_then(|on| clock::parse_local(clock, on));
+        let on_local = on_parsed.map(|at| clock::local(clock, at));
+        let on_example = clock::local(clock, now.saturating_add(86_400));
+        let (day_midnights, day_weekdays) = local_week(clock, now);
+
+        let validated = policy
+            .validate_plan(PlanInput {
+                name: plan.name,
+                note: plan.note,
+                after: plan.after,
+                on: plan.on,
+                on_parsed,
+                on_local,
+                on_example,
+                every: plan.every,
+                at: plan.at,
+                days: plan.days,
+                now,
+                declared_triggers,
+                current_count,
+                replacing,
+                day_midnights,
+                day_weekdays,
+            })
+            .await?;
+
+        let when = match validated.when {
+            ValidatedWhen::Once { at } => When::Once { at },
+            ValidatedWhen::Every { every } => When::Every { every },
+            ValidatedWhen::Daily { at, days } => When::Daily { at, days },
         };
-        if let When::Once { .. } = when
-            && next < now.saturating_add(SHORTEST)
-        {
-            return Err(format!(
-                "That is {}: a minute from now is the soonest",
-                clock::local(clock, next)
-            ));
-        }
-        if next > now.saturating_add(LONGEST)
-            || matches!(&when, When::Every { every }
-                if schedule::duration(every).is_some_and(|every| every > LONGEST))
-        {
-            return Err("A year ahead is the furthest".into());
-        }
         let scheduled = Scheduled {
-            name: name.clone(),
-            note,
+            name: validated.name.clone(),
+            note: validated.note,
             when,
-            next,
+            next: validated.next,
             last: None,
         };
         let made = self
             .with_kept(agent, |kept| {
-                let replaced = kept.scheduled.contains_key(&name);
+                let replaced = kept.scheduled.contains_key(&validated.name);
                 if !replaced && kept.scheduled.len() >= MAX_SCHEDULED {
                     return Err(format!(
                         "You have {MAX_SCHEDULED} scheduled, the most you may: \
                          cancel some first"
                     ));
                 }
-                kept.scheduled.insert(name, scheduled.clone());
+                kept.scheduled
+                    .insert(validated.name, scheduled.clone());
                 Ok(Made {
                     scheduled,
                     replaced,
@@ -226,96 +185,138 @@ impl Agents {
     /// Queues what `agent` scheduled that came due: one that fires once
     /// goes, one that repeats moves past now. Whether anything did.
     pub(super) async fn fire_scheduled(&self, agent: &str, now: i64) -> bool {
-        let clock = self.0.clock.clone();
+        let due: Vec<Scheduled> = self
+            .with_kept(agent, |kept| {
+                kept.scheduled
+                    .values()
+                    .filter(|scheduled| scheduled.next <= now)
+                    .cloned()
+                    .collect()
+            })
+            .await;
+        if due.is_empty() {
+            return false;
+        }
+        let policy = match self.policy() {
+            Ok(policy) => policy,
+            Err(error) => {
+                eprintln!(
+                    "{NAME}: {agent}: cannot evaluate scheduled plans: {error}"
+                );
+                return false;
+            }
+        };
+        let (day_midnights, day_weekdays) =
+            local_week(self.0.clock.as_ref(), now);
+        let mut outcomes: Vec<(Scheduled, Option<i64>)> =
+            Vec::with_capacity(due.len());
+        for scheduled in due {
+            let next_after = match &scheduled.when {
+                When::Once { .. } => None,
+                When::Every { every } => {
+                    let (midnights, weekdays) = if scheduled.next > now {
+                        local_week(self.0.clock.as_ref(), scheduled.next)
+                    } else {
+                        (day_midnights.clone(), day_weekdays.clone())
+                    };
+                    match policy
+                        .next_due(ScheduleEvalInput {
+                            every: Some(every.clone()),
+                            at: None,
+                            days: Vec::new(),
+                            after: now,
+                            fired_due: Some(scheduled.next),
+                            day_midnights: midnights,
+                            day_weekdays: weekdays,
+                        })
+                        .await
+                    {
+                        Ok(next) => Some(next),
+                        Err(error) => {
+                            eprintln!(
+                                "{NAME}: {agent}: scheduled `{}`: {error}",
+                                scheduled.name
+                            );
+                            None
+                        }
+                    }
+                }
+                When::Daily { at, days } => {
+                    let (midnights, weekdays) = if scheduled.next > now {
+                        local_week(self.0.clock.as_ref(), scheduled.next)
+                    } else {
+                        (day_midnights.clone(), day_weekdays.clone())
+                    };
+                    match policy
+                        .next_due(ScheduleEvalInput {
+                            every: None,
+                            at: Some(at.clone()),
+                            days: days.clone(),
+                            after: now,
+                            fired_due: Some(scheduled.next),
+                            day_midnights: midnights,
+                            day_weekdays: weekdays,
+                        })
+                        .await
+                    {
+                        Ok(next) => Some(next),
+                        Err(error) => {
+                            eprintln!(
+                                "{NAME}: {agent}: scheduled `{}`: {error}",
+                                scheduled.name
+                            );
+                            None
+                        }
+                    }
+                }
+            };
+            outcomes.push((scheduled, next_after));
+        }
         self.with_kept(agent, |kept| {
-            let due: Vec<String> = kept
-                .scheduled
-                .values()
-                .filter(|scheduled| scheduled.next <= now)
-                .map(|scheduled| scheduled.name.clone())
-                .collect();
-            for name in &due {
-                let scheduled = kept.scheduled.get(name).expect("just seen");
-                let repeats = Schedule::repeating(&scheduled.when);
+            let mut fired_any = false;
+            for (scheduled, next_after) in outcomes {
+                let still_due = kept
+                    .scheduled
+                    .get(&scheduled.name)
+                    .is_some_and(|current| current.next == scheduled.next);
+                if !still_due {
+                    continue;
+                }
+                fired_any = true;
                 let event = Event {
-                    trigger: name.clone(),
+                    trigger: scheduled.name.clone(),
                     kind: Kind::Scheduled,
-                    id: format!("{name}:{}", scheduled.next),
+                    id: format!("{}:{}", scheduled.name, scheduled.next),
                     at: now,
                     data: json!({
                         "note": scheduled.note,
                         "due": scheduled.next,
-                        "repeats": matches!(repeats, Ok(Some(_))),
+                        "repeats": next_after.is_some(),
                     }),
                 };
                 let known = kept.queue.iter().any(|queued| {
                     queued.trigger == event.trigger && queued.id == event.id
                 });
                 if !known {
-                    kept.fired.insert(name.clone(), now);
+                    kept.fired.insert(scheduled.name.clone(), now);
                     kept.queue.push(event);
                 }
-                match repeats {
-                    Ok(Some(schedule)) => {
-                        let scheduled =
-                            kept.scheduled.get_mut(name).expect("just seen");
-                        scheduled.next = schedule.after_firing(
-                            scheduled.next,
-                            now,
-                            clock.as_ref(),
-                        );
-                        scheduled.last = Some(now);
+                match next_after {
+                    Some(next) => {
+                        let entry = kept
+                            .scheduled
+                            .get_mut(&scheduled.name)
+                            .expect("just seen");
+                        entry.next = next;
+                        entry.last = Some(now);
                     }
-                    _ => {
-                        kept.scheduled.remove(name);
+                    None => {
+                        kept.scheduled.remove(&scheduled.name);
                     }
                 }
             }
-            !due.is_empty()
+            fired_any
         })
         .await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hegel::generators as gs;
-
-    use super::*;
-
-    /// What a scheduled event's name must be: one to forty characters of
-    /// lower-case ASCII letters, digits, dashes and underscores, starting
-    /// with a letter, as a regular expression. Lengths reach both ends of
-    /// the range and one past each; names are drawn in the rule's
-    /// alphabet, valid but for their length, or from a wider one with
-    /// capitals, spaces, slashes and `é`.
-    #[hegel::test(test_cases = 500)]
-    fn a_name_is_short_and_plain(tc: hegel::TestCase) {
-        let rule = regex::Regex::new(r"\A[a-z][a-z0-9_-]{0,39}\z").unwrap();
-        let length = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec![0usize, 1, 2, 39, 40, 41]),
-            gs::integers::<usize>().max_value(42),
-        ));
-        let name: String = if length > 0 && tc.draw(gs::booleans()) {
-            let first: String =
-                tc.draw(gs::text().alphabet("abcxyz").min_size(1).max_size(1));
-            let rest: String = tc.draw(
-                gs::text()
-                    .alphabet("abcxyz019-_")
-                    .min_size(length - 1)
-                    .max_size(length - 1),
-            );
-            first + &rest
-        } else {
-            tc.draw(
-                gs::text()
-                    .alphabet("abcxyzAZ019-_ /é")
-                    .min_size(length)
-                    .max_size(length),
-            )
-        };
-        let valid = rule.is_match(&name);
-        tc.event(if valid { "valid" } else { "invalid" });
-        assert_eq!(valid_name(&name), valid, "{name:?}");
     }
 }

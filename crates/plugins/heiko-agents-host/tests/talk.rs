@@ -30,7 +30,6 @@ use heiko_agents_host::{
     MAX_HOPS,
     clock::FakeClock,
     env::Env,
-    hops_of,
     message_data,
 };
 use heiko_testing::block_on_io;
@@ -138,6 +137,12 @@ impl Env for HostEnv {
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
         Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+    }
+
+    fn agent_policy(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
+        Some(crate::built_in_policy())
     }
 
     fn secrets(&self, agent: &str) -> SecretStore {
@@ -434,6 +439,12 @@ fn woken_by(events: &[(Kind, Value)]) -> String {
             .collect(),
     }
     .message(0)
+}
+
+fn hops_of(input: &str) -> u64 {
+    block_on_io(crate::built_in_policy().hops_of(input))
+        .expect("built-in agent_policy.hops_of")
+        .next_hops
 }
 
 #[test]

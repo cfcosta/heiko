@@ -9,8 +9,9 @@ use heiko_agents::{
     Last,
     Notice,
     TriggerKind,
-    event::{Event, Kind, Message},
+    event::{Event, Kind},
 };
+use heiko_ui_plugin::agent_policy::HopCheck;
 
 use super::Agents;
 
@@ -184,10 +185,16 @@ impl Agents {
         Ok(())
     }
 
+    /// How many hops a message goes when sent in a turn that heard `input`,
+    /// delegated to `heiko.agent-policy` (ADR 0070).
+    pub async fn hops_of(&self, input: &str) -> Result<HopCheck, String> {
+        self.policy()?.hops_of(input).await
+    }
+
     /// Puts `from`'s message `text` in `to`'s queue, `hops` from the
-    /// first message of its chain ([`hops_of`]). It is refused, with
-    /// why, past [`MAX_HOPS`], to an agent that hears no messages, and
-    /// to the sender itself.
+    /// first message of its chain ([`Self::hops_of`]). It is refused, with
+    /// why, past the active policy's hop limit, to an agent that hears no
+    /// messages, and to the sender itself.
     pub async fn send(
         &self,
         from: &str,
@@ -207,11 +214,12 @@ impl Agents {
                         in your notes or your memory"
                 .into());
         }
-        if hops > MAX_HOPS {
+        let max_hops = self.policy()?.hops_of("").await?.max_hops;
+        if hops > max_hops {
             return Err(format!(
                 "Not sent: it would be the {hops}th message in a row \
                  between agents with nothing else waking them, and heiko \
-                 stops at {MAX_HOPS}. Do what is left yourself, or \
+                 stops at {max_hops}. Do what is left yourself, or \
                  notify the person."
             ));
         }
@@ -258,73 +266,6 @@ impl Agents {
 /// an artifact with only its head, still says how far it went.
 pub fn message_data(from: &str, text: &str, hops: u64) -> Value {
     json!({ "from": from, "hops": hops, "text": text })
-}
-
-/// How many hops a message goes when sent in a turn that heard `input`:
-/// one more than the furthest message that woke the turn, when only
-/// messages did; one when anything else did (the person, a schedule, a
-/// poll), which starts a chain afresh.
-pub fn hops_of(input: &str) -> u64 {
-    let Some(message) = Message::parse(input) else {
-        return 1;
-    };
-    if message.events.is_empty()
-        || message
-            .events
-            .iter()
-            .any(|event| event.kind != Kind::Message)
-    {
-        return 1;
-    }
-    let furthest = message
-        .events
-        .iter()
-        .map(|event| {
-            // The data says it whole, or ahead of where it was cut, or in
-            // the head of the artifact it was kept as. One that does not
-            // say counts as far as a message may go: it is not trusted
-            // short.
-            let head = || {
-                let head = leading(&event.data, "head")?;
-                leading(head.as_str()?, "hops")
-            };
-            leading(&event.data, "hops")
-                .or_else(head)
-                .and_then(|hops| hops.as_u64())
-                .unwrap_or(MAX_HOPS)
-        })
-        .max()
-        .unwrap_or(0);
-    furthest + 1
-}
-
-/// The field `name` of the JSON object `json` is, when it is whole
-/// ahead of where `json` may be cut short.
-fn leading(json: &str, name: &str) -> Option<Value> {
-    fn next<T: serde::de::DeserializeOwned>(
-        json: &str,
-    ) -> Option<(T, &str)> {
-        let mut values =
-            serde_json::Deserializer::from_str(json).into_iter::<T>();
-        let value = values.next()?.ok()?;
-        Some((value, &json[values.byte_offset()..]))
-    }
-    let mut rest = json.trim_start().strip_prefix('{')?;
-    loop {
-        let (key, after) = next::<String>(rest)?;
-        let (value, after) =
-            next::<Value>(after.trim_start().strip_prefix(':')?)?;
-        let after = after.trim_start();
-        // A number cut short reads as a shorter one: only a value the
-        // object goes on past is whole.
-        if !after.starts_with([',', '}']) {
-            return None;
-        }
-        if key == name {
-            return Some(value);
-        }
-        rest = after.strip_prefix(',')?;
-    }
 }
 
 /// `text`'s first line, cut to a sidebar row's length.

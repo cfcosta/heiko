@@ -105,6 +105,11 @@ struct Host {
     grants: Mutex<Vec<(String, Value)>>,
     /// Whether requests go out; else they fail, offline.
     online: AtomicBool,
+    /// Optional override for `heiko.agent-policy`: `None` uses the built-in
+    /// plugin, `Some(None)` disables it (fail-closed), `Some(Some(p))` injects
+    /// a custom or failing policy.
+    policy_override:
+        Mutex<Option<Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>>>>,
 }
 
 impl Host {
@@ -172,6 +177,15 @@ impl Env for Host {
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
         Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+    }
+
+    fn agent_policy(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
+        match self.policy_override.lock().unwrap().clone() {
+            Some(overridden) => overridden,
+            None => Some(crate::built_in_policy()),
+        }
     }
 
     fn grant<'a>(
@@ -1211,7 +1225,8 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
 #[hegel::test(test_cases = 60)]
 fn a_schedule_is_kept_from_a_minute_to_a_year_ahead(tc: hegel::TestCase) {
     use hegel::generators as gs;
-    use heiko_agents_host::schedule::{LONGEST, SHORTEST};
+    const SHORTEST: i64 = 60;
+    const LONGEST: i64 = 366 * 86_400;
     let way = tc.draw(gs::sampled_from(vec!["in", "on", "every"]));
     let ahead = if way == "on" {
         // A local time names a minute.
@@ -1453,4 +1468,116 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
         call(&f, "unschedule", json!({ "name": "recheck" })).unwrap(),
         "Nothing is scheduled as `recheck`."
     );
+}
+
+struct FailingPolicy;
+
+impl heiko_ui_plugin::agent_policy::AgentPolicy for FailingPolicy {
+    fn next_due<'a>(
+        &'a self,
+        _input: heiko_ui_plugin::agent_policy::ScheduleEvalInput,
+    ) -> HostFuture<'a, Result<i64, String>> {
+        Box::pin(async { Err("policy exploded".into()) })
+    }
+
+    fn validate_plan<'a>(
+        &'a self,
+        _input: heiko_ui_plugin::agent_policy::PlanInput,
+    ) -> HostFuture<
+        'a,
+        Result<heiko_ui_plugin::agent_policy::ValidatedPlan, String>,
+    > {
+        Box::pin(async { Err("policy exploded".into()) })
+    }
+
+    fn decide_delivery<'a>(
+        &'a self,
+        _input: heiko_ui_plugin::agent_policy::DeliveryInput,
+    ) -> HostFuture<
+        'a,
+        Result<heiko_ui_plugin::agent_policy::DeliveryDecision, String>,
+    > {
+        Box::pin(async { Err("policy exploded".into()) })
+    }
+
+    fn format_batch<'a>(
+        &'a self,
+        _input: heiko_ui_plugin::agent_policy::BatchInput,
+    ) -> HostFuture<
+        'a,
+        Result<heiko_ui_plugin::agent_policy::FormattedBatch, String>,
+    > {
+        Box::pin(async { Err("policy exploded".into()) })
+    }
+
+    fn hops_of<'a>(
+        &'a self,
+        _input: &'a str,
+    ) -> HostFuture<'a, Result<heiko_ui_plugin::agent_policy::HopCheck, String>>
+    {
+        Box::pin(async { Err("policy exploded".into()) })
+    }
+}
+
+/// Fail-closed invariant (ADR 0070): if no active plugin fills
+/// `heiko.agent-policy`, or the active policy errors, queued events are NEVER
+/// delivered (never bypassing caps/coalescing), scheduling is refused, and
+/// `overview()` surfaces `Status::Broken`.
+#[test]
+fn missing_or_failing_agent_policy_fails_closed() {
+    let f = Fixture::new();
+    // Enqueue a command while the policy is active, then disable the policy
+    // before the coalescing window elapses.
+    f.command("412");
+    assert_eq!(f.agent().queued, 1);
+
+    // 1) Disabled policy (`None`).
+    *f.host.policy_override.lock().unwrap() = Some(None);
+    f.clock.advance(60);
+    block_on_io(f.agents.tick());
+    assert!(
+        f.turns().is_empty(),
+        "disabled agent policy must never deliver queued events"
+    );
+    let agent = f.agent();
+    assert_eq!(agent.queued, 1);
+    assert!(
+        matches!(&agent.status, Status::Broken { error } if error.contains("heiko.agent-policy")),
+        "expected Status::Broken naming heiko.agent-policy, got {:?}",
+        agent.status
+    );
+    let plan_err = block_on_io(f.agents.schedule(
+        "greet",
+        heiko_agents_host::Plan {
+            name: "ping".into(),
+            note: "check".into(),
+            after: Some("5m".into()),
+            ..Default::default()
+        },
+    ))
+    .unwrap_err();
+    assert!(plan_err.contains("heiko.agent-policy"), "{plan_err}");
+
+    // 2) Broken policy (returns Err).
+    *f.host.policy_override.lock().unwrap() =
+        Some(Some(Arc::new(FailingPolicy)));
+    f.clock.advance(60);
+    block_on_io(f.agents.tick());
+    assert!(
+        f.turns().is_empty(),
+        "failing agent policy must never deliver queued events"
+    );
+    let agent = f.agent();
+    assert_eq!(agent.queued, 1);
+    assert!(
+        matches!(&agent.status, Status::Broken { error } if error.contains("policy exploded")),
+        "expected Status::Broken with policy error, got {:?}",
+        agent.status
+    );
+
+    // 3) Restoring the built-in policy delivers the still-queued event cleanly.
+    *f.host.policy_override.lock().unwrap() = None;
+    block_on_io(f.agents.tick());
+    assert_eq!(f.turns().len(), 1);
+    assert_eq!(f.agent().queued, 0);
 }
