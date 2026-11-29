@@ -1176,13 +1176,14 @@ type Ask = (
 /// Where a hook sends what it asks in the run's conversation.
 type Asks = tokio::sync::mpsc::Sender<Ask>;
 
-/// Runs `hook`, asking in `view`'s conversation what it asks there
-/// meanwhile, one at a time: the conversation is the run's, which only
-/// `rewrite_context` holds.
+/// Runs `hook`, asking in `conversation` what it asks there meanwhile,
+/// one at a time, slicing from `transcript` (which advances as
+/// `Trigger::Overflow` cascades across rewriters).
 async fn in_conversation<F: std::future::Future>(
     hook: F,
     asked: &mut tokio::sync::mpsc::Receiver<Ask>,
-    view: &ContextView<'_>,
+    transcript: &[Message],
+    conversation: &dyn heiko_agent::plugin::Conversation,
     ctx: &PluginCtx,
 ) -> F::Output {
     tokio::pin!(hook);
@@ -1191,11 +1192,10 @@ async fn in_conversation<F: std::future::Future>(
             biased;
             output = &mut hook => return output,
             Some((first, message, reply)) = asked.recv() => {
-                let first = first.min(view.transcript.len());
-                let mut input = view.transcript[..first].to_vec();
+                let first = first.min(transcript.len());
+                let mut input = transcript[..first].to_vec();
                 input.push(message);
-                let answer = view
-                    .conversation
+                let answer = conversation
                     .ask(&input, ctx)
                     .await
                     .map_err(|error| error.to_string());
@@ -1203,6 +1203,12 @@ async fn in_conversation<F: std::future::Future>(
             }
         }
     }
+}
+
+/// Estimated tokens remaining after rewriting `before` into `after`,
+/// starting from `tokens`.
+fn tokens_after(tokens: u64, before: &[Message], after: &[Message]) -> u64 {
+    heiko_agent::context::estimate_tokens_after_rewrite(tokens, before, after)
 }
 
 /// Adds what a plugin's `start` answered to `plan`: its texts after the
@@ -1548,31 +1554,44 @@ impl PluginRun for LuauRun {
         {
             return Ok(None);
         }
-        let mut input = json!({
-            "trigger": view.trigger,
-            "turn": view.turn,
-            "tokens": view.tokens,
-            "messages": crate::rewrite::summary(view.transcript),
-        });
-        // Left out when the model's is not known, so it is `nil` in Luau.
-        if let Some(window) = view.window {
-            input["window"] = json!(window);
-        }
+        let mut tokens = view.tokens;
+        let mut combined: Option<Rewrite> = None;
+        let mut cascaded: Vec<String> = Vec::new();
         // What a hook asks in the run's conversation (`infer{
         // conversation }`), asked here, which holds it.
         let (asks, mut asked) = tokio::sync::mpsc::channel(8);
         // Why the plugins that failed did: the run hears it when none
         // rewrites, as a failed overflow's error.
         let mut failed = Vec::new();
-        // The first plugin that rewrites wins.
+        // On non-overflow triggers, the first plugin that rewrites wins.
+        // On `Trigger::Overflow`, if a rewrite still leaves estimated
+        // tokens at or above the model's context window, subsequent
+        // rewriters receive the updated transcript until the overflow
+        // is resolved or no rewriters remain (ADR 0068).
         for active in inner.active().iter() {
+            if !active.loaded.declaration.hooks.rewrite_context {
+                continue;
+            }
+            let current: &[Message] = combined
+                .as_ref()
+                .map_or(view.transcript, |rewrite| rewrite.messages.as_slice());
+            let mut input = json!({
+                "trigger": view.trigger,
+                "turn": view.turn,
+                "tokens": tokens,
+                "messages": crate::rewrite::summary(current),
+            });
+            // Left out when the model's is not known, so it is `nil` in Luau.
+            if let Some(window) = view.window {
+                input["window"] = json!(window);
+            }
             let hook = Hook::RewriteContext;
             let reach = inner.reach_asking(
                 active,
                 ctx,
-                Some(view.transcript),
+                Some(current),
                 Some(asks.clone()),
-                Some(view.transcript),
+                Some(current),
             );
             let ready = {
                 let mut state = self.state.lock().await;
@@ -1580,7 +1599,7 @@ impl PluginRun for LuauRun {
                     .ready_hook(
                         active,
                         &hook,
-                        input.clone(),
+                        input,
                         &mut state,
                         ctx,
                         reach,
@@ -1591,9 +1610,14 @@ impl PluginRun for LuauRun {
             let Some(ready) = ready else {
                 continue;
             };
-            let outcome =
-                in_conversation(ready.run(active, &hook), &mut asked, view, ctx)
-                    .await;
+            let outcome = in_conversation(
+                ready.run(active, &hook),
+                &mut asked,
+                current,
+                view.conversation,
+                ctx,
+            )
+            .await;
             let name = &active.loaded.declaration.name;
             if let Some(error) = &outcome.error {
                 failed.push(format!("{name}: {error}"));
@@ -1609,12 +1633,34 @@ impl PluginRun for LuauRun {
                 continue;
             }
             match crate::rewrite::rebuild(
-                view.transcript,
+                current,
                 &answer["rewrite"],
                 name,
                 ctx.now(),
             ) {
-                Ok(Some(rewrite)) => return Ok(Some(rewrite)),
+                Ok(Some(mut rewrite)) => {
+                    let next_tokens =
+                        tokens_after(tokens, current, &rewrite.messages);
+                    let drops = combined
+                        .as_ref()
+                        .is_some_and(|prev| prev.drops_conversation)
+                        || rewrite.drops_conversation;
+                    cascaded.push(name.clone());
+                    if cascaded.len() > 1
+                        && let Some(obj) = rewrite.details.as_object_mut()
+                    {
+                        obj.insert("cascaded".into(), json!(cascaded));
+                    }
+                    rewrite.drops_conversation = drops;
+                    tokens = next_tokens;
+                    combined = Some(rewrite);
+                    let resolved = view.trigger
+                        != heiko_agent::plugin::Trigger::Overflow
+                        || view.window.is_none_or(|w| tokens < w);
+                    if resolved {
+                        break;
+                    }
+                }
                 Ok(None) => {}
                 Err(error) => {
                     failed.push(format!("{name}: {error}"));
@@ -1626,6 +1672,9 @@ impl PluginRun for LuauRun {
                     .await;
                 }
             }
+        }
+        if let Some(rewrite) = combined {
+            return Ok(Some(rewrite));
         }
         if failed.is_empty() {
             return Ok(None);

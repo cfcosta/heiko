@@ -66,7 +66,7 @@ use crate::{
     agent::Compacted,
     context::{
         estimate_context_tokens,
-        estimate_message_tokens,
+        estimate_tokens_after_rewrite,
         is_context_overflow,
     },
     error::describe,

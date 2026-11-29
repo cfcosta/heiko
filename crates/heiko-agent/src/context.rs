@@ -134,6 +134,45 @@ pub fn estimate_context_tokens(messages: &[Message]) -> u64 {
     }
 }
 
+/// Estimated context tokens after rewriting `before` into `after`,
+/// starting from `tokens`.
+///
+/// When `after` shrinks relative to `before`:
+/// - If `tokens <= size(before)`, subtracts the character-estimated
+///   reduction `(tokens + size(after)).saturating_sub(size(before))`.
+/// - If `tokens > size(before)` (e.g. a reported usage anchor higher
+///   than the character estimate due to dense tokens or cached prompt
+///   overhead), scales `tokens` proportionally
+///   (`ceil(tokens * size(after) / size(before))`) so full compaction
+///   does not leave phantom tokens above the context window.
+///
+/// Both branches meet continuously at `tokens == size(before)` (where
+/// both equal `size(after)`). When `after` does not shrink, adds the
+/// character-estimated growth.
+pub fn estimate_tokens_after_rewrite(
+    tokens: u64,
+    before: &[Message],
+    after: &[Message],
+) -> u64 {
+    let size = |messages: &[Message]| -> u64 {
+        messages.iter().map(estimate_message_tokens).sum()
+    };
+    let before_size = size(before);
+    let after_size = size(after);
+    if after_size < before_size && before_size > 0 {
+        let subtracted = tokens
+            .saturating_add(after_size)
+            .saturating_sub(before_size);
+        let scaled = u128::from(tokens) * u128::from(after_size);
+        let proportional =
+            u64::try_from(scaled.div_ceil(u128::from(before_size)))
+                .unwrap_or(u64::MAX);
+        subtracted.min(proportional)
+    } else {
+        tokens.saturating_add(after_size.saturating_sub(before_size))
+    }
+}
+
 /// Whether a failed response failed because its input did not fit the
 /// model's context window (OpenAI's wordings, from pi's `overflow.ts`).
 pub fn is_context_overflow(message: &AssistantMessage) -> bool {
@@ -151,4 +190,44 @@ pub fn is_context_overflow(message: &AssistantMessage) -> bool {
     ]
     .iter()
     .any(|pattern| error.contains(pattern))
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ai::message::{Message, UserContent, UserMessage};
+
+    use super::*;
+
+    fn user(text: &str) -> Message {
+        Message::User(UserMessage {
+            content: UserContent::Text(text.to_owned()),
+            timestamp: 0,
+        })
+    }
+
+    /// Regression pin (discovered by Hegel overflow cascade model): when
+    /// reported `tokens` exceeds the character estimate of `before` (e.g.
+    /// provider usage includes cached prompt overhead or dense tokens),
+    /// compacting `before` down to a tiny `after` must scale down
+    /// proportionally rather than leaving phantom tokens above the window.
+    #[test]
+    fn tokens_after_rewrite_scales_down_without_phantom_tokens() {
+        let before = [user(&"a".repeat(400_000)), user("tail")];
+        let after = [user("summary"), user("tail")];
+        let before_est: u64 = before.iter().map(estimate_message_tokens).sum();
+        // Reported usage is 2x the char estimate (200k vs 100k).
+        let reported = before_est * 2;
+        let remaining =
+            estimate_tokens_after_rewrite(reported, &before, &after);
+        assert!(
+            remaining < 100,
+            "compacting to two short messages should leave <100 tokens, got {remaining}"
+        );
+        // When reported usage is lower than the char estimate, subtracting
+        // the removed char estimate preserves the tighter estimate.
+        let half_before = [user(&"first ".repeat(20_000)), user(&"second ".repeat(20_000))];
+        let half_after = [user("summary"), user(&"second ".repeat(20_000))];
+        let tight = estimate_tokens_after_rewrite(40_000, &half_before, &half_after);
+        assert!(tight < 20_000, "tight usage anchor should drop by removed chars: {tight}");
+    }
 }

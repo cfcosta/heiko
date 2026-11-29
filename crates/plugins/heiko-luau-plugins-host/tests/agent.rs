@@ -2102,3 +2102,415 @@ return heiko.plugin { uses = { tools = { "exec_command" } },
     assert_eq!(outcome.text, "done");
     assert_eq!(tool_results(&llm), vec![("ran \"ls\"".to_owned(), false)]);
 }
+
+/// On `Trigger::Overflow`, when a Luau rewriter shrinks the transcript
+/// but leaves estimated tokens at or above the model's context window,
+/// subsequent Luau rewriters receive the updated transcript and updated
+/// token estimate until the overflow is resolved (ADR 0068).
+#[test]
+fn overflow_rewrite_cascades_across_luau_plugins_until_under_window() {
+    let model_id = heiko_ai::model::models()
+        .iter()
+        .min_by_key(|m| m.context_window)
+        .expect("at least one known model")
+        .id
+        .clone();
+    let window = heiko_ai::model::find(&model_id).unwrap().context_window;
+    let still_over = (window as usize) * 5;
+    let big = "a".repeat(still_over + 2048);
+
+    // Stage 1: trims the oversized tool result slightly, still >= window.
+    let pruner = format!(
+        r#"
+local heiko = require("heiko")
+return heiko.plugin {{
+  rewrite_context = function(view, model)
+    if view.trigger ~= "overflow" then return nil end
+    model.calls = (model.calls or 0) + 1
+    model.tokens_seen = view.tokens
+    local keep = {{}}
+    local texts = {{}}
+    for _, m in ipairs(view.messages) do
+      table.insert(keep, m.index)
+      if m.role == "toolResult" and m.index < #view.messages then
+        table.insert(texts, {{ index = m.index, text = string.rep("x", {still_over}) }})
+      end
+    end
+    return heiko.rewrite {{ keep = keep, texts = texts, drops_conversation = false }}
+  end,
+}}
+"#
+    );
+    // Stage 2: compacts down under the window, drops_conversation = true.
+    let compactor = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  rewrite_context = function(view, model)
+    if view.trigger ~= "overflow" then return nil end
+    model.calls = (model.calls or 0) + 1
+    model.tokens_seen = view.tokens
+    model.msg_count = #view.messages
+    -- Verify we saw Stage 1's rewritten text, not the original 'a's.
+    local saw_pruned = false
+    for _, m in ipairs(view.messages) do
+      if m.role == "toolResult" and m.index < #view.messages then
+        saw_pruned = string.sub(m.text or "", 1, 4) == "xxxx"
+      end
+    end
+    model.saw_pruned = saw_pruned
+    return heiko.rewrite {
+      keep = { #view.messages },
+      insert = { { before = #view.messages, text = "summary" } },
+      drops_conversation = true,
+    }
+  end,
+}
+"#;
+    // Stage 3: must NOT be invoked once Stage 2 resolves the overflow.
+    let unused = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  rewrite_context = function(view, model)
+    if view.trigger ~= "overflow" then return nil end
+    model.calls = (model.calls or 0) + 1
+    return nil
+  end,
+}
+"#;
+
+    let llm = ScriptedModel::new()
+        .turn(move |t| t.tool_call("exec_command", json!({ "cmd": big })))
+        .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
+        .turn(|t| t.error("context_length_exceeded", "too long"))
+        .turn(|t| t.text("recovered"));
+    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let plugins = LuauPlugins::new(
+        vec![
+            active("pruner", &pruner),
+            active("compactor", compactor),
+            active("unused", unused),
+        ],
+        json!({ "kind": "main", "repo": "r", "model": model_id }),
+        None,
+    );
+    let agent = Agent::new(llm.clone())
+        .model(&model_id)
+        .tool(ExecCommand)
+        .plugin(plugins);
+    let outcome = block_on_io(agent.run("go", &store)).unwrap();
+    assert_eq!(outcome.text, "recovered");
+
+    let recs = records(&store, &outcome.run);
+    let last_state = |who: &str| {
+        recs.iter().rev().find_map(|r| match r {
+            Record::State { plugin, state } if plugin == who => {
+                Some(state.clone())
+            }
+            _ => None,
+        })
+    };
+    let pruner_state = last_state("pruner").expect("pruner ran");
+    let compactor_state = last_state("compactor").expect("compactor ran");
+    assert_eq!(pruner_state["calls"], json!(1));
+    assert_eq!(compactor_state["calls"], json!(1));
+    assert_eq!(compactor_state["saw_pruned"], json!(true));
+    assert!(
+        compactor_state["tokens_seen"].as_u64().unwrap()
+            < pruner_state["tokens_seen"].as_u64().unwrap(),
+        "compactor should see reduced token estimate from pruner: \
+         pruner={} compactor={}",
+        pruner_state["tokens_seen"],
+        compactor_state["tokens_seen"]
+    );
+    assert!(
+        last_state("unused")
+            .and_then(|s| s.get("calls").cloned())
+            .is_none(),
+        "stage 3 must not run on overflow after stage 2 resolved it: {:?}",
+        last_state("unused")
+    );
+}
+
+/// If an earlier Luau rewriter produced a valid partial rewrite during
+/// `Trigger::Overflow` and a later rewriter fails, the partial rewrite
+/// is preserved rather than discarded as an error (ADR 0068).
+#[test]
+fn overflow_cascade_keeps_partial_rewrite_if_later_plugin_errors() {
+    let model_id = heiko_ai::model::models()
+        .iter()
+        .min_by_key(|m| m.context_window)
+        .expect("at least one known model")
+        .id
+        .clone();
+    let window = heiko_ai::model::find(&model_id).unwrap().context_window;
+    let still_over = (window as usize) * 5;
+    let big = "a".repeat(still_over + 2048);
+
+    let pruner = format!(
+        r#"
+local heiko = require("heiko")
+return heiko.plugin {{
+  rewrite_context = function(view, model)
+    if view.trigger ~= "overflow" then return nil end
+    model.ran = true
+    local keep = {{}}
+    local texts = {{}}
+    for _, m in ipairs(view.messages) do
+      table.insert(keep, m.index)
+      if m.role == "toolResult" and m.index < #view.messages then
+        table.insert(texts, {{ index = m.index, text = string.rep("p", {still_over}) }})
+      end
+    end
+    return heiko.rewrite {{ keep = keep, texts = texts }}
+  end,
+}}
+"#
+    );
+    let broken = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  rewrite_context = function(view)
+    if view.trigger ~= "overflow" then return nil end
+    error("compactor crashed")
+  end,
+}
+"#;
+
+    let llm = ScriptedModel::new()
+        .turn(move |t| t.tool_call("exec_command", json!({ "cmd": big })))
+        .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
+        .turn(|t| t.error("context_length_exceeded", "too long"))
+        .turn(|t| t.text("survived"));
+    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let plugins = LuauPlugins::new(
+        vec![active("pruner", &pruner), active("broken", broken)],
+        json!({ "kind": "main", "repo": "r", "model": model_id }),
+        None,
+    );
+    let agent = Agent::new(llm.clone())
+        .model(&model_id)
+        .tool(ExecCommand)
+        .plugin(plugins);
+    let outcome = block_on_io(agent.run("go", &store)).unwrap();
+    assert_eq!(outcome.text, "survived");
+
+    // The retried request contains pruner's partial rewrite, not original 'a's.
+    let retry_req = llm.requests().last().unwrap().clone();
+    assert!(
+        retry_req.transcript.iter().any(|m| match m {
+            Message::ToolResult(r) => r.content.iter().any(|b| match b {
+                heiko_ai::message::InputBlock::Text(t) => {
+                    t.text.starts_with("pppp")
+                }
+                _ => false,
+            }),
+            _ => false,
+        }),
+        "partial rewrite should be sent on retry despite later plugin error"
+    );
+}
+
+/// Property model: for arbitrary chains of Luau rewriters (no-op,
+/// partial shrink, full compact, error) under `Trigger::Overflow` vs
+/// `Trigger::TurnEnd`, `LuauRun::rewrite_context` matches the oracle:
+/// - `TurnEnd` stops after the first plugin that rewrites.
+/// - `Overflow` cascades in order until estimated tokens drop below
+///   `window` or plugins are exhausted, passing updated transcript/tokens
+///   to each subsequent plugin.
+/// - Partial rewrites survive later plugin errors.
+#[hegel::test(test_cases = 18)]
+fn overflow_rewrite_cascade_property_model(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Kind {
+        NoOp,
+        Partial,
+        Full,
+        Fail,
+    }
+
+    let model_id = heiko_ai::model::models()
+        .iter()
+        .min_by_key(|m| m.context_window)
+        .expect("at least one known model")
+        .id
+        .clone();
+    let window = heiko_ai::model::find(&model_id).unwrap().context_window;
+    let still_over = (window as usize) * 5;
+    let initial_big = still_over + 4096;
+
+    let is_overflow: bool = tc.draw(gs::booleans());
+    let chain_len: usize = tc.draw(gs::integers().min_value(1).max_value(4));
+    let mut chain = Vec::with_capacity(chain_len);
+    for _ in 0..chain_len {
+        let kind = match tc.draw(gs::integers::<u8>().min_value(0).max_value(3))
+        {
+            0 => Kind::NoOp,
+            1 => Kind::Partial,
+            2 => Kind::Full,
+            _ => Kind::Fail,
+        };
+        chain.push(kind);
+    }
+    let mut plugins_vec = Vec::new();
+    let trigger_str = if is_overflow { "overflow" } else { "turn_end" };
+    for (idx, kind) in chain.iter().enumerate() {
+        let name = format!("p{idx}");
+        // Each partial shrink reduces size by 256 chars so it always
+        // changes the message while remaining >= window.
+        let partial_len = still_over + 2048 - idx * 256;
+        let source = match kind {
+            Kind::NoOp => format!(
+                r#"
+local heiko = require("heiko")
+return heiko.plugin {{
+  rewrite_context = function(view, model)
+    if view.trigger ~= "{trigger_str}" then return nil end
+    model.ran = (model.ran or 0) + 1
+    return nil
+  end,
+}}
+"#
+            ),
+            Kind::Partial => format!(
+                r#"
+local heiko = require("heiko")
+return heiko.plugin {{
+  rewrite_context = function(view, model)
+    if view.trigger ~= "{trigger_str}" then return nil end
+    model.ran = (model.ran or 0) + 1
+    local keep, texts = {{}}, {{}}
+    for _, m in ipairs(view.messages) do
+      table.insert(keep, m.index)
+      if m.role == "toolResult" and m.index < #view.messages then
+        table.insert(texts, {{ index = m.index, text = string.rep("s", {partial_len}) }})
+      end
+    end
+    return heiko.rewrite {{ keep = keep, texts = texts, drops_conversation = false }}
+  end,
+}}
+"#
+            ),
+            Kind::Full => format!(
+                r#"
+local heiko = require("heiko")
+return heiko.plugin {{
+  rewrite_context = function(view, model)
+    if view.trigger ~= "{trigger_str}" then return nil end
+    model.ran = (model.ran or 0) + 1
+    return heiko.rewrite {{
+      keep = {{ #view.messages }},
+      insert = {{ {{ before = #view.messages, text = "compact" }} }},
+      drops_conversation = true,
+    }}
+  end,
+}}
+"#
+            ),
+            Kind::Fail => format!(
+                r#"
+local heiko = require("heiko")
+return heiko.plugin {{
+  rewrite_context = function(view, model)
+    if view.trigger ~= "{trigger_str}" then return nil end
+    model.ran = (model.ran or 0) + 1
+    error("boom")
+  end,
+}}
+"#
+            ),
+        };
+        plugins_vec.push(active(&name, &source));
+    }
+
+    // Oracle: which plugin indices should be invoked?
+    let mut expected_ran = Vec::new();
+    let mut any_rewrote = false;
+    for (idx, kind) in chain.iter().enumerate() {
+        expected_ran.push(idx);
+        match kind {
+            Kind::NoOp | Kind::Fail => {}
+            Kind::Partial => {
+                any_rewrote = true;
+                if !is_overflow {
+                    break;
+                }
+            }
+            Kind::Full => {
+                any_rewrote = true;
+                break;
+            }
+        }
+    }
+
+    let big = "a".repeat(initial_big);
+    let llm = if is_overflow {
+        ScriptedModel::new()
+            .turn(move |t| t.tool_call("exec_command", json!({ "cmd": big })))
+            .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
+            .turn(|t| t.error("context_length_exceeded", "too long"))
+            .turn(|t| t.text("ok"))
+    } else {
+        ScriptedModel::new()
+            .turn(move |t| t.tool_call("exec_command", json!({ "cmd": big })))
+            .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
+            .turn(|t| t.text("ok"))
+    };
+    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let plugins = LuauPlugins::new(
+        plugins_vec,
+        json!({ "kind": "main", "repo": "r", "model": model_id }),
+        None,
+    );
+    let agent = Agent::new(llm.clone())
+        .model(&model_id)
+        .tool(ExecCommand)
+        .plugin(plugins);
+    let (outcome, events) = block_on_io(async {
+        let mut run = agent.start("go", &store);
+        let events: Vec<RunEvent> = run.events().collect().await;
+        let outcome = run.outcome().await.unwrap();
+        (outcome, events)
+    });
+
+    // On overflow with no rewriter succeeding, the run ends in error;
+    // otherwise it recovers/finishes cleanly.
+    if is_overflow && !any_rewrote {
+        assert!(
+            matches!(outcome.stop, heiko_agent::event::StopReason::Error(_)),
+            "expected error stop, got {:?}",
+            outcome.stop
+        );
+    } else {
+        assert_eq!(outcome.text, "ok");
+    }
+
+    let rewrote_event = events
+        .iter()
+        .any(|e| matches!(e, RunEvent::ContextRewritten { .. }));
+    assert_eq!(rewrote_event, any_rewrote);
+
+    if is_overflow {
+        let recs = records(&store, &outcome.run);
+        for (idx, kind) in chain.iter().enumerate() {
+            if matches!(kind, Kind::Fail) {
+                continue;
+            }
+            let name = format!("p{idx}");
+            let ran = recs.iter().any(|r| {
+                matches!(
+                    r,
+                    Record::State { plugin, state }
+                        if plugin == &name && state["ran"] == json!(1)
+                )
+            });
+            assert_eq!(
+                ran,
+                expected_ran.contains(&idx),
+                "plugin {name} (kind={kind:?}) ran={ran}, expected={} in chain {chain:?}",
+                expected_ran.contains(&idx)
+            );
+        }
+    }
+}

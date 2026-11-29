@@ -76,15 +76,9 @@ pub(super) fn check_rewrite(
 }
 
 /// The context's size after a rewrite from `before` to `after`, from
-/// its size `tokens` before: less what the rewrite removed, by the
-/// characters' estimate. Not [`estimate_context_tokens`] of `after`:
-/// that anchors on the last kept assistant message's usage, which still
-/// counts everything the rewrite removed before it.
+/// its size `tokens` before.
 fn tokens_after(tokens: u64, before: &[Message], after: &[Message]) -> u64 {
-    let size = |messages: &[Message]| -> u64 {
-        messages.iter().map(estimate_message_tokens).sum()
-    };
-    (tokens + size(after)).saturating_sub(size(before))
+    estimate_tokens_after_rewrite(tokens, before, after)
 }
 
 /// Where each message of `after` comes from: `Some(i)` for one equal to
