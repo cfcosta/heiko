@@ -1,0 +1,857 @@
+//! Per-run actor/mailbox orchestration, hook execution, and state persistence.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use heiko_agent::{
+    plugin::PluginCtx,
+    tool::RunId,
+};
+use heiko_ai::message::{AssistantMessage, Message};
+
+use super::{
+    Active,
+    Failures,
+    Inner,
+    MAX_FAILURES,
+    RunState,
+    count_failure,
+    failed,
+    failures_of,
+    hooks::hook_name,
+    is_off,
+    now,
+    reach::RunReach,
+};
+use crate::{
+    Record,
+    actor::{Actor, Ended},
+    mailbox::{Keep, Mailbox},
+    runtime::{Context, Hook, NoReach, Outcome, Reach},
+};
+
+impl Inner {
+    pub(super) fn run_state(&self, run: &RunId) -> Arc<tokio::sync::Mutex<RunState>> {
+        self.runs
+            .lock()
+            .expect("not poisoned")
+            .entry(run.clone())
+            .or_default()
+            .clone()
+    }
+
+    /// The versions as last taken.
+    pub(super) fn active(&self) -> Arc<Vec<Active>> {
+        self.active.lock().expect("not poisoned").clone()
+    }
+
+    /// Takes the versions active now.
+    pub(super) async fn refresh(&self) {
+        let now = Arc::new(self.versions.now().await);
+        *self.active.lock().expect("not poisoned") = now;
+    }
+
+    /// Plugin `name`'s version now, if it is active.
+    pub(super) fn plugin(&self, name: &str) -> Option<Active> {
+        self.active()
+            .iter()
+            .find(|active| active.loaded.declaration.name == name)
+            .cloned()
+    }
+
+    /// What `active`'s run hooks reach (ADR 0050): the model and the decider,
+    /// when its `uses` names them, charged to the run, and the run's
+    /// conversation, `transcript`, where the hook has it and `uses`
+    /// names it; else nothing.
+    /// What `ctx.files` and `ctx.blobs` reach for `active`, with
+    /// `uses.files`: its folders, the run's workspace, its package when it
+    /// is one of heiko's own, and its blobs in the run's repository.
+    pub(super) fn files_of(&self, active: &Active) -> Option<Arc<crate::files::Files>> {
+        let uses = &active.loaded.declaration.uses;
+        if uses.files.is_empty() {
+            return None;
+        }
+        let name = &active.loaded.declaration.name;
+        let blobs = self
+            .blobs
+            .as_ref()
+            .zip(self.run["repo"].as_str())
+            .map(|(root, repo)| crate::files::blobs_dir(root, name, repo));
+        let files = crate::files::Files::new(
+            &uses.files,
+            self.workspace.clone(),
+            blobs,
+        )
+        .writing(&uses.writes)
+        .with_package(crate::runtime::package_dir(name))
+        .with_skills(self.skills.clone())
+        .with_repository(self.repository.clone());
+        Some(Arc::new(match &self.data {
+            Some(data) => files.with_data(data.clone()),
+            None => files,
+        }))
+    }
+
+    pub(super) fn reach(
+        &self,
+        active: &Active,
+        ctx: &PluginCtx,
+        transcript: Option<&[Message]>,
+    ) -> Arc<dyn Reach> {
+        self.reach_asking(active, ctx, transcript, None, None)
+    }
+
+    /// [`Self::reach`], with `ctx.files` too when `uses.files` names
+    /// folders: for `start`, `after_tool_result`, `rewritten`, `turn_end`
+    /// and `run_end`.
+    pub(super) fn reach_with_files(
+        &self,
+        active: &Active,
+        ctx: &PluginCtx,
+    ) -> Arc<dyn Reach> {
+        self.reach_with_files_and(active, ctx, None)
+    }
+
+    /// [`Self::reach_with_files`], `ctx.transcript()` giving `transcript`
+    /// with `uses.transcript`: what a rewrite replaced, in `rewritten`,
+    /// and the run's conversation, in `run_end`.
+    pub(super) fn reach_with_files_and(
+        &self,
+        active: &Active,
+        ctx: &PluginCtx,
+        transcript: Option<&[Message]>,
+    ) -> Arc<dyn Reach> {
+        self.reach_asking(active, ctx, transcript, None, None)
+    }
+
+    /// [`Self::reach`], `infer` asking in the run's own conversation
+    /// through `conversation` too, and `ctx.measure` sizing rewrites of
+    /// `rewriting` (`rewrite_context`, which holds them), wrapped with
+    /// `ctx.files` whenever `uses.files` names folders.
+    pub(super) fn reach_asking(
+        &self,
+        active: &Active,
+        ctx: &PluginCtx,
+        transcript: Option<&[Message]>,
+        conversation: Option<Asks>,
+        rewriting: Option<&[Message]>,
+    ) -> Arc<dyn Reach> {
+        let uses = &active.loaded.declaration.uses;
+        let transcript = transcript
+            .filter(|_| uses.transcript)
+            .map(|transcript| Arc::from(transcript.to_vec()));
+        let base: Arc<dyn Reach> = if !uses.infer
+            && !uses.decide
+            && !uses.archive
+            && !uses.chats
+            && transcript.is_none()
+            && rewriting.is_none()
+        {
+            Arc::new(NoReach)
+        } else {
+            Arc::new(RunReach {
+                plugin: ctx.clone(),
+                decide: self.decide.clone(),
+                named: uses.model.clone(),
+                run_model: self.run["model"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+                transcript,
+                conversation: conversation.filter(|_| uses.infer),
+                rewriting: rewriting
+                    .map(|messages| Arc::from(messages.to_vec())),
+                archive: self.archive.clone(),
+                chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
+                repo: self.run["repo"].as_str().map(str::to_owned),
+            })
+        };
+        match self.files_of(active) {
+            Some(files) => Arc::new(crate::runtime::WithFiles {
+                reach: base,
+                files,
+            }),
+            None => base,
+        }
+    }
+
+    fn context(
+        &self,
+        run: &RunId,
+        state: &RunState,
+        active: &Active,
+    ) -> Context {
+        let mut info = self.run.clone();
+        if let Some(info) = info.as_object_mut() {
+            info.insert("id".into(), json!(run.0.as_ref()));
+            info.insert("turn".into(), json!(state.turn));
+            // As an action of the run sees them: the run goes on, and
+            // whether the decider answers.
+            info.insert("live".into(), json!(true));
+            info.insert("decide".into(), json!(self.decide.is_some()));
+        }
+        let name = &active.loaded.declaration.name;
+        Context {
+            run: info,
+            now: now(),
+            settings: active.settings.clone(),
+            state: Value::Null,
+            secrets: self
+                .config
+                .as_deref()
+                .map(|config| crate::runtime::secrets_of(config, name)),
+            store: None,
+            job: None,
+        }
+    }
+
+    /// `active`'s store in the run's repository, when it uses one.
+    async fn store_of(
+        &self,
+        active: &Active,
+    ) -> Option<crate::runtime::StoreRef> {
+        let declaration = &active.loaded.declaration;
+        if !declaration.uses.store {
+            return None;
+        }
+        let repo = self.run["repo"].as_str()?;
+        let stores = self.stores.as_ref()?;
+        match stores.of(&declaration.name, repo).await {
+            Ok(store) => Some(crate::runtime::StoreRef(store)),
+            Err(error) => {
+                eprintln!("{}'s store in {repo}: {error}", declaration.name);
+                None
+            }
+        }
+    }
+
+    pub(super) fn off(&self, state: &RunState, name: &str) -> bool {
+        is_off(state, name)
+    }
+}
+
+impl Inner {
+    /// Calls `hook` of `active`, dropping `shared`'s lock while the hook runs
+    /// so concurrent tool calls and UI actions on the same run are never
+    /// blocked on awaited I/O.
+    pub(super) async fn call_unlocked(
+        &self,
+        active: &Active,
+        hook: Hook,
+        input: Value,
+        shared: &tokio::sync::Mutex<RunState>,
+        ctx: &PluginCtx,
+        reach: Arc<dyn Reach>,
+    ) -> Option<Value> {
+        let ready = {
+            let mut state = shared.lock().await;
+            self.ready_hook(active, &hook, input, &mut state, ctx, reach, None)
+                .await?
+        };
+        let outcome = ready.run(active, &hook).await;
+        let mut state = shared.lock().await;
+        self.apply(active, &hook, outcome, &mut state, ctx).await
+    }
+
+    /// `hook` of `active` made ready to run, from what it needs of the
+    /// run's state: `None` when its plugin is off or has no such hook.
+    /// For a tool's `call`, the call's id is `ctx.run.call`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn ready_hook(
+        &self,
+        active: &Active,
+        hook: &Hook,
+        input: Value,
+        state: &mut RunState,
+        ctx: &PluginCtx,
+        reach: Arc<dyn Reach>,
+        call: Option<&str>,
+    ) -> Option<ReadyHook> {
+        let name = &active.loaded.declaration.name;
+        if self.off(state, name)
+            || !hook.declared_in(&active.loaded.declaration)
+        {
+            return None;
+        }
+        let mut context = self.context(&ctx.run, state, active);
+        context.store = self.store_of(active).await;
+        if let (Some(call), Some(run)) = (call, context.run.as_object_mut()) {
+            run.insert("call".into(), json!(call));
+        }
+        let started = std::time::Instant::now();
+        let mailbox = match self.mailbox(active, state, ctx).await {
+            Ok(mailbox) => mailbox,
+            Err(error) => {
+                return Some(ReadyHook::Failed(failed_outcome(error, started)));
+            }
+        };
+        let env = json!({
+            "run": context.run,
+            "now": context.now,
+            "settings": context.settings,
+            "models": crate::runtime::plan_models(),
+        });
+        let limit = hook.limit_for(&active.loaded.declaration);
+        if hook.draws() {
+            let input = (!matches!(hook, Hook::View)).then_some(input);
+            return Some(ReadyHook::Draw {
+                mailbox,
+                input,
+                env,
+                limit,
+                started,
+            });
+        }
+        // `run_end` runs however the run ended, stopped by the person
+        // too: what it lets go of goes, the run's cancel or not; an
+        // action called in the run carries out what the person did.
+        let cancel = match hook {
+            Hook::RunEnd | Hook::Action(_) => {
+                tokio_util::sync::CancellationToken::new()
+            }
+            _ => ctx.cancel.child_token(),
+        };
+        let executor = Box::new(crate::runtime::Executor::new(
+            &active.loaded,
+            &context,
+            reach,
+        ));
+        // What `start` leaves shows after the message the run started on,
+        // in history as live.
+        let place = matches!(hook, Hook::Start)
+            .then_some(heiko_ui_plugin::PLACE_MESSAGE);
+        Some(ReadyHook::Call {
+            mailbox,
+            input,
+            env,
+            executor,
+            limit,
+            cancel,
+            place,
+            started,
+        })
+    }
+
+    /// `active`'s mailbox in the run, made from the model the run
+    /// inherits the first time, and again on a new version of the plugin
+    /// once no hook of it is under way.
+    async fn mailbox(
+        &self,
+        active: &Active,
+        state: &mut RunState,
+        ctx: &PluginCtx,
+    ) -> Result<Arc<Mailbox>, String> {
+        let name = active.loaded.declaration.name.clone();
+        let model = match state.mailboxes.get(&name) {
+            Some((digest, mailbox)) => {
+                if *digest == active.loaded.digest
+                    || !mailbox.waiting().await?.is_empty()
+                {
+                    return Ok(mailbox.clone());
+                }
+                mailbox.model().await?
+            }
+            None => state
+                .models
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| json!({})),
+        };
+        // A journal left open is taken again by the version that kept it;
+        // another starts from the run's last model, and closes it.
+        let journal = state.journals.remove(&name);
+        let (replay, model) = match journal {
+            Some(journal) if journal.digest == active.loaded.digest => {
+                let model = journal.model.clone();
+                (Some(journal), model)
+            }
+            Some(_) => {
+                ctx.publish(&Record::Quiet {
+                    plugin: name.clone(),
+                })
+                .await;
+                (None, model)
+            }
+            None => (None, model),
+        };
+        // Making a VM loads the plugin's modules, and a replay takes its
+        // steps again: both on a thread that may block (ADR 0028).
+        let actor = {
+            let modules = active.loaded.modules.clone();
+            let (model, name) = (model.clone(), name.clone());
+            tokio::task::spawn_blocking(move || {
+                Actor::new(&modules, "plugin", &model)
+                    .map(|actor| actor.named(&name))
+            })
+            .await
+            .map_err(|error| format!("the plugin's VM stopped: {error}"))??
+        };
+        let keep = Arc::new(RunKeep {
+            ctx: ctx.clone(),
+            plugin: name.clone(),
+            failures: state.failures.clone(),
+            digest: active.loaded.digest.clone(),
+            journal: std::sync::Mutex::new(JournalKept {
+                quiet: model.clone(),
+                open: replay.is_some(),
+                pending: Vec::new(),
+            }),
+        });
+        let mut mailbox = match &replay {
+            Some(journal) => {
+                let messages: Vec<crate::actor::Message> = journal
+                    .messages
+                    .iter()
+                    .filter_map(|message| {
+                        serde_json::from_value(message.clone()).ok()
+                    })
+                    .collect();
+                tokio::task::spawn_blocking(move || {
+                    Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
+                })
+                .await
+                .map_err(|error| format!("the plugin's VM stopped: {error}"))??
+            }
+            None => Mailbox::new(actor, keep),
+        };
+        if active.loaded.declaration.hooks.view {
+            let mut run_base = match &self.run {
+                Value::Object(fields) => fields.clone(),
+                _ => serde_json::Map::new(),
+            };
+            run_base.insert("id".into(), json!(ctx.run.0));
+            run_base.insert("decide".into(), json!(self.decide.is_some()));
+            let live_turn = state.live_turn.clone();
+            let active_ref = self.active.clone();
+            let plugin_name = name.clone();
+            let fallback_settings = active.settings.clone();
+            mailbox = mailbox.drawing(Hook::View.path(), move || {
+                let mut run = run_base.clone();
+                run.insert(
+                    "turn".into(),
+                    json!(live_turn.load(std::sync::atomic::Ordering::Relaxed)),
+                );
+                let settings = active_ref
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .find(|item| item.loaded.declaration.name == plugin_name)
+                    .map(|item| item.settings.clone())
+                    .unwrap_or_else(|| fallback_settings.clone());
+                json!({
+                    "run": Value::Object(run),
+                    "now": now(),
+                    "settings": settings,
+                    "models": crate::runtime::plan_models(),
+                })
+            });
+        }
+        let mailbox = Arc::new(mailbox);
+        if let Some(dispatch) = &self.dispatch {
+            dispatch.registry.hold_live(&ctx.run.0, &name, &mailbox);
+        }
+        // The hooks the journal had under way go on, each awaiting what
+        // it awaited: what answers them now, they take.
+        if replay.is_some() {
+            let mut context = self.context(&ctx.run, state, active);
+            context.store = self.store_of(active).await;
+            for id in mailbox.waiting().await?.into_keys() {
+                let executor = crate::runtime::Executor::new(
+                    &active.loaded,
+                    &context,
+                    self.reach_with_files(active, ctx),
+                );
+                let mailbox = mailbox.clone();
+                let cancel = ctx.cancel.child_token();
+                let plugin_name = name.clone();
+                tokio::spawn(async move {
+                    if let crate::actor::Ended::Error { error } = mailbox
+                        .resume(&id, &executor, RESUME_LIMIT, &cancel)
+                        .await
+                    {
+                        eprintln!(
+                            "heiko-luau-plugins: resumed hook {id} of {plugin_name} failed: {error}"
+                        );
+                    }
+                });
+            }
+        }
+        state
+            .mailboxes
+            .insert(name, (active.loaded.digest.clone(), mailbox.clone()));
+        Ok(mailbox)
+    }
+
+    /// What a hook did, done: its failure counted, or its answer given.
+    /// Its steps kept their model, log and view as they went.
+    pub(super) async fn apply(
+        &self,
+        active: &Active,
+        hook: &Hook,
+        outcome: Outcome,
+        state: &mut RunState,
+        ctx: &PluginCtx,
+    ) -> Option<Value> {
+        let plugin = active.loaded.declaration.name.clone();
+        if let Some(error) = outcome.error {
+            failed(state, ctx, plugin, hook_name(hook), error).await;
+            return None;
+        }
+        Some(outcome.value)
+    }
+
+    /// Draws `active`'s view from its state and publishes it, at
+    /// `place` in history ([`heiko_ui_plugin::PLACE`]), dropping `shared`'s
+    /// lock while the VM draws.
+    pub(super) async fn draw_unlocked(
+        &self,
+        active: &Active,
+        shared: &tokio::sync::Mutex<RunState>,
+        ctx: &PluginCtx,
+        place: Option<&str>,
+    ) {
+        let ready = {
+            let mut state = shared.lock().await;
+            let name = active.loaded.declaration.name.clone();
+            state
+                .drawn
+                .insert(name.clone(), active.loaded.digest.clone());
+            if self.off(&state, &name)
+                || !active.loaded.declaration.hooks.view
+            {
+                return;
+            }
+            self.ready_hook(
+                active,
+                &Hook::View,
+                Value::Null,
+                &mut state,
+                ctx,
+                Arc::new(NoReach),
+                None,
+            )
+            .await
+        };
+        let Some(ready) = ready else {
+            return;
+        };
+        let outcome = ready.run(active, &Hook::View).await;
+        let name = active.loaded.declaration.name.clone();
+        let view = {
+            let mut state = shared.lock().await;
+            self.apply(active, &Hook::View, outcome, &mut state, ctx)
+                .await
+        };
+        if let Some(view) = view {
+            publish(ctx, &Record::View { plugin: name, view }, place).await;
+        }
+    }
+}
+
+/// A hook that failed with `error`: raised by the plugin unless it ran
+/// out of time or was cancelled.
+fn failed_outcome(error: String, started: std::time::Instant) -> Outcome {
+    let raised = !(error.contains("it ran past its")
+        || error.contains("it was cancelled"));
+    Outcome {
+        value: Value::Null,
+        state: Value::Null,
+        logs: Vec::new(),
+        error: Some(error),
+        raised,
+        wall: started.elapsed(),
+    }
+}
+
+/// A hook ready to run on its plugin's mailbox, needing nothing of the
+/// run's state: what runs it may let the state go meanwhile, as the
+/// mailbox still takes the plugin's steps one at a time.
+pub(super) enum ReadyHook {
+    /// It failed before it could start.
+    Failed(Outcome),
+    /// A drawing, which reads a frozen copy of the model, waiting on
+    /// nothing.
+    Draw {
+        mailbox: Arc<Mailbox>,
+        input: Option<Value>,
+        env: Value,
+        limit: std::time::Duration,
+        started: std::time::Instant,
+    },
+    Call {
+        mailbox: Arc<Mailbox>,
+        input: Value,
+        env: Value,
+        executor: Box<crate::runtime::Executor>,
+        limit: std::time::Duration,
+        cancel: tokio_util::sync::CancellationToken,
+        place: Option<&'static str>,
+        started: std::time::Instant,
+    },
+}
+
+impl ReadyHook {
+    /// Runs it, its time kept under `active`'s name and `hook`'s
+    /// (`heiko-perf`).
+    pub(super) async fn run(self, active: &Active, hook: &Hook) -> Outcome {
+        let outcome = match self {
+            Self::Failed(outcome) => outcome,
+            Self::Draw {
+                mailbox,
+                input,
+                env,
+                limit,
+                started,
+            } => match mailbox
+                .draw(&hook.path(), input.as_ref(), &env, limit)
+                .await
+            {
+                Ok(value) => Outcome {
+                    value,
+                    state: Value::Null,
+                    logs: Vec::new(),
+                    error: None,
+                    raised: false,
+                    wall: started.elapsed(),
+                },
+                Err(error) => failed_outcome(error, started),
+            },
+            Self::Call {
+                mailbox,
+                input,
+                env,
+                executor,
+                limit,
+                cancel,
+                place,
+                started,
+            } => match mailbox
+                .call(hook.path(), input, env, &executor, limit, &cancel, place)
+                .await
+            {
+                Ended::Value { value } => Outcome {
+                    value,
+                    state: Value::Null,
+                    logs: Vec::new(),
+                    error: None,
+                    raised: false,
+                    wall: started.elapsed(),
+                },
+                Ended::Error { error } => failed_outcome(error, started),
+            },
+        };
+        // A tool's name is the model's to pick: its hook is `tool`.
+        let path = hook.path();
+        let name = path.first().map_or("hook", String::as_str);
+        heiko_perf::record(
+            "hook",
+            &format!("{} {name}", active.loaded.declaration.name),
+            outcome.wall,
+        );
+        outcome
+    }
+}
+
+/// What a plugin's mailbox in a run keeps: each step's log, its model when
+/// it changed and the view drawn from it, with the run's records.
+struct RunKeep {
+    ctx: PluginCtx,
+    plugin: String,
+    /// The run's count of failed hooks: a view that fails counts, and a
+    /// plugin that is off is not drawn.
+    failures: Failures,
+    /// The version its actor runs, which its journal names.
+    digest: String,
+    journal: std::sync::Mutex<JournalKept>,
+}
+
+/// What a run keeps of a mailbox's journal: the model when no hook last
+/// awaited, whether its journal is open in the run's records, and the
+/// messages taken since it was last quiet, kept only once a hook awaits.
+struct JournalKept {
+    quiet: Value,
+    open: bool,
+    pending: Vec<crate::actor::Message>,
+}
+
+/// How long a step of a hook taken again from its journal may run.
+const RESUME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[async_trait]
+impl Keep for RunKeep {
+    async fn taken(&self, message: &crate::actor::Message) {
+        self.journal
+            .lock()
+            .expect("not poisoned")
+            .pending
+            .push(message.clone());
+    }
+
+    async fn busy(&self) {
+        let (opens, taken) = {
+            let mut journal = self.journal.lock().expect("not poisoned");
+            let opens = (!journal.open).then(|| journal.quiet.clone());
+            journal.open = true;
+            (opens, std::mem::take(&mut journal.pending))
+        };
+        if let Some(model) = opens {
+            self.ctx
+                .publish(&Record::Checkpoint {
+                    plugin: self.plugin.clone(),
+                    model,
+                    digest: self.digest.clone(),
+                })
+                .await;
+        }
+        for message in taken {
+            self.ctx
+                .publish(&Record::Taken {
+                    plugin: self.plugin.clone(),
+                    message: serde_json::to_value(&message).unwrap_or_default(),
+                })
+                .await;
+        }
+    }
+
+    async fn quiet(&self, model: &Value) {
+        let closes = {
+            let mut journal = self.journal.lock().expect("not poisoned");
+            journal.quiet = model.clone();
+            journal.pending.clear();
+            std::mem::replace(&mut journal.open, false)
+        };
+        if closes {
+            self.ctx
+                .publish(&Record::Quiet {
+                    plugin: self.plugin.clone(),
+                })
+                .await;
+        }
+    }
+
+    async fn stepped(
+        &self,
+        step: &crate::actor::Step,
+        drawn: Option<Result<Value, String>>,
+        place: Option<&str>,
+    ) {
+        let plugin = || self.plugin.clone();
+        if !step.logs.is_empty() {
+            self.ctx
+                .publish(&Record::Log {
+                    plugin: plugin(),
+                    lines: step.logs.clone(),
+                })
+                .await;
+        }
+        if !step.changed {
+            return;
+        }
+        publish(
+            &self.ctx,
+            &Record::State {
+                plugin: plugin(),
+                state: step.model.clone(),
+            },
+            place,
+        )
+        .await;
+        match drawn {
+            Some(Ok(view)) => {
+                publish(
+                    &self.ctx,
+                    &Record::View {
+                        plugin: plugin(),
+                        view,
+                    },
+                    place,
+                )
+                .await;
+            }
+            Some(Err(error)) => {
+                let turned_off = count_failure(&self.failures, &self.plugin);
+                self.ctx
+                    .publish(&Record::Error {
+                        plugin: plugin(),
+                        hook: "view".into(),
+                        error,
+                    })
+                    .await;
+                if turned_off {
+                    self.ctx
+                        .publish(&Record::Off {
+                            plugin: plugin(),
+                            why: format!(
+                                "{MAX_FAILURES} of its hooks failed in this run"
+                            ),
+                        })
+                        .await;
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn draws(&self) -> bool {
+        failures_of(&self.failures, &self.plugin) < MAX_FAILURES
+    }
+
+    async fn not_given(&self, why: &str) {
+        self.ctx
+            .publish(&Record::Error {
+                plugin: self.plugin.clone(),
+                hook: "commands".into(),
+                error: why.to_owned(),
+            })
+            .await;
+    }
+}
+
+/// Publishes `record`, at `place` in history when it says.
+async fn publish(ctx: &PluginCtx, record: &Record, place: Option<&str>) {
+    match place {
+        Some(place) => ctx.publish(&heiko_ui_plugin::placed(record, place)).await,
+        None => ctx.publish(record).await,
+    }
+}
+
+/// What a hook asks in the run's own conversation: how many of its
+/// messages go first, the message after them, and where the answer goes.
+pub(super) type Ask = (
+    usize,
+    Message,
+    tokio::sync::oneshot::Sender<Result<AssistantMessage, String>>,
+);
+
+/// Where a hook sends what it asks in the run's conversation.
+pub(super) type Asks = tokio::sync::mpsc::Sender<Ask>;
+
+/// Runs `hook`, asking in `conversation` what it asks there meanwhile,
+/// one at a time, slicing from `transcript` (which advances as
+/// `Trigger::Overflow` cascades across rewriters).
+pub(super) async fn in_conversation<F: std::future::Future>(
+    hook: F,
+    asked: &mut tokio::sync::mpsc::Receiver<Ask>,
+    transcript: &[Message],
+    conversation: &dyn heiko_agent::plugin::Conversation,
+    ctx: &PluginCtx,
+) -> F::Output {
+    tokio::pin!(hook);
+    loop {
+        tokio::select! {
+            biased;
+            output = &mut hook => return output,
+            Some((first, message, reply)) = asked.recv() => {
+                let first = first.min(transcript.len());
+                let mut input = transcript[..first].to_vec();
+                input.push(message);
+                let answer = conversation
+                    .ask(&input, ctx)
+                    .await
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(answer);
+            }
+        }
+    }
+}

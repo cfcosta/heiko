@@ -1,0 +1,306 @@
+//! App and repository chrome contributions drawn from active Luau plugins.
+
+use serde_json::{Value, json};
+use heiko_ui_data::assets::Icon;
+use heiko_ui_plugin::{
+    NavEntry,
+    points::{
+        ComposerHint,
+        HomeAction,
+        HomeList,
+        HomeRow,
+        SetupAt,
+        SetupRepo,
+        SetupView,
+    },
+    tree::{Node, Tone},
+};
+
+use super::{
+    embed::{LUAU_APP, LUAU_REPO, embed_app, embed_as},
+    pages::{app_page_link, entry_link, repo_page_link},
+};
+use crate::{Act, Overview, Standing};
+
+/// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
+/// gap E): `{ step, at, title, heading, detail, body }`, `at` one of
+/// `model`, `before_repositories` and `after_repositories`. A person's
+/// plugin draws none: setup runs before theirs load.
+///
+/// The `nth` of them: each plugin draws its own. With repositories
+/// picked, the body is drawn again of them, as `ctx.run.picked` (ADR
+/// 0050, gap L).
+pub(super) fn setup_step(
+    overview: &Overview,
+    nth: usize,
+    picked: &[SetupRepo],
+) -> Option<SetupView> {
+    let (plugin, setup, app) = overview
+        .plugins
+        .iter()
+        .filter(|entry| {
+            entry.built_in && matches!(entry.standing, Standing::Active)
+        })
+        .filter_map(|entry| {
+            let app = entry.app.as_ref()?;
+            let setup = app.setup.as_ref()?;
+            (!setup.is_null()).then_some((
+                entry.name.as_str(),
+                setup,
+                &app.value,
+            ))
+        })
+        .nth(nth)?;
+    let text = |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
+    let body = if picked.is_empty() {
+        embed_as(&setup["body"], plugin, LUAU_APP)
+    } else {
+        let picked: Vec<Value> = picked
+            .iter()
+            .map(|repo| {
+                json!({
+                    "name": repo.name,
+                    "id": repo.id.as_ref().map(|id| id.0.to_string()),
+                    "folder": repo.folder.as_ref().map(|f| f.display().to_string()),
+                    "remote": repo.remote,
+                })
+            })
+            .collect();
+        Node::Fetched {
+            key: format!("luau-setup/{plugin}/{}/{app}", json!(picked)),
+            fetch: json!(Act::Setup {
+                plugin: plugin.to_owned(),
+                picked,
+            }),
+        }
+    };
+    Some(SetupView {
+        step: crate::interned(&format!("{plugin}/{}", text("step"))),
+        at: match setup["at"].as_str() {
+            Some("model") => SetupAt::Model,
+            Some("before_repositories") => SetupAt::BeforeRepositories,
+            _ => SetupAt::AfterRepositories,
+        },
+        title: text("title"),
+        heading: text("heading"),
+        detail: text("detail"),
+        body,
+        required: false,
+        link: None,
+    })
+}
+
+/// The sections of the Models screen the Luau plugins draw of what their
+/// `app` keeps.
+pub(super) fn models_section(overview: &Overview) -> Option<Node> {
+    let sections: Vec<Node> = overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .filter_map(|entry| {
+            let models = entry.app.as_ref()?.models.as_ref()?;
+            (!models.is_null()).then(|| embed_as(models, &entry.name, LUAU_APP))
+        })
+        .collect();
+    (!sections.is_empty()).then(|| Node::stack(sections))
+}
+
+/// The active plugins' entries under the repository `repo`, each opening
+/// its page there, with what it keeps of the repository: its `nav`'s
+/// `detail`, and its `badge` with a `tone`.
+pub(super) fn repo_nav_entries<'a>(
+    overview: &'a Overview,
+    kept: Option<&'a crate::RepoValues>,
+    repo: &'a str,
+) -> impl Iterator<Item = NavEntry> + 'a {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .filter_map(move |entry| {
+            let nav = entry.declaration.as_ref()?.repo_nav.as_ref()?;
+            let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
+            let said = kept
+                .and_then(|values| values.0.get(&entry.name))
+                .map(|value| &value["nav"]);
+            let mut item = NavEntry::new(
+                nav.label.clone(),
+                icon,
+                repo_page_link(&entry.name, &nav.page, repo),
+            );
+            item.detail = said
+                .and_then(|nav| nav["detail"].as_str())
+                .map(str::to_owned);
+            item.badge =
+                said.and_then(|nav| nav["badge"].as_str()).map(|badge| {
+                    let tone = match nav_tone(said) {
+                        Some(tone) => tone,
+                        None => heiko_ui_data::theme::Tone::Quiet,
+                    };
+                    (badge.to_owned(), tone)
+                });
+            Some(item)
+        })
+}
+
+/// What the active plugins list on Home of a repository, of what each
+/// keeps of it: its `repo_data`'s `home`, `{ title, meta, rows }`, each
+/// row `{ id, title, detail }` with what clicking it does: `write`, the
+/// words it puts in the new run's composer, or `action` and `args`, one
+/// of the plugin's actions carried out in the repository. A list with
+/// no rows is left out.
+/// The first active plugin's `composer` of a repository, from its
+/// `repo_data`: `{ placeholder, prompt }`, both text and neither empty.
+pub(super) fn composer_hint(
+    overview: &Overview,
+    kept: Option<&crate::RepoValues>,
+) -> Option<ComposerHint> {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .find_map(|entry| {
+            let composer = &kept?.0.get(&entry.name)?["composer"];
+            let text = |key: &str| {
+                composer[key]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned)
+            };
+            Some(ComposerHint {
+                placeholder: text("placeholder")?,
+                prompt: text("prompt")?,
+            })
+        })
+}
+
+pub(super) fn home_lists<'a>(
+    overview: &'a Overview,
+    kept: Option<&'a crate::RepoValues>,
+) -> impl Iterator<Item = HomeList> + 'a {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .filter_map(move |entry| {
+            let home = &kept?.0.get(&entry.name)?["home"];
+            let text =
+                |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            let rows: Vec<HomeRow> = home["rows"]
+                .as_array()?
+                .iter()
+                .filter_map(|row| {
+                    let action = match (&row["write"], &row["action"]) {
+                        (Value::String(write), _) => {
+                            HomeAction::Write(write.clone())
+                        }
+                        (_, Value::String(action)) => HomeAction::Act {
+                            action: format!(
+                                "{LUAU_REPO}{}/{action}",
+                                entry.name
+                            ),
+                            args: row["args"].clone(),
+                        },
+                        _ => return None,
+                    };
+                    Some(HomeRow {
+                        id: text(&row["id"]),
+                        title: text(&row["title"]),
+                        detail: text(&row["detail"]),
+                        action,
+                    })
+                })
+                .collect();
+            (!rows.is_empty()).then(|| HomeList {
+                title: text(&home["title"]),
+                meta: home["meta"].as_str().map(str::to_owned),
+                rows,
+            })
+        })
+}
+
+/// The active plugins' entries in `repo`'s menu: a link to the page its
+/// `repo_menu` names, then what its `app` keeps as `menu`, a tree of the
+/// app's (ADR 0050, gap L).
+pub(super) fn repo_menu<'a>(
+    overview: &'a Overview,
+    repo: &'a str,
+) -> impl Iterator<Item = Node> + 'a {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .flat_map(move |entry| {
+            let link = entry
+                .declaration
+                .as_ref()
+                .and_then(|declaration| declaration.repo_menu.as_ref())
+                .map(|menu| {
+                    Node::row([
+                        Node::Icon {
+                            name: if menu.icon.is_empty() {
+                                "plug".into()
+                            } else {
+                                menu.icon.clone()
+                            },
+                            tone: Tone::Neutral,
+                        },
+                        Node::Link {
+                            label: menu.label.clone(),
+                            to: repo_page_link(&entry.name, &menu.page, repo),
+                        },
+                    ])
+                });
+            let kept = entry
+                .app
+                .as_ref()
+                .map(|app| &app.value["menu"])
+                .filter(|menu| !menu.is_null())
+                .map(|menu| embed_app(menu, &entry.name));
+            link.into_iter().chain(kept)
+        })
+}
+
+fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
+    Some(match nav?["tone"].as_str()? {
+        "good" => heiko_ui_data::theme::Tone::Good,
+        "warn" => heiko_ui_data::theme::Tone::Warn,
+        "bad" => heiko_ui_data::theme::Tone::Danger,
+        "info" => heiko_ui_data::theme::Tone::Info,
+        _ => return None,
+    })
+}
+
+/// The most of the person's plugins the sidebar lists.
+pub(super) const NAV_ENTRIES: usize = 64;
+
+/// The active plugins' sidebar entries, by name, each opening its page.
+pub(super) fn nav_entries(overview: &Overview) -> impl Iterator<Item = NavEntry> + '_ {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .filter_map(|entry| {
+            let nav = entry.declaration.as_ref()?.nav.as_ref()?;
+            let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
+            // Its page of the app, when it names one; else its card's.
+            let to = match &nav.page {
+                Some(page) => app_page_link(&entry.name, page),
+                None => entry_link(&entry.name),
+            };
+            let mut item = NavEntry::new(nav.label.clone(), icon, to);
+            // What its `app` keeps says the entry's detail and badge.
+            let said = entry.app.as_ref().map(|app| &app.value["nav"]);
+            item.detail = said
+                .and_then(|nav| nav["detail"].as_str())
+                .map(str::to_owned);
+            item.badge =
+                said.and_then(|nav| nav["badge"].as_str()).map(|badge| {
+                    let tone = nav_tone(said)
+                        .unwrap_or(heiko_ui_data::theme::Tone::Quiet);
+                    (badge.to_owned(), tone)
+                });
+            Some(item)
+        })
+}
