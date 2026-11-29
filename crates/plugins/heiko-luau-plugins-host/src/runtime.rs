@@ -336,6 +336,18 @@ impl Files {
     /// in a cycle), and its entry, `plugin` or `agent` (which may require
     /// them all).
     pub fn modules(&self) -> Result<Modules, String> {
+        let std = std_parts()?;
+        self.build_modules(&std)
+    }
+
+    /// Async counterpart to [`Self::modules`], loading `heiko-std` parts
+    /// through tokio's files.
+    pub async fn modules_async(&self) -> Result<Modules, String> {
+        let std = std_parts_async().await?;
+        self.build_modules(&std)
+    }
+
+    fn build_modules(&self, std_sources: &[(String, String)]) -> Result<Modules, String> {
         let entry = self.entry().to_owned();
         let (file, module) = (entry.as_str(), self.root.module);
         let actor = Definition::new(
@@ -345,7 +357,7 @@ impl Files {
             BTreeMap::new(),
         )?;
         // The standard part, which `heiko` installs into itself too.
-        let std = std_parts()?
+        let std = std_sources
             .iter()
             .map(|(name, source)| {
                 Definition::new(
@@ -438,14 +450,17 @@ impl Files {
     }
 }
 
+type CachedStdParts =
+    (Vec<Option<std::time::SystemTime>>, Arc<[(String, String)]>);
+
+static STD_PARTS_CACHE: std::sync::Mutex<Option<CachedStdParts>> =
+    std::sync::Mutex::new(None);
+
 /// The standard part of `heiko` (ADR 0058): each part's module name and
 /// its source, read from heiko's packages folder and cached by file
 /// modification time so hot-reloading edits to `heiko-std` takes effect
 /// without restarting.
 pub fn std_parts() -> Result<Arc<[(String, String)]>, String> {
-    type Cached = (Vec<Option<std::time::SystemTime>>, Arc<[(String, String)]>);
-    static PARTS: std::sync::Mutex<Option<Cached>> =
-        std::sync::Mutex::new(None);
     let dir = heiko_luau_plugins::packages::find()?
         .join(heiko_luau_plugins::STD)
         .join("src");
@@ -460,7 +475,7 @@ pub fn std_parts() -> Result<Arc<[(String, String)]>, String> {
         })
         .collect();
     {
-        let cache = PARTS.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = STD_PARTS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((cached_stamps, cached_parts)) = cache.as_ref()
             && *cached_stamps == stamps
         {
@@ -476,7 +491,48 @@ pub fn std_parts() -> Result<Arc<[(String, String)]>, String> {
         })
         .collect::<Result<_, _>>()?;
     let arc: Arc<[(String, String)]> = Arc::from(loaded);
-    *PARTS.lock().unwrap_or_else(|e| e.into_inner()) =
+    *STD_PARTS_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((stamps, Arc::clone(&arc)));
+    Ok(arc)
+}
+
+/// Async counterpart to [`std_parts`], reading file metadata and contents
+/// through tokio's files so async plugin loading never blocks a worker.
+pub async fn std_parts_async() -> Result<Arc<[(String, String)]>, String> {
+    let dir = tokio::task::spawn_blocking(heiko_luau_plugins::packages::find)
+        .await
+        .map_err(|error| error.to_string())??
+        .join(heiko_luau_plugins::STD)
+        .join("src");
+    let paths: Vec<(&str, std::path::PathBuf)> = heiko_luau_plugins::STD_PARTS
+        .iter()
+        .map(|part| (*part, dir.join(format!("{part}.luau"))))
+        .collect();
+    let mut stamps = Vec::with_capacity(paths.len());
+    for (_, path) in &paths {
+        let modified = tokio::fs::metadata(path)
+            .await
+            .ok()
+            .and_then(|meta| meta.modified().ok());
+        stamps.push(modified);
+    }
+    {
+        let cache = STD_PARTS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_stamps, cached_parts)) = cache.as_ref()
+            && *cached_stamps == stamps
+        {
+            return Ok(Arc::clone(cached_parts));
+        }
+    }
+    let mut loaded = Vec::with_capacity(paths.len());
+    for (part, path) in &paths {
+        let source = tokio::fs::read_to_string(path)
+            .await
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        loaded.push((format!("heiko_{part}"), source));
+    }
+    let arc: Arc<[(String, String)]> = Arc::from(loaded);
+    *STD_PARTS_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((stamps, Arc::clone(&arc)));
     Ok(arc)
 }
@@ -920,12 +976,15 @@ impl Reach for WithFiles {
 /// The folder of `plugin`'s package, when it is one of heiko's own: what
 /// `uses.files`' `package` names. It blocks, once.
 pub fn package_dir(plugin: &str) -> Option<std::path::PathBuf> {
-    static FOUND: std::sync::OnceLock<Option<std::path::PathBuf>> =
+    static FOUND: std::sync::OnceLock<Option<(std::path::PathBuf, Vec<String>)>> =
         std::sync::OnceLock::new();
-    let dir = FOUND
-        .get_or_init(|| heiko_luau_plugins::packages::find().ok())
+    let (dir, listed) = FOUND
+        .get_or_init(|| {
+            let dir = heiko_luau_plugins::packages::find().ok()?;
+            let listed = crate::built_in::listed(&dir).ok()?;
+            Some((dir, listed))
+        })
         .as_ref()?;
-    let listed = crate::built_in::listed(dir).ok()?;
     listed
         .iter()
         .any(|name| name == plugin)
@@ -988,7 +1047,7 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
             files.manifest.name
         ));
     }
-    let modules = Arc::new(files.modules()?);
+    let modules = Arc::new(files.modules_async().await?);
     let entry = files.entry().to_owned();
     let script = "local heiko = require(\"heiko\")\n\
                   local p = require(\"plugin\")\n\

@@ -408,7 +408,7 @@ async fn load(
     paths: &[(String, Vec<u8>)],
 ) -> Result<(Files, Arc<Modules>, Declared), String> {
     let files = Files::from_paths(paths, AGENT)?;
-    let modules = Arc::new(files.modules()?);
+    let modules = Arc::new(files.modules_async().await?);
     let script = "local heiko = require(\"heiko\")\n\
                   return heiko._describe_agent(require(\"agent\"))\n";
     let value = evaluate(

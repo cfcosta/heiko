@@ -2577,7 +2577,7 @@ impl Reach for RunReach {
                 else {
                     return Err("archive_write needs `path` and `text`".into());
                 };
-                crate::archive::write(&self.archive, path, text)?;
+                crate::archive::write_async(&self.archive, path, text).await?;
                 return Ok(ToolReply::success(Value::Null));
             }
             _ => {}

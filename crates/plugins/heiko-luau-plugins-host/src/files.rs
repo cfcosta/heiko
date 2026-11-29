@@ -275,7 +275,7 @@ impl Files {
         }
         let path = self.resolve(input).await?;
         if name == "files_remote" {
-            let remote = crate::remote::of_folder(&path).map(|url| {
+            let remote = crate::remote::of_folder_async(&path).await.map(|url| {
                 json!({
                     "normalized": crate::remote::normalize(&url),
                     "url": url,

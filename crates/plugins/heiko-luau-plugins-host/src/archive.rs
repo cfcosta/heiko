@@ -66,6 +66,43 @@ pub fn write(dir: &Path, path: &str, text: &str) -> Result<(), String> {
     })
 }
 
+/// Async counterpart to [`write`], writing and syncing through tokio's files.
+pub async fn write_async(
+    dir: &Path,
+    path: &str,
+    text: &str,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt as _;
+    let path = Path::new(path);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if path.parent() != Some(dir)
+        || !name.starts_with("heiko-")
+        || !name.ends_with(".txt")
+    {
+        return Err(format!(
+            "{} is not an archive's path: ask cmd.archive.path for one",
+            path.display()
+        ));
+    }
+    let written: std::io::Result<()> = async {
+        let mut builder = tokio::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(dir).await?;
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options.open(path).await?;
+        file.write_all(text.as_bytes()).await?;
+        file.sync_all().await
+    }
+    .await;
+    written.map_err(|error| {
+        format!("cannot archive to {}: {error}", path.display())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;

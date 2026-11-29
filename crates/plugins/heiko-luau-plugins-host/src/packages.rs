@@ -323,14 +323,19 @@ pub struct Installed {
 /// person allows what it reaches.
 pub async fn install(folder: &Path, data: &Path) -> Result<Installed, String> {
     let read = folder.to_owned();
-    let files = tokio::task::spawn_blocking(move || self::read(&read))
-        .await
-        .map_err(|error| error.to_string())??;
+    let (files, built_in_names) = tokio::task::spawn_blocking(move || {
+        let files = self::read(&read)?;
+        let built_in_names = packages::find()
+            .ok()
+            .and_then(|dir| crate::built_in::listed(&dir).ok())
+            .unwrap_or_default();
+        Ok::<_, String>((files, built_in_names))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let name = files.manifest.name.clone();
     let version = files.manifest.version.clone();
-    if crate::built_in::listed(&packages::find()?)
-        .is_ok_and(|names| names.contains(&name))
-    {
+    if built_in_names.contains(&name) {
         return Err(format!(
             "{name} is one of heiko's own: name yours otherwise"
         ));

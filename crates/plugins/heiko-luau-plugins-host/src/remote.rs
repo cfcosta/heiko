@@ -17,6 +17,52 @@ pub fn of_folder(folder: &Path) -> Option<String> {
         .and_then(|config| from_config(&config))
 }
 
+/// Async counterpart to [`of_folder`], reading repository metadata via tokio.
+pub async fn of_folder_async(folder: &Path) -> Option<String> {
+    for dir in folder.ancestors() {
+        if let Some(git) = git_dir_async(dir).await {
+            let config =
+                tokio::fs::read_to_string(git.join("config")).await.ok()?;
+            return from_config(&config);
+        }
+    }
+    None
+}
+
+async fn git_dir_async(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    if let Ok(meta) = tokio::fs::metadata(&dot_git).await {
+        if meta.is_dir() {
+            return Some(common_async(dot_git).await);
+        }
+        if meta.is_file() {
+            let text = tokio::fs::read_to_string(&dot_git).await.ok()?;
+            let target = text.trim().strip_prefix("gitdir:")?.trim();
+            return Some(common_async(dir.join(target)).await);
+        }
+    }
+    let mut repo = dir.join(".jj").join("repo");
+    if tokio::fs::metadata(&repo)
+        .await
+        .is_ok_and(|meta| meta.is_file())
+    {
+        let text = tokio::fs::read_to_string(&repo).await.ok()?;
+        repo = dir.join(".jj").join(text.trim());
+    }
+    let store = repo.join("store");
+    let target = tokio::fs::read_to_string(store.join("git_target"))
+        .await
+        .ok()?;
+    Some(store.join(target.trim()))
+}
+
+async fn common_async(git: PathBuf) -> PathBuf {
+    match tokio::fs::read_to_string(git.join("commondir")).await {
+        Ok(text) => git.join(text.trim()),
+        Err(_) => git,
+    }
+}
+
 /// The Git directory of the repository whose top is `dir`, if it is
 /// one: the one whose config holds the remotes.
 fn git_dir(dir: &Path) -> Option<PathBuf> {
