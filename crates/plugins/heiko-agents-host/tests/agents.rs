@@ -1581,3 +1581,239 @@ fn missing_or_failing_agent_policy_fails_closed() {
     assert_eq!(f.turns().len(), 1);
     assert_eq!(f.agent().queued, 0);
 }
+
+/// Real `#[hegel::state_machine]` model for `Agents`: interleaves command
+/// arrival, clock advances, ticks, pause/resume, running/refusing turns,
+/// token charges, extra-cap grants, and host restarts against a reference
+/// model of coalescing, daily caps, and crash-safe at-least-once delivery.
+struct AgentsLifecycleMachine {
+    fixture: Fixture,
+    /// Queued command payloads in arrival order with their enqueue timestamp.
+    queue: Vec<(i64, String)>,
+    paused: bool,
+    running: bool,
+    refuse: bool,
+    retry_at: Option<i64>,
+    /// Total tokens recorded in host charges today.
+    charged_today: u64,
+    /// Cached daily usage inside `Agents`, refreshed on `tick()` every 30s.
+    observed_used: u64,
+    counted_at: Option<i64>,
+    cap_today: u64,
+    daily_cap: u64,
+    window_secs: i64,
+    next_id: usize,
+    /// All delivered command payloads observed in turns so far.
+    delivered: Vec<String>,
+}
+
+impl AgentsLifecycleMachine {
+    fn new() -> Self {
+        // Agent with only a command trigger so schedules don't interleave
+        // unpredictably with the exact command queue model.
+        let src = r#"
+local heiko = require("heiko")
+return heiko.agent { triggers = {
+    hello = { command = "hello", hint = "<who>" },
+  },
+}
+"#;
+        let fixture = Fixture::with(src);
+        let settings = Settings {
+            daily_cap: 1_000,
+            window_secs: 10,
+            ..Settings::default()
+        };
+        fixture
+            .host
+            .settings
+            .lock()
+            .unwrap()
+            .insert("greet".into(), settings.clone());
+        Self {
+            fixture,
+            queue: Vec::new(),
+            paused: false,
+            running: false,
+            refuse: false,
+            retry_at: None,
+            charged_today: 0,
+            observed_used: 0,
+            counted_at: None,
+            cap_today: settings.daily_cap,
+            daily_cap: settings.daily_cap,
+            window_secs: settings.window_secs as i64,
+            next_id: 0,
+            delivered: Vec::new(),
+        }
+    }
+
+    fn now(&self) -> i64 {
+        heiko_agents_host::clock::Clock::now(self.fixture.clock.as_ref())
+    }
+}
+
+#[hegel::state_machine]
+impl AgentsLifecycleMachine {
+    #[rule]
+    fn enqueue_command(&mut self, _tc: hegel::TestCase) {
+        self.next_id += 1;
+        let payload = format!("cmd-{}", self.next_id);
+        self.fixture.command(&payload);
+        self.queue.push((self.now(), payload));
+    }
+
+    #[rule]
+    fn advance_time(&mut self, tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        // Stay within the same UTC day so daily-cap accounting is unambiguous.
+        let step = tc.draw(gs::sampled_from(vec![1i64, 5, 10, 30, 60]));
+        self.fixture.clock.advance(step);
+    }
+
+    #[rule]
+    fn pause_or_resume(&mut self, tc: hegel::TestCase) {
+        if tc.draw(hegel::generators::booleans()) {
+            block_on_io(self.fixture.agents.act(Act::Pause {
+                agent: "greet".into(),
+            }))
+            .unwrap();
+            self.paused = true;
+        } else {
+            block_on_io(self.fixture.agents.act(Act::Resume {
+                agent: "greet".into(),
+            }))
+            .unwrap();
+            self.paused = false;
+        }
+    }
+
+    #[rule]
+    fn toggle_running_or_refuse(&mut self, tc: hegel::TestCase) {
+        self.running = tc.draw(hegel::generators::booleans());
+        self.refuse = tc.draw(hegel::generators::booleans());
+        self.fixture
+            .host
+            .conversation
+            .running
+            .store(self.running, Ordering::SeqCst);
+        self.fixture
+            .host
+            .conversation
+            .refuse
+            .store(self.refuse, Ordering::SeqCst);
+    }
+
+    #[rule]
+    fn charge_tokens(&mut self, tc: hegel::TestCase) {
+        let tokens =
+            tc.draw(hegel::generators::sampled_from(vec![200u64, 500, 1_000]));
+        let now = self.now();
+        self.fixture.host.charges.lock().unwrap().push((now, tokens));
+        self.charged_today += tokens;
+    }
+
+    #[rule]
+    fn allow_more(&mut self, _tc: hegel::TestCase) {
+        block_on_io(self.fixture.agents.act(Act::AllowMore {
+            agent: "greet".into(),
+        }))
+        .unwrap();
+        self.cap_today += self.daily_cap;
+    }
+
+    #[rule]
+    fn tick(&mut self, _tc: hegel::TestCase) {
+        let before = self.fixture.turns().len();
+        self.fixture.tick();
+        let now = self.now();
+        if self.counted_at.is_none_or(|at| now - at >= 30) {
+            self.observed_used = self.charged_today;
+            self.counted_at = Some(now);
+        }
+        let oldest = self.queue.first().map(|(at, _)| *at);
+        let waited = oldest.is_some_and(|at| now >= at + self.window_secs);
+        let retry_ok = self.retry_at.is_none_or(|at| now >= at);
+        let should_try = !self.queue.is_empty()
+            && waited
+            && retry_ok
+            && !self.paused
+            && !self.running
+            && self.observed_used < self.cap_today;
+
+        let turns = self.fixture.turns();
+        if should_try && !self.refuse {
+            assert_eq!(turns.len(), before + 1, "expected turn delivery at {now}");
+            let events = heard(&turns[before]);
+            let expected: Vec<String> = self
+                .queue
+                .drain(..)
+                .map(|(_, payload)| payload)
+                .collect();
+            assert_eq!(events.len(), expected.len());
+            for ((trig, data), want) in events.into_iter().zip(&expected) {
+                assert_eq!(trig, "hello");
+                assert!(
+                    data.contains(want),
+                    "missing payload {want:?} in {data:?}"
+                );
+            }
+            self.delivered.extend(expected);
+            self.retry_at = None;
+        } else {
+            assert_eq!(
+                turns.len(),
+                before,
+                "unexpected turn delivery at {now} (paused={}, running={}, refuse={}, used={}, cap={})",
+                self.paused,
+                self.running,
+                self.refuse,
+                self.observed_used,
+                self.cap_today
+            );
+            if should_try && self.refuse {
+                self.retry_at = Some(now + 30);
+            }
+        }
+    }
+
+    #[rule]
+    fn restart_host(&mut self, _tc: hegel::TestCase) {
+        self.fixture.agents = self.fixture.restarted();
+        // In-memory usage cache resets until the next tick; persisted queue &
+        // retry_at survive on disk.
+        self.observed_used = 0;
+        self.counted_at = None;
+    }
+
+    #[invariant(always_run)]
+    fn queue_and_status_match_model(&self, _tc: hegel::TestCase) {
+        let agent = self.fixture.agent();
+        assert_eq!(agent.queued, self.queue.len(), "queued count mismatch");
+        let expected_status = if self.paused {
+            Status::Paused
+        } else if self.running {
+            Status::Working
+        } else if self.observed_used >= self.cap_today {
+            Status::AtCap
+        } else {
+            Status::Waiting
+        };
+        assert_eq!(agent.status, expected_status);
+    }
+}
+
+#[hegel::test(test_cases = 15)]
+fn agents_lifecycle_state_machine(tc: hegel::TestCase) {
+    hegel::stateful::machine(AgentsLifecycleMachine::new())
+        .steps(12)
+        .run(tc);
+}
+
+#[hegel::test(profile = "nightly_slow")]
+#[ignore = "nightly"]
+fn agents_lifecycle_state_machine_nightly(tc: hegel::TestCase) {
+    hegel::stateful::machine(AgentsLifecycleMachine::new())
+        .steps(24)
+        .run(tc);
+}

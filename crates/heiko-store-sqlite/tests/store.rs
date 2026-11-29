@@ -337,6 +337,44 @@ async fn clocked(clock: &Arc<AtomicU64>) -> Store {
     )
 }
 
+/// An on-disk SQLite store stamped with `clock`, for reopen/WAL recovery tests.
+async fn clocked_on_disk(
+    path: &std::path::Path,
+    clock: &Arc<AtomicU64>,
+) -> Store {
+    let clock = Arc::clone(clock);
+    Arc::new(
+        SqliteStore::open(path)
+            .await
+            .unwrap()
+            .with_clock(move || stamp(clock.load(Ordering::SeqCst))),
+    )
+}
+
+struct TempDbDir(std::path::PathBuf);
+
+impl TempDbDir {
+    fn new() -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir()
+            .join(format!("heiko-store-model-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn db_path(&self) -> std::path::PathBuf {
+        self.0.join("runs.db")
+    }
+}
+
+impl Drop for TempDbDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The store and the model it must match, driven one operation at a
 /// time: create a run (a root, a fork or a sub-agent), append a turn to
 /// it or to a run that does not exist, finish it, or reopen it. Its
@@ -346,6 +384,7 @@ struct StoreMachine {
     /// sqlx needs a real runtime, not a paused one; see the module docs.
     runtime: tokio::runtime::Runtime,
     store: Store,
+    disk: Option<TempDbDir>,
     model: Model,
     /// Runs created so far, for fresh ids.
     created: usize,
@@ -364,6 +403,25 @@ impl StoreMachine {
         Self {
             runtime,
             store,
+            disk: None,
+            model: Model::default(),
+            created: 0,
+            clock,
+        }
+    }
+
+    fn on_disk() -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let clock = Arc::new(AtomicU64::new(0));
+        let disk = TempDbDir::new();
+        let store = runtime.block_on(clocked_on_disk(&disk.db_path(), &clock));
+        Self {
+            runtime,
+            store,
+            disk: Some(disk),
             model: Model::default(),
             created: 0,
             clock,
@@ -659,6 +717,34 @@ impl StoreMachine {
         assert_eq!(ids, running);
     }
 
+    /// Reopens an on-disk SQLite store (exercising WAL recovery across process
+    /// restarts) and optionally runs `interrupt_running` just as startup does.
+    #[rule]
+    fn reopen_disk(&mut self, tc: TestCase) {
+        let Some(disk) = &self.disk else {
+            return;
+        };
+        let path = disk.db_path();
+        self.store = self
+            .runtime
+            .block_on(clocked_on_disk(&path, &self.clock));
+        if tc.draw(gs::booleans()) {
+            let ids = self
+                .runtime
+                .block_on(self.store.interrupt_running())
+                .unwrap();
+            let mut running: Vec<String> = Vec::new();
+            for (id, m) in self.model.runs.iter_mut() {
+                if m.status == Status::Running {
+                    m.status = Status::Interrupted;
+                    running.push(id.clone());
+                }
+            }
+            running.sort();
+            assert_eq!(ids, running);
+        }
+    }
+
     /// Naming a run replaces its title and leaves everything else;
     /// naming one that does not exist fails.
     #[rule]
@@ -938,6 +1024,24 @@ fn store_matches_model(tc: TestCase) {
 #[ignore = "nightly"]
 fn store_matches_model_nightly(tc: TestCase) {
     hegel::stateful::machine(StoreMachine::new())
+        .steps(25)
+        .run(tc);
+}
+
+/// On-disk WAL SQLite store survives interleaved reopen and `interrupt_running`
+/// restarts while matching the reference model after every operation.
+#[hegel::test(test_cases = 25)]
+fn store_on_disk_reopen_matches_model(tc: TestCase) {
+    hegel::stateful::machine(StoreMachine::on_disk())
+        .steps(20)
+        .run(tc);
+}
+
+/// Nightly twin of [`store_on_disk_reopen_matches_model`].
+#[hegel::test(profile = "nightly_slow")]
+#[ignore = "nightly"]
+fn store_on_disk_reopen_matches_model_nightly(tc: TestCase) {
+    hegel::stateful::machine(StoreMachine::on_disk())
         .steps(25)
         .run(tc);
 }

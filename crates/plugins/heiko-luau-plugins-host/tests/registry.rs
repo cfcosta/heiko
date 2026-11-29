@@ -1618,214 +1618,245 @@ fn forked_built_in_in_workspace_activates_and_fails_closed() {
     assert!(!block_on_io(registry.ready(ws.path())));
 }
 
-/// Property-based state-machine model (ADR 0066): arbitrary sequences of
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverrideTrunkKind {
+    Cap0(&'static str),
+    Cap1(&'static str),
+    Failing,
+    Broken,
+}
+
+#[derive(Debug, Clone, Default)]
+struct OverrideModelSlot {
+    disabled: bool,
+    allowed_cap: Option<u8>,
+    trunk: Option<OverrideTrunkKind>,
+}
+
+const OVERRIDE_NAMES: [&str; 2] = ["alpha", "beta"];
+const OVERRIDE_SHIPPED: [&str; 2] = ["Shipped alpha.", "Shipped beta."];
+
+/// Real `#[hegel::state_machine]` model (ADR 0066): arbitrary sequences of
 /// fork, revert, disable, enable, trunk commits (valid/growing/failing/broken),
 /// allow, and workspace checks must match the fail-closed reference model
 /// and preserve built-in slot ordering at every step.
-#[hegel::test(test_cases = 25)]
-fn built_in_override_state_machine_model(tc: hegel::TestCase) {
-    use hegel::generators as gs;
+struct OverrideRegistryMachine {
+    _home: tempfile::TempDir,
+    broken_ws: tempfile::TempDir,
+    project: Project,
+    jj: JjRepository,
+    registry: Registry,
+    model: [OverrideModelSlot; 2],
+}
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum TrunkKind {
-        Cap0(&'static str),
-        Cap1(&'static str),
-        Failing,
-        Broken,
-    }
-
-    #[derive(Debug, Clone, Default)]
-    struct ModelSlot {
-        disabled: bool,
-        allowed_cap: Option<u8>,
-        trunk: Option<TrunkKind>,
-    }
-
-    let step_count: usize = tc.draw(gs::integers().min_value(3).max_value(7));
-    let steps: Vec<(usize, u8)> = (0..step_count)
-        .map(|_| {
-            (
-                tc.draw(gs::integers().min_value(0).max_value(1)),
-                tc.draw(gs::integers().min_value(0).max_value(8)),
-            )
-        })
-        .collect();
-
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path().join("plugins");
-    let make_built_in = |name: &str, desc: &str| {
-        let files = Files {
-            manifest: Manifest::parse(&Manifest::text(name, desc)).unwrap(),
-            source: TOOL_ONLY.into(),
-            ..Files::named(name)
+impl OverrideRegistryMachine {
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("plugins");
+        let make_built_in = |name: &str, desc: &str| {
+            let files = Files {
+                manifest: Manifest::parse(&Manifest::text(name, desc)).unwrap(),
+                source: TOOL_ONLY.into(),
+                ..Files::named(name)
+            };
+            block_on_io(load(name, files)).unwrap()
         };
-        block_on_io(load(name, files)).unwrap()
-    };
-    let names = ["alpha", "beta"];
-    let shipped_desc = ["Shipped alpha.", "Shipped beta."];
-    let project = block_on_io(Project::open_or_init(
-        root.clone(),
-        Identity::default(),
-        Vec::new(),
-    ))
-    .unwrap();
-    let jj = JjRepository::new(project.clone(), Identity::default());
-    let registry = Registry::at(
-        root,
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_vcs(jj_vcs())
-    .with_built_in(vec![
-        make_built_in(names[0], shipped_desc[0]),
-        make_built_in(names[1], shipped_desc[1]),
-    ]);
-    block_on_io(registry.load_built_in());
-
-    let mut model = [ModelSlot::default(), ModelSlot::default()];
-    let broken_ws = tempfile::tempdir().unwrap();
-    for name in names {
-        let folder = broken_ws.path().join(name);
-        std::fs::create_dir_all(folder.join("src")).unwrap();
-        std::fs::write(
-            folder.join("heiko.toml"),
-            Manifest::text(name, "Broken ws."),
-        )
+        let project = block_on_io(Project::open_or_init(
+            root.clone(),
+            Identity::default(),
+            Vec::new(),
+        ))
         .unwrap();
-        std::fs::write(folder.join("src/plugin.luau"), BROKEN).unwrap();
-    }
+        let jj = JjRepository::new(project.clone(), Identity::default());
+        let registry =
+            Registry::at(root, home.path().join("allowed.json"), || {})
+                .with_vcs(jj_vcs())
+                .with_built_in(vec![
+                    make_built_in(OVERRIDE_NAMES[0], OVERRIDE_SHIPPED[0]),
+                    make_built_in(OVERRIDE_NAMES[1], OVERRIDE_SHIPPED[1]),
+                ]);
+        block_on_io(registry.load_built_in());
 
-    for (idx, op) in steps {
-        let name = names[idx];
-        match op {
-            0 => {
-                block_on_io(registry.fork_built_in(name)).unwrap();
-                model[idx].trunk = Some(TrunkKind::Cap0(shipped_desc[idx]));
-                model[idx].allowed_cap = Some(0);
-            }
-            1 => {
-                block_on_io(registry.revert_built_in(name)).unwrap();
-                model[idx].trunk = None;
-                model[idx].allowed_cap = None;
-            }
-            2 => {
-                block_on_io(registry.set_enabled(name, false)).unwrap();
-                model[idx].disabled = true;
-            }
-            3 => {
-                block_on_io(registry.set_enabled(name, true)).unwrap();
-                model[idx].disabled = false;
-                if matches!(model[idx].trunk, Some(TrunkKind::Cap0(_)))
-                    && model[idx].allowed_cap.is_some()
-                {
-                    model[idx].allowed_cap = Some(0);
-                }
-            }
-            4 => {
-                let files = vec![
-                    (
-                        "heiko.toml".to_owned(),
-                        Manifest::text(name, "Custom cap0.").into_bytes(),
-                    ),
-                    (
-                        "src/plugin.luau".to_owned(),
-                        TOOL_ONLY.as_bytes().to_vec(),
-                    ),
-                ];
-                let folder = name.to_owned();
-                let trunk = block_on_io(project.run(move |repo| {
-                    repo.commit_folder_on_trunk(&folder, &files, "cap0")
-                }))
-                .unwrap();
-                block_on_io(registry.reload(&jj, &trunk));
-                model[idx].trunk = Some(TrunkKind::Cap0("Custom cap0."));
-                if !model[idx].disabled && model[idx].allowed_cap.is_some() {
-                    // Activating a narrower declaration narrows `allowed.json`.
-                    model[idx].allowed_cap = Some(0);
-                }
-            }
-            5 => {
-                let files = vec![
-                    (
-                        "heiko.toml".to_owned(),
-                        Manifest::text(name, "Custom cap1.").into_bytes(),
-                    ),
-                    (
-                        "src/plugin.luau".to_owned(),
-                        BLOCKING.as_bytes().to_vec(),
-                    ),
-                ];
-                let folder = name.to_owned();
-                let trunk = block_on_io(project.run(move |repo| {
-                    repo.commit_folder_on_trunk(&folder, &files, "cap1")
-                }))
-                .unwrap();
-                block_on_io(registry.reload(&jj, &trunk));
-                model[idx].trunk = Some(TrunkKind::Cap1("Custom cap1."));
-            }
-            6 => {
-                let files = vec![
-                    (
-                        "heiko.toml".to_owned(),
-                        Manifest::text(name, "Failing.").into_bytes(),
-                    ),
-                    (
-                        "src/plugin.luau".to_owned(),
-                        TOOL_ONLY.as_bytes().to_vec(),
-                    ),
-                    ("tests/f.luau".to_owned(), FAILING.as_bytes().to_vec()),
-                ];
-                let folder = name.to_owned();
-                let trunk = block_on_io(project.run(move |repo| {
-                    repo.commit_folder_on_trunk(&folder, &files, "failing")
-                }))
-                .unwrap();
-                block_on_io(registry.reload(&jj, &trunk));
-                model[idx].trunk = Some(TrunkKind::Failing);
-            }
-            7 => {
-                let files = vec![
-                    (
-                        "heiko.toml".to_owned(),
-                        Manifest::text(name, "Broken.").into_bytes(),
-                    ),
-                    (
-                        "src/plugin.luau".to_owned(),
-                        BROKEN.as_bytes().to_vec(),
-                    ),
-                ];
-                let folder = name.to_owned();
-                let trunk = block_on_io(project.run(move |repo| {
-                    repo.commit_folder_on_trunk(&folder, &files, "broken")
-                }))
-                .unwrap();
-                block_on_io(registry.reload(&jj, &trunk));
-                model[idx].trunk = Some(TrunkKind::Broken);
-            }
-            _ => {
-                let overview = block_on_io(registry.overview());
-                if let Standing::Waiting { grown } =
-                    &overview.plugins[idx].standing
-                {
-                    block_on_io(registry.allow(name, grown)).unwrap();
-                    model[idx].allowed_cap = match model[idx].trunk {
-                        Some(TrunkKind::Cap0(_)) => Some(0),
-                        Some(TrunkKind::Cap1(_)) => Some(1),
-                        _ => unreachable!("only Cap0/Cap1 wait"),
-                    };
-                }
-            }
+        let broken_ws = tempfile::tempdir().unwrap();
+        for name in OVERRIDE_NAMES {
+            let folder = broken_ws.path().join(name);
+            std::fs::create_dir_all(folder.join("src")).unwrap();
+            std::fs::write(
+                folder.join("heiko.toml"),
+                Manifest::text(name, "Broken ws."),
+            )
+            .unwrap();
+            std::fs::write(folder.join("src/plugin.luau"), BROKEN).unwrap();
         }
 
-        // Check every invariant against the reference model after each step.
-        let overview = block_on_io(registry.overview());
+        Self {
+            _home: home,
+            broken_ws,
+            project,
+            jj,
+            registry,
+            model: [OverrideModelSlot::default(), OverrideModelSlot::default()],
+        }
+    }
+
+    fn pick(tc: &hegel::TestCase) -> usize {
+        tc.draw(hegel::generators::integers::<usize>().min_value(0).max_value(1))
+    }
+
+    fn commit_trunk(
+        &mut self,
+        idx: usize,
+        files: Vec<(String, Vec<u8>)>,
+        msg: &'static str,
+    ) {
+        let folder = OVERRIDE_NAMES[idx].to_owned();
+        let trunk = block_on_io(self.project.run(move |repo| {
+            repo.commit_folder_on_trunk(&folder, &files, msg)
+        }))
+        .unwrap();
+        block_on_io(self.registry.reload(&self.jj, &trunk));
+    }
+}
+
+#[hegel::state_machine]
+impl OverrideRegistryMachine {
+    #[rule]
+    fn fork_built_in(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        block_on_io(self.registry.fork_built_in(OVERRIDE_NAMES[idx])).unwrap();
+        self.model[idx].trunk =
+            Some(OverrideTrunkKind::Cap0(OVERRIDE_SHIPPED[idx]));
+        self.model[idx].allowed_cap = Some(0);
+    }
+
+    #[rule]
+    fn revert_built_in(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        block_on_io(self.registry.revert_built_in(OVERRIDE_NAMES[idx]))
+            .unwrap();
+        self.model[idx].trunk = None;
+        self.model[idx].allowed_cap = None;
+    }
+
+    #[rule]
+    fn disable(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        block_on_io(self.registry.set_enabled(OVERRIDE_NAMES[idx], false))
+            .unwrap();
+        self.model[idx].disabled = true;
+    }
+
+    #[rule]
+    fn enable(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        block_on_io(self.registry.set_enabled(OVERRIDE_NAMES[idx], true))
+            .unwrap();
+        self.model[idx].disabled = false;
+        if matches!(self.model[idx].trunk, Some(OverrideTrunkKind::Cap0(_)))
+            && self.model[idx].allowed_cap.is_some()
+        {
+            self.model[idx].allowed_cap = Some(0);
+        }
+    }
+
+    #[rule]
+    fn commit_cap0(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        let name = OVERRIDE_NAMES[idx];
+        let files = vec![
+            (
+                "heiko.toml".to_owned(),
+                Manifest::text(name, "Custom cap0.").into_bytes(),
+            ),
+            ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
+        ];
+        self.commit_trunk(idx, files, "cap0");
+        self.model[idx].trunk = Some(OverrideTrunkKind::Cap0("Custom cap0."));
+        if !self.model[idx].disabled && self.model[idx].allowed_cap.is_some() {
+            self.model[idx].allowed_cap = Some(0);
+        }
+    }
+
+    #[rule]
+    fn commit_cap1(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        let name = OVERRIDE_NAMES[idx];
+        let files = vec![
+            (
+                "heiko.toml".to_owned(),
+                Manifest::text(name, "Custom cap1.").into_bytes(),
+            ),
+            ("src/plugin.luau".to_owned(), BLOCKING.as_bytes().to_vec()),
+        ];
+        self.commit_trunk(idx, files, "cap1");
+        self.model[idx].trunk = Some(OverrideTrunkKind::Cap1("Custom cap1."));
+    }
+
+    #[rule]
+    fn commit_failing(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        let name = OVERRIDE_NAMES[idx];
+        let files = vec![
+            (
+                "heiko.toml".to_owned(),
+                Manifest::text(name, "Failing.").into_bytes(),
+            ),
+            ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
+            ("tests/f.luau".to_owned(), FAILING.as_bytes().to_vec()),
+        ];
+        self.commit_trunk(idx, files, "failing");
+        self.model[idx].trunk = Some(OverrideTrunkKind::Failing);
+    }
+
+    #[rule]
+    fn commit_broken(&mut self, tc: hegel::TestCase) {
+        let idx = Self::pick(&tc);
+        let name = OVERRIDE_NAMES[idx];
+        let files = vec![
+            (
+                "heiko.toml".to_owned(),
+                Manifest::text(name, "Broken.").into_bytes(),
+            ),
+            ("src/plugin.luau".to_owned(), BROKEN.as_bytes().to_vec()),
+        ];
+        self.commit_trunk(idx, files, "broken");
+        self.model[idx].trunk = Some(OverrideTrunkKind::Broken);
+    }
+
+    #[rule]
+    fn allow_waiting(&mut self, tc: hegel::TestCase) {
+        let overview = block_on_io(self.registry.overview());
+        let waiting: Vec<usize> = overview
+            .plugins
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                matches!(e.standing, Standing::Waiting { .. }).then_some(i)
+            })
+            .collect();
+        tc.assume(!waiting.is_empty());
+        let idx = tc.draw(hegel::generators::sampled_from(waiting));
+        if let Standing::Waiting { grown } = &overview.plugins[idx].standing {
+            block_on_io(self.registry.allow(OVERRIDE_NAMES[idx], grown))
+                .unwrap();
+            self.model[idx].allowed_cap = match self.model[idx].trunk {
+                Some(OverrideTrunkKind::Cap0(_)) => Some(0),
+                Some(OverrideTrunkKind::Cap1(_)) => Some(1),
+                _ => unreachable!("only Cap0/Cap1 wait"),
+            };
+        }
+    }
+
+    #[invariant(always_run)]
+    fn fail_closed_and_order_hold(&self, _tc: hegel::TestCase) {
+        let overview = block_on_io(self.registry.overview());
         assert_eq!(overview.plugins.len(), 2);
         let mut expected_active: Vec<(&str, &str)> = Vec::new();
         let mut expected_broken_ws: Vec<(&str, &str)> = Vec::new();
         for i in 0..2 {
             let entry = &overview.plugins[i];
-            let slot = &model[i];
-            assert_eq!(entry.name, names[i]);
+            let slot = &self.model[i];
+            assert_eq!(entry.name, OVERRIDE_NAMES[i]);
             assert!(entry.built_in);
             assert_eq!(entry.overrides_built_in, slot.trunk.is_some());
             assert!(!entry.keeps_earlier);
@@ -1835,23 +1866,26 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                 match slot.trunk {
                     None => {
                         assert_eq!(entry.standing, Standing::Active);
-                        expected_active.push((names[i], shipped_desc[i]));
-                        // Unapproved broken workspace folder cannot shadow shipped.
+                        expected_active
+                            .push((OVERRIDE_NAMES[i], OVERRIDE_SHIPPED[i]));
                         if slot.allowed_cap.is_none() {
                             expected_broken_ws
-                                .push((names[i], shipped_desc[i]));
+                                .push((OVERRIDE_NAMES[i], OVERRIDE_SHIPPED[i]));
                         }
                     }
-                    Some(TrunkKind::Broken) => {
-                        assert!(matches!(entry.standing, Standing::Broken { .. }));
+                    Some(OverrideTrunkKind::Broken) => {
+                        assert!(matches!(
+                            entry.standing,
+                            Standing::Broken { .. }
+                        ));
                     }
-                    Some(TrunkKind::Failing) => {
+                    Some(OverrideTrunkKind::Failing) => {
                         assert_eq!(entry.standing, Standing::Failing);
                     }
-                    Some(TrunkKind::Cap0(desc)) => {
+                    Some(OverrideTrunkKind::Cap0(desc)) => {
                         if slot.allowed_cap.is_some() {
                             assert_eq!(entry.standing, Standing::Active);
-                            expected_active.push((names[i], desc));
+                            expected_active.push((OVERRIDE_NAMES[i], desc));
                         } else {
                             assert!(matches!(
                                 entry.standing,
@@ -1859,10 +1893,10 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                             ));
                         }
                     }
-                    Some(TrunkKind::Cap1(desc)) => {
+                    Some(OverrideTrunkKind::Cap1(desc)) => {
                         if slot.allowed_cap == Some(1) {
                             assert_eq!(entry.standing, Standing::Active);
-                            expected_active.push((names[i], desc));
+                            expected_active.push((OVERRIDE_NAMES[i], desc));
                         } else {
                             assert!(matches!(
                                 entry.standing,
@@ -1873,7 +1907,7 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
                 }
             }
         }
-        let active_owned = block_on_io(registry.active());
+        let active_owned = block_on_io(self.registry.active());
         let actual_active: Vec<(&str, &str)> = active_owned
             .iter()
             .map(|a| {
@@ -1885,7 +1919,8 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
             .collect();
         assert_eq!(actual_active, expected_active);
 
-        let ws_owned = block_on_io(registry.in_workspace(broken_ws.path()));
+        let ws_owned =
+            block_on_io(self.registry.in_workspace(self.broken_ws.path()));
         let actual_ws: Vec<(&str, &str)> = ws_owned
             .iter()
             .map(|a| {
@@ -1897,4 +1932,19 @@ fn built_in_override_state_machine_model(tc: hegel::TestCase) {
             .collect();
         assert_eq!(actual_ws, expected_broken_ws);
     }
+}
+
+#[hegel::test(test_cases = 20)]
+fn built_in_override_state_machine_model(tc: hegel::TestCase) {
+    hegel::stateful::machine(OverrideRegistryMachine::new())
+        .steps(8)
+        .run(tc);
+}
+
+#[hegel::test(profile = "nightly_slow")]
+#[ignore = "nightly"]
+fn built_in_override_state_machine_model_nightly(tc: hegel::TestCase) {
+    hegel::stateful::machine(OverrideRegistryMachine::new())
+        .steps(14)
+        .run(tc);
 }

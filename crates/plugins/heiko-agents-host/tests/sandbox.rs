@@ -197,3 +197,93 @@ fn a_bwrap_that_cannot_make_a_sandbox_says_why() {
     let missing = check(&dir.path().join("none"));
     assert!(missing.unwrap_err().contains("does not start"));
 }
+
+/// Property: `sandbox::words` drops EVERY environment variable outside the
+/// `KEPT` allow-list + `LC_*` + `HOME`/`TMPDIR` (never leaking credentials,
+/// case-variant lookalikes, or `LC` without underscore), always mounts
+/// `--tmpfs /tmp` before binding `workspace`, and always terminates with `--`.
+#[hegel::test(test_cases = 200)]
+fn bwrap_words_never_leak_non_kept_env_vars(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    use heiko_agents_host::sandbox::{KEPT, kept};
+
+    let candidates = [
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_",
+        "LC",
+        "lc_all",
+        "HOME",
+        "TMPDIR",
+        "GITHUB_TOKEN",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "AWS_SECRET_ACCESS_KEY",
+        "DATABASE_URL",
+        "XDG_RUNTIME_DIR",
+        "SSH_AUTH_SOCK",
+        "SSL_CERT_FILE",
+        "NIX_SSL_CERT_FILE",
+        "SECRET_PATH",
+        "MY_PATH",
+    ];
+    let mut env_names: Vec<String> = Vec::new();
+    for &c in &candidates {
+        if tc.draw(gs::booleans()) {
+            env_names.push(c.to_owned());
+        }
+    }
+    let extra = tc.draw(
+        gs::vecs(
+            gs::text()
+                .alphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+                .min_size(1)
+                .max_size(18),
+        )
+        .max_size(8),
+    );
+    env_names.extend(extra);
+
+    let ws_suffix = tc.draw(
+        gs::text()
+            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789_-")
+            .min_size(1)
+            .max_size(12),
+    );
+    let workspace = Path::new("/tmp/heiko").join(&ws_suffix);
+    let out = strings(&words(
+        Path::new("/usr/bin/bwrap"),
+        Path::new("/var/heiko/home"),
+        &workspace,
+        env_names.iter().map(OsStr::new),
+    ));
+
+    assert_eq!(out.last().map(String::as_str), Some("--"));
+    assert!(has(&out, &["--unshare-all", "--share-net"]));
+    assert!(has(&out, &["--setenv", "HOME", HOME]));
+    assert!(has(&out, &["--setenv", "TMPDIR", "/tmp"]));
+    let ws_str = workspace.to_string_lossy().into_owned();
+    assert!(
+        at(&out, &["--tmpfs", "/tmp"])
+            < at(&out, &["--bind", &ws_str, &ws_str])
+    );
+
+    for name in &env_names {
+        let should_keep = KEPT.contains(&name.as_str())
+            || name.starts_with("LC_")
+            || name == "HOME"
+            || name == "TMPDIR";
+        assert_eq!(
+            kept(OsStr::new(name)),
+            KEPT.contains(&name.as_str()) || name.starts_with("LC_"),
+            "kept({name:?})"
+        );
+        assert_eq!(
+            has(&out, &["--unsetenv", name.as_str()]),
+            !should_keep,
+            "env var {name:?} leak/unset mismatch"
+        );
+    }
+}

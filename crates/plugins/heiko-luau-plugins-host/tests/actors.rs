@@ -705,6 +705,7 @@ return heiko.plugin({
 
     /// What a test does to a live mailbox, in order.
     #[derive(Debug, Clone)]
+    #[allow(dead_code, reason = "kept for regression test sequences")]
     enum Op {
         /// Starts the hook, which then awaits the decider; `twice` awaits again.
         Start { n: i64, twice: bool },
@@ -716,25 +717,182 @@ return heiko.plugin({
         Cancel { pick: usize },
     }
 
-    hegel::pretty_print_as_debug!(Op);
+    /// Stateful Hegel model of a mailbox and its replay journal: after every
+    /// rule (starting a hook, running a bump action, answering an awaiting
+    /// hook, or cancelling a live hook), replaying the journal from its last
+    /// quiet model must yield the exact same live model and waiting commands.
+    struct MailboxReplayMachine {
+        runtime: tokio::runtime::Runtime,
+        modules: std::collections::BTreeMap<String, heiko_codemode::modules::Definition>,
+        decide: Arc<Held>,
+        executor: Arc<Executor>,
+        journal: Arc<Journal>,
+        mailbox: Arc<Mailbox>,
+        calls: Vec<Option<(tokio::task::JoinHandle<()>, CancellationToken)>>,
+    }
 
-    #[hegel::composite]
-    fn op(tc: &hegel::TestCase) -> Op {
-        use hegel::generators as gs;
-        let small = || gs::integers::<i64>().min_value(-3).max_value(3);
-        let pick = || gs::integers::<usize>().max_value(3);
-        match tc.draw(gs::integers::<u8>().max_value(3)) {
-            0 => Op::Start {
-                n: tc.draw(small()),
-                twice: tc.draw(gs::booleans()),
-            },
-            1 => Op::Bump { by: tc.draw(small()) },
-            2 => Op::Answer {
-                pick: tc.draw(pick()),
-                ok: tc.draw(gs::booleans()),
-                value: tc.draw(small()),
-            },
-            _ => Op::Cancel { pick: tc.draw(pick()) },
+    impl MailboxReplayMachine {
+        fn new() -> Self {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let files = Files {
+                source: WAITS.into(),
+                ..Files::named("waits")
+            };
+            let modules = files.modules().unwrap();
+            let loaded = runtime.block_on(load("waits", files)).unwrap();
+            let decide = Arc::new(Held {
+                asked: Notify::new(),
+                go: Notify::new(),
+                held: Mutex::new(true),
+            });
+            let executor = Arc::new(Executor::new(
+                &loaded,
+                &Context::default(),
+                Arc::new(WithDecider(decide.clone())),
+            ));
+            let journal = Arc::new(Journal::default());
+            let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
+            let mailbox = Arc::new(Mailbox::new(actor, journal.clone()));
+            Self {
+                runtime,
+                modules,
+                decide,
+                executor,
+                journal,
+                mailbox,
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl Drop for MailboxReplayMachine {
+        fn drop(&mut self) {
+            for (call, _) in self.calls.drain(..).flatten() {
+                call.abort();
+            }
+        }
+    }
+
+    #[hegel::state_machine]
+    impl MailboxReplayMachine {
+        #[rule]
+        fn start_hook(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let n = tc.draw(gs::integers::<i64>().min_value(-3).max_value(3));
+            let twice = tc.draw(gs::booleans());
+            let cancel = CancellationToken::new();
+            let (mailbox, executor, token) =
+                (self.mailbox.clone(), self.executor.clone(), cancel.clone());
+            let call = self.runtime.spawn(async move {
+                let _ = mailbox
+                    .call(
+                        path(&["before_stop"]),
+                        json!({ "n": n, "twice": twice }),
+                        json!({}),
+                        &executor,
+                        LIMIT,
+                        &token,
+                        None,
+                    )
+                    .await;
+            });
+            self.runtime.block_on(self.decide.asked.notified());
+            self.calls.push(Some((call, cancel)));
+        }
+
+        #[rule]
+        fn bump_action(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let by = tc.draw(gs::integers::<i64>().min_value(-3).max_value(3));
+            self.runtime.block_on(async {
+                self.mailbox
+                    .call(
+                        path(&["actions", "bump"]),
+                        json!({ "by": by }),
+                        json!({}),
+                        &self.executor,
+                        LIMIT,
+                        &CancellationToken::new(),
+                        None,
+                    )
+                    .await;
+            });
+        }
+
+        #[rule]
+        fn answer_waiting(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            use heiko_luau_plugins_host::actor::Answer;
+            let waiting = self.runtime.block_on(self.mailbox.waiting()).unwrap();
+            tc.assume(!waiting.is_empty());
+            let ids: Vec<String> = waiting.keys().cloned().collect();
+            let id = tc.draw(gs::sampled_from(ids));
+            let ok = tc.draw(gs::booleans());
+            let value =
+                tc.draw(gs::integers::<i64>().min_value(-3).max_value(3));
+            let answer = if ok {
+                Answer::of(json!({ "probability": value }))
+            } else {
+                Answer::failed("no answer")
+            };
+            self.runtime
+                .block_on(
+                    self.mailbox
+                        .answer(&id, answer, &self.executor, LIMIT),
+                )
+                .unwrap();
+        }
+
+        #[rule]
+        fn cancel_live(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let active: Vec<usize> = self
+                .calls
+                .iter()
+                .enumerate()
+                .filter_map(|(i, slot)| slot.as_ref().map(|_| i))
+                .collect();
+            tc.assume(!active.is_empty());
+            let idx = tc.draw(gs::sampled_from(active));
+            if let Some((call, cancel)) = self.calls[idx].take() {
+                cancel.cancel();
+                self.runtime.block_on(call).unwrap();
+            }
+        }
+
+        #[invariant(always_run)]
+        fn replay_matches_live(&self, _tc: hegel::TestCase) {
+            let log = self.journal.log.lock().unwrap().clone();
+            let quiet = self
+                .journal
+                .quiet
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(json!({}));
+            let actor = Actor::new(&self.modules, "plugin", &quiet).unwrap();
+            let again = Mailbox::replayed(
+                actor,
+                &log,
+                Arc::new(KeepNothing),
+                LIMIT,
+            )
+            .unwrap();
+            self.runtime.block_on(async {
+                assert_eq!(
+                    again.model().await.unwrap(),
+                    self.mailbox.model().await.unwrap(),
+                    "the model, from {quiet} and {log:?}"
+                );
+                assert_eq!(
+                    again.waiting().await.unwrap(),
+                    self.mailbox.waiting().await.unwrap(),
+                    "the hooks under way, from {quiet} and {log:?}"
+                );
+            });
         }
     }
 
@@ -743,11 +901,20 @@ return heiko.plugin({
     /// mailbox's model and its hooks under way, awaiting the same
     /// commands, after any run of hooks started, answered, failed and
     /// cancelled, with actions between.
-    #[hegel::test(test_cases = 60)]
+    #[hegel::test(test_cases = 20)]
     fn replaying_a_mailbox_gives_the_live_state(tc: hegel::TestCase) {
-        let ops: Vec<Op> =
-            tc.draw(hegel::generators::vecs(op()).min_size(1).max_size(10));
-        replays_as_it_went(ops);
+        hegel::stateful::machine(MailboxReplayMachine::new())
+            .steps(8)
+            .run(tc);
+    }
+
+    /// Nightly twin of [`replaying_a_mailbox_gives_the_live_state`].
+    #[hegel::test(profile = "nightly_slow")]
+    #[ignore = "nightly"]
+    fn replaying_a_mailbox_gives_the_live_state_nightly(tc: hegel::TestCase) {
+        hegel::stateful::machine(MailboxReplayMachine::new())
+            .steps(16)
+            .run(tc);
     }
 
     /// A cancel that comes after its hook ended, failed by an answer from

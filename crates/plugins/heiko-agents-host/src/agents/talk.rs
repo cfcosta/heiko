@@ -2,7 +2,7 @@
 //! notes and questions, the person's answers, which it hears as events,
 //! and its messages to other agents.
 
-use std::{path::Path, sync::atomic::Ordering};
+use std::path::Path;
 
 use serde_json::{Value, json};
 use heiko_agents::{
@@ -241,20 +241,14 @@ impl Agents {
                 )
             })?;
         let now = self.0.clock.now();
-        let id = format!(
-            "msg:{from}:{now:x}{:02x}",
-            self.0.commands.fetch_add(1, Ordering::Relaxed) % 256
-        );
-        self.enqueue(
-            to,
-            Event {
-                trigger: trigger.name.clone(),
-                kind: Kind::Message,
-                id,
-                at: now,
-                data: message_data(from, text, hops),
-            },
-        )
+        let trigger_name = trigger.name.clone();
+        self.enqueue_seq(to, |seq| Event {
+            trigger: trigger_name,
+            kind: Kind::Message,
+            id: format!("msg:{from}:{now:x}-{seq:x}"),
+            at: now,
+            data: message_data(from, text, hops),
+        })
         .await;
         self.0.env.refresh();
         Ok(())

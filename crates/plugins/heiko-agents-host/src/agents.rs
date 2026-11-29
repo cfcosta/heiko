@@ -18,10 +18,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
@@ -142,8 +139,6 @@ struct Inner {
     used: std::sync::Mutex<BTreeMap<String, (u64, i64)>>,
     /// What the registry tells agents: their versions that failed.
     told: std::sync::Mutex<mpsc::UnboundedReceiver<(String, Event)>>,
-    /// Makes each command's event id its own.
-    commands: AtomicU64,
     /// The polls going now, by agent and trigger.
     polling: std::sync::Mutex<BTreeSet<(String, String)>>,
     /// The polls that ran since heiko started: one that has not runs at
@@ -304,7 +299,6 @@ impl Agents {
             unsaved: std::sync::Mutex::default(),
             used: std::sync::Mutex::default(),
             told: std::sync::Mutex::new(told),
-            commands: AtomicU64::new(0),
             polling: std::sync::Mutex::default(),
             polled: std::sync::Mutex::default(),
             tasks: Mutex::default(),
@@ -498,6 +492,22 @@ impl Agents {
                 kept.fired.insert(event.trigger.clone(), event.at);
                 kept.queue.push(event);
             }
+        })
+        .await;
+    }
+
+    /// Allocates a persisted monotonic event sequence number for `agent` and
+    /// queues the resulting event, preventing id collisions across restarts.
+    pub(crate) async fn enqueue_seq(
+        &self,
+        agent: &str,
+        make: impl FnOnce(u64) -> Event,
+    ) {
+        self.with_kept(agent, |kept| {
+            kept.event_seq = kept.event_seq.saturating_add(1);
+            let event = make(kept.event_seq);
+            kept.fired.insert(event.trigger.clone(), event.at);
+            kept.queue.push(event);
         })
         .await;
     }
@@ -1269,21 +1279,14 @@ impl Agents {
                     .ok_or_else(|| {
                         anyhow::anyhow!("{agent} has no command /{command}")
                     })?;
-                let id = format!(
-                    "cmd:{:x}{:02x}",
-                    now,
-                    self.0.commands.fetch_add(1, Ordering::Relaxed) % 256
-                );
-                self.enqueue(
-                    &agent,
-                    Event {
-                        trigger: trigger.name.clone(),
-                        kind: Kind::Command,
-                        id,
-                        at: now,
-                        data: json!({ "args": args, "from": from }),
-                    },
-                )
+                let trigger_name = trigger.name.clone();
+                self.enqueue_seq(&agent, |seq| Event {
+                    trigger: trigger_name,
+                    kind: Kind::Command,
+                    id: format!("cmd:{now:x}-{seq:x}"),
+                    at: now,
+                    data: json!({ "args": args, "from": from }),
+                })
                 .await;
             }
         }

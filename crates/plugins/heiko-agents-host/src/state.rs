@@ -35,6 +35,9 @@ pub struct Kept {
     pub notices: Vec<Notice>,
     /// How many notices it ever left: the next one's id.
     pub noticed: u64,
+    /// Monotonic counter for command and agent-message event ids so distinct
+    /// events within the same second never collide across restarts.
+    pub event_seq: u64,
     /// Each stream's last id, the ids it fired and its `parse`'s state,
     /// by trigger.
     pub streams: BTreeMap<String, crate::stream::Streamed>,
