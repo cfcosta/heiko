@@ -41,10 +41,15 @@ async fn key_async(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_owned())
 }
 
-/// Waits for the lock of `path`, in the order callers asked for it
+/// Waits for the lock of `path`, in the order callers reach the lock
 /// (tokio's mutex is fair).
 pub async fn lock(path: &Path) -> PathGuard {
-    let key = key_async(path).await;
+    lock_key(key_async(path).await).await
+}
+
+/// Waits for the lock of an already-canonicalized `key`, in the order
+/// callers asked for it (tokio's mutex is fair).
+pub async fn lock_key(key: PathBuf) -> PathGuard {
     let mutex = {
         let mut locks = LOCKS.lock().expect("not poisoned");
         match locks.get(&key).and_then(Weak::upgrade) {

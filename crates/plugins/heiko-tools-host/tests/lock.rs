@@ -6,7 +6,7 @@ use std::{
 };
 
 use heiko_testing::block_on;
-use heiko_tools_host::lock::{key, lock};
+use heiko_tools_host::lock::{key, lock, lock_key};
 
 /// Holders of one path's lock run one after another, in the order they
 /// asked; a symlink and its target share the lock; another path's lock
@@ -21,13 +21,26 @@ fn one_path_at_a_time_in_order() {
     assert_eq!(key(&link), key(&target));
 
     block_on(async {
+        // Verify async `lock(&link)` shares the mutex with `lock(&target)`.
+        let held = lock(&target).await;
+        let waiter = tokio::spawn({
+            let link = link.clone();
+            async move { drop(lock(&link).await) }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!waiter.is_finished(), "symlink and target must share a lock");
+        drop(held);
+        waiter.await.unwrap();
+
+        // Verify FIFO ordering and non-interference on another key without
+        // racing `spawn_blocking` canonicalization threads under paused time.
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut tasks = Vec::new();
         for (i, path) in [&target, &link, &target].into_iter().enumerate() {
             let log = log.clone();
-            let path = path.clone();
+            let k = key(path);
             tasks.push(tokio::spawn(async move {
-                let _guard = lock(&path).await;
+                let _guard = lock_key(k).await;
                 log.lock().unwrap().push(format!("start {i}"));
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 log.lock().unwrap().push(format!("end {i}"));
@@ -36,9 +49,9 @@ fn one_path_at_a_time_in_order() {
             tokio::task::yield_now().await;
         }
         // Another file is not held up.
-        let other = dir.path().join("other.txt");
+        let other = key(&dir.path().join("other.txt"));
         let started = tokio::time::Instant::now();
-        drop(lock(&other).await);
+        drop(lock_key(other).await);
         assert_eq!(started.elapsed(), Duration::ZERO);
         for task in tasks {
             task.await.unwrap();

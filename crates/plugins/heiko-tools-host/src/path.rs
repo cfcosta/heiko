@@ -29,6 +29,9 @@ pub struct Root {
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
 
+/// Maximum symlink hops followed when verifying dangling symlinks.
+const MAX_SYMLINK_HOPS: usize = 16;
+
 fn is_unicode_space(c: char) -> bool {
     matches!(
         c,
@@ -95,13 +98,27 @@ impl Root {
     }
 
     /// Verifies that `candidate` stays within `self.dir`, canonicalizing
-    /// its deepest existing ancestor so symlinks cannot escape.
+    /// its deepest existing ancestor and resolving any dangling symlinks
+    /// so symlinks cannot escape.
     fn check_confined(&self, candidate: &Path) -> Result<PathBuf, ()> {
         let canon_root = self.canonical_root();
         let lexical_root = normalize(&self.dir);
+        self.check_confined_inner(candidate, &canon_root, &lexical_root, 0)
+    }
+
+    fn check_confined_inner(
+        &self,
+        candidate: &Path,
+        canon_root: &Path,
+        lexical_root: &Path,
+        depth: usize,
+    ) -> Result<PathBuf, ()> {
+        if depth > MAX_SYMLINK_HOPS {
+            return Err(());
+        }
         let lexical = normalize(candidate);
-        if !lexical.starts_with(&lexical_root)
-            && !lexical.starts_with(&canon_root)
+        if !lexical.starts_with(lexical_root)
+            && !lexical.starts_with(canon_root)
         {
             return Err(());
         }
@@ -110,7 +127,7 @@ impl Root {
         loop {
             match std::fs::canonicalize(probe) {
                 Ok(canon) => {
-                    if !canon.starts_with(&canon_root) {
+                    if !canon.starts_with(canon_root) {
                         return Err(());
                     }
                     let mut out = canon;
@@ -120,6 +137,37 @@ impl Root {
                     return Ok(out);
                 }
                 Err(_) => {
+                    // If `probe` is a dangling symlink (exists as a symlink
+                    // whose target does not exist), resolve its target
+                    // against the canonical parent directory and re-verify
+                    // confinement instead of treating it as a plain
+                    // non-existent child.
+                    if let Ok(meta) = std::fs::symlink_metadata(probe)
+                        && meta.file_type().is_symlink()
+                    {
+                        let parent = probe.parent().ok_or(())?;
+                        let canon_parent =
+                            std::fs::canonicalize(parent).map_err(|_| ())?;
+                        if !canon_parent.starts_with(canon_root) {
+                            return Err(());
+                        }
+                        let target =
+                            std::fs::read_link(probe).map_err(|_| ())?;
+                        let mut next = if target.is_absolute() {
+                            target
+                        } else {
+                            canon_parent.join(target)
+                        };
+                        for part in tail.into_iter().rev() {
+                            next.push(part);
+                        }
+                        return self.check_confined_inner(
+                            &next,
+                            canon_root,
+                            lexical_root,
+                            depth + 1,
+                        );
+                    }
                     let Some(name) = probe.file_name() else {
                         return Err(());
                     };
@@ -173,38 +221,65 @@ impl Root {
     ) -> Result<PathBuf, ()> {
         let canon_root = self.canonical_root_async().await;
         let lexical_root = normalize(&self.dir);
-        let lexical = normalize(candidate);
-        if !lexical.starts_with(&lexical_root)
-            && !lexical.starts_with(&canon_root)
-        {
-            return Err(());
-        }
-        let mut probe = lexical.as_path();
-        let mut tail = Vec::new();
-        loop {
-            match tokio::fs::canonicalize(probe).await {
-                Ok(canon) => {
-                    if !canon.starts_with(&canon_root) {
-                        return Err(());
-                    }
-                    let mut out = canon;
-                    for part in tail.into_iter().rev() {
-                        out.push(part);
-                    }
-                    return Ok(out);
-                }
-                Err(_) => {
-                    let Some(name) = probe.file_name() else {
-                        return Err(());
-                    };
-                    tail.push(name.to_os_string());
-                    let Some(parent) = probe.parent() else {
-                        return Err(());
-                    };
-                    probe = parent;
-                }
+        let mut current = candidate.to_owned();
+        for _ in 0..=MAX_SYMLINK_HOPS {
+            let lexical = normalize(&current);
+            if !lexical.starts_with(&lexical_root)
+                && !lexical.starts_with(&canon_root)
+            {
+                return Err(());
             }
+            let mut probe = lexical.as_path();
+            let mut tail = Vec::new();
+            current = loop {
+                match tokio::fs::canonicalize(probe).await {
+                    Ok(canon) => {
+                        if !canon.starts_with(&canon_root) {
+                            return Err(());
+                        }
+                        let mut out = canon;
+                        for part in tail.into_iter().rev() {
+                            out.push(part);
+                        }
+                        return Ok(out);
+                    }
+                    Err(_) => {
+                        if let Ok(meta) = tokio::fs::symlink_metadata(probe).await
+                            && meta.file_type().is_symlink()
+                        {
+                            let parent = probe.parent().ok_or(())?;
+                            let canon_parent = tokio::fs::canonicalize(parent)
+                                .await
+                                .map_err(|_| ())?;
+                            if !canon_parent.starts_with(&canon_root) {
+                                return Err(());
+                            }
+                            let target = tokio::fs::read_link(probe)
+                                .await
+                                .map_err(|_| ())?;
+                            let mut next = if target.is_absolute() {
+                                target
+                            } else {
+                                canon_parent.join(target)
+                            };
+                            for part in tail.into_iter().rev() {
+                                next.push(part);
+                            }
+                            break next;
+                        }
+                        let Some(name) = probe.file_name() else {
+                            return Err(());
+                        };
+                        tail.push(name.to_os_string());
+                        let Some(parent) = probe.parent() else {
+                            return Err(());
+                        };
+                        probe = parent;
+                    }
+                }
+            };
         }
+        Err(())
     }
 
     /// [`Self::resolve_read`], rejecting any escape outside `self.dir`
@@ -328,4 +403,197 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(all(test, unix))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use hegel::generators as gs;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn dangling_symlink_to_outside_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let inside = dir.path().join("inside");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(inside.join("sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        // Direct dangling symlink to a non-existent file outside root.
+        symlink(outside.join("pwn.txt"), inside.join("escape")).unwrap();
+        // Dangling symlink inside root whose relative target escapes only
+        // when resolved against the canonical parent (`sub/to_root` -> `..`).
+        symlink("..", inside.join("sub/to_root")).unwrap();
+        symlink("../outside/pwn2.txt", inside.join("rel_escape")).unwrap();
+        // Valid dangling symlink staying strictly inside root.
+        symlink(inside.join("future.txt"), inside.join("ok_dangling")).unwrap();
+
+        let root = Root::confined(&inside);
+        let canon_inside = std::fs::canonicalize(&inside).unwrap();
+
+        for bad in [
+            "escape",
+            "escape/nested",
+            "rel_escape",
+            "sub/to_root/rel_escape",
+        ] {
+            assert!(
+                root.resolve_checked(bad).is_err(),
+                "sync resolve_checked must reject {bad}"
+            );
+            assert!(
+                root.resolve_checked_async(bad).await.is_err(),
+                "async resolve_checked must reject {bad}"
+            );
+        }
+
+        let ok_sync = root.resolve_checked("ok_dangling").unwrap();
+        let ok_async = root.resolve_checked_async("ok_dangling").await.unwrap();
+        assert_eq!(ok_sync, canon_inside.join("future.txt"));
+        assert_eq!(ok_async, ok_sync);
+    }
+
+    #[tokio::test]
+    async fn symlink_chain_and_loop_are_handled_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let inside = dir.path().join("inside");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        // 2-cycle loop inside root.
+        symlink(inside.join("loop_b"), inside.join("loop_a")).unwrap();
+        symlink(inside.join("loop_a"), inside.join("loop_b")).unwrap();
+
+        // 2-hop dangling chain escaping outside.
+        symlink(inside.join("hop2"), inside.join("hop1")).unwrap();
+        symlink(outside.join("escaped.txt"), inside.join("hop2")).unwrap();
+
+        // 2-hop dangling chain staying inside.
+        symlink(inside.join("in2"), inside.join("in1")).unwrap();
+        symlink(inside.join("final.txt"), inside.join("in2")).unwrap();
+
+        let root = Root::confined(&inside);
+        let canon_inside = std::fs::canonicalize(&inside).unwrap();
+
+        assert!(root.resolve_checked("loop_a").is_err());
+        assert!(root.resolve_checked_async("loop_a").await.is_err());
+        assert!(root.resolve_checked("hop1").is_err());
+        assert!(root.resolve_checked_async("hop1").await.is_err());
+
+        let ok_sync = root.resolve_checked("in1").unwrap();
+        let ok_async = root.resolve_checked_async("in1").await.unwrap();
+        assert_eq!(ok_sync, canon_inside.join("final.txt"));
+        assert_eq!(ok_async, ok_sync);
+    }
+
+    #[hegel::test]
+    fn confined_resolution_never_escapes_root_through_symlinks(
+        tc: hegel::TestCase,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let inside = dir.path().join("inside");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(inside.join("a/b")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(inside.join("a/existing.txt"), b"ok").unwrap();
+        std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let slot_names = ["l0", "l1", "l2", "a/l3", "a/b/l4"];
+        let targets = [
+            // Inside existing / dangling (absolute & relative)
+            inside.join("a/existing.txt"),
+            inside.join("future.txt"),
+            PathBuf::from("a/new_child"),
+            PathBuf::from(".."),
+            PathBuf::from("../.."),
+            // Outside existing / dangling (absolute & relative)
+            outside.join("secret.txt"),
+            outside.join("new_outside.txt"),
+            PathBuf::from("../outside/new_rel.txt"),
+            PathBuf::from("../../outside/new_rel2.txt"),
+            // Symlink-to-symlink chains / potential cycles
+            inside.join("l0"),
+            inside.join("l1"),
+            inside.join("a/l3"),
+        ];
+
+        // Build a random graph of symlinks in `inside`.
+        for slot in &slot_names {
+            if tc.draw(gs::booleans()) {
+                let target_idx = tc.draw(gs::integers::<usize>().max_value(targets.len() - 1));
+                let link_path = inside.join(slot);
+                let _ = symlink(&targets[target_idx], &link_path);
+            }
+        }
+
+        let root = Root::confined(&inside);
+        let canon_inside = std::fs::canonicalize(&inside).unwrap();
+
+        let queries = [
+            "l0",
+            "l1",
+            "l2",
+            "a/l3",
+            "a/b/l4",
+            "l0/child",
+            "a/l3/l0",
+            "a/b/l4/l2/leaf",
+            "a/../l0",
+            "../outside/secret.txt",
+            "~/secret.txt",
+        ];
+
+        let query_count = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+        for _ in 0..query_count {
+            let q = queries[tc.draw(gs::integers::<usize>().max_value(queries.len() - 1))];
+            let sync_res = root.resolve_checked(q);
+            let async_res = rt.block_on(root.resolve_checked_async(q));
+
+            assert_eq!(
+                sync_res.is_ok(),
+                async_res.is_ok(),
+                "sync/async mismatch for query {q:?}"
+            );
+            if let (Ok(s), Ok(a)) = (sync_res, async_res) {
+                assert_eq!(s, a, "sync/async resolved differently for {q:?}");
+                assert!(
+                    s.starts_with(&canon_inside),
+                    "resolved path {s:?} escaped {canon_inside:?} for {q:?}"
+                );
+                // If we actually create the resolved target on disk, its
+                // canonical path must still stay inside `canon_inside`,
+                // and `outside` must remain untouched.
+                if !s.exists()
+                    && let Some(parent) = s.parent()
+                    && std::fs::create_dir_all(parent).is_ok()
+                    && std::fs::write(&s, b"probe").is_ok()
+                {
+                    let real = std::fs::canonicalize(&s).unwrap();
+                    assert!(
+                        real.starts_with(&canon_inside),
+                        "writing to resolved path {s:?} landed at {real:?} outside {canon_inside:?}"
+                    );
+                }
+            }
+        }
+
+        // Verify nothing new was ever written into `outside`.
+        let outside_entries: Vec<_> = std::fs::read_dir(&outside)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(outside_entries, vec![std::ffi::OsString::from("secret.txt")]);
+    }
 }

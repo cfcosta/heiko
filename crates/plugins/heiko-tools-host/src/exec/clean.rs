@@ -15,6 +15,13 @@ use std::collections::VecDeque;
 /// first.
 pub const MAX_UNREAD: usize = 1 << 20;
 
+/// Maximum cursor column tracked on a single line; larger values clamp
+/// so adversarial CSI cursor sequences cannot OOM or overflow `usize`.
+const MAX_COL: usize = 16 * 1024;
+
+/// Maximum bytes retained in a CSI parameter buffer.
+const MAX_PARAMS: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Text,
@@ -164,7 +171,7 @@ impl Cleaner {
                 if ('\u{40}'..='\u{7e}').contains(&c) {
                     self.csi(c);
                     self.mode = Mode::Text;
-                } else {
+                } else if self.params.len() + c.len_utf8() <= MAX_PARAMS {
                     self.params.push(c);
                 }
             }
@@ -187,22 +194,28 @@ impl Cleaner {
             '\r' => self.col = 0,
             '\u{8}' => self.col = self.col.saturating_sub(1),
             // Only the cursor moves: what is skipped stays.
-            '\t' => self.col = (self.col / 8 + 1) * 8,
+            '\t' => {
+                self.col = (self.col / 8)
+                    .saturating_add(1)
+                    .saturating_mul(8)
+                    .min(MAX_COL);
+            }
             c if c.is_control() => {}
             c => self.write(c),
         }
     }
 
     fn write(&mut self, c: char) {
-        while self.line.len() < self.col {
+        let col = self.col.min(MAX_COL);
+        while self.line.len() < col {
             self.line.push(' ');
         }
-        if self.col < self.line.len() {
-            self.line[self.col] = c;
-        } else {
+        if col < self.line.len() {
+            self.line[col] = c;
+        } else if self.line.len() <= MAX_COL {
             self.line.push(c);
         }
-        self.col += 1;
+        self.col = col.saturating_add(1).min(MAX_COL);
     }
 
     fn csi(&mut self, last: char) {
@@ -215,20 +228,25 @@ impl Cleaner {
         match last {
             // Erase in line: to the end, to the start, all.
             'K' => match n().unwrap_or(0) {
-                0 => self.line.truncate(self.col),
+                0 => self.line.truncate(self.col.min(self.line.len())),
                 // Through the cursor's own cell, as ECMA-48 has it.
                 1 => {
-                    let to = (self.col + 1).min(self.line.len());
+                    let to = self.col.saturating_add(1).min(self.line.len());
                     self.line[..to].fill(' ');
                 }
                 _ => self.line.clear(),
             },
             // Cursor to column, one-based.
-            'G' => self.col = n().unwrap_or(1).max(1) - 1,
+            'G' => self.col = n().unwrap_or(1).saturating_sub(1).min(MAX_COL),
             // Cursor left.
             'D' => self.col = self.col.saturating_sub(n().unwrap_or(1).max(1)),
             // Cursor right.
-            'C' => self.col += n().unwrap_or(1).max(1),
+            'C' => {
+                self.col = self
+                    .col
+                    .saturating_add(n().unwrap_or(1).max(1))
+                    .min(MAX_COL);
+            }
             _ => {}
         }
     }
@@ -644,5 +662,66 @@ mod tests {
         let kept = MAX_UNREAD / 1024;
         assert_eq!(taken.dropped, lines.len() - kept);
         assert_eq!(taken.text, lines[lines.len() - kept..].join("\n"));
+    }
+
+    /// Property inventory: arbitrary CSI parameters (including `u64::MAX`,
+    /// huge cursor moves, unterminated parameter buffers, and tabs) never
+    /// panic, overflow, or allocate past `MAX_COL` / `MAX_PARAMS`.
+    #[hegel::test]
+    fn adversarial_csi_stays_bounded_and_never_overflows(tc: TestCase) {
+        let count: usize = tc.draw(gs::integers().min_value(1).max_value(25));
+        let mut input = Vec::new();
+        for _ in 0..count {
+            match tc.draw(gs::integers::<u8>().min_value(0).max_value(6)) {
+                0 => {
+                    let n: u64 = tc.draw(gs::integers());
+                    let cmd = tc.draw(gs::sampled_from(vec!['G', 'C', 'D', 'K']));
+                    input.extend_from_slice(format!("\x1b[{n}{cmd}").as_bytes());
+                }
+                1 => {
+                    let len: usize =
+                        tc.draw(gs::integers().min_value(0).max_value(200));
+                    input.extend_from_slice(b"\x1b[");
+                    input.extend(std::iter::repeat_n(b'9', len));
+                }
+                2 => input.push(b'\t'),
+                3 => input.push(b'\r'),
+                4 => input.push(b'\n'),
+                5 => input.push(b'x'),
+                _ => {
+                    let s: String = tc.draw(gs::text().max_size(12));
+                    input.extend_from_slice(s.as_bytes());
+                }
+            }
+        }
+        let mut cleaner = Cleaner::default();
+        cleaner.feed(&input);
+        assert!(cleaner.col <= MAX_COL);
+        assert!(cleaner.line.len() <= MAX_COL + 1);
+        assert!(cleaner.params.len() <= MAX_PARAMS);
+        let _ = cleaner.take();
+    }
+
+    /// Deterministic pin: huge CSI cursor moves and `usize::MAX` additions
+    /// stay bounded without OOM or integer overflow.
+    #[test]
+    fn huge_csi_cursor_moves_do_not_oom_or_overflow() {
+        let mut cleaner = Cleaner::default();
+        cleaner.feed(b"\x1b[9999999999Gx\n");
+        assert!(cleaner.col <= MAX_COL);
+        assert!(cleaner.line.len() <= MAX_COL + 1);
+        let _ = cleaner.take();
+
+        let mut cleaner = Cleaner::default();
+        cleaner.feed(b"\x1b[18446744073709551615G\x1b[1C\x1b[1K\t\x1b[18446744073709551615Cx");
+        assert!(cleaner.col <= MAX_COL);
+        assert!(cleaner.line.len() <= MAX_COL + 1);
+        let _ = cleaner.take();
+
+        // Unterminated CSI sequence cannot grow `params` past `MAX_PARAMS`.
+        let mut cleaner = Cleaner::default();
+        cleaner.feed(b"\x1b[");
+        cleaner.feed(&vec![b'1'; 1024]);
+        assert_eq!(cleaner.params.len(), MAX_PARAMS);
     }
 }
