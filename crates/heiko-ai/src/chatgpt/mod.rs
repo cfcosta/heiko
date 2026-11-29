@@ -415,17 +415,17 @@ impl<D: Dialer> ChatGpt<D> {
     /// registration in again with its client id and hints; `None`
     /// registers a new one. `ask_consent` asks again for plan usage after
     /// it was declined. The host id is made on the first call.
-    pub fn start_sign_in(
+    pub async fn start_sign_in(
         &self,
         account: Option<&AccountId>,
         redirect_uri: RedirectUri,
         ask_consent: bool,
     ) -> Result<SignIn, ChatGptError> {
-        let host_id = self.inner.store.host_id()?;
+        let host_id = self.inner.store.host_id_async().await?;
         let (registration, hints) = match account {
             None => (Registration::New, (None, None)),
             Some(id) => {
-                let saved = self.inner.store.load(id)?;
+                let saved = self.inner.store.load_async(id).await?;
                 (
                     Registration::Returning {
                         account: id.clone(),
@@ -502,7 +502,7 @@ impl<D: Dialer> ChatGpt<D> {
                 if identity.subject != *subject {
                     return Err(ChatGptError::IdentityMismatch);
                 }
-                store.load(account).ok()
+                store.load_async(account).await.ok()
             }
         };
         let now = self.now();
@@ -513,16 +513,18 @@ impl<D: Dialer> ChatGpt<D> {
             .or_else(|| previous.as_ref().and_then(|p| p.email.clone()));
         let scope = tokens.scope.or_else(|| callback.scope.clone());
         let credentials = Credentials {
-            label: store.label_for(
-                email.as_deref(),
-                &callback.client_id,
-                &identity.subject,
-            )?,
+            label: store
+                .label_for_async(
+                    email.as_deref(),
+                    &callback.client_id,
+                    &identity.subject,
+                )
+                .await?,
             email: email.clone(),
             issuer: self.inner.config.issuer.clone(),
             subject: identity.subject,
             client_id: callback.client_id.clone(),
-            ext_agent_host_id: store.host_id()?,
+            ext_agent_host_id: store.host_id_async().await?,
             id_token: Some(id_token),
             access_token: Some(access_token),
             refresh_token: tokens.refresh_token,
@@ -537,9 +539,9 @@ impl<D: Dialer> ChatGpt<D> {
         {
             let _turn = self.inner.turn.lock().await;
             let _lock = store.lock(&account).await?;
-            store.save(&credentials)?;
+            store.save_async(&credentials).await?;
         }
-        store.set_active(&account)?;
+        store.set_active_async(&account).await?;
         Ok(SignedIn {
             account,
             label: credentials.label.clone(),
@@ -555,7 +557,7 @@ impl<D: Dialer> ChatGpt<D> {
         &self,
         account: &AccountId,
     ) -> Result<String, ChatGptError> {
-        let saved = self.inner.store.load(account)?;
+        let saved = self.inner.store.load_async(account).await?;
         let credentials = if saved.needs_refresh(self.now()) {
             self.refresh_as_needed(account, false).await?
         } else {
@@ -574,7 +576,7 @@ impl<D: Dialer> ChatGpt<D> {
         account: &AccountId,
     ) -> Result<String, ChatGptError> {
         let token = self.access_token(account).await?;
-        match self.inner.store.load(account)?.plan_usage() {
+        match self.inner.store.load_async(account).await?.plan_usage() {
             PlanUsage::Enabled => Ok(token),
             PlanUsage::Disabled => Err(ChatGptError::PlanUsageDisabled),
         }
@@ -598,7 +600,7 @@ impl<D: Dialer> ChatGpt<D> {
         let _lock = store.lock(account).await?;
         // Read again under the lock: another refresh may have rotated the
         // tokens meanwhile.
-        let mut credentials = store.load(account)?;
+        let mut credentials = store.load_async(account).await?;
         if !force && !credentials.needs_refresh(self.now()) {
             return Ok(credentials);
         }
@@ -620,7 +622,7 @@ impl<D: Dialer> ChatGpt<D> {
             let error = OAuthError::from_response(&response);
             if error.is_unusable_refresh_token() {
                 credentials.clear_session();
-                store.save(&credentials)?;
+                store.save_async(&credentials).await?;
                 return Err(ChatGptError::SignInRequired {
                     reason: error.code,
                 });
@@ -640,7 +642,7 @@ impl<D: Dialer> ChatGpt<D> {
             credentials.refresh_token = Some(refresh);
         }
         let Some(access_token) = tokens.access_token else {
-            store.save(&credentials)?;
+            store.save_async(&credentials).await?;
             return Err(ChatGptError::Protocol(
                 "the refresh response has no access token".into(),
             ));
@@ -658,7 +660,7 @@ impl<D: Dialer> ChatGpt<D> {
         credentials.expires_at = Some(now + expires_in);
         credentials.earliest_refresh_at = tokens.earliest_refresh_at;
         credentials.saved_at = crate::time::rfc3339(now);
-        store.save(&credentials)?;
+        store.save_async(&credentials).await?;
         // A new ID token replaces the hint only if it validates as the
         // same account.
         if let Some(id_token) = tokens.id_token
@@ -668,7 +670,7 @@ impl<D: Dialer> ChatGpt<D> {
                 .is_ok_and(|identity| identity.subject == credentials.subject)
         {
             credentials.id_token = Some(id_token);
-            store.save(&credentials)?;
+            store.save_async(&credentials).await?;
         }
         Ok(credentials)
     }
@@ -683,13 +685,13 @@ impl<D: Dialer> ChatGpt<D> {
         let store = &self.inner.store;
         let _turn = self.inner.turn.lock().await;
         let _lock = store.lock(account).await?;
-        let mut credentials = store.load(account)?;
+        let mut credentials = store.load_async(account).await?;
         let revocation = match credentials.refresh_token.clone() {
             None => Revocation::NothingToRevoke,
             Some(token) => self.revoke(&credentials.client_id, &token).await,
         };
         credentials.clear_tokens();
-        store.save(&credentials)?;
+        store.save_async(&credentials).await?;
         Ok(revocation)
     }
 

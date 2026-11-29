@@ -106,30 +106,35 @@ impl PluginHost for Host {
 
 impl Host {
     /// The sign-ins, made on first use.
-    fn chatgpt(&self) -> Result<ChatGpt, String> {
+    async fn chatgpt(&self) -> Result<ChatGpt, String> {
         let config = self
             .provider
             .config
             .as_ref()
             .ok_or("this host keeps no sign-ins")?;
-        let store =
-            Store::open(config.join("chatgpt")).map_err(|e| e.to_string())?;
+        let store = Store::open_async(config.join("chatgpt"))
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(ChatGpt::new(store))
     }
 
     /// The saved sign-ins, if the store was made: reading never makes it.
-    fn saved(&self) -> Option<Store> {
+    async fn saved(&self) -> Option<Store> {
         let dir = self.provider.config.as_ref()?.join("chatgpt");
-        dir.is_dir().then(|| Store::open(&dir).ok()).flatten()
+        tokio::fs::metadata(&dir)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+            .then(|| Store::at(dir))
     }
 
-    fn accounts(&self) -> Vec<Account> {
-        let Some(store) = self.saved() else {
+    async fn accounts(&self) -> Vec<Account> {
+        let Some(store) = self.saved().await else {
             return Vec::new();
         };
-        let active = store.active().ok().flatten();
+        let active = store.active_async().await.ok().flatten();
         store
-            .accounts()
+            .accounts_async()
+            .await
             .unwrap_or_default()
             .into_iter()
             .map(|saved| {
@@ -166,11 +171,12 @@ impl Host {
         account: Option<AccountId>,
         consent: bool,
     ) -> Result<(), String> {
-        let chatgpt = self.chatgpt()?;
+        let chatgpt = self.chatgpt().await?;
         // The listener starts before the browser opens.
         let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
         let attempt = chatgpt
             .start_sign_in(account.as_ref(), loopback.redirect_uri(), consent)
+            .await
             .map_err(|e| e.to_string())?;
         let (paste, pasted) = oneshot::channel::<String>();
         let (cancel, cancelled) = oneshot::channel::<()>();
@@ -242,8 +248,10 @@ impl Host {
     /// Signs the active account out: revokes its session and forgets its
     /// tokens, and says so when OpenAI did not confirm.
     async fn sign_out(&self) -> Result<(), String> {
-        let chatgpt = self.chatgpt()?;
-        let Some(account) = chatgpt.store().active().ok().flatten() else {
+        let chatgpt = self.chatgpt().await?;
+        let Some(account) =
+            chatgpt.store().active_async().await.ok().flatten()
+        else {
             return Ok(());
         };
         let revoked = chatgpt
@@ -310,7 +318,7 @@ impl HostHalf for ChatGptHost {
 
     async fn catalog(&self, host: &Host, _: &HostCx, _: &()) -> PluginInfo {
         PluginInfo {
-            description: if host.provider.account().is_some() {
+            description: if host.provider.account_async().await.is_some() {
                 "Runs agents on your ChatGPT plan"
             } else {
                 "Runs agents on your ChatGPT plan: sign in on the Models \
@@ -328,21 +336,18 @@ impl HostHalf for ChatGptHost {
 
     async fn data(&self, host: &Host, _: &HostCx) -> Data {
         let mut sign_in = host.sign_in.lock().expect("not poisoned").clone();
+        let accounts = host.accounts().await;
         // As the host starts, or after a switch: what the store says.
         if matches!(sign_in, SignIn::None)
-            && let Some(account) = host.provider.account()
+            && let Some(account) = host.provider.account_async().await
         {
-            let label = host
-                .accounts()
-                .into_iter()
+            let label = accounts
+                .iter()
                 .find(|saved| saved.id == account.to_string())
-                .map_or_else(|| account.to_string(), |saved| saved.label);
+                .map_or_else(|| account.to_string(), |saved| saved.label.clone());
             sign_in = SignIn::Connected { account: label };
         }
-        Data {
-            sign_in,
-            accounts: host.accounts(),
-        }
+        Data { sign_in, accounts }
     }
 
     async fn act(
@@ -378,9 +383,11 @@ impl HostHalf for ChatGptHost {
                 let id = AccountId::parse(&account).ok_or_else(|| {
                     anyhow::anyhow!("{account:?} is not an account id")
                 })?;
-                let chatgpt =
-                    host.chatgpt().map_err(|error| anyhow::anyhow!(error))?;
-                chatgpt.store().set_active(&id)?;
+                let chatgpt = host
+                    .chatgpt()
+                    .await
+                    .map_err(|error| anyhow::anyhow!(error))?;
+                chatgpt.store().set_active_async(&id).await?;
                 host.set(SignIn::None);
             }
             Act::SignOut => {
@@ -409,21 +416,35 @@ impl Plan {
         plan_account(self.config.as_deref()?)
     }
 
-    /// The client of the active account with plan usage, if any.
-    fn client(&self) -> Option<OpenAi> {
-        let account = self.account()?;
-        let mut kept = self.client.lock().expect("not poisoned");
-        if let Some((id, client)) = kept.as_ref()
+    async fn account_async(&self) -> Option<AccountId> {
+        crate::plan_account_async(self.config.as_deref()?).await
+    }
+
+    fn client_for(&self, account: AccountId) -> Option<OpenAi> {
+        if let Some((id, client)) =
+            self.client.lock().expect("not poisoned").as_ref()
             && *id == account
         {
             return Some(client.clone());
         }
-        let store = Store::open(self.config.as_ref()?.join("chatgpt")).ok()?;
+        // Build the client outside the mutex, using a lazy store handle
+        // with no blocking filesystem syscalls.
+        let store = Store::at(self.config.as_ref()?.join("chatgpt"));
         // Clients are made inside the runtime they run on.
         let _guard = self.runtime.enter();
         let client = OpenAi::chatgpt(ChatGpt::new(store), account.clone());
-        *kept = Some((account, client.clone()));
+        *self.client.lock().expect("not poisoned") =
+            Some((account, client.clone()));
         Some(client)
+    }
+
+    /// The client of the active account with plan usage, if any.
+    fn client(&self) -> Option<OpenAi> {
+        self.client_for(self.account()?)
+    }
+
+    async fn client_async(&self) -> Option<OpenAi> {
+        self.client_for(self.account_async().await?)
     }
 }
 
@@ -448,7 +469,9 @@ impl Provider for Plan {
     }
 
     fn cache_lapse<'a>(&'a self, path: &'a str) -> Lapse<'a> {
-        Box::pin(async move { self.client()?.cache_lapse(path).await.ok()? })
+        Box::pin(async move {
+            self.client_async().await?.cache_lapse(path).await.ok()?
+        })
     }
 }
 

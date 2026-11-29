@@ -28,9 +28,11 @@ use sha2::{Digest, Sha256};
 use super::{ChatGptError, PLAN_USAGE_SCOPE, random_bytes};
 use crate::files::{
     create_private_dir,
-    private_options,
+    create_private_dir_async,
     write_private,
+    write_private_async,
     write_private_temp,
+    write_private_temp_async,
 };
 
 /// This host's `ext_agent_host_id`: opaque, made once, never
@@ -295,11 +297,30 @@ impl Store {
         Ok(config.join("heiko").join("chatgpt"))
     }
 
+    /// A handle pointing at `dir` without touching the filesystem.
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
     /// The store in `dir`, created (owner only) if missing.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, ChatGptError> {
         let dir = dir.into();
         create_private_dir(&dir.join("accounts"))
             .and_then(|()| create_private_dir(&dir))
+            .map_err(|error| storage(&dir, error))?;
+        Ok(Self { dir })
+    }
+
+    /// Async counterpart to [`Self::open`].
+    pub async fn open_async(
+        dir: impl Into<PathBuf>,
+    ) -> Result<Self, ChatGptError> {
+        let dir = dir.into();
+        create_private_dir_async(&dir.join("accounts"))
+            .await
+            .map_err(|error| storage(&dir, error))?;
+        create_private_dir_async(&dir)
+            .await
             .map_err(|error| storage(&dir, error))?;
         Ok(Self { dir })
     }
@@ -415,6 +436,7 @@ impl Store {
     /// A label for a new record: its email, made distinct from the other
     /// accounts' labels with the client id's tail, and then with a count
     /// when another registration of that client has the email too.
+    #[cfg(test)]
     pub(crate) fn label_for(
         &self,
         email: Option<&str>,
@@ -425,45 +447,169 @@ impl Store {
         if let Ok(existing) = self.load(&id) {
             return Ok(existing.label);
         }
-        let base = email.unwrap_or(subject).to_owned();
         let accounts = self.accounts()?;
-        let taken = |label: &str| {
-            accounts.iter().any(|account| account.label == label)
+        Ok(pick_label(email, client_id, subject, &accounts))
+    }
+
+    /// Async counterpart to [`Self::host_id`].
+    pub async fn host_id_async(&self) -> Result<HostId, ChatGptError> {
+        let path = self.dir.join("host.json");
+        match self.read_host_async(&path).await {
+            Ok(id) => return Ok(id),
+            Err(ChatGptError::Storage { error, .. })
+                if error.kind() == io::ErrorKind::NotFound => {}
+            Err(other) => return Err(other),
+        }
+        let text = serde_json::to_string_pretty(&HostFile {
+            ext_agent_host_id: HostId::new_uuid(),
+        })
+        .expect("a host file serializes");
+        let temp = write_private_temp_async(&path, text.as_bytes())
+            .await
+            .map_err(|error| storage(&path, error))?;
+        let linked = tokio::fs::hard_link(&temp, &path).await;
+        let _ = tokio::fs::remove_file(&temp).await;
+        match linked {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(storage(&path, error)),
+        }
+        self.read_host_async(&path).await
+    }
+
+    async fn read_host_async(
+        &self,
+        path: &Path,
+    ) -> Result<HostId, ChatGptError> {
+        let text = tokio::fs::read_to_string(path)
+            .await
+            .map_err(|error| storage(path, error))?;
+        let file: HostFile = serde_json::from_str(&text)
+            .map_err(|error| corrupt(path, error.to_string()))?;
+        HostId::parse(file.ext_agent_host_id.as_str())
+            .ok_or_else(|| corrupt(path, "not an accepted host id".into()))
+    }
+
+    /// Async counterpart to [`Self::load`].
+    pub async fn load_async(
+        &self,
+        id: &AccountId,
+    ) -> Result<Credentials, ChatGptError> {
+        let path = self.account_path(id);
+        let text = match tokio::fs::read_to_string(&path).await {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(ChatGptError::UnknownAccount(id.to_string()));
+            }
+            Err(error) => return Err(storage(&path, error)),
         };
-        if !taken(&base) {
-            return Ok(base);
+        serde_json::from_str(&text)
+            .map_err(|error| corrupt(&path, error.to_string()))
+    }
+
+    /// Async counterpart to [`Self::save`].
+    pub async fn save_async(
+        &self,
+        credentials: &Credentials,
+    ) -> Result<(), ChatGptError> {
+        let path = self.account_path(&credentials.id());
+        let text = serde_json::to_string_pretty(credentials)
+            .expect("credentials serialize");
+        write_private_async(&path, text.as_bytes())
+            .await
+            .map_err(|error| storage(&path, error))
+    }
+
+    /// Async counterpart to [`Self::accounts`].
+    pub async fn accounts_async(&self) -> Result<Vec<Credentials>, ChatGptError> {
+        let dir = self.dir.join("accounts");
+        let mut entries = tokio::fs::read_dir(&dir)
+            .await
+            .map_err(|error| storage(&dir, error))?;
+        let mut accounts = Vec::new();
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|error| storage(&dir, error))?
+        {
+            let path = entry.path();
+            let id = path
+                .extension()
+                .is_some_and(|ext| ext == "json")
+                .then(|| path.file_stem()?.to_str().and_then(AccountId::parse))
+                .flatten();
+            if let Some(id) = id {
+                accounts.push(self.load_async(&id).await?);
+            }
         }
-        let tail: String = client_id
-            .chars()
-            .rev()
-            .take(6)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let mut label = format!("{base} ({tail})");
-        let mut count = 2;
-        while taken(&label) {
-            label = format!("{base} ({tail} {count})");
-            count += 1;
+        accounts.sort_by(|a, b| a.label.cmp(&b.label));
+        Ok(accounts)
+    }
+
+    /// Async counterpart to [`Self::active`].
+    pub async fn active_async(
+        &self,
+    ) -> Result<Option<AccountId>, ChatGptError> {
+        let path = self.dir.join("active");
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) => Ok(AccountId::parse(&text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(storage(&path, error)),
         }
-        Ok(label)
+    }
+
+    /// Async counterpart to [`Self::set_active`].
+    pub async fn set_active_async(
+        &self,
+        id: &AccountId,
+    ) -> Result<(), ChatGptError> {
+        self.load_async(id).await?;
+        let path = self.dir.join("active");
+        write_private_async(&path, id.as_str().as_bytes())
+            .await
+            .map_err(|error| storage(&path, error))
+    }
+
+    pub(crate) async fn label_for_async(
+        &self,
+        email: Option<&str>,
+        client_id: &str,
+        subject: &str,
+    ) -> Result<String, ChatGptError> {
+        let id = AccountId::new(client_id, subject);
+        if let Ok(existing) = self.load_async(&id).await {
+            return Ok(existing.label);
+        }
+        let accounts = self.accounts_async().await?;
+        Ok(pick_label(email, client_id, subject, &accounts))
     }
 
     /// Holds the account's lock file until the guard drops. Threads and
     /// processes that refresh or sign out the same account take turns.
+    ///
+    /// Uses `try_lock` + async sleep rather than blocking a `spawn_blocking`
+    /// thread in `flock`, because the lock is held across network token
+    /// refreshes and blocking OS threads would starve the blocking pool.
     pub(crate) async fn lock(
         &self,
         id: &AccountId,
     ) -> Result<AccountLock, ChatGptError> {
         let path = self.dir.join("accounts").join(format!("{id}.lock"));
-        let file = private_options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
+        if let Some(parent) = path.parent() {
+            create_private_dir_async(parent)
+                .await
+                .map_err(|error| storage(parent, error))?;
+        }
+        let mut options = tokio::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options
             .open(&path)
-            .map_err(|error| storage(&path, error))?;
+            .await
+            .map_err(|error| storage(&path, error))?
+            .into_std()
+            .await;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(AccountLock { _file: file }),
@@ -482,6 +628,36 @@ impl Store {
 #[derive(Debug)]
 pub(crate) struct AccountLock {
     _file: fs::File,
+}
+
+fn pick_label(
+    email: Option<&str>,
+    client_id: &str,
+    subject: &str,
+    accounts: &[Credentials],
+) -> String {
+    let base = email.unwrap_or(subject).to_owned();
+    let taken = |label: &str| {
+        accounts.iter().any(|account| account.label == label)
+    };
+    if !taken(&base) {
+        return base;
+    }
+    let tail: String = client_id
+        .chars()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let mut label = format!("{base} ({tail})");
+    let mut count = 2;
+    while taken(&label) {
+        label = format!("{base} ({tail} {count})");
+        count += 1;
+    }
+    label
 }
 
 fn storage(path: &Path, error: io::Error) -> ChatGptError {

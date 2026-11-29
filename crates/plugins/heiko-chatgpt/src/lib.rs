@@ -26,9 +26,25 @@ pub const LABEL: &str = "ChatGPT plan";
 #[cfg(feature = "host")]
 pub fn plan_account(config: &Path) -> Option<AccountId> {
     let dir = config.join("chatgpt");
-    let store = dir.is_dir().then(|| Store::open(&dir).ok()).flatten()?;
+    let store = dir.is_dir().then(|| Store::at(&dir))?;
     let account = store.active().ok()??;
     let status = store.load(&account).ok()?.status();
+    (status == AccountStatus::SignedIn(PlanUsage::Enabled)).then_some(account)
+}
+
+/// Async counterpart to [`plan_account`].
+#[cfg(feature = "host")]
+pub async fn plan_account_async(config: &Path) -> Option<AccountId> {
+    let dir = config.join("chatgpt");
+    let exists = tokio::fs::metadata(&dir)
+        .await
+        .is_ok_and(|meta| meta.is_dir());
+    if !exists {
+        return None;
+    }
+    let store = Store::at(dir);
+    let account = store.active_async().await.ok()??;
+    let status = store.load_async(&account).await.ok()?.status();
     (status == AccountStatus::SignedIn(PlanUsage::Enabled)).then_some(account)
 }
 

@@ -60,7 +60,7 @@ async fn sign_in(
     fake: &FakeChatGpt,
     account: Option<&AccountId>,
 ) -> Result<SignedIn, ChatGptError> {
-    let sign_in = chatgpt.start_sign_in(account, REDIRECT, false)?;
+    let sign_in = chatgpt.start_sign_in(account, REDIRECT, false).await?;
     let returned = fake.approve(sign_in.url());
     let callback = sign_in.callback(&returned)?;
     chatgpt.finish_sign_in(&sign_in, &callback).await
@@ -236,7 +236,8 @@ fn a_reauthorization_for_another_client_is_refused() {
 #[test]
 fn a_used_code_is_rejected_for_a_fresh_sign_in() {
     simulate(FakeChatGpt::new(), |fake, chatgpt, _dir| async move {
-        let sign_in = chatgpt.start_sign_in(None, REDIRECT, false).unwrap();
+        let sign_in =
+            chatgpt.start_sign_in(None, REDIRECT, false).await.unwrap();
         let callback = sign_in.callback(&fake.approve(sign_in.url())).unwrap();
         chatgpt.finish_sign_in(&sign_in, &callback).await.unwrap();
         let error = chatgpt
@@ -295,6 +296,7 @@ fn a_sign_in_without_plan_usage_is_kept_but_cannot_infer() {
         // Enabling it later: the saved client, asking for consent.
         let again = chatgpt
             .start_sign_in(Some(&signed_in.account), REDIRECT, true)
+            .await
             .unwrap();
         let callback = again.callback(&fake.approve(again.url())).unwrap();
         let enabled = chatgpt.finish_sign_in(&again, &callback).await.unwrap();

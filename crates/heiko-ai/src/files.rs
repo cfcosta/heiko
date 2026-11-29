@@ -64,19 +64,32 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-/// [`write_private`] through tokio's files, for async code (ADR 0028):
-/// the new contents go to an owner-only file beside `path`, which then
-/// takes its place, so a reader sees the old contents or the new ones.
-pub async fn write_private_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Creates `dir` and its missing parents asynchronously, each readable by
+/// its owner only (0700).
+pub async fn create_private_dir_async(dir: &Path) -> io::Result<()> {
+    if dir.as_os_str().is_empty()
+        || tokio::fs::metadata(dir)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+    {
+        return Ok(());
+    }
+    let mut builder = tokio::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dir).await
+}
+
+/// Writes `bytes` asynchronously to a new owner-only file beside `path`,
+/// creating the directory owner-only too, and returns where.
+pub async fn write_private_temp_async(
+    path: &Path,
+    bytes: &[u8],
+) -> io::Result<PathBuf> {
     use tokio::io::AsyncWriteExt as _;
     let dir = path.parent().unwrap_or(Path::new("."));
-    if !dir.as_os_str().is_empty() && !tokio::fs::try_exists(dir).await? {
-        let mut builder = tokio::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        builder.mode(0o700);
-        builder.create(dir).await?;
-    }
+    create_private_dir_async(dir).await?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -92,12 +105,26 @@ pub async fn write_private_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let written = async {
         let mut file = options.open(&temp).await?;
         file.write_all(bytes).await?;
-        file.sync_all().await?;
-        tokio::fs::rename(&temp, path).await
+        file.sync_all().await
     }
     .await;
-    if written.is_err() {
-        let _ = tokio::fs::remove_file(&temp).await;
+    match written {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&temp).await;
+            Err(error)
+        }
     }
-    written
+}
+
+/// [`write_private`] through tokio's files, for async code (ADR 0028):
+/// the new contents go to an owner-only file beside `path`, which then
+/// takes its place, so a reader sees the old contents or the new ones.
+pub async fn write_private_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = write_private_temp_async(path, bytes).await?;
+    if let Err(error) = tokio::fs::rename(&temp, path).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(error);
+    }
+    Ok(())
 }

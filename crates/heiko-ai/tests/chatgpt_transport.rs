@@ -57,6 +57,7 @@ where
         );
         let sign_in = chatgpt
             .start_sign_in(None, RedirectUri { port: 1455 }, false)
+            .await
             .unwrap();
         let callback = sign_in.callback(&chat.approve(sign_in.url())).unwrap();
         let signed_in =

@@ -145,11 +145,13 @@ async fn sign_in(chatgpt: &ChatGpt, args: &Args) -> Result<(), Error> {
         Some(port) => Loopback::bind_port(port.parse()?).await?,
         None => Loopback::bind().await?,
     };
-    let attempt = chatgpt.start_sign_in(
-        returning.as_ref(),
-        loopback.redirect_uri(),
-        args.has("consent"),
-    )?;
+    let attempt = chatgpt
+        .start_sign_in(
+            returning.as_ref(),
+            loopback.redirect_uri(),
+            args.has("consent"),
+        )
+        .await?;
     match &returning {
         Some(id) => println!("signing in again as {id}"),
         None => println!("registering a new sign-in"),
