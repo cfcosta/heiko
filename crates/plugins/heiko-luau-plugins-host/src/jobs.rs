@@ -37,12 +37,30 @@ struct Kept {
     ran_at: u64,
 }
 
-fn file(dir: &Path, plugin: &str, job: &str) -> PathBuf {
-    dir.join(format!("{plugin}.{job}.json"))
+/// Whether `name` is a safe single-component job identifier (ASCII
+/// alphanumerics, `-`, `_`, 1..=64 bytes, no path separators or dots).
+pub fn valid_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+fn file(dir: &Path, plugin: &str, job: &str) -> anyhow::Result<PathBuf> {
+    if !valid_name(plugin) {
+        anyhow::bail!("`{plugin}` is not a valid plugin name for a job file");
+    }
+    if !valid_name(job) {
+        anyhow::bail!("`{job}` is not a valid job name");
+    }
+    Ok(dir.join(format!("{plugin}.{job}.json")))
 }
 
 async fn kept(dir: &Path, plugin: &str, job: &str) -> Kept {
-    tokio::fs::read_to_string(file(dir, plugin, job))
+    let Ok(path) = file(dir, plugin, job) else {
+        return Kept::default();
+    };
+    tokio::fs::read_to_string(path)
         .await
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -176,12 +194,9 @@ pub async fn run(
     }
     let changed = after.state != began;
     if !tick || after.state != before.state {
-        tokio::fs::create_dir_all(dir).await?;
-        tokio::fs::write(
-            file(dir, plugin, job),
-            serde_json::to_string(&after)?,
-        )
-        .await?;
+        let target = file(dir, plugin, job)?;
+        let bytes = serde_json::to_vec(&after)?;
+        heiko_ai::files::write_private_async(&target, &bytes).await?;
     }
     match outcome.error {
         Some(error) => anyhow::bail!("{plugin}'s job {job}: {error}"),

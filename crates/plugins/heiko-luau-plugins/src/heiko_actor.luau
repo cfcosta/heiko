@@ -462,10 +462,30 @@ function heiko._actor(plugin, model)
 			out.ended[id] = { error = "a hook yields only through heiko.await" }
 			out.given = array({})
 		end
-		local after = json.encode(actor.model)
+		local ok_after, after = pcall(json.encode, actor.model)
+		if not ok_after then
+			restore(before)
+			actor.under_way[id] = nil
+			out.waits[id] = nil
+			out.ended[id] = { error = "model cannot be encoded as JSON: " .. tostring(after) }
+			out.given = array({})
+			after = before
+		end
 		out.model = actor.model
 		out.changed = after ~= before
 		return out
+	end
+	function actor.restore(model, drop_id)
+		current = nil
+		if drop_id ~= nil then
+			actor.under_way[drop_id] = nil
+		end
+		table.clear(actor.model)
+		if type(model) == "table" then
+			for key, value in pairs(model) do
+				actor.model[key] = value
+			end
+		end
 	end
 	function actor.deliver(msg)
 		if msg.kind == "call" then

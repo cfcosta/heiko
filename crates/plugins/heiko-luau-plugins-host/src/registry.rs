@@ -1011,8 +1011,17 @@ impl Registry {
         if folders.is_empty() {
             return active;
         }
+        let built_in: Vec<&str> = self
+            .0
+            .built_in
+            .iter()
+            .map(|built_in| built_in.declaration.name.as_str())
+            .collect();
         let allowed = read_allowed(&self.0.allowed_path).await;
         for (name, files) in folders {
+            if built_in.contains(&name.as_str()) {
+                continue;
+            }
             let digest = files.digest();
             let at = active
                 .iter()
@@ -1045,8 +1054,17 @@ impl Registry {
         let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
             .await
             .unwrap_or_default();
+        let built_in: Vec<&str> = self
+            .0
+            .built_in
+            .iter()
+            .map(|built_in| built_in.declaration.name.as_str())
+            .collect();
         let allowed = read_allowed(&self.0.allowed_path).await;
         for (name, files) in folders {
+            if built_in.contains(&name.as_str()) {
+                return false;
+            }
             if trunk.get(&name) == Some(&files.digest()) {
                 continue;
             }
@@ -1722,18 +1740,10 @@ async fn read_allowed(path: &Path) -> BTreeMap<String, Allowed> {
 }
 
 async fn write_allowed(path: &Path, allowed: &BTreeMap<String, Allowed>) {
-    let (path, text) = (
-        path.to_owned(),
-        serde_json::to_string_pretty(allowed).unwrap_or_default(),
-    );
-    let written = tokio::task::spawn_blocking(move || {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&path, text)
-    })
-    .await;
-    if let Ok(Err(error)) = written {
+    let text = serde_json::to_string_pretty(allowed).unwrap_or_default();
+    if let Err(error) =
+        heiko_ai::files::write_private_async(path, text.as_bytes()).await
+    {
         eprintln!("{}: cannot keep what was allowed: {error}", crate::NAME);
     }
 }

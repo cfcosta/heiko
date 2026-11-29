@@ -218,6 +218,16 @@ impl Files {
             return Ok(ToolReply::success(json!(self.listed)));
         }
         if name == "files_repository" {
+            let keeps = self.declared.iter().any(|folder| {
+                folder == heiko_luau_plugins::REPOSITORY
+                    || folder.starts_with(&format!(
+                        "{}/",
+                        heiko_luau_plugins::REPOSITORY
+                    ))
+            });
+            if !keeps {
+                return Err("`cmd.files.repository` needs `repository` among uses.files".into());
+            }
             let wanted = args["name"].as_str().unwrap_or_default();
             return Ok(ToolReply::success(
                 self.repositories
@@ -770,9 +780,28 @@ fn dimensions(bytes: &[u8], mime: &str) -> Option<(u32, u32)> {
 /// `other`) and its `text` as written; or `{ error }` when it has none,
 /// or it is not a mapping of YAML.
 async fn frontmatter(input: &str, path: &Path) -> Result<Value, String> {
-    let text = tokio::fs::read_to_string(path)
+    use tokio::io::AsyncReadExt as _;
+    let len = size(input, path).await?;
+    if len > MAX_BYTES {
+        return Err(format!(
+            "{input} is {len} bytes; frontmatter reads at most {MAX_BYTES}"
+        ));
+    }
+    let cannot =
+        |error: std::io::Error| format!("Cannot read {input}: {error}");
+    let file = tokio::fs::File::open(path).await.map_err(cannot)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
         .await
-        .map_err(|error| format!("Cannot read {input}: {error}"))?;
+        .map_err(cannot)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!(
+            "{input} is larger than {MAX_BYTES} bytes"
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("{input} is not UTF-8 text"))?;
     let file = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

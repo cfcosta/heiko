@@ -1069,6 +1069,16 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
     if let Some(job) = declaration
         .jobs
         .iter()
+        .find(|job| !crate::jobs::valid_name(&job.name))
+    {
+        return Err(format!(
+            "{entry}: job `{}` must name a job with letters, digits, `-` or `_`",
+            job.name
+        ));
+    }
+    if let Some(job) = declaration
+        .jobs
+        .iter()
         .find(|job| job.every < heiko_luau_plugins::SHORTEST_EVERY)
     {
         return Err(format!(

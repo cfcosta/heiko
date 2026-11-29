@@ -320,3 +320,30 @@ fn the_package_data_and_skills_folders_are_where_the_host_says() {
         "{error}"
     );
 }
+
+/// Pin: `files_frontmatter` refuses files over `MAX_BYTES`, and
+/// `files_repository` requires `"repository"` in `uses.files`.
+#[test]
+fn frontmatter_rejects_oversized_files_and_files_repository_requires_capability()
+{
+    let f = Fixture::new();
+    let big = f.dir.path().join("work/huge.md");
+    let over =
+        vec![b'a'; (heiko_luau_plugins_host::files::MAX_BYTES as usize) + 16];
+    std::fs::write(&big, over).unwrap();
+
+    let files = Files::new(&["workspace".into()], Some(f.dir.path().join("work")), None)
+        .with_repositories(vec![("demo".into(), f.dir.path().join("outside"))]);
+
+    let err = call(
+        &files,
+        "files_frontmatter",
+        json!({ "path": f.path("work/huge.md") }),
+    )
+    .unwrap_err();
+    assert!(err.contains("at most"), "{err}");
+
+    let err =
+        call(&files, "files_repository", json!({ "name": "demo" })).unwrap_err();
+    assert!(err.contains("repository"), "{err}");
+}

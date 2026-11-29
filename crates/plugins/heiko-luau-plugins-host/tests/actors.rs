@@ -877,4 +877,168 @@ return heiko.plugin({
             }
         });
     }
+
+    /// Property: wrapping infinite loops in any number of nested `pcall`s
+    /// never escapes the actor's CPU limit, and any model edits made
+    /// before the timeout are rolled back cleanly.
+    #[hegel::test(test_cases = 15)]
+    fn pcall_loops_never_escape_actor_cpu_limit(tc: hegel::TestCase) {
+        use std::time::{Duration, Instant};
+
+        use hegel::generators as gs;
+        use heiko_luau_plugins_host::actor::{Actor, Ended, Message};
+        use serde_json::json;
+
+        let depth = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+        let mutate_before = tc.draw(gs::booleans());
+        let mut body = String::from("while true do end");
+        for _ in 0..depth {
+            body = format!("pcall(function() {body} end); while true do end");
+        }
+        let prefix = if mutate_before {
+            "model.dirty = true\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"
+local heiko = require("heiko")
+return heiko.plugin({{
+  actions = {{
+    spin = function(_, model)
+      {prefix}
+      {body}
+    end,
+  }},
+}})
+"#
+        );
+        let files = Files {
+            source,
+            ..Files::named("pcall-spin")
+        };
+        let modules = files.modules().unwrap();
+        let initial = json!({ "safe": 1 });
+        let actor = Actor::new(&modules, "plugin", &initial).unwrap();
+        let started = Instant::now();
+        let step = actor
+            .deliver(
+                &Message::Call {
+                    id: "h0".into(),
+                    path: vec!["actions".into(), "spin".into()],
+                    input: json!({}),
+                    env: json!({}),
+                },
+                Duration::from_millis(25),
+            )
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "pcall escaped timeout: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            matches!(step.ended.get("h0"), Some(Ended::Error { .. })),
+            "expected timeout error, got {:?}",
+            step.ended
+        );
+        assert_eq!(actor.model().unwrap(), initial);
+    }
+
+    /// Pin: `pcall` around an infinite loop cannot disable the CPU limit,
+    /// and assigning a non-JSON value (a function) into `model` rolls back
+    /// the step instead of corrupting the actor.
+    #[test]
+    fn pcall_cannot_disable_actor_timeout_and_non_json_model_rolls_back() {
+        use std::time::Duration;
+
+        use heiko_luau_plugins_host::actor::{Actor, Ended, Message};
+        use serde_json::json;
+
+        let source = r#"
+local heiko = require("heiko")
+return heiko.plugin({
+  actions = {
+    escape = function(_, model)
+      model.corrupted = true
+      pcall(function() while true do end end)
+      while true do end
+    end,
+    bad_model = function(_, model)
+      model.fn = function() end
+      return "ok"
+    end,
+  },
+})
+"#;
+        let files = Files {
+            source: source.into(),
+            ..Files::named("hardened")
+        };
+        let modules = files.modules().unwrap();
+        let initial = json!({ "ok": 42 });
+        let actor = Actor::new(&modules, "plugin", &initial).unwrap();
+
+        let step = actor
+            .deliver(
+                &Message::Call {
+                    id: "h0".into(),
+                    path: vec!["actions".into(), "escape".into()],
+                    input: json!({}),
+                    env: json!({}),
+                },
+                Duration::from_millis(25),
+            )
+            .unwrap();
+        assert!(matches!(step.ended.get("h0"), Some(Ended::Error { .. })));
+        assert_eq!(actor.model().unwrap(), initial);
+
+        let step = actor
+            .deliver(
+                &Message::Call {
+                    id: "h1".into(),
+                    path: vec!["actions".into(), "bad_model".into()],
+                    input: json!({}),
+                    env: json!({}),
+                },
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        assert!(matches!(step.ended.get("h1"), Some(Ended::Error { .. })));
+        assert!(!step.changed);
+        assert_eq!(actor.model().unwrap(), initial);
+    }
+
+    /// Property: job names containing path separators, dots, or NULs are
+    /// always rejected at plugin load time.
+    #[hegel::test(test_cases = 50)]
+    fn job_names_never_allow_path_traversal(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let name: String = tc.draw(gs::text().max_size(24));
+        let valid = heiko_luau_plugins_host::jobs::valid_name(&name);
+        if valid {
+            assert!(!name.is_empty());
+            assert!(!name.contains(['/', '\\', '.', '\0']));
+        } else {
+            let escaped = serde_json::to_string(&name).unwrap();
+            let source = format!(
+                r#"
+local heiko = require("heiko")
+return heiko.plugin({{
+  jobs = {{
+    [{escaped}] = {{ every = 60, run = function() end }},
+  }},
+}})
+"#
+            );
+            let files = Files {
+                source,
+                ..Files::named("bad-job")
+            };
+            assert!(
+                block_on_io(load("bad-job", files)).is_err(),
+                "invalid job name {name:?} must be rejected"
+            );
+        }
+    }
 }
