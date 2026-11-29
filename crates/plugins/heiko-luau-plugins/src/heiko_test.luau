@@ -274,12 +274,14 @@ function test.run(spec)
 	end
 	-- The decider, as `spec.decide` answers it: `{ fn, request }`, answered by the
 	-- function `fn`, with the answer and its cost.
-	fakes.decide = function(args)
-		local f = spec.decide and spec.decide[args.fn]
-		if f == nil then
-			error("The decider is not available in this run", 0)
+	if plugin.uses and plugin.uses.decide then
+		fakes.decide = function(args)
+			local f = spec.decide and spec.decide[args.fn]
+			if f == nil then
+				error("The decider is not available in this run", 0)
+			end
+			return f(args.request)
 		end
-		return f(args.request)
 	end
 	-- The store, kept in the fake run: `spec.store` to start from.
 	local kept = spec.store or {}
@@ -338,10 +340,42 @@ function test.run(spec)
 	-- name, whether each is set.
 	local secrets = spec.secrets or {}
 	if plugin.uses and plugin.uses.network then
+		local allowed_hosts = {}
+		for _, host in ipairs(plugin.uses.network) do
+			allowed_hosts[host] = true
+		end
+		local allowed_secrets = {}
+		for _, name in ipairs((plugin.uses and plugin.uses.secrets) or {}) do
+			allowed_secrets[name] = true
+		end
 		local answer = spec.http
 		fakes.http = function(request)
 			if answer == nil then
 				error("this test's run gives no `http`", 0)
+			end
+			if type(request) == "table" and type(request.url) == "string" then
+				local host = string.match(request.url, "^https?://([^/:?#]+)")
+				if host == nil or not allowed_hosts[host] then
+					error(
+						"this plugin does not reach `"
+							.. tostring(host or "")
+							.. "`: add it to `uses.network`",
+						0
+					)
+				end
+			end
+			if
+				type(request) == "table"
+				and type(request.keep) == "table"
+				and type(request.keep.secret) == "string"
+				and not allowed_secrets[request.keep.secret]
+			then
+				error(
+					"this plugin does not use the secret `"
+						.. request.keep.secret
+						.. "`: add it to `uses.secrets`",
+					0
+				)
 			end
 			local got = answer(request)
 			if type(got) ~= "table" then

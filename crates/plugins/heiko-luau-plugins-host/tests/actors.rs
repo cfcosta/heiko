@@ -1348,4 +1348,74 @@ return heiko.plugin({
             );
         });
     }
+
+    /// Property + pin: `cmd.tool(name, args)` rejects every reserved
+    /// internal host op (and reserved prefix) with a clear error rather
+    /// than colliding with host ops or printing a misleading `uses.tools`
+    /// error.
+    #[hegel::test(test_cases = 50)]
+    fn cmd_tool_rejects_reserved_internal_ops(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        use heiko_luau_plugins_host::actor::Message;
+        let reserved = [
+            "all",
+            "decide",
+            "http",
+            "infer",
+            "infer_turn",
+            "transcript",
+            "measure",
+            "hegel",
+            "chat_wake",
+            "desktop_notice",
+            "store_get",
+            "store_put",
+            "repo_store_get",
+            "time_local",
+            "files_read",
+            "blobs_get",
+            "secret_has",
+            "archive_write",
+        ];
+        let name = tc.draw(gs::sampled_from(reserved.to_vec()));
+        let source = format!(
+            r#"
+local heiko = require("heiko")
+local cmd = heiko.cmd
+return heiko.plugin({{
+  actions = {{
+    bad = function()
+      return cmd.tool("{name}", {{}})
+    end,
+  }},
+}})
+"#
+        );
+        let files = Files {
+            source,
+            ..Files::named("reserved")
+        };
+        let modules = files.modules().unwrap();
+        let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
+        let step = actor
+            .deliver(
+                &Message::Call {
+                    id: "m1".into(),
+                    path: path(&["actions", "bad"]),
+                    input: json!({}),
+                    env: json!({}),
+                },
+                LIMIT,
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                step.ended.get("m1"),
+                Some(Ended::Error { error })
+                    if error.contains("is a command's op, not a tool's name")
+            ),
+            "expected reserved-op error for `{name}`, got {:?}",
+            step.ended
+        );
+    }
 }

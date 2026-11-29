@@ -175,10 +175,9 @@ impl ModelReach {
             .ask(&settings, &input, &[], &CancellationToken::new())
             .await
             .map_err(|error| error.to_string())?;
-        if let Some(error) = &answer.error_message {
-            return Err(error.clone());
-        }
-        request.decode_answer(&answer.text())
+        let text = crate::infer::answer_text(&answer)
+            .map_err(|refused| refused.error)?;
+        request.decode_answer(&text)
     }
 }
 
@@ -643,4 +642,51 @@ pub fn repository_of(host: &str, url: &str) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     (owner_ok && name_ok).then(|| format!("{owner}/{name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use heiko_ai::message::StopReason;
+    use heiko_luau::ToolCall;
+    use heiko_scripted::ScriptedModel;
+
+    use super::*;
+    use crate::runtime::Reach as _;
+
+    #[test]
+    fn model_reach_infer_rejects_truncated_length_stop_reason() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+        let llm = Arc::new(
+            ScriptedModel::new()
+                .turn(|t| t.text("partial").stop(StopReason::Length)),
+        );
+        let model = heiko_ui_plugin::Model::new(
+            move || Some(llm.clone() as Arc<dyn heiko_ai::llm::Llm>),
+            store,
+        );
+        let reach = ModelReach {
+            model: Some(model.of("test")),
+            named: Some("fake".into()),
+            fallback: None,
+        };
+        let reply = rt
+            .block_on(reach.call(ToolCall {
+                id: "c1".into(),
+                name: "infer".into(),
+                args: json!({ "task": "summarize", "context": "hello" }),
+            }))
+            .unwrap();
+        assert_eq!(reply.value["ok"], json!(false), "{reply:?}");
+        let err = reply.value["error"].as_str().unwrap_or_default();
+        assert!(
+            err.contains("output limit") || err.contains("cut off"),
+            "expected length-limit refusal, got: {err}"
+        );
+    }
 }

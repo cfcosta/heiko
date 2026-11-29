@@ -439,30 +439,46 @@ impl Files {
 }
 
 /// The standard part of `heiko` (ADR 0058): each part's module name and
-/// its source, read once from heiko's packages folder, as its plugins
-/// are, so that editing one compiles nothing. The first call blocks;
-/// reading the built-ins makes it.
-pub fn std_parts() -> Result<&'static [(String, String)], String> {
-    static PARTS: std::sync::OnceLock<Result<Vec<(String, String)>, String>> =
-        std::sync::OnceLock::new();
-    PARTS
-        .get_or_init(|| {
-            let dir = heiko_luau_plugins::packages::find()?
-                .join(heiko_luau_plugins::STD)
-                .join("src");
-            heiko_luau_plugins::STD_PARTS
-                .iter()
-                .map(|part| {
-                    let path = dir.join(format!("{part}.luau"));
-                    std::fs::read_to_string(&path)
-                        .map(|source| (format!("heiko_{part}"), source))
-                        .map_err(|error| format!("{}: {error}", path.display()))
-                })
-                .collect()
+/// its source, read from heiko's packages folder and cached by file
+/// modification time so hot-reloading edits to `heiko-std` takes effect
+/// without restarting.
+pub fn std_parts() -> Result<Arc<[(String, String)]>, String> {
+    type Cached = (Vec<Option<std::time::SystemTime>>, Arc<[(String, String)]>);
+    static PARTS: std::sync::Mutex<Option<Cached>> =
+        std::sync::Mutex::new(None);
+    let dir = heiko_luau_plugins::packages::find()?
+        .join(heiko_luau_plugins::STD)
+        .join("src");
+    let paths: Vec<(&str, std::path::PathBuf)> = heiko_luau_plugins::STD_PARTS
+        .iter()
+        .map(|part| (*part, dir.join(format!("{part}.luau"))))
+        .collect();
+    let stamps: Vec<Option<std::time::SystemTime>> = paths
+        .iter()
+        .map(|(_, path)| {
+            std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
         })
-        .as_ref()
-        .map(Vec::as_slice)
-        .map_err(Clone::clone)
+        .collect();
+    {
+        let cache = PARTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_stamps, cached_parts)) = cache.as_ref()
+            && *cached_stamps == stamps
+        {
+            return Ok(Arc::clone(cached_parts));
+        }
+    }
+    let loaded: Vec<(String, String)> = paths
+        .iter()
+        .map(|(part, path)| {
+            std::fs::read_to_string(path)
+                .map(|source| (format!("heiko_{part}"), source))
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+        .collect::<Result<_, _>>()?;
+    let arc: Arc<[(String, String)]> = Arc::from(loaded);
+    *PARTS.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((stamps, Arc::clone(&arc)));
+    Ok(arc)
 }
 
 /// The `libs` that `source` requires, by name: a call of `require` on a

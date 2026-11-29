@@ -128,72 +128,106 @@ impl Runner {
         for plugin in &mut self.plugins {
             match plugin.run.before_request(&view, &plugin.ctx).await {
                 Ok(None) => {}
-                Ok(Some(effort)) => {
-                    chosen = Some(effort);
+                Ok(Some(patch)) => {
+                    chosen = Some(patch);
                     break;
                 }
                 Err(error) => failures
                     .push((plugin.ctx.plugin().into(), describe(&error))),
             }
         }
-        if let Some(effort) = chosen {
-            self.session.set_reasoning(Some(effort));
+        if let Some(patch) = chosen
+            && let Some(reasoning) = patch.reasoning
+        {
+            self.session.set_reasoning(reasoning);
         }
         self.report_failures(&failures).await;
     }
 
-    /// Offers the transcript to each plugin, in order, until one rewrites
-    /// it; stores the rewrite and makes it the working transcript.
-    /// `Ok(Ok(_))` when a plugin rewrote it, with what it did; otherwise
-    /// the plugins that failed, and why (each also reported as a
-    /// `PluginError`).
+    /// Offers the transcript to each plugin, in order. For
+    /// `Trigger::BetweenTurns` and `Trigger::Idle`, the first plugin that
+    /// rewrites wins; for `Trigger::Overflow`, if a valid rewrite still
+    /// leaves estimated tokens at or above the model's context window,
+    /// subsequent plugins are offered the updated transcript so a later
+    /// compactor can resolve the overflow.
     pub(super) async fn rewrite_context(
         &mut self,
         transcript: &mut Vec<Message>,
         trigger: Trigger,
         turn: u32,
     ) -> Result<Result<Compacted, Failures>, StoreError> {
-        let tokens = estimate_context_tokens(transcript);
+        let initial_tokens = estimate_context_tokens(transcript);
+        let mut tokens = initial_tokens;
         let window = model::find(&self.session.settings().model)
             .map(|model| model.context_window);
         let mut failures: Failures = Vec::new();
-        let mut chosen = None;
-        {
-            let conversation = RunConversation {
-                session: tokio::sync::Mutex::new(&mut *self.session),
-            };
-            let view = ContextView {
-                transcript,
-                tokens,
-                window,
-                trigger,
-                turn,
-                conversation: &conversation,
-            };
-            for plugin in &mut self.plugins {
+        let mut last_plugin: Option<Arc<str>> = None;
+
+        for idx in 0..self.plugins.len() {
+            let result = {
+                let conversation = RunConversation {
+                    session: tokio::sync::Mutex::new(&mut *self.session),
+                };
+                let view = ContextView {
+                    transcript,
+                    tokens,
+                    window,
+                    trigger,
+                    turn,
+                    conversation: &conversation,
+                };
+                let plugin = &mut self.plugins[idx];
                 let name: Arc<str> = plugin.ctx.plugin().into();
-                match plugin.run.rewrite_context(&view, &plugin.ctx).await {
-                    Ok(None) => {}
-                    Ok(Some(rewrite)) => {
-                        match check_rewrite(transcript, &rewrite) {
-                            Ok(()) => {
-                                chosen = Some((name, rewrite));
-                                break;
-                            }
-                            Err(problem) => failures.push((
-                                name,
-                                format!("rejected rewrite: {problem}"),
-                            )),
+                (name, plugin.run.rewrite_context(&view, &plugin.ctx).await)
+            };
+            let (name, outcome) = result;
+            match outcome {
+                Ok(None) => {}
+                Ok(Some(rewrite)) => match check_rewrite(transcript, &rewrite) {
+                    Ok(()) => {
+                        tokens = self
+                            .apply_rewrite(
+                                transcript,
+                                name.clone(),
+                                rewrite,
+                                tokens,
+                                trigger,
+                            )
+                            .await?;
+                        last_plugin = Some(name);
+                        let resolved = trigger != Trigger::Overflow
+                            || window.is_none_or(|w| tokens < w);
+                        if resolved {
+                            break;
                         }
                     }
-                    Err(error) => failures.push((name, describe(&error))),
-                }
+                    Err(problem) => failures.push((
+                        name,
+                        format!("rejected rewrite: {problem}"),
+                    )),
+                },
+                Err(error) => failures.push((name, describe(&error))),
             }
         }
         self.report_failures(&failures).await;
-        let Some((plugin, rewrite)) = chosen else {
-            return Ok(Err(failures));
-        };
+        match last_plugin {
+            Some(plugin) => Ok(Ok(Compacted {
+                plugin,
+                tokens_before: initial_tokens,
+                tokens_after: tokens,
+            })),
+            None => Ok(Err(failures)),
+        }
+    }
+
+    async fn apply_rewrite(
+        &mut self,
+        transcript: &mut Vec<Message>,
+        plugin: Arc<str>,
+        rewrite: Rewrite,
+        tokens: u64,
+        trigger: Trigger,
+    ) -> Result<u64, StoreError> {
         // The messages it kept are stored once already: the rewrite
         // points at them, and stores only the ones it made or changed.
         let layout = layout(transcript, &rewrite.messages);
@@ -230,17 +264,13 @@ impl Runner {
         *transcript = rewrite.messages;
         self.emit(RunEvent::ContextRewritten {
             run: self.run.clone(),
-            plugin: plugin.clone(),
+            plugin,
             tokens_before: tokens,
             tokens_after,
             trigger,
         })
         .await;
-        Ok(Ok(Compacted {
-            plugin,
-            tokens_before: tokens,
-            tokens_after,
-        }))
+        Ok(tokens_after)
     }
 
     /// Asks each plugin, in order, whether the run may stop after

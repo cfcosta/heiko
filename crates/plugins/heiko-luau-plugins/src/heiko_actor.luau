@@ -202,13 +202,46 @@ cmd.chats = {
 }
 
 -- The ops that are not a host tool's name.
-local OPS = { all = true, decide = true }
+local OPS = {
+	all = true,
+	decide = true,
+	http = true,
+	infer = true,
+	infer_turn = true,
+	transcript = true,
+	measure = true,
+	hegel = true,
+	chat_wake = true,
+	desktop_notice = true,
+}
+
+local OP_PREFIXES = {
+	"store_",
+	"repo_store",
+	"time_",
+	"files_",
+	"blobs_",
+	"secret_",
+	"archive_",
+}
+
+local function is_reserved_op(name)
+	if OPS[name] then
+		return true
+	end
+	for _, prefix in ipairs(OP_PREFIXES) do
+		if string.sub(name, 1, #prefix) == prefix then
+			return true
+		end
+	end
+	return false
+end
 
 -- A host tool `uses.tools` names, with its args: its name is the op, as
 -- every host call's is.
 function cmd.tool(name, args)
 	name = tostring(name)
-	if OPS[name] then
+	if is_reserved_op(name) then
 		error("`" .. name .. "` is a command's op, not a tool's name", 2)
 	end
 	return command(name, args)

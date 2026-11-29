@@ -26,7 +26,6 @@ use heiko_agent::{
 };
 use heiko_ai::{
     message::{AssistantMessage, Message},
-    responses::request::ReasoningEffort,
 };
 
 use crate::Seam;
@@ -162,7 +161,7 @@ impl PluginRun for GatedRun {
         &mut self,
         view: &RequestView<'_>,
         ctx: &PluginCtx,
-    ) -> Result<Option<ReasoningEffort>, PluginError> {
+    ) -> Result<Option<heiko_agent::plugin::RequestPatch>, PluginError> {
         if !self.seams.has(Seam::BeforeRequest) {
             return Ok(None);
         }

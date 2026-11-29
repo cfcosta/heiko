@@ -479,8 +479,8 @@ pub struct Nav {
 }
 
 /// The forge's hooks, as its `forge` table names them.
-pub const FORGE_HOOKS: [&str; 5] =
-    ["account", "repos", "can_push", "open_pull", "checks"];
+pub const FORGE_HOOKS: [&str; 6] =
+    ["account", "repos", "can_push", "open_pull", "checks", "refused"];
 
 /// What a plugin that fills `heiko.forge` says of the forge: its name, its
 /// clones' directory, the host repositories clone from, the secret that

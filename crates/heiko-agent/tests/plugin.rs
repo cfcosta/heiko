@@ -1264,7 +1264,7 @@ impl PluginRun for Picker {
         &mut self,
         view: &heiko_agent::plugin::RequestView<'_>,
         _ctx: &PluginCtx,
-    ) -> Result<Option<ReasoningEffort>, PluginError> {
+    ) -> Result<Option<heiko_agent::plugin::RequestPatch>, PluginError> {
         if self.fails {
             return Err("classifier unreachable".into());
         }
@@ -1274,7 +1274,12 @@ impl PluginRun for Picker {
             view.effort,
             view.transcript.len(),
         ));
-        Ok(self.picks.get(view.turn as usize - 1).copied().flatten())
+        Ok(self
+            .picks
+            .get(view.turn as usize - 1)
+            .copied()
+            .flatten()
+            .map(heiko_agent::plugin::RequestPatch::reasoning))
     }
 }
 
@@ -2144,4 +2149,168 @@ fn start_sees_input_images_and_keeps_plugin_edits() {
     let (seen, sent) = run_with_image_editor(&inputs, ImageEdit::Drop);
     assert_eq!(seen, inputs);
     assert!(sent.is_empty());
+}
+
+/// Pin: `before_request` can both set a specific reasoning effort and reset
+/// it back to the model's default (`None`) via `RequestPatch::default_reasoning`.
+#[test]
+fn before_request_can_reset_effort_back_to_model_default() {
+    use heiko_agent::plugin::RequestPatch;
+
+    #[derive(Clone)]
+    struct ToggleEffort;
+
+    #[async_trait]
+    impl Plugin for ToggleEffort {
+        fn name(&self) -> &str {
+            "toggle-effort"
+        }
+
+        async fn start(
+            &self,
+            _plan: &mut heiko_agent::plugin::RunPlan,
+            _ctx: &PluginCtx,
+        ) -> Result<Box<dyn PluginRun>, PluginError> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    #[async_trait]
+    impl PluginRun for ToggleEffort {
+        async fn before_request(
+            &mut self,
+            view: &heiko_agent::plugin::RequestView<'_>,
+            _ctx: &PluginCtx,
+        ) -> Result<Option<RequestPatch>, PluginError> {
+            match view.turn {
+                1 => Ok(Some(RequestPatch::reasoning(ReasoningEffort::High))),
+                2 => Ok(Some(RequestPatch::default_reasoning())),
+                _ => Ok(None),
+            }
+        }
+    }
+
+    block_on(async {
+        let model = ScriptedModel::new()
+            .turn(|t| t.tool_call("echo", json!({"text": "1"})))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let outcome = Agent::new(model.clone())
+            .tool(Echo::new())
+            .plugin(ToggleEffort)
+            .run("hi", &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "done");
+        let seen = model.requests();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].settings.reasoning, Some(ReasoningEffort::High));
+        assert_eq!(seen[1].settings.reasoning, None);
+    });
+}
+
+/// Pin + Property: on `Trigger::Overflow`, when an earlier rewrite plugin
+/// returns a valid rewrite whose estimated tokens are still `>= window`,
+/// subsequent rewrite plugins get offered the updated transcript so a
+/// compactor can resolve the overflow.
+#[test]
+fn rewrite_context_falls_through_on_overflow_when_still_over_window() {
+    use heiko_agent::plugin::{ContextView, Rewrite, Trigger};
+
+    #[derive(Clone)]
+    struct PartialPruner {
+        name: &'static str,
+        target_chars: usize,
+        called: Arc<Mutex<u32>>,
+    }
+
+    #[async_trait]
+    impl Plugin for PartialPruner {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        async fn start(
+            &self,
+            _plan: &mut heiko_agent::plugin::RunPlan,
+            _ctx: &PluginCtx,
+        ) -> Result<Box<dyn PluginRun>, PluginError> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    #[async_trait]
+    impl PluginRun for PartialPruner {
+        async fn rewrite_context(
+            &mut self,
+            view: &ContextView<'_>,
+            _ctx: &PluginCtx,
+        ) -> Result<Option<Rewrite>, PluginError> {
+            if view.trigger != Trigger::Overflow {
+                return Ok(None);
+            }
+            *self.called.lock().unwrap() += 1;
+            let mut replacement = view.transcript.to_vec();
+            let last_idx = replacement.len().saturating_sub(1);
+            for (idx, message) in replacement.iter_mut().enumerate() {
+                if idx == last_idx {
+                    continue;
+                }
+                if let Message::ToolResult(result) = message {
+                    result.content = vec![InputBlock::Text(
+                        heiko_ai::message::TextContent {
+                            text: "x".repeat(self.target_chars),
+                            text_signature: None,
+                        },
+                    )];
+                }
+            }
+            Ok(Some(Rewrite {
+                messages: replacement,
+                details: json!({ "by": self.name }),
+                drops_conversation: false,
+            }))
+        }
+    }
+
+    block_on(async {
+        let model_id = heiko_ai::model::models()
+            .iter()
+            .min_by_key(|m| m.context_window)
+            .expect("at least one known model")
+            .id
+            .clone();
+        let window = heiko_ai::model::find(&model_id).unwrap().context_window;
+        // 4 bytes ~= 1 estimated token, so 5x window bytes guarantees
+        // `tokens_after >= window` after plugin 1 shrinks slightly.
+        let still_over = (window as usize) * 5;
+        let p1_called = Arc::new(Mutex::new(0u32));
+        let p2_called = Arc::new(Mutex::new(0u32));
+        let big = "a".repeat(still_over + 1024);
+        let model = ScriptedModel::new()
+            .turn(move |t| t.tool_call("echo", json!({"text": big})))
+            .turn(|t| t.tool_call("echo", json!({"text": "tail"})))
+            .turn(|t| t.error("context_length_exceeded", "too long"))
+            .turn(|t| t.text("recovered"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let outcome = Agent::new(model.clone())
+            .model(&model_id)
+            .tool(Echo::new())
+            .plugin(PartialPruner {
+                name: "pruner",
+                target_chars: still_over,
+                called: p1_called.clone(),
+            })
+            .plugin(PartialPruner {
+                name: "compactor",
+                target_chars: 16,
+                called: p2_called.clone(),
+            })
+            .run("go", &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "recovered");
+        assert_eq!(*p1_called.lock().unwrap(), 1);
+        assert_eq!(*p2_called.lock().unwrap(), 1);
+    });
 }

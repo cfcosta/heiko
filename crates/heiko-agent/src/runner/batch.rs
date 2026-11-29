@@ -4,7 +4,7 @@
 
 mod calls;
 
-use calls::Calls;
+use calls::{CallMode, Calls};
 
 use super::{
     toolbox::{Ready, schedule},
@@ -381,11 +381,16 @@ impl Runner {
                 let _ = reply.send(Err(ToolError::output(output)));
             }
             Prepared::Ready { tool, call } => {
-                let sequential =
-                    tool.tool.execution_mode() == ExecutionMode::Sequential;
+                let mode = match tool.tool.execution_mode() {
+                    ExecutionMode::Parallel => CallMode::Parallel,
+                    ExecutionMode::Grouped => {
+                        CallMode::Grouped(tool.tool.name().to_owned())
+                    }
+                    ExecutionMode::Sequential => CallMode::Sequential,
+                };
                 let queued = Queued { tool, call, reply };
                 let refused = match batch.scopes.get_mut(&key) {
-                    Some(scope) => scope.calls.queue(queued, sequential),
+                    Some(scope) => scope.calls.queue(queued, mode),
                     None => Some(queued),
                 };
                 // Its caller ended while it was prepared.

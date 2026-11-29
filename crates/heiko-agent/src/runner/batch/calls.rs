@@ -1,9 +1,10 @@
 //! What a running call's nested calls are doing ([`super::Scope`]):
-//! open, they run as their tools allow, a sequential one alone, and
-//! wait in order otherwise; once the call ends, what is left running is
-//! cancelled, and the scope goes when those are done. What moves in and
-//! out (a call to queue, the calls to start or fail) passes through the
-//! machine's [`Hand`].
+//! open, they run as their tools allow — `Parallel` beside `Parallel`,
+//! `Grouped` beside other calls of the same grouped tool, and
+//! `Sequential` alone — and wait in order otherwise; once the call ends,
+//! what is left running is cancelled, and the scope goes when those are
+//! done. What moves in and out (a call to queue, the calls to start or
+//! fail) passes through the machine's [`Hand`].
 
 use std::collections::VecDeque;
 
@@ -12,6 +13,25 @@ use statig::{
     blocking::{IntoStateMachineExt as _, StateMachine},
     state_machine,
 };
+
+/// How a nested call shares concurrency with other calls in the same scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CallMode {
+    Parallel,
+    /// Shares concurrency only with other calls of the same tool name.
+    Grouped(String),
+    Sequential,
+}
+
+impl CallMode {
+    fn compatible(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Parallel, Self::Parallel) => true,
+            (Self::Grouped(a), Self::Grouped(b)) => a == b,
+            _ => false,
+        }
+    }
+}
 
 /// What happens to a scope's calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +47,11 @@ pub(super) enum Input {
     End,
 }
 
-/// A call waiting in a scope, with whether its tool runs alone.
+/// A call waiting in a scope, with its concurrency mode.
 #[derive(Debug)]
 pub(super) struct Waiting<T> {
     pub(super) call: T,
-    pub(super) sequential: bool,
+    pub(super) mode: CallMode,
 }
 
 /// What an input hands the machine, and what it hands back.
@@ -56,15 +76,15 @@ impl<T> Default for Scoped<T> {
     }
 }
 
-#[state_machine(initial = "State::open(0, false, VecDeque::new())")]
+#[state_machine(initial = "State::open(0, None, VecDeque::new())")]
 impl<T: 'static> Scoped<T> {
-    /// The call runs: `running` of its calls run, alone when
-    /// `exclusive`, and `waiting` wait their turn.
+    /// The call runs: `running` of its calls run under `active` mode
+    /// (none when idle), and `waiting` wait their turn.
     #[state]
     fn open(
         context: &mut Hand<T>,
         running: &mut usize,
-        exclusive: &mut bool,
+        active: &mut Option<CallMode>,
         waiting: &mut VecDeque<Waiting<T>>,
         event: &Input,
     ) -> Outcome<State<T>> {
@@ -75,19 +95,25 @@ impl<T: 'static> Scoped<T> {
             }
             Input::Start => {
                 while let Some(front) = waiting.front() {
-                    if *exclusive || (front.sequential && *running > 0) {
+                    if let Some(current) = active.as_ref()
+                        && !current.compatible(&front.mode)
+                    {
                         break;
                     }
                     let next = waiting.pop_front().expect("a front");
                     *running += 1;
-                    *exclusive = next.sequential;
+                    if active.is_none() {
+                        *active = Some(next.mode.clone());
+                    }
                     context.calls.push_back(next);
                 }
                 Handled
             }
             Input::Returned => {
                 *running = running.saturating_sub(1);
-                *exclusive = false;
+                if *running == 0 {
+                    *active = None;
+                }
                 Handled
             }
             Input::End => {
@@ -127,9 +153,9 @@ impl<T: 'static> Calls<T> {
     }
 
     /// Queues `call`; hands it back when the scope ended, to fail.
-    pub(super) fn queue(&mut self, call: T, sequential: bool) -> Option<T> {
+    pub(super) fn queue(&mut self, call: T, mode: CallMode) -> Option<T> {
         let mut hand = Hand::default();
-        hand.calls.push_back(Waiting { call, sequential });
+        hand.calls.push_back(Waiting { call, mode });
         self.take(Input::Queue, hand)
             .calls
             .pop_front()
@@ -179,15 +205,12 @@ mod tests {
 
     /// A scope's calls under any inputs, in any order, against a model:
     /// calls queued, started, returning and the scope ending, with
-    /// sequential calls among them.
+    /// parallel, grouped (multiple tool names), and sequential calls.
     struct Scope {
         calls: Calls<u64>,
         next: u64,
-        /// Queued and not started, in order, with whether each is
-        /// sequential.
-        waiting: VecDeque<(u64, bool)>,
-        /// Started and not returned, with whether each is sequential.
-        running: Vec<(u64, bool)>,
+        waiting: VecDeque<(u64, CallMode)>,
+        running: Vec<(u64, CallMode)>,
         ended: bool,
     }
 
@@ -196,8 +219,13 @@ mod tests {
         #[rule(weight = 3)]
         fn queue(&mut self, tc: TestCase) {
             self.next += 1;
-            let sequential = tc.draw(gs::booleans());
-            let refused = self.calls.queue(self.next, sequential);
+            let mode = match tc.draw(gs::integers::<u8>().max_value(3)) {
+                0 => CallMode::Parallel,
+                1 => CallMode::Grouped("g1".into()),
+                2 => CallMode::Grouped("g2".into()),
+                _ => CallMode::Sequential,
+            };
+            let refused = self.calls.queue(self.next, mode.clone());
             if self.ended {
                 assert_eq!(
                     refused,
@@ -206,7 +234,7 @@ mod tests {
                 );
             } else {
                 assert_eq!(refused, None);
-                self.waiting.push_back((self.next, sequential));
+                self.waiting.push_back((self.next, mode));
             }
         }
 
@@ -215,19 +243,26 @@ mod tests {
             let started = self.calls.start();
             for call in started {
                 let front = self.waiting.pop_front();
-                assert_eq!(front.map(|(n, _)| n), Some(call), "out of order");
+                assert_eq!(
+                    front.as_ref().map(|(n, _)| *n),
+                    Some(call),
+                    "out of order"
+                );
                 self.running.push(front.unwrap());
             }
             if self.ended {
                 return;
             }
             // It started all it could: the next waits for a reason.
-            if let Some((_, sequential)) = self.waiting.front() {
-                let alone = self.running.iter().any(|(_, s)| *s);
+            if let Some((_, mode)) = self.waiting.front() {
                 assert!(
-                    alone || (*sequential && !self.running.is_empty()),
-                    "{:?} could start beside {:?}",
-                    self.waiting.front(),
+                    !self.running.is_empty(),
+                    "{mode:?} waited on an idle scope"
+                );
+                let active = &self.running[0].1;
+                assert!(
+                    !active.compatible(mode),
+                    "{mode:?} could start beside {:?}",
                     self.running
                 );
             }
@@ -260,12 +295,34 @@ mod tests {
 
         #[invariant]
         fn the_scope_is_the_model(&mut self, _tc: TestCase) {
-            if self.running.iter().any(|(_, sequential)| *sequential) {
-                assert_eq!(
-                    self.running.len(),
-                    1,
-                    "a sequential call runs alone"
-                );
+            if let Some((_, first)) = self.running.first() {
+                match first {
+                    CallMode::Sequential => {
+                        assert_eq!(
+                            self.running.len(),
+                            1,
+                            "a sequential call runs alone"
+                        );
+                    }
+                    CallMode::Parallel => {
+                        assert!(
+                            self.running
+                                .iter()
+                                .all(|(_, m)| *m == CallMode::Parallel),
+                            "parallel runs only beside parallel: {:?}",
+                            self.running
+                        );
+                    }
+                    CallMode::Grouped(name) => {
+                        assert!(
+                            self.running
+                                .iter()
+                                .all(|(_, m)| m == &CallMode::Grouped(name.clone())),
+                            "grouped runs only beside same group: {:?}",
+                            self.running
+                        );
+                    }
+                }
             }
             assert_eq!(self.calls.is_open(), !self.ended);
             assert_eq!(
@@ -286,5 +343,25 @@ mod tests {
         })
         .steps(30)
         .run(tc);
+    }
+
+    #[test]
+    fn grouped_calls_run_together_by_name_and_isolate_from_parallel_and_other_groups() {
+        let mut calls = Calls::default();
+        assert_eq!(calls.queue(1, CallMode::Grouped("sub_agent".into())), None);
+        assert_eq!(calls.queue(2, CallMode::Grouped("sub_agent".into())), None);
+        assert_eq!(calls.queue(3, CallMode::Parallel), None);
+        assert_eq!(calls.queue(4, CallMode::Grouped("other".into())), None);
+
+        // First two share the same group and start together; Parallel waits.
+        assert_eq!(calls.start(), vec![1, 2]);
+        calls.returned();
+        // Still one grouped call active -> Parallel must still wait.
+        assert!(calls.start().is_empty());
+        calls.returned();
+        // Group drained -> Parallel starts, other group waits.
+        assert_eq!(calls.start(), vec![3]);
+        calls.returned();
+        assert_eq!(calls.start(), vec![4]);
     }
 }

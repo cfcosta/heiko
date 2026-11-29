@@ -181,14 +181,15 @@ pub trait PluginRun: Send {
     }
 
     /// Runs before each turn's request, retries and overflow retries
-    /// excepted, and may set the reasoning effort for it and the requests
-    /// after it. The first plugin that picks an effort wins. An error is
-    /// reported as `RunEvent::PluginError` and picks nothing.
+    /// excepted, and may adjust the request settings (such as reasoning
+    /// effort) for it and the requests after it. The first plugin that
+    /// returns a patch wins. An error is reported as
+    /// `RunEvent::PluginError` and changes nothing.
     async fn before_request(
         &mut self,
         view: &RequestView<'_>,
         ctx: &PluginCtx,
-    ) -> Result<Option<ReasoningEffort>, PluginError> {
+    ) -> Result<Option<RequestPatch>, PluginError> {
         let _ = (view, ctx);
         Ok(None)
     }
@@ -312,6 +313,30 @@ pub struct RequestView<'a> {
     pub effort: Option<ReasoningEffort>,
     /// The turn the request is for.
     pub turn: u32,
+}
+
+/// Per-turn request adjustments returned by [`PluginRun::before_request`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestPatch {
+    /// When `Some(effort)`, updates the session's reasoning effort to
+    /// `effort` (`Some(None)` resets back to the model's default).
+    pub reasoning: Option<Option<ReasoningEffort>>,
+}
+
+impl RequestPatch {
+    /// Sets the session's reasoning effort to `effort`.
+    pub fn reasoning(effort: ReasoningEffort) -> Self {
+        Self {
+            reasoning: Some(Some(effort)),
+        }
+    }
+
+    /// Resets the session's reasoning effort back to the model's default.
+    pub fn default_reasoning() -> Self {
+        Self {
+            reasoning: Some(None),
+        }
+    }
 }
 
 /// Why the context is offered for a rewrite.

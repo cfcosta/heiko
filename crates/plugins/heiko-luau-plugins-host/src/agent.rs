@@ -439,16 +439,13 @@ impl Inner {
         ctx: &PluginCtx,
         transcript: Option<&[Message]>,
     ) -> Arc<dyn Reach> {
-        let reach = self.reach(active, ctx, transcript);
-        match self.files_of(active) {
-            Some(files) => Arc::new(crate::runtime::WithFiles { reach, files }),
-            None => reach,
-        }
+        self.reach_asking(active, ctx, transcript, None, None)
     }
 
     /// [`Self::reach`], `infer` asking in the run's own conversation
     /// through `conversation` too, and `ctx.measure` sizing rewrites of
-    /// `rewriting` (`rewrite_context`, which holds them).
+    /// `rewriting` (`rewrite_context`, which holds them), wrapped with
+    /// `ctx.files` whenever `uses.files` names folders.
     fn reach_asking(
         &self,
         active: &Active,
@@ -461,24 +458,36 @@ impl Inner {
         let transcript = transcript
             .filter(|_| uses.transcript)
             .map(|transcript| Arc::from(transcript.to_vec()));
-        if !uses.infer
+        let base: Arc<dyn Reach> = if !uses.infer
             && !uses.decide
             && !uses.archive
             && transcript.is_none()
             && rewriting.is_none()
         {
-            return Arc::new(NoReach);
+            Arc::new(NoReach)
+        } else {
+            Arc::new(RunReach {
+                plugin: ctx.clone(),
+                decide: self.decide.clone(),
+                named: uses.model.clone(),
+                run_model: self.run["model"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+                transcript,
+                conversation: conversation.filter(|_| uses.infer),
+                rewriting: rewriting
+                    .map(|messages| Arc::from(messages.to_vec())),
+                archive: self.archive.clone(),
+            })
+        };
+        match self.files_of(active) {
+            Some(files) => Arc::new(crate::runtime::WithFiles {
+                reach: base,
+                files,
+            }),
+            None => base,
         }
-        Arc::new(RunReach {
-            plugin: ctx.clone(),
-            decide: self.decide.clone(),
-            named: uses.model.clone(),
-            run_model: self.run["model"].as_str().unwrap_or_default().into(),
-            transcript,
-            conversation: conversation.filter(|_| uses.infer),
-            rewriting: rewriting.map(|messages| Arc::from(messages.to_vec())),
-            archive: self.archive.clone(),
-        })
     }
 
     fn context(
@@ -1758,7 +1767,7 @@ impl PluginRun for LuauRun {
         &mut self,
         view: &RequestView<'_>,
         ctx: &PluginCtx,
-    ) -> Result<Option<ReasoningEffort>, PluginError> {
+    ) -> Result<Option<heiko_agent::plugin::RequestPatch>, PluginError> {
         let inner = &self.plugins.0;
         inner.refresh().await;
         for active in inner.active().iter() {
@@ -1798,10 +1807,21 @@ impl PluginRun for LuauRun {
             else {
                 continue;
             };
+            if answer
+                .get("reset_effort")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                return Ok(Some(
+                    heiko_agent::plugin::RequestPatch::default_reasoning(),
+                ));
+            }
             if let Ok(effort) = serde_json::from_value::<ReasoningEffort>(
                 answer["effort"].clone(),
             ) {
-                return Ok(Some(effort));
+                return Ok(Some(
+                    heiko_agent::plugin::RequestPatch::reasoning(effort),
+                ));
             }
         }
         Ok(None)
@@ -2031,11 +2051,26 @@ impl AgentTool for LuauTool {
             .into());
         };
         let files = inner.files_of(&active);
+        let uses = &active.loaded.declaration.uses;
+        let run = (uses.infer || uses.archive).then(|| RunReach {
+            plugin: plugin.clone(),
+            decide: inner.decide.clone(),
+            named: uses.model.clone(),
+            run_model: inner.run["model"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            transcript: None,
+            conversation: None,
+            rewriting: None,
+            archive: inner.archive.clone(),
+        });
         let reach: Arc<dyn Reach> = Arc::new(ToolReach {
             ctx: ctx.clone(),
             plugin: plugin.clone(),
             decide: inner.decide.clone(),
             files,
+            run,
         });
         let failures = failures_of(&state.failures, &self.plugin);
         let ready = inner
@@ -2343,7 +2378,7 @@ impl LuauTool {
                         given.clone(),
                         &shared,
                         plugin,
-                        Arc::new(NoReach),
+                        inner.reach_with_files(&active, plugin),
                     )
                     .await
                     .ok_or_else(|| {
@@ -2380,6 +2415,9 @@ struct ToolReach {
     decide: Option<Arc<dyn Decider>>,
     /// What `ctx.files` and `ctx.blobs` reach, with `uses.files`.
     files: Option<Arc<crate::files::Files>>,
+    /// Model and archive reach when `uses.infer` or `uses.archive` is
+    /// declared.
+    run: Option<RunReach>,
 }
 
 #[async_trait]
@@ -2402,6 +2440,9 @@ impl Reach for ToolReach {
         if self.files.is_some() {
             tools.extend(crate::files::Files::entries());
         }
+        if let Some(run) = &self.run {
+            tools.extend(run.tools());
+        }
         tools
     }
 
@@ -2410,6 +2451,14 @@ impl Reach for ToolReach {
             && crate::files::Files::handles(&call.name)
         {
             return files.call(&call.name, &call.args).await;
+        }
+        if let Some(run) = &self.run
+            && matches!(
+                call.name.as_str(),
+                "infer" | "infer_turn" | "archive_path" | "archive_write"
+            )
+        {
+            return run.call(call).await;
         }
         match self.ctx.call(&call.name, call.args).await {
             Ok(output) => Ok(ToolReply::success(

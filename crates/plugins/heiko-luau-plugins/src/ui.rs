@@ -1916,7 +1916,7 @@ fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
 }
 
 /// The most of the person's plugins the sidebar lists.
-const NAV_ENTRIES: usize = 8;
+const NAV_ENTRIES: usize = 64;
 
 /// The active plugins' sidebar entries, by name, each opening its page.
 fn nav_entries(overview: &Overview) -> impl Iterator<Item = NavEntry> + '_ {
