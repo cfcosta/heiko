@@ -35,10 +35,7 @@ impl Plugin for RepoInstructions {
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         let path = self.dir.join(AGENTS_FILE);
-        let read = tokio::task::spawn_blocking(move || std::fs::read(path))
-            .await
-            .ok()
-            .and_then(Result::ok);
+        let read = tokio::fs::read(&path).await.ok();
         if let Some(bytes) = read {
             let section = agents_section(&bytes);
             plan.instructions = Some(match plan.instructions.take() {

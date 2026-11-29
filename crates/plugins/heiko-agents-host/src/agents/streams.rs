@@ -13,8 +13,8 @@ const PARSE_LIMIT: Duration = Duration::from_secs(2);
 
 /// The streams going, and those open now.
 pub(super) struct Streams {
-    going: Mutex<BTreeMap<(String, String), Going>>,
-    open: Mutex<BTreeSet<(String, String)>>,
+    going: std::sync::Mutex<BTreeMap<(String, String), Going>>,
+    open: std::sync::Mutex<BTreeSet<(String, String)>>,
     /// How long a stream waits to open again: after its first failure,
     /// and at most.
     waits: (Duration, Duration),
@@ -23,8 +23,8 @@ pub(super) struct Streams {
 impl Default for Streams {
     fn default() -> Self {
         Self {
-            going: Mutex::default(),
-            open: Mutex::default(),
+            going: std::sync::Mutex::default(),
+            open: std::sync::Mutex::default(),
             waits: (stream::FIRST_WAIT, stream::LONGEST_WAIT),
         }
     }
@@ -33,7 +33,7 @@ impl Default for Streams {
 impl Streams {
     /// The streams open now, by agent and trigger.
     pub(super) async fn open(&self) -> BTreeSet<(String, String)> {
-        self.open.lock().await.clone()
+        self.open.lock().expect("not poisoned").clone()
     }
 }
 
@@ -70,7 +70,7 @@ impl Agents {
 
     /// Closes every stream, as heiko does when it goes.
     pub async fn close_streams(&self) {
-        let mut going = self.0.streams.going.lock().await;
+        let mut going = self.0.streams.going.lock().expect("not poisoned");
         for going in going.values() {
             going.cancel.cancel();
         }
@@ -111,7 +111,7 @@ impl Agents {
                     .map(move |(name, kind)| ((agent.clone(), name), kind))
             })
             .collect();
-        let mut going = self.0.streams.going.lock().await;
+        let mut going = self.0.streams.going.lock().expect("not poisoned");
         going.retain(|key, going| {
             let keep = wanted.get(key) == Some(&going.kind);
             if !keep {
@@ -162,7 +162,7 @@ impl Agents {
                 () = cancel.cancelled() => break,
                 read = self.read_stream(agent, trigger, kind, &mut failures, &mut retry) => read,
             };
-            self.0.streams.open.lock().await.remove(&key);
+            self.0.streams.open.lock().expect("not poisoned").remove(&key);
             if let Err(error) = read {
                 failures += 1;
                 eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
@@ -188,7 +188,7 @@ impl Agents {
                 () = tokio::time::sleep(wait) => {}
             }
         }
-        self.0.streams.open.lock().await.remove(&key);
+        self.0.streams.open.lock().expect("not poisoned").remove(&key);
         self.0.env.refresh();
     }
 
@@ -227,7 +227,7 @@ impl Agents {
             .streams
             .open
             .lock()
-            .await
+            .expect("not poisoned")
             .insert((agent.to_owned(), trigger.to_owned()));
         self.with_kept(agent, |kept| {
             if let Some(streamed) = kept.streams.get_mut(trigger) {

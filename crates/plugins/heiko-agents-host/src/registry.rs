@@ -30,7 +30,7 @@ use heiko_luau_plugins_host::runtime::{
     run_tests,
 };
 use heiko_vcs_host::{Identity, Project};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::{AGENT, clock::Clock, schedule::Schedule};
@@ -124,7 +124,7 @@ struct Shared {
     /// What the agents' repositories are opened with.
     identity: Identity,
     clock: Arc<dyn Clock>,
-    agents: RwLock<BTreeMap<String, Read>>,
+    agents: std::sync::RwLock<BTreeMap<String, Read>>,
     projects: Mutex<BTreeMap<String, Project>>,
     /// Asks the interface to draw the catalog again.
     refresh: Box<dyn Fn() + Send + Sync>,
@@ -153,7 +153,7 @@ impl Registry {
             kept_path: kept,
             identity,
             clock,
-            agents: RwLock::default(),
+            agents: std::sync::RwLock::default(),
             projects: Mutex::default(),
             refresh: Box::new(refresh),
             failed: Box::new(failed),
@@ -162,12 +162,12 @@ impl Registry {
 
     /// Every agent as last read, by name.
     pub async fn agents(&self) -> BTreeMap<String, Read> {
-        self.0.agents.read().await.clone()
+        self.0.agents.read().expect("not poisoned").clone()
     }
 
     /// `name`'s live version, if one is.
     pub async fn live(&self, name: &str) -> Option<Live> {
-        self.0.agents.read().await.get(name)?.live.clone()
+        self.0.agents.read().expect("not poisoned").get(name)?.live.clone()
     }
 
     /// Reads every agent's trunk every [`POLL`], and reloads those whose
@@ -188,7 +188,7 @@ impl Registry {
             .await
             .unwrap_or_default();
         let gone: Vec<String> = {
-            let mut agents = self.0.agents.write().await;
+            let mut agents = self.0.agents.write().expect("not poisoned");
             let gone: Vec<String> = agents
                 .keys()
                 .filter(|name| !names.contains(name))
@@ -214,7 +214,7 @@ impl Registry {
                 .0
                 .agents
                 .read()
-                .await
+                .expect("not poisoned")
                 .get(&name)
                 .and_then(|read| read.trunk.clone());
             if seen.as_deref() != Some(trunk.as_str()) {
@@ -251,7 +251,7 @@ impl Registry {
             .0
             .agents
             .read()
-            .await
+            .expect("not poisoned")
             .get(name)
             .cloned()
             .unwrap_or_default();
@@ -261,7 +261,11 @@ impl Registry {
             // No `src/agent.luau` yet: nothing wakes it, and nothing is wrong.
             read.live = None;
             read.error = None;
-            self.0.agents.write().await.insert(name.to_owned(), read);
+            self.0
+                .agents
+                .write()
+                .expect("not poisoned")
+                .insert(name.to_owned(), read);
             (self.0.refresh)();
             return;
         };
@@ -310,7 +314,11 @@ impl Registry {
         }
         kept.insert(name.to_owned(), agent_kept);
         write_kept(&self.0.kept_path, &kept).await;
-        self.0.agents.write().await.insert(name.to_owned(), read);
+        self.0
+            .agents
+            .write()
+            .expect("not poisoned")
+            .insert(name.to_owned(), read);
         (self.0.refresh)();
     }
 }
@@ -516,26 +524,16 @@ fn agent_dirs(root: &Path) -> Vec<String> {
 }
 
 async fn read_kept(path: &Path) -> BTreeMap<String, Kept> {
-    let path = path.to_owned();
-    tokio::task::spawn_blocking(move || {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default()
+    tokio::fs::read_to_string(path)
+        .await
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 async fn write_kept(path: &Path, kept: &BTreeMap<String, Kept>) {
-    let (path, text) = (
-        path.to_owned(),
-        serde_json::to_string_pretty(kept).unwrap_or_default(),
-    );
-    let written =
-        tokio::task::spawn_blocking(move || crate::write_atomic(&path, &text))
-            .await;
-    if let Ok(Err(error)) = written {
+    let text = serde_json::to_string_pretty(kept).unwrap_or_default();
+    if let Err(error) = crate::write_atomic(path, &text).await {
         eprintln!("{}: cannot keep the agents' versions: {error}", crate::NAME);
     }
 }

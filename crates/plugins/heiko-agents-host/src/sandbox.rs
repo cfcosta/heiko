@@ -168,6 +168,52 @@ pub fn usable_bwrap() -> Result<PathBuf, String> {
     Ok(bwrap)
 }
 
+/// Async counterpart to [`usable_bwrap`], probing `PATH` with `tokio::fs`
+/// and running `bwrap` with `tokio::process::Command`.
+pub async fn usable_bwrap_async() -> Result<PathBuf, String> {
+    let bwrap = find_bwrap_async()
+        .await
+        .ok_or_else(|| "bwrap (bubblewrap) is not installed".to_owned())?;
+    check_async(&bwrap).await?;
+    Ok(bwrap)
+}
+
+async fn find_bwrap_async() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join("bwrap");
+        if tokio::fs::metadata(&candidate)
+            .await
+            .is_ok_and(|meta| meta.is_file())
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+async fn check_async(bwrap: &Path) -> Result<(), String> {
+    let out = tokio::process::Command::new(bwrap)
+        .args(["--unshare-all", "--share-net", "--die-with-parent"])
+        .args(["--ro-bind", "/", "/", "--", "true"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|error| {
+            format!("{} does not start: {error}", bwrap.display())
+        })?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let said = said.trim();
+    Err(if said.is_empty() {
+        format!("bwrap cannot make a sandbox here ({})", out.status)
+    } else {
+        format!("bwrap cannot make a sandbox here ({said})")
+    })
+}
+
 /// What an agent's commands start through: `bwrap`, with the agent's
 /// home at `home`.
 #[derive(Debug, Clone)]

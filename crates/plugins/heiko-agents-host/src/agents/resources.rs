@@ -21,8 +21,8 @@ use crate::{
 
 /// The watches going, and those that hold a subscription now.
 pub(super) struct Resources {
-    going: Mutex<BTreeMap<(String, String), Going>>,
-    open: Mutex<BTreeSet<(String, String)>>,
+    going: std::sync::Mutex<BTreeMap<(String, String), Going>>,
+    open: std::sync::Mutex<BTreeSet<(String, String)>>,
     /// How long a watch waits to start again: after its first failure,
     /// and at most.
     waits: (Duration, Duration),
@@ -31,8 +31,8 @@ pub(super) struct Resources {
 impl Default for Resources {
     fn default() -> Self {
         Self {
-            going: Mutex::default(),
-            open: Mutex::default(),
+            going: std::sync::Mutex::default(),
+            open: std::sync::Mutex::default(),
             waits: (stream::FIRST_WAIT, stream::LONGEST_WAIT),
         }
     }
@@ -41,7 +41,7 @@ impl Default for Resources {
 impl Resources {
     /// The watches that hold a subscription now, by agent and trigger.
     pub(super) async fn open(&self) -> BTreeSet<(String, String)> {
-        self.open.lock().await.clone()
+        self.open.lock().expect("not poisoned").clone()
     }
 }
 
@@ -78,7 +78,7 @@ impl Agents {
 
     /// Stops every watch, as heiko does when it goes.
     pub async fn close_watches(&self) {
-        let mut going = self.0.resources.going.lock().await;
+        let mut going = self.0.resources.going.lock().expect("not poisoned");
         for going in going.values() {
             going.cancel.cancel();
         }
@@ -119,7 +119,7 @@ impl Agents {
                     .map(move |(name, kind)| ((agent.clone(), name), kind))
             })
             .collect();
-        let mut going = self.0.resources.going.lock().await;
+        let mut going = self.0.resources.going.lock().expect("not poisoned");
         going.retain(|key, going| {
             let keep = wanted.get(key) == Some(&going.kind);
             if !keep {
@@ -171,7 +171,7 @@ impl Agents {
                 () = cancel.cancelled() => break,
                 watched = self.watch_once(agent, trigger, kind, server, uri, &mut failures) => watched,
             };
-            self.0.resources.open.lock().await.remove(&key);
+            self.0.resources.open.lock().expect("not poisoned").remove(&key);
             // A server that cannot subscribe will not soon learn to: it
             // tries again when its connection changes, or after the
             // longest wait.
@@ -212,7 +212,7 @@ impl Agents {
                 () = changed => {}
             }
         }
-        self.0.resources.open.lock().await.remove(&key);
+        self.0.resources.open.lock().expect("not poisoned").remove(&key);
         self.0.env.refresh();
     }
 
@@ -236,7 +236,7 @@ impl Agents {
             .resources
             .open
             .lock()
-            .await
+            .expect("not poisoned")
             .insert((agent.to_owned(), trigger.to_owned()));
         self.with_kept(agent, |kept| {
             if let Some(watched) = kept.resources.get_mut(trigger) {

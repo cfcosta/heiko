@@ -8,10 +8,7 @@
 //! written whole each time it changes. An agent's queue is short: a
 //! turn takes every event that waits.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use heiko_agents::{Last, Notice, Scheduled, TriggerKind, event::Event};
@@ -83,25 +80,19 @@ impl Store {
     /// What is kept of `agent`; nothing yet is the default.
     pub async fn load(&self, agent: &str) -> Kept {
         let path = self.path(agent);
-        tokio::task::spawn_blocking(move || read(&path))
+        tokio::fs::read_to_string(&path)
             .await
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     }
 
     /// Keeps `kept` as `agent`'s, whole or not at all.
     pub async fn save(&self, agent: &str, kept: &Kept) -> anyhow::Result<()> {
         let (path, text) = (self.path(agent), serde_json::to_string(kept)?);
-        tokio::task::spawn_blocking(move || crate::write_atomic(&path, &text))
-            .await??;
+        crate::write_atomic(&path, &text).await?;
         self.writes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
-}
-
-fn read(path: &Path) -> Kept {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
 }

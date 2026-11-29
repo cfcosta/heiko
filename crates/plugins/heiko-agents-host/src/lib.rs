@@ -69,15 +69,15 @@ pub fn package(name: &str, source: &str) -> Vec<(String, String)> {
 }
 
 /// Writes `text` to `path` whole or not at all: to a file beside it,
-/// then over it. It blocks: call it from `spawn_blocking`.
-pub(crate) fn write_atomic(
+/// then over it, through tokio's files.
+pub(crate) async fn write_atomic(
     path: &std::path::Path,
     text: &str,
 ) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        tokio::fs::create_dir_all(dir).await?;
     }
     let partial = path.with_extension("partial");
-    std::fs::write(&partial, text)?;
-    std::fs::rename(partial, path)
+    tokio::fs::write(&partial, text).await?;
+    tokio::fs::rename(partial, path).await
 }

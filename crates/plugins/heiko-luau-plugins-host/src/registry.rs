@@ -1816,15 +1816,11 @@ fn plugin_folders(dir: &Path) -> Vec<(String, Files)> {
 }
 
 async fn read_allowed(path: &Path) -> BTreeMap<String, Allowed> {
-    let path = path.to_owned();
-    tokio::task::spawn_blocking(move || {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default()
+    tokio::fs::read_to_string(path)
+        .await
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 async fn write_allowed(path: &Path, allowed: &BTreeMap<String, Allowed>) {

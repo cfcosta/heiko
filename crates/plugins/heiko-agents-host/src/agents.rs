@@ -93,16 +93,16 @@ struct Inner {
     /// ([`Agents::with_kept_soon`]).
     unsaved: std::sync::Mutex<BTreeSet<String>>,
     /// The tokens each agent used today, as last counted, and when.
-    used: Mutex<BTreeMap<String, (u64, i64)>>,
+    used: std::sync::Mutex<BTreeMap<String, (u64, i64)>>,
     /// What the registry tells agents: their versions that failed.
-    told: Mutex<mpsc::UnboundedReceiver<(String, Event)>>,
+    told: std::sync::Mutex<mpsc::UnboundedReceiver<(String, Event)>>,
     /// Makes each command's event id its own.
     commands: AtomicU64,
     /// The polls going now, by agent and trigger.
-    polling: Mutex<BTreeSet<(String, String)>>,
+    polling: std::sync::Mutex<BTreeSet<(String, String)>>,
     /// The polls that ran since heiko started: one that has not runs at
     /// once.
-    polled: Mutex<BTreeSet<(String, String)>>,
+    polled: std::sync::Mutex<BTreeSet<(String, String)>>,
     /// The polls' tasks.
     tasks: Mutex<JoinSet<()>>,
     /// Where each agent's home is kept, one directory each.
@@ -123,14 +123,12 @@ pub const SAVE_SOON: Duration = Duration::from_secs(1);
 impl PluginHost for Agents {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
         // The skill an agent's conversation reads to write itself, as
-        // this build has it, and the `bwrap` sandbox probe (both run off
-        // the Tokio async worker threads).
+        // this build has it (in `spawn_blocking`), and the `bwrap` sandbox
+        // probe (async via `tokio::process::Command`).
         let skills = cx.dir.join(heiko_ui_plugin::SHIPPED_SKILLS);
-        let bwrap = tokio::task::spawn_blocking(move || {
-            crate::skill::install(&skills)?;
-            Ok::<_, anyhow::Error>(crate::sandbox::usable_bwrap())
-        })
-        .await??;
+        tokio::task::spawn_blocking(move || crate::skill::install(&skills))
+            .await??;
+        let bwrap = crate::sandbox::usable_bwrap_async().await;
         let agents = Self::at_with_bwrap(
             cx.dir.join(ROOT),
             cx.plugin_dir(NAME),
@@ -228,11 +226,11 @@ impl Agents {
             store: Store::at(dir.join("agents")),
             kept: Mutex::default(),
             unsaved: std::sync::Mutex::default(),
-            used: Mutex::default(),
-            told: Mutex::new(told),
+            used: std::sync::Mutex::default(),
+            told: std::sync::Mutex::new(told),
             commands: AtomicU64::new(0),
-            polling: Mutex::default(),
-            polled: Mutex::default(),
+            polling: std::sync::Mutex::default(),
+            polled: std::sync::Mutex::default(),
             tasks: Mutex::default(),
             homes: dir.join("homes"),
             bwrap,
@@ -289,7 +287,7 @@ impl Agents {
         let now = self.0.clock.now();
         let mut changed = false;
         let told: Vec<(String, Event)> = {
-            let mut told = self.0.told.lock().await;
+            let mut told = self.0.told.lock().expect("not poisoned");
             std::iter::from_fn(|| told.try_recv().ok()).collect()
         };
         for (agent, event) in told {
@@ -305,7 +303,8 @@ impl Agents {
             changed |= self.fire_schedules(&name, &read, now).await;
             changed |= self.fire_scheduled(&name, now).await;
             changed |= self.start_polls(&name, &read, now).await;
-            let counted = self.0.used.lock().await.get(&name).copied();
+            let counted =
+                self.0.used.lock().expect("not poisoned").get(&name).copied();
             if counted.is_none_or(|(_, at)| now - at >= USE_FOR) {
                 let before = counted.map(|(used, _)| used);
                 changed |= Some(self.count_used(&name, now).await) != before;
@@ -504,7 +503,7 @@ impl Agents {
             })
             .collect();
         let fresh: Vec<bool> = {
-            let mut polled = self.0.polled.lock().await;
+            let mut polled = self.0.polled.lock().expect("not poisoned");
             declared
                 .iter()
                 .map(|(name, ..)| {
@@ -545,7 +544,7 @@ impl Agents {
             .await;
         for (trigger, kind, every) in due {
             let key = (agent.to_owned(), trigger.clone());
-            if !self.0.polling.lock().await.insert(key) {
+            if !self.0.polling.lock().expect("not poisoned").insert(key) {
                 continue;
             }
             let (agents, agent) = (self.clone(), agent.to_owned());
@@ -619,7 +618,7 @@ impl Agents {
         self.0
             .polling
             .lock()
-            .await
+            .expect("not poisoned")
             .remove(&(agent.to_owned(), trigger.to_owned()));
         self.0.env.refresh();
     }
@@ -672,7 +671,7 @@ impl Agents {
                     .0
                     .used
                     .lock()
-                    .await
+                    .expect("not poisoned")
                     .get(agent)
                     .map_or(0, |(used, _)| *used);
             }
@@ -680,7 +679,7 @@ impl Agents {
         self.0
             .used
             .lock()
-            .await
+            .expect("not poisoned")
             .insert(agent.to_owned(), (used, now));
         used
     }
@@ -816,7 +815,7 @@ impl Agents {
                 .0
                 .used
                 .lock()
-                .await
+                .expect("not poisoned")
                 .get(&name)
                 .map_or(0, |(used, _)| *used);
             let cap = settings.cap_on(&day);

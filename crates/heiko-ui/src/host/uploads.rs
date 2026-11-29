@@ -35,12 +35,8 @@ impl Host {
             .iter()
             .map(|image| (Picture::of(image).key, image.data.clone()))
             .collect();
-        match tokio::task::spawn_blocking(move || keep(&dir, &images)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                eprintln!("heiko-ui: cannot keep an image: {error}")
-            }
-            Err(error) => eprintln!("heiko-ui: cannot keep an image: {error}"),
+        if let Err(error) = keep(&dir, &images).await {
+            eprintln!("heiko-ui: cannot keep an image: {error}");
         }
     }
 
@@ -89,19 +85,19 @@ impl Host {
 }
 
 /// Writes each `(key, base64)` not kept yet, whole or not at all.
-fn keep(
+async fn keep(
     dir: &std::path::Path,
     images: &[(String, String)],
 ) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    tokio::fs::create_dir_all(dir).await?;
     for (key, data) in images {
         let path = dir.join(key);
-        if path.exists() {
+        if tokio::fs::try_exists(&path).await? {
             continue;
         }
         let staged = dir.join(format!(".{key}.part"));
-        std::fs::write(&staged, data)?;
-        std::fs::rename(&staged, &path)?;
+        tokio::fs::write(&staged, data).await?;
+        tokio::fs::rename(&staged, &path).await?;
     }
     Ok(())
 }
