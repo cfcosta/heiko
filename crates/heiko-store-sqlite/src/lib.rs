@@ -14,7 +14,11 @@ use std::{
     mem,
     path::Path,
     str::FromStr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -158,9 +162,27 @@ pub struct SqliteStore {
     reader: SqlitePool,
     stats: Arc<Mutex<WriterStats>>,
     clock: Clock,
+    /// Set while `query()` has `PRAGMA query_only = ON` on the shared
+    /// in-memory connection so a cancelled query cannot leave writes
+    /// permanently blocked.
+    query_only_dirty: Arc<AtomicBool>,
 }
 
 impl SqliteStore {
+    async fn clear_query_only(
+        &self,
+        connection: &mut PoolConnection<Sqlite>,
+    ) -> Result<()> {
+        if self.query_only_dirty.load(Ordering::Acquire) {
+            sqlx::query("PRAGMA query_only = OFF")
+                .execute(&mut **connection)
+                .await
+                .map_err(database)?;
+            self.query_only_dirty.store(false, Ordering::Release);
+        }
+        Ok(())
+    }
+
     /// Appends `entries` and adds `usage`, in one write transaction;
     /// with `idle`, only to a run that is not running.
     async fn append(
@@ -176,6 +198,7 @@ impl SqliteStore {
         let started = Instant::now();
         let now = (self.clock.0)();
         let mut connection = self.writer.acquire().await.map_err(database)?;
+        self.clear_query_only(&mut connection).await?;
         let mut tx = connection
             .begin_with("BEGIN IMMEDIATE")
             .await
@@ -337,6 +360,7 @@ impl SqliteStore {
             reader,
             stats: Arc::default(),
             clock: Clock::default(),
+            query_only_dirty: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -367,6 +391,7 @@ impl SqliteStore {
             reader: pool,
             stats: Arc::default(),
             clock: Clock::default(),
+            query_only_dirty: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -391,7 +416,8 @@ impl SqliteStore {
     /// The writer connection, with the wait for it recorded.
     async fn writer(&self) -> Result<PoolConnection<Sqlite>> {
         let started = Instant::now();
-        let connection = self.writer.acquire().await.map_err(database)?;
+        let mut connection = self.writer.acquire().await.map_err(database)?;
+        self.clear_query_only(&mut connection).await?;
         self.record_wait(started.elapsed());
         Ok(connection)
     }
@@ -461,12 +487,15 @@ impl Backend for SqliteStore {
     async fn query(&self, sql: &str, limit: usize) -> Result<Table> {
         let sql = sql.trim().trim_end_matches(';').trim();
         let mut connection = self.reader.acquire().await.map_err(database)?;
+        self.query_only_dirty.store(true, Ordering::Release);
         sqlx::query("PRAGMA query_only = ON")
             .execute(&mut *connection)
             .await
             .map_err(database)?;
         // One row past the limit says whether there are more.
-        let wrapped = format!("SELECT * FROM ({sql}) LIMIT {}", limit + 1);
+        let fetch_limit = i64::try_from(limit)
+            .map_or(i64::MAX, |n| n.saturating_add(1));
+        let wrapped = format!("SELECT * FROM ({sql}) LIMIT {fetch_limit}");
         let rows = sqlx::query(sqlx::AssertSqlSafe(wrapped))
             .fetch_all(&mut *connection)
             .await;
@@ -474,6 +503,7 @@ impl Backend for SqliteStore {
             .execute(&mut *connection)
             .await
             .map_err(database)?;
+        self.query_only_dirty.store(false, Ordering::Release);
         let rows = rows.map_err(database)?;
         let columns = rows
             .first()
@@ -708,26 +738,54 @@ impl Backend for SqliteStore {
 
     async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {
         let now = (self.clock.0)();
-        let updated = sqlx::query!(
-            "UPDATE runs SET status = 'running', result = NULL, error = NULL,
-                             model = ?2,
-                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)
-             WHERE id = ?1 AND status != 'running'",
+        let mut connection = self.writer().await?;
+        let row = sqlx::query!(
+            r#"UPDATE runs SET status = 'running', result = NULL, error = NULL,
+                               model = ?2,
+                               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)
+               WHERE id = ?1 AND status != 'running'
+               RETURNING id AS "id!: String", workflow_id, agent, kind,
+                         parent_run_id, fork_seq, model, status,
+                         input_tokens, output_tokens, cost_usd, turns, result,
+                         error, title, created_at"#,
             run,
             model,
             now,
         )
-        .execute(&mut *self.writer().await?)
+        .fetch_optional(&mut *connection)
         .await
         .map_err(database)?;
-        let record = self
-            .run(run)
-            .await?
-            .ok_or_else(|| StoreError::UnknownRun(run.to_owned()))?;
-        if updated.rows_affected() == 0 {
-            return Err(StoreError::StillRunning(run.to_owned()));
+        if let Some(row) = row {
+            return Ok(RunRecord {
+                kind: run_kind(&row.kind, row.parent_run_id, row.fork_seq)
+                    .ok_or_else(|| StoreError::CorruptRun(row.id.clone()))?,
+                status: parse_status(&row.status)
+                    .ok_or_else(|| StoreError::CorruptRun(row.id.clone()))?,
+                id: row.id,
+                workflow_id: row.workflow_id,
+                agent: row.agent,
+                model: row.model,
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                cost_usd: row.cost_usd,
+                turns: row.turns,
+                result: row.result,
+                error: row.error,
+                title: row.title,
+                created_at: row.created_at,
+            });
         }
-        Ok(record)
+        let exists = sqlx::query_scalar!(
+            "SELECT status FROM runs WHERE id = ?1",
+            run
+        )
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(database)?;
+        match exists {
+            Some(_) => Err(StoreError::StillRunning(run.to_owned())),
+            None => Err(StoreError::UnknownRun(run.to_owned())),
+        }
     }
 
     async fn subagents(&self, parent: &str) -> Result<Vec<RunRecord>> {

@@ -1267,3 +1267,138 @@ fn typed_queries_only_read() {
         assert_eq!(after.rows, [["4"].map(String::from)]);
     });
 }
+
+/// Dropping a `query()` future after `PRAGMA query_only = ON` on the
+/// single-connection `memory()` store must never leave subsequent writes
+/// blocked, and `limit = usize::MAX` must not overflow.
+#[test]
+fn cancelled_query_on_memory_store_does_not_poison_writes() {
+    use std::task::{Context, Poll, Waker};
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        store.create_run(&new_run("a")).await.unwrap();
+        // Poll a slow recursive CTE query and drop it mid-flight.
+        {
+            let mut fut = store.query(
+                "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 200000) SELECT sum(x) FROM c",
+                10,
+            );
+            let waker = Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            for _ in 0..4 {
+                if matches!(fut.as_mut().poll(&mut cx), Poll::Ready(_)) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            // Drop `fut` regardless of completion state.
+        }
+        // Subsequent writes and `usize::MAX` limit must both work.
+        store.create_run(&new_run("b")).await.unwrap();
+        store
+            .append_turn("b", &[], TurnUsage::default())
+            .await
+            .unwrap();
+        let all = store
+            .query("SELECT id FROM runs ORDER BY id", usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(all.rows, [["a".to_owned()], ["b".to_owned()]]);
+        assert!(!all.truncated);
+    });
+}
+
+/// Any mix of normal queries, `usize::MAX` limits, mid-flight dropped
+/// queries, and writes on `memory()` keeps the store writable and exact.
+#[hegel::test(test_cases = 30)]
+fn query_limits_and_cancelled_queries_never_poison_writes(tc: TestCase) {
+    use std::task::{Context, Waker};
+    let ops: Vec<u8> = tc.draw(
+        gs::vecs(gs::integers::<u8>().max_value(3))
+            .min_size(1)
+            .max_size(12),
+    );
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let mut created = 0usize;
+        for (i, op) in ops.into_iter().enumerate() {
+            match op {
+                0 => {
+                    let id = format!("r{i}");
+                    store.create_run(&new_run(&id)).await.unwrap();
+                    created += 1;
+                }
+                1 => {
+                    let mut fut = store.query(
+                        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 50000) SELECT count(*) FROM c",
+                        5,
+                    );
+                    let waker = Waker::noop();
+                    let mut cx = Context::from_waker(waker);
+                    let _ = fut.as_mut().poll(&mut cx);
+                }
+                2 => {
+                    let table = store
+                        .query("SELECT id FROM runs", usize::MAX)
+                        .await
+                        .unwrap();
+                    assert_eq!(table.rows.len(), created);
+                    assert!(!table.truncated);
+                }
+                _ => {
+                    let table =
+                        store.query("SELECT id FROM runs", 0).await.unwrap();
+                    assert!(table.rows.is_empty());
+                    assert_eq!(table.truncated, created > 0);
+                }
+            }
+        }
+        let final_id = "final";
+        store.create_run(&new_run(final_id)).await.unwrap();
+        assert!(store.run(final_id).await.unwrap().is_some());
+    });
+}
+
+/// Pin: racing concurrent `reopen_run` calls lets exactly one succeed and
+/// returns the exact record written by the winning update atomically.
+#[test]
+fn concurrent_reopen_run_allows_at_most_one_winner() {
+    block_on_io(async {
+        let dir = std::env::temp_dir()
+            .join(format!("heiko-store-reopen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("runs.db");
+        let _ = std::fs::remove_file(&path);
+        let store = heiko_store_sqlite::open(&path).await.unwrap();
+        store.create_run(&new_run("r1")).await.unwrap();
+        store
+            .finish_run("r1", Status::Done, Some("ok"), None)
+            .await
+            .unwrap();
+        let mut tasks = Vec::new();
+        for i in 0..8 {
+            let store = store.clone();
+            let model = format!("model-{i}");
+            tasks.push(tokio::spawn(async move {
+                let res = store.reopen_run("r1", &model).await;
+                (model, res)
+            }));
+        }
+        let mut winners = Vec::new();
+        for task in tasks {
+            let (model, res) = task.await.unwrap();
+            match res {
+                Ok(record) => {
+                    assert_eq!(record.model, model);
+                    assert_eq!(record.status, Status::Running);
+                    winners.push(model);
+                }
+                Err(heiko_store::StoreError::StillRunning(id)) => {
+                    assert_eq!(id, "r1");
+                }
+                Err(other) => panic!("unexpected error: {other:?}"),
+            }
+        }
+        assert_eq!(winners.len(), 1);
+    });
+}
