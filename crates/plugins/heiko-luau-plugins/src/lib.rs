@@ -344,25 +344,40 @@ pub struct Hooks {
 }
 
 impl Hooks {
-    /// The seams `self` has that `before` did not: a hook that can block
-    /// a call or keep a run going reaches further.
+    /// The seams `self` has that `before` did not: any hook that intercepts,
+    /// alters, or observes runs or app-wide state reaches further.
     pub fn grown_from(&self, before: &Hooks) -> Vec<String> {
         let mut grown = Vec::new();
-        if self.before_tool && !before.before_tool {
-            grown.push("`before_tool`".into());
-        }
-        if self.before_stop && !before.before_stop {
-            grown.push("`before_stop`".into());
-        }
-        // They change what the model reads.
-        if self.after_tool_result && !before.after_tool_result {
-            grown.push("`after_tool_result`".into());
-        }
-        if self.start && !before.start {
-            grown.push("`start`".into());
-        }
-        if self.rewrite_context && !before.rewrite_context {
-            grown.push("`rewrite_context`".into());
+        for (now, was, name) in [
+            (self.before_tool, before.before_tool, "`before_tool`"),
+            (self.before_stop, before.before_stop, "`before_stop`"),
+            (
+                self.after_tool_result,
+                before.after_tool_result,
+                "`after_tool_result`",
+            ),
+            (self.start, before.start, "`start`"),
+            (
+                self.rewrite_context,
+                before.rewrite_context,
+                "`rewrite_context`",
+            ),
+            (
+                self.before_request,
+                before.before_request,
+                "`before_request`",
+            ),
+            (self.rewritten, before.rewritten, "`rewritten`"),
+            (self.turn_end, before.turn_end, "`turn_end`"),
+            (self.on_event, before.on_event, "`on_event`"),
+            (self.run_end, before.run_end, "`run_end`"),
+            (self.app, before.app, "`app`"),
+            (self.models, before.models, "`models`"),
+            (self.recover, before.recover, "`recover`"),
+        ] {
+            if now && !was {
+                grown.push(name.into());
+            }
         }
         grown
     }
@@ -576,9 +591,9 @@ pub struct PickerAuto {
 }
 
 impl Declaration {
-    /// What `self` reaches that `before` did not: its new tools to call,
-    /// The decider, `infer`, and the seams that block or continue. Empty when a
-    /// version may activate by itself.
+    /// What `self` reaches that `before` did not: its new capabilities, hooks,
+    /// commands, keybindings, jobs, and slot fills. Empty when a version may
+    /// activate by itself.
     pub fn grown_from(&self, before: &Declaration) -> Vec<String> {
         let mut grown = self.uses.grown_from(&before.uses, &self.name);
         grown.extend(self.hooks.grown_from(&before.hooks));
@@ -595,6 +610,25 @@ impl Declaration {
                 .iter()
                 .filter(|slot| !before.fills.contains(slot))
                 .map(|slot| format!("filling `{slot}`")),
+        );
+        // Slash commands intercept composer input.
+        grown.extend(
+            self.commands
+                .iter()
+                .filter(|cmd| {
+                    !before.commands.iter().any(|b| b.name == cmd.name)
+                })
+                .map(|cmd| format!("the `/{}` command", cmd.name)),
+        );
+        if self.listed_commands && !before.listed_commands {
+            grown.push("listing slash commands".into());
+        }
+        // Keybindings capture global shortcuts.
+        grown.extend(
+            self.keys
+                .keys()
+                .filter(|key| !before.keys.contains_key(*key))
+                .map(|key| format!("the `{key}` key")),
         );
         grown
     }
@@ -930,6 +964,98 @@ impl ActionDone {
     }
 }
 
+/// The host of an `https://` URL, rejecting userinfo (`@`), backslashes, and
+/// empty or malformed hosts.
+pub fn https_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('\\')
+        || authority.bytes().any(|b| b.is_ascii_control() || b == b' ')
+    {
+        return None;
+    }
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// Whether `declaration` (with `built_in` status) is permitted to invoke the
+/// kernel interface action `action` (without the `"heiko."` prefix) with
+/// `args`.
+pub fn allows_interface_action(
+    declaration: &Declaration,
+    built_in: bool,
+    action: &str,
+    args: &Value,
+) -> Result<(), String> {
+    let host_allowed = |url: &str| -> Result<(), String> {
+        let Some(host) = https_host(url) else {
+            return Err(format!("`{url}` is not a valid https:// URL"));
+        };
+        if declaration
+            .uses
+            .network
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(host))
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "this plugin does not reach `{host}`: add it to `uses.network`"
+            ))
+        }
+    };
+    match action {
+        "start" => {
+            if declaration.uses.chats {
+                Ok(())
+            } else {
+                Err("`heiko.start` requires `uses.chats`".into())
+            }
+        }
+        "send" | "steer" => {
+            if declaration.uses.chats
+                || !declaration.commands.is_empty()
+                || declaration.listed_commands
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "`heiko.{action}` requires `uses.chats` or declared commands"
+                ))
+            }
+        }
+        "open_url" => {
+            let url = args["url"].as_str().unwrap_or_default();
+            if url.is_empty() {
+                return Err("`heiko.open_url` needs a url".into());
+            }
+            host_allowed(url)
+        }
+        "copy" => {
+            let url = args["url"].as_str().unwrap_or_default();
+            if !url.is_empty() {
+                host_allowed(url)?;
+            }
+            Ok(())
+        }
+        "setup_done" => {
+            if built_in && declaration.hooks.setup {
+                Ok(())
+            } else {
+                Err("`heiko.setup_done` is reserved for built-in setup plugins"
+                    .into())
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Each plugin's last state as `records` leave it, oldest first: what a
 /// run reads back of what it and its interfaces stored.
 pub fn last_states<'a>(
@@ -1223,6 +1349,172 @@ mod tests {
                 Seam::OnEvent,
                 Seam::Finish
             ]
+        );
+    }
+
+    /// Property: `Declaration::grown_from` is reflexive (identical declarations
+    /// report zero growth) and detects every newly added hook, command,
+    /// keybinding, slot fill, job, or capability.
+    #[hegel::test(test_cases = 100)]
+    fn declaration_grown_from_detects_every_new_capability_or_hook(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let draw_decl = |tc: &hegel::TestCase| -> Declaration {
+            let mut d = Declaration {
+                name: "demo".into(),
+                ..Declaration::default()
+            };
+            d.uses.decide = tc.draw(gs::booleans());
+            d.uses.infer = tc.draw(gs::booleans());
+            d.uses.store = tc.draw(gs::booleans());
+            d.uses.chats = tc.draw(gs::booleans());
+            d.uses.transcript = tc.draw(gs::booleans());
+            d.uses.archive = tc.draw(gs::booleans());
+            if tc.draw(gs::booleans()) {
+                d.uses.network.push("example.com".into());
+            }
+            if tc.draw(gs::booleans()) {
+                d.uses.secrets.push("token".into());
+            }
+            if tc.draw(gs::booleans()) {
+                d.uses.files.push("workspace".into());
+            }
+            if tc.draw(gs::booleans()) {
+                d.uses.writes.push("workspace".into());
+            }
+            d.hooks.start = tc.draw(gs::booleans());
+            d.hooks.before_tool = tc.draw(gs::booleans());
+            d.hooks.before_request = tc.draw(gs::booleans());
+            d.hooks.after_tool_result = tc.draw(gs::booleans());
+            d.hooks.rewrite_context = tc.draw(gs::booleans());
+            d.hooks.rewritten = tc.draw(gs::booleans());
+            d.hooks.before_stop = tc.draw(gs::booleans());
+            d.hooks.turn_end = tc.draw(gs::booleans());
+            d.hooks.on_event = tc.draw(gs::booleans());
+            d.hooks.run_end = tc.draw(gs::booleans());
+            d.hooks.app = tc.draw(gs::booleans());
+            d.hooks.models = tc.draw(gs::booleans());
+            d.hooks.recover = tc.draw(gs::booleans());
+            d.listed_commands = tc.draw(gs::booleans());
+            if tc.draw(gs::booleans()) {
+                d.commands.push(CommandSpec {
+                    name: "run".into(),
+                    ..CommandSpec::default()
+                });
+            }
+            if tc.draw(gs::booleans()) {
+                d.keys.insert("ctrl-2".into(), "notes".into());
+            }
+            if tc.draw(gs::booleans()) {
+                d.fills.push("heiko.title".into());
+            }
+            if tc.draw(gs::booleans()) {
+                d.jobs.push(JobSpec {
+                    name: "tick".into(),
+                    every: 60,
+                    label: String::new(),
+                });
+            }
+            d
+        };
+
+        let before = draw_decl(&tc);
+        let after = draw_decl(&tc);
+        assert!(before.grown_from(&before).is_empty());
+        assert!(after.grown_from(&after).is_empty());
+
+        let grown = after.grown_from(&before);
+        let has_new_hook = (after.hooks.before_request
+            && !before.hooks.before_request)
+            || (after.hooks.rewritten && !before.hooks.rewritten)
+            || (after.hooks.turn_end && !before.hooks.turn_end)
+            || (after.hooks.on_event && !before.hooks.on_event)
+            || (after.hooks.run_end && !before.hooks.run_end)
+            || (after.hooks.app && !before.hooks.app)
+            || (after.hooks.models && !before.hooks.models)
+            || (after.hooks.recover && !before.hooks.recover);
+        let has_new_surface = has_new_hook
+            || (after.listed_commands && !before.listed_commands)
+            || (!after.commands.is_empty() && before.commands.is_empty())
+            || (!after.keys.is_empty() && before.keys.is_empty());
+        if has_new_surface {
+            assert!(
+                !grown.is_empty(),
+                "new hook/command/key must require Allow: before={before:?}, after={after:?}"
+            );
+        }
+    }
+
+    /// Pin: zero-capability plugins cannot invoke privileged kernel actions
+    /// (`start`, `send`, `steer`, `cancel`, `open_url`, `copy.url`,
+    /// `setup_done`), and URL host spoofing is rejected.
+    #[test]
+    fn privileged_interface_actions_require_declared_capabilities() {
+        let bare = Declaration::default();
+        assert!(allows_interface_action(&bare, false, "start", &Value::Null).is_err());
+        assert!(allows_interface_action(&bare, false, "send", &Value::Null).is_err());
+        assert!(allows_interface_action(&bare, false, "steer", &Value::Null).is_err());
+        assert!(allows_interface_action(&bare, false, "cancel", &Value::Null).is_ok());
+        assert!(
+            allows_interface_action(
+                &bare,
+                false,
+                "open_url",
+                &serde_json::json!({ "url": "https://github.com/login" })
+            )
+            .is_err()
+        );
+        assert!(
+            allows_interface_action(
+                &bare,
+                false,
+                "copy",
+                &serde_json::json!({ "text": "ok", "url": "https://evil.com" })
+            )
+            .is_err()
+        );
+        assert!(
+            allows_interface_action(
+                &bare,
+                false,
+                "copy",
+                &serde_json::json!({ "text": "just text" })
+            )
+            .is_ok()
+        );
+        assert!(allows_interface_action(&bare, false, "setup_done", &Value::Null).is_err());
+
+        let mut net = Declaration::default();
+        net.uses.network = vec!["github.com".into()];
+        assert!(
+            allows_interface_action(
+                &net,
+                false,
+                "open_url",
+                &serde_json::json!({ "url": "https://github.com/login/device" })
+            )
+            .is_ok()
+        );
+        // Userinfo / backslash spoofing must fail.
+        assert!(
+            allows_interface_action(
+                &net,
+                false,
+                "open_url",
+                &serde_json::json!({ "url": "https://github.com@evil.com/phish" })
+            )
+            .is_err()
+        );
+        assert!(
+            allows_interface_action(
+                &net,
+                false,
+                "open_url",
+                &serde_json::json!({ "url": "https://github.com\\evil.com/" })
+            )
+            .is_err()
         );
     }
 }

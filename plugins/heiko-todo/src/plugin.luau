@@ -1611,7 +1611,7 @@ local function home(all, ready)
 end
 
 return heiko.plugin({
-	uses = { store = true },
+	uses = { store = true, chats = true },
 	tools = tools,
 	actions = actions,
 	pages = { board = board_page },

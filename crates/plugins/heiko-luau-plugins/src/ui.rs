@@ -734,16 +734,25 @@ const SUBMIT: &str = "heiko.submit";
 
 /// What a Luau tree's action starting with `heiko.` asks of the interface,
 /// on `run`, the run the tree is drawn in or its page shows: whether it
-/// was one.
+/// was one. When `plugin` is `Some((declaration, built_in))`, privileged
+/// actions are checked against the plugin's declared capabilities.
 fn kernel_action(
     action: &str,
     args: &Value,
     run: Option<&RunId>,
+    plugin: Option<(&Declaration, bool)>,
     handle: &Handle,
 ) -> bool {
     let Some(kernel) = action.strip_prefix("heiko.") else {
         return false;
     };
+    if let Some((declaration, built_in)) = plugin
+        && let Err(reason) =
+            crate::allows_interface_action(declaration, built_in, kernel, args)
+    {
+        handle.note(reason);
+        return true;
+    }
     let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
     match kernel {
         // To the run going on, cutting in.
@@ -765,13 +774,13 @@ fn kernel_action(
             handle.copy(text("text"));
             // And the page to paste it on, when it says one.
             let url = text("url");
-            if url.starts_with("https://") {
+            if crate::https_host(&url).is_some() {
                 handle.open_url(url);
             }
         }
         "open_url" => {
             let url = text("url");
-            if url.starts_with("https://") {
+            if crate::https_host(&url).is_some() {
                 handle.open_url(url);
             }
         }
@@ -979,6 +988,7 @@ impl UiPlugin for LuauPluginsUi {
                     &format!("heiko.{action}"),
                     &asked["args"],
                     run.as_ref(),
+                    None,
                     handle,
                 );
             }
@@ -994,6 +1004,19 @@ impl UiPlugin for LuauPluginsUi {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
+        let plugin_caps = |plugin: &str| -> (Declaration, bool) {
+            view.data
+                .plugins
+                .iter()
+                .find(|entry| entry.name == plugin)
+                .map(|entry| {
+                    (
+                        entry.declaration.clone().unwrap_or_default(),
+                        entry.built_in,
+                    )
+                })
+                .unwrap_or_default()
+        };
         if action == ANSWER {
             let text = |key: &str| args[key].as_str().unwrap_or_default();
             view.handle.act(Act::Answer {
@@ -1012,7 +1035,14 @@ impl UiPlugin for LuauPluginsUi {
                 return;
             }
             let run = view.run.map(|run| run.id.clone());
-            if kernel_action(own, args, run.as_ref(), &view.handle) {
+            let (decl, built_in) = plugin_caps(plugin);
+            if kernel_action(
+                own,
+                args,
+                run.as_ref(),
+                Some((&decl, built_in)),
+                &view.handle,
+            ) {
                 return;
             }
             let repo = view.run.map(|run| run.repo.clone());
@@ -1032,7 +1062,14 @@ impl UiPlugin for LuauPluginsUi {
             }
             let run = page_run(plugin, view);
             let id = run.as_ref().map(|(run, _, _)| run.id.clone());
-            if kernel_action(own, args, id.as_ref(), &view.handle) {
+            let (decl, built_in) = plugin_caps(plugin);
+            if kernel_action(
+                own,
+                args,
+                id.as_ref(),
+                Some((&decl, built_in)),
+                &view.handle,
+            ) {
                 return;
             }
             let run = run.map(|(run, state, _)| {
@@ -1065,7 +1102,14 @@ impl UiPlugin for LuauPluginsUi {
             if open_own(plugin, own, args, &view.handle) {
                 return;
             }
-            if kernel_action(own, args, None, &view.handle) {
+            let (decl, built_in) = plugin_caps(plugin);
+            if kernel_action(
+                own,
+                args,
+                None,
+                Some((&decl, built_in)),
+                &view.handle,
+            ) {
                 return;
             }
             view.handle.act(Act::AppAction {
@@ -1082,7 +1126,14 @@ impl UiPlugin for LuauPluginsUi {
             if open_own(plugin, own, args, &view.handle) {
                 return;
             }
-            if kernel_action(own, args, None, &view.handle) {
+            let (decl, built_in) = plugin_caps(plugin);
+            if kernel_action(
+                own,
+                args,
+                None,
+                Some((&decl, built_in)),
+                &view.handle,
+            ) {
                 return;
             }
             if let Some(repo) = view.params.get(REPO_PARAM) {
@@ -1481,26 +1532,45 @@ fn models_section(overview: &Overview) -> Option<Node> {
     (!sections.is_empty()).then(|| Node::stack(sections))
 }
 
+/// Canonicalizes `path` and verifies it resides inside one of `roots`.
+fn reveal_path(
+    path: &std::path::Path,
+    roots: &[String],
+) -> Option<std::path::PathBuf> {
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(path).ok()?;
+    let inside = roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|canon_root| canonical.starts_with(&canon_root))
+            .unwrap_or(false)
+    });
+    inside.then_some(canonical)
+}
+
 /// `heiko.reveal` of `plugin`'s page of the app: shows `args.path` in the
-/// file manager, when it is in a folder the plugin's `uses.files` names.
+/// file manager, when its canonical target is inside a folder the plugin's
+/// `uses.files` names.
 fn reveal(plugin: &str, args: &Value, view: &mut ViewCx<'_, LuauPluginsUi>) {
     let Some(path) = args["path"].as_str() else {
         return;
     };
-    let path = std::path::Path::new(path);
-    let inside = view
+    let Some(roots) = view
         .data
         .plugins
         .iter()
         .find(|entry| entry.name == plugin)
         .and_then(|entry| entry.app.as_ref())
-        .is_some_and(|app| app.roots.iter().any(|root| path.starts_with(root)));
-    if inside
-        && !path
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
-    {
-        view.handle.reveal(path);
+        .map(|app| app.roots.as_slice())
+    else {
+        return;
+    };
+    if let Some(canonical) = reveal_path(std::path::Path::new(path), roots) {
+        view.handle.reveal(&canonical);
     }
 }
 
@@ -2237,7 +2307,7 @@ fn tests_row(entry: &Entry) -> Option<Node> {
     Some(Node::Row { children: row })
 }
 
-/// Where a plugin's declaration says it steps into a run.
+/// Where a plugin's declaration says it steps in.
 fn steps_in(declaration: &Declaration) -> Vec<String> {
     let hooks = &declaration.hooks;
     let mut seams: Vec<String> = declaration
@@ -2246,33 +2316,48 @@ fn steps_in(declaration: &Declaration) -> Vec<String> {
         .map(|tool| format!("the {} tool", tool.name))
         .collect();
     for (on, label) in [
+        (hooks.start, "as a run starts"),
         (hooks.before_tool, "before each call"),
+        (hooks.before_request, "before each model request"),
+        (hooks.after_tool_result, "after each tool result"),
+        (hooks.rewrite_context, "rewriting context"),
+        (hooks.rewritten, "after context is rewritten"),
         (hooks.before_stop, "before a run stops"),
         (hooks.turn_end, "as a turn ends"),
+        (hooks.on_event, "on run events"),
         (hooks.run_end, "as a run ends"),
         (hooks.view, "in the run's view"),
+        (hooks.app, "across the app"),
+        (hooks.models, "on the Models screen"),
+        (hooks.recover, "on startup recovery"),
     ] {
         if on {
             seams.push(label.to_owned());
         }
     }
+    for command in &declaration.commands {
+        seams.push(format!("the /{} command", command.name));
+    }
+    if declaration.listed_commands {
+        seams.push("listing slash commands".to_owned());
+    }
+    for job in &declaration.jobs {
+        seams.push(format!("the {} job", job.name));
+    }
+    for slot in &declaration.fills {
+        seams.push(format!("filling {slot}"));
+    }
+    for key in declaration.keys.keys() {
+        seams.push(format!("the {key} key"));
+    }
     seams
 }
 
-/// What a plugin may reach beyond its own hooks.
-fn reaches(uses: &Uses) -> Vec<String> {
-    let mut reach: Vec<String> = uses
-        .tools
-        .iter()
-        .map(|tool| format!("the {tool} tool"))
-        .collect();
-    if uses.decide {
-        reach.push("The decider".to_owned());
-    }
-    if uses.infer {
-        reach.push("infer".to_owned());
-    }
-    reach
+/// What a plugin may reach beyond its own hooks (all declared `Uses`).
+fn reaches(declaration: &Declaration) -> Vec<String> {
+    declaration
+        .uses
+        .grown_from(&Uses::default(), &declaration.name)
 }
 
 /// What every plugin on in the run drew as `key` of its view, each in
@@ -2683,7 +2768,7 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         ));
         page.extend(listed(
             "What it may reach",
-            reaches(&declaration.uses).into_iter().map(mono).collect(),
+            reaches(declaration).into_iter().map(mono).collect(),
         ));
     }
     // What its view puts on its page, from the newest run that drew one;
@@ -3018,22 +3103,28 @@ mod tests {
             Rc::new(move |_, request| sink.borrow_mut().push(request)),
         );
         let run = RunId("r1".into());
+        let mut decl = Declaration::default();
+        decl.uses.chats = true;
+        let caps = Some((&decl, false));
         assert!(kernel_action(
             "heiko.steer",
             &json!({ "text": "stop" }),
             Some(&run),
+            caps,
             &handle
         ));
         assert!(kernel_action(
             "heiko.send",
             &json!({ "text": "go on" }),
             Some(&run),
+            caps,
             &handle
         ));
         assert!(kernel_action(
             "heiko.composer",
             &json!({ "text": "draft" }),
             None,
+            caps,
             &handle
         ));
         // Steering needs a run going on.
@@ -3041,11 +3132,18 @@ mod tests {
             "heiko.steer",
             &json!({ "text": "lost" }),
             None,
+            caps,
             &handle
         ));
-        assert!(kernel_action("heiko.cancel", &json!({}), Some(&run), &handle));
-        assert!(!kernel_action("reset", &json!({}), Some(&run), &handle));
-        assert!(kernel_action("heiko.nope", &json!({}), None, &handle));
+        assert!(kernel_action(
+            "heiko.cancel",
+            &json!({}),
+            Some(&run),
+            caps,
+            &handle
+        ));
+        assert!(!kernel_action("reset", &json!({}), Some(&run), caps, &handle));
+        assert!(kernel_action("heiko.nope", &json!({}), None, caps, &handle));
         let asked = asked.borrow();
         assert_eq!(asked[3], Request::Cancel(run.clone()));
         assert_eq!(
@@ -3751,6 +3849,7 @@ mod tests {
             "heiko.open_run",
             &json!({ "run": "r7" }),
             None,
+            None,
             &handle
         ));
         assert_eq!(
@@ -3961,5 +4060,107 @@ mod tests {
             &mut heiko_ui_plugin::testing::FakeRun::default(),
         );
         assert_eq!(state.status().as_deref(), Some("p: off · 3 hooks failed"));
+    }
+
+    /// Pin: `heiko.reveal` canonicalizes paths so a symlink inside an allowed
+    /// root cannot open a target outside the root, and `reaches()` surfaces
+    /// every declared `Uses` capability (not just tools/decide/infer).
+    #[test]
+    fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
+        use std::{cell::RefCell, rc::Rc};
+
+        use heiko_ui_plugin::Request;
+
+        let dir = tempfile::tempdir().unwrap();
+        let allowed_root = dir.path().join("allowed");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&allowed_root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let inside_file = allowed_root.join("ok.txt");
+        let outside_file = outside.join("secret.txt");
+        std::fs::write(&inside_file, "ok").unwrap();
+        std::fs::write(&outside_file, "secret").unwrap();
+        #[cfg(unix)]
+        {
+            let link = allowed_root.join("escape");
+            std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+            let roots = vec![allowed_root.display().to_string()];
+
+            // Symlink escaping the root must not be revealed.
+            assert_eq!(reveal_path(&link, &roots), None);
+            // Real file inside root is revealed.
+            assert_eq!(
+                reveal_path(&inside_file, &roots),
+                Some(std::fs::canonicalize(&inside_file).unwrap())
+            );
+        }
+
+        // Zero-capability plugin cannot execute privileged kernel actions.
+        let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
+        let sink = asked.clone();
+        let handle = Handle::new(
+            NAME,
+            Rc::new(move |_, request| sink.borrow_mut().push(request)),
+        );
+        let bare = Declaration::default();
+        assert!(kernel_action(
+            "heiko.start",
+            &json!({ "repo": "r", "text": "hi" }),
+            None,
+            Some((&bare, false)),
+            &handle
+        ));
+        assert!(kernel_action(
+            "heiko.open_url",
+            &json!({ "url": "https://evil.example/" }),
+            None,
+            Some((&bare, false)),
+            &handle
+        ));
+        assert!(kernel_action(
+            "heiko.setup_done",
+            &json!({}),
+            None,
+            Some((&bare, false)),
+            &handle
+        ));
+        assert!(
+            asked
+                .borrow()
+                .iter()
+                .all(|req| matches!(req, Request::Note(_))),
+            "denied kernel actions must only emit notes: {:?}",
+            asked.borrow()
+        );
+
+        // `reaches()` must disclose network, secrets, chats, store, files,
+        // writes, transcript, archive, decide, infer, tools.
+        let mut decl = Declaration {
+            name: "p".into(),
+            ..Declaration::default()
+        };
+        decl.uses.network = vec!["api.example.com".into()];
+        decl.uses.secrets = vec!["token".into()];
+        decl.uses.chats = true;
+        decl.uses.store = true;
+        decl.uses.files = vec!["workspace".into()];
+        decl.uses.writes = vec!["workspace".into()];
+        decl.uses.transcript = true;
+        decl.uses.archive = true;
+        let listed = reaches(&decl).join(" | ");
+        for expected in [
+            "api.example.com",
+            "token",
+            "waking chats",
+            "store",
+            "workspace",
+            "conversation",
+            "cuts",
+        ] {
+            assert!(
+                listed.contains(expected),
+                "reaches() omitted `{expected}`: {listed}"
+            );
+        }
     }
 }

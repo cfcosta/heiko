@@ -690,12 +690,27 @@ impl Registry {
                 }
             }
         };
+        let active = self
+            .plugin(plugin)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
+        let built_in = self.is_built_in(plugin).await;
+        let uses_chats = active.loaded.declaration.uses.chats;
         let value = hook(action.to_owned(), args)
             .await
             .map_err(anyhow::Error::msg)?;
-        let followed = crate::chats::follow(value, chats, None, hook)
-            .await
-            .map_err(|error| anyhow::anyhow!("{plugin}'s {action}: {error}"));
+        let followed =
+            crate::chats::follow(value, chats, None, uses_chats, hook)
+                .await
+                .and_then(|value| {
+                    validate_interface(
+                        &active.loaded.declaration,
+                        built_in,
+                        &value,
+                    )?;
+                    Ok(value)
+                })
+                .map_err(|error| anyhow::anyhow!("{plugin}'s {action}: {error}"));
         self.0.state.write().await.app = None;
         followed
     }
@@ -909,10 +924,16 @@ impl Registry {
         chats: Option<&dyn heiko_ui_plugin::Conversations>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<serde_json::Value> {
+        let active = self
+            .plugin(plugin)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
+        let built_in = self.is_built_in(plugin).await;
+        let uses_chats = active.loaded.declaration.uses.chats;
         let value = self
             .repo_hook(plugin, repo, action, args, decide.clone())
             .await?;
-        crate::chats::follow(value, chats, Some(repo), |next, args| {
+        crate::chats::follow(value, chats, Some(repo), uses_chats, |next, args| {
             let decide = decide.clone();
             async move {
                 self.repo_hook(plugin, repo, &next, args, decide)
@@ -921,6 +942,10 @@ impl Registry {
             }
         })
         .await
+        .and_then(|value| {
+            validate_interface(&active.loaded.declaration, built_in, &value)?;
+            Ok(value)
+        })
         .map_err(|error| anyhow::anyhow!("{plugin}'s {action}: {error}"))
     }
 
@@ -1588,12 +1613,15 @@ impl Registry {
                 done.error = Some((format!("actions.{action}"), error));
             }
         }
+        let built_in = self.is_built_in(plugin).await;
+        let uses_chats = loaded.declaration.uses.chats;
         let followed = match repo {
             Some(repo) => {
                 crate::chats::follow(
                     outcome.value,
                     chats,
                     Some(repo),
+                    uses_chats,
                     |next, args| {
                         let decide = decide.clone();
                         async move {
@@ -1610,6 +1638,7 @@ impl Registry {
                     outcome.value,
                     chats,
                     None,
+                    uses_chats,
                     |next, _| async move {
                         Err(format!("`{next}` needs the run's repository"))
                     },
@@ -1617,7 +1646,10 @@ impl Registry {
                 .await
             }
         };
-        match followed {
+        match followed.and_then(|value| {
+            validate_interface(&loaded.declaration, built_in, &value)?;
+            Ok(value)
+        }) {
             Ok(value) => done.interface = value.get("heiko_interface").cloned(),
             Err(error) => {
                 done.error = Some((format!("actions.{action}"), error));
@@ -1701,6 +1733,35 @@ impl Registry {
         (self.0.refresh)();
         Ok(())
     }
+
+    async fn is_built_in(&self, plugin: &str) -> bool {
+        self.0
+            .state
+            .read()
+            .await
+            .built_in
+            .iter()
+            .any(|(entry, _)| entry.name == plugin)
+    }
+}
+
+/// Validates any `heiko_interface` request returned by a plugin action against
+/// its declared capabilities and built-in status.
+fn validate_interface(
+    declaration: &Declaration,
+    built_in: bool,
+    value: &serde_json::Value,
+) -> Result<(), String> {
+    let Some(asked) = value.get("heiko_interface") else {
+        return Ok(());
+    };
+    let action = asked["action"].as_str().unwrap_or_default();
+    heiko_luau_plugins::allows_interface_action(
+        declaration,
+        built_in,
+        action,
+        &asked["args"],
+    )
 }
 
 /// The plugin folders in a workspace `dir`: each top-level folder with a

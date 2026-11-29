@@ -59,14 +59,16 @@ fn request(value: &Value) -> Option<Result<Request, String>> {
 }
 
 /// Carries out what `value`, the answer of a hook of the repository
-/// `repo`, asks of `chats`, then calls the action it names next through
-/// `then`, with its `args` and what came of it: `run` (and `repo` for a
-/// start), or `error`. Answers the last answer that asks nothing more,
-/// or what came of the last chat when no action is named next.
+/// `repo`, asks of `chats` (when `uses_chats` is declared), then calls the
+/// action it names next through `then`, with its `args` and what came of it:
+/// `run` (and `repo` for a start), or `error`. Answers the last answer that
+/// asks nothing more, or what came of the last chat when no action is named
+/// next.
 pub async fn follow<F, Fut>(
     mut value: Value,
     chats: Option<&dyn Conversations>,
     repo: Option<&str>,
+    uses_chats: bool,
     mut then: F,
 ) -> Result<Value, String>
 where
@@ -77,6 +79,12 @@ where
         let Some(asked) = request(&value) else {
             return Ok(value);
         };
+        if !uses_chats {
+            return Err(
+                "this plugin does not wake chats: add `chats = true` to `uses`"
+                    .into(),
+            );
+        }
         let asked = asked?;
         let chats = chats.ok_or("this host starts and steers no chats")?;
         let came = match asked.chat {
