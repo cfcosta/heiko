@@ -76,6 +76,29 @@ const USE_FOR: i64 = 30;
 /// How long reading a poll's items in its agent's Luau may take.
 const ITEMS_LIMIT: Duration = Duration::from_secs(2);
 
+/// Aborts tracked background tasks when the owning host drops.
+#[derive(Default)]
+struct BackgroundTasks(std::sync::Mutex<Vec<tokio::task::AbortHandle>>);
+
+impl BackgroundTasks {
+    fn push(&self, handle: tokio::task::AbortHandle) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(handle);
+    }
+}
+
+impl Drop for BackgroundTasks {
+    fn drop(&mut self) {
+        for handle in
+            std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        {
+            handle.abort();
+        }
+    }
+}
+
 /// heiko-agents on the host. Clones share it.
 #[derive(Clone)]
 pub struct Agents(Arc<Inner>);
@@ -114,6 +137,8 @@ struct Inner {
     streams: streams::Streams,
     /// The MCP resources watched, by agent and trigger.
     resources: resources::Resources,
+    /// Background watcher and ticker tasks aborted when `Agents` drops.
+    background: BackgroundTasks,
 }
 
 /// How long a stream's changes to what is kept of its agent may wait
@@ -141,14 +166,20 @@ impl PluginHost for Agents {
         if let Some(unattended) = cx.unattended() {
             unattended.offer(Arc::new(agents.clone()));
         }
-        let (watcher, ticker) = (agents.registry().clone(), agents.clone());
-        cx.runtime.spawn(async move { watcher.watch().await });
-        cx.runtime.spawn(async move {
+        let watcher = agents.registry().clone();
+        let watcher_task = cx.runtime.spawn(async move { watcher.watch().await });
+        let weak = Arc::downgrade(&agents.0);
+        let ticker_task = cx.runtime.spawn(async move {
             loop {
-                ticker.tick().await;
+                let Some(inner) = weak.upgrade() else {
+                    break;
+                };
+                Agents(inner).tick().await;
                 tokio::time::sleep(TICK).await;
             }
         });
+        agents.0.background.push(watcher_task.abort_handle());
+        agents.0.background.push(ticker_task.abort_handle());
         Ok(agents)
     }
 }
@@ -236,6 +267,7 @@ impl Agents {
             bwrap,
             streams: streams::Streams::default(),
             resources: resources::Resources::default(),
+            background: BackgroundTasks::default(),
         }))
     }
 

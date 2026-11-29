@@ -59,6 +59,21 @@ pub struct Tools {
     cx: HostCx,
 }
 
+impl Drop for Tools {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            for processes in std::mem::take(
+                &mut *self.processes.lock().unwrap_or_else(|e| e.into_inner()),
+            )
+            .into_values()
+            {
+                processes.terminate_all();
+            }
+        }
+    }
+}
+
 impl PluginHost for Tools {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
         Ok(Self {

@@ -148,6 +148,12 @@ struct Inner {
     local_addr: SocketAddr,
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Stop);
+    }
+}
+
 impl ServerHandle {
     /// Sends `body` to every phone, numbered.
     pub fn broadcast(&self, body: Value) {
@@ -525,6 +531,7 @@ async fn listen(
             () = commands.closed() => return,
         };
         let Ok((tcp, _)) = accepted else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
         let conn = ConnId(next.fetch_add(1, Ordering::Relaxed));
@@ -594,4 +601,42 @@ async fn serve(
         }
     }
     let _ = commands.send(Command::Closed(conn));
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropping_last_server_handle_stops_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ServerConfig {
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            dir: dir.path().to_owned(),
+            host: "test-host".into(),
+            clock: Arc::new(crate::SystemClock),
+        };
+        let (handle, _events) = Server::start(config).await.unwrap();
+        let addr = handle.local_addr();
+        drop(handle);
+
+        // Once the last handle drops, `Inner::drop` sends `Command::Stop`,
+        // causing `State::run` and `listen` to exit and release `addr`.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match TcpListener::bind(addr).await {
+                Ok(_rebound) => break,
+                Err(_) if Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!(
+                    "listener stayed bound after last ServerHandle dropped: {error}"
+                ),
+            }
+        }
+    }
 }

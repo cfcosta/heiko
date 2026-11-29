@@ -149,7 +149,7 @@ impl Process {
     ) {
         let weak = Arc::downgrade(self);
         let mut changes = self.changes();
-        let processes = processes.clone();
+        let weak_processes = Arc::downgrade(&processes.0);
         tokio::spawn(async move {
             loop {
                 {
@@ -161,8 +161,10 @@ impl Process {
                     if let Some(exit) = exit {
                         // A call reading it now reports the end itself.
                         drop(process.turn.lock().await);
-                        let kept = processes
-                            .get(process.id)
+                        let kept = weak_processes
+                            .upgrade()
+                            .map(Processes)
+                            .and_then(|processes| processes.get(process.id))
                             .is_some_and(|kept| Arc::ptr_eq(&kept, &process));
                         if kept && process.take_end() {
                             notify(&process, exit);

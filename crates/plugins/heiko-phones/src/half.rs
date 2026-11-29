@@ -16,6 +16,14 @@ pub struct Host {
     phones: Option<Phones>,
 }
 
+impl Drop for Host {
+    fn drop(&mut self) {
+        if let Some(phones) = &self.phones {
+            phones.stop();
+        }
+    }
+}
+
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
         let (Some(window), Some(dir)) = (cx.app(), cx.config_dir()) else {

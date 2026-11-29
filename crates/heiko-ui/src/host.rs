@@ -167,7 +167,6 @@ fn child_choice(
 }
 
 pub struct Host {
-    runtime: Runtime,
     /// The agent every run starts from; each run adds its own tools.
     base: Mutex<Agent>,
     /// Whether `base` was given ([`Host::with_agent`], as in tests): its
@@ -292,6 +291,10 @@ pub struct Host {
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
     mirrored: Mutex<Option<crate::mirror::Mirrored>>,
+    /// Kept last so Rust drops `hosted` and other runtime-dependent fields
+    /// before shutting down the Tokio runtime (field drop order is
+    /// declaration order).
+    runtime: Runtime,
 }
 
 /// What the host knows of one run of this session: the repository it

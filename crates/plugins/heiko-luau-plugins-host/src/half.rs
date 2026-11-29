@@ -163,9 +163,9 @@ impl HostHalf for LuauPluginsHost {
             return;
         };
         let dir = cx.plugin_dir(crate::NAME).join("jobs");
-        let registry = host.clone();
+        let weak_registry = host.downgrade();
         let host_cx = cx.clone();
-        cx.runtime.spawn(async move {
+        let task = cx.runtime.spawn(async move {
             let mut ran = std::collections::HashMap::new();
             let ticks = std::sync::Arc::new(crate::jobs::Ticks::default());
             // The ticks going: one still going waits for its next turn.
@@ -173,6 +173,9 @@ impl HostHalf for LuauPluginsHost {
                 std::collections::HashSet::new(),
             ));
             loop {
+                let Some(registry) = weak_registry.upgrade() else {
+                    break;
+                };
                 for due in crate::jobs::due_now(&registry, &dir, &mut ran).await
                 {
                     let (registry, dir) = (registry.clone(), dir.clone());
@@ -254,9 +257,11 @@ impl HostHalf for LuauPluginsHost {
                         },
                     );
                 }
+                drop(registry);
                 tokio::time::sleep(crate::jobs::LOOK).await;
             }
         });
+        host.track_task(task.abort_handle());
     }
 
     /// Fills the slots a Luau plugin may fill with stand-ins that ask

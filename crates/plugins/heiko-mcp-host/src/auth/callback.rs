@@ -164,6 +164,7 @@ impl Loopback {
     pub async fn wait(&self, state: &str) -> Result<Callback, CallbackError> {
         loop {
             let Ok((mut socket, _)) = self.listener.accept().await else {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 continue;
             };
             let Some(target) = read_target(&mut socket).await else {

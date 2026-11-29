@@ -113,6 +113,40 @@ struct Shared {
     forms: crate::forms::Forms,
     /// The host's chats, which what the person allows starts or steers.
     chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+    /// Background watcher and job-ticker tasks aborted when the registry drops.
+    background: BackgroundTasks,
+}
+
+/// A weak handle to a [`Registry`] for background tasks that should stop
+/// when the registry is dropped.
+pub(crate) struct WeakRegistry(std::sync::Weak<Shared>);
+
+impl WeakRegistry {
+    pub(crate) fn upgrade(&self) -> Option<Registry> {
+        self.0.upgrade().map(Registry)
+    }
+}
+
+#[derive(Default)]
+struct BackgroundTasks(std::sync::Mutex<Vec<tokio::task::AbortHandle>>);
+
+impl BackgroundTasks {
+    fn push(&self, handle: tokio::task::AbortHandle) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(handle);
+    }
+}
+
+impl Drop for BackgroundTasks {
+    fn drop(&mut self) {
+        for handle in
+            std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        {
+            handle.abort();
+        }
+    }
 }
 
 /// How loading and testing a workspace's version went.
@@ -229,8 +263,11 @@ impl PluginHost for Registry {
                 .map(|dir| dir.0.clone()),
         );
         registry.load_built_in().await;
-        let watcher = registry.clone();
-        cx.runtime.spawn(async move { watcher.watch().await });
+        let weak = Arc::downgrade(&registry.0);
+        let task = cx.runtime.spawn(async move {
+            Registry::watch_weak(weak).await;
+        });
+        registry.track_task(task.abort_handle());
         Ok(registry)
     }
 }
@@ -268,7 +305,19 @@ impl Registry {
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
             chats: None,
+            background: BackgroundTasks::default(),
         }))
+    }
+
+    /// Registers a background task to be aborted when this registry drops.
+    pub(crate) fn track_task(&self, handle: tokio::task::AbortHandle) {
+        self.0.background.push(handle);
+    }
+
+    /// A weak handle for background loops so they do not keep the registry
+    /// alive past host drop.
+    pub(crate) fn downgrade(&self) -> WeakRegistry {
+        WeakRegistry(Arc::downgrade(&self.0))
     }
 
     /// The registry, starting and steering the host's `chats`.
@@ -1151,31 +1200,40 @@ impl Registry {
 
     /// Reads trunk every [`POLL`], and reloads when it moved. Runs for
     /// the host's life.
-    async fn watch(&self) {
+    async fn watch_weak(weak: std::sync::Weak<Shared>) {
         let mut project: Option<Project> = None;
         loop {
-            if project.is_none() {
-                project =
-                    Project::open(self.0.root.clone(), self.0.identity.clone())
-                        .await
-                        .ok();
-            }
-            if let Some(open) = &project {
-                let read = open
-                    .run(|repo| repo.trunk())
-                    .await
-                    .map_err(|error| error.to_string());
-                let (moved, shown) = {
-                    let overview = &mut self.0.state.write().await.overview;
-                    let before = overview.error.clone();
-                    let moved = overview
-                        .trunk_read(read.as_deref().map_err(Clone::clone));
-                    (moved, overview.error != before)
+            {
+                let Some(shared) = weak.upgrade() else {
+                    break;
                 };
-                if moved && let Ok(trunk) = &read {
-                    self.reload(open, trunk).await;
-                } else if shown {
-                    (self.0.refresh)();
+                let registry = Self(shared);
+                if project.is_none() {
+                    project = Project::open(
+                        registry.0.root.clone(),
+                        registry.0.identity.clone(),
+                    )
+                    .await
+                    .ok();
+                }
+                if let Some(open) = &project {
+                    let read = open
+                        .run(|repo| repo.trunk())
+                        .await
+                        .map_err(|error| error.to_string());
+                    let (moved, shown) = {
+                        let overview =
+                            &mut registry.0.state.write().await.overview;
+                        let before = overview.error.clone();
+                        let moved = overview
+                            .trunk_read(read.as_deref().map_err(Clone::clone));
+                        (moved, overview.error != before)
+                    };
+                    if moved && let Ok(trunk) = &read {
+                        registry.reload(open, trunk).await;
+                    } else if shown {
+                        (registry.0.refresh)();
+                    }
                 }
             }
             tokio::time::sleep(POLL).await;

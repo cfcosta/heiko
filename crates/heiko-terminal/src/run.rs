@@ -328,6 +328,17 @@ impl Command {
         })?;
         let pgid = Pid::from_raw(pid as i32)
             .ok_or_else(|| io::Error::other("the spawned process has pid 0"))?;
+        // Ensure the spawned process group is killed if any post-spawn setup
+        // step fails before `Run` takes ownership of `Killer`.
+        struct KillGroupOnDrop(Option<Pid>);
+        impl Drop for KillGroupOnDrop {
+            fn drop(&mut self) {
+                if let Some(pgid) = self.0.take() {
+                    Killer { pgid }.kill();
+                }
+            }
+        }
+        let mut kill_guard = KillGroupOnDrop(Some(pgid));
 
         // A program that reads `/dev/tty` (a password prompt) gets end
         // of file at once instead of waiting for input nobody sends: an
@@ -370,6 +381,7 @@ impl Command {
                 feed(options, preview_interval, replay_cap, from_reader, events)
             })?;
         tokio::spawn(read(master, child, self.idle, to_terminal));
+        kill_guard.0 = None;
 
         Ok(Run {
             events: receiver,

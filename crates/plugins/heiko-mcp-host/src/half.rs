@@ -674,6 +674,13 @@ impl Drop for Host {
     /// Closes every connection, runs going on included: the host is
     /// going away.
     fn drop(&mut self) {
+        for handle in std::mem::take(
+            &mut *self.signing_in.lock().unwrap_or_else(|e| e.into_inner()),
+        )
+        .into_values()
+        {
+            handle.abort();
+        }
         let scopes = std::mem::take(
             &mut *self.scopes.lock().unwrap_or_else(|e| e.into_inner()),
         );

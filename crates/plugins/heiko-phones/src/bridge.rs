@@ -229,6 +229,10 @@ impl Phones {
             Act::Allow { allow } => {
                 self.state().settings.allow = allow;
                 if allow {
+                    // Tear down any existing server/events task before
+                    // starting a fresh one so repeated `allow = true` cannot
+                    // orphan the previous listener.
+                    self.stop();
                     self.start();
                 } else {
                     self.stop();
@@ -365,15 +369,18 @@ impl Phones {
                 sink.broadcast(feed.body);
             }
         })));
-        let phones = self.clone();
+        let weak = Arc::downgrade(&self.inner);
         state.events = Some(self.inner.runtime.spawn(async move {
             while let Some(event) = events.recv().await {
-                phones.on_event(&server, event);
+                let Some(inner) = weak.upgrade() else {
+                    break;
+                };
+                Phones { inner }.on_event(&server, event);
             }
         }));
     }
 
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         let mut state = self.state();
         state.generation += 1;
         if let Some(server) = state.server.take() {
@@ -445,11 +452,14 @@ impl Phones {
             SystemTime::now() + SECRET_LIFETIME,
         ));
         // At its end the code goes.
-        let phones = self.clone();
+        let weak = Arc::downgrade(&self.inner);
         let expiry = self.inner.runtime.spawn(async move {
             tokio::time::sleep(SECRET_LIFETIME).await;
-            phones.hide_code();
-            phones.changed();
+            if let Some(inner) = weak.upgrade() {
+                let phones = Phones { inner };
+                phones.hide_code();
+                phones.changed();
+            }
         });
         if let Some(earlier) = state.expiry.replace(expiry) {
             earlier.abort();

@@ -1184,12 +1184,36 @@ async fn open(
                     ours(format!("cannot start `{program}`: {error}"))
                 })?;
             group = child.id().map(|pid| pid as i32);
+            // Kill the spawned process group if the handshake fails, times
+            // out, or is cancelled mid-await.
+            struct KillGroupOnDrop(Option<i32>);
+            impl Drop for KillGroupOnDrop {
+                fn drop(&mut self) {
+                    if let Some(pid) = self.0.take() {
+                        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                            rt.spawn(end_group(pid));
+                        } else if let Some(pgid) =
+                            rustix::process::Pid::from_raw(pid)
+                        {
+                            let _ = rustix::process::kill_process_group(
+                                pgid,
+                                rustix::process::Signal::KILL,
+                            );
+                        }
+                    }
+                }
+            }
+            let mut guard = KillGroupOnDrop(group);
             if let Some(stderr) = stderr {
                 tokio::spawn(log_stderr(server.to_owned(), stderr));
             }
-            handler
+            let result = handler
                 .serve_with_lifecycle(ordered(child, routes), lifecycle)
-                .await
+                .await;
+            if result.is_ok() {
+                guard.0 = None;
+            }
+            result
         }
         Endpoint::Http { url, headers, auth } => {
             let mut config =
@@ -1263,12 +1287,7 @@ async fn open(
     };
     match service {
         Ok(service) => Ok((service, group)),
-        Err(error) => {
-            if let Some(group) = group {
-                tokio::spawn(end_group(group));
-            }
-            Err(OpenError::Lifecycle(Box::new(error)))
-        }
+        Err(error) => Err(OpenError::Lifecycle(Box::new(error))),
     }
 }
 
@@ -1996,5 +2015,68 @@ mod tests {
                 .as_deref(),
             Some("a\"b")
         );
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn dropping_connect_during_stdio_handshake_kills_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("child.pid");
+        let script = format!(
+            "echo $$ > '{}'; exec sleep 60",
+            pid_file.display()
+        );
+        let endpoint = Endpoint::Stdio {
+            program: "sh".into(),
+            args: vec!["-c".into(), script],
+            env: Vec::new(),
+            cwd: None,
+            launcher: None,
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        {
+            let fut = Session::connect("hang-stdio", &endpoint, None, tx);
+            tokio::pin!(fut);
+            // Poll `fut` until the spawned shell writes its PID file.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                tokio::select! {
+                    _ = &mut fut => panic!("hanging stdio server must not finish"),
+                    () = tokio::time::sleep(Duration::from_millis(20)) => {
+                        if tokio::fs::read_to_string(&pid_file)
+                            .await
+                            .ok()
+                            .and_then(|s| s.trim().parse::<i32>().ok())
+                            .is_some()
+                        {
+                            break;
+                        }
+                        assert!(
+                            tokio::time::Instant::now() < deadline,
+                            "child never wrote pid file"
+                        );
+                    }
+                }
+            }
+        }
+        let pid_raw: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let pgid = rustix::process::Pid::from_raw(pid_raw).unwrap();
+        // `KillGroupOnDrop` spawns `end_group(pid_raw)` which sends SIGTERM
+        // (then SIGKILL); wait for the process group to exit.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while rustix::process::test_kill_process_group(pgid).is_ok() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "stdio process group {pid_raw} leaked after handshake drop"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 }
