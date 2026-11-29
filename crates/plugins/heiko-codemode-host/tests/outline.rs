@@ -15,7 +15,7 @@ use hegel::generators as gs;
 use serde_json::{Value, json};
 use heiko_codemode::outline::{self, Line, Shown, line};
 use heiko_codemode_host::Item;
-use heiko_ui_kit::assets::Icon;
+use heiko_ui_data::assets::Icon;
 
 use crate::common;
 

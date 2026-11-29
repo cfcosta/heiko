@@ -16,6 +16,8 @@ pulldown-cmark.workspace = true
 serde.workspace = true
 unicode-segmentation = "1.12.0"
 qrcode.workspace = true
+# Plain UI tokens and values shared without gpui (ADR 0055).
+heiko-ui-data.workspace = true
 # The theme carries the terminal palette.
 heiko-terminal.workspace = true
 tree-sitter-highlight.workspace = true

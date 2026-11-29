@@ -909,7 +909,7 @@ async fn a_tool_declares_its_kind() {
     assert_eq!(
         kinds,
         [
-            ("file", Some(heiko_ui_kit::theme::ToolKind::Change)),
+            ("file", Some(heiko_ui_data::theme::ToolKind::Change)),
             ("plain", None),
         ]
     );
@@ -951,7 +951,7 @@ async fn a_step_is_the_trees_step() {
         Node::Step {
             label: "a".into(),
             tool: "read".into(),
-            kind: Some(heiko_ui_kit::theme::ToolKind::Look),
+            kind: Some(heiko_ui_data::theme::ToolKind::Look),
             subject: "README.md".into(),
             receipt: "7 lines".into(),
             state: StepState::Done,

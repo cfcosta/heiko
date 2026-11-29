@@ -21,7 +21,7 @@ use heiko_tools::{
         tests_stat,
     },
 };
-use heiko_ui_kit::{
+use heiko_ui_data::{
     diff::{DiffKind, DiffLine},
     theme::Tone,
 };
@@ -222,7 +222,7 @@ fn a_read_numbers_its_lines(tc: hegel::TestCase) {
     assert_eq!(read.lines, lines);
     // The lines it shows, of the file's (ADR 0060): the count alone
     // when it shows the whole file.
-    let grouped = heiko_ui_kit::format::grouped;
+    let grouped = heiko_ui_data::format::grouped;
     let lines_of = |n: usize| match n {
         1 => "1 line".to_owned(),
         n => format!("{} lines", grouped(n)),

@@ -56,7 +56,7 @@ impl HostHalf for DirenvHost {
             note: (on > 0).then(|| {
                 heiko_ui_plugin::Note::new(
                     format!("on in {on}"),
-                    heiko_ui_kit::theme::Tone::Quiet,
+                    heiko_ui_data::theme::Tone::Quiet,
                 )
             }),
             description: "Runs agent commands in the repository's direnv \

@@ -23,7 +23,7 @@
 use std::{collections::BTreeMap, io::Write};
 
 use heiko_agent::tool::RunId;
-use heiko_ui_kit::theme;
+use heiko_ui_data::theme;
 use heiko_ui_plugin::{
     CallData,
     CardMark,

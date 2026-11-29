@@ -5,7 +5,7 @@
 //! It is a view tree (ADR 0045): each item a line after its numbered
 //! square, whether it is open the plugin's UI state.
 
-use heiko_ui_kit::assets::Icon;
+use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::tree::{Ink, KeyValue, Node, SquareLook, Tone, open_key};
 use serde_json::{Map, Value, json};
 

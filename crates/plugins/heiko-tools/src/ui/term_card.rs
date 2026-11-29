@@ -5,7 +5,7 @@
 //! plugin cut the output, the card holds two tabs: the terminal, and the
 //! text the model saw.
 
-use heiko_ui_kit::format::grouped;
+use heiko_ui_data::format::grouped;
 use heiko_ui_plugin::{
     OutputCut,
     tree::{Kind, Node, Tab, Tone},

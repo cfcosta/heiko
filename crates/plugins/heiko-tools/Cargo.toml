@@ -22,7 +22,7 @@ heiko-agent.workspace = true
 uuid.workspace = true
 heiko-ai.workspace = true
 # Its UI (ADR 0017).
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 
 [dev-dependencies]

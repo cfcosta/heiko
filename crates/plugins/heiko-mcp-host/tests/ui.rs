@@ -1542,7 +1542,7 @@ fn the_page_signs_in_and_out() {
         })
         .unwrap();
     assert_eq!(status.state, "2 servers · 1 connected · 1 needs sign-in");
-    assert_eq!(status.tone, heiko_ui_kit::theme::Tone::Warn);
+    assert_eq!(status.tone, heiko_ui_data::theme::Tone::Warn);
 
     let mut window = Window_::default();
     window.click(Some("r"), &repos["r"], "Sign in");

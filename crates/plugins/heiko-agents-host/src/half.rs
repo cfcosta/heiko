@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use heiko_agent::{launch::Launcher, plugin::Plugin};
 use heiko_agents::{Act, AgentsUi, Overview, Settings, Status};
-use heiko_ui_kit::theme::Tone;
+use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
     CatalogEntry,
     HostCx,

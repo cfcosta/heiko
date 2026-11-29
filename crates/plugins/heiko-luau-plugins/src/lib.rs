@@ -262,7 +262,7 @@ pub struct ToolSpec {
     pub subject: Option<String>,
     /// What it does, which colors its name (ADR 0060).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<heiko_ui_kit::theme::ToolKind>,
+    pub kind: Option<heiko_ui_data::theme::ToolKind>,
     /// The boolean setting it is offered while it is on: the model sees
     /// it only then.
     #[serde(default, skip_serializing_if = "Option::is_none")]

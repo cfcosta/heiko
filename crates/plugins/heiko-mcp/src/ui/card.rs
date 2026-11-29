@@ -91,7 +91,7 @@ pub fn card(at: &AtCard, view: &mut ViewCx<'_, McpUi>) -> Option<Step> {
         receipt: hints(&shown.annotations).into_iter().map(hint).collect(),
         failed: shown.failed.clone(),
         body: body(&at.data, &shown),
-        kind: Some(heiko_ui_kit::theme::ToolKind::Reach),
+        kind: Some(heiko_ui_data::theme::ToolKind::Reach),
         ..Step::default()
     })
 }

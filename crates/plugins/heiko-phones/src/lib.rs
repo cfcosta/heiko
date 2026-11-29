@@ -19,7 +19,7 @@ pub use bridge::Phones;
 pub use half::PhonesHost;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use heiko_ui_kit::{assets::Icon, theme::Tone as Ink};
+use heiko_ui_data::{assets::Icon, theme::Tone as Ink};
 use heiko_ui_plugin::{
     Declaration,
     Link,

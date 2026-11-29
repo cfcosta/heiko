@@ -9,14 +9,13 @@ pub mod assets;
 pub mod components;
 pub mod design;
 pub mod diff;
-pub mod format;
+pub use heiko_ui_data::{format, ticker};
 pub mod input;
 pub mod markdown;
 pub mod prose;
 pub mod select;
 pub mod syntax;
 pub mod theme;
-pub mod ticker;
 
 use gpui::App;
 

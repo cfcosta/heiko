@@ -3,7 +3,7 @@
 //! lines carry their old and new line numbers. `vcs_show` adds the
 //! author and parents.
 
-use heiko_ui_kit::diff::DiffKind;
+use heiko_ui_data::diff::DiffKind;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -377,7 +377,7 @@ Binary files a/logo.png and b/logo.png differ
                 .flat_map(|hunk| &hunk.lines)
                 .map(|line| (line.kind, line.text.clone()))
                 .collect();
-            let read: Vec<_> = heiko_ui_kit::diff::parse(&file.unified())
+            let read: Vec<_> = heiko_ui_data::diff::parse(&file.unified())
                 .into_iter()
                 .map(|line| (line.kind, line.text))
                 .collect();

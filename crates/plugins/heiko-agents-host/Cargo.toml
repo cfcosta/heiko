@@ -32,7 +32,7 @@ heiko-tools-host.workspace = true
 heiko-tools.workspace = true
 # An event's data too large for its message.
 heiko-artifacts.workspace = true
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 heiko-vcs-host.workspace = true
 # What an `mcp` trigger read last, as a digest.

@@ -1355,7 +1355,7 @@ fn a_call_is_a_step_with_its_subject() {
         Node::Step {
             label: "a".into(),
             tool: "grep".into(),
-            kind: Some(heiko_ui_kit::theme::ToolKind::Search),
+            kind: Some(heiko_ui_data::theme::ToolKind::Search),
             subject: "\"retry\" src".into(),
             receipt: "1.5 s".into(),
             state: StepState::Done,

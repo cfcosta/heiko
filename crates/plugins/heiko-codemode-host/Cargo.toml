@@ -32,7 +32,7 @@ heiko-store-sqlite.workspace = true
 hegeltest.workspace = true
 heiko-store.workspace = true
 heiko-testing.workspace = true
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 tokio = { workspace = true, features = [
   "rt-multi-thread",
   "time",

@@ -10,7 +10,7 @@ use heiko_luau_plugins::{
     Standing,
     ui::PAGE,
 };
-use heiko_ui_kit::theme::Tone;
+use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{HostCx, HostHalf, Link, PluginInfo, RepoCtx, RunCtx};
 
 /// heiko-luau-plugins on the host.

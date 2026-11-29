@@ -18,7 +18,7 @@ pub mod term_card;
 
 use std::collections::BTreeMap;
 
-use heiko_ui_kit::{diff, syntax, theme::Tone};
+use heiko_ui_data::{diff, syntax, theme::Tone};
 use heiko_ui_plugin::{
     CallData,
     Fold,
@@ -237,7 +237,7 @@ impl ReadView {
         }
         format!(
             "{} of {}",
-            heiko_ui_kit::format::grouped(shown),
+            heiko_ui_data::format::grouped(shown),
             step::counted(self.total, "line")
         )
     }

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
-use heiko_ui_kit::assets::Icon;
+use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     CardMark,
     ENTRY,
@@ -1778,7 +1778,7 @@ fn repo_nav_entries<'a>(
                 said.and_then(|nav| nav["badge"].as_str()).map(|badge| {
                     let tone = match nav_tone(said) {
                         Some(tone) => tone,
-                        None => heiko_ui_kit::theme::Tone::Quiet,
+                        None => heiko_ui_data::theme::Tone::Quiet,
                     };
                     (badge.to_owned(), tone)
                 });
@@ -1905,12 +1905,12 @@ fn repo_menu<'a>(
         })
 }
 
-fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_kit::theme::Tone> {
+fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
     Some(match nav?["tone"].as_str()? {
-        "good" => heiko_ui_kit::theme::Tone::Good,
-        "warn" => heiko_ui_kit::theme::Tone::Warn,
-        "bad" => heiko_ui_kit::theme::Tone::Danger,
-        "info" => heiko_ui_kit::theme::Tone::Info,
+        "good" => heiko_ui_data::theme::Tone::Good,
+        "warn" => heiko_ui_data::theme::Tone::Warn,
+        "bad" => heiko_ui_data::theme::Tone::Danger,
+        "info" => heiko_ui_data::theme::Tone::Info,
         _ => return None,
     })
 }
@@ -1941,7 +1941,7 @@ fn nav_entries(overview: &Overview) -> impl Iterator<Item = NavEntry> + '_ {
             item.badge =
                 said.and_then(|nav| nav["badge"].as_str()).map(|badge| {
                     let tone = nav_tone(said)
-                        .unwrap_or(heiko_ui_kit::theme::Tone::Quiet);
+                        .unwrap_or(heiko_ui_data::theme::Tone::Quiet);
                     (badge.to_owned(), tone)
                 });
             Some(item)
@@ -2566,10 +2566,10 @@ fn row(state: &State) -> Option<RowNote> {
                     .and_then(Icon::named)
                     .unwrap_or(Icon::Plug),
                 tone: match row["tone"].as_str() {
-                    Some("good") => heiko_ui_kit::theme::Tone::Good,
-                    Some("warn") => heiko_ui_kit::theme::Tone::Warn,
-                    Some("bad") => heiko_ui_kit::theme::Tone::Danger,
-                    _ => heiko_ui_kit::theme::Tone::Quiet,
+                    Some("good") => heiko_ui_data::theme::Tone::Good,
+                    Some("warn") => heiko_ui_data::theme::Tone::Warn,
+                    Some("bad") => heiko_ui_data::theme::Tone::Danger,
+                    _ => heiko_ui_data::theme::Tone::Quiet,
                 },
             })
         })
@@ -3206,7 +3206,7 @@ mod tests {
         assert_eq!(drawn(&state, "inspector"), None);
         let drawn_row = row(&state).unwrap();
         assert_eq!(drawn_row.line.as_deref(), Some("3 left"));
-        assert_eq!(drawn_row.tone, heiko_ui_kit::theme::Tone::Warn);
+        assert_eq!(drawn_row.tone, heiko_ui_data::theme::Tone::Warn);
 
         state.plugins.get_mut("b").unwrap().off = Some("failed".into());
         assert!(matches!(drawn(&state, "banner"), Some(Node::Button { .. })));
@@ -3302,7 +3302,7 @@ mod tests {
         assert_eq!(nav[0].detail.as_deref(), Some("2 skills"));
         assert_eq!(
             nav[0].badge,
-            Some(("1".to_owned(), heiko_ui_kit::theme::Tone::Danger))
+            Some(("1".to_owned(), heiko_ui_data::theme::Tone::Danger))
         );
     }
 

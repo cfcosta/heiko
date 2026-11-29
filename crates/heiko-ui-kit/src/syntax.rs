@@ -23,77 +23,12 @@ use tree_sitter_highlight::{
 
 use crate::theme::{MONO, SyntaxLook};
 
-/// The languages it highlights.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Lang {
-    Bash,
-    Go,
-    JavaScript,
-    Json,
-    Luau,
-    Markdown,
-    Nix,
-    Python,
-    Rust,
-    Toml,
-    Tsx,
-    TypeScript,
-}
+pub use heiko_ui_data::syntax::Lang;
 
-impl Lang {
-    /// Every language, for tests and the configurations.
-    pub const ALL: [Lang; 12] = [
-        Lang::Bash,
-        Lang::Go,
-        Lang::JavaScript,
-        Lang::Json,
-        Lang::Luau,
-        Lang::Markdown,
-        Lang::Nix,
-        Lang::Python,
-        Lang::Rust,
-        Lang::Toml,
-        Lang::Tsx,
-        Lang::TypeScript,
-    ];
-
-    /// The language of a file, by its extension or its name.
-    pub fn of_path(path: &str) -> Option<Self> {
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-        match name {
-            "flake.lock" => return Some(Lang::Json),
-            "Cargo.lock" => return Some(Lang::Toml),
-            // direnv's, which it runs with bash.
-            ".envrc" => return Some(Lang::Bash),
-            _ => {}
-        }
-        let (_, ext) = name.rsplit_once('.')?;
-        Self::of_name(ext)
-    }
-
-    /// The language a fenced block's tag or an extension names.
-    pub fn of_name(name: &str) -> Option<Self> {
-        Some(match name.to_ascii_lowercase().as_str() {
-            "sh" | "bash" | "zsh" | "shell" | "console" => Lang::Bash,
-            "go" => Lang::Go,
-            "js" | "jsx" | "mjs" | "cjs" | "javascript" => Lang::JavaScript,
-            "json" | "jsonc" | "json5" => Lang::Json,
-            "luau" | "lua" => Lang::Luau,
-            "md" | "markdown" => Lang::Markdown,
-            "nix" => Lang::Nix,
-            "py" | "pyi" | "python" => Lang::Python,
-            "rs" | "rust" => Lang::Rust,
-            "toml" => Lang::Toml,
-            "tsx" => Lang::Tsx,
-            "ts" | "mts" | "cts" | "typescript" => Lang::TypeScript,
-            _ => return None,
-        })
-    }
-
-    fn configuration(self) -> HighlightConfiguration {
-        use tree_sitter_javascript as js;
-        use tree_sitter_typescript as ts;
-        let (language, highlights) = match self {
+fn configuration(lang: Lang) -> HighlightConfiguration {
+    use tree_sitter_javascript as js;
+    use tree_sitter_typescript as ts;
+    let (language, highlights) = match lang {
             Lang::Bash => (
                 tree_sitter_bash::LANGUAGE,
                 tree_sitter_bash::HIGHLIGHT_QUERY.to_owned(),
@@ -156,15 +91,14 @@ impl Lang {
         };
         let mut config = HighlightConfiguration::new(
             language.into(),
-            format!("{self:?}"),
+            format!("{lang:?}"),
             &highlights,
             "",
             "",
         )
-        .unwrap_or_else(|error| panic!("{self:?}'s highlights query: {error}"));
+        .unwrap_or_else(|error| panic!("{lang:?}'s highlights query: {error}"));
         config.configure(&NAMES.map(|(name, _)| name));
         config
-    }
 }
 
 /// What a part of the code is, as the theme colors it.
@@ -234,7 +168,7 @@ static CONFIGS: LazyLock<HashMap<Lang, HighlightConfiguration>> =
     LazyLock::new(|| {
         Lang::ALL
             .into_iter()
-            .map(|lang| (lang, lang.configuration()))
+            .map(|lang| (lang, configuration(lang)))
             .collect()
     });
 

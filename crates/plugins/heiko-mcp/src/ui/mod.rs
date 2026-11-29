@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use heiko_ui_kit::{assets::Icon, theme::Tone};
+use heiko_ui_data::{assets::Icon, theme::Tone};
 use heiko_ui_plugin::{
     Handle,
     Link,

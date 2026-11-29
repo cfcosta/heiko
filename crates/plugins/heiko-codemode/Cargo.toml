@@ -19,7 +19,7 @@ tree-sitter-luau.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-decide.workspace = true
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 uuid.workspace = true
 

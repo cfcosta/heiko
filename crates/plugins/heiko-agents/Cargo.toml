@@ -18,7 +18,7 @@ heiko-luau-plugins.workspace = true
 # A run's id, to open an agent's conversation.
 heiko-agent.workspace = true
 # Its UI (ADR 0017).
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 
 [dev-dependencies]

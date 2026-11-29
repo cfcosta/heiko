@@ -4270,7 +4270,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-luau-plugins",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "regex",
  "serde",
@@ -4296,7 +4296,7 @@ dependencies = [
  "heiko-testing",
  "heiko-tools",
  "heiko-tools-host",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-vcs-host",
  "regex",
@@ -4411,7 +4411,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-decide",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "serde",
  "serde_json",
@@ -4458,7 +4458,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "jsonschema",
  "libc",
@@ -4529,7 +4529,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-store-sqlite",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "serde",
  "serde_json",
@@ -4546,7 +4546,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-decide",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "serde",
  "serde_json",
@@ -4579,7 +4579,7 @@ dependencies = [
  "heiko-store-sqlite",
  "heiko-testing",
  "heiko-tools-host",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-vcs-host",
  "image",
@@ -4602,7 +4602,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "hegeltest",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "regex",
  "serde",
@@ -4630,7 +4630,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "http",
  "http-body-util",
@@ -4736,7 +4736,7 @@ dependencies = [
  "heiko-agent",
  "heiko-remote",
  "heiko-testing",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "if-addrs",
  "libc",
@@ -4906,7 +4906,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "regex",
  "serde",
@@ -4997,6 +4997,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-ui-data"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "serde",
+]
+
+[[package]]
 name = "heiko-ui-kit"
 version = "0.1.0"
 dependencies = [
@@ -5004,6 +5012,7 @@ dependencies = [
  "gpui-pre",
  "hegeltest",
  "heiko-terminal",
+ "heiko-ui-data",
  "pulldown-cmark",
  "qrcode",
  "serde",
@@ -5084,7 +5093,7 @@ version = "0.1.0"
 dependencies = [
  "hegeltest",
  "heiko-agent",
- "heiko-ui-kit",
+ "heiko-ui-data",
  "heiko-ui-plugin",
  "serde",
  "serde_json",

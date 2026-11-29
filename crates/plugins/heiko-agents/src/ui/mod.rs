@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
-use heiko_ui_kit::{assets::Icon, theme::Tone};
+use heiko_ui_data::{assets::Icon, theme::Tone};
 use heiko_ui_plugin::{
     Handle,
     KindPlace,
@@ -705,7 +705,7 @@ pub fn cap_label(tokens: u64) -> String {
     if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
         format!("{}M", tokens / 1_000_000)
     } else {
-        heiko_ui_kit::format::tokens(tokens)
+        heiko_ui_data::format::tokens(tokens)
     }
 }
 

@@ -38,7 +38,7 @@ base64.workspace = true
 # YAML block scalars.
 saphyr = { version = "0.2.2", default-features = false }
 heiko-luau-plugins.workspace = true
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 heiko-vcs-host.workspace = true
 # A forge's repository from a Git URL in any form Git takes.
