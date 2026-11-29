@@ -1,10 +1,10 @@
 {
   "state": {
     "held": {
-      "criteria": {},
-      "found": {},
+      "criteria": [],
+      "found": [],
       "id": "td-0cad",
-      "next": {},
+      "next": [],
       "title": "Honor retry-after on 429 and 503"
     },
     "issue": "td-0cad",

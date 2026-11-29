@@ -65,3 +65,12 @@ t.case("an assignee in a Beads file claims nothing", function()
 	t.equal(issue.status, "open")
 	t.equal(beads.export(beads.import(text)), beads.export({ ["td-7"] = issue }))
 end)
+
+t.case("import errors report accurate non-doubled line numbers", function()
+	local text = '{"id":"td-1","title":"ok","status":"open","priority":2,"issue_type":"task",'
+		.. '"created_at":"2026-11-03T14:00:00Z","updated_at":"2026-11-03T14:00:00Z"}\n'
+		.. 'not-json\n'
+	local ok, why = pcall(beads.import, text)
+	t.equal(ok, false)
+	t.equal(tostring(why), "line 2 is not an issue")
+end)

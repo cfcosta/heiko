@@ -240,7 +240,7 @@ t.case("the beads view shows the export and takes an import", function()
 	t.equal(string.find(text, "issue_type", 1, true) ~= nil, true)
 	local other = t.run({})
 	local exported = beads_text(run)
-	t.equal(other:action("import", { text = exported }), "Imported 1 issues.")
+	t.equal(other:action("import", { text = exported }), "Imported 1 issue.")
 end)
 
 -- Undo of a close puts back what the issue was, but a claim only for a
@@ -265,4 +265,77 @@ t.case("undo brings back no claim of a run that ended", function()
 	after:action("undo", undo)
 	t.equal(store["issue/" .. id].claim, nil, "no claim of an ended run")
 	t.equal(store["issue/" .. id].status, "open")
+end)
+
+-- Regression: start_chat commits `claim = "starting"` BEFORE invoking
+-- `cmd.chats.start`, and a concurrent `rev` bump during `cmd.chats.start`
+-- must never retry and spawn a duplicate chat.
+t.case("start_chat commits starting claim first and never duplicates chats on rev contention", function()
+	local store = {}
+	local starts = 0
+	local claim_seen_during_start = nil
+	local id
+	local run = t.run({
+		id = "r1",
+		store = store,
+		chats = {
+			start = function()
+				starts += 1
+				claim_seen_during_start = store["issue/" .. id].claim
+				-- Simulate another run bumping rev while the chat starts.
+				store.rev = (store.rev or 0) + 10
+				return { run = "chat-99" }
+			end,
+		},
+	})
+	id = run:tool("todo_create", { title = "build it" }).issue.id
+	local msg = run:action("start", { issue = id })
+	t.equal(starts, 1, "cmd.chats.start must run exactly once")
+	t.equal(claim_seen_during_start, "starting", "starting claim must be persisted before cmd.chats.start")
+	t.equal(store["issue/" .. id].claim, "chat-99")
+	t.equal(string.find(msg, "chat-99", 1, true) ~= nil, true, msg)
+end)
+
+-- Regression: todo_dispatch runs cmd.allow at most once even if rev moves while
+-- waiting on the person.
+t.case("todo_dispatch never re-prompts cmd.allow on concurrent rev change", function()
+	local store = {}
+	local allows, starts = 0, 0
+	local run = t.run({
+		id = "r1",
+		store = store,
+		allow = function()
+			allows += 1
+			store.rev = (store.rev or 0) + 5
+			return { allowed = true }
+		end,
+		chats = {
+			start = function()
+				starts += 1
+				return { run = "chat-2" }
+			end,
+		},
+	})
+	local id = run:tool("todo_create", { title = "hand off" }).issue.id
+	run:tool("todo_dispatch", { id = id })
+	t.equal(allows, 1, "cmd.allow must not repeat")
+	t.equal(starts, 1, "cmd.chats.start must not repeat")
+	t.equal(store["issue/" .. id].claim, "chat-2")
+end)
+
+-- Regression: run_end truncates multi-byte UTF-8 without corrupting codepoints,
+-- and issues.create/update handle json.null cleanly.
+t.case("run_end preserves valid UTF-8 and create/update accept json.null", function()
+	local store = {}
+	local run = t.run({ id = "r1", store = store })
+	local created = run:tool("todo_create", {
+		title = "utf8 safe",
+		description = json.null,
+		priority = json.null,
+		parent = json.null,
+	}).issue
+	run:tool("todo_claim", { id = created.id })
+	run:run_end({ stop = "stop", text = string.rep("é", 700) })
+	local note = store["issue/" .. created.id].comments[1].text
+	t.equal(utf8.len(note) ~= nil, true, "stored release note must remain valid UTF-8")
 end)

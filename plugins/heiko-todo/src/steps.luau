@@ -14,7 +14,7 @@ function steps.check(list)
 	if type(list) ~= "table" then
 		return nil, "steps are a list of { text, status }"
 	end
-	local checked = {}
+	local checked = array({})
 	local going = 0
 	for at, step in ipairs(list) do
 		if type(step) ~= "table" or type(step.text) ~= "string" or step.text == "" then

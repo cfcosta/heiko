@@ -9,6 +9,7 @@
 -- are its `acceptance_criteria`, a Markdown checklist; a stored blocked
 -- status says what it waits on in `notes`.
 
+local heiko = require("heiko")
 local time = require("time")
 
 local beads = {}
@@ -146,9 +147,7 @@ local TYPES = { bug = true, feature = true, task = true, epic = true, chore = tr
 -- out. Errors name the line that is wrong.
 function beads.import(text)
 	local issues = {}
-	local at = 0
-	for row in string.gmatch(text, "([^\n]*)\n?") do
-		at += 1
+	for at, row in ipairs(heiko.text.lines(text)) do
 		if string.match(row, "%S") then
 			local ok, raw = pcall(json.decode, row)
 			if not ok or type(raw) ~= "table" then
@@ -171,13 +170,13 @@ function beads.import(text)
 					id = raw.id,
 					title = raw.title,
 					description = raw.description or "",
-					criteria = read_criteria(raw.acceptance_criteria),
+					criteria = array(read_criteria(raw.acceptance_criteria)),
 					type = kind,
 					priority = math.clamp(math.floor(tonumber(raw.priority) or 2), 0, 4),
 					status = status,
-					labels = {},
-					comments = {},
-					links = {},
+					labels = array({}),
+					comments = array({}),
+					links = array({}),
 					created = when(raw.created_at, "created_at", id),
 					updated = when(raw.updated_at or raw.created_at, "updated_at", id),
 				}

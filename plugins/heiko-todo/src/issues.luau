@@ -56,8 +56,12 @@ local function save(store, issue, now)
 	store.put(PREFIX .. issue.id, issue)
 end
 
--- `P0` to `P4`, or 0 to 4, as a number; nil for nil.
+local heiko = require("heiko")
+local opt = heiko.values.opt
+
+-- `P0` to `P4`, or 0 to 4, as a number; nil for nil/json.null.
 function issues.priority(value)
+	value = opt(value)
 	if value == nil then
 		return nil
 	end
@@ -69,6 +73,7 @@ function issues.priority(value)
 end
 
 local function kind(value)
+	value = opt(value)
 	if value == nil then
 		return nil
 	end
@@ -79,13 +84,14 @@ local function kind(value)
 end
 
 local function strings(value, what)
+	value = opt(value)
 	if value == nil then
 		return nil
 	end
 	if type(value) ~= "table" then
 		fail(what .. " are a list of texts")
 	end
-	local out = {}
+	local out = array({})
 	for _, item in ipairs(value) do
 		if type(item) ~= "string" or item == "" then
 			fail(what .. " are a list of texts")
@@ -100,7 +106,7 @@ local function criteria(value)
 	if texts == nil then
 		return nil
 	end
-	local out = {}
+	local out = array({})
 	for _, text in ipairs(texts) do
 		table.insert(out, { text = text, done = false })
 	end
@@ -111,36 +117,40 @@ end
 -- labels?, criteria?, parent?, found_while? }`, made at `now`. A child
 -- of an epic takes its id after the epic's.
 function issues.create(store, now, args)
-	if type(args.title) ~= "string" or args.title == "" then
+	local title = opt(args.title)
+	if type(title) ~= "string" or title == "" then
 		fail("an issue needs its title")
 	end
 	local all = issues.all(store)
 	local ids = taken(store, all)
-	local links = {}
+	local links = array({})
+	local parent = opt(args.parent)
 	local id
-	if args.parent ~= nil then
-		local epic = find(all, args.parent)
+	if parent ~= nil then
+		local epic = find(all, parent)
 		if epic.type ~= "epic" then
 			fail(epic.id .. " is a " .. epic.type .. ", not an epic")
 		end
 		id = graph.child_id(ids, epic.id)
 		table.insert(links, { id = epic.id, kind = "parent" })
 	else
-		id = graph.new_id(ids, args.title .. "\n" .. tostring(now))
+		id = graph.new_id(ids, title .. "\n" .. tostring(now))
 	end
-	if args.found_while ~= nil then
-		table.insert(links, { id = find(all, args.found_while).id, kind = "found_while" })
+	local found_while = opt(args.found_while)
+	if found_while ~= nil then
+		table.insert(links, { id = find(all, found_while).id, kind = "found_while" })
 	end
+	local desc = opt(args.description)
 	local issue = {
 		id = id,
-		title = args.title,
-		description = type(args.description) == "string" and args.description or "",
-		criteria = criteria(args.criteria) or {},
+		title = title,
+		description = type(desc) == "string" and desc or "",
+		criteria = criteria(args.criteria) or array({}),
 		type = kind(args.type) or "task",
 		priority = issues.priority(args.priority) or 2,
 		status = "open",
-		labels = strings(args.labels, "labels") or {},
-		comments = {},
+		labels = strings(args.labels, "labels") or array({}),
+		comments = array({}),
 		links = links,
 		created = now,
 	}
@@ -154,26 +164,29 @@ end
 function issues.update(store, now, args)
 	local all = issues.all(store)
 	local issue = find(all, args.id)
-	if args.title ~= nil then
-		if type(args.title) ~= "string" or args.title == "" then
+	local title = opt(args.title)
+	if title ~= nil then
+		if type(title) ~= "string" or title == "" then
 			fail("a title is a text")
 		end
-		issue.title = args.title
+		issue.title = title
 	end
-	if args.description ~= nil then
-		issue.description = tostring(args.description)
+	local desc = opt(args.description)
+	if desc ~= nil then
+		issue.description = tostring(desc)
 	end
 	issue.type = kind(args.type) or issue.type
 	issue.priority = issues.priority(args.priority) or issue.priority
 	issue.labels = strings(args.labels, "labels") or issue.labels
-	if args.criteria ~= nil then
+	if opt(args.criteria) ~= nil then
 		issue.criteria = criteria(args.criteria)
 	end
-	if args.status ~= nil and args.status ~= issue.status then
-		if args.status == "closed" then
+	local status = opt(args.status)
+	if status ~= nil and status ~= issue.status then
+		if status == "closed" then
 			fail("close an issue with todo_close, saying why")
 		end
-		issues.move(issue, args.status, args.blocked)
+		issues.move(issue, status, opt(args.blocked))
 	end
 	save(store, issue, now)
 	return issue
