@@ -112,6 +112,9 @@ struct Shared {
     /// Override for the person's home folder (`~/` paths in `uses.files`),
     /// when configured on the host (e.g. `HostConfig.home`).
     home: Option<PathBuf>,
+    /// Heiko's shared data directory, as the host has it (`HostCx::dir`):
+    /// a tempdir in tests so plugins never write into `~/.local/share/heiko`.
+    data: Option<PathBuf>,
     /// heiko's directory for each repository, by name, as the host last
     /// listed them (`uses.files`' `repository`, ADR 0050, gap L).
     repositories: std::sync::RwLock<Vec<(String, PathBuf)>>,
@@ -127,6 +130,9 @@ struct Shared {
     agents: std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
+    /// Monotonic counter bumped whenever any plugin's SQLite store commits a
+    /// write or plugin state changes, invalidating cached `repo_data` views.
+    repo_data_gen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A weak handle to a [`Registry`] for background tasks that should stop
@@ -206,6 +212,19 @@ struct State {
         std::time::Instant,
         BTreeMap<String, heiko_luau_plugins::AppView>,
     )>,
+    /// Cached `repo_data` per repository, keyed by store-write generation,
+    /// timestamp (`APP_EVERY` TTL for external file changes), and effective
+    /// Luau settings so catalog rebuilds unrelated to plugin stores avoid
+    /// re-running Luau VMs.
+    repo_data: BTreeMap<
+        String,
+        (
+            u64,
+            std::time::Instant,
+            heiko_luau_plugins::LuauSettings,
+            heiko_luau_plugins::RepoValues,
+        ),
+    >,
 }
 
 /// How long what `app` kept is drawn before it is read again.
@@ -278,19 +297,25 @@ impl PluginHost for Registry {
         };
         // What draws from a store draws again once a hook wrote it.
         let changer = cx.refresher();
+        let repo_data_gen = registry.0.repo_data_gen.clone();
         let registry = registry.with_stores(Arc::new(
             crate::store::Stores::at(cx.plugin_dir(crate::NAME).join("stores"))
-                .with_changed(changer),
+                .with_changed(Arc::new(move || {
+                    repo_data_gen
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    changer();
+                })),
         ));
         let registry =
             registry.with_blobs(cx.plugin_dir(crate::NAME).join("blobs"));
-        let registry = registry.with_skills(
-            cx.services
-                .get::<heiko_ui_plugin::SkillsDir>()
-                .map(|dir| dir.0.clone()),
-        );
-        let registry =
-            registry.with_home(cx.home().map(std::path::Path::to_path_buf));
+        let registry = registry
+            .with_skills(
+                cx.services
+                    .get::<heiko_ui_plugin::SkillsDir>()
+                    .map(|dir| dir.0.clone()),
+            )
+            .with_home(cx.home().map(std::path::Path::to_path_buf))
+            .with_data(cx.dir.clone());
         let registry = match cx.services.get::<Arc<dyn Vcs>>().cloned() {
             Some(vcs) => registry.with_vcs(vcs),
             None => registry,
@@ -315,6 +340,8 @@ impl Registry {
         refresh: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let disabled_path = allowed.with_file_name("disabled.json");
+        let repo_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let bump = repo_data_gen.clone();
         Self(Arc::new(Shared {
             root,
             vcs: std::sync::OnceLock::new(),
@@ -332,10 +359,15 @@ impl Registry {
             runtime: None,
             model: None,
             decide: None,
-            stores: Arc::new(crate::store::Stores::memory()),
+            stores: Arc::new(crate::store::Stores::memory().with_changed(
+                Arc::new(move || {
+                    bump.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }),
+            )),
             blobs: std::env::temp_dir().join("heiko-luau-blobs"),
             skills: None,
             home: None,
+            data: None,
             repositories: Default::default(),
             listed: Default::default(),
             allows: crate::chats::Allows::default(),
@@ -343,6 +375,7 @@ impl Registry {
             chats: None,
             agents: std::sync::OnceLock::new(),
             background: BackgroundTasks::default(),
+            repo_data_gen,
         }))
     }
 
@@ -365,6 +398,20 @@ impl Registry {
         let shared = Arc::into_inner(self.0)
             .expect("the chats are given before the registry is shared");
         Self(Arc::new(Shared { chats, ..shared }))
+    }
+
+    /// Sets heiko's shared data directory (`HostCx::dir`).
+    pub fn with_data(self, data: PathBuf) -> Self {
+        let shared = Arc::into_inner(self.0)
+            .expect("the data dir is given before the registry is shared");
+        Self(Arc::new(Shared {
+            data: Some(data),
+            ..shared
+        }))
+    }
+
+    pub(crate) fn data_dir(&self) -> Option<PathBuf> {
+        self.0.data.clone()
     }
 
     /// Takes heiko's directory for each of `repos`, by name: what hooks
@@ -405,16 +452,18 @@ impl Registry {
                 .find(|(name, _)| name == repo)
                 .map(|(_, dir)| dir.clone())
         });
-        Some(
-            crate::files::Files::new(&declaration.uses.files, None, None)
-                .writing(&declaration.uses.writes)
-                .with_package(crate::runtime::package_dir(&declaration.name))
-                .with_skills(self.0.skills.clone())
-                .with_home(self.0.home.clone())
-                .with_repository(repository)
-                .with_repositories(known)
-                .with_listed(&self.0.listed.read().expect("not poisoned")),
-        )
+        let files = crate::files::Files::new(&declaration.uses.files, None, None)
+            .writing(&declaration.uses.writes)
+            .with_package(crate::runtime::package_dir(&declaration.name))
+            .with_skills(self.0.skills.clone())
+            .with_home(self.0.home.clone())
+            .with_repository(repository)
+            .with_repositories(known)
+            .with_listed(&self.0.listed.read().expect("not poisoned"));
+        Some(match &self.0.data {
+            Some(data) => files.with_data(data.clone()),
+            None => files,
+        })
     }
 
     /// `reach`, with `ctx.files` too when `declaration`'s `uses.files`
@@ -660,6 +709,7 @@ impl Registry {
         state.built_in = loaded;
         state.disabled = disabled;
         state.app = None;
+        state.repo_data.clear();
         merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
@@ -708,7 +758,11 @@ impl Registry {
             .set(name, value)
             .await?;
         // What `app` keeps may say who is signed in: read it again.
-        self.0.state.write().await.app = None;
+        {
+            let mut state = self.0.state.write().await;
+            state.app = None;
+            state.repo_data.clear();
+        }
         (self.0.refresh)();
         Ok(())
     }
@@ -800,8 +854,13 @@ impl Registry {
     async fn app_view(&self, active: &Active) -> heiko_luau_plugins::AppView {
         let declaration = &active.loaded.declaration;
         let files = self.files_for(declaration, None).unwrap_or_else(|| {
-            crate::files::Files::new(&declaration.uses.files, None, None)
-                .with_home(self.0.home.clone())
+            let files =
+                crate::files::Files::new(&declaration.uses.files, None, None)
+                    .with_home(self.0.home.clone());
+            match &self.0.data {
+                Some(data) => files.with_data(data.clone()),
+                None => files,
+            }
         });
         let context = self.app_context(active).await;
         let reach = self.reach(active, None, None, None);
@@ -878,7 +937,11 @@ impl Registry {
                 CancellationToken::new(),
             )
             .await;
-        self.0.state.write().await.app = None;
+        {
+            let mut state = self.0.state.write().await;
+            state.app = None;
+            state.repo_data.clear();
+        }
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
             None => {
@@ -894,6 +957,19 @@ impl Registry {
     /// What each active plugin keeps of `repo` (`repo_data`), by plugin.
     /// One whose hook fails gives nothing, and says why.
     pub async fn repo_data(&self, repo: &str) -> heiko_luau_plugins::RepoValues {
+        let gen_before = self
+            .0
+            .repo_data_gen
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let settings = (self.0.settings)();
+        if let Some((cached_gen, at, cached_settings, cached)) =
+            self.0.state.read().await.repo_data.get(repo)
+            && *cached_gen == gen_before
+            && at.elapsed() < APP_EVERY
+            && *cached_settings == settings
+        {
+            return cached.clone();
+        }
         let mut values = BTreeMap::new();
         for active in self.active().await {
             if !active.loaded.declaration.hooks.repo_data {
@@ -924,7 +1000,24 @@ impl Registry {
                 }
             }
         }
-        heiko_luau_plugins::RepoValues(values)
+        let result = heiko_luau_plugins::RepoValues(values);
+        if self
+            .0
+            .repo_data_gen
+            .load(std::sync::atomic::Ordering::SeqCst)
+            == gen_before
+        {
+            self.0.state.write().await.repo_data.insert(
+                repo.to_owned(),
+                (
+                    gen_before,
+                    std::time::Instant::now(),
+                    settings,
+                    result.clone(),
+                ),
+            );
+        }
+        result
     }
 
     /// heiko started, having found `runs` cut off: each active plugin's
@@ -964,6 +1057,10 @@ impl Registry {
                 }
             }
         }
+        self.0
+            .repo_data_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.state.write().await.repo_data.clear();
     }
 
     /// Draws `plugin`'s page `page` of `params` as a fetched tree: of the
@@ -1139,6 +1236,11 @@ impl Registry {
                 CancellationToken::new(),
             )
             .await;
+        {
+            let mut state = self.0.state.write().await;
+            state.app = None;
+            state.repo_data.remove(repo);
+        }
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
             None => {
@@ -1556,6 +1658,7 @@ impl Registry {
         let mut held = self.0.state.write().await;
         state.built_in = std::mem::take(&mut held.built_in);
         state.app = None;
+        state.repo_data.clear();
         merge_built_in(&mut state);
         *held = state;
         drop(held);
@@ -1975,6 +2078,7 @@ impl Registry {
             }
         }
         state.app = None;
+        state.repo_data.clear();
         merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
@@ -2010,6 +2114,7 @@ impl Registry {
             let mut state = self.0.state.write().await;
             state.disabled = disabled;
             state.app = None;
+            state.repo_data.clear();
             merge_built_in(&mut state);
             drop(state);
             (self.0.refresh)();

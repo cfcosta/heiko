@@ -243,8 +243,9 @@ impl HostHalf for LuauPluginsHost {
             None => luau,
         };
         // What they write of the repository is in heiko's directory for it
-        // (`uses.files`' `repository`, ADR 0050, gap L).
-        let luau = luau.with_folders(Some(run.repo.dir.clone()), None);
+        // (`uses.files`' `repository`, ADR 0050, gap L), and `data` comes
+        // from the host (`HostCx::dir`).
+        let luau = luau.with_folders(Some(run.repo.dir.clone()), host.data_dir());
         // `turn_end` is told the commit the turn left.
         if let Some(hooks) = run.services.get::<heiko_ui_plugin::TurnHooks>() {
             let heard = luau.clone();
