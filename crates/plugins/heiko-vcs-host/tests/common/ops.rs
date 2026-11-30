@@ -8,6 +8,7 @@
 
 use std::{collections::HashSet, path::Path};
 
+use heiko_vcs_host::{DESCRIPTION_PREFIX, HEIKO_OP_ATTRIBUTE, is_heikos};
 use jj_lib::{
     config::{ConfigLayer, ConfigSource, StackedConfig},
     default_backend_factories::default_backend_factories,
@@ -17,7 +18,6 @@ use jj_lib::{
     settings::UserSettings,
 };
 use pollster::block_on;
-use heiko_vcs_host::{DESCRIPTION_PREFIX, HEIKO_OP_ATTRIBUTE, is_heikos};
 
 /// The operation log of the repository at `repo_path` (a workspace's
 /// `.jj/repo`), and the operations already looked at.
@@ -102,7 +102,10 @@ pub fn assert_heikos(op: &Operation, what: &str) {
 pub fn assert_all_heikos(log: &mut OpLog, what: &str) {
     for op in log.new_ops() {
         if is_root(&op) {
-            assert!(!is_heikos(&op).unwrap(), "{what}: the root is not heiko's");
+            assert!(
+                !is_heikos(&op).unwrap(),
+                "{what}: the root is not heiko's"
+            );
         } else {
             assert_heikos(&op, what);
         }

@@ -13,14 +13,14 @@
 use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
+use heiko_luau_plugins_host::store::{Fuse, Kv};
+use heiko_testing::block_on_io;
 use serde_json::Value;
 use support::{
     Plugin,
     kept,
     store::{Op, Step, Store, draw_step, explain},
 };
-use heiko_luau_plugins_host::store::{Fuse, Kv};
-use heiko_testing::block_on_io;
 
 use super::support;
 
@@ -107,7 +107,9 @@ fn an_issue_is_filed_as_the_one_its_run_holds_is_deleted() {
         let (next, answers) =
             at_once(&plugin, &store, &model, &[at("r1", create(kind, None))]);
         model = next;
-        let id = answers[0].as_ref().unwrap()["issue"]["id"].as_str().unwrap();
+        let id = answers[0].as_ref().unwrap()["issue"]["id"]
+            .as_str()
+            .unwrap();
         filed.push(id.to_owned());
     }
     let (epic, held) = (filed[0].clone(), filed[1].clone());

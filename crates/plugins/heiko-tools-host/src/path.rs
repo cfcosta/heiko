@@ -79,7 +79,8 @@ impl Root {
     /// The canonical root directory when it exists on disk, otherwise its
     /// lexically normalized path.
     fn canonical_root(&self) -> PathBuf {
-        std::fs::canonicalize(&self.dir).unwrap_or_else(|_| normalize(&self.dir))
+        std::fs::canonicalize(&self.dir)
+            .unwrap_or_else(|_| normalize(&self.dir))
     }
 
     async fn canonical_root_async(&self) -> PathBuf {
@@ -244,7 +245,8 @@ impl Root {
                         return Ok(out);
                     }
                     Err(_) => {
-                        if let Ok(meta) = tokio::fs::symlink_metadata(probe).await
+                        if let Ok(meta) =
+                            tokio::fs::symlink_metadata(probe).await
                             && meta.file_type().is_symlink()
                         {
                             let parent = probe.parent().ok_or(())?;
@@ -532,7 +534,8 @@ mod tests {
         // Build a random graph of symlinks in `inside`.
         for slot in &slot_names {
             if tc.draw(gs::booleans()) {
-                let target_idx = tc.draw(gs::integers::<usize>().max_value(targets.len() - 1));
+                let target_idx = tc
+                    .draw(gs::integers::<usize>().max_value(targets.len() - 1));
                 let link_path = inside.join(slot);
                 let _ = symlink(&targets[target_idx], &link_path);
             }
@@ -555,9 +558,11 @@ mod tests {
             "~/secret.txt",
         ];
 
-        let query_count = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+        let query_count =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
         for _ in 0..query_count {
-            let q = queries[tc.draw(gs::integers::<usize>().max_value(queries.len() - 1))];
+            let q = queries
+                [tc.draw(gs::integers::<usize>().max_value(queries.len() - 1))];
             let sync_res = root.resolve_checked(q);
             let async_res = rt.block_on(root.resolve_checked_async(q));
 
@@ -594,6 +599,9 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(outside_entries, vec![std::ffi::OsString::from("secret.txt")]);
+        assert_eq!(
+            outside_entries,
+            vec![std::ffi::OsString::from("secret.txt")]
+        );
     }
 }

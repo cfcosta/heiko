@@ -11,7 +11,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_luau::{ToolCall, ToolEntry, ToolReply};
 use heiko_luau_plugins::{Hooks, Uses};
 use heiko_luau_plugins_host::runtime::{
@@ -24,6 +23,7 @@ use heiko_luau_plugins_host::runtime::{
     load,
     long_string,
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 const FRIDAY: &str = r#"
@@ -863,8 +863,9 @@ return heiko.plugin { uses = { decide = USES },
   },
 }
 "#;
-    let decide: std::sync::Arc<dyn heiko_decide::Decider> =
-        std::sync::Arc::new(heiko_decide::fake::FakeDecider::predicates(|_| 0.25));
+    let decide: std::sync::Arc<dyn heiko_decide::Decider> = std::sync::Arc::new(
+        heiko_decide::fake::FakeDecider::predicates(|_| 0.25),
+    );
     for (uses, want) in [("true", json!(0.25)), ("false", json!("no decide"))] {
         let files = Files {
             source: TRIES.replace("USES", uses),
@@ -1075,7 +1076,9 @@ fn a_require_without_parentheses_counts_and_one_in_a_comment_does_not() {
         ]),
         ..Files::named("x")
     };
-    let error = package("local _ = require \"a\"", "").modules().unwrap_err();
+    let error = package("local _ = require \"a\"", "")
+        .modules()
+        .unwrap_err();
     assert!(error.contains("require each other"), "{error}");
     let modules = package("-- require(\"b\")", "local _ = require(\"a\")")
         .modules()
@@ -1109,7 +1112,8 @@ fn plugin_accent_loads_from_manifest_or_luau_and_rejects_unknown() {
         "name = \"accent-luau\"\nversion = \"0.1.0\"\ndescription = \"d\"\naccent = \"teal\"\n",
     )
     .unwrap();
-    files.source = "return require(\"heiko\").plugin { accent = \"purple\" }".into();
+    files.source =
+        "return require(\"heiko\").plugin { accent = \"purple\" }".into();
     let loaded = block_on_io(load("accent-luau", files)).unwrap();
     assert_eq!(loaded.declaration.accent, Some(Accent::Purple));
 
@@ -1122,7 +1126,8 @@ fn plugin_accent_loads_from_manifest_or_luau_and_rejects_unknown() {
 
     // 4. Invalid accent in plugin.luau fails load.
     let files = Files {
-        source: "return require(\"heiko\").plugin { accent = \"magenta\" }".into(),
+        source: "return require(\"heiko\").plugin { accent = \"magenta\" }"
+            .into(),
         ..Files::named("bad-luau")
     };
     let err = block_on_io(load("bad-luau", files)).unwrap_err();

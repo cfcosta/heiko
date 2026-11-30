@@ -10,11 +10,11 @@ or the person types the address and code.
 
 The crate is a `cdylib`: the native library Android's NativeActivity loads.
 
-| Item               | What it is                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `android_main`     | The symbol Android calls: opens a `Workspace` and calls `remote::connect`             |
-| `qr::Frame`        | A camera frame's luminance: a byte per pixel, `stride` bytes per row                  |
-| `qr::pairing_code` | Reads a heiko pairing code from a frame, or `None`                                      |
+| Item               | What it is                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `android_main`     | The symbol Android calls: opens a `Workspace` and calls `remote::connect`                 |
+| `qr::Frame`        | A camera frame's luminance: a byte per pixel, `stride` bytes per row                      |
+| `qr::pairing_code` | Reads a heiko pairing code from a frame, or `None`                                        |
 | `android/`         | The Gradle project: the manifest, `HeikoViewfinder` (CameraX) and `HeikoScanner`, in Java |
 
 The viewfinder is a Java activity on CameraX, without Google Play services.

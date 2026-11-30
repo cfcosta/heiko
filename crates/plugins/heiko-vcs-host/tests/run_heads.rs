@@ -32,13 +32,13 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::Plugin as _,
     tool::{AgentTool, RunId, ToolCtx},
 };
 use heiko_testing::{block_on_io as block_on, git::git};
 use heiko_vcs_host::{Head, Identity, ProjectRepo, UpdateFrom, Vcs, VcsPlugin};
+use serde_json::{Value, json};
 
 use crate::{common, common::jj_cli};
 

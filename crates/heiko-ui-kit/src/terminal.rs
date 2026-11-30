@@ -65,7 +65,6 @@ use gpui::{
     rems,
     size,
 };
-
 use heiko_terminal::{
     Cursor,
     CursorShape,

@@ -114,7 +114,8 @@ impl Host {
         const MAX_PREVIEWS: usize = 128;
         let landing = self.land_dry(child, Reading::Preview).await?;
         let mut previews = self.previews.lock().expect("not poisoned");
-        if previews.len() >= MAX_PREVIEWS && !previews.contains_key(child)
+        if previews.len() >= MAX_PREVIEWS
+            && !previews.contains_key(child)
             && let Some(evict) = previews.keys().next().cloned()
         {
             previews.remove(&evict);

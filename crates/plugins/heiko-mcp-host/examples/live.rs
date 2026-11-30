@@ -44,8 +44,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use mlua::Lua;
-use serde_json::{Value, json};
 use heiko_agent::{agent::Agent, event::RunEvent, limits::Limits};
 use heiko_ai::message::InputBlock;
 use heiko_codemode_host::{
@@ -55,6 +53,8 @@ use heiko_codemode_host::{
 };
 use heiko_mcp_host::{McpPlugin, connection::State};
 use heiko_testing::scripted::ScriptedModel;
+use mlua::Lua;
+use serde_json::{Value, json};
 use tokio::{io::AsyncWriteExt, net::TcpListener};
 use tokio_util::sync::CancellationToken;
 
@@ -247,7 +247,9 @@ async fn setup() -> Result<(Setup, PathBuf), Error> {
     let npx = which("npx")?;
     let uvx = which("uvx")?;
     let git = which("git")?;
-    let dir = tempfile::Builder::new().prefix("heiko-mcp-live-").tempdir()?;
+    let dir = tempfile::Builder::new()
+        .prefix("heiko-mcp-live-")
+        .tempdir()?;
     let user = dir.path().join("config");
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&user)?;
@@ -1070,10 +1072,8 @@ async fn resilience(mcp: &McpPlugin, setup: &mut Setup, report: &mut Report) {
     for pid in &stdio {
         // SAFETY: a server process this example's plugin started.
         if let Some(p) = rustix::process::Pid::from_raw(*pid as i32) {
-            let _ = rustix::process::kill_process(
-                p,
-                rustix::process::Signal::KILL,
-            );
+            let _ =
+                rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
     }
     let dropped = wait_until(Duration::from_secs(5), || {

@@ -204,20 +204,12 @@ fn what_was_allowed_is_kept() {
     let home = tempfile::tempdir().unwrap();
     let allowed = home.path().join("allowed.json");
     let (v1, trunk) = project(home.path(), 1, BLOCKING, None);
-    let first = Registry::at(
-        home.path().join("x"),
-        allowed.clone(),
-        || {},
-    );
+    let first = Registry::at(home.path().join("x"), allowed.clone(), || {});
     block_on_io(first.reload(&v1, &trunk));
     assert!(matches!(standing(&first), Standing::Waiting { .. }));
     allow(&first).unwrap();
 
-    let second = Registry::at(
-        home.path().join("x"),
-        allowed,
-        || {},
-    );
+    let second = Registry::at(home.path().join("x"), allowed, || {});
     block_on_io(second.reload(&v1, &trunk));
     assert_eq!(standing(&second), Standing::Active);
 }
@@ -502,11 +494,13 @@ fn a_plugin_fills_only_what_it_may() {
         };
         block_on_io(load("greet", files)).unwrap_err()
     };
-    let vcs =
-        refused(r#"return require("heiko").plugin { fills = { "heiko.vcs" } }"#);
+    let vcs = refused(
+        r#"return require("heiko").plugin { fills = { "heiko.vcs" } }"#,
+    );
     assert!(vcs.contains("`heiko.vcs`"), "{vcs}");
-    let no_hook =
-        refused(r#"return require("heiko").plugin { fills = { "heiko.title" } }"#);
+    let no_hook = refused(
+        r#"return require("heiko").plugin { fills = { "heiko.title" } }"#,
+    );
     assert!(no_hook.contains("a `title` hook"), "{no_hook}");
 }
 
@@ -609,7 +603,10 @@ fn a_plugin_fills_the_forge_slot() {
     allow(&registry).unwrap();
     let forge = LuauForge(registry.clone());
     assert_eq!((forge.name(), forge.id()), ("Gitea at home", "home"));
-    assert_eq!(forge.clone_url("me/heiko"), "https://git.home.lan/me/heiko.git");
+    assert_eq!(
+        forge.clone_url("me/heiko"),
+        "https://git.home.lan/me/heiko.git"
+    );
     assert_eq!(
         forge
             .repository_of("git@git.home.lan:me/heiko.git")
@@ -620,7 +617,9 @@ fn a_plugin_fills_the_forge_slot() {
 
     // Signed out until its secret is set.
     assert_eq!(block_on_io(forge.signed_in()), None);
-    let error = block_on_io(forge.remote("me/heiko")).unwrap_err().to_string();
+    let error = block_on_io(forge.remote("me/heiko"))
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("forge-token"), "{error}");
     block_on_io(registry.set_secret("greet", "forge-token", "t0k3n")).unwrap();
     assert_eq!(block_on_io(forge.signed_in()).as_deref(), Some("cainã"));
@@ -990,16 +989,18 @@ return heiko.plugin {
     let (v2, trunk2) = project(home.path(), 2, source_v2, None);
     block_on_io(registry.reload(&v2, &trunk2));
     for _ in 0..2 {
-        assert!(block_on_io(jobs::run(
-            &registry,
-            "greet",
-            "pulse",
-            &dir,
-            &ticks,
-            job_ref(),
-            Default::default(),
-        ))
-        .unwrap());
+        assert!(
+            block_on_io(jobs::run(
+                &registry,
+                "greet",
+                "pulse",
+                &dir,
+                &ticks,
+                job_ref(),
+                Default::default(),
+            ))
+            .unwrap()
+        );
     }
     let kept: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("greet.pulse.json")).unwrap(),
@@ -1075,7 +1076,13 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     let entries: Vec<(&str, bool, bool)> = overview
         .plugins
         .iter()
-        .map(|entry| (entry.name.as_str(), entry.built_in, entry.overrides_built_in))
+        .map(|entry| {
+            (
+                entry.name.as_str(),
+                entry.built_in,
+                entry.overrides_built_in,
+            )
+        })
         .collect();
     assert_eq!(entries, [("shipped", true, true), ("greet", false, false)]);
     let grown = match &overview.plugins[0].standing {
@@ -1464,16 +1471,13 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         };
         block_on_io(load(name, files)).unwrap()
     };
-    let registry = Registry::at(
-        root.clone(),
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_vcs(jj_vcs())
-    .with_built_in(vec![
-        make_built_in("alpha", "Shipped alpha."),
-        make_built_in("beta", "Shipped beta."),
-    ]);
+    let registry =
+        Registry::at(root.clone(), home.path().join("allowed.json"), || {})
+            .with_vcs(jj_vcs())
+            .with_built_in(vec![
+                make_built_in("alpha", "Shipped alpha."),
+                make_built_in("beta", "Shipped beta."),
+            ]);
     block_on_io(registry.load_built_in());
 
     // Fork `alpha`: activates immediately at slot 0 ahead of `beta`.
@@ -1514,10 +1518,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
             "heiko.toml".to_owned(),
             Manifest::text("alpha", "Grown alpha.").into_bytes(),
         ),
-        (
-            "src/plugin.luau".to_owned(),
-            BLOCKING.as_bytes().to_vec(),
-        ),
+        ("src/plugin.luau".to_owned(), BLOCKING.as_bytes().to_vec()),
     ];
     let trunk = block_on_io(project.run(move |repo| {
         repo.commit_folder_on_trunk("alpha", &grown_files, "Grow alpha")
@@ -1627,13 +1628,9 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     let project = JjRepository::new(Project::from(repo), Identity::default());
 
     let make_registry = || {
-        Registry::at(
-            root.clone(),
-            allowed.clone(),
-            || {},
-        )
-        .with_vcs(jj_vcs())
-        .with_built_in(vec![shipped()])
+        Registry::at(root.clone(), allowed.clone(), || {})
+            .with_vcs(jj_vcs())
+            .with_built_in(vec![shipped()])
     };
     let registry = make_registry();
     block_on_io(registry.load_built_in());
@@ -1656,8 +1653,7 @@ fn disable_and_reenable_built_in_and_user_plugins() {
         Manifest::text("greet", "Workspace greet."),
     )
     .unwrap();
-    std::fs::write(ws.path().join("greet/src/plugin.luau"), TOOL_ONLY)
-        .unwrap();
+    std::fs::write(ws.path().join("greet/src/plugin.luau"), TOOL_ONLY).unwrap();
     assert!(block_on_io(registry.in_workspace(ws.path())).is_empty());
 
     // Persistence across restart: a fresh Registry sees both disabled.
@@ -1690,13 +1686,9 @@ fn forked_built_in_in_workspace_activates_and_fails_closed() {
         ..Files::named("greet")
     };
     let built_in = block_on_io(load("greet", built_in_files)).unwrap();
-    let registry = Registry::at(
-        root,
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_vcs(jj_vcs())
-    .with_built_in(vec![built_in]);
+    let registry = Registry::at(root, home.path().join("allowed.json"), || {})
+        .with_vcs(jj_vcs())
+        .with_built_in(vec![built_in]);
     block_on_io(registry.load_built_in());
     block_on_io(registry.fork_built_in("greet")).unwrap();
 
@@ -1809,7 +1801,11 @@ impl OverrideRegistryMachine {
     }
 
     fn pick(tc: &hegel::TestCase) -> usize {
-        tc.draw(hegel::generators::integers::<usize>().min_value(0).max_value(1))
+        tc.draw(
+            hegel::generators::integers::<usize>()
+                .min_value(0)
+                .max_value(1),
+        )
     }
 
     fn commit_trunk(

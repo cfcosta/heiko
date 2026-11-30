@@ -9,6 +9,9 @@
 
 use std::path::Path;
 
+use heiko_agent::{plugin::Plugin, tool::ToolCtx};
+use heiko_testing::block_on_io as block_on;
+use heiko_vcs_host::{Identity, VcsPlugin};
 use jj_lib::{
     backend::CommitId,
     config::{ConfigLayer, ConfigSource, StackedConfig},
@@ -22,9 +25,6 @@ use jj_lib::{
     settings::UserSettings,
 };
 use serde_json::{Value, json};
-use heiko_agent::{plugin::Plugin, tool::ToolCtx};
-use heiko_testing::block_on_io as block_on;
-use heiko_vcs_host::{Identity, VcsPlugin};
 
 /// Puts `main` on the commit `hex`, and writes a second commit with the
 /// same change id on the root commit, so the change is divergent.

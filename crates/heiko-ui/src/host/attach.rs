@@ -527,10 +527,12 @@ fn answer(
                     // as heiko's, the person's as theirs.
                     ws.apply(
                         match turn.by {
-                            heiko_ui_plugin::By::Heiko => HostUpdate::HeikoTurn {
-                                run: main.clone(),
-                                prompt: turn.text.clone(),
-                            },
+                            heiko_ui_plugin::By::Heiko => {
+                                HostUpdate::HeikoTurn {
+                                    run: main.clone(),
+                                    prompt: turn.text.clone(),
+                                }
+                            }
                             heiko_ui_plugin::By::Person => {
                                 HostUpdate::Event(RunEvent::Steered {
                                     run: main.clone(),
@@ -726,9 +728,7 @@ fn save_crdt_bg(host: &Arc<Host>, save_list: bool, save_ui: bool) {
             eprintln!("heiko-ui: cannot save closed runs: {error:#}");
         }
         if save_ui && let Err(error) = host.save_ui().await {
-            eprintln!(
-                "heiko-ui: cannot save the interface's state: {error:#}"
-            );
+            eprintln!("heiko-ui: cannot save the interface's state: {error:#}");
         }
     });
 }
@@ -1621,7 +1621,8 @@ impl Host {
             let (host, workspace, closed) =
                 (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
-                while let Some(ask) = recv_until_closed(&mut asked, &closed).await
+                while let Some(ask) =
+                    recv_until_closed(&mut asked, &closed).await
                 {
                     let (Some(host), Some(workspace)) =
                         (host.upgrade(), workspace.upgrade())
@@ -1684,7 +1685,8 @@ impl Host {
             loop {
                 let event = match next_event.take() {
                     Some(event) => event,
-                    None => match recv_until_closed(&mut events, &closed).await {
+                    None => match recv_until_closed(&mut events, &closed).await
+                    {
                         Some(event) => event,
                         None => break,
                     },
@@ -1699,7 +1701,9 @@ impl Host {
                     }
                     while batch.len() < 32 {
                         match events.try_recv() {
-                            Ok(more) if Workspace::is_streaming_delta(&more) => {
+                            Ok(more)
+                                if Workspace::is_streaming_delta(&more) =>
+                            {
                                 if !host.hold_unshown(&more) {
                                     batch.push(more);
                                 }

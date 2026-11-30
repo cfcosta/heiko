@@ -47,7 +47,7 @@ use crate::{
     PLUGIN,
     description::NAME,
     format::formatted,
-    live::{InferUpdate, DecideUpdate},
+    live::{DecideUpdate, InferUpdate},
     modules,
     outline,
     promotion,

@@ -4,18 +4,18 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, AppContext, Application, WindowOptions};
 use gpui_mobile::android::jni as mobile;
-use jni::{
-    EnvUnowned,
-    errors::{Error, ThrowRuntimeExAndDefault},
-    objects::{JByteBuffer, JClass, JObject, JString, JValue},
-    sys::jint,
-};
 use heiko_ui_remote::{
     SystemBars,
     Workspace,
     assets::Assets,
     catalog::Catalog,
     remote::{self, Platform},
+};
+use jni::{
+    EnvUnowned,
+    errors::{Error, ThrowRuntimeExAndDefault},
+    objects::{JByteBuffer, JClass, JObject, JString, JValue},
+    sys::jint,
 };
 
 use crate::qr::{self, Frame};
@@ -149,7 +149,9 @@ fn scan() -> Result<Option<String>, String> {
 /// luminance, or null. The viewfinder calls it on its analysis thread,
 /// one frame at a time, and drops the frames that come meanwhile.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_cfcosta_heiko_HeikoViewfinder_decode<'caller>(
+pub extern "system" fn Java_dev_cfcosta_heiko_HeikoViewfinder_decode<
+    'caller,
+>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     luma: JByteBuffer<'caller>,

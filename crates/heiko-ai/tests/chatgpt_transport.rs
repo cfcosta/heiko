@@ -8,7 +8,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
-use serde_json::json;
 use heiko_ai::{
     chatgpt::{AccountId, ChatGpt, Config, RedirectUri, Store},
     client::OpenAi,
@@ -21,6 +20,7 @@ use heiko_testing::{
     fake_chatgpt::{Consent, FakeChatGpt, SimDialer},
     fake_openai::{FakeOpenAi, Refusal, Reply},
 };
+use serde_json::json;
 
 /// Where the fake Responses WebSocket listens; `api.openai.com` is the
 /// fake auth server's API host, which serves plain HTTP.

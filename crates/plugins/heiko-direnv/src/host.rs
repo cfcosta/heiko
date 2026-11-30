@@ -21,7 +21,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::Value;
 use heiko_agent::{
     event::RunEvent,
     launch::{Launch, Launcher},
@@ -29,6 +28,7 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_ui_plugin::{HostCx, PluginHost, RepoCtx};
+use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::{
@@ -380,7 +380,12 @@ impl Inner {
 
     /// Where `dir` stands, looking at it the first time: nothing to
     /// load, the person to ask, or its load started.
-    async fn look_async(&self, me: &Arc<Self>, repo: &str, dir: &Path) -> Status {
+    async fn look_async(
+        &self,
+        me: &Arc<Self>,
+        repo: &str,
+        dir: &Path,
+    ) -> Status {
         let first = {
             let mut workspaces = self.workspaces.lock().expect("not poisoned");
             let workspace = self.entry(&mut workspaces, repo, dir);

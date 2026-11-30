@@ -268,7 +268,8 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
 fn resolve_plugin_keys_conflict_and_reserved_property(tc: hegel::TestCase) {
     use hegel::generators as gs;
     use heiko_ui_remote::workspace::{
-        reserved_keystrokes, resolve_plugin_keys,
+        reserved_keystrokes,
+        resolve_plugin_keys,
     };
 
     const PLUGINS: [&str; 5] = ["p0", "p1", "p2", "p3", "p4"];
@@ -294,14 +295,8 @@ fn resolve_plugin_keys_conflict_and_reserved_property(tc: hegel::TestCase) {
         "hyper-x",
         "ctrl-x ctrl-s",
     ];
-    const ELIGIBLE: [&str; 6] = [
-        "ctrl-2",
-        "ctrl-5",
-        "alt-g",
-        "alt-m",
-        "ctrl-shift-p",
-        "f6",
-    ];
+    const ELIGIBLE: [&str; 6] =
+        ["ctrl-2", "ctrl-5", "alt-g", "alt-m", "ctrl-shift-p", "f6"];
 
     let reserved = reserved_keystrokes();
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(5));
@@ -351,10 +346,8 @@ fn resolve_plugin_keys_conflict_and_reserved_property(tc: hegel::TestCase) {
         let first_owner = declarations.iter().find_map(|(plugin, keys)| {
             keys.iter().any(|k| k == key).then_some(*plugin)
         });
-        let actual_owner = resolved
-            .iter()
-            .find(|b| b.key == key)
-            .map(|b| b.plugin);
+        let actual_owner =
+            resolved.iter().find(|b| b.key == key).map(|b| b.plugin);
         assert_eq!(actual_owner, first_owner, "mismatch for key {key}");
     }
 

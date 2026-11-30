@@ -23,9 +23,9 @@ pub mod ui;
 
 use std::collections::BTreeMap;
 
+use heiko_ui_plugin::Seam;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ui_plugin::Seam;
 pub use ui::LuauPluginsUi;
 
 /// The host plugin's name, for both its halves.
@@ -166,7 +166,9 @@ pub fn is_own_folder(plugin: &str, folder: &str) -> bool {
 /// Whether `folder` of `uses.files` goes through `.` or `..`, which no
 /// folder a plugin names may.
 pub fn has_dot_segment(folder: &str) -> bool {
-    folder.split(['/', '\\']).any(|segment| matches!(segment, "." | ".."))
+    folder
+        .split(['/', '\\'])
+        .any(|segment| matches!(segment, "." | ".."))
 }
 
 /// What writing a folder of `uses.files` is, in words for the Allow.
@@ -510,8 +512,14 @@ pub struct Nav {
 }
 
 /// The forge's hooks, as its `forge` table names them.
-pub const FORGE_HOOKS: [&str; 6] =
-    ["account", "repos", "can_push", "open_pull", "checks", "refused"];
+pub const FORGE_HOOKS: [&str; 6] = [
+    "account",
+    "repos",
+    "can_push",
+    "open_pull",
+    "checks",
+    "refused",
+];
 
 /// What a plugin that fills `heiko.forge` says of the forge: its name, its
 /// clones' directory, the host repositories clone from, the secret that
@@ -1283,7 +1291,11 @@ mod overview {
 mod tests {
     use super::*;
 
-    fn declaring(tools: &[&str], decide: bool, before_tool: bool) -> Declaration {
+    fn declaring(
+        tools: &[&str],
+        decide: bool,
+        before_tool: bool,
+    ) -> Declaration {
         Declaration {
             name: "p".into(),
             description: String::new(),
@@ -1492,10 +1504,22 @@ mod tests {
     #[test]
     fn privileged_interface_actions_require_declared_capabilities() {
         let bare = Declaration::default();
-        assert!(allows_interface_action(&bare, false, "start", &Value::Null).is_err());
-        assert!(allows_interface_action(&bare, false, "send", &Value::Null).is_err());
-        assert!(allows_interface_action(&bare, false, "steer", &Value::Null).is_err());
-        assert!(allows_interface_action(&bare, false, "cancel", &Value::Null).is_ok());
+        assert!(
+            allows_interface_action(&bare, false, "start", &Value::Null)
+                .is_err()
+        );
+        assert!(
+            allows_interface_action(&bare, false, "send", &Value::Null)
+                .is_err()
+        );
+        assert!(
+            allows_interface_action(&bare, false, "steer", &Value::Null)
+                .is_err()
+        );
+        assert!(
+            allows_interface_action(&bare, false, "cancel", &Value::Null)
+                .is_ok()
+        );
         assert!(
             allows_interface_action(
                 &bare,
@@ -1523,7 +1547,10 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(allows_interface_action(&bare, false, "setup_done", &Value::Null).is_err());
+        assert!(
+            allows_interface_action(&bare, false, "setup_done", &Value::Null)
+                .is_err()
+        );
 
         let mut net = Declaration::default();
         net.uses.network = vec!["github.com".into()];

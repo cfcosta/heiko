@@ -9,8 +9,8 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use serde::Deserialize;
 use heiko_luau_plugins::packages;
+use serde::Deserialize;
 use tokio::sync::OnceCell;
 
 use crate::runtime::{Files, Loaded, MANIFEST, PLUGIN, load};
@@ -150,8 +150,8 @@ pub fn package_paths(name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         let entries = std::fs::read_dir(dir)
             .map_err(|error| format!("{}: {error}", dir.display()))?;
         for entry in entries {
-            let entry = entry
-                .map_err(|error| format!("{}: {error}", dir.display()))?;
+            let entry =
+                entry.map_err(|error| format!("{}: {error}", dir.display()))?;
             let file_name = entry.file_name();
             let Some(name) = file_name.to_str() else {
                 continue;

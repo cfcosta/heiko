@@ -2,7 +2,14 @@
 //! the host gives as [`heiko_ui_plugin::app::App`].
 
 use heiko_agent::plugin::Plugin;
-use heiko_ui_plugin::{Group, HostCx, HostHalf, PluginHost, PluginInfo, RunCtx};
+use heiko_ui_plugin::{
+    Group,
+    HostCx,
+    HostHalf,
+    PluginHost,
+    PluginInfo,
+    RunCtx,
+};
 
 use crate::{Act, PhonesData, PhonesUi, bridge::Phones};
 

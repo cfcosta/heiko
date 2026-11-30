@@ -216,12 +216,18 @@ mod tests {
             resumed: false,
             executed,
         };
-        assert_eq!(decode::<Answer>(&encode(&welcome).unwrap()).unwrap(), welcome);
+        assert_eq!(
+            decode::<Answer>(&encode(&welcome).unwrap()).unwrap(),
+            welcome
+        );
 
         let refused = Answer::Refused {
             reason: Refusal::Version { speaks: VERSION },
         };
-        assert_eq!(decode::<Answer>(&encode(&refused).unwrap()).unwrap(), refused);
+        assert_eq!(
+            decode::<Answer>(&encode(&refused).unwrap()).unwrap(),
+            refused
+        );
 
         let down = Down::Message {
             seq: 9,

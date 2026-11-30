@@ -12,11 +12,8 @@ impl Workspace {
         while self.branch_code.len() >= MAX_BRANCH_CODE
             && !self.branch_code.contains_key(keep)
         {
-            let Some(victim) = self
-                .branch_code
-                .keys()
-                .find(|k| *k != keep)
-                .cloned()
+            let Some(victim) =
+                self.branch_code.keys().find(|k| *k != keep).cloned()
             else {
                 break;
             };

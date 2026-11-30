@@ -12,7 +12,6 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Map, Value, json};
 use heiko_ai::{
     message::{
         AssistantBlock,
@@ -35,6 +34,7 @@ use heiko_ai::{
     },
 };
 use heiko_testing::generators;
+use serde_json::{Map, Value, json};
 
 // =============================================================================
 // Golden shapes, pinned from pi

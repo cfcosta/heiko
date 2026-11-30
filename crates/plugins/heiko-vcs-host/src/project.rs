@@ -33,6 +33,7 @@ use std::{
     sync::Arc,
 };
 
+use heiko_ui_plugin::vcs::{FileChange, FileDiff, Link, StackChange, Updated};
 use jj_lib::{
     backend::{ChangeId, CommitId},
     commit::Commit,
@@ -49,7 +50,6 @@ use jj_lib::{
     workspace::Workspace,
 };
 use pollster::block_on;
-use heiko_ui_plugin::vcs::{FileChange, FileDiff, Link, StackChange, Updated};
 
 use crate::{
     clone::{CloneError, Head, ORIGIN_HEAD, TRACKING},

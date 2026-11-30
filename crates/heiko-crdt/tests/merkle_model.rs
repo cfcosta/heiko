@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_crdt::{
     AwSet,
     CausalLwwMap,
@@ -18,12 +17,9 @@ use heiko_crdt::{
     SequenceTree,
     canonical,
     merkle::SeqRange,
-    sync::{
-        hash_crdt_state,
-        hash_executed_intents,
-        reconcile_merkle_reply,
-    },
+    sync::{hash_crdt_state, hash_executed_intents, reconcile_merkle_reply},
 };
+use serde_json::{Value, json};
 
 /// `SequenceTree` (`blake3::hazmat::merge_subtrees`) produces identical root
 /// hashes whether built incrementally (push/set/truncate) or from scratch, and
@@ -41,12 +37,14 @@ fn sequence_tree_incremental_and_range_diff(tc: TestCase) {
                 raw.push(payload);
             }
             1 if !raw.is_empty() => {
-                let idx = tc.draw(gs::integers::<usize>().max_value(raw.len() - 1));
+                let idx =
+                    tc.draw(gs::integers::<usize>().max_value(raw.len() - 1));
                 seq.set(idx, payload.clone());
                 raw[idx] = payload;
             }
             _ if !raw.is_empty() => {
-                let new_len = tc.draw(gs::integers::<usize>().max_value(raw.len()));
+                let new_len =
+                    tc.draw(gs::integers::<usize>().max_value(raw.len()));
                 seq.truncate(new_len);
                 raw.truncate(new_len);
             }
@@ -58,14 +56,19 @@ fn sequence_tree_incremental_and_range_diff(tc: TestCase) {
     for item in &raw {
         fresh.push(item.clone());
     }
-    assert_eq!(seq.root(), fresh.root(), "incremental root must match fresh build");
+    assert_eq!(
+        seq.root(),
+        fresh.root(),
+        "incremental root must match fresh build"
+    );
 
     // Mutate up to 2 indices in `host` and verify binary-tree diff finds them.
     let mut host = seq.clone();
     let mut expected_diff = BTreeSet::new();
     if !host.is_empty() {
         for _ in 0..2 {
-            let idx = tc.draw(gs::integers::<usize>().max_value(host.len() - 1));
+            let idx =
+                tc.draw(gs::integers::<usize>().max_value(host.len() - 1));
             let mutated = format!("mutated-{idx}").into_bytes();
             if host.get(idx) != Some(mutated.as_slice()) {
                 host.set(idx, mutated);
@@ -88,7 +91,9 @@ fn sequence_tree_incremental_and_range_diff(tc: TestCase) {
                 heiko_crdt::merkle::SeqSummary::Leaf { index, .. } => {
                     found.insert(index);
                 }
-                heiko_crdt::merkle::SeqSummary::Split { left, right, .. } => {
+                heiko_crdt::merkle::SeqSummary::Split {
+                    left, right, ..
+                } => {
                     if seq.range_hash(left.0) != left.1 {
                         stack.push(left.0);
                     }
@@ -212,7 +217,8 @@ fn merkle_map_reconcile_converges_with_bounded_bandwidth(tc: TestCase) {
             }
             _ => {
                 // Stale key on phone
-                phone.insert(format!("stale-{c}").into_bytes(), b"old".to_vec());
+                phone
+                    .insert(format!("stale-{c}").into_bytes(), b"old".to_vec());
             }
         }
     }
@@ -223,27 +229,38 @@ fn merkle_map_reconcile_converges_with_bounded_bandwidth(tc: TestCase) {
     }
 
     let (rounds, fetched, _deleted) = run_merkle_reconcile(&host, &mut phone);
-    assert_eq!(phone.root(), host.root(), "roots must match after reconcile");
+    assert_eq!(
+        phone.root(),
+        host.root(),
+        "roots must match after reconcile"
+    );
     assert_eq!(phone, host, "maps must match identically after reconcile");
     assert_eq!(
         fetched, expected_fetches,
         "must fetch ONLY the exact differing keys (zero wasted transfers)"
     );
-    assert!(rounds <= 8, "radix-16 diff must finish in few rounds: {rounds}");
+    assert!(
+        rounds <= 8,
+        "radix-16 diff must finish in few rounds: {rounds}"
+    );
 }
 
 // ---------------------------------------------------------------------------
 // End-to-End Offline-First Host + 2 Phones Differential Hegel State Machine
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 struct SharedCrdt {
     ui: CausalLwwMap<String, Value>,
     hidden_repos: AwSet<String>,
     closed: BTreeMap<String, LwwReg<bool>>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 struct SharedCrdtDelta {
     ui: heiko_crdt::types::CausalLwwMapDelta<String, Value>,
     hidden_repos: heiko_crdt::types::AwSetDelta<String>,
@@ -257,7 +274,11 @@ impl SharedCrdt {
         ctx
     }
 
-    fn delta_since(&self, remote_ui: &DotContext, remote_repos: &DotContext) -> SharedCrdtDelta {
+    fn delta_since(
+        &self,
+        remote_ui: &DotContext,
+        remote_repos: &DotContext,
+    ) -> SharedCrdtDelta {
         SharedCrdtDelta {
             ui: self.ui.delta_since(remote_ui),
             hidden_repos: self.hidden_repos.delta_since(remote_repos),
@@ -340,9 +361,21 @@ impl PhoneNode {
             crdt: self.crdt.clone(),
             intents: self.intents.clone(),
             executed_ack: self.executed_ack.clone(),
-            catalog: self.catalog.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect(),
-            runs: self.runs.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect(),
-            views: self.views.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect(),
+            catalog: self
+                .catalog
+                .iter()
+                .map(|(k, v)| (k.to_vec(), v.to_vec()))
+                .collect(),
+            runs: self
+                .runs
+                .iter()
+                .map(|(k, v)| (k.to_vec(), v.to_vec()))
+                .collect(),
+            views: self
+                .views
+                .iter()
+                .map(|(k, v)| (k.to_vec(), v.to_vec()))
+                .collect(),
         };
         let bytes = canonical::encode(&saved).unwrap();
         let loaded: PersistedPhone = canonical::decode(&bytes).unwrap();
@@ -451,8 +484,14 @@ impl OfflineCrdtSyncMachine {
 
         // Advance HLC clocks on both sides from observed stamps.
         let phone_wall = self.phones[idx].wall_ms;
-        for (_, (stamp, _)) in
-            self.host_crdt.ui.inner.store.0.values().flat_map(|f| f.iter())
+        for (_, (stamp, _)) in self
+            .host_crdt
+            .ui
+            .inner
+            .store
+            .0
+            .values()
+            .flat_map(|f| f.iter())
         {
             self.phones[idx].clock.receive(*stamp, phone_wall);
             self.host_clock.receive(*stamp, self.host_wall_ms);
@@ -557,8 +596,9 @@ impl OfflineCrdtSyncMachine {
     #[rule(weight = 4)]
     fn host_updates_derived_state(&mut self, tc: TestCase) {
         self.seq += 1;
-        let key = format!("item-{}", tc.draw(gs::integers::<u8>().max_value(8)))
-            .into_bytes();
+        let key =
+            format!("item-{}", tc.draw(gs::integers::<u8>().max_value(8)))
+                .into_bytes();
         let val = canonical::encode(&json!({ "v": self.seq })).unwrap();
         let remove = tc.draw(gs::integers::<u8>().max_value(4)) == 0;
         let map = match tc.draw(gs::integers::<u8>().max_value(2)) {
@@ -586,10 +626,12 @@ impl OfflineCrdtSyncMachine {
     /// Adversarial wall-clock jump (forwards OR backwards!) on host or phone.
     #[rule(weight = 3)]
     fn wall_clock_jump(&mut self, tc: TestCase) {
-        let delta = tc.draw(gs::integers::<i64>().min_value(-5000).max_value(5000));
+        let delta =
+            tc.draw(gs::integers::<i64>().min_value(-5000).max_value(5000));
         match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => {
-                self.host_wall_ms = self.host_wall_ms.saturating_add_signed(delta);
+                self.host_wall_ms =
+                    self.host_wall_ms.saturating_add_signed(delta);
             }
             1 => {
                 self.phones[0].wall_ms =
@@ -668,11 +710,20 @@ impl OfflineCrdtSyncMachine {
                 host_root.root_hash(),
                 "phone {idx} 32B BLAKE3 root hash diverged from host"
             );
-            assert_eq!(p.crdt, self.host_crdt, "phone {idx} Class A CRDT diverged");
-            assert_eq!(p.catalog, self.host_catalog, "phone {idx} catalog diverged");
+            assert_eq!(
+                p.crdt, self.host_crdt,
+                "phone {idx} Class A CRDT diverged"
+            );
+            assert_eq!(
+                p.catalog, self.host_catalog,
+                "phone {idx} catalog diverged"
+            );
             assert_eq!(p.runs, self.host_runs, "phone {idx} runs diverged");
             assert_eq!(p.views, self.host_views, "phone {idx} views diverged");
-            assert!(p.intents.is_empty(), "phone {idx} still has unacked intents");
+            assert!(
+                p.intents.is_empty(),
+                "phone {idx} still has unacked intents"
+            );
             assert_eq!(
                 p.crdt.context(),
                 self.host_crdt.context(),
@@ -783,7 +834,11 @@ fn sequence_tree_reconciliation_fetches_strictly_changed_items(tc: TestCase) {
         }
     }
 
-    assert_eq!(phone.root(), host.root(), "SequenceTree roots must converge");
+    assert_eq!(
+        phone.root(),
+        host.root(),
+        "SequenceTree roots must converge"
+    );
     assert_eq!(phone, host, "SequenceTree contents must be identical");
     assert_eq!(
         fetched, expected_fetches,

@@ -274,12 +274,12 @@ has the details, including how to build without Nix.
 
 ### Where heiko keeps things
 
-| Path                       | What                                              |
-| -------------------------- | ------------------------------------------------- |
+| Path                         | What                                              |
+| ---------------------------- | ------------------------------------------------- |
 | `~/.local/share/heiko/repos` | The clones, with a jj workspace per chat          |
 | `~/.local/share/heiko/`      | The run store, uploads, and the plugins' own data |
 | `~/.config/heiko/`           | Sign-ins, model choices and interface settings    |
-| `~/.agents/skills`         | Your skills, shared with other agents             |
+| `~/.agents/skills`           | Your skills, shared with other agents             |
 
 These follow `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` when they're set.
 [crates/heiko-ui/README.md](crates/heiko-ui/README.md) has the full list.
@@ -304,16 +304,16 @@ fake OpenAI, ChatGPT and GitHub servers. The evaluations under
 
 ### How it fits together
 
-| Layer         | Crates                                                                                |
-| ------------- | ------------------------------------------------------------------------------------- |
+| Layer         | Crates                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------- |
 | The app       | `heiko` (desktop), `heiko-phone` (Android)                                                |
 | The interface | `heiko-ui-remote` (every screen, shared by desktop and phone), `heiko-ui-kit` (the look)  |
-| The host      | `heiko-ui`: runs agents, clones, lands, pushes, notifies, serves phones                 |
+| The host      | `heiko-ui`: runs agents, clones, lands, pushes, notifies, serves phones                   |
 | Plugins       | `crates/plugins/`: `heiko-<name>` for what screens draw, `heiko-<name>-host` for the work |
-| Plugin seams  | `heiko-ui-plugin`: `UiPlugin`, `HostHalf`, extension points                             |
-| Phones        | `heiko-remote`: pairing, the TLS identity, the wire                                     |
+| Plugin seams  | `heiko-ui-plugin`: `UiPlugin`, `HostHalf`, extension points                               |
+| Phones        | `heiko-remote`: pairing, the TLS identity, the wire                                       |
 | The agent     | `heiko-agent` (the loop, tools, plugins), `heiko-ai` (OpenAI over WebSocket)              |
-| Storage       | `heiko-store`, `heiko-store-sqlite`, `heiko-artifacts`                                      |
+| Storage       | `heiko-store`, `heiko-store-sqlite`, `heiko-artifacts`                                    |
 | Support       | `heiko-terminal` (command output in a real terminal), `heiko-testing`                     |
 
 Each crate has a README. [docs/architecture.md](docs/architecture.md)

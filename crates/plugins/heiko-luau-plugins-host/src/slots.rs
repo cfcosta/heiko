@@ -4,7 +4,6 @@
 //! slot no active plugin fills answers as an empty filler would, and a
 //! hook that fails or runs out of time answers nothing.
 
-use serde_json::json;
 use heiko_ui_plugin::{
     agent_policy::{
         AgentPolicy,
@@ -22,6 +21,7 @@ use heiko_ui_plugin::{
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
 };
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -121,8 +121,7 @@ impl crate::runtime::Reach for ModelReach {
             heiko_luau::ToolEntry {
                 name: "infer".into(),
                 description: "Asks the person's model one task.".into(),
-                input_schema:
-                    heiko_luau::inference::InferRequest::parameters(),
+                input_schema: heiko_luau::inference::InferRequest::parameters(),
                 output_schema: None,
                 namespace: None,
                 sequential: false,
@@ -165,9 +164,11 @@ impl crate::runtime::Reach for ModelReach {
                     Some((a, r)) => (Some(a.as_ref()), r.as_deref()),
                     None => (None, None),
                 };
-                return crate::agents_bridge::call(agents, repo, name, &call.args)
-                    .await
-                    .map(heiko_luau::ToolReply::success);
+                return crate::agents_bridge::call(
+                    agents, repo, name, &call.args,
+                )
+                .await
+                .map(heiko_luau::ToolReply::success);
             }
             "answer" => {
                 let Some((forms, plugin, run)) = &self.forms else {
@@ -218,7 +219,9 @@ impl crate::runtime::Reach for ModelReach {
             }
             "infer" => {}
             other => {
-                return Err(format!("`{other}` cannot be called outside a run"));
+                return Err(format!(
+                    "`{other}` cannot be called outside a run"
+                ));
             }
         }
         // As `infer` answers in a run: `{ ok, value }`, or `{ ok, error, reason? }`.
@@ -395,10 +398,9 @@ impl AgentPolicy for LuauAgentPolicy {
             let body =
                 serde_json::to_value(&input).map_err(|e| e.to_string())?;
             let value = self.call_op("next_due", body).await?;
-            value
-                .get("next")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| "agent_policy.next_due returned no `next`".into())
+            value.get("next").and_then(|v| v.as_i64()).ok_or_else(|| {
+                "agent_policy.next_due returned no `next`".into()
+            })
         })
     }
 
@@ -454,11 +456,11 @@ impl AgentPolicy for LuauAgentPolicy {
     fn hops_of<'a>(
         &'a self,
         input: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>> {
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>>
+    {
         Box::pin(async move {
-            let value = self
-                .call_op("hops_of", json!({ "input": input }))
-                .await?;
+            let value =
+                self.call_op("hops_of", json!({ "input": input })).await?;
             serde_json::from_value(value).map_err(|e| {
                 format!("agent_policy.hops_of returned invalid hop check: {e}")
             })
@@ -526,10 +528,9 @@ impl AgentPolicy for StaticAgentPolicy {
             let body =
                 serde_json::to_value(&input).map_err(|e| e.to_string())?;
             let value = self.call_op("next_due", body).await?;
-            value
-                .get("next")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| "agent_policy.next_due returned no `next`".into())
+            value.get("next").and_then(|v| v.as_i64()).ok_or_else(|| {
+                "agent_policy.next_due returned no `next`".into()
+            })
         })
     }
 
@@ -585,11 +586,11 @@ impl AgentPolicy for StaticAgentPolicy {
     fn hops_of<'a>(
         &'a self,
         input: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>> {
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>>
+    {
         Box::pin(async move {
-            let value = self
-                .call_op("hops_of", json!({ "input": input }))
-                .await?;
+            let value =
+                self.call_op("hops_of", json!({ "input": input })).await?;
             serde_json::from_value(value).map_err(|e| {
                 format!("agent_policy.hops_of returned invalid hop check: {e}")
             })
@@ -704,13 +705,15 @@ impl Notify for LuauNotify {
         };
         let registry = self.0.clone();
         runtime.spawn(async move {
-            let Some(active) =
-                registry.filler(heiko_ui_plugin::notify::NOTIFY.name()).await
+            let Some(active) = registry
+                .filler(heiko_ui_plugin::notify::NOTIFY.name())
+                .await
             else {
                 return;
             };
             let mut cx = context(&registry, &active);
-            cx.store = registry.store_of(&active.loaded.declaration, None).await;
+            cx.store =
+                registry.store_of(&active.loaded.declaration, None).await;
             let outcome = active
                 .loaded
                 .call(
@@ -813,7 +816,9 @@ impl LuauForge {
             .0
             .filler(heiko_ui_plugin::forge::FORGE.name())
             .await
-            .ok_or_else(|| anyhow::anyhow!("no Luau plugin fills heiko.forge"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("no Luau plugin fills heiko.forge")
+            })?;
         let fill = active
             .loaded
             .declaration

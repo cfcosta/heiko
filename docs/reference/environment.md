@@ -70,7 +70,7 @@ them in the repository's direnv environment. Crates: `heiko-agent`
 ### Commands
 
 - Loaded and allowed (`launch_for`): `direnv exec <workspace> <shell>
--c <command>`, with `DIRENV_CONFIG=<heiko's>`, `DIRENV_LOG_FORMAT=`
+  -c <command>`, with `DIRENV_CONFIG=<heiko's>`, `DIRENV_LOG_FORMAT=`
   (direnv's own lines silenced; the `.envrc`'s output still shows) and
   `direnv_layout_dir=<heiko's data>/plugins/heiko-direnv/layouts/<hash>`.
   Anything else: as it is.
@@ -84,7 +84,7 @@ every decision:
   `$XDG_CONFIG_HOME/direnv`, else `~/.config/direnv`; `direnv.toml`,
   else `config.toml`) with every key kept and each allowed
   repository's workspaces directory added once to `[whitelist]
-prefix`. A file that does not parse fails the loads.
+  prefix`. A file that does not parse fails the loads.
 - `lib` and `direnvrc`: links to the person's, when they have them, so
   nix-direnv still loads.
 - The person's allow and deny records (`$XDG_DATA_HOME/direnv`) are

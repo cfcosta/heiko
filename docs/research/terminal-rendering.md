@@ -103,7 +103,7 @@ The safe API, from the crate docs and source:
 
 - `Terminal::new(TerminalOptions)` with columns, rows and scrollback
   size; `vt_write(&[u8])` feeds bytes; `resize(cols, rows, cell_w_px,
-cell_h_px)`; `cursor_x`, `cursor_y`, `scrollback_rows`,
+  cell_h_px)`; `cursor_x`, `cursor_y`, `scrollback_rows`,
   `total_rows`, `scroll_viewport`, `active_screen`, `title`.
 - Callbacks run inside `vt_write`: `on_pty_write` (replies to device
   queries), `on_bell`, `on_title_changed`, `on_pwd_changed`.
@@ -288,7 +288,7 @@ Raw bytes (capped) are the safer format.
 
 ## Alternatives
 
-| Crate                | Version, date      | License                          | Scope                                               | Pure Rust | Used by                      | Fit for heiko                                                                                   |
+| Crate                | Version, date      | License                          | Scope                                               | Pure Rust | Used by                      | Fit for heiko                                                                                 |
 | -------------------- | ------------------ | -------------------------------- | --------------------------------------------------- | --------- | ---------------------------- | --------------------------------------------------------------------------------------------- |
 | `libghostty-vt`      | 0.2.1, 2026-07-18  | MIT OR Apache-2.0 (Ghostty: MIT) | Parser, state, render state, formatter, encoders    | No (Zig)  | cmux, Ghostling ports        | Best emulation. Unstable API, Zig build, `!Send`.                                             |
 | `alacritty_terminal` | 0.26.0, 2026-04-06 | Apache-2.0                       | Parser, grid, scrollback, selection, PTY event loop | Yes       | Alacritty, Zed terminal      | Mature. Proven with GPUI in Zed. Built for interactive terminals.                             |

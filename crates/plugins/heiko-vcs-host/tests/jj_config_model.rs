@@ -28,9 +28,9 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
+use heiko_vcs_host::{Identity, JjEnv, jj_settings};
 use jj_lib::secure_config::SecureConfig;
 use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
-use heiko_vcs_host::{Identity, JjEnv, jj_settings};
 
 use crate::common::jj_cli;
 

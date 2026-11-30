@@ -22,7 +22,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use heiko_agents::{
     Act,
     Agent,
@@ -50,6 +49,7 @@ use heiko_ui_plugin::{
     },
     luau::long_string,
 };
+use serde_json::{Value, json};
 use tokio::{
     sync::{Mutex, mpsc},
     task::JoinSet,
@@ -84,7 +84,10 @@ const ITEMS_LIMIT: Duration = Duration::from_secs(2);
 /// Precomputes 8 days of local midnights and weekday indices (`0 = Mon .. 6 = Sun`)
 /// starting at the local day of `after`, for `heiko.agent-policy` schedule
 /// evaluation (ADR 0070).
-pub(crate) fn local_week(clock: &dyn Clock, after: i64) -> (Vec<i64>, Vec<usize>) {
+pub(crate) fn local_week(
+    clock: &dyn Clock,
+    after: i64,
+) -> (Vec<i64>, Vec<usize>) {
     let midnight = clock::midnight(clock, after);
     let mut midnights = Vec::with_capacity(8);
     let mut weekdays = Vec::with_capacity(8);
@@ -111,9 +114,9 @@ impl BackgroundTasks {
 
 impl Drop for BackgroundTasks {
     fn drop(&mut self) {
-        for handle in
-            std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
-        {
+        for handle in std::mem::take(
+            &mut *self.0.lock().unwrap_or_else(|e| e.into_inner()),
+        ) {
             handle.abort();
         }
     }
@@ -194,7 +197,8 @@ impl PluginHost for Agents {
             unattended.offer(Arc::new(agents.downgrade()));
         }
         let watcher = agents.registry().clone();
-        let watcher_task = cx.runtime.spawn(async move { watcher.watch().await });
+        let watcher_task =
+            cx.runtime.spawn(async move { watcher.watch().await });
         let weak = Arc::downgrade(&agents.0);
         let ticker_task = cx.runtime.spawn(async move {
             loop {
@@ -265,10 +269,9 @@ impl Agents {
     /// The active `heiko.agent-policy` provider, or a fail-closed error when
     /// none is bound (ADR 0070).
     pub(crate) fn policy(&self) -> Result<Arc<dyn AgentPolicy>, String> {
-        self.0
-            .env
-            .agent_policy()
-            .ok_or_else(|| "no active plugin fills heiko.agent-policy".to_owned())
+        self.0.env.agent_policy().ok_or_else(|| {
+            "no active plugin fills heiko.agent-policy".to_owned()
+        })
     }
     /// The agents under `root`, keeping what it must in `dir`, reaching
     /// the host through `env`. Nothing runs until [`Self::tick`] and
@@ -396,8 +399,13 @@ impl Agents {
             changed |= self.fire_schedules(&name, &read, now).await;
             changed |= self.fire_scheduled(&name, now).await;
             changed |= self.start_polls(&name, &read, now).await;
-            let counted =
-                self.0.used.lock().expect("not poisoned").get(&name).copied();
+            let counted = self
+                .0
+                .used
+                .lock()
+                .expect("not poisoned")
+                .get(&name)
+                .copied();
             if counted.is_none_or(|(_, at)| now - at >= USE_FOR) {
                 let before = counted.map(|(used, _)| used);
                 changed |= Some(self.count_used(&name, now).await) != before;
@@ -541,7 +549,9 @@ impl Agents {
             .live
             .iter()
             .flat_map(|live| &live.declared.triggers)
-            .filter(|trigger| matches!(trigger.kind, TriggerKind::Schedule { .. }))
+            .filter(|trigger| {
+                matches!(trigger.kind, TriggerKind::Schedule { .. })
+            })
             .map(|trigger| (trigger.name.clone(), trigger.kind.clone()))
             .collect();
         let (pruned, missing, due_now) = self
@@ -576,7 +586,9 @@ impl Agents {
         let policy = match self.policy() {
             Ok(policy) => policy,
             Err(error) => {
-                eprintln!("{NAME}: {agent}: cannot evaluate schedules: {error}");
+                eprintln!(
+                    "{NAME}: {agent}: cannot evaluate schedules: {error}"
+                );
                 return pruned;
             }
         };
@@ -601,9 +613,7 @@ impl Agents {
             {
                 Ok(next) => initialized.push((name, kind, next)),
                 Err(error) => {
-                    eprintln!(
-                        "{NAME}: {agent}: schedule `{name}`: {error}"
-                    );
+                    eprintln!("{NAME}: {agent}: schedule `{name}`: {error}");
                 }
             }
         }
@@ -631,9 +641,7 @@ impl Agents {
             {
                 Ok(next) => advanced.push((name, kind, fired, next)),
                 Err(error) => {
-                    eprintln!(
-                        "{NAME}: {agent}: schedule `{name}`: {error}"
-                    );
+                    eprintln!("{NAME}: {agent}: schedule `{name}`: {error}");
                 }
             }
         }
@@ -1072,26 +1080,28 @@ impl Agents {
                 .as_ref()
                 .is_some_and(|conversations| conversations.running(&name));
             let policy_decision = match &policy {
-                Ok(policy) => policy
-                    .decide_delivery(DeliveryInput {
-                        now,
-                        day: day.clone(),
-                        paused: kept.paused,
-                        running,
-                        retry_at: kept.retry_at,
-                        queue_oldest: kept
-                            .queue
-                            .iter()
-                            .map(|event| event.at)
-                            .min(),
-                        queue_len: kept.queue.len(),
-                        used_today: used,
-                        daily_cap: settings.daily_cap,
-                        extra_today: settings.extra_today,
-                        extra_day: settings.extra_day.clone(),
-                        window_secs: settings.window_secs,
-                    })
-                    .await,
+                Ok(policy) => {
+                    policy
+                        .decide_delivery(DeliveryInput {
+                            now,
+                            day: day.clone(),
+                            paused: kept.paused,
+                            running,
+                            retry_at: kept.retry_at,
+                            queue_oldest: kept
+                                .queue
+                                .iter()
+                                .map(|event| event.at)
+                                .min(),
+                            queue_len: kept.queue.len(),
+                            used_today: used,
+                            daily_cap: settings.daily_cap,
+                            extra_today: settings.extra_today,
+                            extra_day: settings.extra_day.clone(),
+                            window_secs: settings.window_secs,
+                        })
+                        .await
+                }
                 Err(error) => Err(error.clone()),
             };
             let (cap, status) = match (&read.live, &read.error, policy_decision)

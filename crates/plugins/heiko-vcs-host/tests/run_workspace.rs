@@ -11,7 +11,6 @@
 use std::sync::{Arc, Mutex};
 
 use common::project_with;
-use serde_json::json;
 use heiko_agent::agent::Agent;
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
@@ -27,6 +26,7 @@ use heiko_vcs_host::{
     MAIN_DOES_NOT_LAND,
     SUB_AGENTS_DO_NOT_LAND,
 };
+use serde_json::json;
 
 use crate::common;
 

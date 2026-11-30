@@ -27,7 +27,16 @@ pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Which Class B host-derived [`MerkleMap`] domain a probe targets.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
 )]
 pub enum Domain {
     Catalog,
@@ -67,12 +76,8 @@ pub fn reconcile_merkle_reply(
             // Exact match: skip entire subtree!
             (NodeSummary::Empty, NodeSummary::Empty) => {}
             (
-                NodeSummary::Leaf {
-                    node_hash: lh, ..
-                },
-                NodeSummary::Leaf {
-                    node_hash: hh, ..
-                },
+                NodeSummary::Leaf { node_hash: lh, .. },
+                NodeSummary::Leaf { node_hash: hh, .. },
             ) if lh == *hh => {}
             (
                 NodeSummary::Branch { node_hash: lh, .. },
@@ -273,7 +278,8 @@ pub fn reconcile_seq_summary(
 /// Computes the canonical BLAKE3 hash of an [`ExecutedIntents`] context for
 /// [`RootDigest::intents_ack`].
 pub fn hash_executed_intents(executed: &ExecutedIntents) -> Hash {
-    hash_value(executed.context()).expect("DotContext encodes to canonical CBOR")
+    hash_value(executed.context())
+        .expect("DotContext encodes to canonical CBOR")
 }
 
 /// Computes the canonical BLAKE3 hash of any `Serialize` Class A CRDT state

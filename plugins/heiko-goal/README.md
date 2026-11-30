@@ -10,24 +10,24 @@ or clear it.
 
 ## What it provides
 
-| Item                    | What it is                                                                    |
-| ----------------------- | ----------------------------------------------------------------------------- |
-| `GoalPlugin`            | The `Plugin`: `GoalPlugin::new(decide)`; share one across an agent's runs        |
-| `Command`               | A parsed `/goal`: `Set { condition, continuations, budget }` or `Clear`       |
-| `Command::parse`        | Reads `/goal [--continuations N] [--budget TOKENS] <condition>` or `/goal clear` |
-| `set_input`             | The input the model gets for a goal: the condition, then `INSTRUCTIONS`       |
-| `set_message`           | The condition of a message that set a goal, read back exactly                 |
-| `Record`                | Everything that happens to a goal, as stored and reported                     |
-| `Goal`                  | A conversation's goal, folded from its records (`Goal::fold`, `apply`)        |
-| `Status`, `Exhausted`   | Active, paused, met or stopped; and why it stopped                            |
-| `Check`                 | One check: the decider's probability, the turn, the continuation, the tokens spent    |
-| `DEFAULT_CONTINUATIONS` | 10                                                                            |
-| `DEFAULT_BUDGET`        | 2m tokens, for the run's turns from when the goal was set                     |
-| `MET_AT`                | 0.7: the probability at or past which the goal counts as met                  |
-| `CONTINUATION_PREFIX`   | `"heiko-goal: "`, how a continuation message starts                             |
-| `GoalUi`, `GoalHost`    | The `UiPlugin` and the `HostHalf` heiko's interface registers                   |
-| `ui::Act`, `ui::act`    | The goal's buttons: pause, edit, clear, keep going                            |
-| `demo::records`         | The goals heiko-ui's demo shows (`demo` feature)                                |
+| Item                    | What it is                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| `GoalPlugin`            | The `Plugin`: `GoalPlugin::new(decide)`; share one across an agent's runs          |
+| `Command`               | A parsed `/goal`: `Set { condition, continuations, budget }` or `Clear`            |
+| `Command::parse`        | Reads `/goal [--continuations N] [--budget TOKENS] <condition>` or `/goal clear`   |
+| `set_input`             | The input the model gets for a goal: the condition, then `INSTRUCTIONS`            |
+| `set_message`           | The condition of a message that set a goal, read back exactly                      |
+| `Record`                | Everything that happens to a goal, as stored and reported                          |
+| `Goal`                  | A conversation's goal, folded from its records (`Goal::fold`, `apply`)             |
+| `Status`, `Exhausted`   | Active, paused, met or stopped; and why it stopped                                 |
+| `Check`                 | One check: the decider's probability, the turn, the continuation, the tokens spent |
+| `DEFAULT_CONTINUATIONS` | 10                                                                                 |
+| `DEFAULT_BUDGET`        | 2m tokens, for the run's turns from when the goal was set                          |
+| `MET_AT`                | 0.7: the probability at or past which the goal counts as met                       |
+| `CONTINUATION_PREFIX`   | `"heiko-goal: "`, how a continuation message starts                                |
+| `GoalUi`, `GoalHost`    | The `UiPlugin` and the `HostHalf` heiko's interface registers                      |
+| `ui::Act`, `ui::act`    | The goal's buttons: pause, edit, clear, keep going                                 |
+| `demo::records`         | The goals heiko-ui's demo shows (`demo` feature)                                   |
 
 `Record` has one variant per `kind`: `set`, `check`, `stopped`,
 `extended`, `paused`, `resumed`, `cleared`, `error`, and `starting`,

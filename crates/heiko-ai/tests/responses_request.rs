@@ -5,7 +5,6 @@ use hegel::{
     generators as gs,
     generators::{Generator as _, PrintableGenerator},
 };
-use serde_json::{Value, json};
 use heiko_ai::responses::request::{
     LITE_MARKER,
     Lineage,
@@ -16,6 +15,7 @@ use heiko_ai::responses::request::{
     Wire,
 };
 use heiko_testing::generators;
+use serde_json::{Value, json};
 
 /// The body as one JSON object.
 fn body(

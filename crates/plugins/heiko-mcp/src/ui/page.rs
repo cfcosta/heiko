@@ -882,7 +882,6 @@ fn toggle(repo: Option<&str>, server: &ServerRow) -> Vec<Node> {
     ]
 }
 
-
 /// What a tool's hints say, as badges: read-only, destructive,
 /// idempotent, open world. A hint the tool did not give says nothing.
 pub fn hints(annotations: &Annotations) -> Vec<&'static str> {

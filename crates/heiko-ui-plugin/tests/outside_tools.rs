@@ -8,8 +8,8 @@
 
 use std::{path::Path, sync::Arc};
 
-use serde_json::{Value, json};
 use heiko_ui_plugin::{OutsideTools, ToolSource, registry::HostFuture};
+use serde_json::{Value, json};
 
 /// Has the tools whose names start with `prefix`, and answers with
 /// where it was asked and what.

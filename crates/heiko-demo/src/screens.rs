@@ -219,7 +219,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
         let detail = "403 subscription_sharing_user_not_eligible · request \
                       req_7f3a9c01"
             .into();
-        let sign_in = heiko_chatgpt::ui::SignIn::NotEligible { account, detail };
+        let sign_in =
+            heiko_chatgpt::ui::SignIn::NotEligible { account, detail };
         chatgpt_at(ws, host, sign_in, cx)
     }),
     // A phone pairing, which starts at its welcome so the others can
@@ -419,8 +420,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
     // with previews; a checklist with a note being written; the review.
     // heiko-skills: the Skills screen; a skill loaded; a skill not there.
     ("skills", |ws, _, cx| {
-        let link =
-            heiko_luau_plugins::ui::entry_link(heiko_luau_plugins::names::SKILLS);
+        let link = heiko_luau_plugins::ui::entry_link(
+            heiko_luau_plugins::names::SKILLS,
+        );
         ws.navigate(
             Route::Plugin {
                 plugin: heiko_luau_plugins::NAME.into(),
@@ -587,7 +589,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
         let mut catalog = host.catalog(ws.catalog().clone());
         catalog.plugin_data.insert(
             heiko_decide::NAME.into(),
-            heiko_ui_plugin::PluginValue::typed(heiko_decide::ui::Data::default()),
+            heiko_ui_plugin::PluginValue::typed(
+                heiko_decide::ui::Data::default(),
+            ),
         );
         ws.apply(HostUpdate::catalog(catalog), cx);
         rules_at(ws, "rules-empty", cx);
@@ -1284,7 +1288,8 @@ fn agents(
                 }],
                 last: Some(Last {
                     at: now - 6 * 3600,
-                    line: "caught up at 08:41: heiko was closed at 08:30".into(),
+                    line: "caught up at 08:41: heiko was closed at 08:30"
+                        .into(),
                 }),
                 ..agent(
                     "morning-digest",
@@ -1616,7 +1621,9 @@ fn agents(
         params: Default::default(),
     };
     match at {
-        AgentsAt::Overview => ws.navigate(agents(heiko_agents::ui::OVERVIEW), cx),
+        AgentsAt::Overview => {
+            ws.navigate(agents(heiko_agents::ui::OVERVIEW), cx)
+        }
         AgentsAt::Conversation => ws.open_agent("pr-triage", cx),
         AgentsAt::New => ws.navigate(agents(heiko_agents::ui::NEW), cx),
         AgentsAt::Home => ws.navigate(Route::Home, cx),
@@ -1651,7 +1658,9 @@ fn memory_at(
 ) {
     let memory = heiko_luau_plugins::names::MEMORY;
     let link = match repo {
-        Some(repo) => heiko_luau_plugins::ui::repo_page_link(memory, page, repo),
+        Some(repo) => {
+            heiko_luau_plugins::ui::repo_page_link(memory, page, repo)
+        }
         None => heiko_luau_plugins::ui::app_page_link(memory, page),
     };
     workspace.navigate(
@@ -1755,7 +1764,9 @@ fn vcs_card(
     // The file open is heiko-vcs's UI state (ADR 0045).
     workspace.set_plugin_ui(
         heiko_vcs::ui::NAME,
-        heiko_ui_plugin::tree::open_key(&heiko_vcs::ui::file_id(&run, call, file)),
+        heiko_ui_plugin::tree::open_key(&heiko_vcs::ui::file_id(
+            &run, call, file,
+        )),
         Some(json!(true)),
         cx,
     );
@@ -1903,7 +1914,8 @@ fn watcher(
 ) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
-    let fixture = crate::luau_fixture(heiko_luau_plugins::names::WATCHER, shown);
+    let fixture =
+        crate::luau_fixture(heiko_luau_plugins::names::WATCHER, shown);
     let record = heiko_luau_plugins::Record::View {
         plugin: heiko_luau_plugins::names::WATCHER.into(),
         view: fixture["view"].clone(),
@@ -1913,10 +1925,9 @@ fn watcher(
         plugin: heiko_luau_plugins::NAME.into(),
         body: serde_json::to_value(record).expect("plain JSON"),
     };
-    if workspace
-        .run(&run)
-        .is_some_and(|r| !matches!(r.status, heiko_ui_remote::view::RunStatus::Running))
-    {
+    if workspace.run(&run).is_some_and(|r| {
+        !matches!(r.status, heiko_ui_remote::view::RunStatus::Running)
+    }) {
         workspace.apply(update, cx);
         return;
     }
@@ -1954,7 +1965,8 @@ fn skill(workspace: &mut Workspace, found: bool, cx: &mut Context<Workspace>) {
         }),
         cx,
     );
-    let fixture = crate::luau_fixture(heiko_luau_plugins::names::SKILLS, "skill");
+    let fixture =
+        crate::luau_fixture(heiko_luau_plugins::names::SKILLS, "skill");
     let text = if found {
         fixture["text"].as_str().unwrap_or_default().to_owned()
     } else {
@@ -1993,7 +2005,8 @@ fn skill(workspace: &mut Workspace, found: bool, cx: &mut Context<Workspace>) {
 fn memory_calls(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
-    let fixture = crate::luau_fixture(heiko_luau_plugins::names::MEMORY, "steps");
+    let fixture =
+        crate::luau_fixture(heiko_luau_plugins::names::MEMORY, "steps");
     let kinds = |tool: &str| match tool {
         "memory_search" => "search",
         "memory_read" => "look",
@@ -2185,7 +2198,9 @@ fn codemode(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     // Its first output open, in heiko-codemode's UI state (ADR 0045).
     workspace.set_plugin_ui(
         heiko_codemode::PLUGIN,
-        heiko_ui_plugin::tree::open_key(&heiko_codemode::outline::key(&call, 0)),
+        heiko_ui_plugin::tree::open_key(&heiko_codemode::outline::key(
+            &call, 0,
+        )),
         Some(json!(true)),
         cx,
     );
@@ -2412,7 +2427,8 @@ fn scheduled(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     let run = RunId("scheduled-review".into());
     let mut fixture =
         crate::luau_fixture(heiko_luau_plugins::names::SCHEDULE, "scheduled");
-    let shift = heiko_agents::shown::now() - fixture["now"].as_i64().unwrap_or(0);
+    let shift =
+        heiko_agents::shown::now() - fixture["now"].as_i64().unwrap_or(0);
     for wake in fixture["state"]["waiting"]
         .as_array_mut()
         .into_iter()

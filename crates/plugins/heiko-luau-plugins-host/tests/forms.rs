@@ -11,7 +11,6 @@
 )]
 
 use futures_util::StreamExt;
-use serde_json::{Value, json};
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_luau_plugins::{ActionDone, NAME, Record};
 use heiko_luau_plugins_host::{
@@ -20,6 +19,7 @@ use heiko_luau_plugins_host::{
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use serde_json::{Value, json};
 
 const QUIZ: &str = r#"
 local heiko = require("heiko")

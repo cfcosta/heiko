@@ -621,7 +621,13 @@ mod tests {
         use hegel::generators as gs;
         let lines: Vec<&str> = tc.draw(
             gs::vecs(gs::sampled_from(vec![
-                "--- a/x", "+++ b/x", "@@ -1 +1 @@", "+a", "-b", " c", "",
+                "--- a/x",
+                "+++ b/x",
+                "@@ -1 +1 @@",
+                "+a",
+                "-b",
+                " c",
+                "",
             ]))
             .max_size(10),
         );

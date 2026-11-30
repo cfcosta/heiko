@@ -17,8 +17,6 @@ mod half;
 pub use bridge::Phones;
 #[cfg(feature = "host")]
 pub use half::PhonesHost;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use heiko_ui_data::{assets::Icon, theme::Tone as Ink};
 use heiko_ui_plugin::{
     Declaration,
@@ -32,6 +30,8 @@ use heiko_ui_plugin::{
     services::names,
     tree::{self, Kind, MarkState, Node, SquareLook, Tone},
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 pub const NAME: &str = "heiko-phones";
 /// The Phones page.

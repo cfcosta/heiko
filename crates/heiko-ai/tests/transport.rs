@@ -6,7 +6,6 @@
 use std::{cell::RefCell, io, rc::Rc};
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_ai::{
     event::{Accumulator, AssistantEvent},
     message::{
@@ -36,6 +35,7 @@ use heiko_testing::{
     fake_openai::{FakeOpenAi, PORT, Reply},
     openai,
 };
+use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::http;
 
 struct SimConnector;

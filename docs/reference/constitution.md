@@ -37,13 +37,13 @@ handled, and the latest calls and answers to try a rule on.
 
 ## What happens
 
-| Where        | Violation probability       | Result                                                                                                                              |
-| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Tool call    | ≥ `block`                   | Refused (`heiko.block`). The model gets the rule, quoted, and fixes the call.                                                         |
-| Tool call    | ≥ `review`                  | Runs, flagged for review.                                                                                                           |
-| Final answer | ≥ `block`                   | Sent back with the rule (`heiko.continue`), up to `max_holds` times.                                                                  |
-| Final answer | ≥ `review`, or past the cap | Stands, flagged.                                                                                                                    |
-| The decider fails    | —                           | `on_error`: `allow` lets the call run or the answer stand; `block` refuses the call, or sends the answer back while holds are left. |
+| Where             | Violation probability       | Result                                                                                                                              |
+| ----------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Tool call         | ≥ `block`                   | Refused (`heiko.block`). The model gets the rule, quoted, and fixes the call.                                                       |
+| Tool call         | ≥ `review`                  | Runs, flagged for review.                                                                                                           |
+| Final answer      | ≥ `block`                   | Sent back with the rule (`heiko.continue`), up to `max_holds` times.                                                                |
+| Final answer      | ≥ `review`, or past the cap | Stands, flagged.                                                                                                                    |
+| The decider fails | —                           | `on_error`: `allow` lets the call run or the answer stand; `block` refuses the call, or sends the answer back while holds are left. |
 
 The decider sees only the fields a rule names, as the model wrote them: never
 tool output or file content, which could try to steer it. All rules on

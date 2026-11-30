@@ -180,11 +180,8 @@ impl Workspace {
             crate::plugins::registry()
                 .plugins()
                 .map(|plugin| {
-                    let mut keys: Vec<String> = plugin
-                        .keys()
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect();
+                    let mut keys: Vec<String> =
+                        plugin.keys().into_iter().map(str::to_owned).collect();
                     let data = self
                         .catalog
                         .plugin_data

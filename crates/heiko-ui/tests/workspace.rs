@@ -81,9 +81,10 @@ fn github_says(
         .and_then(|value| serde_json::from_value(value.json().clone()).ok())
         .unwrap_or_default();
     github::put_entry(&mut overview, entry);
-    catalog
-        .plugin_data
-        .insert(heiko_luau_plugins::NAME.into(), PluginValue::typed(overview));
+    catalog.plugin_data.insert(
+        heiko_luau_plugins::NAME.into(),
+        PluginValue::typed(overview),
+    );
     ws.set_catalog(catalog, cx);
 }
 
@@ -918,9 +919,7 @@ fn reduced_motion_stops_onboardings_loops(cx: &mut TestAppContext) {
         ws.set_reduce_motion(true, cx);
     });
     cx.run_until_parked();
-    workspace.read_with(&cx, |ws, _| {
-        assert!(ws.setup_motion().reduce)
-    });
+    workspace.read_with(&cx, |ws, _| assert!(ws.setup_motion().reduce));
 }
 
 #[gpui::test]
@@ -1143,7 +1142,9 @@ fn a_phone_closes_the_conversation_it_shows(cx: &mut TestAppContext) {
 /// The TypeSafe key typed in heiko-decide's field goes to its host half, and
 /// its Remove forgets it there: the kernel keeps no key.
 #[gpui::test]
-fn the_typesafe_key_goes_to_heiko_decide_and_is_forgotten(cx: &mut TestAppContext) {
+fn the_typesafe_key_goes_to_heiko_decide_and_is_forgotten(
+    cx: &mut TestAppContext,
+) {
     let (workspace, mut cx, events) = open_demo(cx);
     let origin = heiko_ui_remote::plugins::Origin {
         run: None,
@@ -1164,7 +1165,8 @@ fn the_typesafe_key_goes_to_heiko_decide_and_is_forgotten(cx: &mut TestAppContex
             WorkspaceEvent::PluginAct { plugin, action, .. }
                 if plugin == heiko_decide::NAME =>
             {
-                serde_json::from_value::<heiko_decide::ui::Act>(action.clone()).ok()
+                serde_json::from_value::<heiko_decide::ui::Act>(action.clone())
+                    .ok()
             }
             _ => None,
         })
@@ -2620,7 +2622,10 @@ fn a_chat_under_main_offers_no_fork(cx: &mut TestAppContext) {
         assert!(!ws.can_fork(run));
         assert!(!ws.can_fork_at(run, 1));
         assert!(!ws.start_fork_at(&chat, 1, cx), "no fork mode");
-        assert!(matches!(ws.slash("/fo"), heiko_ui_remote::slash::Slash::None));
+        assert!(matches!(
+            ws.slash("/fo"),
+            heiko_ui_remote::slash::Slash::None
+        ));
     });
 }
 
@@ -2628,11 +2633,11 @@ fn a_chat_under_main_offers_no_fork(cx: &mut TestAppContext) {
 mod calls {
     use std::sync::Arc;
 
-    use serde_json::Value;
     use heiko_agent::{
         event::{RunEvent, StopReason},
         tool::{RunId, ToolOutput},
     };
+    use serde_json::Value;
 
     pub fn start(
         run: &RunId,
@@ -2950,8 +2955,8 @@ fn a_cancelled_proposal_opens_no_card_after_a_resume(cx: &mut TestAppContext) {
 fn a_nested_spawn_opens_its_chat(cx: &mut TestAppContext) {
     use std::sync::Arc;
 
-    use serde_json::json;
     use heiko_agent::{event::RunEvent, tool::RunId};
+    use serde_json::json;
 
     let (workspace, mut cx, events) = open_demo(cx);
     let parent = demo::run_id();
@@ -3441,7 +3446,8 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
         assert!(
             view.items
                 .iter()
-                .any(|item| *item == Item::User("/heiko-agents say hello".into())),
+                .any(|item| *item
+                    == Item::User("/heiko-agents say hello".into())),
             "{:?}",
             view.items
         );

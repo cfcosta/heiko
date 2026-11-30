@@ -23,7 +23,7 @@ for it.
 | `search`                 | BM25 over the callable tools, for `search_tools`             |
 | `inference`              | `InferRequest`, the nested `infer` tool's request            |
 | `inference_budget`       | `Budget` and `Limits` shared by one run's `infer` attempts   |
-| `decide`                    | The `decide` global's requests and answers, as JSON             |
+| `decide`                 | The `decide` global's requests and answers, as JSON          |
 | `json`, `value`          | Bounded JSON text, and JSON to Luau values and back          |
 | `repository_modules`     | `RepositoryModules`: module versions kept per repository     |
 

@@ -10,8 +10,8 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use serde::{Deserialize, Serialize};
 use heiko_agents::{Last, Notice, Scheduled, TriggerKind, event::Event};
+use serde::{Deserialize, Serialize};
 
 /// One agent's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

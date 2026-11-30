@@ -417,7 +417,11 @@ impl Machine {
         // Until heiko's resolving turn has tried, what a landing left is
         // not "still on main".
         if self.resolving {
-            assert_eq!(self.lane.conflicts(), None, "marked before heiko tried");
+            assert_eq!(
+                self.lane.conflicts(),
+                None,
+                "marked before heiko tried"
+            );
         }
         assert_eq!(
             self.lane.refuse_chat().is_some(),

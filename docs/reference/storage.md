@@ -143,10 +143,10 @@ off.
 
 ## Connections
 
-| Pool                                 | Size                              | Settings                                                                                                                     |
-| ------------------------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| writer                               | 1 connection                      | WAL, `synchronous = NORMAL`, `busy_timeout = 5s`, `foreign_keys = ON`; every write transaction starts with `BEGIN IMMEDIATE` |
-| reader                               | 8 connections                     | same settings, plus `read_only(true)`                                                                                        |
+| Pool                                   | Size                              | Settings                                                                                                                     |
+| -------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| writer                                 | 1 connection                      | WAL, `synchronous = NORMAL`, `busy_timeout = 5s`, `foreign_keys = ON`; every write transaction starts with `BEGIN IMMEDIATE` |
+| reader                                 | 8 connections                     | same settings, plus `read_only(true)`                                                                                        |
 | tests (`heiko_store_sqlite::memory()`) | 1 connection shared by both roles | `sqlite::memory:`                                                                                                            |
 
 - **One writer at a time.** SQLite allows only one writer, so parallel

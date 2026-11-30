@@ -5,7 +5,6 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{App, Entity};
-use serde_json::{Value, json};
 use heiko_agent::{
     event::{RunEvent, StopReason},
     tool::{RunId, ToolOutput},
@@ -43,6 +42,7 @@ use heiko_ui_remote::{
         Tone,
     },
 };
+use serde_json::{Value, json};
 
 pub use self::{
     host::DemoHost,
@@ -94,7 +94,8 @@ pub fn retry_after() -> RunView {
         before: None,
     };
     // fast-compaction runs with it, a Luau plugin (ADR 0050).
-    for record in luau_step(heiko_luau_plugins::names::FAST_COMPACTION, "run", 0)
+    for record in
+        luau_step(heiko_luau_plugins::names::FAST_COMPACTION, "run", 0)
     {
         view.fold(heiko_luau_plugins::NAME, &record);
     }
@@ -931,7 +932,8 @@ pub fn pull_request() -> PullRequest {
             .into(),
         commits: vec![
             PrCommit {
-                title: "feat(heiko-ai): honor retry-after on 429 and 503".into(),
+                title: "feat(heiko-ai): honor retry-after on 429 and 503"
+                    .into(),
                 added: 11,
                 removed: 2,
             },
@@ -1614,8 +1616,10 @@ pub fn models() -> heiko_ui_remote::models::Models {
         "reviewer",
         ModelChoice::new("gpt-6-luna", Effort::Medium),
     );
-    settings
-        .set_default("heiko-memory", ModelChoice::new("gpt-6-luna", Effort::Low));
+    settings.set_default(
+        "heiko-memory",
+        ModelChoice::new("gpt-6-luna", Effort::Low),
+    );
     Models {
         options: heiko_chatgpt::plan_models(),
         settings,
@@ -2648,7 +2652,10 @@ pub fn stress_run(id: &str) -> RunView {
 pub fn stress_for(run: RunId, rounds: usize) -> Vec<Step> {
     let mut s = Script::for_run(run);
     let run = s.run.clone();
-    s.at(0, RunUpdate::User("Go through every module and tidy it.".into()));
+    s.at(
+        0,
+        RunUpdate::User("Go through every module and tidy it.".into()),
+    );
     s.event(
         0,
         RunEvent::RunStart {
@@ -3186,9 +3193,14 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), listed, "a name opens one screen");
-        for name in
-            ["home", "run", "memory", "constitution", "ledger", "pr-opened"]
-        {
+        for name in [
+            "home",
+            "run",
+            "memory",
+            "constitution",
+            "ledger",
+            "pr-opened",
+        ] {
             assert!(names.contains(&name), "{name}");
         }
         let catalog = catalog();
@@ -3284,8 +3296,8 @@ mod tests {
             .filter(|item| matches!(item, Item::Tool(_)))
             .count();
         let luau = view.plugin_states[heiko_luau_plugins::NAME].json();
-        let pruning =
-            &luau["plugins"][heiko_luau_plugins::names::FAST_COMPACTION]["state"];
+        let pruning = &luau["plugins"]
+            [heiko_luau_plugins::names::FAST_COMPACTION]["state"];
         assert_eq!(pruning["ledger"].as_array().unwrap().len(), calls);
         let detail = pruning["passes"][0]["detail"].as_str().unwrap();
         assert!(
@@ -3311,12 +3323,16 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(anchored, [heiko_luau_plugins::NAME, heiko_luau_plugins::NAME]);
+        assert_eq!(
+            anchored,
+            [heiko_luau_plugins::NAME, heiko_luau_plugins::NAME]
+        );
         let luau = view.plugin_states[heiko_luau_plugins::NAME].json();
         let reasoning =
             &luau["plugins"][heiko_luau_plugins::names::REASONING]["state"];
         assert_eq!(reasoning["plan"], "high");
-        let memory = &luau["plugins"][heiko_luau_plugins::names::MEMORY]["state"];
+        let memory =
+            &luau["plugins"][heiko_luau_plugins::names::MEMORY]["state"];
         let saved: Vec<usize> = memory["log"]
             .as_array()
             .unwrap()

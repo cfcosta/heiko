@@ -1,7 +1,7 @@
 //! A bounded, independently validated request for a future nested `infer` tool.
 
-use serde_json::{Value, json};
 use heiko_agent::schema::{inline_refs, strip_nulls_for_optional, to_strict};
+use serde_json::{Value, json};
 
 mod format;
 

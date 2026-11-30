@@ -108,7 +108,9 @@ fn with_notices(
 
 fn parse_frame(raw: &str) -> Result<(f32, f32), String> {
     let Some((w, h)) = raw.split_once('x') else {
-        return Err(format!("invalid --frame '{raw}': expected <width>x<height>"));
+        return Err(format!(
+            "invalid --frame '{raw}': expected <width>x<height>"
+        ));
     };
     let w: f32 = w
         .parse()
@@ -204,7 +206,9 @@ fn install_panic_hook(data_dir: std::path::PathBuf) {
                     .map_or(0, |d| d.as_secs());
                 let location = info
                     .location()
-                    .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .map(|l| {
+                        format!("{}:{}:{}", l.file(), l.line(), l.column())
+                    })
                     .unwrap_or_else(|| "<unknown>".into());
                 let payload = info
                     .payload()
@@ -253,10 +257,9 @@ fn acquire_instance_lock(
             "heiko is already running (lock held on {})",
             lock_path.display()
         )),
-        Err(std::fs::TryLockError::Error(error)) => Err(format!(
-            "cannot lock {}: {error}",
-            lock_path.display()
-        )),
+        Err(std::fs::TryLockError::Error(error)) => {
+            Err(format!("cannot lock {}: {error}", lock_path.display()))
+        }
     }
 }
 
@@ -458,7 +461,9 @@ fn main() {
                     if let Some(name) = args.open.as_deref() {
                         workspace.update(cx, |ws, cx| {
                             if !demo::open(name, ws, &host, cx) {
-                                eprintln!("heiko: the demo has no screen {name}");
+                                eprintln!(
+                                    "heiko: the demo has no screen {name}"
+                                );
                             }
                         });
                     }
@@ -653,7 +658,10 @@ mod tests {
 
     #[test]
     fn cli_help_and_version_and_validation() {
-        assert!(matches!(parse_args(&vec(&["--help"])), Ok(CliOutcome::Help)));
+        assert!(matches!(
+            parse_args(&vec(&["--help"])),
+            Ok(CliOutcome::Help)
+        ));
         assert!(matches!(parse_args(&vec(&["-h"])), Ok(CliOutcome::Help)));
         assert!(matches!(
             parse_args(&vec(&["--version"])),
@@ -685,10 +693,8 @@ mod tests {
 
     #[test]
     fn instance_lock_prevents_second_concurrent_instance() {
-        let dir = std::env::temp_dir().join(format!(
-            "heiko-lock-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir()
+            .join(format!("heiko-lock-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let first = acquire_instance_lock(&dir).expect("first lock succeeds");
         let second = acquire_instance_lock(&dir);

@@ -328,9 +328,7 @@
                 },
                 {
                   "lit": 18,
-                  "marked": [
-                    14
-                  ],
+                  "marked": [14],
                   "piece": "ticks",
                   "tone": "good",
                   "total": 20
@@ -343,12 +341,7 @@
               "piece": "row"
             },
             {
-              "head": [
-                "Effort",
-                "",
-                "p",
-                "Suits"
-              ],
+              "head": ["Effort", "", "p", "Suits"],
               "piece": "table",
               "rows": [
                 [
@@ -457,12 +450,7 @@
                   }
                 ]
               ],
-              "widths": [
-                1,
-                2,
-                1,
-                5
-              ]
+              "widths": [1, 2, 1, 5]
             }
           ],
           "piece": "stack"
@@ -530,9 +518,7 @@
                 },
                 {
                   "lit": 16,
-                  "marked": [
-                    14
-                  ],
+                  "marked": [14],
                   "piece": "ticks",
                   "tone": "good",
                   "total": 20
@@ -545,12 +531,7 @@
               "piece": "row"
             },
             {
-              "head": [
-                "Effort",
-                "",
-                "p",
-                "Suits"
-              ],
+              "head": ["Effort", "", "p", "Suits"],
               "piece": "table",
               "rows": [
                 [
@@ -659,12 +640,7 @@
                   }
                 ]
               ],
-              "widths": [
-                1,
-                2,
-                1,
-                5
-              ]
+              "widths": [1, 2, 1, 5]
             }
           ],
           "piece": "stack"
@@ -739,9 +715,7 @@
             },
             {
               "lit": 16,
-              "marked": [
-                14
-              ],
+              "marked": [14],
               "piece": "ticks",
               "tone": "good",
               "total": 20
@@ -754,12 +728,7 @@
           "piece": "row"
         },
         {
-          "head": [
-            "Effort",
-            "",
-            "p",
-            "Suits"
-          ],
+          "head": ["Effort", "", "p", "Suits"],
           "piece": "table",
           "rows": [
             [
@@ -868,12 +837,7 @@
               }
             ]
           ],
-          "widths": [
-            1,
-            2,
-            1,
-            5
-          ]
+          "widths": [1, 2, 1, 5]
         }
       ],
       "piece": "stack"

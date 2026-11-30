@@ -7,7 +7,6 @@ mod real;
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::runtime::{
     Context,
     Files,
@@ -18,6 +17,7 @@ use heiko_luau_plugins_host::runtime::{
     load,
 };
 use heiko_testing::block_on_io;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// heiko-github, its endpoints the fake GitHub at `base`, with a secret
@@ -105,7 +105,8 @@ impl Luau {
             async fn call(
                 &self,
                 call: heiko_luau_plugins_host::runtime::ToolCall,
-            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String> {
+            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String>
+            {
                 if call.name == "interface" {
                     return Ok(
                         heiko_luau_plugins_host::runtime::ToolReply::success(

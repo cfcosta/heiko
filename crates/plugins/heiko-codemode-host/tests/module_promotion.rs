@@ -13,7 +13,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use hegel::generators as gs;
-use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_codemode::{
     modules::{Definition, Library, Record as ModuleRecord, RepositoryPin},
@@ -35,6 +34,7 @@ use heiko_ui_plugin::{
     RepoCtx,
     Services,
 };
+use serde_json::{Value, json};
 
 fn definition(
     name: &str,

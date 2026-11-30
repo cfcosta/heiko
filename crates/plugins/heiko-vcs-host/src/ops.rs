@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 
 use futures_util::StreamExt as _;
+use heiko_ui_plugin::vcs::FileChange;
 use jj_lib::{
     backend::{CommitId, CopyId, TreeValue},
     commit::Commit,
@@ -31,7 +32,6 @@ use jj_lib::{
 use pollster::block_on;
 use serde::Serialize;
 use serde_json::{Value, json};
-use heiko_ui_plugin::vcs::FileChange;
 
 use crate::{
     ChangeInfo,

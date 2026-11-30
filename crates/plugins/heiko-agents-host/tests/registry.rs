@@ -174,7 +174,8 @@ fn a_version_that_does_not_load_says_why() {
     let home = tempfile::tempdir().unwrap();
     let (registry, told) = open(home.path());
 
-    let (v1, trunk) = project(home.path(), 1, Some("return heiko.agent {"), None);
+    let (v1, trunk) =
+        project(home.path(), 1, Some("return heiko.agent {"), None);
     block_on_io(registry.reload("greet", &v1, &trunk));
     let read = block_on_io(registry.agents())["greet"].clone();
     assert!(read.live.is_none());

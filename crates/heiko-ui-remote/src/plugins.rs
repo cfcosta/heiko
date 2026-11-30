@@ -9,7 +9,6 @@ use std::{
 };
 
 use gpui::{AnyElement, App, Context};
-use serde_json::Value;
 use heiko_ui_plugin::{
     Env,
     ErasedPlugin,
@@ -23,6 +22,7 @@ use heiko_ui_plugin::{
     points,
     wire::{Built, View, Wired},
 };
+use serde_json::Value;
 
 use crate::{
     route::Route,

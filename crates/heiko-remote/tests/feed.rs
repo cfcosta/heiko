@@ -7,13 +7,13 @@
 use std::collections::VecDeque;
 
 use hegel::{Generator, TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_remote::{
     Down,
     FeedCursor,
     ReplicaId,
     feed::{Feed, Joined},
 };
+use serde_json::{Value, json};
 
 /// Numbers start here, as they start from the clock on a computer.
 const FIRST: u64 = 1_000;
@@ -144,7 +144,10 @@ impl Machine {
         let conn = self.next_conn;
         self.next_conn += 1;
         phone.conn = Some(conn);
-        match self.feed.join(conn, phone.last.map(|seq| self.feed.cursor(seq))) {
+        match self
+            .feed
+            .join(conn, phone.last.map(|seq| self.feed.cursor(seq)))
+        {
             Joined::Replay(missed) => {
                 // A transient message is for who was there: a phone that
                 // comes back never gets one it missed.

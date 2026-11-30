@@ -40,9 +40,9 @@ debt clusters:
    - `crates/heiko-ui-remote/src/view.rs` (2,846 lines)
    - `crates/heiko-ui-remote/src/workspace.rs` (2,654 lines)
 
-*(Previously audited items — `WORKSPACE_PLUGIN` using slot name `"heiko.vcs"`,
+_(Previously audited items — `WORKSPACE_PLUGIN` using slot name `"heiko.vcs"`,
 dollar-free UI event logs, and `HostCx::publish` record ownership — were
-already resolved prior to this ADR.)*
+already resolved prior to this ADR.)_
 
 ## Decision
 

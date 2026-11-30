@@ -147,24 +147,24 @@ text)`, `ui.form.matches(lines)`, `ui.form.diff(text, path)`,
 `heiko.reply(text, data)`: the model reads `text`, the step `data` as
 `input.result`.
 
-| Hook                | Given                                                                     | Returns                                                                       | Time   |
-| ------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------ |
-| tool `call`         | the arguments, as `parameters` describes                                  | a JSON value, or `error(message)`                                             | 60 s   |
-| tool `step`         | `{ call, result }`: the call's arguments and the result                   | `{ subject, receipt, body, action }`, kept with the result                    | 200 ms |
-| `start`             | `{ input, context, instructions, model, efforts, effort, prefix_tokens }` | `nil`, `heiko.start{ context, instructions, effort, input }` or `heiko.fail(why)` | 2 s    |
-| `before_tool`       | `{ id, name, args, parent?, nested? }`                                    | `nil`, `heiko.block(why)` or `heiko.rewrite_args(args)`                       | 2 s    |
-| `before_request`    | `{ model, effort, turn, messages, replies }`                              | `nil`, or `heiko.effort(level)`                                               | 200 ms |
-| `after_tool_result` | `{ id, name, args, ok, text, truncated, details?, structured?, images?, parent?, nested? }` | `nil`, or `heiko.result(text, { flag?, details? })`             | 2 s    |
-| `rewrite_context`   | `{ trigger, turn, tokens, window, messages }`                             | `nil`, or `heiko.rewrite{ keep, insert, drop_calls, texts, ... }`             | 10 s   |
-| `rewritten`         | `{ plugin, before, after, drops_conversation }`                           | nothing                                                                       | 2 s    |
-| `before_stop`       | `{ text, turn, reason }`                                                  | `nil`, or `heiko.continue(message)`                                           | 10 s   |
-| `turn_end`          | `{ turn, text, calls = { { name, ok } }, cost, tokens, usage, commit? }`  | nothing                                                                       | 2 s    |
-| `on_event`          | `{ kind, turn, ... }`, for each of `events`                               | nothing                                                                       | 200 ms |
-| `run_end`           | `{ stop, turns, cost, usage, text }`, `text` its last reply               | nothing                                                                       | 10 s   |
-| `title`             | `{ task, model }`, outside any run                                        | a title, or `nil`                                                             | 2 s    |
-| `notify`            | `{ title, body }`, outside any run                                        | nothing                                                                       | 10 s   |
-| `view`              | nothing: it reads a frozen copy of the model                              | `{ status?, note?, page? }`, or `{}`                                          | 200 ms |
-| `actions[x]`        | a button's or an input's arguments                                        | nothing; what it does to `model` stays                                        | 2 s    |
+| Hook                | Given                                                                                       | Returns                                                                           | Time   |
+| ------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------ |
+| tool `call`         | the arguments, as `parameters` describes                                                    | a JSON value, or `error(message)`                                                 | 60 s   |
+| tool `step`         | `{ call, result }`: the call's arguments and the result                                     | `{ subject, receipt, body, action }`, kept with the result                        | 200 ms |
+| `start`             | `{ input, context, instructions, model, efforts, effort, prefix_tokens }`                   | `nil`, `heiko.start{ context, instructions, effort, input }` or `heiko.fail(why)` | 2 s    |
+| `before_tool`       | `{ id, name, args, parent?, nested? }`                                                      | `nil`, `heiko.block(why)` or `heiko.rewrite_args(args)`                           | 2 s    |
+| `before_request`    | `{ model, effort, turn, messages, replies }`                                                | `nil`, or `heiko.effort(level)`                                                   | 200 ms |
+| `after_tool_result` | `{ id, name, args, ok, text, truncated, details?, structured?, images?, parent?, nested? }` | `nil`, or `heiko.result(text, { flag?, details? })`                               | 2 s    |
+| `rewrite_context`   | `{ trigger, turn, tokens, window, messages }`                                               | `nil`, or `heiko.rewrite{ keep, insert, drop_calls, texts, ... }`                 | 10 s   |
+| `rewritten`         | `{ plugin, before, after, drops_conversation }`                                             | nothing                                                                           | 2 s    |
+| `before_stop`       | `{ text, turn, reason }`                                                                    | `nil`, or `heiko.continue(message)`                                               | 10 s   |
+| `turn_end`          | `{ turn, text, calls = { { name, ok } }, cost, tokens, usage, commit? }`                    | nothing                                                                           | 2 s    |
+| `on_event`          | `{ kind, turn, ... }`, for each of `events`                                                 | nothing                                                                           | 200 ms |
+| `run_end`           | `{ stop, turns, cost, usage, text }`, `text` its last reply                                 | nothing                                                                           | 10 s   |
+| `title`             | `{ task, model }`, outside any run                                                          | a title, or `nil`                                                                 | 2 s    |
+| `notify`            | `{ title, body }`, outside any run                                                          | nothing                                                                           | 10 s   |
+| `view`              | nothing: it reads a frozen copy of the model                                                | `{ status?, note?, page? }`, or `{}`                                              | 200 ms |
+| `actions[x]`        | a button's or an input's arguments                                                          | nothing; what it does to `model` stays                                            | 2 s    |
 
 The time is each step's: the hook's own code from its start or an
 await to its end or its next await. What it awaits is carried out by
@@ -204,7 +204,7 @@ heiko outside that time, with a limit of its own.
   loop's estimate of it) and `images`, when it has any, with its
   `parts`, `{ text }` or `{ image = true }` in order; an answer's
   `thinking`, when it has any, and `calls`, each `{ id, name, args,
-order, json }`, `json` the arguments as the model wrote them; a
+  order, json }`, `json` the arguments as the model wrote them; a
   result's `call`, `name` and `ok`. `window` is the model's, `nil` when
   it is not known.
 
@@ -375,36 +375,36 @@ why it failed. One that fails does not raise.
 
 `env` holds:
 
-| Field          | What it is                                                                                                                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Field          | What it is                                                                                                                                                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `env.run`      | `{ id, kind = "main" or "chat" or "sub_agent", repo, model, turn }`; in a tool's `call`, `call` too; in an action, `{ id, live, decide }`: whether the run is going on, and a decider key is saved |
-| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970  |
-| `env.settings` | what the person set, over `settings.default`; per repository when one keeps its own copy                                                                                                    |
-| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                         |
-| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                            |
+| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970         |
+| `env.settings` | what the person set, over `settings.default`; per repository when one keeps its own copy                                                                                                           |
+| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                |
+| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                   |
 
 The commands, in `heiko.cmd`:
 
-| Command                                                                    | What it does                                                                                                                                                                                                                        |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cmd.tool(name, args)`                                                     | in a tool's `call`: one of the tools `uses.tools` names, as `cmd.tool("read", { path = "a" })`; awaited, it gives the tool's answer                                                                                                 |
-| `cmd.infer(request)`                                                       | with `uses.infer`: the person's model (below); awaited                                                                                                                                                                              |
-| `cmd.decide.ask(request)`                                                  | with `uses.decide`: the decider, in a tool's `call` and every run hook but `on_event`, booked to the run; awaited, it gives `(answers, cost)`                                                                                       |
-| `cmd.http.request(request)`                                                | with `uses.network`: an HTTP request (below); awaited                                                                                                                                                                               |
-| `cmd.store.get(key)`, `list(prefix)`, `commit(spec)`; `put`, `delete`      | with `uses.store`: the plugin's store in the repository (below); reads and CAS `commit` awaited, `put`/`delete` given                                                                                                               |
-| `cmd.transcript()`                                                         | with `uses.transcript`, in `before_request`, `after_tool_result` and `rewrite_context`: the run's conversation, whole (below); in `rewritten`, what the rewrite replaced; in `run_end`, the run's conversation as it ended; awaited |
-| `cmd.measure(rewrite)`                                                     | in `rewrite_context`: the bytes of JSON before and after `rewrite` (above); awaited                                                                                                                                                 |
-| `cmd.archive.path(kind)`; `cmd.archive.write(path, text)`                  | with `uses.archive`: a new file's path in heiko's archive of the repository, awaited; and writing it, once, for its owner alone, given                                                                                                |
-| `cmd.files.*`                                                              | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` (below)                                                                            |
-| `cmd.blobs.put_file(path)`                                                 | with `uses.files`: keeps a file's bytes in the run's repository, for `ui.image` (below); awaited                                                                                                                                    |
-| `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)` | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                           |
-| `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                        | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
-| `cmd.notice{ title, body }`                                                | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
-| `cmd.repos()`, `cmd.stores(repo)`, `cmd.chats.{wake, start, steer}`        | with `uses.chats`: repositories with stores, another repository's store, and waking, starting or steering chats (below)                                                                                                             |
-| `cmd.agents.*`                                                             | with `uses.agents`: autonomous-agent control (`overview`, `notify`, `asked`, `ask`, `waiting`, `hops_of`, `send`, `schedule`, `scheduled`, `unschedule`, `act`); awaited                                                            |
-| `cmd.allow{ title, text? }`                                                | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
-| `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`          | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
-| `cmd.interface(action, args)`                                              | asks the UI to perform a host/own action (`composer`, `send`, `steer`, `start`, `alert`, `copy`, `open`, `reveal`, `setup_done`, `details`, etc.); given                                                                            |
+| Command                                                                      | What it does                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cmd.tool(name, args)`                                                       | in a tool's `call`: one of the tools `uses.tools` names, as `cmd.tool("read", { path = "a" })`; awaited, it gives the tool's answer                                                                                                 |
+| `cmd.infer(request)`                                                         | with `uses.infer`: the person's model (below); awaited                                                                                                                                                                              |
+| `cmd.decide.ask(request)`                                                    | with `uses.decide`: the decider, in a tool's `call` and every run hook but `on_event`, booked to the run; awaited, it gives `(answers, cost)`                                                                                       |
+| `cmd.http.request(request)`                                                  | with `uses.network`: an HTTP request (below); awaited                                                                                                                                                                               |
+| `cmd.store.get(key)`, `list(prefix)`, `commit(spec)`; `put`, `delete`        | with `uses.store`: the plugin's store in the repository (below); reads and CAS `commit` awaited, `put`/`delete` given                                                                                                               |
+| `cmd.transcript()`                                                           | with `uses.transcript`, in `before_request`, `after_tool_result` and `rewrite_context`: the run's conversation, whole (below); in `rewritten`, what the rewrite replaced; in `run_end`, the run's conversation as it ended; awaited |
+| `cmd.measure(rewrite)`                                                       | in `rewrite_context`: the bytes of JSON before and after `rewrite` (above); awaited                                                                                                                                                 |
+| `cmd.archive.path(kind)`; `cmd.archive.write(path, text)`                    | with `uses.archive`: a new file's path in heiko's archive of the repository, awaited; and writing it, once, for its owner alone, given                                                                                              |
+| `cmd.files.*`                                                                | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` (below)                                                                            |
+| `cmd.blobs.put_file(path)`                                                   | with `uses.files`: keeps a file's bytes in the run's repository, for `ui.image` (below); awaited                                                                                                                                    |
+| `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)` | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
+| `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                          | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
+| `cmd.notice{ title, body }`                                                  | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
+| `cmd.repos()`, `cmd.stores(repo)`, `cmd.chats.{wake, start, steer}`          | with `uses.chats`: repositories with stores, another repository's store, and waking, starting or steering chats (below)                                                                                                             |
+| `cmd.agents.*`                                                               | with `uses.agents`: autonomous-agent control (`overview`, `notify`, `asked`, `ask`, `waiting`, `hops_of`, `send`, `schedule`, `scheduled`, `unschedule`, `act`); awaited                                                            |
+| `cmd.allow{ title, text? }`                                                  | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
+| `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`            | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
+| `cmd.interface(action, args)`                                                | asks the UI to perform a host/own action (`composer`, `send`, `steer`, `start`, `alert`, `copy`, `open`, `reveal`, `setup_done`, `details`, etc.); given                                                                            |
 
 `heiko.log(text)` writes a line on the plugin's page, never for the model.
 It needs no `give`.
@@ -556,52 +556,52 @@ so far, to count steps without reading it.
 What most plugins need and should not write again. It is part of
 `heiko`, the same for every plugin, and will not change under you.
 
-| Function                                      | What it gives                                                                                                                      |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `heiko.text.is_space(code)`                   | whether a code point is white space, as Unicode has it                                                                             |
-| `heiko.text.trim(s)`                          | `s` without white space at either end (invalid-UTF-8 safe)                                                                         |
-| `heiko.text.trim_start(s)`, `trim_end(s)`     | `s` without leading or trailing Unicode white space                                                                                |
-| `heiko.text.blank(s)`                         | whether `s` is `nil`, `json.null`, empty, or white space alone                                                                     |
-| `heiko.text.one_line(s)`                      | `s` on one line: each run of white space one space                                                                                 |
-| `heiko.text.first_line(s)`                    | first line of `s` with any trailing `\r` removed                                                                                   |
-| `heiko.text.lines(s)`                         | splits `s` into an array of lines (stripping `\r` from `\r\n`, no extra trailing empty line)                                       |
-| `heiko.text.starts_with(s, prefix)`           | whether `s` begins with plain `prefix`                                                                                             |
-| `heiko.text.ends_with(s, suffix)`             | whether `s` ends with plain `suffix`                                                                                               |
-| `heiko.text.prefix(s, chars)`                 | the first `chars` characters, and whether more is left                                                                             |
-| `heiko.text.tail(s, chars)`                   | the last `chars` characters (invalid-UTF-8 safe)                                                                                   |
-| `heiko.text.cut(s, chars)`                    | `s` in at most `chars` characters, the last an ellipsis when cut                                                                   |
-| `heiko.text.cut_bytes(s, max_bytes)`          | truncates `s` to at most `max_bytes` UTF-8 bytes without splitting a code point; returns `(text, was_cut)`                         |
-| `heiko.text.clip(s, head, tail)`              | keeps `head` leading and `tail` trailing characters joined by `" … "` when shortened                                               |
-| `heiko.text.codes(s)`                         | its characters as an array of code points                                                                                          |
-| `heiko.text.escape_rich(s)`                   | escapes markdown metacharacters for safe interpolation inside `ui.rich`                                                            |
-| `heiko.text.strip_ansi(s)`                    | removes ANSI CSI/SGR escape sequences from command output                                                                          |
-| `heiko.count.plural(n, one, many)`            | `1 note`, `3 notes`; `many` is `one` with an `s` unless given                                                                      |
-| `heiko.count.tokens(n)`                       | `900`, `184k`, `1.2M`, rounded down                                                                                                |
-| `heiko.values.count(map)`                     | how many keys                                                                                                                      |
-| `heiko.values.copy(value)`                    | a deep copy; a list stays a list (`array({})`)                                                                                     |
-| `heiko.values.shallow_copy(value)`            | a shallow copy preserving locked `array({})` metatables (safe where `table.clone` throws)                                          |
-| `heiko.values.copy_list(list)`                | a shallow copy of `list` marked as a JSON array                                                                                    |
-| `heiko.values.same(a, b)`                     | deep structural equality (distinguishes empty `array({})` from `{}`)                                                               |
-| `heiko.values.is_array(value)`                | whether a table is a list                                                                                                          |
-| `heiko.values.contains(list, value)`          | whether `list` holds `value`                                                                                                       |
-| `heiko.values.opt(value)`                     | normalizes `json.null` to `nil`, leaving every other value untouched                                                               |
-| `heiko.values.strip_nulls(value)`             | recursively drops `json.null` (omitting null fields, compacting arrays) while preserving `array({})` metatables                    |
-| `heiko.values.sorted_keys(map)`               | deterministic sorted array of `map`'s keys                                                                                         |
-| `heiko.store.get(key)`, `list(prefix)`        | with `uses.store`: awaited reads of the plugin's store                                                                             |
-| `heiko.store.put(key, value)`, `delete(key)`  | writes, given: they land when the step ends                                                                                        |
-| `heiko.store.commit({ expect, put, delete })` | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                         |
-| `heiko.store.transact(fn, opts)`              | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete}` with read-your-writes and deep-copied `expect`) |
-| `heiko.store.bump(key?, by?)`                 | atomically increments `key` (default `"rev"`, by `1`) via CAS and returns the new value                                            |
-| `heiko.store.of(repo)`                        | the same store helpers on another repository's store, in a job                                                                     |
+| Function                                      | What it gives                                                                                                                                                         |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `heiko.text.is_space(code)`                   | whether a code point is white space, as Unicode has it                                                                                                                |
+| `heiko.text.trim(s)`                          | `s` without white space at either end (invalid-UTF-8 safe)                                                                                                            |
+| `heiko.text.trim_start(s)`, `trim_end(s)`     | `s` without leading or trailing Unicode white space                                                                                                                   |
+| `heiko.text.blank(s)`                         | whether `s` is `nil`, `json.null`, empty, or white space alone                                                                                                        |
+| `heiko.text.one_line(s)`                      | `s` on one line: each run of white space one space                                                                                                                    |
+| `heiko.text.first_line(s)`                    | first line of `s` with any trailing `\r` removed                                                                                                                      |
+| `heiko.text.lines(s)`                         | splits `s` into an array of lines (stripping `\r` from `\r\n`, no extra trailing empty line)                                                                          |
+| `heiko.text.starts_with(s, prefix)`           | whether `s` begins with plain `prefix`                                                                                                                                |
+| `heiko.text.ends_with(s, suffix)`             | whether `s` ends with plain `suffix`                                                                                                                                  |
+| `heiko.text.prefix(s, chars)`                 | the first `chars` characters, and whether more is left                                                                                                                |
+| `heiko.text.tail(s, chars)`                   | the last `chars` characters (invalid-UTF-8 safe)                                                                                                                      |
+| `heiko.text.cut(s, chars)`                    | `s` in at most `chars` characters, the last an ellipsis when cut                                                                                                      |
+| `heiko.text.cut_bytes(s, max_bytes)`          | truncates `s` to at most `max_bytes` UTF-8 bytes without splitting a code point; returns `(text, was_cut)`                                                            |
+| `heiko.text.clip(s, head, tail)`              | keeps `head` leading and `tail` trailing characters joined by `" … "` when shortened                                                                                  |
+| `heiko.text.codes(s)`                         | its characters as an array of code points                                                                                                                             |
+| `heiko.text.escape_rich(s)`                   | escapes markdown metacharacters for safe interpolation inside `ui.rich`                                                                                               |
+| `heiko.text.strip_ansi(s)`                    | removes ANSI CSI/SGR escape sequences from command output                                                                                                             |
+| `heiko.count.plural(n, one, many)`            | `1 note`, `3 notes`; `many` is `one` with an `s` unless given                                                                                                         |
+| `heiko.count.tokens(n)`                       | `900`, `184k`, `1.2M`, rounded down                                                                                                                                   |
+| `heiko.values.count(map)`                     | how many keys                                                                                                                                                         |
+| `heiko.values.copy(value)`                    | a deep copy; a list stays a list (`array({})`)                                                                                                                        |
+| `heiko.values.shallow_copy(value)`            | a shallow copy preserving locked `array({})` metatables (safe where `table.clone` throws)                                                                             |
+| `heiko.values.copy_list(list)`                | a shallow copy of `list` marked as a JSON array                                                                                                                       |
+| `heiko.values.same(a, b)`                     | deep structural equality (distinguishes empty `array({})` from `{}`)                                                                                                  |
+| `heiko.values.is_array(value)`                | whether a table is a list                                                                                                                                             |
+| `heiko.values.contains(list, value)`          | whether `list` holds `value`                                                                                                                                          |
+| `heiko.values.opt(value)`                     | normalizes `json.null` to `nil`, leaving every other value untouched                                                                                                  |
+| `heiko.values.strip_nulls(value)`             | recursively drops `json.null` (omitting null fields, compacting arrays) while preserving `array({})` metatables                                                       |
+| `heiko.values.sorted_keys(map)`               | deterministic sorted array of `map`'s keys                                                                                                                            |
+| `heiko.store.get(key)`, `list(prefix)`        | with `uses.store`: awaited reads of the plugin's store                                                                                                                |
+| `heiko.store.put(key, value)`, `delete(key)`  | writes, given: they land when the step ends                                                                                                                           |
+| `heiko.store.commit({ expect, put, delete })` | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                                                            |
+| `heiko.store.transact(fn, opts)`              | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete}` with read-your-writes and deep-copied `expect`)                                    |
+| `heiko.store.bump(key?, by?)`                 | atomically increments `key` (default `"rev"`, by `1`) via CAS and returns the new value                                                                               |
+| `heiko.store.of(repo)`                        | the same store helpers on another repository's store, in a job                                                                                                        |
 | `heiko.files.*`                               | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` |
-| `heiko.http.request(request)`                 | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                              |
-| `heiko.time.format(at)`, `parse`, `duration`  | awaited host local-time formatting (`YYYY-MM-DD HH:MM`), parsing, and duration parsing                                             |
-| `heiko.decide.ask(request)`                   | with `uses.decide`: `(answers, cost)` or `(nil, why)`; never raises                                                                |
-| `heiko.decide.scores(request, ids)`           | array of probabilities in `[0, 1]` for `ids` in order, plus `cost`; or `(nil, why)`                                                |
-| `heiko.decide.scores_all(items)`              | parallel batch of `{ request, ids }` via `heiko.all`, returning `{ { scores, cost, error }, ... }`                                 |
-| `heiko.infer(request)`                        | with `uses.infer`: `{ ok, value, error, reason }`; with `tools`, `value` is `{ text, calls }`                                      |
-| `heiko.infer_all(requests)`                   | parallel batch of single-shot `infer` requests via `heiko.all`, returning envelopes in order                                       |
-| `heiko.now(env)`, `heiko.now_ms(env)`         | the step's time in Unix seconds or milliseconds                                                                                    |
+| `heiko.http.request(request)`                 | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                                                                 |
+| `heiko.time.format(at)`, `parse`, `duration`  | awaited host local-time formatting (`YYYY-MM-DD HH:MM`), parsing, and duration parsing                                                                                |
+| `heiko.decide.ask(request)`                   | with `uses.decide`: `(answers, cost)` or `(nil, why)`; never raises                                                                                                   |
+| `heiko.decide.scores(request, ids)`           | array of probabilities in `[0, 1]` for `ids` in order, plus `cost`; or `(nil, why)`                                                                                   |
+| `heiko.decide.scores_all(items)`              | parallel batch of `{ request, ids }` via `heiko.all`, returning `{ { scores, cost, error }, ... }`                                                                    |
+| `heiko.infer(request)`                        | with `uses.infer`: `{ ok, value, error, reason }`; with `tools`, `value` is `{ text, calls }`                                                                         |
+| `heiko.infer_all(requests)`                   | parallel batch of single-shot `infer` requests via `heiko.all`, returning envelopes in order                                                                          |
+| `heiko.now(env)`, `heiko.now_ms(env)`         | the step's time in Unix seconds or milliseconds                                                                                                                       |
 
 The text functions count characters, not bytes (except `cut_bytes`).
 `heiko.store`, `heiko.files`, `heiko.http`, `heiko.time`, `heiko.decide`,
@@ -791,9 +791,9 @@ await. What it returns goes in these places:
   call, `badge` sits beside its line, `body` under it, and `calls.stat`
   (`{ name, state, tone? }`) supplies a summary stat for the branch
   compare screen (such as test pass/total counts). `mark =
-"blocked"` (with the `reason` the model got) or `"flagged"` marks the
+  "blocked"` (with the `reason` the model got) or `"flagged"` marks the
   card so, as the phone and the run's review list show it. `dropped =
-"result"` or `"call"` shows that a rewrite cut its result or dropped
+  "result"` or `"call"` shows that a rewrite cut its result or dropped
   it. `cut = { kept, lines, archive, tokens_before, tokens_after, cost }`
   says an output reached the model cut: the lines it kept of how many,
   where the whole output is, and the tokens before and after; its card
@@ -1261,8 +1261,8 @@ end, { cases = 200 })
   in shape, an event with no arm changing nothing, the same answer when
   taken again, and a state that reads back the same from JSON. Add your
   rule: `spec.init(draw)` makes a model, `spec.event(model, event, state,
-effects)` tells it each event, and `spec.invariant(state, model,
-effects)` holds after each. A failure notes its events as a `t.case`
+  effects)` tells it each event, and `spec.invariant(state, model,
+  effects)` holds after each. A failure notes its events as a `t.case`
   to paste into the tests. Once every case held, each arm (an event from
   a state) must have been taken: the test fails naming those no case
   took. Reach them with `spec.states`, a generator of each state's

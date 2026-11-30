@@ -7,10 +7,10 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use serde_json::Value;
 use heiko_artifacts::{Artifact, Bytes, PruneReport, Quotas};
 use heiko_store::{RunKind, RunRecord, Store};
 use heiko_ui_plugin::{HOST_RECORD, HostRecord};
+use serde_json::Value;
 
 use crate::artifact_grant::{ArtifactRecord, fold_grants};
 
@@ -142,8 +142,9 @@ async fn retained_roots(
     }
     // Original scoped grants are authoritative even when no current card or
     // script store shows the reference. The scan includes old fork prefixes.
-    let grant_rows =
-        store.plugin_entries_everywhere(heiko_tools::ui::NAME).await?;
+    let grant_rows = store
+        .plugin_entries_everywhere(heiko_tools::ui::NAME)
+        .await?;
     let mut grants = Vec::new();
     for (stored_run, body) in grant_rows {
         let value: Value = serde_json::from_str(&body).with_context(|| {
@@ -210,9 +211,9 @@ mod tests {
     };
 
     use hegel::{TestCase, generators as gs};
-    use serde_json::json;
     use heiko_artifacts::{Encoding, Error};
     use heiko_store::{Entry, NewRun, Status, TurnUsage};
+    use serde_json::json;
     use tokio_util::sync::CancellationToken;
 
     use super::*;

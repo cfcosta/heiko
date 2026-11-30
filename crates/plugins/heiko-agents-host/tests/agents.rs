@@ -18,13 +18,13 @@ use std::{
     },
 };
 
-use serde_json::{Value, json};
 use heiko_agents::{Act, Settings, Status, event::Message};
 use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
-use heiko_testing::block_on_io;
 use heiko_net::secrets::SecretStore;
+use heiko_testing::block_on_io;
 use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
 use heiko_vcs_host::{Identity, ProjectRepo};
+use serde_json::{Value, json};
 
 /// 2026-10-12T08:00:00Z, a Monday, in UTC.
 const MONDAY_EIGHT: i64 = 1_791_792_000;
@@ -108,8 +108,9 @@ struct Host {
     /// Optional override for `heiko.agent-policy`: `None` uses the built-in
     /// plugin, `Some(None)` disables it (fail-closed), `Some(Some(p))` injects
     /// a custom or failing policy.
-    policy_override:
-        Mutex<Option<Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>>>>,
+    policy_override: Mutex<
+        Option<Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>>>,
+    >,
 }
 
 impl Host {
@@ -1410,11 +1411,9 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
 
     let files =
         built_in::files(heiko_luau_plugins::names::AGENTS_TOOLS).unwrap();
-    let loaded = block_on_io(load(
-        heiko_luau_plugins::names::AGENTS_TOOLS,
-        files,
-    ))
-    .unwrap();
+    let loaded =
+        block_on_io(load(heiko_luau_plugins::names::AGENTS_TOOLS, files))
+            .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let registry = Registry::at(
         dir.path().to_path_buf(),
@@ -1762,7 +1761,12 @@ impl AgentsLifecycleMachine {
         let tokens =
             tc.draw(hegel::generators::sampled_from(vec![200u64, 500, 1_000]));
         let now = self.now();
-        self.fixture.host.charges.lock().unwrap().push((now, tokens));
+        self.fixture
+            .host
+            .charges
+            .lock()
+            .unwrap()
+            .push((now, tokens));
         self.charged_today += tokens;
     }
 
@@ -1796,13 +1800,14 @@ impl AgentsLifecycleMachine {
 
         let turns = self.fixture.turns();
         if should_try && !self.refuse {
-            assert_eq!(turns.len(), before + 1, "expected turn delivery at {now}");
+            assert_eq!(
+                turns.len(),
+                before + 1,
+                "expected turn delivery at {now}"
+            );
             let events = heard(&turns[before]);
-            let expected: Vec<String> = self
-                .queue
-                .drain(..)
-                .map(|(_, payload)| payload)
-                .collect();
+            let expected: Vec<String> =
+                self.queue.drain(..).map(|(_, payload)| payload).collect();
             assert_eq!(events.len(), expected.len());
             for ((trig, data), want) in events.into_iter().zip(&expected) {
                 assert_eq!(trig, "hello");

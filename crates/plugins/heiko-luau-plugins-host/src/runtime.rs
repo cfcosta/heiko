@@ -14,27 +14,32 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use serde::Serialize;
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use heiko_ai::message::Usage;
 use heiko_codemode::{
     modules::Definition,
     result::{Failure, Item},
 };
+use heiko_decide::Decider;
 use heiko_luau::{Host, Options, Request, Source, ToolEntry};
 pub use heiko_luau::{ToolCall, ToolReply};
-use heiko_decide::Decider;
 use heiko_luau_plugins::{
     HEIKO_TEST_HEGEL_MODULE,
     HEIKO_TEST_MODULE,
     TestKind,
 };
+pub use heiko_ui_plugin::luau::{
+    MANIFEST,
+    Manifest,
+    PLUGIN,
+    Root,
+    long_string,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{Declaration, HEIKO_MODULE, TestResult};
-
-pub use heiko_ui_plugin::luau::{MANIFEST, Manifest, PLUGIN, Root, long_string};
 
 /// A folder's modules, by name: what its scripts run against.
 pub type Modules = BTreeMap<String, Definition>;
@@ -89,7 +94,8 @@ impl Files {
             paths.push((format!("src/{stem}.luau"), body.as_bytes().to_vec()));
         }
         for (stem, body) in &self.tests {
-            paths.push((format!("tests/{stem}.luau"), body.as_bytes().to_vec()));
+            paths
+                .push((format!("tests/{stem}.luau"), body.as_bytes().to_vec()));
         }
         if let Some(readme) = &self.readme {
             paths.push(("README.md".to_owned(), readme.as_bytes().to_vec()));
@@ -250,7 +256,10 @@ impl Files {
         self.build_modules(&std)
     }
 
-    fn build_modules(&self, std_sources: &[(String, String)]) -> Result<Modules, String> {
+    fn build_modules(
+        &self,
+        std_sources: &[(String, String)],
+    ) -> Result<Modules, String> {
         let entry = self.entry().to_owned();
         let (file, module) = (entry.as_str(), self.root.module);
         let actor = Definition::new(
@@ -290,8 +299,7 @@ impl Files {
             BTreeMap::from([("heiko".to_owned(), heiko.version().to_owned())]);
         for name in self.libs.keys() {
             // `heiko`, and every part of it, are heiko's own.
-            if name == "heiko" || name.starts_with("heiko_") || name == module
-            {
+            if name == "heiko" || name.starts_with("heiko_") || name == module {
                 return Err(format!("src/{name}.luau: `{name}` is taken"));
             }
         }
@@ -316,8 +324,10 @@ impl Files {
                     left.join(", ")
                 ));
             };
-            let mut deps =
-                BTreeMap::from([("heiko".to_owned(), heiko.version().to_owned())]);
+            let mut deps = BTreeMap::from([(
+                "heiko".to_owned(),
+                heiko.version().to_owned(),
+            )]);
             for dep in required(source, &self.libs) {
                 deps.insert(dep.clone(), versions[&dep].clone());
             }
@@ -387,7 +397,9 @@ pub fn std_parts() -> Result<Arc<[(String, String)]>, String> {
     let stamps: Vec<Option<std::time::SystemTime>> = paths
         .iter()
         .map(|(_, path)| {
-            std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
+            std::fs::metadata(path)
+                .ok()
+                .and_then(|meta| meta.modified().ok())
         })
         .collect();
     {
@@ -917,8 +929,9 @@ impl Reach for WithFiles {
 /// The folder of `plugin`'s package, when it is one of heiko's own: what
 /// `uses.files`' `package` names. It blocks, once.
 pub fn package_dir(plugin: &str) -> Option<std::path::PathBuf> {
-    static FOUND: std::sync::OnceLock<Option<(std::path::PathBuf, Vec<String>)>> =
-        std::sync::OnceLock::new();
+    static FOUND: std::sync::OnceLock<
+        Option<(std::path::PathBuf, Vec<String>)>,
+    > = std::sync::OnceLock::new();
     let (dir, listed) = FOUND
         .get_or_init(|| {
             let dir = heiko_luau_plugins::packages::find().ok()?;
@@ -1033,24 +1046,31 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
                 (!declaration.hooks.agent_policy)
                     .then_some("an `agent_policy` table")
             }
-            s if s == heiko_ui_plugin::forge::FORGE.name() => match &declaration
-                .forge
-            {
-                None => Some("a `forge` table"),
-                Some(forge)
-                    if [&forge.name, &forge.id, &forge.host, &forge.token]
+            s if s == heiko_ui_plugin::forge::FORGE.name() => {
+                match &declaration.forge {
+                    None => Some("a `forge` table"),
+                    Some(forge)
+                        if [
+                            &forge.name,
+                            &forge.id,
+                            &forge.host,
+                            &forge.token,
+                        ]
                         .iter()
                         .any(|field| field.is_empty()) =>
-                {
-                    Some("its `forge` table's `name`, `id`, `host` and `token`")
+                    {
+                        Some(
+                            "its `forge` table's `name`, `id`, `host` and `token`",
+                        )
+                    }
+                    Some(forge)
+                        if !declaration.uses.secrets.contains(&forge.token) =>
+                    {
+                        Some("its `token` named in `uses.secrets`")
+                    }
+                    Some(_) => None,
                 }
-                Some(forge)
-                    if !declaration.uses.secrets.contains(&forge.token) =>
-                {
-                    Some("its `token` named in `uses.secrets`")
-                }
-                Some(_) => None,
-            },
+            }
             s if s == heiko_ui_plugin::notify::NOTIFY.name() => {
                 (!declaration.hooks.notify).then_some("a `notify` hook")
             }
@@ -1215,8 +1235,10 @@ impl Loaded {
         };
         let logs = Arc::new(crate::mailbox::KeepLogs::default());
         let mailbox = crate::mailbox::Mailbox::new(actor, logs.clone());
-        self.call_on_mailbox(&mailbox, &logs, hook, input, context, reach, cancel)
-            .await
+        self.call_on_mailbox(
+            &mailbox, &logs, hook, input, context, reach, cancel,
+        )
+        .await
     }
 
     /// Calls `hook` against an existing `mailbox` and its `logs` collector so
@@ -1449,9 +1471,9 @@ impl TestOptions {
     /// Whether `file` or `name` matches `self.filter` (always true when no
     /// filter is set).
     pub fn matches(&self, file: &str, name: &str) -> bool {
-        self.filter.as_deref().is_none_or(|filter| {
-            file.contains(filter) || name.contains(filter)
-        })
+        self.filter
+            .as_deref()
+            .is_none_or(|filter| file.contains(filter) || name.contains(filter))
     }
 }
 
@@ -1550,9 +1572,7 @@ pub async fn run_all_with(
                 .await
             })
             .await
-            .unwrap_or_else(|why| {
-                (Value::Null, Some(Failed { why }))
-            })
+            .unwrap_or_else(|why| (Value::Null, Some(Failed { why })))
         }
     }))
     .await;
@@ -1887,9 +1907,9 @@ async fn run_property(
             .or(property.cases)
             .unwrap_or(CASES)
             .clamp(1, MOST_CASES),
-        seed: options
-            .seed
-            .unwrap_or_else(|| seed(&source.digest, &source.file, &property.name)),
+        seed: options.seed.unwrap_or_else(|| {
+            seed(&source.digest, &source.file, &property.name)
+        }),
     };
     progress.tell(Step::Began {
         file: &source.file,
@@ -1917,9 +1937,8 @@ async fn run_property(
             failed_at,
         });
     });
-    let driver = Arc::new(std::sync::Mutex::new(Driver::telling(
-        run, limit, on_case,
-    )));
+    let driver =
+        Arc::new(std::sync::Mutex::new(Driver::telling(run, limit, on_case)));
     let mut reaches = Reaches::none(&source.name);
     reaches.hegel = Some(driver.clone());
     let (_, failed) = self::run(
@@ -2512,10 +2531,9 @@ impl Host for PluginHost {
             }
             "time_parse" => {
                 let text = call.args["text"].as_str().unwrap_or_default();
-                return Ok(ToolReply::success(json!(heiko_clock::parse_local(
-                    &heiko_clock::SystemClock,
-                    text
-                ))));
+                return Ok(ToolReply::success(json!(
+                    heiko_clock::parse_local(&heiko_clock::SystemClock, text)
+                )));
             }
             _ => {}
         }
@@ -2673,9 +2691,8 @@ struct JobReaches {
     /// so `repo_store_*` targeting the same `Kv` shares its session instead
     /// of self-deadlocking.
     own_store: Option<(Arc<crate::store::Kv>, SessionRef)>,
-    sessions: tokio::sync::Mutex<
-        std::collections::BTreeMap<String, SessionRef>,
-    >,
+    sessions:
+        tokio::sync::Mutex<std::collections::BTreeMap<String, SessionRef>>,
 }
 
 impl JobReaches {
@@ -2811,8 +2828,10 @@ impl Executor {
     async fn host_for(
         &self,
         commands: &[crate::actor::Command],
-    ) -> Result<(Arc<PluginHost>, Option<SessionRef>, Option<Arc<JobReaches>>), String>
-    {
+    ) -> Result<
+        (Arc<PluginHost>, Option<SessionRef>, Option<Arc<JobReaches>>),
+        String,
+    > {
         let acquire_store = commands.iter().any(|c| needs_store(&c.op));
         let own_kv = if acquire_store && self.declaration.uses.store {
             self.store.as_ref().map(|store| store.0.clone())
@@ -2968,8 +2987,7 @@ impl Executor {
                     commands.len()
                 ));
             }
-            let leaf_count =
-                commands.iter().filter(|c| c.op != "all").count();
+            let leaf_count = commands.iter().filter(|c| c.op != "all").count();
             let used = total
                 .fetch_add(leaf_count, std::sync::atomic::Ordering::Relaxed)
                 + leaf_count;
@@ -2978,11 +2996,9 @@ impl Executor {
                     "`heiko.all` accepts at most {MAX_ALL_TOTAL} total commands across nested calls"
                 ));
             }
-            let answers = futures_util::future::join_all(
-                commands
-                    .iter()
-                    .map(|command| Box::pin(self.run_depth(command, depth + 1, total))),
-            )
+            let answers = futures_util::future::join_all(commands.iter().map(
+                |command| Box::pin(self.run_depth(command, depth + 1, total)),
+            ))
             .await;
             return crate::actor::Answer::of(json!(answers));
         }
@@ -3122,12 +3138,12 @@ mod tests {
                     json!({ "repo": "repo-a", "key": format!("a2_{round}"), "value": 2 }),
                 ),
             ];
-            let (r1, r2) = tokio::time::timeout(
-                Duration::from_secs(3),
-                async move { tokio::join!(e1.give(&b1), e2.give(&b2)) },
-            )
-            .await
-            .expect("AB-BA concurrent batches must not deadlock");
+            let (r1, r2) =
+                tokio::time::timeout(Duration::from_secs(3), async move {
+                    tokio::join!(e1.give(&b1), e2.give(&b2))
+                })
+                .await
+                .expect("AB-BA concurrent batches must not deadlock");
             r1.unwrap();
             r2.unwrap();
         }
@@ -3224,7 +3240,9 @@ mod tests {
         // When a clean top-level `require("target")` follows arbitrary
         // non-ASCII identifier/comment noise on a new line, it is extracted.
         let safe_comment = noise.replace(['\r', '\n'], " ");
-        let with_call = format!("{prefix}-- {safe_comment}\nlocal m = require(\"mod_a\")\n");
+        let with_call = format!(
+            "{prefix}-- {safe_comment}\nlocal m = require(\"mod_a\")\n"
+        );
         let found = requires(&with_call);
         assert!(found.contains("mod_a"), "missed require in {with_call:?}");
     }
@@ -3255,7 +3273,8 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let groups = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+        let groups =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
         let per_group =
             tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
         let total_leaves = groups * per_group;

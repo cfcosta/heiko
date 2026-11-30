@@ -162,7 +162,12 @@ impl Agents {
                 () = cancel.cancelled() => break,
                 read = self.read_stream(agent, trigger, kind, &mut failures, &mut retry) => read,
             };
-            self.0.streams.open.lock().expect("not poisoned").remove(&key);
+            self.0
+                .streams
+                .open
+                .lock()
+                .expect("not poisoned")
+                .remove(&key);
             if let Err(error) = read {
                 failures += 1;
                 eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
@@ -188,7 +193,12 @@ impl Agents {
                 () = tokio::time::sleep(wait) => {}
             }
         }
-        self.0.streams.open.lock().expect("not poisoned").remove(&key);
+        self.0
+            .streams
+            .open
+            .lock()
+            .expect("not poisoned")
+            .remove(&key);
         self.0.env.refresh();
     }
 

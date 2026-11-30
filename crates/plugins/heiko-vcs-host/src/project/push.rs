@@ -23,6 +23,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use futures_util::StreamExt as _;
+use heiko_ui_plugin::vcs::{Pushed, Remote, StackChange};
 use jj_lib::{
     backend::CommitId,
     commit::Commit,
@@ -46,7 +47,6 @@ use jj_lib::{
     settings::{SignBehavior, UserSettings},
 };
 use pollster::block_on;
-use heiko_ui_plugin::vcs::{Pushed, Remote, StackChange};
 
 use super::{ProjectRepo, commit, import_options, range};
 use crate::{

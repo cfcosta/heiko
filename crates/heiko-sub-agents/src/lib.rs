@@ -31,13 +31,6 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use serde_json::{Value, json};
-use statig::{
-    Outcome as Next,
-    Outcome::{Handled, Super, Transition},
-    blocking::{IntoStateMachineExt as _, StateMachine},
-    state_machine,
-};
 use heiko_agent::{
     agent::{Agent, AgentError, Outcome, Run, RunControl},
     error::ToolError,
@@ -45,12 +38,18 @@ use heiko_agent::{
     tool::{AgentTool, ExecutionMode, RunId, ToolCtx, ToolOutput},
 };
 use heiko_ai::responses::request::ReasoningEffort;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
-
 use heiko_ui_plugin::{
     sub_agent_policy::SubAgentConfig,
     vcs::{RunWorkspace, SPAWN, SpawnNotes},
 };
+use serde_json::{Value, json};
+use statig::{
+    Outcome as Next,
+    Outcome::{Handled, Super, Transition},
+    blocking::{IntoStateMachineExt as _, StateMachine},
+    state_machine,
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 /// What a call asks of its sub-agent's model. `None` keeps the
 /// caller's.
@@ -1052,7 +1051,8 @@ mod tests {
     fn prune_taken_caps_taken_children_and_never_drops_active_ones(
         tc: TestCase,
     ) {
-        let total = tc.draw(gs::integers::<usize>().min_value(1).max_value(120));
+        let total =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(120));
         let mut items: Vec<(usize, bool)> = Vec::with_capacity(total);
         let mut active_ids = Vec::new();
         let mut taken_ids = Vec::new();

@@ -14,11 +14,13 @@ mod history;
 mod tests;
 mod types;
 
+use heiko_agent::{event::LimitKind, tool::RunId};
 pub use heiko_ui_kit::{
     diff::{DiffKind, DiffLine},
     format::{clock, grouped, tokens, usd},
     theme::Tone,
 };
+use heiko_ui_plugin::vcs::LAND;
 pub use heiko_ui_plugin::{
     CallData,
     CallResult,
@@ -30,6 +32,8 @@ pub use heiko_ui_plugin::{
     summarize_args,
     vcs::LandingRecord,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 pub use types::{
     BranchCode,
     ChildKind,
@@ -63,18 +67,12 @@ pub use types::{
     user_words,
 };
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use heiko_agent::{
-    event::LimitKind,
-    tool::RunId,
-};
-use heiko_ui_plugin::vcs::LAND;
-
 pub use self::folding::FoldEffect;
-use self::events::lists_landing;
-use self::folding::Folding;
-use self::types::{LOG_LIMIT, first_line, line_count};
+use self::{
+    events::lists_landing,
+    folding::Folding,
+    types::{LOG_LIMIT, first_line, line_count},
+};
 
 /// One run, as the transcript, the inspector and the run list show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,7 +135,10 @@ pub struct RunView {
 
 impl RunView {
     /// Removes pending context-rewrite keys for plugins matching `drop`.
-    pub(crate) fn strip_pending_rewrites(&mut self, drop: impl Fn(&str) -> bool) {
+    pub(crate) fn strip_pending_rewrites(
+        &mut self,
+        drop: impl Fn(&str) -> bool,
+    ) {
         self.pending_rewrites.retain(|plugin, _| !drop(plugin));
     }
 
@@ -302,7 +303,10 @@ impl RunView {
         self.items.iter().find_map(|item| match item {
             Item::Tool(card)
                 if card.call_id == call_id
-                    || heiko_ui_plugin::nested_under(call_id, &card.call_id) =>
+                    || heiko_ui_plugin::nested_under(
+                        call_id,
+                        &card.call_id,
+                    ) =>
             {
                 Some(&**card)
             }
@@ -315,7 +319,10 @@ impl RunView {
         self.items.iter_mut().find_map(|item| match item {
             Item::Tool(card)
                 if card.call_id == call_id
-                    || heiko_ui_plugin::nested_under(call_id, &card.call_id) =>
+                    || heiko_ui_plugin::nested_under(
+                        call_id,
+                        &card.call_id,
+                    ) =>
             {
                 Some(&mut **card)
             }

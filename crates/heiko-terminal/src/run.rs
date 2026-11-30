@@ -354,17 +354,19 @@ impl Command {
                 let fd = master.try_clone()?;
                 // SAFETY: `fd` is an `OwnedFd` owned by the `AsyncFd` until
                 // dropped, so its descriptor stays open and unchanged.
-                let async_fd =
-                    unsafe { AsyncFd::register_with_interest(fd, Interest::WRITABLE) }
-                        .map_err(io::Error::from)?;
+                let async_fd = unsafe {
+                    AsyncFd::register_with_interest(fd, Interest::WRITABLE)
+                }
+                .map_err(io::Error::from)?;
                 Ok::<_, io::Error>(Input(Arc::new(async_fd)))
             })
             .transpose()?;
         // SAFETY: `master` is an `OwnedFd` the `AsyncFd` owns from here
         // on, so its descriptor stays open and the same until it drops.
-        let master =
-            unsafe { AsyncFd::register_with_interest(master, Interest::READABLE) }
-                .map_err(io::Error::from)?;
+        let master = unsafe {
+            AsyncFd::register_with_interest(master, Interest::READABLE)
+        }
+        .map_err(io::Error::from)?;
 
         const TERMINAL_QUEUE: usize = 256;
         let (to_terminal, from_reader) = std_mpsc::sync_channel(TERMINAL_QUEUE);
@@ -457,10 +459,7 @@ enum Feed {
     Exited(Option<ExitStatus>),
 }
 
-async fn send_feed(
-    tx: &std_mpsc::SyncSender<Feed>,
-    mut msg: Feed,
-) -> bool {
+async fn send_feed(tx: &std_mpsc::SyncSender<Feed>, mut msg: Feed) -> bool {
     loop {
         match tx.try_send(msg) {
             Ok(()) => return true,

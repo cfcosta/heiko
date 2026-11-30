@@ -22,11 +22,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jj_lib::lock::FileLock;
-use serde_json::json;
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
 use heiko_vcs_host::{Identity, ProjectRepo, Vcs, VcsPlugin};
+use jj_lib::lock::FileLock;
+use serde_json::json;
 
 use crate::common::{jj_cli, ops};
 
@@ -153,7 +153,10 @@ fn the_jj_cli_waits_while_heiko_holds_its_git_lock() {
         .spawn()
         .unwrap();
     wait_blocked(cli.id(), &git_lock(&main));
-    assert!(cli.try_wait().unwrap().is_none(), "jj ran under heiko's lock");
+    assert!(
+        cli.try_wait().unwrap().is_none(),
+        "jj ran under heiko's lock"
+    );
 
     drop(held);
     status.join().unwrap().unwrap();

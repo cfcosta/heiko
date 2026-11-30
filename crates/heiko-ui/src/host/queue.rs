@@ -9,13 +9,13 @@
 //! what may land now through a [`Main`], which the host implements on
 //! the repository and tests implement on a model.
 
+use heiko_ui_remote::queue::{MainConflicts, Waiting, conflicts_remain};
 use serde::{Deserialize, Serialize};
 use statig::{
     Outcome::{self, Handled, Super, Transition},
     blocking::StateMachine,
     state_machine,
 };
-use heiko_ui_remote::queue::{MainConflicts, Waiting, conflicts_remain};
 
 /// The plugin name the queue's records are stored under, on the main
 /// chat.

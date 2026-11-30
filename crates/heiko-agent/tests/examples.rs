@@ -11,9 +11,6 @@
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
 use heiko_agent::{
     agent::{Agent, AgentError, Input},
     event::{RunEvent, StopReason},
@@ -22,6 +19,9 @@ use heiko_agent::{
 use heiko_ai::message::{Message, UserContent};
 use heiko_store::RunKind;
 use heiko_testing::{block_on, scripted::ScriptedModel};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct Changes {

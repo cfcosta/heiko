@@ -12,7 +12,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
-use serde_json::{Map, Value, json};
 use heiko_ai::ws::proto::{
     continuation::Body,
     lane::{
@@ -29,6 +28,7 @@ use heiko_testing::generators::{
     lane::{LaneHistory, Turn, item, lane_history},
     text,
 };
+use serde_json::{Map, Value, json};
 
 /// What the server does with one request, drawn per request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::DefaultGenerator)]

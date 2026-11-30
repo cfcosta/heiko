@@ -86,10 +86,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
 
     /// Builds a [`FeedCursor`] for `seq` on this feed.
     pub fn cursor(&self, seq: u64) -> FeedCursor {
-        FeedCursor {
-            feed: self.id,
-            seq,
-        }
+        FeedCursor { feed: self.id, seq }
     }
 
     /// Numbers `body`; returns it, and the connections to send it to.

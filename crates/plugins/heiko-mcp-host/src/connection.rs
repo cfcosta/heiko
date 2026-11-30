@@ -22,9 +22,9 @@ use std::{
     time::Duration,
 };
 
+use heiko_ui_plugin::RepoLauncher;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ui_plugin::RepoLauncher;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 

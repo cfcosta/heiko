@@ -163,8 +163,7 @@ impl Batch {
         };
         let mut seen: std::collections::HashSet<&str> =
             std::collections::HashSet::new();
-        let mut stack: Vec<&str> =
-            starts.iter().map(Arc::as_ref).collect();
+        let mut stack: Vec<&str> = starts.iter().map(Arc::as_ref).collect();
         while let Some(node) = stack.pop() {
             if is_target(node) {
                 return true;

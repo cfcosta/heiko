@@ -267,7 +267,7 @@ IP-level rules need root (nftables) or a user-mode stack.
 
 - Per run, create one transient user scope (D-Bus
   `StartTransientUnit` on the user manager, or `systemd-run --user
---scope`) with `MemoryMax`, `TasksMax` and `CPUQuota`. Each `bash`
+  --scope`) with `MemoryMax`, `TasksMax` and `CPUQuota`. Each `bash`
   call's sandbox is started inside it, so limits cover the whole run.
   On this machine, 10 `systemd-run --user --scope` calls took 70 ms in
   total.
@@ -330,7 +330,7 @@ bwrap
   amd64 images, `--read-only-path` and `--masked-path` (experimental).
   `container exec` runs a command in a running container.
 - Network: containers attach to a vmnet network. `container network
-create --internal` makes a host-only network. A `--network none`
+  create --internal` makes a host-only network. A `--network none`
   mode is not in the command reference (unverified whether one
   exists). An allowlist would reuse the proxy approach, with the proxy
   reachable on the host-only network.

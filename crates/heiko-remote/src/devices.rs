@@ -344,9 +344,10 @@ impl Devices {
             ct_eq(stored.token_sha256.as_bytes(), hash.as_bytes())
                 && stored.replica == replica
         })?;
-        let last_seen = stored.device.last_seen.replace(
-            heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()),
-        );
+        let last_seen = stored
+            .device
+            .last_seen
+            .replace(heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()));
         let undo = Undo::Resume {
             id: stored.device.id.clone(),
             last_seen,
@@ -472,7 +473,9 @@ mod tests {
 
     fn contains_slice(haystack: &[u8], needle: &[u8]) -> bool {
         !needle.is_empty()
-            && haystack.windows(needle.len()).any(|window| window == needle)
+            && haystack
+                .windows(needle.len())
+                .any(|window| window == needle)
     }
 
     #[test]
@@ -582,9 +585,7 @@ mod tests {
     /// secret again only when nothing opened, closed or used a secret
     /// since; a code closed or replaced meanwhile stays so.
     #[hegel::test(test_cases = 300)]
-    fn a_pairing_put_back_reopens_only_its_own_secret(
-        tc: hegel::TestCase,
-    ) {
+    fn a_pairing_put_back_reopens_only_its_own_secret(tc: hegel::TestCase) {
         let turns = tc.draw(
             hegel::generators::vecs(hegel::generators::sampled_from(vec![
                 Turn::Open,
@@ -626,8 +627,11 @@ mod tests {
                 }
                 Turn::Pair => {
                     let Some(secret) = &shown else { continue };
-                    let made =
-                        devices.pair(secret.as_str(), "Pixel", ReplicaId::random());
+                    let made = devices.pair(
+                        secret.as_str(),
+                        "Pixel",
+                        ReplicaId::random(),
+                    );
                     assert_eq!(made.is_ok(), open.as_ref() == Some(secret));
                     if let Ok((.., undo)) = made {
                         for (_, used) in &mut paired {

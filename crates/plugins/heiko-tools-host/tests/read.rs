@@ -10,8 +10,6 @@ use std::io::Cursor;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hegel::{TestCase, generators as gs};
-use image::{DynamicImage, ImageFormat, RgbImage};
-use serde_json::{Value, json};
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
@@ -23,6 +21,8 @@ use heiko_tools_host::{
     read::Read,
     truncate::{Limit, MAX_BYTES, MAX_LINES, truncate_head},
 };
+use image::{DynamicImage, ImageFormat, RgbImage};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::common;

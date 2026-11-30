@@ -20,7 +20,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use heiko_agents::{Settings, Trigger, event::Message};
 use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
@@ -32,6 +31,7 @@ use heiko_ui_plugin::{
     registry::HostFuture,
 };
 use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 const URI: &str = "ci://heiko-agent/main";

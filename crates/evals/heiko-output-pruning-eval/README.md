@@ -81,7 +81,7 @@ TYPESAFE_API_KEY=… cargo run -p heiko-output-pruning-eval -- \
 | ------------------ | ----------------------------------------------------------------- |
 | `--workload NAME`  | Only these workloads (repeat, or comma-separated)                 |
 | `--seeds N`        | Seeds 0 to N-1 of each workload (default 1)                       |
-| `--budget-usd USD` | Stop once the decider's spend passes this                                 |
+| `--budget-usd USD` | Stop once the decider's spend passes this                         |
 | `--json PATH`      | Also write every trial and summary to `PATH`                      |
 | `--whole`          | `exec_command` returns every output whole, with no truncation     |
 | `--work DIR`       | Where archives go (default: a temp directory, removed afterwards) |

@@ -79,7 +79,8 @@ impl ArtifactsMachine {
                 assert_eq!(range.complete, offset == 0);
                 break;
             }
-            let next = range.next_offset.expect("non-eof range has next_offset");
+            let next =
+                range.next_offset.expect("non-eof range has next_offset");
             assert!(next > offset, "progress: {next} <= {offset}");
             assert!(!range.complete);
             offset = next;
@@ -100,8 +101,10 @@ impl ArtifactsMachine {
                 // Valid UTF-8 including multi-byte characters.
                 let units = ["a", "é", "語", "🦀", "\n", " "];
                 let picks: Vec<usize> = tc.draw(
-                    gs::vecs(gs::integers::<usize>().max_value(units.len() - 1))
-                        .max_size(24),
+                    gs::vecs(
+                        gs::integers::<usize>().max_value(units.len() - 1),
+                    )
+                    .max_size(24),
                 );
                 picks
                     .into_iter()
@@ -110,7 +113,10 @@ impl ArtifactsMachine {
             }
             1 => {
                 // Arbitrary binary bytes within single-artifact quota.
-                tc.draw(gs::vecs(gs::integers::<u8>()).max_size(MAX_ARTIFACT as usize))
+                tc.draw(
+                    gs::vecs(gs::integers::<u8>())
+                        .max_size(MAX_ARTIFACT as usize),
+                )
             }
             2 => {
                 // Deliberately exceeds `max_artifact_bytes`.
@@ -135,7 +141,8 @@ impl ArtifactsMachine {
                 matches!(res, Err(Error::ArtifactTooLarge)),
                 "expected ArtifactTooLarge for len={len}, got {res:?}"
             );
-        } else if len > self.quotas.total_bytes.saturating_sub(self.live_bytes) {
+        } else if len > self.quotas.total_bytes.saturating_sub(self.live_bytes)
+        {
             assert!(
                 matches!(res, Err(Error::TotalQuotaExceeded)),
                 "expected TotalQuotaExceeded for len={len}, live={}; got {res:?}",
@@ -166,7 +173,8 @@ impl ArtifactsMachine {
         };
         // UTF-8 reads need at least 4 bytes per chunk to fit any 4-byte emoji.
         let min_chunk = if use_utf8 { 4 } else { 1 };
-        let chunk = tc.draw(gs::integers::<u32>().min_value(min_chunk).max_value(64));
+        let chunk =
+            tc.draw(gs::integers::<u32>().min_value(min_chunk).max_value(64));
         let actual = self.read_whole(artifact, encoding, chunk);
         assert_eq!(&actual, expected);
     }

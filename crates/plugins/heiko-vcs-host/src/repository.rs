@@ -621,7 +621,11 @@ impl vcs::Repository for JjRepository {
             Ok(self
                 .project
                 .run(move |project| {
-                    project.commit_folder_on_trunk(&folder, &files, &description)
+                    project.commit_folder_on_trunk(
+                        &folder,
+                        &files,
+                        &description,
+                    )
                 })
                 .await?)
         })

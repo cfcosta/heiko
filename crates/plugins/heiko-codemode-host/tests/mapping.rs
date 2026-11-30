@@ -2,13 +2,13 @@
 //! gets from a tool's result, and the namespaces a script waits for.
 
 use hegel::generators as gs;
-use serde_json::{Value, json};
 use heiko_agent::tool::{ToolError, ToolOutput};
 use heiko_ai::message::{ImageContent, InputBlock, TextContent};
 use heiko_codemode_host::{
     ToolReply,
     plugin::{Wanted, script_reply, wanted},
 };
+use serde_json::{Value, json};
 
 /// One block of a tool's output.
 #[derive(Debug, Clone)]

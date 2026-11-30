@@ -4,12 +4,12 @@
 //! The phone's remote fills it in as it connects, through
 //! [`Workspace::update_pairing`](crate::Workspace::update_pairing).
 
+use heiko_remote::{Address, Fingerprint, PairingSecret};
 use statig::{
     Outcome::{self, Handled, Super, Transition},
     blocking::StateMachine,
     state_machine,
 };
-use heiko_remote::{Address, Fingerprint, PairingSecret};
 
 /// The screens of pairing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -10,7 +10,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator},
 };
-use serde_json::{Value, json};
 use heiko_mcp::config::{
     ConfigError,
     Exposure,
@@ -30,6 +29,7 @@ use heiko_mcp::config::{
     glob_matches,
     merge,
 };
+use serde_json::{Value, json};
 
 #[hegel::composite]
 fn exposure(tc: &TestCase) -> Exposure {

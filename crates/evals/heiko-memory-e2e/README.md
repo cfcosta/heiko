@@ -34,8 +34,8 @@ The arms (`arm::Arm`) are what the second run knows of the first:
 | `none`               | nothing                                                        |
 | `memory_md`          | the agent keeps `MEMORY.md`, and the second run starts with it |
 | `transcripts`        | the best matches of a search over the first run's transcript   |
-| `memory`             | heiko-memory, consolidation off                                  |
-| `memory_consolidate` | heiko-memory with its pass after each run, as the app runs it    |
+| `memory`             | heiko-memory, consolidation off                                |
+| `memory_consolidate` | heiko-memory with its pass after each run, as the app runs it  |
 
 Each arm's agent is built as heiko-ui builds one (the coding tools on the
 repository, compaction, the memory plugin), less what needs the app:
@@ -68,10 +68,10 @@ cargo run --release -p heiko-memory-e2e -- --trials 3
 | `--arm NAME`       | Only these arms (repeat, or comma-separated)                    |
 | `--variant NAME`   | `stable` or `changed` (default: both)                           |
 | `--trials N`       | Repetitions of each scenario, variant and arm (default 1)       |
-| `--model ID`       | The model (default `gpt-5.5`, heiko-ui's)                         |
+| `--model ID`       | The model (default `gpt-5.5`, heiko-ui's)                       |
 | `--budget-usd USD` | Stop once this much is spent                                    |
 | `--json PATH`      | Also write every trial and summary to `PATH`                    |
-| `--chatgpt ID`     | Use this ChatGPT account's plan, from heiko's sign-ins            |
+| `--chatgpt ID`     | Use this ChatGPT account's plan, from heiko's sign-ins          |
 | `--max-turns N`    | Turns a run may take (default 40)                               |
 | `--work DIR`       | Where trial repositories are made (default: the temp directory) |
 | `--list`           | List the scenarios and arms, and exit                           |

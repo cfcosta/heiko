@@ -38,10 +38,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "/goal",
-    "act"
-  ],
+  "actions": ["/goal", "act"],
   "events": [],
   "fills": [],
   "compaction": null,

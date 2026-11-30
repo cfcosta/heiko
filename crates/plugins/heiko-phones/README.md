@@ -10,9 +10,9 @@ What crosses to phones, and what a phone may ask, are the kernel's
 `heiko.app` service (`heiko_ui_plugin::app::App`), so it carries nothing a
 phone may not have.
 
-| Module   | What it holds                                                                    |
-| -------- | -------------------------------------------------------------------------------- |
-| `lib`    | The UI half: `PhonesData`, `Act`, the Phones page and its entry under every tree  |
+| Module   | What it holds                                                                      |
+| -------- | ---------------------------------------------------------------------------------- |
+| `lib`    | The UI half: `PhonesData`, `Act`, the Phones page and its entry under every tree   |
 | `bridge` | `Phones`: the server, the pairing code, the settings in `~/.config/heiko/phones`   |
 | `half`   | The host half: makes `Phones` from the host's window and starts it as heiko starts |
 

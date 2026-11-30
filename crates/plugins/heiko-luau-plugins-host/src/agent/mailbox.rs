@@ -3,12 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
-use heiko_agent::{
-    plugin::PluginCtx,
-    tool::RunId,
-};
+use heiko_agent::{plugin::PluginCtx, tool::RunId};
 use heiko_ai::message::{AssistantMessage, Message};
+use serde_json::{Value, json};
 
 use super::{
     Active,
@@ -33,7 +30,10 @@ use crate::{
 };
 
 impl Inner {
-    pub(super) fn run_state(&self, run: &RunId) -> Arc<tokio::sync::Mutex<RunState>> {
+    pub(super) fn run_state(
+        &self,
+        run: &RunId,
+    ) -> Arc<tokio::sync::Mutex<RunState>> {
         self.runs
             .lock()
             .expect("not poisoned")
@@ -68,7 +68,10 @@ impl Inner {
     /// What `ctx.files` and `ctx.blobs` reach for `active`, with
     /// `uses.files`: its folders, the run's workspace, its package when it
     /// is one of heiko's own, and its blobs in the run's repository.
-    pub(super) fn files_of(&self, active: &Active) -> Option<Arc<crate::files::Files>> {
+    pub(super) fn files_of(
+        &self,
+        active: &Active,
+    ) -> Option<Arc<crate::files::Files>> {
         let uses = &active.loaded.declaration.uses;
         if uses.files.is_empty() {
             return None;
@@ -175,10 +178,9 @@ impl Inner {
             })
         };
         match self.files_of(active) {
-            Some(files) => Arc::new(crate::runtime::WithFiles {
-                reach: base,
-                files,
-            }),
+            Some(files) => {
+                Arc::new(crate::runtime::WithFiles { reach: base, files })
+            }
             None => base,
         }
     }
@@ -503,7 +505,9 @@ impl Inner {
                     Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
                 })
                 .await
-                .map_err(|error| format!("the plugin's VM stopped: {error}"))??
+                .map_err(|error| {
+                    format!("the plugin's VM stopped: {error}")
+                })??
             }
             None => Mailbox::new(actor, keep),
         };
@@ -632,12 +636,12 @@ impl Inner {
             }
             (prepared, last_views)
         };
-        let outcomes = futures_util::future::join_all(prepared.into_iter().map(
-            |(active, ready)| async move {
+        let outcomes = futures_util::future::join_all(
+            prepared.into_iter().map(|(active, ready)| async move {
                 let outcome = ready.run(active, &Hook::View).await;
                 (active, outcome)
-            },
-        ))
+            }),
+        )
         .await;
         let mut records = Vec::new();
         let mut state = shared.lock().await;
@@ -675,8 +679,7 @@ impl Inner {
             state
                 .drawn
                 .insert(name.clone(), active.loaded.digest.clone());
-            if self.off(&state, &name)
-                || !active.loaded.declaration.hooks.view
+            if self.off(&state, &name) || !active.loaded.declaration.hooks.view
             {
                 return None;
             }
@@ -718,9 +721,8 @@ impl Inner {
         ctx: &PluginCtx,
         place: Option<&str>,
     ) {
-        if let Some(body) = self
-            .draw_record_unlocked(active, shared, ctx, place)
-            .await
+        if let Some(body) =
+            self.draw_record_unlocked(active, shared, ctx, place).await
         {
             ctx.publish_all(&[body]).await;
         }
@@ -882,10 +884,10 @@ fn should_publish_view(
 /// Serializes `record` as a JSON value, placed at `place` when given.
 fn record_body(record: &Record, place: Option<&str>) -> Value {
     match place {
-        Some(place) => serde_json::to_value(heiko_ui_plugin::placed(
-            record, place,
-        ))
-        .unwrap_or_default(),
+        Some(place) => {
+            serde_json::to_value(heiko_ui_plugin::placed(record, place))
+                .unwrap_or_default()
+        }
         None => serde_json::to_value(record).unwrap_or_default(),
     }
 }
@@ -910,7 +912,8 @@ impl Keep for RunKeep {
             journal.open = true;
             (opens, std::mem::take(&mut journal.pending))
         };
-        let mut batch = Vec::with_capacity(taken.len() + usize::from(opens.is_some()));
+        let mut batch =
+            Vec::with_capacity(taken.len() + usize::from(opens.is_some()));
         if let Some(model) = opens {
             batch.push(record_body(
                 &Record::Checkpoint {
@@ -977,8 +980,11 @@ impl Keep for RunKeep {
             ));
             match drawn {
                 Some(Ok(view)) => {
-                    if should_publish_view(&self.last_views, &self.plugin, &view)
-                    {
+                    if should_publish_view(
+                        &self.last_views,
+                        &self.plugin,
+                        &view,
+                    ) {
                         batch.push(record_body(
                             &Record::View {
                                 plugin: plugin(),
@@ -989,7 +995,8 @@ impl Keep for RunKeep {
                     }
                 }
                 Some(Err(error)) => {
-                    let turned_off = count_failure(&self.failures, &self.plugin);
+                    let turned_off =
+                        count_failure(&self.failures, &self.plugin);
                     batch.push(record_body(
                         &Record::Error {
                             plugin: plugin(),

@@ -10,8 +10,6 @@ use hegel::{
     generators as gs,
     generators::{Generator as _, PrintableGenerator},
 };
-use regex::Regex;
-use serde_json::json;
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_memory_e2e::{
@@ -30,6 +28,8 @@ use heiko_memory_e2e::{
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_tools_host::{path::Root, plugin::CodingTools};
+use regex::Regex;
+use serde_json::json;
 
 /// Turns of tool calls then a last answer: a run's figures are its
 /// responses, its calls, and the usage and cost the model reported.

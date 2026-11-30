@@ -13,8 +13,6 @@ use std::{
 
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
-use sqlx::Connection;
 use heiko_agent::{
     agent::{Agent, AgentError},
     error::ToolError,
@@ -23,6 +21,8 @@ use heiko_agent::{
 use heiko_ai::message::Message;
 use heiko_store::{Entry, Status};
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
+use serde_json::{Value, json};
+use sqlx::Connection;
 
 static CASE: AtomicUsize = AtomicUsize::new(0);
 
@@ -268,7 +268,8 @@ fn a_run_whose_ending_could_not_be_stored_sends_no_run_end() {
         {
             let mut events = run.events();
             while let Some(event) = events.next().await {
-                if let heiko_agent::event::RunEvent::RunEnd { stop, .. } = event {
+                if let heiko_agent::event::RunEvent::RunEnd { stop, .. } = event
+                {
                     ends.push(stop);
                 }
             }

@@ -28,7 +28,10 @@ fn one_path_at_a_time_in_order() {
             async move { drop(lock(&link).await) }
         });
         tokio::time::sleep(Duration::from_millis(10)).await;
-        assert!(!waiter.is_finished(), "symlink and target must share a lock");
+        assert!(
+            !waiter.is_finished(),
+            "symlink and target must share a lock"
+        );
         drop(held);
         waiter.await.unwrap();
 

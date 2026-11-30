@@ -290,8 +290,11 @@ impl<S: DotStore> Causal<S> {
 
 impl<S: DotStore> JoinSemilattice for Causal<S> {
     fn join(&mut self, other: Self) {
-        self.store
-            .join_with_context(&self.context, other.store, &other.context);
+        self.store.join_with_context(
+            &self.context,
+            other.store,
+            &other.context,
+        );
         self.context.join(&other.context);
     }
 }

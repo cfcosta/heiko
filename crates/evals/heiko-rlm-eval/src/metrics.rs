@@ -2,12 +2,12 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use serde::Serialize;
 use heiko_agent::{
     agent::{AgentError, Outcome},
     event::{RunEvent, StopReason},
 };
 use heiko_ai::message::Usage;
+use serde::Serialize;
 
 use crate::{
     arm::Arm,

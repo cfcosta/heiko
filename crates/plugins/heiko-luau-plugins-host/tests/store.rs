@@ -12,12 +12,12 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::{
     runtime::{Context, Files, Hook, NoReach, StoreRef, load},
     store::{Fuse, Kv, Stores},
 };
 use heiko_testing::block_on_io;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// One write of a session.
@@ -103,8 +103,17 @@ fn a_store_holds_what_its_committed_sessions_wrote(tc: TestCase) {
 /// wildcards `%` and `_`, the separator, and letters in both cases.
 #[hegel::composite]
 fn odd_key(tc: &TestCase, max: usize) -> String {
-    let pieces: Vec<&str> =
-        vec!["a", "A", "/", "%", "_", "\0", "\u{e9}", "e\u{301}", "\u{1d11e}"];
+    let pieces: Vec<&str> = vec![
+        "a",
+        "A",
+        "/",
+        "%",
+        "_",
+        "\0",
+        "\u{e9}",
+        "e\u{301}",
+        "\u{1d11e}",
+    ];
     let pieces: Vec<&str> =
         tc.draw(gs::vecs(gs::sampled_from(pieces)).max_size(max));
     pieces.concat()

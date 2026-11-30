@@ -68,8 +68,10 @@ fn check_passes_on_the_source_tree_and_says_what_each_reaches() {
     let said = text(&output);
     assert!(said.contains("tools: word_count"), "{said}");
     assert!(said.contains("reaches: the `read` tool"), "{said}");
-    let output =
-        heiko_plugin(&["check", "--json", example.to_str().unwrap()], &source());
+    let output = heiko_plugin(
+        &["check", "--json", example.to_str().unwrap()],
+        &source(),
+    );
     let found: serde_json::Value =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(found[0]["name"], "word-count");
@@ -108,8 +110,11 @@ fn check_fails_loudly_on_a_broken_folder() {
     fs::remove_dir_all(dir.join("not-listed")).unwrap();
 
     // A built-in does not load.
-    fs::write(dir.join("heiko-goal/src/plugin.luau"), "return heiko.plugin {")
-        .unwrap();
+    fs::write(
+        dir.join("heiko-goal/src/plugin.luau"),
+        "return heiko.plugin {",
+    )
+    .unwrap();
     let output = check(&dir);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(text(&output).contains("heiko-goal"), "{}", text(&output));

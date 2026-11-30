@@ -376,7 +376,10 @@ fn confined_root_rejects_home_parent_absolute_and_symlink_escapes() {
     }
 
     let ok = root.resolve_checked("sub/ok.txt").unwrap();
-    assert_eq!(ok, std::fs::canonicalize(workspace.join("sub/ok.txt")).unwrap());
+    assert_eq!(
+        ok,
+        std::fs::canonicalize(workspace.join("sub/ok.txt")).unwrap()
+    );
     let new_file = root.resolve_checked("sub/brand-new.txt").unwrap();
     assert!(new_file.starts_with(std::fs::canonicalize(&workspace).unwrap()));
 }

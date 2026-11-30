@@ -11,9 +11,9 @@
 use std::collections::HashSet;
 
 use hegel::{TestCase, extras::serde_json as json_gs, generators as gs};
-use serde_json::{Map, Value, json};
 use heiko_agent::schema::{inline_refs, strip_nulls_for_optional, to_strict};
 use heiko_testing::generators;
+use serde_json::{Map, Value, json};
 
 // =============================================================================
 // Test-only oracles

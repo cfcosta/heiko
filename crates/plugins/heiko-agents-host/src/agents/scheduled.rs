@@ -3,8 +3,6 @@
 //! queue rather than in its `src/agent.luau`. Validation and next-due
 //! calculation are delegated to `heiko.agent-policy`.
 
-use serde::Deserialize;
-use serde_json::json;
 use heiko_agents::{
     Scheduled,
     When,
@@ -15,6 +13,8 @@ use heiko_ui_plugin::agent_policy::{
     ScheduleEvalInput,
     ValidatedWhen,
 };
+use serde::Deserialize;
+use serde_json::json;
 
 use super::{Agents, local_week};
 use crate::{NAME, clock};
@@ -138,8 +138,7 @@ impl Agents {
                          cancel some first"
                     ));
                 }
-                kept.scheduled
-                    .insert(validated.name, scheduled.clone());
+                kept.scheduled.insert(validated.name, scheduled.clone());
                 Ok(Made {
                     scheduled,
                     replaced,

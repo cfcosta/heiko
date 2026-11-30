@@ -444,7 +444,10 @@ pub fn new_agent_tree(form: &Form, servers: &[String], taken: bool) -> Node {
             json!({ "key": key, "value": value }),
         )
     };
-    let label = |text: &str| Node::Heading { text: text.into(), tone: Default::default() };
+    let label = |text: &str| Node::Heading {
+        text: text.into(),
+        tone: Default::default(),
+    };
     let suggested = form.suggested();
     let name = form.chosen_name();
     let mut page = vec![

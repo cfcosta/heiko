@@ -15,9 +15,9 @@ use common::{
     project_with,
     ready_child,
 };
-use serde_json::json;
-use heiko_testing::scripted::ScriptedModel;
 use heiko_sub_agents::{ChildModel, Ending, Spawn};
+use heiko_testing::scripted::ScriptedModel;
+use serde_json::json;
 
 use crate::common;
 

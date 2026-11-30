@@ -101,7 +101,7 @@ the transcript the model had seen when it made the call
    omissions are marked; the kept chunks, verbatim and in order; one
    `[N lines omitted]` for each run of dropped lines; and a footer
    naming the archive, `[full output: <path> (read or grep it if
-needed)]`. The archive is a new
+   needed)]`. The archive is a new
    file in the run's archive directory (`ctx.archive`) that only its
    owner can read.
 7. **Replaces** the result only when the rendered text is estimated at
@@ -429,20 +429,20 @@ output pruning's, the latter named `output_*`:
 | Setting                      | Default |                                                               |
 | ---------------------------- | ------- | ------------------------------------------------------------- |
 | `goal`                       | empty   | the task, else the user's last three prompts                  |
-| `keep_threshold`             | 0.5     | a Predicate at or above keeps                                      |
+| `keep_threshold`             | 0.5     | a Predicate at or above keeps                                 |
 | `preserve_recent`            | 6       | the newest messages pinned                                    |
 | `max_state_tokens`           | 25,000  | per state                                                     |
 | `max_request_tokens`         | 30,000  | per request                                                   |
 | `head_chars`                 | 300     | what stays of a cut result                                    |
 | `compact_at_percent`         | 60      | where a pass runs between turns                               |
 | `min_reduction_ratio`        | 0.25    | of the transcript                                             |
-| `cooldown_percent`           | 10      | of the window, between passes that asked the decider                  |
+| `cooldown_percent`           | 10      | of the window, between passes that asked the decider          |
 | `start_reserve_tokens`       | 16,384  | what a start keeps free                                       |
 | `window`                     | 0       | for a model the registry does not know; 0 is the model's      |
 | `output_enabled`             | `true`  |                                                               |
 | `output_min_tokens`          | 10,000  | the gate                                                      |
 | `output_chunk_lines`         | 20      | lines per chunk                                               |
-| `output_keep_threshold`      | 0.5     | a Predicate at or above keeps                                      |
+| `output_keep_threshold`      | 0.5     | a Predicate at or above keeps                                 |
 | `output_max_state_tokens`    | 25,000  | per state                                                     |
 | `output_max_request_tokens`  | 30,000  | per request                                                   |
 | `output_max_requests`        | 12      | per output                                                    |

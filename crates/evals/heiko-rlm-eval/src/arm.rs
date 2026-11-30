@@ -3,7 +3,6 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
-use serde::Serialize;
 use heiko_agent::{agent::Agent, limits::Limits};
 use heiko_ai::{
     llm::{Llm, LlmError, LlmSession},
@@ -12,6 +11,7 @@ use heiko_ai::{
 use heiko_codemode_host::{Codemode, inference_budget};
 use heiko_luau_plugins_host::agent::{Active, LuauPlugins};
 use heiko_tools_host::{path::Root, plugin::CodingTools};
+use serde::Serialize;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize,

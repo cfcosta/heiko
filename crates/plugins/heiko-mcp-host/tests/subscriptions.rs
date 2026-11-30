@@ -16,7 +16,6 @@ use std::{
 };
 
 use common::State as Fixture;
-use serde_json::Value;
 use heiko_mcp::config::{Origin, ServerConfig, Transport};
 use heiko_mcp_host::connection::{
     Connection,
@@ -25,6 +24,7 @@ use heiko_mcp_host::connection::{
     State,
     WatchError,
 };
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::common;

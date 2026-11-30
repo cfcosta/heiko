@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
+use heiko_store::{Status, Store, StoreError};
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},
     state_machine,
 };
-use heiko_store::{Status, Store, StoreError};
 use tokio::sync::Mutex;
 
 use crate::{agent::AgentError, tool::RunId};

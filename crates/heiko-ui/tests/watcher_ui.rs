@@ -11,7 +11,6 @@
 use std::sync::Arc;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use serde_json::{Value, json};
 use heiko_demo as demo;
 use heiko_luau_plugins_host::runtime::{Context, Hook, Loaded, NoReach, load};
 use heiko_ui_plugin::points::{self, AtAnchor, AtRun};
@@ -21,6 +20,7 @@ use heiko_ui_remote::{
     route::Route,
     update::HostUpdate,
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, VisualTestContext) {

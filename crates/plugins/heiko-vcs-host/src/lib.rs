@@ -66,6 +66,9 @@ pub use diff::MAX_DIFF_BYTES;
 pub use error::VcsError;
 pub use half::VcsHost;
 pub use heads::Head;
+use heiko_vcs::ui;
+// The shapes the tools return, from the interface half.
+pub use heiko_vcs::{ChangeInfo, Landing, TooLarge, details};
 pub use operations::{DESCRIPTION_PREFIX, HEIKO_OP_ATTRIBUTE, is_heikos};
 pub use ops::{
     Committed,
@@ -92,9 +95,6 @@ pub use run_workspace::{
     SUB_AGENTS_DO_NOT_LAND,
 };
 pub use session::MAX_NEW_FILE_SIZE;
-use heiko_vcs::ui;
-// The shapes the tools return, from the interface half.
-pub use heiko_vcs::{ChangeInfo, Landing, TooLarge, details};
 pub use vcs::{Identity, Vcs};
 
 /// What every tool returns when the run is cancelled before it starts.

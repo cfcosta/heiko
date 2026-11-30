@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{
     error::PluginError,
     event::RunEvent,
@@ -34,6 +33,7 @@ use heiko_ai::{
     },
     responses::request::ReasoningEffort,
 };
+use serde_json::{Value, json};
 
 use super::{
     LuauPlugins,
@@ -43,11 +43,7 @@ use super::{
     mailbox::in_conversation,
     tools::LiveTools,
 };
-use crate::{
-    NAME,
-    Record,
-    runtime::Hook,
-};
+use crate::{NAME, Record, runtime::Hook};
 
 /// Estimated tokens remaining after rewriting `before` into `after`,
 /// starting from `tokens`.
@@ -133,7 +129,8 @@ fn base64_decoded_len(data: &str) -> usize {
     if trimmed.is_empty() {
         return 0;
     }
-    let non_ws: usize = trimmed.bytes().filter(|b| !b.is_ascii_whitespace()).count();
+    let non_ws: usize =
+        trimmed.bytes().filter(|b| !b.is_ascii_whitespace()).count();
     let pad = trimmed
         .bytes()
         .rev()
@@ -399,10 +396,8 @@ impl Plugin for LuauPlugins {
         }
         let actives = self.0.active();
         self.0.warm_mailboxes(&actives, &shared, ctx).await;
-        let initial_views = self
-            .0
-            .draw_initial_views(&actives, &shared, ctx)
-            .await;
+        let initial_views =
+            self.0.draw_initial_views(&actives, &shared, ctx).await;
         ctx.publish_all(&initial_views).await;
         // What each plugin adds to what the run starts with; the
         // ones after it see it.
@@ -488,10 +483,8 @@ fn inherit(plan: &RunPlan, state: &mut RunState) {
         state.models.insert(plugin, kept);
     }
     {
-        let mut last = state
-            .last_views
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut last =
+            state.last_views.lock().unwrap_or_else(|e| e.into_inner());
         for (plugin, view) in heiko_luau_plugins::last_views(plan.records()) {
             last.insert(plugin, view);
         }
@@ -627,13 +620,7 @@ impl PluginRun for LuauRun {
                 let mut state = self.state.lock().await;
                 inner
                     .ready_hook(
-                        active,
-                        &hook,
-                        input,
-                        &mut state,
-                        ctx,
-                        reach,
-                        None,
+                        active, &hook, input, &mut state, ctx, reach, None,
                     )
                     .await
             };
@@ -771,7 +758,8 @@ impl PluginRun for LuauRun {
                 "text": text,
                 "truncated": truncated,
             });
-            if let Some(details) = output.details.as_ref().and_then(bounded_json)
+            if let Some(details) =
+                output.details.as_ref().and_then(bounded_json)
             {
                 input["details"] = details;
             }
@@ -957,9 +945,9 @@ impl PluginRun for LuauRun {
             if let Ok(effort) = serde_json::from_value::<ReasoningEffort>(
                 answer["effort"].clone(),
             ) {
-                return Ok(Some(
-                    heiko_agent::plugin::RequestPatch::reasoning(effort),
-                ));
+                return Ok(Some(heiko_agent::plugin::RequestPatch::reasoning(
+                    effort,
+                )));
             }
         }
         Ok(None)
@@ -1008,9 +996,7 @@ impl PluginRun for LuauRun {
                     state.text.push_str(delta);
                     None
                 }
-                RunEvent::ToolStart {
-                    call_id, tool, ..
-                } => {
+                RunEvent::ToolStart { call_id, tool, .. } => {
                     state.names.insert(call_id.clone(), tool.to_string());
                     None
                 }

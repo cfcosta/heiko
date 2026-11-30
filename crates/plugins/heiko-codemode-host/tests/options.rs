@@ -6,8 +6,8 @@
 //! | an unknown key fails with pi's message | exact text |
 
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_codemode_host::options::{self, Options};
+use serde_json::json;
 
 #[hegel::composite]
 fn options_value(tc: &TestCase) -> (Option<u64>, Option<u64>) {
@@ -104,11 +104,11 @@ fn options_line_errors() {
 
 #[hegel::test(test_cases = 150)]
 fn options_line_refuses_out_of_bound_limits(tc: TestCase) {
-    let over_tokens = tc.draw(
-        gs::integers::<u64>().min_value(options::MAX_OUTPUT_TOKENS + 1),
+    let over_tokens = tc
+        .draw(gs::integers::<u64>().min_value(options::MAX_OUTPUT_TOKENS + 1));
+    let input = format!(
+        "-- @options: {{\"max_output_tokens\": {over_tokens}}}\nreturn 1"
     );
-    let input =
-        format!("-- @options: {{\"max_output_tokens\": {over_tokens}}}\nreturn 1");
     assert!(options::parse(&input).is_err());
 
     let over_timeout =

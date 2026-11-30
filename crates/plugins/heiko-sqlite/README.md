@@ -7,10 +7,10 @@ plugin fills it from its half alone (`HostHalf::fill_early`).
 
 ## What it provides
 
-| Item         | What it is                                               |
-| ------------ | -------------------------------------------------------- |
+| Item         | What it is                                                 |
+| ------------ | ---------------------------------------------------------- |
 | `NAME`       | `"heiko-sqlite"`                                           |
-| `SqliteUi`   | The plugin's `UiPlugin`: its row on the Plugins screen   |
+| `SqliteUi`   | The plugin's `UiPlugin`: its row on the Plugins screen     |
 | `SqliteHost` | The `HostHalf`: fills `heiko.store` early (feature `host`) |
 
 ## How it fits

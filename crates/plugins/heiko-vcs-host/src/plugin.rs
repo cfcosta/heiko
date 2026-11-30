@@ -8,7 +8,6 @@
 use std::{path::Path, sync::Arc};
 
 use async_trait::async_trait;
-use serde_json::Value;
 use heiko_agent::{
     plugin::{
         Plugin,
@@ -21,6 +20,7 @@ use heiko_agent::{
     tool::{AgentTool, ToolOutput},
 };
 use heiko_ui_plugin::vcs::{ChangeKind, FileChange};
+use serde_json::Value;
 
 use crate::{
     tools::{

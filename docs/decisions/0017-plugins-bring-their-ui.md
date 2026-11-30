@@ -210,7 +210,7 @@ Manifest::new()
   `Link::page("rule").param("repo", r).param("rule", "R2")`, from the
   plugin's own name, or `Link::to("heiko-memory", "note")` across
   plugins. Every route a plugin adds is `Route::Plugin { plugin, page,
-params }`. It replaces `Route::Memory`, `Route::Constitution`,
+  params }`. It replaces `Route::Memory`, `Route::Constitution`,
   `Route::Plan` and `Route::Ledger`; back, history and the title bar
   treat it like any route. A link to a page that no registered plugin
   has resolves to nothing.

@@ -10,7 +10,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Deserialize, Serialize};
 use heiko_remote::{
     Address,
     Device,
@@ -24,6 +23,7 @@ use heiko_remote::{
     devices::SECRET_LIFETIME,
 };
 use heiko_ui_plugin::app::{App, Feed, Up};
+use serde::{Deserialize, Serialize};
 use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
 
 use crate::{Act, LocalAddress, Paired, PhonesData, ShownCode};
@@ -623,20 +623,17 @@ mod tests {
     /// The addresses a phone could reach, worked out plainly: each IPv4
     /// address not loopback once, as it first comes among Tailscale's,
     /// then as it first comes among the others.
-    fn reachable_by_hand(
-        interfaces: &[(IpAddr, String)],
-    ) -> Vec<LocalAddress> {
+    fn reachable_by_hand(interfaces: &[(IpAddr, String)]) -> Vec<LocalAddress> {
         let all = interfaces
             .iter()
             .filter(|(ip, _)| ip.is_ipv4() && !ip.is_loopback())
             .map(|(ip, name)| {
                 let ip = ip.to_string();
-                let label =
-                    if name.starts_with("tailscale") || tailscale(&ip) {
-                        "Tailscale".to_owned()
-                    } else {
-                        name.clone()
-                    };
+                let label = if name.starts_with("tailscale") || tailscale(&ip) {
+                    "Tailscale".to_owned()
+                } else {
+                    name.clone()
+                };
                 LocalAddress { ip, label }
             });
         let (first, rest): (Vec<_>, Vec<_>) =

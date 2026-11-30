@@ -10,9 +10,9 @@
 )]
 
 use hegel::{TestCase, generators as gs};
+use heiko_agent::schema::to_strict;
 use serde_json::{Map, Value, json};
 use support::Plugin;
-use heiko_agent::schema::to_strict;
 
 use super::support;
 

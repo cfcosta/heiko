@@ -1,11 +1,11 @@
 //! Constructing and hydrating [`RunView`] from stored messages and timelines.
 
-use serde_json::Value;
 use heiko_agent::{
     event::StopReason,
     tool::{RunId, ToolOutput},
 };
 use heiko_ai::message::{AssistantBlock, Message};
+use serde_json::Value;
 
 use super::{
     CallData,

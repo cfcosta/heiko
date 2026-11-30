@@ -7,8 +7,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde_json::Value;
 use heiko_agent::plugin::Plugin;
+use serde_json::Value;
 
 use crate::{
     Fold,

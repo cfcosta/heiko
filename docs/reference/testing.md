@@ -46,18 +46,18 @@ every test must meet. It covers:
 
 ## Tools
 
-| Tool                           | Use                                                                   |
-| ------------------------------ | --------------------------------------------------------------------- |
-| `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests     |
-| `cargo nextest`                | Test runner, locally and in CI                                        |
-| `heiko-testing`                  | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
-| `heiko_ui_plugin::testing`       | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `RepoValues`         |
-| `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation    |
-| `turmoil`                      | Deterministic simulated network and clock for the transport tests     |
-| `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                              |
-| `cargo mutants`                | Test strength on the core modules                                     |
-| `cargo sqlx prepare --check`   | The committed `.sqlx/` metadata matches the queries                   |
-| `trybuild`                     | Compile-fail tests for the public API                                 |
+| Tool                           | Use                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests         |
+| `cargo nextest`                | Test runner, locally and in CI                                            |
+| `heiko-testing`                | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue              |
+| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `RepoValues`             |
+| `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation        |
+| `turmoil`                      | Deterministic simulated network and clock for the transport tests         |
+| `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                                |
+| `cargo mutants`                | Test strength on the core modules                                         |
+| `cargo sqlx prepare --check`   | The committed `.sqlx/` metadata matches the queries                       |
+| `trybuild`                     | Compile-fail tests for the public API                                     |
 | `cargo bench`                  | Benchmarks: `heiko-ai` `transport` and `input`, `heiko-tools-host` `grep` |
 
 All of these are in the dev shell, except the crates, which come
@@ -92,15 +92,15 @@ None runs in CI; run them before and after a change on the hot path.
 
 ## Layers
 
-| Layer     | What it covers                                                                         | Harness                                                           |
-| --------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Property  | Pure logic: `ws::proto`, conversions, parsers, schema rewrites, truncation, cut points | Hegel; `tests/` for public APIs, `#[cfg(test)]` for private code  |
-| Model     | Stateful components: WebSocket pool and lanes, the store, the agent loop               | `#[hegel::state_machine]` against a simple in-memory model        |
-| Transport | The `ws::io` driver: pool, lanes and recovery over a WebSocket                         | turmoil simulation with `FakeOpenAi`; Hegel draws the faults      |
+| Layer     | What it covers                                                                         | Harness                                                             |
+| --------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Property  | Pure logic: `ws::proto`, conversions, parsers, schema rewrites, truncation, cut points | Hegel; `tests/` for public APIs, `#[cfg(test)]` for private code    |
+| Model     | Stateful components: WebSocket pool and lanes, the store, the agent loop               | `#[hegel::state_machine]` against a simple in-memory model          |
+| Transport | The `ws::io` driver: pool, lanes and recovery over a WebSocket                         | turmoil simulation with `FakeOpenAi`; Hegel draws the faults        |
 | Scripted  | Workflow behaviour: typed results, sub-agents, forks, limits, plugins                  | `ScriptedModel` + `heiko_store_sqlite::memory()`, generated scripts |
 | Live      | Sign-in, request shapes and prompt caching against the real endpoint                   | `heiko-ai`'s `chatgpt_probe` and `cache_probe` examples, by hand    |
-| API shape | Misuse of the public API does not compile                                              | `trybuild` compile-fail cases                                     |
-| Mutation  | Strength of the tests on the delta rule, the loop and the store                        | `cargo mutants`                                                   |
+| API shape | Misuse of the public API does not compile                                              | `trybuild` compile-fail cases                                       |
+| Mutation  | Strength of the tests on the delta rule, the loop and the store                        | `cargo mutants`                                                     |
 
 ## Choosing a property
 
@@ -160,7 +160,7 @@ fn delta_reconstructs_full_input(tc: TestCase) {
 | Cheap pure function                    | 500               |
 | Default                                | 100 (Hegel's own) |
 | Model test, or one that touches SQLite | 50–100            |
-| Filesystem (`heiko-tools`)               | 50                |
+| Filesystem (`heiko-tools`)             | 50                |
 | Nightly variant                        | from `hegel.toml` |
 
 A nightly variant is a second test with the same body,
@@ -434,7 +434,7 @@ also run in the nightly tier and under `cargo mutants`
 | Arguments changed by `before_tool` are validated again; invalid ones yield an error result and the tool never runs                                                                                                                    | Model        |
 | Limits: a run ends with `StopReason::Limit` if and only if a limit was exceeded after some turn, and child usage counts                                                                                                               | Model        |
 | A fork's transcript equals the parent's transcript up to the checkpoint, followed by the fork's own messages                                                                                                                          | Model        |
-| (`heiko-compaction`, Luau) Compaction cut point never falls between a tool call and its result, and never on a tool result                                                                                                              | Invariant    |
+| (`heiko-compaction`, Luau) Compaction cut point never falls between a tool call and its result, and never on a tool result                                                                                                            | Invariant    |
 | The kept suffix holds at least `keep_recent_tokens`, unless the whole transcript holds fewer or snapping past an oversized tool result moved the cut                                                                                  | Invariant    |
 | The token estimate never decreases when a message is appended                                                                                                                                                                         | Invariant    |
 | With no reported usage anywhere, the estimate is `chars / 4` over every message                                                                                                                                                       | Differential |
@@ -533,8 +533,8 @@ the CRDT sync of ADR 0047 fixes them.
 
 ### `heiko-ui`
 
-| Property                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Oracle |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Property                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Oracle |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | `plugins_model.rs` (state machine): heiko's plugins and three probes, a computer and one or two phones over the real feed and outbox. Clicks, sections, drafts, a goal, pages, the repository menu, picking who fills a slot two plugins can fill, phones dropping and coming back, and restarts. Each click reaches the plugin that drew it; each slot is filled by the person's pick, else the first in its declared order, in any registration order, on the host and on every device, and after a restart; views are built only for phones connected now; a restart from the stored records and saved UI state changes nothing; each plugin's part of a point is the same alone; the computer builds what it draws, and once everything arrives every phone shows what the computer shows and draws the trees it builds; the probes' buttons lie inside the window at their own width | Model  |
 
 It runs in about 6 s; its nightly twin (`nightly_slow`, 40 steps) in

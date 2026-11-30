@@ -357,9 +357,10 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
     let agent = Agent::new(client.clone()).name("coder");
     let root = tempfile::tempdir().unwrap().keep();
     let (host, mut events) = host_of(runtime, store, agent, &root);
-    let host = std::sync::Arc::new(
-        host.with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client))),
-    );
+    let host =
+        std::sync::Arc::new(host.with_provider(std::sync::Arc::new(
+            heiko_chatgpt::Over::new(client),
+        )));
 
     // More than half the window, and a last turn longer than what
     // compaction keeps.

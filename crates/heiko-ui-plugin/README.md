@@ -19,7 +19,7 @@ only through the registry.
 | `Manifest`, `Page`, `Point`             | Where the UI goes: pages, points a plugin declares, and contributions to points                                       |
 | `SlashCommand`                          | A composer command a plugin adds                                                                                      |
 | `Manifest::key`, `KeyAt`                | A key a plugin binds in the workspace, run in the repository the person is in                                         |
-| `points`                                | The points `heiko-ui` declares (`STATUS`, `CARD`, `TRANSCRIPT`, `SIDEBAR`, `ACTIVITY`, `SETUP`, …) and their contexts   |
+| `points`                                | The points `heiko-ui` declares (`STATUS`, `CARD`, `TRANSCRIPT`, `SIDEBAR`, `ACTIVITY`, `SETUP`, …) and their contexts |
 | `Registry`                              | The plugins, in order: `with` adds a UI half, `host` gives it its host half                                           |
 | `RunCtx`, `RepoCtx`, `HostCx`           | What a host half gets: the run, its repository, and the host's context                                                |
 | `RepoId`                                | A repository's own id, kept when its folder moves: what plugins key its data on                                       |
@@ -123,8 +123,8 @@ already has a host half.
 
 ## Features
 
-| Feature   | What it adds                                                                               |
-| --------- | ------------------------------------------------------------------------------------------ |
+| Feature   | What it adds                                                                                 |
+| --------- | -------------------------------------------------------------------------------------------- |
 | `testing` | `heiko_ui_plugin::testing`: `FakeRun`, `run_ctx`, `fold` and `RepoValues`, to test a UI half |
 
 Plugin crates turn it on in their dev-dependencies.

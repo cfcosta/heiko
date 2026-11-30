@@ -16,12 +16,12 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use jj_lib::secure_config::SecureConfig;
-use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
-use serde_json::json;
 use heiko_agent::{plugin::Plugin, tool::ToolCtx};
 use heiko_testing::{block_on_io, git::git};
 use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, Vcs, VcsPlugin};
+use jj_lib::secure_config::SecureConfig;
+use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
+use serde_json::json;
 
 /// A made-up person's environment: a home and a config directory,
 /// canonical, as jj sees them.

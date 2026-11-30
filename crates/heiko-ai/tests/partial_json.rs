@@ -6,9 +6,9 @@
 //! the re-chunking metamorphic relation, and pi's leniency rules.
 
 use hegel::{TestCase, generators as gs};
-use serde_json::Value;
 use heiko_ai::partial_json::{PartialJson, PartialJsonError};
 use heiko_testing::generators;
+use serde_json::Value;
 
 /// `sub` is a prefix-consistent snapshot of `full`: every key an object
 /// shows is in the final object with a `⊑` value, every array is no

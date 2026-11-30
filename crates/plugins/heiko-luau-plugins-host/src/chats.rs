@@ -6,9 +6,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use heiko_ui_plugin::Conversations;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use heiko_ui_plugin::Conversations;
 use tokio::sync::oneshot;
 
 /// Starts a new chat on `chats` from `heiko.cmd.chats.start` args (`{ repo?, text }`).
@@ -69,8 +69,9 @@ pub struct AllowRequest {
 
 impl AllowRequest {
     pub fn parse(args: &Value) -> Result<Self, String> {
-        serde_json::from_value(args.clone())
-            .map_err(|error| format!("`heiko.cmd.allow` is not an ask: {error}"))
+        serde_json::from_value(args.clone()).map_err(|error| {
+            format!("`heiko.cmd.allow` is not an ask: {error}")
+        })
     }
 }
 

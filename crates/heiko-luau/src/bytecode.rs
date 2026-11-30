@@ -54,8 +54,8 @@ mod tests {
         let source = "local function boom()\n    error('kaboom')\nend\nreturn { boom = boom }\n";
         let first = compile_module("test-version-valid-1", source)
             .expect("valid Luau compiles");
-        let second = compile_module("test-version-valid-1", source)
-            .expect("cached hit");
+        let second =
+            compile_module("test-version-valid-1", source).expect("cached hit");
         assert!(Arc::ptr_eq(&first, &second));
 
         let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default())

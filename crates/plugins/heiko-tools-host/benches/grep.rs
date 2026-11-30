@@ -20,9 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Value, json};
 use heiko_agent::tool::{AgentTool, ToolCtx};
 use heiko_tools_host::{grep::Grep, path::Root};
+use serde_json::{Value, json};
 
 const WORDS: &[&str] = &[
     "the",

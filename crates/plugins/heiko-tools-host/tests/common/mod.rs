@@ -1,7 +1,7 @@
 //! Helpers the tool tests share.
 
-use serde_json::Value;
 use heiko_agent::{tool::AgentTool, validation::ArgumentSchema};
+use serde_json::Value;
 
 /// `structured` is a result `tool`'s declared output schema accepts as
 /// it is: valid, and with nothing for the lenient coercion to change

@@ -476,7 +476,8 @@ fn decide_requests_reach_the_run_as_updates() {
 fn the_tool_description_follows_whether_there_is_a_decide() {
     use heiko_codemode::description::description;
     assert_eq!(Codemode::new(None).tool().description(), description(false));
-    let plugin = Codemode::new(Some(Arc::new(FakeDecider::predicates(|_| 0.5))));
+    let plugin =
+        Codemode::new(Some(Arc::new(FakeDecider::predicates(|_| 0.5))));
     assert_eq!(plugin.tool().description(), description(true));
 }
 

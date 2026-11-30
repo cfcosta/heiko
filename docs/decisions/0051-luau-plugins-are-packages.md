@@ -94,7 +94,7 @@ repository's plugin is a Broken row saying why:
 | `name`        | Equal to the folder's name, as `load` requires of a declaration's name now; a folder's rule is `plugin_test`'s |
 | `version`     | `MAJOR.MINOR.PATCH`, digits only, read by hand                                                                 |
 | `description` | Not empty, one line                                                                                            |
-| `entry`       | `src/<stem>.luau`, which exists; no `..`, no further folder; `<stem>` is not `heiko`                             |
+| `entry`       | `src/<stem>.luau`, which exists; no `..`, no further folder; `<stem>` is not `heiko`                           |
 
 `name` and `description` live only here. `heiko.plugin {}` and `heiko.agent {}`
 take neither, passing either is an error, and the host fills the
@@ -269,25 +269,25 @@ may misbehave with no error. The loading checks are about a broken folder
 
 ### What replaces each const
 
-| Now                                                                       | After                                                                                  |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `heiko_luau_plugins_host::BUILT_IN`, `&'static [BuiltIn]`, in rewrite order | `plugins/built-in.toml`, the order and what must be there                              |
-| `BuiltIn { name, files: &'static [...] }`                                 | `BuiltIn { name: String, files: Files }`, read at startup                              |
-| `Registry::with_built_in(&'static [BuiltIn])`                             | `with_built_in(Vec<Loaded>)`; `tests/registry.rs`'s const becomes a function           |
-| `Shared::built_in: &'static [BuiltIn]`                                    | `Vec<BuiltIn>`, and `reload`'s check of a taken name reads it                          |
-| `<plugin>::NAME`                                                          | `heiko_luau_plugins::names::{ASK, GOAL, ...}`, plain strings; not the list               |
-| `<plugin>::FILES`                                                         | `Files::read(find()?.join(name), PLUGIN)`                                              |
-| `Active::built_in(name)`, from `BUILT_IN`                                 | The same call, read from the listed folder; still `Result`                             |
-| `heiko_ask::DEMO_ASK`, `DEMO_NOTE`, `DEMO_REVIEW`, `DEMO_SWEEP`             | `fixtures/ask.json`, `note.json`, `review.json`, `sweep.json`                          |
-| `heiko_reasoning::DEMO_CHOSE`, `DEMO_KEPT`                                  | `fixtures/chose.json`, `kept.json`                                                     |
-| `heiko_goal::DEMO_WORKING`, `MET`, `STOPPED`, `TRIAGE`, `LANES`             | `fixtures/working.json`, `met.json`, `stopped.json`, `triage.json`, `lanes.json`       |
+| Now                                                                         | After                                                                                    |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `heiko_luau_plugins_host::BUILT_IN`, `&'static [BuiltIn]`, in rewrite order | `plugins/built-in.toml`, the order and what must be there                                |
+| `BuiltIn { name, files: &'static [...] }`                                   | `BuiltIn { name: String, files: Files }`, read at startup                                |
+| `Registry::with_built_in(&'static [BuiltIn])`                               | `with_built_in(Vec<Loaded>)`; `tests/registry.rs`'s const becomes a function             |
+| `Shared::built_in: &'static [BuiltIn]`                                      | `Vec<BuiltIn>`, and `reload`'s check of a taken name reads it                            |
+| `<plugin>::NAME`                                                            | `heiko_luau_plugins::names::{ASK, GOAL, ...}`, plain strings; not the list               |
+| `<plugin>::FILES`                                                           | `Files::read(find()?.join(name), PLUGIN)`                                                |
+| `Active::built_in(name)`, from `BUILT_IN`                                   | The same call, read from the listed folder; still `Result`                               |
+| `heiko_ask::DEMO_ASK`, `DEMO_NOTE`, `DEMO_REVIEW`, `DEMO_SWEEP`             | `fixtures/ask.json`, `note.json`, `review.json`, `sweep.json`                            |
+| `heiko_reasoning::DEMO_CHOSE`, `DEMO_KEPT`                                  | `fixtures/chose.json`, `kept.json`                                                       |
+| `heiko_goal::DEMO_WORKING`, `MET`, `STOPPED`, `TRIAGE`, `LANES`             | `fixtures/working.json`, `met.json`, `stopped.json`, `triage.json`, `lanes.json`         |
 | `heiko_goal::DEMO_GOAL`, text in Rust                                       | A literal in `heiko_demo::GOAL`, and in the fixture's test, which checks it either way   |
-| `heiko_constitution::DEMO_RUN`, `DEMO_PAGES`                                | `fixtures/run.json`, `pages.json`                                                      |
-| `heiko_fast_compaction::DEMO_RUN`                                           | `fixtures/run.json`                                                                    |
-| `heiko_watcher::DEMO_NEW`, `DEMO_LEARNED`, `DEMO_KNEW`                      | `fixtures/new.json`, `learned.json`, `knew.json`                                       |
-| `DEMO_DECLARATION` (seven plugins)                                        | `fixtures/declaration.json`                                                            |
+| `heiko_constitution::DEMO_RUN`, `DEMO_PAGES`                                | `fixtures/run.json`, `pages.json`                                                        |
+| `heiko_fast_compaction::DEMO_RUN`                                           | `fixtures/run.json`                                                                      |
+| `heiko_watcher::DEMO_NEW`, `DEMO_LEARNED`, `DEMO_KNEW`                      | `fixtures/new.json`, `learned.json`, `knew.json`                                         |
+| `DEMO_DECLARATION` (seven plugins)                                          | `fixtures/declaration.json`                                                              |
 | `heiko_fast_compaction::HEADER`, a copy of a line the Luau writes           | `heiko_luau_plugins::names::PRUNED_HEADER`; the new test crate checks the Luau writes it |
-| `runtime::PLUGIN` (`file: "plugin.luau"`), `PLUGIN_FILE`                  | `PLUGIN` is a module and a default entry; the entry's path comes from `heiko.toml`       |
+| `runtime::PLUGIN` (`file: "plugin.luau"`), `PLUGIN_FILE`                    | `PLUGIN` is a module and a default entry; the entry's path comes from `heiko.toml`       |
 
 The demo "cannot run Luau", and that stays true: it gets its fixtures
 through `heiko_luau_plugins::packages::fixture(plugin, name) ->
@@ -303,18 +303,18 @@ else, and the `load` messages that said `PLUGIN_FILE` say the entry's path.
 
 ### Dependencies that go
 
-| Crate                     | Loses                                                                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `heiko-luau-plugins-host`   | all eleven                                                                                                                |
+| Crate                       | Loses                                                                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `heiko-luau-plugins-host`   | all eleven                                                                                                                                |
 | `heiko-demo`                | heiko-ask, heiko-compaction, heiko-tree-compaction, heiko-constitution, heiko-fast-compaction, heiko-goal, heiko-reasoning, heiko-watcher |
-| `heiko-ui`, normal          | heiko-ask, heiko-goal, heiko-reasoning, unused by `src/`                                                                        |
-| `heiko-ui`, dev             | heiko-watcher, heiko-titles, heiko-constitution, heiko-compaction, heiko-tree-compaction, heiko-fast-compaction, heiko-todo             |
-| `heiko-ui-remote`, dev      | heiko-compaction, heiko-fast-compaction, heiko-reasoning, heiko-ask, heiko-goal                                                     |
-| `heiko-agents`              | heiko-ask, for `names::ASK`                                                                                                 |
-| `heiko-memory-e2e`          | heiko-compaction                                                                                                            |
-| `heiko-rlm-eval`            | heiko-compaction                                                                                                            |
-| `heiko-output-pruning-eval` | heiko-fast-compaction                                                                                                       |
-| The workspace             | the eleven `[workspace.dependencies]` lines, and `crates/plugins/<each>`                                                  |
+| `heiko-ui`, normal          | heiko-ask, heiko-goal, heiko-reasoning, unused by `src/`                                                                                  |
+| `heiko-ui`, dev             | heiko-watcher, heiko-titles, heiko-constitution, heiko-compaction, heiko-tree-compaction, heiko-fast-compaction, heiko-todo               |
+| `heiko-ui-remote`, dev      | heiko-compaction, heiko-fast-compaction, heiko-reasoning, heiko-ask, heiko-goal                                                           |
+| `heiko-agents`              | heiko-ask, for `names::ASK`                                                                                                               |
+| `heiko-memory-e2e`          | heiko-compaction                                                                                                                          |
+| `heiko-rlm-eval`            | heiko-compaction                                                                                                                          |
+| `heiko-output-pruning-eval` | heiko-fast-compaction                                                                                                                     |
+| The workspace               | the eleven `[workspace.dependencies]` lines, and `crates/plugins/<each>`                                                                  |
 
 `heiko-memory-e2e` and `heiko-rlm-eval` gain heiko-luau-plugins for the name;
 they link its host half already.
@@ -329,8 +329,8 @@ heiko-luau-plugins, heiko-luau-plugins-host, heiko-store, heiko-store-sqlite,
 heiko-testing, async-trait, futures-util, hegeltest, jsonschema, schemars,
 serde, serde_json, tempfile, tokio and tokio-util.
 
-| From                 | Files (binaries)                                                                 |
-| -------------------- | -------------------------------------------------------------------------------- |
+| From                   | Files (binaries)                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------- |
 | heiko-ask              | `luau`                                                                           |
 | heiko-reasoning        | `luau`, `replay`; `examples/replay.rs` stays an example here                     |
 | heiko-goal             | `luau`                                                                           |
@@ -547,11 +547,11 @@ On 2026-11-08, on the machine of the Context's figures, after the crates went.
 A `.luau` touched, then edited with a comment added, in
 `plugins/heiko-goal/src/goal.luau`:
 
-| Build                          | Before                  | After                   |
-| ------------------------------ | ----------------------- | ----------------------- |
+| Build                            | Before                  | After                   |
+| -------------------------------- | ----------------------- | ----------------------- |
 | `cargo build --release -p heiko` | 20 s wall, 238 s CPU    | 0.36 s wall, 0.35 s CPU |
-| `--workspace --all-targets`    | 104 s wall, 2,408 s CPU | 0.57 s wall, 0.57 s CPU |
-| Crates recompiled              | 20                      | 0                       |
+| `--workspace --all-targets`      | 104 s wall, 2,408 s CPU | 0.57 s wall, 0.57 s CPU |
+| Crates recompiled                | 20                      | 0                       |
 
 What is left is Cargo checking that nothing changed. Touching a fixture or
 `plugins/built-in.toml` recompiles nothing either.
@@ -680,7 +680,7 @@ The owner settled what the code did not, on review.
 
 3. **Agents convert too.** An agent's folder takes the same layout, so there
    is one layout, and no switch in `Root`. Decision 2 holds for `heiko.agent
-{}`. `entry` defaults to `src/agent.luau` there. No reader for the old
+   {}`. `entry` defaults to `src/agent.luau` there. No reader for the old
    layout, no migrations.
 
 4. **CI does not build the package.** No CI step. The text check of

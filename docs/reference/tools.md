@@ -90,7 +90,7 @@ done when the call returns keeps running, and a second tool reads it.
 - **Environment:** the command inherits heiko-ui's environment, and starts
   through what plugins give the repository, when one does: words before
   the shell and variables over its environment, such as `direnv exec
-<workspace>` from heiko-direnv ([environment.md](environment.md),
+  <workspace>` from heiko-direnv ([environment.md](environment.md),
   [0025](../decisions/0025-agent-commands-run-in-an-environment-plugins-give.md)).
   The first command may wait for it; a cancel while it waits ends the
   call before anything ran.
@@ -112,7 +112,7 @@ done when the call returns keeps running, and a second tool reads it.
   (5000 to 300000). With them it waits 1000 by default (250 to 30000).
 - It answers with what the process wrote since the last call, as
   `exec_command` does. An unknown id fails: `No process N: it ended and
-was reported, or was never started.`
+  was reported, or was never started.`
 
 ### The answer
 
@@ -120,7 +120,7 @@ was reported, or was never started.`
   once. A call that waited for nothing new says `(no new output)`, and
   a command that ended without output `(no output)`.
 - **Still running:** the text ends with `[process N is still running:
-write_stdin with process_id N ...]`, and the call succeeds.
+  write_stdin with process_id N ...]`, and the call succeeds.
 - **Ended:** zero exit is the output alone. A non-zero exit returns
   `Err` whose text is the output, then `Command exited with code N`
   (128 + N for signal N). The process leaves once its end is reported.
@@ -137,7 +137,7 @@ write_stdin with process_id N ...]`, and the call succeeds.
   cut. At most 1 MiB of unread text is kept per process, the oldest
   lines going first, and a note says how many.
 - **`structured`** (for codemode): `{ process_id, running, exit_code,
-output, truncated, dropped_lines }`.
+  output, truncated, dropped_lines }`.
 - **Progress:** each burst of output is sent as a `ToolUpdate`, the raw
   bytes in its details:
 
@@ -296,7 +296,7 @@ file held, or from nothing for a new file or one that was not text),
   scripts call it as `http.request` ([codemode.md](codemode.md),
   "HTTP"); the model is never declared it.
 - A header is a string or a secret's marker, `{ "$secret": name,
-"prefix"?: text }`. The body is a string sent as it is, a marker sent
+  "prefix"?: text }`. The body is a string sent as it is, a marker sent
   as its value, or any JSON value sent as `application/json` with its
   markers put in. A secret the store lacks fails the call, naming the
   secret, and nothing is sent.

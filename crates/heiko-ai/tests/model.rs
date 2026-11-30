@@ -283,7 +283,9 @@ fn the_effort_table_is_ordered_and_reads_back() {
     }
     assert_eq!(ReasoningEffort::parse("extra"), None);
     assert!(
-        ReasoningEffort::ALL.windows(2).all(|pair| pair[0] < pair[1]),
+        ReasoningEffort::ALL
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]),
         "ALL is lowest first"
     );
     let ids = model::models().iter().map(|m| m.id.as_str());

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
 use heiko_ui_plugin::{
     ENTRY,
     Link,
@@ -11,6 +10,7 @@ use heiko_ui_plugin::{
     ViewCx,
     tree::{GapSize, Ink, Kind, MarkState, Node, SquareLook, Tone, draft_key},
 };
+use serde_json::{Value, json};
 
 use super::{
     LuauPluginsUi,
@@ -24,13 +24,7 @@ use super::{
         WRITE,
         page_run,
     },
-    embed::{
-        LUAU_APP,
-        LUAU_PAGE,
-        PAGE_PARAM,
-        REPO_PARAM,
-        embed_as,
-    },
+    embed::{LUAU_APP, LUAU_PAGE, PAGE_PARAM, REPO_PARAM, embed_as},
 };
 use crate::{Act, Declaration, Entry, Overview, Standing, TestResult, Uses};
 
@@ -319,7 +313,9 @@ pub(super) fn counts(overview: &Overview) -> Vec<Node> {
 }
 
 /// Where `standing` leaves a plugin: its mark, and in words and a tone.
-pub(super) fn standing_label(standing: &Standing) -> (MarkState, &'static str, Tone) {
+pub(super) fn standing_label(
+    standing: &Standing,
+) -> (MarkState, &'static str, Tone) {
     match standing {
         Standing::Active => (MarkState::Met, "active", Tone::Good),
         Standing::Waiting { .. } => {
@@ -828,7 +824,10 @@ fn chats(view: &ViewCx<'_, LuauPluginsUi>) -> Vec<Node> {
 
 /// `/plugin <what>`: a chat in the plugins repository, with the skill
 /// loaded and the person's words as its task.
-pub(super) fn start_plugin_chat(args: &str, view: &mut ViewCx<'_, LuauPluginsUi>) {
+pub(super) fn start_plugin_chat(
+    args: &str,
+    view: &mut ViewCx<'_, LuauPluginsUi>,
+) {
     if args.is_empty() {
         view.handle.composer("/plugin ");
         return;

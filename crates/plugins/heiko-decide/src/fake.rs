@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 
-use crate::{Answer, Decider, DecideError, DecideUsage, Request, Response};
+use crate::{Answer, DecideError, DecideUsage, Decider, Request, Response};
 
 type Answerer =
     dyn Fn(&Request) -> Result<Response, DecideError> + Send + Sync + 'static;
@@ -35,12 +35,21 @@ impl FakeDecider {
 
     /// Answers every Predicate question with `predicate(id)`, and any other
     /// question with an error.
-    pub fn predicates(predicate: impl Fn(&str) -> f64 + Send + Sync + 'static) -> Self {
+    pub fn predicates(
+        predicate: impl Fn(&str) -> f64 + Send + Sync + 'static,
+    ) -> Self {
         Self::new(move |request| {
             let answers = request
                 .questions
                 .keys()
-                .map(|id| (id.clone(), Answer::Predicate { predicate: predicate(id) }))
+                .map(|id| {
+                    (
+                        id.clone(),
+                        Answer::Predicate {
+                            predicate: predicate(id),
+                        },
+                    )
+                })
                 .collect();
             Ok(response(answers, request))
         })

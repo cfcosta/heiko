@@ -74,14 +74,14 @@ not end a stretch.
 
 Every tool has a kind, and the kind gives its verb a color:
 
-| Kind   | Color  | Tools                                         |
-| ------ | ------ | --------------------------------------------- |
+| Kind   | Color  | Tools                                           |
+| ------ | ------ | ----------------------------------------------- |
 | look   | blue   | read, ls, image, artifact_read, vcs_show, skill |
-| search | teal   | grep, find, memory recall                     |
-| change | orange | edit, write, commit, todo, memory save        |
-| run    | cyan   | exec_command, write_stdin, codemode           |
-| reach  | yellow | http, MCP tools, github                       |
-| people | purple | ask, spawning an agent, messaging one         |
+| search | teal   | grep, find, memory recall                       |
+| change | orange | edit, write, commit, todo, memory save          |
+| run    | cyan   | exec_command, write_stdin, codemode             |
+| reach  | yellow | http, MCP tools, github                         |
+| people | purple | ask, spawning an agent, messaging one           |
 
 Run moves from purple to cyan, so purple means only agents and people.
 Yellow, a warm color, stays text only. A tool's plugin declares the
@@ -119,7 +119,7 @@ line's receipt.
 
 A Luau plugin's tool draws as a step like any other. Todo's calls are
 steps (`todo_file`, the issue's title, its id and an undo). Plugin
-*notes* (ADR 0057), which are not tool calls, keep their kanji.
+_notes_ (ADR 0057), which are not tool calls, keep their kanji.
 
 ## Alternatives considered
 

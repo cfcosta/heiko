@@ -29,8 +29,10 @@ pub fn app_services(
     home: Option<&std::path::Path>,
 ) -> heiko_ui_plugin::Services {
     use heiko_ui_plugin::services::names;
-    let services = heiko_ui_plugin::Services::default()
-        .offer(names::IDENTITY, heiko_vcs_host::Identity::from_environment());
+    let services = heiko_ui_plugin::Services::default().offer(
+        names::IDENTITY,
+        heiko_vcs_host::Identity::from_environment(),
+    );
     match home {
         Some(home) => services.offer(
             names::SKILLS_DIR,
@@ -112,7 +114,8 @@ mod tests {
     fn heiko_ui_depends_on_no_plugin_crates() {
         let root = workspace_root();
         let plugins = plugin_crates(&root);
-        let ui_deps = dependency_names(&root.join("crates/heiko-ui/Cargo.toml"));
+        let ui_deps =
+            dependency_names(&root.join("crates/heiko-ui/Cargo.toml"));
         let leaked: Vec<&String> = ui_deps.intersection(&plugins).collect();
         assert!(
             leaked.is_empty(),
@@ -135,8 +138,10 @@ mod tests {
 
         let mut violations = Vec::new();
         for crate_name in &host_crates {
-            let manifest =
-                root.join("crates/plugins").join(crate_name).join("Cargo.toml");
+            let manifest = root
+                .join("crates/plugins")
+                .join(crate_name)
+                .join("Cargo.toml");
             let deps = dependency_names(&manifest);
             for dep in deps.intersection(&host_crates) {
                 violations.push(format!("{crate_name} -> {dep}"));

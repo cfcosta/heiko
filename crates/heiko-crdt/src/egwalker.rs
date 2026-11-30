@@ -96,7 +96,10 @@ impl PartialEq for EgText {
 impl Eq for EgText {}
 
 impl Serialize for EgText {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         EgTextWireRef {
             events: &self.events,
             context: &self.context,
@@ -803,9 +806,8 @@ fn integrate_char(
     for i in left_idx..right_idx {
         let other = &items[i];
         let o_left = other.origin_left.map_or(0, |oid| item_pos[&oid] + 1);
-        let o_right = other
-            .origin_right
-            .map_or(items.len(), |oid| item_pos[&oid]);
+        let o_right =
+            other.origin_right.map_or(items.len(), |oid| item_pos[&oid]);
 
         if o_left < left_idx {
             break;
@@ -942,10 +944,7 @@ impl DraftSlot {
     /// the active epoch's latest edit.
     pub fn as_str(&self) -> Option<&str> {
         let active = self.active.as_ref()?;
-        if self
-            .cleared_at
-            .is_some_and(|at| at >= active.last_edit)
-        {
+        if self.cleared_at.is_some_and(|at| at >= active.last_edit) {
             None
         } else {
             Some(active.text.text())
@@ -955,10 +954,7 @@ impl DraftSlot {
     /// Maximum [`Hlc`] across `cleared_at` and `active` (for advancing a
     /// receiver's [`HlcClock`]).
     pub fn max_hlc(&self) -> Option<Hlc> {
-        let active = self
-            .active
-            .as_ref()
-            .map(|a| a.epoch.max(a.last_edit));
+        let active = self.active.as_ref().map(|a| a.epoch.max(a.last_edit));
         match (self.cleared_at, active) {
             (Some(c), Some(a)) => Some(c.max(a)),
             (Some(c), None) => Some(c),
@@ -1092,19 +1088,12 @@ impl JoinSemilattice for DraftSlot {
     }
 }
 
-fn next_strictly_after(
-    prev: Hlc,
-    candidate: Hlc,
-    replica: ReplicaId,
-) -> Hlc {
+fn next_strictly_after(prev: Hlc, candidate: Hlc, replica: ReplicaId) -> Hlc {
     if candidate > prev {
         candidate
     } else {
-        let mut clock = HlcClock::from_last(Hlc::new(
-            prev.millis,
-            prev.logical,
-            replica,
-        ));
+        let mut clock =
+            HlcClock::from_last(Hlc::new(prev.millis, prev.logical, replica));
         clock.receive(prev, candidate.millis)
     }
 }

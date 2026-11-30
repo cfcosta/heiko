@@ -1,8 +1,6 @@
 {
   "state": {
-    "step_calls": [
-      "call_todo_3"
-    ],
+    "step_calls": ["call_todo_3"],
     "steps": [
       {
         "status": "done",
@@ -96,12 +94,7 @@
       "lead": [
         {
           "piece": "pips",
-          "tones": [
-            "good",
-            "warn",
-            "neutral",
-            "neutral"
-          ]
+          "tones": ["good", "warn", "neutral", "neutral"]
         },
         {
           "mono": true,

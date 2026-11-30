@@ -7,8 +7,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use serde_json::json;
-use heiko_decide::{Answer, Decider, DecideError, fake::FakeDecider};
+use heiko_decide::{Answer, DecideError, Decider, fake::FakeDecider};
 use heiko_output_pruning_eval::{
     measure::{self, Line, estimate_tokens},
     metrics::summarize,
@@ -16,6 +15,7 @@ use heiko_output_pruning_eval::{
     workload::{Kind, Workload, generate},
 };
 use heiko_testing::block_on_io;
+use serde_json::json;
 
 /// The plugin's default lines per chunk, as it declares them.
 fn chunk_lines() -> usize {

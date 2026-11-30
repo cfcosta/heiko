@@ -78,7 +78,10 @@ async fn check_root(
         return Some(path);
     };
     let canon = tokio::fs::canonicalize(&path).await.ok()?;
-    roots.iter().any(|root| canon.starts_with(root)).then_some(canon)
+    roots
+        .iter()
+        .any(|root| canon.starts_with(root))
+        .then_some(canon)
 }
 
 async fn git_dir_async(
@@ -121,9 +124,7 @@ async fn common_async(
     roots: Option<&[PathBuf]>,
 ) -> Option<PathBuf> {
     let commondir = git.join("commondir");
-    if let Ok(checked) = check_root(commondir.clone(), roots)
-        .await
-        .ok_or(())
+    if let Ok(checked) = check_root(commondir.clone(), roots).await.ok_or(())
         && let Some(text) = read_text_bounded(&checked).await
     {
         return check_root(git.join(text.trim()), roots).await;
@@ -329,11 +330,8 @@ mod tests {
             .unwrap();
         } else if escape_mode == 2 {
             std::fs::create_dir_all(root.join(".git")).unwrap();
-            std::fs::write(
-                root.join(".git/commondir"),
-                "../../outside_git\n",
-            )
-            .unwrap();
+            std::fs::write(root.join(".git/commondir"), "../../outside_git\n")
+                .unwrap();
         }
 
         let roots = vec![std::fs::canonicalize(&root).unwrap()];

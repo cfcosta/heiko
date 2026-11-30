@@ -8,8 +8,6 @@
 //! | the catalog fits its budget and lists or omits every tool | construction |
 
 use hegel::{TestCase, generators as gs};
-use mlua::Lua;
-use serde_json::{Map, Value, json};
 use heiko_codemode::description::{self, description};
 use heiko_codemode_host::{
     ToolEntry,
@@ -25,6 +23,8 @@ use heiko_codemode_host::{
         schema_type,
     },
 };
+use mlua::Lua;
+use serde_json::{Map, Value, json};
 
 fn tool(
     name: &str,

@@ -14,19 +14,19 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::StreamExt as _;
-use serde::Serialize;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
 use heiko_ai::message::{InputBlock, Message};
-use heiko_decide::{Decider, DecideError, Request, Response};
+use heiko_decide::{DecideError, Decider, Request, Response};
 use heiko_luau_plugins::{Record, names::FAST_COMPACTION as NAME};
 use heiko_luau_plugins_host::agent::{Active, LuauPlugins};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools_host::truncate::{MAX_BYTES, MAX_LINES, truncate_tail};
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::{
     measure::{self, chunk_id, estimate_tokens},
@@ -157,7 +157,8 @@ impl Decider for Metered {
             for id in request.questions.keys() {
                 if let Ok(predicate) = response.predicate(id) {
                     tally.bands.record(predicate);
-                    let most = tally.answers.entry(id.clone()).or_insert(predicate);
+                    let most =
+                        tally.answers.entry(id.clone()).or_insert(predicate);
                     *most = most.max(predicate);
                 }
             }

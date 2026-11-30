@@ -24,7 +24,6 @@ use std::{
 };
 
 use hegel::{HealthCheck, TestCase, generators as gs};
-use sync::{Keep, Net, Reply, Who, assert_synced, models, pick};
 use heiko_agent::tool::RunId;
 use heiko_ui_remote::{
     Workspace,
@@ -35,6 +34,7 @@ use heiko_ui_remote::{
     view::{Item, Origin, RunView},
     workspace::Synced,
 };
+use sync::{Keep, Net, Reply, Who, assert_synced, models, pick};
 
 use crate::sync;
 
@@ -257,17 +257,20 @@ impl Asked {
             assert!(computer.closed.contains(run), "{run:?} is not closed");
         }
         for (run, goal) in &self.goals {
-            let shown = computer
-                .runs
-                .iter()
-                .find(|view| &view.id == run)
-                .and_then(|view| view.plugin_states.get(heiko_luau_plugins::NAME))
-                .and_then(|state| {
-                    state.json()["plugins"][heiko_luau_plugins::names::GOAL]["state"]["goal"]
-                        ["condition"]
-                        .as_str()
-                        .map(str::to_owned)
-                });
+            let shown =
+                computer
+                    .runs
+                    .iter()
+                    .find(|view| &view.id == run)
+                    .and_then(|view| {
+                        view.plugin_states.get(heiko_luau_plugins::NAME)
+                    })
+                    .and_then(|state| {
+                        state.json()["plugins"][heiko_luau_plugins::names::GOAL]
+                            ["state"]["goal"]["condition"]
+                            .as_str()
+                            .map(str::to_owned)
+                    });
             assert_eq!(shown.as_ref(), Some(goal), "{run:?}'s goal");
         }
         for run in &self.ending {
@@ -865,7 +868,8 @@ fn a_sub_agent_closed_on_a_phone_before_cancel_is_still_marked_dropped() {
     );
     // The sub-agent initializes its workspace and Luau plugins asynchronously
     // after `spawn` returns, so settle until its `RunStart` reaches the window.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(5);
     let child = loop {
         heiko.settle();
         if let Some(child) = heiko
@@ -982,7 +986,8 @@ fn a_sub_agent_cancelled_before_phone_say_converges_closed() {
             task: "write the notes".into(),
         },
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(5);
     let child = loop {
         heiko.settle();
         if let Some(child) = heiko
@@ -993,7 +998,10 @@ fn a_sub_agent_cancelled_before_phone_say_converges_closed() {
         {
             break child.id;
         }
-        assert!(std::time::Instant::now() < deadline, "sub-agent never started");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sub-agent never started"
+        );
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
 

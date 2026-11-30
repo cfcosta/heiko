@@ -26,6 +26,10 @@ pub mod results;
 pub mod tool;
 
 pub use half::{Host, McpHost, RunServers, apply};
+// The interface half's shapes, by the paths the host half has always
+// used.
+pub use heiko_mcp::NAME;
+use heiko_mcp::{config, info, names};
 pub use plugin::{
     DESCRIPTION_LIMIT,
     McpPlugin,
@@ -35,7 +39,3 @@ pub use plugin::{
     STARTUP_WAIT,
     servers_block,
 };
-// The interface half's shapes, by the paths the host half has always
-// used.
-pub use heiko_mcp::NAME;
-use heiko_mcp::{config, info, names};

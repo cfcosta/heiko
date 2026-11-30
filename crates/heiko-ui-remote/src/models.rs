@@ -7,8 +7,8 @@
 //! model: that request sends the whole conversation, and the new model
 //! takes it from there.
 
-use serde::{Deserialize, Serialize};
 use heiko_ai::responses::request::ReasoningEffort;
+use serde::{Deserialize, Serialize};
 
 /// The reasoning effort a run asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

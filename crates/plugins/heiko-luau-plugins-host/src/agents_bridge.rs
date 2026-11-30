@@ -1,8 +1,8 @@
 //! What a Luau plugin asks of autonomous agents (`heiko.cmd.agents.*`,
 //! ADR 0071), gated by `uses.agents`.
 
-use serde_json::{Value, json};
 use heiko_ui_plugin::agents::AgentsControl;
+use serde_json::{Value, json};
 
 /// Whether `name` is an `agents_*` command handled by this bridge.
 pub fn handles(name: &str) -> bool {
@@ -100,7 +100,8 @@ pub async fn call(
         }
         "agents_schedule" => {
             let agent = agent_of(args, "agent", default_repo)?;
-            let plan = args.get("plan").cloned().unwrap_or_else(|| args.clone());
+            let plan =
+                args.get("plan").cloned().unwrap_or_else(|| args.clone());
             agents.schedule(agent, plan).await
         }
         "agents_scheduled" => {

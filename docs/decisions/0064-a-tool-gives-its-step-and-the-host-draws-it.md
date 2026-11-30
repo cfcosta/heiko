@@ -54,7 +54,7 @@ plugin knows. The host draws the rest.
 | Field     | What it is                                                                |
 | --------- | ------------------------------------------------------------------------- |
 | `subject` | the one argument the call is about, as text; never JSON                   |
-| `receipt` | what came back: counts, `+N −M`, stamps or a measure, joined with ` · `   |
+| `receipt` | what came back: counts, `+N −M`, stamps or a measure, joined with `·`     |
 | `body`    | one of the forms, or a tree                                               |
 | `failed`  | why it failed, when the tool returned but the result says it did not work |
 | `waits`   | it waits on the person (ADR 0060's stepping off)                          |
@@ -173,12 +173,12 @@ as before, its step reading that. heiko-std gains the receipts
 
 ### Memory's five steps
 
-| Call             | Subject       | Receipt                                      | Body                                 |
-| ---------------- | ------------- | -------------------------------------------- | ------------------------------------ |
-| `memory_write`   | the title     | stamp: the type and `created` or `updated`   | `Code`: the note as markdown         |
-| `memory_search`  | the query     | count: notes                                 | `Names`: each note's title           |
-| `memory_read`    | the id        | count: lines                                 | `Code`: the note, with its links     |
-| `memory_attempt` | the note's id | stamp: worked (good), failed (bad), untested | `Record`: what was tried, evidence   |
+| Call             | Subject       | Receipt                                      | Body                                  |
+| ---------------- | ------------- | -------------------------------------------- | ------------------------------------- |
+| `memory_write`   | the title     | stamp: the type and `created` or `updated`   | `Code`: the note as markdown          |
+| `memory_search`  | the query     | count: notes                                 | `Names`: each note's title            |
+| `memory_read`    | the id        | count: lines                                 | `Code`: the note, with its links      |
+| `memory_attempt` | the note's id | stamp: worked (good), failed (bad), untested | `Record`: what was tried, evidence    |
 | `memory_link`    | `from → to`   | stamp: the link's type                       | none; `why` is in a `Record` if given |
 
 A note a secret was taken out of shows only its id, and no body. The

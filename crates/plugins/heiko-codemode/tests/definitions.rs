@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_codemode::modules::{Definition, valid_version, validate_name};
+use serde_json::{Value, json};
 
 fn name_ok(name: &str) -> bool {
     let bytes = name.as_bytes();

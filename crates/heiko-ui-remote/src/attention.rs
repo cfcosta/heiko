@@ -16,9 +16,9 @@
 //! edge in one order; Home lists what happened across runs and agents
 //! ([`Workspace::since`]), each with the one thing to do about it.
 
-use serde::{Deserialize, Serialize};
 use heiko_agent::event::StopReason;
 use heiko_ui_plugin::points;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     assets::State,
@@ -425,11 +425,18 @@ impl Workspace {
 
     /// What [`Attention::of`] reads of `run`.
     pub fn facts(&self, run: &RunView) -> Facts {
-        let asks = run.status.is_live().then(|| {
-            self.contributions(points::ASKS, &points::AtRun { run: run.info() })
+        let asks = run
+            .status
+            .is_live()
+            .then(|| {
+                self.contributions(
+                    points::ASKS,
+                    &points::AtRun { run: run.info() },
+                )
                 .into_iter()
                 .next()
-        }).flatten();
+            })
+            .flatten();
         Facts {
             status: Status::of(&run.status),
             turn: run.turn,
@@ -470,7 +477,9 @@ impl Workspace {
 
     /// Per-repository count of open chats that need the person, computed in a
     /// single pass over `self.runs`.
-    pub(crate) fn need_you_by_repo(&self) -> std::collections::HashMap<&str, usize> {
+    pub(crate) fn need_you_by_repo(
+        &self,
+    ) -> std::collections::HashMap<&str, usize> {
         let mut counts = std::collections::HashMap::new();
         for run in &self.runs {
             if !self.is_closed(&run.id) && self.attention(run).needs_you() {

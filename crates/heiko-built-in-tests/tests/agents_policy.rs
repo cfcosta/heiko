@@ -96,7 +96,9 @@ fn format_batch_always_roundtrips_through_message_parse(tc: TestCase) {
 
     for idx in 0..count {
         let kind_idx = tc.draw(
-            gs::integers::<usize>().min_value(0).max_value(kind_names.len() - 1),
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(kind_names.len() - 1),
         );
         let (kind_str, kind_enum) = kind_names[kind_idx];
         let trigger = tc.draw(gs::sampled_from(vec![
@@ -106,12 +108,8 @@ fn format_batch_always_roundtrips_through_message_parse(tc: TestCase) {
             "line1\nline2",
             "café",
         ]));
-        let id = tc.draw(gs::sampled_from(vec![
-            "id-1",
-            "a · · b",
-            "·",
-            "k\r\nv",
-        ]));
+        let id =
+            tc.draw(gs::sampled_from(vec!["id-1", "a · · b", "·", "k\r\nv"]));
         let at = tc.draw(
             gs::integers::<i64>()
                 .min_value(1_700_000_000)
@@ -141,11 +139,9 @@ fn format_batch_always_roundtrips_through_message_parse(tc: TestCase) {
         });
     }
 
-    let formatted = block_on(policy().format_batch(BatchInput {
-        events,
-        utc_offset,
-    }))
-    .expect("format_batch succeeds");
+    let formatted =
+        block_on(policy().format_batch(BatchInput { events, utc_offset }))
+            .expect("format_batch succeeds");
     let parsed = Message::parse(&formatted.message).unwrap_or_else(|| {
         panic!("Message::parse failed on:\n{}", formatted.message)
     });

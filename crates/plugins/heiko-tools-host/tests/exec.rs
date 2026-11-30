@@ -14,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Value, json};
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, RunId, ToolCtx, ToolOutput, ToolUpdates},
@@ -24,6 +23,7 @@ use heiko_tools_host::{
     exec::{Ended, ExecCommand, Processes, WriteStdin},
     path::Root,
 };
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -598,9 +598,7 @@ async fn a_killed_process_is_not_told_of() {
 /// the deliveries with the next chunk it waits for. Deliveries mostly
 /// run forward, with repeats and skips, so the prefix is long.
 #[hegel::test(test_cases = 500)]
-fn command_output_is_the_longest_in_order_run_of_chunks(
-    tc: hegel::TestCase,
-) {
+fn command_output_is_the_longest_in_order_run_of_chunks(tc: hegel::TestCase) {
     use hegel::generators as gs;
     use heiko_tools::ui::term::TermOutput;
     use heiko_tools_host::exec::chunk_details;

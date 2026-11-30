@@ -25,8 +25,8 @@
 //! CI uses the workspace hegel.toml profile; no per-test count override.
 
 use hegel::{TestCase, extras::serde_json as json_gs, generators as gs};
-use serde_json::{Value, json};
 use heiko_codemode_host::inference::InferRequest;
+use serde_json::{Value, json};
 
 const ASCII_TEXT: &str =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";

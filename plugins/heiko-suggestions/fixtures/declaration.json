@@ -59,10 +59,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "again",
-    "dismiss"
-  ],
+  "actions": ["again", "dismiss"],
   "events": [],
   "fills": [],
   "compaction": null,
@@ -76,9 +73,7 @@
       "label": "Suggesting the next run"
     }
   ],
-  "pages": [
-    "suggested"
-  ],
+  "pages": ["suggested"],
   "repo_nav": {
     "label": "Suggestions",
     "page": "suggested",

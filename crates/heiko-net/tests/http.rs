@@ -35,7 +35,13 @@ fn request_parse_enforces_scheme_method_timeout_and_fields(tc: TestCase) {
     let timeout_kind = tc.draw(gs::integers::<u8>().min_value(0).max_value(5));
     let timeout: Value = match timeout_kind {
         0 => Value::Null,
-        1 => json!(tc.draw(gs::floats::<f64>().min_value(0.01).max_value(MAX_TIMEOUT.as_secs_f64()))),
+        1 => json!(
+            tc.draw(
+                gs::floats::<f64>()
+                    .min_value(0.01)
+                    .max_value(MAX_TIMEOUT.as_secs_f64())
+            )
+        ),
         2 => json!(0.0),
         3 => json!(-1.5),
         4 => json!(MAX_TIMEOUT.as_secs_f64() + 1.0),
@@ -104,7 +110,8 @@ fn request_ready_blocks_secrets_over_non_loopback_plaintext_http(tc: TestCase) {
         5 => ("[fe80::1]".to_owned(), false),
         6 => ("0.0.0.0".to_owned(), false),
         7 => {
-            let first = tc.draw(gs::sampled_from(vec![10u8, 126, 128, 172, 192, 8]));
+            let first =
+                tc.draw(gs::sampled_from(vec![10u8, 126, 128, 172, 192, 8]));
             let d = tc.draw(gs::integers::<u8>().min_value(1).max_value(254));
             (format!("{first}.0.0.{d}"), false)
         }
@@ -189,5 +196,8 @@ fn request_ready_fails_when_secret_is_missing(tc: TestCase) {
     }
     let req = Request::parse(&spec).unwrap();
     let empty = BTreeMap::new();
-    assert!(req.ready(&empty).is_err(), "missing secret `{name}` succeeded");
+    assert!(
+        req.ready(&empty).is_err(),
+        "missing secret `{name}` succeeded"
+    );
 }

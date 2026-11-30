@@ -6,10 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
 use heiko_agent::tool::RunId;
 use heiko_store::{Entry, Store, TurnUsage};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use crate::services::Services;
 
@@ -1192,11 +1192,13 @@ mod tests {
         let forged = scoped.scoped("heiko-tools", &[]);
         runtime.block_on(forged.publish(&run, &body)).unwrap();
 
-        let tools_records =
-            runtime.block_on(store.records(&run.0, "heiko-tools")).unwrap();
+        let tools_records = runtime
+            .block_on(store.records(&run.0, "heiko-tools"))
+            .unwrap();
         assert!(tools_records.is_empty());
-        let alpha_records =
-            runtime.block_on(store.records(&run.0, "heiko-alpha")).unwrap();
+        let alpha_records = runtime
+            .block_on(store.records(&run.0, "heiko-alpha"))
+            .unwrap();
         assert_eq!(alpha_records.len(), 1);
         let pushed = pushes.lock().unwrap();
         assert_eq!(pushed.len(), 1);
@@ -1259,7 +1261,9 @@ mod tests {
         }
         let pushed = pushes.lock().unwrap();
         assert_eq!(pushed.len(), 1);
-        assert!(matches!(&pushed[0], Push::Record { plugin, .. } if plugin == owner));
+        assert!(
+            matches!(&pushed[0], Push::Record { plugin, .. } if plugin == owner)
+        );
     }
 
     #[test]
@@ -1283,7 +1287,10 @@ mod tests {
         // Own settings succeed (both global and repo-scoped).
         runtime
             .block_on(
-                scoped.save_settings("plugin-a", &serde_json::json!({ "ok": true })),
+                scoped.save_settings(
+                    "plugin-a",
+                    &serde_json::json!({ "ok": true }),
+                ),
             )
             .unwrap();
         runtime

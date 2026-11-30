@@ -8,7 +8,6 @@
 //! the rows this file covers.
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Map, json};
 use heiko_agent::context::{
     estimate_context_tokens,
     estimate_message_tokens,
@@ -31,6 +30,7 @@ use heiko_ai::message::{
     UserMessage,
 };
 use heiko_testing::generators;
+use serde_json::{Map, json};
 
 fn text_block(text: &str) -> AssistantBlock {
     AssistantBlock::Text(TextContent {

@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hegel::{TestCase, generators as gs};
-use sha2::{Digest, Sha256};
 use heiko_mcp::names::{namespace, tool_names};
+use sha2::{Digest, Sha256};
 
 /// Pairs that often collide once sanitized or cut: short names over a
 /// small alphabet with separators, and some long ones.

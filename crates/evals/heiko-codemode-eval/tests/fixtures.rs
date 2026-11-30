@@ -12,8 +12,8 @@
 //! Workspace Hegel profiles supply case counts and reproducible CI behavior.
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_codemode_eval::fixtures;
+use serde_json::{Value, json};
 
 /// A reference reader, not the implementation a Codemode program will use.
 fn failures(text: &str) -> Value {

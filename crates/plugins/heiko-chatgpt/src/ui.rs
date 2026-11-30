@@ -2,8 +2,6 @@
 //! connects heiko to the person's ChatGPT plan, and the Models screen's
 //! accounts.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
@@ -13,6 +11,8 @@ use heiko_ui_plugin::{
     provider::PROVIDER,
     tree::{ButtonSize, Ink, Kind, MarkState, Node, SquareLook, Tone},
 };
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::NAME;
 

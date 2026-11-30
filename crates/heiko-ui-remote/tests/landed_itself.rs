@@ -28,7 +28,13 @@ fn a_chat_that_landed_itself_shows_it_and_stays_open(cx: &mut TestAppContext) {
     chat.finish_stored(StopReason::Stop, 0.0, 0.0);
     cx.update(heiko_ui_remote::init);
     let window = cx.add_window(|window, cx| {
-        Workspace::new("heiko", vec![main, chat], Catalog::default(), window, cx)
+        Workspace::new(
+            "heiko",
+            vec![main, chat],
+            Catalog::default(),
+            window,
+            cx,
+        )
     });
     let workspace = window.root(cx).unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);

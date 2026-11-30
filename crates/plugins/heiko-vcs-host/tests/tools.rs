@@ -3,7 +3,6 @@
 
 use std::{path::Path, sync::Arc};
 
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::Plugin,
     tool::{AgentTool, ExecutionMode, ToolCtx},
@@ -11,6 +10,7 @@ use heiko_agent::{
 use heiko_ai::message::InputBlock;
 use heiko_testing::block_on;
 use heiko_vcs_host::{Identity, VcsPlugin};
+use serde_json::{Value, json};
 
 struct Repo {
     dir: tempfile::TempDir,

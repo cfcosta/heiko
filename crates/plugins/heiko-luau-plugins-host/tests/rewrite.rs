@@ -3,7 +3,6 @@
 //! it asked for.
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Map, Value, json};
 use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,
@@ -18,6 +17,7 @@ use heiko_ai::message::{
     UserMessage,
 };
 use heiko_luau_plugins_host::rewrite::{rebuild, summary};
+use serde_json::{Map, Value, json};
 
 fn user(text: &str) -> Message {
     Message::User(UserMessage {
@@ -289,10 +289,14 @@ fn a_rewrite_that_drops_and_rewrites_is_one_the_loop_takes(tc: TestCase) {
 /// that ends elsewhere.
 #[test]
 fn the_last_message_and_its_call_are_never_dropped_or_rewritten() {
-    let transcript =
-        vec![user("go"), assistant("working", &["c1".into()]), result("c1")];
+    let transcript = vec![
+        user("go"),
+        assistant("working", &["c1".into()]),
+        result("c1"),
+    ];
     let dropped = json!({ "keep": [1], "drop_calls": ["c1"] });
     assert_eq!(rebuild(&transcript, &dropped, "p", 0).unwrap(), None);
-    let cut = json!({ "keep": [1, 2], "texts": [{ "index": 3, "text": "cut" }] });
+    let cut =
+        json!({ "keep": [1, 2], "texts": [{ "index": 3, "text": "cut" }] });
     assert_eq!(rebuild(&transcript, &cut, "p", 0).unwrap(), None);
 }

@@ -1,10 +1,10 @@
 // A typed tool's arguments must describe themselves with a JSON schema.
 use async_trait::async_trait;
-use serde::Deserialize;
 use heiko_agent::{
     error::ToolError,
     tool::{ToolCtx, ToolOutput, TypedTool},
 };
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct Args {

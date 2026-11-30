@@ -98,14 +98,46 @@ fn draw_tricky_string(tc: &TestCase) -> String {
     let parts = tc.draw(gs::integers::<usize>().min_value(0).max_value(12));
     let mut out = String::new();
     let atoms = [
-        "a", "hello", " ", "\t", "\n", "\r\n", "\r", "\"", "''", "\"\"",
-        "\"\"\"", "'''", "'", "\\", "\\n", "\\\"", "\x00", "\x07", "\x08",
-        "\x0c", "\x1b", "\x1f", "\x7f", "é", "λ", "🚀", "日本語", "#", "=",
-        "[", "]", "{", "}",
+        "a",
+        "hello",
+        " ",
+        "\t",
+        "\n",
+        "\r\n",
+        "\r",
+        "\"",
+        "''",
+        "\"\"",
+        "\"\"\"",
+        "'''",
+        "'",
+        "\\",
+        "\\n",
+        "\\\"",
+        "\x00",
+        "\x07",
+        "\x08",
+        "\x0c",
+        "\x1b",
+        "\x1f",
+        "\x7f",
+        "é",
+        "λ",
+        "🚀",
+        "日本語",
+        "#",
+        "=",
+        "[",
+        "]",
+        "{",
+        "}",
     ];
     for _ in 0..parts {
-        let idx =
-            tc.draw(gs::integers::<usize>().min_value(0).max_value(atoms.len() - 1));
+        let idx = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(atoms.len() - 1),
+        );
         out.push_str(atoms[idx]);
     }
     out
@@ -118,9 +150,8 @@ fn toml_string_matches_rust_toml_crate_roundtrip(tc: TestCase) {
     let toml_parse: Function = module.get("parse").expect("toml.parse");
 
     let input = draw_tricky_string(&tc);
-    let encoded: String = toml_string
-        .call(input.as_str())
-        .expect("toml.string call");
+    let encoded: String =
+        toml_string.call(input.as_str()).expect("toml.string call");
     let doc = format!("v = {encoded}\n");
 
     // 1. Rust `toml` 1.1 crate must parse what Luau wrote to the exact string.
@@ -154,8 +185,16 @@ fn toml_string_matches_rust_toml_crate_roundtrip(tc: TestCase) {
 
 fn draw_key(tc: &TestCase) -> String {
     let choices = [
-        "title", "type", "id", "stale", "a_b", "k-1", "a.b", "has space",
-        "quote\"k", "emoji🚀",
+        "title",
+        "type",
+        "id",
+        "stale",
+        "a_b",
+        "k-1",
+        "a.b",
+        "has space",
+        "quote\"k",
+        "emoji🚀",
     ];
     let idx = tc.draw(
         gs::integers::<usize>()
@@ -170,7 +209,11 @@ fn draw_scalar(tc: &TestCase) -> toml::Value {
         0 => toml::Value::String(draw_tricky_string(tc)),
         // Stay within Luau's exact f64 integer precision ([-2^53, 2^53]).
         1 => toml::Value::Integer(
-            tc.draw(gs::integers::<i64>().min_value(-1_000_000_000).max_value(1_000_000_000)),
+            tc.draw(
+                gs::integers::<i64>()
+                    .min_value(-1_000_000_000)
+                    .max_value(1_000_000_000),
+            ),
         ),
         _ => toml::Value::Boolean(tc.draw(gs::booleans())),
     }
@@ -187,7 +230,8 @@ fn toml_parse_agrees_with_rust_toml_on_frontmatter_documents(tc: TestCase) {
     let n_fields = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
     for _ in 0..n_fields {
         let key = draw_key(&tc);
-        let val = match tc.draw(gs::integers::<u8>().min_value(0).max_value(3)) {
+        let val = match tc.draw(gs::integers::<u8>().min_value(0).max_value(3))
+        {
             0 | 1 => draw_scalar(&tc),
             2 => {
                 let len =
@@ -218,14 +262,17 @@ fn toml_parse_agrees_with_rust_toml_on_frontmatter_documents(tc: TestCase) {
         let mut links = Vec::with_capacity(n_links);
         for _ in 0..n_links {
             let mut link = toml::Table::new();
-            link.insert("to".into(), toml::Value::String(draw_tricky_string(&tc)));
+            link.insert(
+                "to".into(),
+                toml::Value::String(draw_tricky_string(&tc)),
+            );
             link.insert("type".into(), toml::Value::String("about".into()));
             if tc.draw(gs::booleans()) {
                 link.insert(
                     "weight".into(),
-                    toml::Value::Integer(
-                        tc.draw(gs::integers::<i64>().min_value(0).max_value(100)),
-                    ),
+                    toml::Value::Integer(tc.draw(
+                        gs::integers::<i64>().min_value(0).max_value(100),
+                    )),
                 );
             }
             links.push(toml::Value::Table(link));
@@ -264,10 +311,41 @@ fn toml_parse_never_throws_unhandled_error_on_arbitrary_input(tc: TestCase) {
     let toml_parse: Function = module.get("parse").expect("toml.parse");
 
     let tokens = [
-        "a", "=", "\"", "'", "\"\"\"", "'''", "\\", "\\n", "\\u0041",
-        "\\uD800", "\\x41", "[", "]", "[[", "]]", "{", "}", ",", ".", "#",
-        "\n", "\r\n", " ", "\t", "true", "false", "123", "0x1f", "01",
-        "1__2", "2026-01-05", "inf", "nan", "\x00", "\x7f",
+        "a",
+        "=",
+        "\"",
+        "'",
+        "\"\"\"",
+        "'''",
+        "\\",
+        "\\n",
+        "\\u0041",
+        "\\uD800",
+        "\\x41",
+        "[",
+        "]",
+        "[[",
+        "]]",
+        "{",
+        "}",
+        ",",
+        ".",
+        "#",
+        "\n",
+        "\r\n",
+        " ",
+        "\t",
+        "true",
+        "false",
+        "123",
+        "0x1f",
+        "01",
+        "1__2",
+        "2026-01-05",
+        "inf",
+        "nan",
+        "\x00",
+        "\x7f",
     ];
     let len = tc.draw(gs::integers::<usize>().min_value(0).max_value(25));
     let mut doc = String::new();
@@ -281,9 +359,8 @@ fn toml_parse_never_throws_unhandled_error_on_arbitrary_input(tc: TestCase) {
     }
 
     // Must return `(table, nil)` or `(nil, reason)` — never raise an unhandled Lua error.
-    let (root, err): (Option<Table>, Option<String>) = toml_parse
-        .call(doc.as_str())
-        .unwrap_or_else(|e| {
+    let (root, err): (Option<Table>, Option<String>) =
+        toml_parse.call(doc.as_str()).unwrap_or_else(|e| {
             panic!("toml.parse raised raw Lua error on {doc:?}: {e}")
         });
     assert!(

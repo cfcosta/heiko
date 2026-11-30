@@ -9,13 +9,13 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use heiko_decide::Decider;
 use heiko_luau_plugins_host::{
     runtime::{Context, Hook, Loaded, NoReach, Reach, StoreRef, load},
     store::{Fuse, Kv},
 };
 use heiko_testing::block_on_io;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn loaded() -> Loaded {

@@ -44,7 +44,6 @@ use common::{
     ready_child,
 };
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     event::LimitKind,
     limits::Limits,
@@ -52,13 +51,14 @@ use heiko_agent::{
 };
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_store::Entry;
-use heiko_testing::scripted::ScriptedModel;
 use heiko_sub_agents::{ChildModel, Ending, MAX_RUNNING, Spawn, SubAgents};
+use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::{
     RunKind,
     vcs::{Link, WORKSPACE_PLUGIN},
 };
 use heiko_vcs_host::{Head, Identity, JjRunWorkspace, MAIN_WORKSPACE};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common;
@@ -734,4 +734,3 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
         common::ops::assert_all_heikos(&mut log, "the sub-agents");
     });
 }
-

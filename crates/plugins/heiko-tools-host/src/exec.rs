@@ -43,15 +43,15 @@ use std::{
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use schemars::JsonSchema;
-use serde::Deserialize;
-use serde_json::{Value, json};
 use heiko_agent::{
     error::ToolError,
     launch::{Launch, Launcher},
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
 use heiko_terminal::Command;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 pub use self::processes::{Exit, Processes};
 use self::processes::{MAX_RAW, Process, Read};
@@ -196,7 +196,8 @@ impl ExecCommand {
         if let Some(path) = self.shell.as_deref() {
             return path.to_owned();
         }
-        let bin_bash = tokio::fs::try_exists("/bin/bash").await.unwrap_or(false);
+        let bin_bash =
+            tokio::fs::try_exists("/bin/bash").await.unwrap_or(false);
         let bash_on_path = if bin_bash {
             None
         } else {

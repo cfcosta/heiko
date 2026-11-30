@@ -473,9 +473,8 @@ mod tests {
     fn fingerprint_text(tc: &TestCase) -> String {
         let hex: Vec<char> = "0123456789abcdefABCDEF".chars().collect();
         let near: Vec<char> = "+- gG\u{e9}".chars().collect();
-        let mut text: Vec<char> = tc.draw(
-            gs::vecs(gs::sampled_from(hex)).min_size(64).max_size(64),
-        );
+        let mut text: Vec<char> =
+            tc.draw(gs::vecs(gs::sampled_from(hex)).min_size(64).max_size(64));
         let swaps = tc.draw(gs::integers::<usize>().max_value(3));
         for _ in 0..swaps {
             let at = tc.draw(gs::integers::<usize>().max_value(63));
@@ -495,8 +494,8 @@ mod tests {
     #[hegel::test(test_cases = 500)]
     fn a_fingerprint_reads_back_as_written(tc: TestCase) {
         let text = tc.draw(fingerprint_text());
-        let hex = text.len() == 64
-            && text.chars().all(|c| c.is_ascii_hexdigit());
+        let hex =
+            text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit());
         let read = Fingerprint::from_hex(&text);
         assert_eq!(read.is_ok(), hex, "{text:?}");
         if let Ok(read) = read {
@@ -546,8 +545,8 @@ mod tests {
     #[hegel::composite]
     fn escaped_text(tc: &TestCase) -> String {
         let pieces: Vec<String> = [
-            "%", "%2", "%20", "%2B", "%C3", "%A9", "%+A", "%-1", "% 1",
-            "%g0", "+", "a", "Z", "~", "\u{e9}",
+            "%", "%2", "%20", "%2B", "%C3", "%A9", "%+A", "%-1", "% 1", "%g0",
+            "+", "a", "Z", "~", "\u{e9}",
         ]
         .map(String::from)
         .to_vec();
@@ -734,14 +733,12 @@ mod tests {
             params.push(format!("code={}", written(tc, &typed)));
         }
         for _ in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
-            params.push(
-                tc.draw(gs::sampled_from(vec![
-                    "v=2".to_owned(),
-                    "x".to_owned(),
-                    String::new(),
-                    "name=%41".to_owned(),
-                ])),
-            );
+            params.push(tc.draw(gs::sampled_from(vec![
+                "v=2".to_owned(),
+                "x".to_owned(),
+                String::new(),
+                "name=%41".to_owned(),
+            ])));
         }
         let order: Vec<usize> =
             tc.draw(gs::permutations((0..params.len()).collect::<Vec<_>>()));

@@ -11,14 +11,14 @@ work), a name (whose), and for each how often, how long in all, the
 longest, and how many fell under 1, 4, 16, 50, 100, 500 and 1 000 ms.
 Recording is always on.
 
-| Group | Name | What it is |
-| --- | --- | --- |
-| `apply` | the update's kind | The interface's thread applying one update from the host (`Workspace::apply`) |
-| `render` | `workspace` | Building the window's tree for a frame; layout and paint are not in it |
-| `thread` | `beat lag` | How late the interface's thread ran a timer it asked for every 8 ms: everything that kept it busy, layout and paint included |
-| `thread` | `host lag` | The same for a task on the host's runtime, every 10 ms: it grows when the runtime's threads are all busy |
-| `hook` | plugin and hook | One call of a Luau plugin's hook, start to end, with what it awaited |
-| `luau` | plugin | One step of a plugin's VM: the time a runtime thread was the VM's alone |
+| Group    | Name              | What it is                                                                                                                   |
+| -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `apply`  | the update's kind | The interface's thread applying one update from the host (`Workspace::apply`)                                                |
+| `render` | `workspace`       | Building the window's tree for a frame; layout and paint are not in it                                                       |
+| `thread` | `beat lag`        | How late the interface's thread ran a timer it asked for every 8 ms: everything that kept it busy, layout and paint included |
+| `thread` | `host lag`        | The same for a task on the host's runtime, every 10 ms: it grows when the runtime's threads are all busy                     |
+| `hook`   | plugin and hook   | One call of a Luau plugin's hook, start to end, with what it awaited                                                         |
+| `luau`   | plugin            | One step of a plugin's VM: the time a runtime thread was the VM's alone                                                      |
 
 A **stall** is a beat more than 32 ms late (two frames at 60 Hz). A
 thread of its own watches the beats, so it sees a stall while it

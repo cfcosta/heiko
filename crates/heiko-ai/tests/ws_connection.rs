@@ -5,8 +5,8 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
 use futures_util::{SinkExt, StreamExt};
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_ai::ws::io::connection::{self, ConnectionEvent, Connector};
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::{Message, http};
 

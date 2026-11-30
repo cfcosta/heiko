@@ -149,7 +149,8 @@ async fn past_the_cap_the_replay_is_a_snapshot() {
         panic!("expected a snapshot, got {:?}", finished.replay);
     };
     let mut terminal =
-        heiko_terminal::Terminal::new(heiko_terminal::Options::default()).unwrap();
+        heiko_terminal::Terminal::new(heiko_terminal::Options::default())
+            .unwrap();
     terminal.write(vt).unwrap();
     let text = terminal.text().unwrap();
     assert!(

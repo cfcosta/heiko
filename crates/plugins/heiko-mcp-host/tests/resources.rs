@@ -20,7 +20,6 @@ use std::{
 use base64::Engine;
 use common::{LOGO, State as Fixture};
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_ai::message::InputBlock;
 use heiko_mcp::config::{Exposure, Origin, ServerConfig, Transport};
 use heiko_mcp_host::{
@@ -28,6 +27,7 @@ use heiko_mcp_host::{
     resources::{exposure, is_app},
     results::resource_contents,
 };
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::common;

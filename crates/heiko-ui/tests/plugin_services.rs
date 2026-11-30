@@ -285,8 +285,8 @@ fn a_host_half_asks_the_model_and_the_plugin_pays() {
     };
     let agent = Agent::new(client.clone()).name("coder");
     let (host, _events) = host_in(&own_dir(), runtime, store.clone(), agent);
-    let host =
-        host.with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client)));
+    let host = host
+        .with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client)));
 
     let model = host.host_cx().model(NAME).expect("signed in");
     let input = [Message::User(UserMessage {
@@ -348,8 +348,8 @@ fn titles_are_written_with_the_persons_model_and_booked_to_heiko_titles() {
     };
     let agent = Agent::new(client.clone()).name("coder");
     let (host, _events) = host_in(&own_dir(), runtime, store.clone(), agent);
-    let host =
-        host.with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client)));
+    let host = host
+        .with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client)));
 
     let titler = host
         .slots()

@@ -31,7 +31,10 @@ fn ids(outbox: &Outbox) -> Vec<u64> {
 fn steps() -> impl hegel::generators::PrintableGenerator<Vec<Step>> {
     gs::vecs(hegel::one_of!(
         gs::just(Step::Push),
-        gs::integers::<u64>().min_value(0).max_value(14).map(Step::Taken),
+        gs::integers::<u64>()
+            .min_value(0)
+            .max_value(14)
+            .map(Step::Taken),
         gs::just(Step::Taken(u64::MAX)),
     ))
     .max_size(30)

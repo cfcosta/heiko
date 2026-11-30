@@ -11,9 +11,9 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use heiko_ai::retry::RetryPolicy;
-use heiko_decide::{Decider, DecideError, Question, Request, TypeSafe};
+use heiko_decide::{DecideError, Decider, Question, Request, TypeSafe};
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -300,7 +300,10 @@ fn answers_are_read_only_within_range(tc: hegel::TestCase) {
     // NaN clamps to itself and equals nothing, so it is not within.
     let within = value.clamp(0.0, 1.0) == value;
     let answers = BTreeMap::from([
-        ("predicate".to_owned(), Answer::Predicate { predicate: value }),
+        (
+            "predicate".to_owned(),
+            Answer::Predicate { predicate: value },
+        ),
         (
             "choice".to_owned(),
             Answer::Choice {
@@ -319,7 +322,8 @@ fn answers_are_read_only_within_range(tc: hegel::TestCase) {
         ),
     ]);
     let response = heiko_decide::fake::response(answers, &request());
-    let out_of_range = |result: Result<f64, DecideError>, id: &str| match result {
+    let out_of_range = |result: Result<f64, DecideError>, id: &str| match result
+    {
         Ok(read) => {
             assert!(within, "{id}: {value} read as {read}");
             assert_eq!(read.to_bits(), value.to_bits(), "{id}");
@@ -372,7 +376,8 @@ fn the_key_stays_secret(tc: hegel::TestCase) {
     // Long enough not to occur in the rest by chance.
     let key =
         tc.draw(gs::from_regex("sk-[A-Za-z0-9_-]{16,40}").fullmatch(true));
-    let model = tc.draw(gs::from_regex("decide-[a-z0-9.]{1,12}").fullmatch(true));
+    let model =
+        tc.draw(gs::from_regex("decide-[a-z0-9.]{1,12}").fullmatch(true));
     let shown =
         format!("{:?}", TypeSafe::new(key.as_str()).model(model.as_str()));
     assert!(!shown.contains(&key), "{shown}");

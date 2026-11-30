@@ -64,37 +64,12 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [
-            0,
-            2,
-            0
-          ],
+          "cursor": [0, 2, 0],
           "note_open": true,
-          "notes": [
-            "",
-            "Only when the run has waited a while.",
-            ""
-          ],
-          "other": [
-            "",
-            "",
-            ""
-          ],
-          "other_on": [
-            false,
-            false,
-            false
-          ],
-          "picked": [
-            [
-              0
-            ],
-            [
-              0,
-              2
-            ],
-            []
-          ],
+          "notes": ["", "Only when the run has waited a while.", ""],
+          "other": ["", "", ""],
+          "other_on": [false, false, false],
+          "picked": [[0], [0, 2], []],
           "tab": 1
         },
         "focus": {
@@ -173,10 +148,7 @@
                   }
                 ]
               ],
-              "widths": [
-                1,
-                4
-              ]
+              "widths": [1, 4]
             },
             {
               "children": [
@@ -311,10 +283,7 @@
                       }
                     ]
                   ],
-                  "widths": [
-                    1,
-                    22
-                  ]
+                  "widths": [1, 22]
                 },
                 {
                   "action": "choose",
@@ -354,10 +323,7 @@
                       }
                     ]
                   ],
-                  "widths": [
-                    1,
-                    22
-                  ]
+                  "widths": [1, 22]
                 },
                 {
                   "focus": 2,
@@ -434,9 +400,7 @@
         "escape"
       ],
       "piece": "keys",
-      "through": [
-        "escape"
-      ]
+      "through": ["escape"]
     },
     "status": {
       "detail": null,

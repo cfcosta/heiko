@@ -567,10 +567,9 @@ mod tests {
     fn the_text_is_what_a_terminal_shows(tc: TestCase) {
         let pieces: Vec<&str> = tc.draw(
             gs::vecs(gs::sampled_from(vec![
-                "a", "b", "c", "é", " ", "\r", "\x08", "\t", "\n",
-                "\x1b[C", "\x1b[2C", "\x1b[D", "\x1b[0D", "\x1b[2D",
-                "\x1b[G", "\x1b[3G", "\x1b[K", "\x1b[0K", "\x1b[1K",
-                "\x1b[2K",
+                "a", "b", "c", "é", " ", "\r", "\x08", "\t", "\n", "\x1b[C",
+                "\x1b[2C", "\x1b[D", "\x1b[0D", "\x1b[2D", "\x1b[G", "\x1b[3G",
+                "\x1b[K", "\x1b[0K", "\x1b[1K", "\x1b[2K",
             ]))
             .max_size(30),
         );
@@ -675,8 +674,10 @@ mod tests {
             match tc.draw(gs::integers::<u8>().min_value(0).max_value(6)) {
                 0 => {
                     let n: u64 = tc.draw(gs::integers());
-                    let cmd = tc.draw(gs::sampled_from(vec!['G', 'C', 'D', 'K']));
-                    input.extend_from_slice(format!("\x1b[{n}{cmd}").as_bytes());
+                    let cmd =
+                        tc.draw(gs::sampled_from(vec!['G', 'C', 'D', 'K']));
+                    input
+                        .extend_from_slice(format!("\x1b[{n}{cmd}").as_bytes());
                 }
                 1 => {
                     let len: usize =

@@ -118,10 +118,7 @@
                             }
                           ],
                           "lit": 0,
-                          "marked": [
-                            6,
-                            12
-                          ],
+                          "marked": [6, 12],
                           "piece": "ticks",
                           "tone": "neutral",
                           "total": 20
@@ -221,10 +218,7 @@
                             }
                           ],
                           "lit": 0,
-                          "marked": [
-                            6,
-                            16
-                          ],
+                          "marked": [6, 16],
                           "piece": "ticks",
                           "tone": "neutral",
                           "total": 20
@@ -312,10 +306,7 @@
                             }
                           ],
                           "lit": 0,
-                          "marked": [
-                            8,
-                            17
-                          ],
+                          "marked": [8, 17],
                           "piece": "ticks",
                           "tone": "neutral",
                           "total": 20
@@ -414,10 +405,7 @@
                             }
                           ],
                           "lit": 0,
-                          "marked": [
-                            10,
-                            18
-                          ],
+                          "marked": [10, 18],
                           "piece": "ticks",
                           "tone": "neutral",
                           "total": 20
@@ -516,10 +504,7 @@
                             }
                           ],
                           "lit": 0,
-                          "marked": [
-                            7,
-                            16
-                          ],
+                          "marked": [7, 16],
                           "piece": "ticks",
                           "tone": "neutral",
                           "total": 20
@@ -630,10 +615,7 @@
                             }
                           ],
                           "lit": 0,
-                          "marked": [
-                            8,
-                            15
-                          ],
+                          "marked": [8, 15],
                           "piece": "ticks",
                           "tone": "neutral",
                           "total": 20
@@ -671,13 +653,7 @@
                     }
                   ]
                 ],
-                "widths": [
-                  0.6,
-                  5.4,
-                  4.5,
-                  1.4,
-                  1.6
-                ]
+                "widths": [0.6, 5.4, 4.5, 1.4, 1.6]
               },
               {
                 "children": [
@@ -857,10 +833,7 @@
                           }
                         ],
                         "lit": 8,
-                        "marked": [
-                          6,
-                          12
-                        ],
+                        "marked": [6, 12],
                         "piece": "ticks",
                         "tone": "warn",
                         "total": 20
@@ -958,12 +931,7 @@
                         }
                       ]
                     ],
-                    "widths": [
-                      0.6,
-                      6,
-                      3,
-                      1.4
-                    ]
+                    "widths": [0.6, 6, 3, 1.4]
                   }
                 ],
                 "piece": "stack"
@@ -1200,10 +1168,7 @@
               }
             ],
             "lit": 0,
-            "marked": [
-              6,
-              16
-            ],
+            "marked": [6, 16],
             "piece": "ticks",
             "tone": "neutral",
             "total": 20
@@ -1335,10 +1300,7 @@
                     }
                   ],
                   "lit": 16,
-                  "marked": [
-                    6,
-                    16
-                  ],
+                  "marked": [6, 16],
                   "piece": "ticks",
                   "tone": "bad",
                   "total": 20
@@ -1350,12 +1312,7 @@
                 }
               ]
             ],
-            "widths": [
-              1.5,
-              5,
-              3,
-              2
-            ]
+            "widths": [1.5, 5, 3, 2]
           }
         ],
         "piece": "stack"
@@ -1587,10 +1544,7 @@
               }
             ],
             "lit": 0,
-            "marked": [
-              6,
-              16
-            ],
+            "marked": [6, 16],
             "piece": "ticks",
             "tone": "neutral",
             "total": 20

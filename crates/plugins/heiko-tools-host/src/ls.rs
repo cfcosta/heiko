@@ -6,14 +6,14 @@
 use std::{collections::HashSet, fs::Metadata, path::Path, time::UNIX_EPOCH};
 
 use async_trait::async_trait;
-use ignore::WalkBuilder;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
+use ignore::WalkBuilder;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -141,8 +141,7 @@ fn run(
     if cancel.is_cancelled() {
         return Err(ToolError::from(ABORTED));
     }
-    let dir_path =
-        root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
+    let dir_path = root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
     if !dir_path.exists() {
         return Err(ToolError::from(format!(
             "Path not found: {}",

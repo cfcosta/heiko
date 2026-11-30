@@ -1,10 +1,7 @@
 //! Hegel property tests for `heiko_luau::json` integer-literal precision
 //! checking and `heiko_luau::run` sandbox isolation, memory limit, timeout,
 //! and cancellation preemption.
-#![allow(
-    clippy::disallowed_methods,
-    reason = "integration tests use block_on"
-)]
+#![allow(clippy::disallowed_methods, reason = "integration tests use block_on")]
 
 use std::sync::Arc;
 
@@ -70,7 +67,11 @@ fn json_decode_integer_precision_guard(tc: TestCase) {
                     -(MAX_EXACT - 1),
                 ]))
             } else {
-                tc.draw(gs::integers::<i64>().min_value(-(MAX_EXACT as i64)).max_value(MAX_EXACT as i64)) as i128
+                tc.draw(
+                    gs::integers::<i64>()
+                        .min_value(-(MAX_EXACT as i64))
+                        .max_value(MAX_EXACT as i64),
+                ) as i128
             };
             let raw = format!("{{\"n\":{n}}}");
             let decoded = json::decode(raw.as_bytes());
@@ -78,7 +79,8 @@ fn json_decode_integer_precision_guard(tc: TestCase) {
         }
         1 => {
             // Out-of-range integers: ±(2^53 + delta), including huge >u64 values.
-            let delta = tc.draw(gs::integers::<u64>().min_value(1).max_value(10_000_000));
+            let delta = tc
+                .draw(gs::integers::<u64>().min_value(1).max_value(10_000_000));
             let sign = if tc.draw(gs::booleans()) { "-" } else { "" };
             let huge = tc.draw(gs::booleans());
             let raw = if huge {
@@ -96,29 +98,33 @@ fn json_decode_integer_precision_guard(tc: TestCase) {
         2 => {
             // Huge digits inside strings with escaped quotes/backslashes must
             // never trip the integer scanner.
-            let prefix = tc.draw(
-                gs::text()
-                    .alphabet("ab\\\"019")
-                    .max_size(12),
-            );
+            let prefix = tc.draw(gs::text().alphabet("ab\\\"019").max_size(12));
             let payload = serde_json::json!({
                 "s": format!("{prefix}99999999999999999999999999"),
                 "ok": 42
             });
             let raw = serde_json::to_vec(&payload).unwrap();
             let decoded = json::decode(&raw);
-            assert!(decoded.is_ok(), "false positive on string {payload}: {decoded:?}");
+            assert!(
+                decoded.is_ok(),
+                "false positive on string {payload}: {decoded:?}"
+            );
         }
         3 => {
             // Float / scientific notation literals are allowed by the scanner.
-            let exp = tc.draw(gs::integers::<i8>().min_value(-10).max_value(30));
+            let exp =
+                tc.draw(gs::integers::<i8>().min_value(-10).max_value(30));
             let raw = format!("{{\"f\":9007199254740993.0,\"e\":1e{exp}}}");
             let decoded = json::decode(raw.as_bytes());
-            assert!(decoded.is_ok(), "rejected float literal {raw}: {decoded:?}");
+            assert!(
+                decoded.is_ok(),
+                "rejected float literal {raw}: {decoded:?}"
+            );
         }
         _ => {
             // Oversized payload > MAX_BYTES is always rejected before parsing.
-            let len = json::MAX_BYTES + tc.draw(gs::integers::<usize>().min_value(1).max_value(64));
+            let len = json::MAX_BYTES
+                + tc.draw(gs::integers::<usize>().min_value(1).max_value(64));
             let mut oversized = vec![b' '; len];
             oversized[len - 1] = b'1';
             assert!(json::decode(&oversized).is_err());

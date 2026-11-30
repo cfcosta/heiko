@@ -20,11 +20,11 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use hegel::{HealthCheck, TestCase, generators as gs};
-use serde_json::{Value, json};
-use sync::{Keep, Net, Who, assert_synced};
 use heiko_luau_plugins_host::store::{Fuse, Kv};
 use heiko_testing::block_on_io;
 use heiko_ui_remote::WorkspaceEvent;
+use serde_json::{Value, json};
+use sync::{Keep, Net, Who, assert_synced};
 
 use crate::sync;
 

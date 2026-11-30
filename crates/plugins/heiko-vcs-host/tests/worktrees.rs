@@ -48,6 +48,20 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
+use heiko_agent::{
+    plugin::Plugin as _,
+    tool::{AgentTool, ToolCtx},
+};
+use heiko_ai::message::InputBlock;
+use heiko_testing::{block_on_io, git::git};
+use heiko_vcs_host::{
+    Identity,
+    JjEnv,
+    ProjectRepo,
+    UpdateFrom,
+    Vcs,
+    VcsPlugin,
+};
 use jj_lib::{
     default_backend_factories::{
         default_backend_factories,
@@ -57,13 +71,6 @@ use jj_lib::{
 };
 use pollster::block_on;
 use serde_json::{Value, json};
-use heiko_agent::{
-    plugin::Plugin as _,
-    tool::{AgentTool, ToolCtx},
-};
-use heiko_ai::message::InputBlock;
-use heiko_testing::{block_on_io, git::git};
-use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, UpdateFrom, Vcs, VcsPlugin};
 
 use crate::common::jj_cli;
 

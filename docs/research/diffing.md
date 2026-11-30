@@ -338,7 +338,7 @@ alone.
    end, no trailing newline, CRLF. Record the choice in `tools.md`.
 2. **Add a diff model.** In `heiko-ai` or a small `heiko-diff` module:
    `FileDiff { path, hunks: Vec<Hunk> }`, `Hunk { old_start, new_start,
-lines: Vec<Line> }`, `Line { kind, old_no, new_no, text, spans }`,
+   lines: Vec<Line> }`, `Line { kind, old_no, new_no, text, spans }`,
    where `spans` are changed byte ranges. Build it from `similar` ops.
    Render the unified text from this model too, so both views agree.
 3. **Return it from `edit`.** Put the hunks in the tool result details

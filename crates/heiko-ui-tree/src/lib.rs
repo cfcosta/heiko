@@ -183,7 +183,6 @@ fn card_title(children: &[Node]) -> String {
         .unwrap_or_default()
 }
 
-
 /// A piece the interface draws with a view it keeps from one draw to
 /// the next.
 pub enum WidgetSpec {
@@ -209,10 +208,8 @@ pub struct KeysSpec {
     pub on_key: Option<OnKey>,
 }
 
-
 /// Draws a widget, kept by the interface from one draw to the next.
 pub type Widgets<'a> = &'a dyn Fn(WidgetSpec, &mut App) -> AnyElement;
-
 
 /// What an input is drawn from: the key of its draft, the draft, how it
 /// looks, and what its Enter does.
@@ -233,11 +230,11 @@ pub type OnSubmit = Rc<dyn Fn(String, &mut App)>;
 
 /// Gives the editor of an input, kept by the interface: made from its
 /// draft, and sending each edit back as the draft (ADR 0045).
-pub type Inputs<'a> = &'a dyn Fn(
-    InputSpec,
-    &mut App,
-) -> gpui::Entity<heiko_ui_kit::input::TextInput>;
-
+pub type Inputs<'a> =
+    &'a dyn Fn(
+        InputSpec,
+        &mut App,
+    ) -> gpui::Entity<heiko_ui_kit::input::TextInput>;
 
 /// Carries out what a click asks.
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
@@ -245,11 +242,12 @@ pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 /// What the interface has of a fetched tree: given its key and the
 /// action that asks for it, the parsed tree once there is one, and why it
 /// failed when it did. The interface asks for it the first time.
-pub type Fetches<'a> = &'a dyn Fn(
-    &str,
-    &Value,
-    &mut App,
-) -> Option<Result<std::sync::Arc<Node>, String>>;
+pub type Fetches<'a> =
+    &'a dyn Fn(
+        &str,
+        &Value,
+        &mut App,
+    ) -> Option<Result<std::sync::Arc<Node>, String>>;
 
 /// What a tree is drawn with.
 pub struct Draw<'a> {
@@ -1262,7 +1260,8 @@ impl<'a> Draw<'a> {
             Node::Diff { text, path } => heiko_ui_kit::diff::numbered(
                 &heiko_ui_kit::diff::parse(text),
                 Some(&heiko_ui_kit::diff::line_numbers(text)),
-                path.as_deref().and_then(heiko_ui_kit::syntax::Lang::of_path),
+                path.as_deref()
+                    .and_then(heiko_ui_kit::syntax::Lang::of_path),
                 t,
             )
             .into_any_element(),
@@ -1702,14 +1701,12 @@ impl<'a> Draw<'a> {
                 None => heiko_ui_kit::components::mark(mark_state(*state), t)
                     .into_any_element(),
             },
-            Node::Stamp { label, tone } => {
-                heiko_ui_kit::components::stamp_in(
-                    label.clone(),
-                    ink_outline(*tone, t),
-                    t,
-                )
-                .into_any_element()
-            }
+            Node::Stamp { label, tone } => heiko_ui_kit::components::stamp_in(
+                label.clone(),
+                ink_outline(*tone, t),
+                t,
+            )
+            .into_any_element(),
             Node::Square {
                 label,
                 style,
@@ -1886,4 +1883,3 @@ fn invalid(why: &str, t: &Theme) -> AnyElement {
         .child(why.to_owned())
         .into_any_element()
 }
-

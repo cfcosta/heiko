@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput, ToolSource},
 };
+use serde_json::{Value, json};
 
 use super::{
     LuauPlugins,

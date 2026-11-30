@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sha2::{Digest as _, Sha256};
 use heiko_agent::launch::Launch;
+use sha2::{Digest as _, Sha256};
 
 /// direnv, and where heiko keeps what it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]

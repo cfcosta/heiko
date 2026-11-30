@@ -15,6 +15,7 @@ use std::{
 };
 
 use gpui::{Hsla, TextRun, font};
+pub use heiko_ui_data::syntax::Lang;
 use tree_sitter_highlight::{
     HighlightConfiguration,
     HighlightEvent,
@@ -23,82 +24,80 @@ use tree_sitter_highlight::{
 
 use crate::theme::{MONO, SyntaxLook};
 
-pub use heiko_ui_data::syntax::Lang;
-
 fn configuration(lang: Lang) -> HighlightConfiguration {
     use tree_sitter_javascript as js;
     use tree_sitter_typescript as ts;
     let (language, highlights) = match lang {
-            Lang::Bash => (
-                tree_sitter_bash::LANGUAGE,
-                tree_sitter_bash::HIGHLIGHT_QUERY.to_owned(),
+        Lang::Bash => (
+            tree_sitter_bash::LANGUAGE,
+            tree_sitter_bash::HIGHLIGHT_QUERY.to_owned(),
+        ),
+        Lang::Go => (
+            tree_sitter_go::LANGUAGE,
+            tree_sitter_go::HIGHLIGHTS_QUERY.into(),
+        ),
+        Lang::JavaScript => (
+            js::LANGUAGE,
+            format!("{}\n{}", js::JSX_HIGHLIGHT_QUERY, js::HIGHLIGHT_QUERY),
+        ),
+        Lang::Json => (
+            tree_sitter_json::LANGUAGE,
+            tree_sitter_json::HIGHLIGHTS_QUERY.into(),
+        ),
+        Lang::Luau => (
+            tree_sitter_luau::LANGUAGE,
+            // The grammar's own query is Neovim's, which reads
+            // differently; see the file.
+            include_str!("../queries/luau.scm").into(),
+        ),
+        // Its blocks only: a line's emphasis and links are a second
+        // grammar's, and stay plain.
+        Lang::Markdown => (
+            tree_sitter_md::LANGUAGE,
+            include_str!("../queries/markdown.scm").into(),
+        ),
+        Lang::Nix => (
+            tree_sitter_nix::LANGUAGE,
+            tree_sitter_nix::HIGHLIGHTS_QUERY.into(),
+        ),
+        Lang::Python => (
+            tree_sitter_python::LANGUAGE,
+            tree_sitter_python::HIGHLIGHTS_QUERY.into(),
+        ),
+        Lang::Rust => (
+            tree_sitter_rust::LANGUAGE,
+            tree_sitter_rust::HIGHLIGHTS_QUERY.into(),
+        ),
+        Lang::Toml => (
+            tree_sitter_toml_ng::LANGUAGE,
+            tree_sitter_toml_ng::HIGHLIGHTS_QUERY.into(),
+        ),
+        // TypeScript's query only adds to JavaScript's; its own
+        // patterns come first, so they win.
+        Lang::Tsx => (
+            ts::LANGUAGE_TSX,
+            format!(
+                "{}\n{}\n{}",
+                ts::HIGHLIGHTS_QUERY,
+                js::JSX_HIGHLIGHT_QUERY,
+                js::HIGHLIGHT_QUERY
             ),
-            Lang::Go => (
-                tree_sitter_go::LANGUAGE,
-                tree_sitter_go::HIGHLIGHTS_QUERY.into(),
-            ),
-            Lang::JavaScript => (
-                js::LANGUAGE,
-                format!("{}\n{}", js::JSX_HIGHLIGHT_QUERY, js::HIGHLIGHT_QUERY),
-            ),
-            Lang::Json => (
-                tree_sitter_json::LANGUAGE,
-                tree_sitter_json::HIGHLIGHTS_QUERY.into(),
-            ),
-            Lang::Luau => (
-                tree_sitter_luau::LANGUAGE,
-                // The grammar's own query is Neovim's, which reads
-                // differently; see the file.
-                include_str!("../queries/luau.scm").into(),
-            ),
-            // Its blocks only: a line's emphasis and links are a second
-            // grammar's, and stay plain.
-            Lang::Markdown => (
-                tree_sitter_md::LANGUAGE,
-                include_str!("../queries/markdown.scm").into(),
-            ),
-            Lang::Nix => (
-                tree_sitter_nix::LANGUAGE,
-                tree_sitter_nix::HIGHLIGHTS_QUERY.into(),
-            ),
-            Lang::Python => (
-                tree_sitter_python::LANGUAGE,
-                tree_sitter_python::HIGHLIGHTS_QUERY.into(),
-            ),
-            Lang::Rust => (
-                tree_sitter_rust::LANGUAGE,
-                tree_sitter_rust::HIGHLIGHTS_QUERY.into(),
-            ),
-            Lang::Toml => (
-                tree_sitter_toml_ng::LANGUAGE,
-                tree_sitter_toml_ng::HIGHLIGHTS_QUERY.into(),
-            ),
-            // TypeScript's query only adds to JavaScript's; its own
-            // patterns come first, so they win.
-            Lang::Tsx => (
-                ts::LANGUAGE_TSX,
-                format!(
-                    "{}\n{}\n{}",
-                    ts::HIGHLIGHTS_QUERY,
-                    js::JSX_HIGHLIGHT_QUERY,
-                    js::HIGHLIGHT_QUERY
-                ),
-            ),
-            Lang::TypeScript => (
-                ts::LANGUAGE_TYPESCRIPT,
-                format!("{}\n{}", ts::HIGHLIGHTS_QUERY, js::HIGHLIGHT_QUERY),
-            ),
-        };
-        let mut config = HighlightConfiguration::new(
-            language.into(),
-            format!("{lang:?}"),
-            &highlights,
-            "",
-            "",
-        )
-        .unwrap_or_else(|error| panic!("{lang:?}'s highlights query: {error}"));
-        config.configure(&NAMES.map(|(name, _)| name));
-        config
+        ),
+        Lang::TypeScript => (
+            ts::LANGUAGE_TYPESCRIPT,
+            format!("{}\n{}", ts::HIGHLIGHTS_QUERY, js::HIGHLIGHT_QUERY),
+        ),
+    };
+    let mut config = HighlightConfiguration::new(
+        language.into(),
+        format!("{lang:?}"),
+        &highlights,
+        "",
+        "",
+    )
+    .unwrap_or_else(|error| panic!("{lang:?}'s highlights query: {error}"));
+    config.configure(&NAMES.map(|(name, _)| name));
+    config
 }
 
 /// What a part of the code is, as the theme colors it.

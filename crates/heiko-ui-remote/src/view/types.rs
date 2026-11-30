@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use heiko_agent::{
     event::{LimitKind, RunEvent, StopReason},
     tool::RunId,
 };
 use heiko_ai::message::{InputBlock, Message, UserContent};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::RunView;
 
@@ -306,17 +306,8 @@ pub struct PluginNote {
     pub tone: Tone,
 }
 
-use heiko_ui_kit::{
-    diff::DiffLine,
-    theme::Tone,
-};
-use heiko_ui_plugin::{
-    CallData,
-    Dropped,
-    OutputCut,
-    PlanField,
-    PluginStatus,
-};
+use heiko_ui_kit::{diff::DiffLine, theme::Tone};
+use heiko_ui_plugin::{CallData, Dropped, OutputCut, PlanField, PluginStatus};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Limits {

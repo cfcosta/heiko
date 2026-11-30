@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
 use heiko_ui_plugin::{
     ConfigDir,
     ErasedPlugin,
@@ -17,6 +16,7 @@ use heiko_ui_plugin::{
     Services,
     services::names,
 };
+use serde_json::Value;
 
 use super::*;
 use crate::hosted;

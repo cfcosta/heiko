@@ -7,11 +7,11 @@
 use std::collections::BTreeMap;
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_codemode::{
     modules::{self, Definition, Library},
     store,
 };
+use serde_json::{Value, json};
 
 fn definition(name: &str, source: &str) -> Definition {
     Definition::new(

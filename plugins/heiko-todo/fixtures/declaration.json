@@ -27,29 +27,20 @@
               "additionalProperties": false,
               "properties": {
                 "status": {
-                  "enum": [
-                    "pending",
-                    "in_progress",
-                    "done"
-                  ],
+                  "enum": ["pending", "in_progress", "done"],
                   "type": "string"
                 },
                 "text": {
                   "type": "string"
                 }
               },
-              "required": [
-                "text",
-                "status"
-              ],
+              "required": ["text", "status"],
               "type": "object"
             },
             "type": "array"
           }
         },
-        "required": [
-          "steps"
-        ],
+        "required": ["steps"],
         "type": "object"
       },
       "step": true,

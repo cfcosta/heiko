@@ -16,7 +16,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     event::{RunEvent, StopReason},
@@ -33,6 +32,7 @@ use heiko_ui_remote::{
     view::{Item, RunView},
 };
 use heiko_vcs_host::{Identity, Project};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;

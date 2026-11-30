@@ -166,7 +166,7 @@ array({})          -- an empty table that encodes as [] instead of {}
   cycles, and unsupported values raise string errors that `pcall` catches.
   Encode retains the ordinary non-finite-number-to-null behavior.
 - `text(nil)` appends `null`; `print` shows `nil` as `nil`. `return a,
-b` appends each value that is not `nil`. A return value JSON cannot
+  b` appends each value that is not `nil`. A return value JSON cannot
   hold (a function) fails the script with
   `The script's return value: a function cannot be encoded as JSON`.
 - Globals that reach out return `(ok, ...)` to a small Luau prelude
@@ -278,7 +278,7 @@ b` appends each value that is not `nil`. A return value JSON cannot
   `https` URLs; redirects are answered, not followed.
 - `http.secret(name, prefix?)` names a secret from the agent's own
   secret store (`~/.config/heiko/secrets/<agent>.json`). It is a table, `{ ["$secret"] = name,
-prefix = prefix }`, that a header or the body may hold, at any depth
+  prefix = prefix }`, that a header or the body may hold, at any depth
   of a JSON body. `"Bearer " .. http.secret("github")` is the same as
   `http.secret("github", "Bearer ")`; a secret can follow text, nothing
   else. The value goes in as the request leaves: the script, the
@@ -504,7 +504,7 @@ it after the other plugins: a plugin that adds tools in its `start`
   script as a `luau` code block, a row per call (status, tool, the
   arguments' preview, time or `cancelled`, cost, the error, and
   plugins' verdicts: `blocked by <plugin>: <reason>`, `flagged by
-<plugin>`), the output (40 lines at most), the failure in red, and
+  <plugin>`), the output (40 lines at most), the failure in red, and
   the store's writes. A failed script has a red edge and its error in
   the header. The body stays open while the script runs, so its calls
   show as they come, and folds to the header once it ended.

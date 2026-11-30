@@ -1,10 +1,10 @@
 //! What a plugin's fold reaches of a run: where to place anchors, and
 //! what the run holds so far. `heiko-ui`'s run view implements it.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use heiko_agent::tool::ToolOutput;
 use heiko_ai::message::InputBlock;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A tool call the run made, as a fold reads it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

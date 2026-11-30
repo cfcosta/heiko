@@ -7,9 +7,9 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use serde::Serialize;
 use heiko_agent::limits::Limits;
 use heiko_ai::llm::Llm;
+use serde::Serialize;
 
 use crate::{
     EvalError,

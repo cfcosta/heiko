@@ -143,19 +143,19 @@ source of truth.
 
 ## Mapping heiko's model to jj
 
-| heiko                       | jj                                                                  |
-| ------------------------- | ------------------------------------------------------------------- |
-| Project                   | One repo under `repos/<name>`                                       |
-| `RunId`                   | Workspace `run-<uuid>` and bookmark `heiko/<short-id>`                |
-| Turn end                  | A snapshot: one operation tagged `heiko.run`, `heiko.seq`, `heiko.turn`   |
-| Code state at a turn      | The working-copy commit id after that snapshot                      |
-| A model-chosen commit     | A change: `vcs_commit` describes it and starts a new one on top     |
-| `Checkpoint { run, seq }` | The latest link record with `seq <= checkpoint.seq`                 |
-| Fork                      | A new workspace whose working-copy commit is a child of that commit |
-| Sub-agent run             | Shares its caller's workspace, or none; it records no links         |
-| Compare two runs          | Diff between their heads, or between each head and the fork point   |
-| `KeepBranch` (UI)         | Move `heiko/<run>` onto the kept head, abandon the siblings' changes  |
-| Undo                      | Restore the view of an earlier operation                            |
+| heiko                     | jj                                                                      |
+| ------------------------- | ----------------------------------------------------------------------- |
+| Project                   | One repo under `repos/<name>`                                           |
+| `RunId`                   | Workspace `run-<uuid>` and bookmark `heiko/<short-id>`                  |
+| Turn end                  | A snapshot: one operation tagged `heiko.run`, `heiko.seq`, `heiko.turn` |
+| Code state at a turn      | The working-copy commit id after that snapshot                          |
+| A model-chosen commit     | A change: `vcs_commit` describes it and starts a new one on top         |
+| `Checkpoint { run, seq }` | The latest link record with `seq <= checkpoint.seq`                     |
+| Fork                      | A new workspace whose working-copy commit is a child of that commit     |
+| Sub-agent run             | Shares its caller's workspace, or none; it records no links             |
+| Compare two runs          | Diff between their heads, or between each head and the fork point       |
+| `KeepBranch` (UI)         | Move `heiko/<run>` onto the kept head, abandon the siblings' changes    |
+| Undo                      | Restore the view of an earlier operation                                |
 
 ### Change ids and commit ids
 
@@ -406,7 +406,7 @@ made arbitrarily expensive.
 | `vcs_restore`  | `paths`, `from?` (default `@-`)              | restored paths                                                            | tree merge of paths from `from` into `@`, then check out   |
 | `vcs_abandon`  | `rev`                                        | abandoned change, rebased descendants count                               | `record_abandoned_commit`, `rebase_descendants`            |
 | `vcs_squash`   | `into?` (default `@-`)                       | the target change id                                                      | rewrite target with `@`'s tree, abandon `@`                |
-| `vcs_undo`     | none                                         | the operation undone                                                      | revert the head op if its `heiko.run` is this run            |
+| `vcs_undo`     | none                                         | the operation undone                                                      | revert the head op if its `heiko.run` is this run          |
 
 - **Every write is scoped.** `vcs_describe`, `vcs_abandon`,
   `vcs_squash` and `vcs_undo` refuse commits that are not this run's
@@ -432,7 +432,7 @@ directly, not through the model.
 | ----------------- | ---------------------------------------------------------------------------------------- |
 | Add project       | Clone a GitHub repo into `repos/<name>`: init, add remote, fetch, import, check out main |
 | Fetch             | `GitFetch` for the remote, import refs; update `trunk`                                   |
-| Push              | Push `heiko/<run>` (or a renamed bookmark) to `origin`; optionally open a PR               |
+| Push              | Push `heiko/<run>` (or a renamed bookmark) to `origin`; optionally open a PR             |
 | Check out a point | Open a read-only workspace at a link's commit, or show its tree without a workspace      |
 | Fork from a point | `WorkspaceEvent::Fork` at any turn, not only the latest: a checkpoint at that link's seq |
 | Compare           | Diff two runs' heads, or each against the fork point                                     |

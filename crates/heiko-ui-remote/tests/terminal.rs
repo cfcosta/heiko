@@ -7,7 +7,6 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui::{TestAppContext, VisualTestContext};
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     event::RunEvent,
     tool::{RunId, ToolOutput},
@@ -20,6 +19,7 @@ use heiko_ui_remote::{
     route::Route,
     view::{RunView, Stored, ToolCard, ToolState},
 };
+use serde_json::{Value, json};
 
 fn run() -> RunId {
     RunId(Arc::from("r"))
@@ -326,5 +326,7 @@ fn the_workspace_draws_and_copies_a_terminal(cx: &mut TestAppContext) {
 /// Gives this process every plugin heiko comes with, once.
 fn install_plugins() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| heiko_ui_remote::plugins::install(heiko_plugins::plugins()));
+    ONCE.call_once(|| {
+        heiko_ui_remote::plugins::install(heiko_plugins::plugins())
+    });
 }

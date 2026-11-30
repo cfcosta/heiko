@@ -7,6 +7,7 @@
 )]
 
 use futures_util::StreamExt as _;
+use heiko_ui_plugin::vcs::{ChangeKind, FileChange};
 use jj_lib::{
     backend::MergedTreeValue,
     conflicts::{ConflictMaterializeOptions, materialize_tree_value},
@@ -18,7 +19,6 @@ use jj_lib::{
     settings::UserSettings,
 };
 use pollster::block_on;
-use heiko_ui_plugin::vcs::{ChangeKind, FileChange};
 
 use crate::error::VcsError;
 
@@ -427,7 +427,10 @@ mod tests {
             ))
             .max_size(8),
         );
-        lines.iter().map(|(line, end)| format!("{line}{end}")).collect()
+        lines
+            .iter()
+            .map(|(line, end)| format!("{line}{end}"))
+            .collect()
     }
 
     /// A diff the tool writes, read back by the card's parser

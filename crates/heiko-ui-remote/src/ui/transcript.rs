@@ -1112,51 +1112,43 @@ fn tool(
     // What a plugin cut from the result, and the file that holds the
     // whole output, which opens with the system's application; unless
     // the body says it itself.
-    let cut =
-        card.cut
-            .as_ref()
-            .filter(|_| !dropped && !inset)
-            .map(|cut| {
-                let path = std::path::PathBuf::from(&cut.archive);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(sp(2.))
-                    .min_w(rems(0.))
-                    .pb(sp(1.5))
-                    .child(
-                        mono(
-                            format!("{} · full output", cut.label()),
-                            Type::MICRO,
-                            t.dim,
+    let cut = card.cut.as_ref().filter(|_| !dropped && !inset).map(|cut| {
+        let path = std::path::PathBuf::from(&cut.archive);
+        div()
+            .flex()
+            .items_center()
+            .gap(sp(2.))
+            .min_w(rems(0.))
+            .pb(sp(1.5))
+            .child(
+                mono(
+                    format!("{} · full output", cut.label()),
+                    Type::MICRO,
+                    t.dim,
+                )
+                .flex_shrink_0(),
+            )
+            .when(!compact, |row| {
+                row.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "archive-{}",
+                            card.call_id
+                        )))
+                        .flex_1()
+                        .min_w(rems(0.))
+                        .cursor_pointer()
+                        .hover(|style| style.underline())
+                        .child(
+                            mono(cut.archive.clone(), Type::MICRO, t.blue)
+                                .truncate(),
                         )
-                        .flex_shrink_0(),
-                    )
-                    .when(!compact, |row| {
-                        row.child(
-                            div()
-                                .id(SharedString::from(format!(
-                                    "archive-{}",
-                                    card.call_id
-                                )))
-                                .flex_1()
-                                .min_w(rems(0.))
-                                .cursor_pointer()
-                                .hover(|style| style.underline())
-                                .child(
-                                    mono(
-                                        cut.archive.clone(),
-                                        Type::MICRO,
-                                        t.blue,
-                                    )
-                                    .truncate(),
-                                )
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.open_with_system(&path)
-                                })),
-                        )
-                    })
-            });
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.open_with_system(&path)
+                        })),
+                )
+            })
+    });
 
     if lineless {
         return div()

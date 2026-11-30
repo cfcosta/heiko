@@ -1,8 +1,8 @@
 //! Action routing for Luau plugin trees, kernel actions, and management pages.
 
-use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{Handle, RunInfo, ViewCx, tree::draft_key};
+use serde_json::{Value, json};
 
 use super::{
     COMMAND,
@@ -22,7 +22,6 @@ pub(super) const SET_ENABLED: &str = "set-enabled";
 pub(super) const FORK_BUILT_IN: &str = "fork-built-in";
 pub(super) const REVERT_BUILT_IN: &str = "revert-built-in";
 pub(super) const OPEN_RUN: &str = "open-run";
-
 
 /// Carries out `plugin`'s own `action` with `args`, on its state in
 /// `run`; outside a run there is no state to act on.
@@ -98,9 +97,8 @@ pub(super) fn kernel_action(
                 .set_ui(draft_key(id), (!said.is_empty()).then(|| said.into()));
             handle.request(heiko_ui_plugin::Request::Submit);
         }
-        other => {
-            handle.note(format!("`heiko.{other}` is not one of heiko's actions"))
-        }
+        other => handle
+            .note(format!("`heiko.{other}` is not one of heiko's actions")),
     }
     true
 }
@@ -108,7 +106,12 @@ pub(super) fn kernel_action(
 /// `heiko.open`, which opens one of `plugin`'s own pages: `{ page, params,
 /// repo }`, of the repository `repo` names or of the app without one
 /// (ADR 0050, gap L). Whether `action` was it.
-pub(super) fn open_own(plugin: &str, action: &str, args: &Value, handle: &Handle) -> bool {
+pub(super) fn open_own(
+    plugin: &str,
+    action: &str,
+    args: &Value,
+    handle: &Handle,
+) -> bool {
     if action != "heiko.open" {
         return false;
     }
@@ -132,8 +135,6 @@ pub(super) fn open_own(plugin: &str, action: &str, args: &Value, handle: &Handle
     handle.navigate(link);
     true
 }
-
-
 
 pub(super) fn luau_action(
     plugin: &str,
@@ -208,7 +209,11 @@ pub(super) fn reveal_path(
 /// `heiko.reveal` of `plugin`'s page of the app: shows `args.path` in the
 /// file manager, when its canonical target is inside a folder the plugin's
 /// `uses.files` names.
-pub(super) fn reveal(plugin: &str, args: &Value, view: &mut ViewCx<'_, LuauPluginsUi>) {
+pub(super) fn reveal(
+    plugin: &str,
+    args: &Value,
+    view: &mut ViewCx<'_, LuauPluginsUi>,
+) {
     let Some(path) = args["path"].as_str() else {
         return;
     };

@@ -3,8 +3,6 @@
 //! (`docs/reference/testing.md`, "heiko-tools").
 
 use hegel::{TestCase, generators as gs};
-use regex::RegexBuilder;
-use serde_json::{Value, json};
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
@@ -16,6 +14,8 @@ use heiko_tools_host::{
     path::Root,
     truncate::{MAX_BYTES, format_size, truncate_head},
 };
+use regex::RegexBuilder;
+use serde_json::{Value, json};
 
 use crate::common;
 

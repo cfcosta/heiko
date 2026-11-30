@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::runtime::Hook;
+use serde_json::{Value, json};
 
 use super::plain;
 

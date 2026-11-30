@@ -15,15 +15,15 @@ fn assert_normal(blocks: &[Block], text: &str) {
             "an empty span in {inline:?} of {text:?}"
         );
         assert!(
-            inline.windows(2).all(|pair| !same_style(&pair[0], &pair[1])),
+            inline
+                .windows(2)
+                .all(|pair| !same_style(&pair[0], &pair[1])),
             "two spans of one style in {inline:?} of {text:?}"
         );
     };
     for block in blocks {
         match block {
-            Block::Paragraph(spans) | Block::Heading(_, spans) => {
-                inline(spans)
-            }
+            Block::Paragraph(spans) | Block::Heading(_, spans) => inline(spans),
             Block::List { items, .. } => {
                 items.iter().for_each(|item| assert_normal(item, text))
             }
@@ -49,9 +49,31 @@ fn same_style(a: &Span, b: &Span) -> bool {
 /// marks left open, tables whose rows are wider or narrower than their
 /// head, empty code spans and links, HTML, list markers and quotes.
 const PIECES: [&str; 26] = [
-    "a", "b c", " ", "\n", "\n\n", "**", "*", "_", "~~", "`", "``",
-    "[a](u)", "[](u)", "![a](i)", "<b>", "</b>", "- ", "1. ", "> ", "# ",
-    "---", "| a | b |\n|---|:-:|\n", "| c |\n", "| d | e | f |\n", "|",
+    "a",
+    "b c",
+    " ",
+    "\n",
+    "\n\n",
+    "**",
+    "*",
+    "_",
+    "~~",
+    "`",
+    "``",
+    "[a](u)",
+    "[](u)",
+    "![a](i)",
+    "<b>",
+    "</b>",
+    "- ",
+    "1. ",
+    "> ",
+    "# ",
+    "---",
+    "| a | b |\n|---|:-:|\n",
+    "| c |\n",
+    "| d | e | f |\n",
+    "|",
     "  \n",
 ];
 
@@ -150,9 +172,11 @@ fn tree_unprinted(tc: &hegel::TestCase, depth: u8) -> (Vec<Block>, String) {
     let mut read = Vec::new();
     let mut texts = Vec::new();
     for n in 0..count {
-        let kind = tc.draw(
-            gs::integers::<u8>().max_value(if depth == 0 { 5 } else { 6 }),
-        );
+        let kind = tc.draw(gs::integers::<u8>().max_value(if depth == 0 {
+            5
+        } else {
+            6
+        }));
         let (block, text) = match kind {
             0 => {
                 let (inline, text) = tc.draw(line(1));
@@ -179,10 +203,8 @@ fn tree_unprinted(tc: &hegel::TestCase, depth: u8) -> (Vec<Block>, String) {
                 } else {
                     format!("{code}\n")
                 };
-                let fence = format!(
-                    "```{}\n{body}```",
-                    lang.as_deref().unwrap_or("")
-                );
+                let fence =
+                    format!("```{}\n{body}```", lang.as_deref().unwrap_or(""));
                 (Block::Code { lang, text: code }, fence)
             }
             3 => {
@@ -214,9 +236,8 @@ fn tree_unprinted(tc: &hegel::TestCase, depth: u8) -> (Vec<Block>, String) {
             4 => {
                 let width =
                     tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
-                let align: Vec<Align> = tc.draw(
-                    gs::vecs(align()).min_size(width).max_size(width),
-                );
+                let align: Vec<Align> =
+                    tc.draw(gs::vecs(align()).min_size(width).max_size(width));
                 let row = |tc: &hegel::TestCase| -> (Vec<Inline>, String) {
                     let cells: Vec<(Inline, String)> = tc.draw(
                         gs::vecs(line(0)).min_size(width).max_size(width),

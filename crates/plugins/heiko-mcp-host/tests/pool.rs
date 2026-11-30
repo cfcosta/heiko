@@ -20,13 +20,19 @@ use std::{
 
 use common::State as Fixture;
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
-use heiko_mcp::config::{Origin, ServerConfig, Settings, StdioConfig, Transport};
+use heiko_mcp::config::{
+    Origin,
+    ServerConfig,
+    Settings,
+    StdioConfig,
+    Transport,
+};
 use heiko_mcp_host::{
     Host,
     connection::{Connection, Environment, State},
     pool::{Pool, diff},
 };
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::common;

@@ -3,24 +3,17 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::PluginCtx,
     tool::{ToolCtx, ToolOutput},
 };
 use heiko_ai::message::{Message, Usage};
-use heiko_luau::{ToolCall as ScriptCall, ToolEntry, ToolReply};
 use heiko_decide::Decider;
+use heiko_luau::{ToolCall as ScriptCall, ToolEntry, ToolReply};
+use serde_json::{Value, json};
 
-use super::{
-    Dispatch,
-    mailbox::Asks,
-};
-use crate::{
-    Record,
-    infer::Refused,
-    runtime::Reach,
-};
+use super::{Dispatch, mailbox::Asks};
+use crate::{Record, infer::Refused, runtime::Reach};
 
 /// What a plugin's tool handler reaches: the run's tools, the decider,
 /// files, model/archive/chats, and human approval/form commands (`allow`,
@@ -81,7 +74,8 @@ impl Reach for ToolReach {
                     .as_ref()
                     .ok_or("this host asks the person nothing")?;
                 let call_id = self.ctx.call_id().to_owned();
-                let waiting = dispatch.allows.wait(&self.ctx.run.0, &call_id, ());
+                let waiting =
+                    dispatch.allows.wait(&self.ctx.run.0, &call_id, ());
                 self.plugin
                     .publish(&Record::Asked {
                         plugin: self.plugin_name.clone(),
@@ -112,8 +106,8 @@ impl Reach for ToolReach {
                         outcome,
                     })
                     .await;
-                let answer = answer
-                    .ok_or("the run ended before the person answered")?;
+                let answer =
+                    answer.ok_or("the run ended before the person answered")?;
                 return Ok(ToolReply::success(json!({
                     "allowed": answer.allowed,
                     "reason": answer.reason,

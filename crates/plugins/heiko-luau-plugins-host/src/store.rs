@@ -559,12 +559,9 @@ mod tests {
     #[hegel::test(test_cases = 100)]
     fn store_try_put_boundary_matches_limits(tc: hegel::TestCase) {
         let key_len = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec![
-                0usize,
-                1,
-                MAX_KEY_BYTES,
-                MAX_KEY_BYTES + 1,
-            ]),
+            gs::sampled_from(
+                vec![0usize, 1, MAX_KEY_BYTES, MAX_KEY_BYTES + 1,]
+            ),
             gs::integers::<usize>().max_value(MAX_KEY_BYTES + 32),
         ));
         let str_len = tc.draw(hegel::one_of!(

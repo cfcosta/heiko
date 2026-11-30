@@ -6,7 +6,6 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
@@ -17,6 +16,7 @@ use heiko_codemode::modules;
 use heiko_codemode_host::{Codemode, PLUGIN};
 use heiko_store::{Entry, Store};
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
+use serde_json::{Value, json};
 
 fn model(scripts: &[&str]) -> ScriptedModel {
     let mut model = ScriptedModel::new();

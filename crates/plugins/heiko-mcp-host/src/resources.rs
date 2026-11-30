@@ -13,7 +13,6 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use futures_util::future::join_all;
-use serde_json::{Value, json};
 use heiko_agent::{
     output::Spill,
     tool::{
@@ -24,6 +23,7 @@ use heiko_agent::{
         ToolOutput,
     },
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

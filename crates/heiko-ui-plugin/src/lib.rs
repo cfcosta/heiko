@@ -64,6 +64,7 @@ pub mod waiting;
 pub mod wire;
 
 pub use declare::{Declaration, Reach, StoreReach};
+use heiko_agent::plugin::Plugin;
 pub use host::{
     AgentRepo,
     By,
@@ -132,7 +133,6 @@ pub use run::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 pub use services::{Provide, Services};
-use heiko_agent::plugin::Plugin;
 pub use ui_state::{UiEvent, UiState};
 pub use value::PluginValue;
 pub use view::{
@@ -338,7 +338,10 @@ pub struct Note {
 }
 
 impl Note {
-    pub fn new(text: impl Into<String>, tone: heiko_ui_data::theme::Tone) -> Self {
+    pub fn new(
+        text: impl Into<String>,
+        tone: heiko_ui_data::theme::Tone,
+    ) -> Self {
         Self {
             text: text.into(),
             tone,

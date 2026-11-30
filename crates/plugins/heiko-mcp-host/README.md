@@ -13,12 +13,12 @@ the private `client` module and `auth` touch it.
 | ------------------ | ------------------------------------------------------------------------ |
 | `McpPlugin`        | The agent plugin: servers' tools, the `<mcp_servers>` block              |
 | `McpPluginBuilder` | Builds one from config files, settings and extra servers                 |
-| `McpHost`          | The `HostHalf` heiko-ui registers: one plugin per scope                    |
+| `McpHost`          | The `HostHalf` heiko-ui registers: one plugin per scope                  |
 | `Host`             | `McpHost`'s host state: the pools, sign-in and sign-out                  |
 | `RunServers`       | A run's servers: its scope's plugin, shared by its runs                  |
 | `connection`       | `Connection`, one per server, and its `State` and `Status`               |
 | `pool`             | `Pool`: connections kept across changes to the servers                   |
-| `tool::McpTool`    | One MCP tool as a heiko tool                                               |
+| `tool::McpTool`    | One MCP tool as a heiko tool                                             |
 | `resources`        | `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource` |
 | `prompts`          | Getting a prompt from its server: `Prompt`, `prompt_text`                |
 | `results`          | What a `CallToolResult` becomes, for the model and for scripts           |

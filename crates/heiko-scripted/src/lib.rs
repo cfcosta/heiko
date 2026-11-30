@@ -65,7 +65,6 @@ use std::{
 };
 
 use futures_util::{FutureExt, StreamExt, future, stream};
-use serde_json::Value;
 use heiko_ai::{
     event::{AssistantEvent, DoneReason, ErrorReason},
     llm::{EventStream, Llm, LlmError, LlmSession},
@@ -87,6 +86,7 @@ use heiko_ai::{
     responses::request::Settings,
     retry::{Class, Failure, classify},
 };
+use serde_json::Value;
 
 /// The message on the terminal `Error` event of a [`TurnBuilder::dropped`]
 /// turn.

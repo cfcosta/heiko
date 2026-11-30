@@ -1,7 +1,6 @@
 //! What the tools put in their results' details, and what landing a
 //! run does: the shapes the cards read, with or without the host half.
 
-use serde::{Deserialize, Serialize};
 pub use heiko_ui_plugin::vcs::{
     ChangeInfo,
     ChangeKind,
@@ -9,6 +8,7 @@ pub use heiko_ui_plugin::vcs::{
     Landing,
     SPAWN,
 };
+use serde::{Deserialize, Serialize};
 
 /// The names the model calls the reading tools by.
 pub const STATUS: &str = "vcs_status";

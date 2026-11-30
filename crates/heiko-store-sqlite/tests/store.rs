@@ -725,9 +725,7 @@ impl StoreMachine {
             return;
         };
         let path = disk.db_path();
-        self.store = self
-            .runtime
-            .block_on(clocked_on_disk(&path, &self.clock));
+        self.store = self.runtime.block_on(clocked_on_disk(&path, &self.clock));
         if tc.draw(gs::booleans()) {
             let ids = self
                 .runtime

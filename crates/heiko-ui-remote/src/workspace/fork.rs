@@ -4,10 +4,7 @@ use gpui::{Context, Focusable as _, Window};
 use heiko_agent::tool::RunId;
 
 use super::Workspace;
-use crate::{
-    route::Route,
-    view::RunView,
-};
+use crate::{route::Route, view::RunView};
 
 /// How many replies `run` has: its texts from the model.
 pub(super) fn replies(run: &RunView) -> usize {
@@ -18,7 +15,10 @@ pub(super) fn replies(run: &RunView) -> usize {
 }
 
 /// `run`'s transcript up to the end of `turn`, for a fork after it.
-pub(super) fn inherited_items(run: &RunView, turn: u32) -> Vec<crate::view::Item> {
+pub(super) fn inherited_items(
+    run: &RunView,
+    turn: u32,
+) -> Vec<crate::view::Item> {
     let end = run.items.iter().position(|item| {
         matches!(item, crate::view::Item::TurnEnd { turn: t } if *t == turn)
     });

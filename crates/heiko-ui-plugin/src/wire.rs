@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
 use heiko_agent::tool::RunId;
+use serde::{Deserialize, Serialize};
 
 /// Where a point's context is, by name: what the computer rebuilds it
 /// from, out of the runs and repositories both sides have.

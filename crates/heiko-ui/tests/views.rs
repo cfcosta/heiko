@@ -297,7 +297,8 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
                     )
                     .map_or(Built::Nothing, |title| Built::Title { title });
                 assert_eq!(
-                    title_built, expected_title,
+                    title_built,
+                    expected_title,
                     "title {}/{}",
                     plugin.name(),
                     page.name

@@ -15,8 +15,6 @@ use std::{
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
-use serde_json::json;
 use heiko_agents::{
     TriggerKind,
     Version,
@@ -27,6 +25,8 @@ use heiko_ui_plugin::{
     luau::{CompiledPackage, LuauPackages, MANIFEST},
     vcs::{Open, Repository, Vcs},
 };
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -196,7 +196,13 @@ impl Registry {
 
     /// `name`'s live version, if one is.
     pub async fn live(&self, name: &str) -> Option<Live> {
-        self.0.agents.read().expect("not poisoned").get(name)?.live.clone()
+        self.0
+            .agents
+            .read()
+            .expect("not poisoned")
+            .get(name)?
+            .live
+            .clone()
     }
 
     /// Reads every agent's trunk every [`POLL`], and reloads those whose
@@ -273,12 +279,7 @@ impl Registry {
 
     /// Loads and tests `name` at `trunk`, makes it live if it passes,
     /// tells the agent if it does not, and redraws the catalog.
-    pub async fn reload(
-        &self,
-        name: &str,
-        repo: &dyn Repository,
-        trunk: &str,
-    ) {
+    pub async fn reload(&self, name: &str, repo: &dyn Repository, trunk: &str) {
         let tried = try_commit(
             name,
             repo,
@@ -480,7 +481,12 @@ async fn load(
     let script = "local heiko = require(\"heiko\")\n\
                   return heiko._describe_agent(require(\"agent\"))\n";
     let value = package
-        .evaluate(name, script.into(), DESCRIBE_LIMIT, CancellationToken::new())
+        .evaluate(
+            name,
+            script.into(),
+            DESCRIBE_LIMIT,
+            CancellationToken::new(),
+        )
         .await?;
     let entry = package.entry().to_owned();
     let manifest = package.manifest();
@@ -511,9 +517,9 @@ async fn load(
                     })
                     .await
                     .map(|_| ()),
-                None => Err(
-                    "no active plugin fills heiko.agent-policy".to_owned()
-                ),
+                None => {
+                    Err("no active plugin fills heiko.agent-policy".to_owned())
+                }
             },
             TriggerKind::Poll { every, .. } => {
                 crate::poll::every(every).map(|_| ())

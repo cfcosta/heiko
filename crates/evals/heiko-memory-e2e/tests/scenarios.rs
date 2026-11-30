@@ -11,8 +11,8 @@ use std::{
     path::Path,
 };
 
-use regex::Regex;
 use heiko_memory_e2e::scenario::{SCENARIOS, Scenario, Variant, run_script};
+use regex::Regex;
 
 /// Every file in `dir` with its bytes, by path from `dir`.
 fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {

@@ -50,9 +50,9 @@ you write them.
 ## `heiko.toml`
 
 ```toml
-name = "..."            # this repository's name
-version = "0.1.0"       # three numbers
-description = "..."     # one line: what you are for
+name = "..." # this repository's name
+version = "0.1.0" # three numbers
+description = "..." # one line: what you are for
 ```
 
 Nothing else goes in it, but `entry`, if you start anywhere but
@@ -141,9 +141,9 @@ one message; events that come while you work arrive at your next turn.
   starts, with the first time it missed as `due`.
 - An event's data over 8 KiB is not in the message: its line holds
   `{"artifact": id, "size_bytes": n, "read_with": "artifact_read",
-"head": "…"}`, the first KiB and where the rest is. Read it from a
+  "head": "…"}`, the first KiB and where the rest is. Read it from a
   script, a page at a time: `tools.artifact_read { id = id, offset =
-0 }`, then each `next_offset`.
+  0 }`, then each `next_offset`.
 - When an event needs nothing from you, say so in a line and stop. A
   turn uses tokens; short turns on routine events keep you under your
   cap.
@@ -190,7 +190,7 @@ The person is usually not watching. These tools reach out:
   dismissed. Look before you ask or tell them again.
 - `agent_send { to, text }` sends another agent a message. It reaches
   that agent as a `message` event, `{"from": "...", "text": "...",
-"hops": n}`, under its own cap. Only an agent whose `src/agent.luau`
+  "hops": n}`, under its own cap. Only an agent whose `src/agent.luau`
   declares `{ message = true }` hears messages.
 
 A chain of messages between agents that nothing else wakes stops at 8

@@ -57,7 +57,9 @@ pub fn is_draft_key(plugin: &str, key: &str) -> bool {
 pub fn now_nanos() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
+        .map_or(0, |since| {
+            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+        })
 }
 
 /// Extracts the LWW subkey for a keyed whole-state plugin record, if any.
@@ -67,7 +69,10 @@ pub fn now_nanos() -> u64 {
 /// (such as mailbox logs or checkpoints) return `None` and pass through.
 pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
     if body.get("kind").and_then(Value::as_str) == Some("state") {
-        return body.get("plugin").and_then(Value::as_str).map(str::to_owned);
+        return body
+            .get("plugin")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
     }
     None
 }
@@ -236,15 +241,17 @@ impl ClassAState {
         {
             let map_key = (plugin, key);
             let delta_slot = match normalized {
-                Some(Value::String(text)) => match self.drafts.get_mut(&map_key)
-                {
-                    Some(slot) => slot.edit_to(&text, replica, stamp),
-                    None => {
-                        let slot = DraftSlot::new_active(&text, replica, stamp);
-                        self.drafts.insert(map_key.clone(), slot.clone());
-                        Some(slot)
+                Some(Value::String(text)) => {
+                    match self.drafts.get_mut(&map_key) {
+                        Some(slot) => slot.edit_to(&text, replica, stamp),
+                        None => {
+                            let slot =
+                                DraftSlot::new_active(&text, replica, stamp);
+                            self.drafts.insert(map_key.clone(), slot.clone());
+                            Some(slot)
+                        }
                     }
-                },
+                }
                 None => match self.drafts.get_mut(&map_key) {
                     Some(slot) => Some(slot.clear(replica, stamp)),
                     None => {
@@ -426,7 +433,10 @@ impl ClassAState {
 
     /// Strips any entries belonging to `computer_only` plugins before crossing
     /// to phones (ADR 0046).
-    pub fn strip_for_phones(&mut self, is_computer_only: impl Fn(&str) -> bool) {
+    pub fn strip_for_phones(
+        &mut self,
+        is_computer_only: impl Fn(&str) -> bool,
+    ) {
         self.ui.retain_keys(|(plugin, _)| !is_computer_only(plugin));
         self.drafts
             .retain(|(plugin, _), _| !is_computer_only(plugin));
@@ -479,11 +489,14 @@ impl JoinSemilattice for ClassAState {
 }
 
 impl Serialize for ClassAState {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         let raw = self.as_raw_ref();
         if serializer.is_human_readable() {
-            let bytes = canonical::encode(&raw)
-                .map_err(serde::ser::Error::custom)?;
+            let bytes =
+                canonical::encode(&raw).map_err(serde::ser::Error::custom)?;
             serializer.serialize_str(&URL_SAFE_NO_PAD.encode(bytes))
         } else {
             raw.serialize(serializer)
@@ -500,8 +513,8 @@ impl<'de> Deserialize<'de> for ClassAState {
             let bytes = URL_SAFE_NO_PAD
                 .decode(encoded)
                 .map_err(serde::de::Error::custom)?;
-            let raw: ClassARaw = canonical::decode(&bytes)
-                .map_err(serde::de::Error::custom)?;
+            let raw: ClassARaw =
+                canonical::decode(&bytes).map_err(serde::de::Error::custom)?;
             Ok(Self::from_raw(raw))
         } else {
             Ok(Self::from_raw(ClassARaw::deserialize(deserializer)?))
@@ -555,8 +568,11 @@ impl PersistedClassA {
         };
         if persisted.hlc.replica() != replica {
             let last = persisted.hlc.last();
-            persisted.hlc =
-                HlcClock::from_last(Hlc::new(last.millis, last.logical, replica));
+            persisted.hlc = HlcClock::from_last(Hlc::new(
+                last.millis,
+                last.logical,
+                replica,
+            ));
         }
         persisted
     }
@@ -589,7 +605,8 @@ mod tests {
         clock: &mut HlcClock,
         max_ops: usize,
     ) {
-        let ops: usize = tc.draw(gs::integers().min_value(0).max_value(max_ops));
+        let ops: usize =
+            tc.draw(gs::integers().min_value(0).max_value(max_ops));
         for _ in 0..ops {
             let wall: u64 = tc.draw(gs::integers().min_value(1).max_value(50));
             let stamp = clock.tick(wall);
@@ -607,13 +624,14 @@ mod tests {
                                 .draft_value("plugin-a", &key)
                                 .flatten()
                                 .unwrap_or("");
-                            let w = format!("w{}", tc.draw(gs::integers::<u8>()));
-                            let next = if cur.is_empty() || tc.draw(gs::booleans())
-                            {
-                                format!("{cur} {w}").trim_start().to_owned()
-                            } else {
-                                format!("{w} {cur}")
-                            };
+                            let w =
+                                format!("w{}", tc.draw(gs::integers::<u8>()));
+                            let next =
+                                if cur.is_empty() || tc.draw(gs::booleans()) {
+                                    format!("{cur} {w}").trim_start().to_owned()
+                                } else {
+                                    format!("{w} {cur}")
+                                };
                             Some(Value::String(next))
                         } else {
                             Some(json!(tc.draw(gs::integers::<i16>())))
@@ -756,13 +774,8 @@ mod tests {
         let mut comp = ClassAState::new();
 
         // Phone edits offline at t1; computer edits later at t2.
-        let d_phone = phone.set_ui(
-            "p",
-            "draft",
-            Some(json!("old phone")),
-            r_phone,
-            t1,
-        );
+        let d_phone =
+            phone.set_ui("p", "draft", Some(json!("old phone")), r_phone, t1);
         let d_comp =
             comp.set_ui("p", "draft", Some(json!("newer comp")), r_comp, t2);
 
@@ -822,7 +835,10 @@ mod tests {
         comp.join(d_phone);
         phone.join(d_comp);
         assert_eq!(comp, phone);
-        assert_eq!(comp.draft_value("p", "title.draft"), Some(Some("well, hello world")));
+        assert_eq!(
+            comp.draft_value("p", "title.draft"),
+            Some(Some("well, hello world"))
+        );
 
         // 2. Concurrent fresh creations from empty resolve by later HLC.
         let mut a = ClassAState::new();

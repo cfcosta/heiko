@@ -7,7 +7,6 @@
 use std::{collections::HashMap, sync::Arc};
 
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_ai::{
     llm::Llm,
     message::{InputBlock, Message, UserContent},
@@ -22,6 +21,7 @@ use heiko_testing::{
     block_on_io,
     scripted::{Request, ScriptedModel},
 };
+use serde_json::json;
 
 /// The scripted model of each run, by arm, variant, trial and stage;
 /// a run without one gets an empty script, which fails at once.

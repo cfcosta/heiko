@@ -60,9 +60,10 @@ fn only_drawing_crates_depend_on_gpui() {
         let mut edges = Vec::new();
         for dep in node["deps"].as_array().unwrap() {
             let dep_pkg = dep["pkg"].as_str().unwrap().to_owned();
-            let non_dev = dep["dep_kinds"].as_array().unwrap().iter().any(|k| {
-                matches!(k["kind"].as_str(), None | Some("build"))
-            });
+            let non_dev =
+                dep["dep_kinds"].as_array().unwrap().iter().any(|k| {
+                    matches!(k["kind"].as_str(), None | Some("build"))
+                });
             if non_dev {
                 edges.push(dep_pkg);
             }
@@ -152,9 +153,10 @@ fn plugin_hosts_do_not_couple_directly_to_sibling_plugin_hosts() {
         let mut edges = Vec::new();
         for dep in node["deps"].as_array().unwrap() {
             let dep_pkg = dep["pkg"].as_str().unwrap().to_owned();
-            let non_dev = dep["dep_kinds"].as_array().unwrap().iter().any(|k| {
-                matches!(k["kind"].as_str(), None | Some("build"))
-            });
+            let non_dev =
+                dep["dep_kinds"].as_array().unwrap().iter().any(|k| {
+                    matches!(k["kind"].as_str(), None | Some("build"))
+                });
             if non_dev {
                 edges.push(dep_pkg);
             }

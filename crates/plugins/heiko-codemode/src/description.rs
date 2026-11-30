@@ -67,7 +67,8 @@ decide.ask(args: { state: any, questions: { [string]: { kind: "predicate" | "cho
 - `decide.ask` asks several questions in one request and returns each answer under its id."#;
 
 /// Said when the plugin has no decider.
-pub const NO_DECIDE: &str = "The decider is not available in this run: `decide` is nil.";
+pub const NO_DECIDE: &str =
+    "The decider is not available in this run: `decide` is nil.";
 
 /// The closing paragraph.
 pub const NOT_DECLARED: &str = "Some tools may not be declared to you, such as MCP tools that are only for scripts. They are still callable on `tools` and listed in `ALL_TOOLS`. Find one with `search_tools(query)`, and read a server's instructions with `describe_namespace(name)`.";

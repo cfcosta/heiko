@@ -8,7 +8,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _, PrintableGenerator},
 };
-use serde_json::json;
 use heiko_ai::chatgpt::{
     AUTHORIZE_URL,
     AccountId,
@@ -30,6 +29,7 @@ use heiko_ai::chatgpt::{
     read_callback,
     refuses_model,
 };
+use serde_json::json;
 use url::Url;
 
 /// Documented plan-usage codes and what they ask for.

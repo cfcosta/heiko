@@ -5,13 +5,10 @@
 
 use std::{io::Cursor, path::Path};
 
-use serde_json::{Value, json};
 use heiko_agents::event::INLINE_DATA;
 use heiko_artifacts::{Bytes, Quotas};
-use heiko_tools::artifact_grant::{
-    ArtifactGrant,
-    ArtifactMetadata,
-};
+use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactMetadata};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// The directory of an agent's artifacts, beside its workspaces: where

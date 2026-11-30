@@ -27,7 +27,10 @@ pub fn new_path(dir: &Path, kind: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!("heiko-{kind}-{}-{nanos}-{n}.txt", std::process::id()))
+    dir.join(format!(
+        "heiko-{kind}-{}-{nanos}-{n}.txt",
+        std::process::id()
+    ))
 }
 
 /// Writes `text` to the new file `path`, which must be one of

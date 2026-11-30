@@ -203,9 +203,7 @@ impl ViewCache {
         self.views
             .iter()
             .filter_map(|(key, slot)| {
-                slot.state
-                    .shown()
-                    .map(|built| (key.clone(), built.clone()))
+                slot.state.shown().map(|built| (key.clone(), built.clone()))
             })
             .collect()
     }
@@ -569,12 +567,16 @@ impl Workspace {
                 };
                 let mut params = BTreeMap::new();
                 if let Some(scope) = scope {
-                    params
-                        .insert(heiko_ui_plugin::SCOPE.to_owned(), scope.clone());
+                    params.insert(
+                        heiko_ui_plugin::SCOPE.to_owned(),
+                        scope.clone(),
+                    );
                 }
                 if let Some(entry) = entry {
-                    params
-                        .insert(heiko_ui_plugin::ENTRY.to_owned(), entry.clone());
+                    params.insert(
+                        heiko_ui_plugin::ENTRY.to_owned(),
+                        entry.clone(),
+                    );
                 }
                 self.with_plugin_in(
                     erased.as_ref(),
@@ -1297,7 +1299,8 @@ mod model {
                     }
                 }
                 for phone in 0..self.phones.len() {
-                    while let Some(batch) = self.phones[phone].down.pop_front() {
+                    while let Some(batch) = self.phones[phone].down.pop_front()
+                    {
                         self.phones[phone].cache.take(batch);
                         moved = true;
                     }
@@ -1370,7 +1373,8 @@ mod model {
         #[rule(weight = 2)]
         fn resize(&mut self, tc: TestCase) {
             let phone = tc.draw(gs::integers().max_value(PHONES - 1));
-            let width = tc.draw(gs::sampled_from(vec![360., 390., 760., 1100.]));
+            let width =
+                tc.draw(gs::sampled_from(vec![360., 390., 760., 1100.]));
             let zoom = tc.draw(gs::sampled_from(vec![0.85, 1.0, 1.25]));
             let logical = width / zoom;
             let compact = logical < 600.;

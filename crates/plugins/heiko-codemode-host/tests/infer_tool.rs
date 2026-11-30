@@ -14,7 +14,6 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::PluginError,
@@ -35,6 +34,7 @@ use heiko_ai::{
 use heiko_codemode_host::{Codemode, PLUGIN, inference_budget::Limits};
 use heiko_store::{Entry, Store};
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
+use serde_json::{Value, json};
 
 #[derive(Default, Clone)]
 struct Events {

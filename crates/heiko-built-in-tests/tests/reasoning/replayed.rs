@@ -13,8 +13,6 @@ mod replay;
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use replay::{Entry, plugin, replay};
-use serde_json::json;
 use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,
@@ -30,6 +28,8 @@ use heiko_ai::message::{
 };
 use heiko_decide::{Answer, fake::FakeDecider};
 use heiko_testing::block_on_io;
+use replay::{Entry, plugin, replay};
+use serde_json::json;
 
 /// A decider that answers each request in turn with a level, sure of it,
 /// and a lease.

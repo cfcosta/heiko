@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::Plugin,
     tool::{AgentTool, ToolCtx},
 };
 use heiko_testing::block_on;
 use heiko_vcs_host::{Identity, MAX_NEW_FILE_SIZE, VcsPlugin};
+use serde_json::{Value, json};
 
 /// `vcs_status`'s text and details.
 fn status(tools: &[Arc<dyn AgentTool>]) -> (String, Value) {

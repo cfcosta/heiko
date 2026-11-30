@@ -56,7 +56,7 @@ cache that holds it lapses. Compacting then reads the chat from cache,
 and the person's next message starts from the summary instead of
 resending the whole chat uncached. Claude Code's rules, and heiko's:
 
-|                     | Claude Code                                                                                                                                  | heiko                                                                                |
+|                     | Claude Code                                                                                                                                  | heiko                                                                              |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | What lapses         | the 1-hour prompt cache (`ttl: "1h"` requests only)                                                                                          | the connection's cache: [openai-websocket.md](openai-websocket.md), "Prompt cache" |
 | When it fires       | 0.9 of the way from the last request to the lapse                                                                                            | the same                                                                           |
@@ -64,7 +64,7 @@ resending the whole chat uncached. Claude Code's rules, and heiko's:
 | Worth it            | 200,000 tokens of context or more (at least 100,000 if set)                                                                                  | half the model's window or more (136,000 of 272,000)                               |
 | Not when            | a turn is in flight, a newer request was made, near a usage limit, the person typed in the last minute, or another process holds the session | the chat is working, a later turn ended, or it landed or was dropped               |
 | A message meanwhile | the compaction is dropped if a newer turn began                                                                                              | stops the compaction; the chat goes on as it was                                   |
-| Switch              | `idleCompaction` setting                                                                                                                     | "Compact idle chats" in heiko-compaction's settings                                  |
+| Switch              | `idleCompaction` setting                                                                                                                     | "Compact idle chats" in heiko-compaction's settings                                |
 | Shown               | "Compacted while idle, before the prompt cache expired"                                                                                      | the same, on the rewrite's line with its tokens before and after                   |
 
 - **The summary is asked in the chat's own conversation.** A summary
@@ -200,7 +200,7 @@ its compactor on it, which does not apply to the models heiko uses.
 
 - Compaction's rewrite ([plugins.md](plugins.md)) is stored as a
   `messages` row with `kind = 'context'` and `plugin =
-'heiko-luau-plugins'`. Its body names `heiko-compaction` and holds its
+  'heiko-luau-plugins'`. Its body names `heiko-compaction` and holds its
   details: the summary, the token count before compaction, the file
   lists and a timestamp. The summary message and the kept messages are
   written after it, in the same transaction, because loading a

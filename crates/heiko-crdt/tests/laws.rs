@@ -28,8 +28,6 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use serde::Serialize;
-use serde_json::{Value, json};
 use heiko_crdt::{
     AwSet,
     Causal,
@@ -53,6 +51,8 @@ use heiko_crdt::{
     TextLeaf as _,
     canonical,
 };
+use serde::Serialize;
+use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
 // Generic Formal CRDT Law Verifiers (reusable for every future CRDT type!)
@@ -99,7 +99,10 @@ where
     let ab_c = join_of(&ab, c);
     let bc = join_of(b, c);
     let a_bc = join_of(a, &bc);
-    assert_eq!(ab_c, a_bc, "associativity failed: (a ⊔ b) ⊔ c != a ⊔ (b ⊔ c)");
+    assert_eq!(
+        ab_c, a_bc,
+        "associativity failed: (a ⊔ b) ⊔ c != a ⊔ (b ⊔ c)"
+    );
     assert_eq!(
         canonical::hash_value(&ab_c).unwrap(),
         canonical::hash_value(&a_bc).unwrap(),
@@ -129,8 +132,16 @@ where
 {
     assert_join_semilattice_laws(a, b, c);
     let bot = T::default();
-    assert_eq!(join_of(a, &bot), *a, "right bottom identity failed: a ⊔ ⊥ != a");
-    assert_eq!(join_of(&bot, a), *a, "left bottom identity failed: ⊥ ⊔ a != a");
+    assert_eq!(
+        join_of(a, &bot),
+        *a,
+        "right bottom identity failed: a ⊔ ⊥ != a"
+    );
+    assert_eq!(
+        join_of(&bot, a),
+        *a,
+        "left bottom identity failed: ⊥ ⊔ a != a"
+    );
     assert!(leq(&bot, a), "⊥ ⊑ a failed");
     assert!(leq(&bot, b), "⊥ ⊑ b failed");
     assert!(leq(&bot, c), "⊥ ⊑ c failed");
@@ -361,18 +372,16 @@ fn gen_causal_dot_set_triple(tc: &TestCase) -> [Causal<DotSet>; 3] {
 /// (each `Dot` is minted once by its owning replica with one immutable value).
 fn gen_causal_dot_fun_triple(tc: &TestCase) -> [Causal<DotFun<i32>>; 3] {
     let rs = replicas();
-    let mut states = [
-        Causal::<DotFun<i32>>::new(),
-        Causal::new(),
-        Causal::new(),
-    ];
+    let mut states =
+        [Causal::<DotFun<i32>>::new(), Causal::new(), Causal::new()];
     let steps = tc.draw(gs::integers::<usize>().max_value(24));
     for _ in 0..steps {
         let i = tc.draw(gs::integers::<usize>().max_value(2));
         match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => {
                 let dot = states[i].context.next_dot(rs[i]);
-                let val = tc.draw(gs::integers::<i32>().min_value(-50).max_value(50));
+                let val =
+                    tc.draw(gs::integers::<i32>().min_value(-50).max_value(50));
                 states[i].store.0.clear();
                 states[i].store.insert(dot, val);
             }
@@ -416,14 +425,15 @@ fn gen_lww_map_history(
     let steps = tc.draw(gs::integers::<usize>().max_value(25));
     for _ in 0..steps {
         let i = tc.draw(gs::integers::<usize>().max_value(2));
-        let key = keys[tc.draw(gs::integers::<usize>().max_value(3))].to_owned();
+        let key =
+            keys[tc.draw(gs::integers::<usize>().max_value(3))].to_owned();
         match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 | 1 => {
                 let before = maps[i].inner.clone();
                 let stamp = clocks[i]
                     .tick(tc.draw(gs::integers::<u64>().max_value(1_000)));
-                let val =
-                    tc.draw(gs::integers::<i32>().min_value(-100).max_value(100));
+                let val = tc
+                    .draw(gs::integers::<i32>().min_value(-100).max_value(100));
                 let delta = maps[i].set(key, val, rs[i], stamp);
                 assert_mutator_laws(&before, &maps[i].inner, &delta);
                 deltas.push(delta);
@@ -448,9 +458,7 @@ fn gen_lww_map_history(
 
 /// Generates 3 causally coherent replicas of `AwSet` + all single-op deltas,
 /// checking mutator inflation & δ-decomposition on every step.
-fn gen_aw_set_history(
-    tc: &TestCase,
-) -> ([AwSet<String>; 3], Vec<AwSetDelta>) {
+fn gen_aw_set_history(tc: &TestCase) -> ([AwSet<String>; 3], Vec<AwSetDelta>) {
     let rs = replicas();
     let mut sets = [AwSet::<String>::new(), AwSet::new(), AwSet::new()];
     let mut deltas = Vec::new();
@@ -486,7 +494,8 @@ fn gen_aw_set_history(
 }
 
 /// Exact shape of Heiko's `UiState`: nested `plugin -> key -> LwwValue`.
-type NestedUiCrdt = Causal<DotMap<String, DotMap<String, DotFun<(Hlc, Value)>>>>;
+type NestedUiCrdt =
+    Causal<DotMap<String, DotMap<String, DotFun<(Hlc, Value)>>>>;
 
 fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
     let rs = replicas();
@@ -507,7 +516,8 @@ fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
         let i = tc.draw(gs::integers::<usize>().max_value(2));
         let plugin =
             plugins[tc.draw(gs::integers::<usize>().max_value(1))].to_owned();
-        let key = keys[tc.draw(gs::integers::<usize>().max_value(2))].to_owned();
+        let key =
+            keys[tc.draw(gs::integers::<usize>().max_value(2))].to_owned();
         match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => {
                 let dot = states[i].context.next_dot(rs[i]);
@@ -551,17 +561,15 @@ fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
 /// normalizes `-0.0` to `+0.0`, and round-trips arbitrary `serde_json::Value`.
 #[hegel::test(test_cases = 300)]
 fn canonical_cbor_is_deterministic_and_roundtrips(tc: TestCase) {
-    let pairs: Vec<(String, i64)> =
-        (0..tc.draw(gs::integers::<usize>().max_value(8)))
-            .map(|_| {
-                (
-                    word(&tc),
-                    tc.draw(
-                        gs::integers::<i64>().min_value(-1000).max_value(1000),
-                    ),
-                )
-            })
-            .collect();
+    let pairs: Vec<(String, i64)> = (0..tc
+        .draw(gs::integers::<usize>().max_value(8)))
+        .map(|_| {
+            (
+                word(&tc),
+                tc.draw(gs::integers::<i64>().min_value(-1000).max_value(1000)),
+            )
+        })
+        .collect();
     let mut normalized = BTreeMap::new();
     for (k, v) in &pairs {
         normalized.insert(k.clone(), *v);
@@ -634,7 +642,8 @@ fn dot_context_formal_semilattice_laws(tc: TestCase) {
     // `remove` + `insert` round-trip preserves interval canon and equality.
     let mut probe = a.clone();
     let r = replicas()[0];
-    let dot = Dot::new(r, tc.draw(gs::integers::<u64>().min_value(1).max_value(18)));
+    let dot =
+        Dot::new(r, tc.draw(gs::integers::<u64>().min_value(1).max_value(18)));
     let had = probe.contains(dot);
     probe.remove(dot);
     assert!(!probe.contains(dot));
@@ -777,12 +786,8 @@ fn later_hlc_edit_wins_over_offline_edit(tc: TestCase) {
         phone_id,
         pc.tick(t_early),
     );
-    let d_host = host.set(
-        "draft".into(),
-        "late-host".into(),
-        host_id,
-        hc.tick(t_late),
-    );
+    let d_host =
+        host.set("draft".into(), "late-host".into(), host_id, hc.tick(t_late));
 
     host.join_delta(d_phone);
     phone.join_delta(d_host);
@@ -840,7 +845,8 @@ fn executed_intents_formal_laws_and_exactly_once(tc: TestCase) {
             phone = canonical::decode(&disk).unwrap();
         }
         let pending = phone.pending_for(host.context());
-        let repeats = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+        let repeats =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
         for _ in 0..repeats {
             let iter: Vec<_> = if tc.draw(gs::booleans()) {
                 pending.iter().rev().cloned().collect()
@@ -901,7 +907,7 @@ impl JoinSemilattice for NonAssociativeAvg {
 
 #[test]
 fn fault_probes_catch_non_commutative_non_idempotent_and_non_associative_merges()
-{
+ {
     assert!(
         std::panic::catch_unwind(|| {
             assert_join_semilattice_laws(
@@ -963,7 +969,8 @@ fn random_topo_order(text: &EgText, tc: &TestCase) -> Vec<Dot> {
     }
     let mut out = Vec::with_capacity(in_degree.len());
     while !frontier.is_empty() {
-        let pick = tc.draw(gs::integers::<usize>().max_value(frontier.len() - 1));
+        let pick =
+            tc.draw(gs::integers::<usize>().max_value(frontier.len() - 1));
         let dot = frontier.swap_remove(pick);
         out.push(dot);
         if let Some(kids) = children.get(&dot) {
@@ -1030,8 +1037,9 @@ fn gen_eg_text_history(tc: &TestCase) -> ([EgText; 3], Vec<EgText>) {
                 // Direct insert at arbitrary char index
                 let len = docs[i].char_len();
                 let pos = tc.draw(gs::integers::<usize>().max_value(len));
-                let s = snippets
-                    [tc.draw(gs::integers::<usize>().max_value(snippets.len() - 1))];
+                let s = snippets[tc.draw(
+                    gs::integers::<usize>().max_value(snippets.len() - 1),
+                )];
                 let before = docs[i].clone();
                 let delta = docs[i].insert(pos, s, rs[i]);
                 assert_mutator_laws(&before, &docs[i], &delta);
@@ -1041,10 +1049,12 @@ fn gen_eg_text_history(tc: &TestCase) -> ([EgText; 3], Vec<EgText>) {
                 // Direct delete of arbitrary char range
                 let len = docs[i].char_len();
                 if len > 0 {
-                    let pos = tc.draw(gs::integers::<usize>().max_value(len - 1));
+                    let pos =
+                        tc.draw(gs::integers::<usize>().max_value(len - 1));
                     let max_del = (len - pos).min(4);
-                    let del_len = tc
-                        .draw(gs::integers::<usize>().min_value(1).max_value(max_del));
+                    let del_len = tc.draw(
+                        gs::integers::<usize>().min_value(1).max_value(max_del),
+                    );
                     let before = docs[i].clone();
                     let delta = docs[i].delete(pos, del_len, rs[i]);
                     assert_mutator_laws(&before, &docs[i], &delta);
@@ -1054,15 +1064,19 @@ fn gen_eg_text_history(tc: &TestCase) -> ([EgText; 3], Vec<EgText>) {
             3 => {
                 // Whole-string diff edit via `edit_to` (how UI inputs edit)
                 let cur: Vec<char> = docs[i].text().chars().collect();
-                let s = snippets
-                    [tc.draw(gs::integers::<usize>().max_value(snippets.len() - 1))];
+                let s = snippets[tc.draw(
+                    gs::integers::<usize>().max_value(snippets.len() - 1),
+                )];
                 let mut next = String::new();
                 if cur.is_empty() {
                     next.push_str(s);
                 } else {
-                    let cut = tc.draw(gs::integers::<usize>().max_value(cur.len()));
+                    let cut =
+                        tc.draw(gs::integers::<usize>().max_value(cur.len()));
                     let end = tc.draw(
-                        gs::integers::<usize>().min_value(cut).max_value(cur.len()),
+                        gs::integers::<usize>()
+                            .min_value(cut)
+                            .max_value(cur.len()),
                     );
                     next.extend(&cur[..cut]);
                     next.push_str(s);
@@ -1205,24 +1219,27 @@ fn draft_slot_formal_laws(tc: TestCase) {
 
     // Seed an optional shared initial draft so we test BOTH concurrent
     // same-epoch collaborative edits AND concurrent fresh creations / clears.
-    let mut slots: [DraftSlot; 3] = if tc.draw(gs::booleans()) {
-        let t0 = clocks[0].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20)));
-        let shared = DraftSlot::new_active(&word(&tc), rs[0], t0);
-        clocks[1].receive(t0, t0.millis);
-        clocks[2].receive(t0, t0.millis);
-        [shared.clone(), shared.clone(), shared]
-    } else {
-        let s0 = DraftSlot::cleared(
-            clocks[0].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20))),
-        );
-        let s1 = DraftSlot::cleared(
-            clocks[1].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20))),
-        );
-        let s2 = DraftSlot::cleared(
-            clocks[2].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20))),
-        );
-        [s0, s1, s2]
-    };
+    let mut slots: [DraftSlot; 3] =
+        if tc.draw(gs::booleans()) {
+            let t0 = clocks[0].tick(
+                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+            );
+            let shared = DraftSlot::new_active(&word(&tc), rs[0], t0);
+            clocks[1].receive(t0, t0.millis);
+            clocks[2].receive(t0, t0.millis);
+            [shared.clone(), shared.clone(), shared]
+        } else {
+            let s0 = DraftSlot::cleared(clocks[0].tick(
+                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+            ));
+            let s1 = DraftSlot::cleared(clocks[1].tick(
+                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+            ));
+            let s2 = DraftSlot::cleared(clocks[2].tick(
+                tc.draw(gs::integers::<u64>().min_value(1).max_value(20)),
+            ));
+            [s0, s1, s2]
+        };
 
     let mut deltas = Vec::new();
     let steps = tc.draw(gs::integers::<usize>().max_value(18));

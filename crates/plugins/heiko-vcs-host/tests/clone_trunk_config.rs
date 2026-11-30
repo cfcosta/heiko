@@ -27,6 +27,9 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
+use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
+use heiko_testing::{block_on_io as block_on, git::git};
+use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, Vcs, VcsPlugin};
 use jj_lib::{
     config::{ConfigLayer, ConfigSource},
     ref_name::{RefName, RemoteName},
@@ -34,9 +37,6 @@ use jj_lib::{
 };
 use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
 use serde_json::json;
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
-use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, Vcs, VcsPlugin};
 
 use crate::common::jj_cli;
 

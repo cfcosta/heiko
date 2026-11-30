@@ -3,7 +3,6 @@
 
 use std::{collections::BTreeMap, process::Command};
 
-use serde_json::{Value, json};
 use heiko_codemode::modules::Definition;
 use heiko_codemode_eval::{
     fixtures,
@@ -17,6 +16,7 @@ use heiko_codemode_eval::{
     },
     runner::ReportedUsage,
 };
+use serde_json::{Value, json};
 
 #[test]
 fn production_agent_matrix_matches_golden_and_independent_oracles() {

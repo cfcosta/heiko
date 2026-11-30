@@ -108,8 +108,5 @@ fn dollar_amounts_read_back_within_half_a_unit(tc: hegel::TestCase) {
     assert_eq!(places, expected, "{amount} as {text}");
     let half = 0.5 * 10f64.powi(-places);
     let slack = amount.abs().max(1.0) * 4.0 * f64::EPSILON;
-    assert!(
-        (read - amount).abs() <= half + slack,
-        "{amount} as {text}"
-    );
+    assert!((read - amount).abs() <= half + slack, "{amount} as {text}");
 }

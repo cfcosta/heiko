@@ -738,9 +738,8 @@ mod tests {
     /// graphemes, and a click anywhere in it selects it again.
     #[hegel::test(test_cases = 500)]
     fn a_double_click_selects_whole_characters(tc: TestCase) {
-        let pieces: Vec<&str> = tc.draw(
-            gs::vecs(gs::sampled_from(PIECES.to_vec())).max_size(6),
-        );
+        let pieces: Vec<&str> =
+            tc.draw(gs::vecs(gs::sampled_from(PIECES.to_vec())).max_size(6));
         let text = pieces.concat();
         let index = tc.draw(gs::integers::<usize>().max_value(text.len()));
         let word = word_at(&text, index);

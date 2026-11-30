@@ -38,7 +38,6 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_mcp::{
     config::{HttpConfig, OAuthConfig, Origin, ServerConfig, Transport},
     ui::NEEDS_AUTH,
@@ -48,6 +47,7 @@ use heiko_mcp_host::{
     auth::{self, Grant, TokenStore, pkce_challenge, valid_verifier},
     connection::{CallFailure, Connection, Environment, Progress, State},
 };
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},

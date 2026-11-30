@@ -3,8 +3,8 @@
 //! host fills it from its agents and plugin crates; `heiko_demo` has
 //! an example.
 
-use serde::{Deserialize, Serialize};
 use heiko_ui_plugin::PluginValue;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Catalog {

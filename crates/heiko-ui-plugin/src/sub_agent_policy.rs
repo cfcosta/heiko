@@ -131,7 +131,8 @@ impl SubAgentConfig {
 
     /// Render the `spawn.land` parameter description for `notes`.
     pub fn land_description(&self, notes: &SpawnNotes) -> String {
-        self.land_description_template.replace("{kept}", &notes.kept)
+        self.land_description_template
+            .replace("{kept}", &notes.kept)
     }
 
     /// Quote unread user messages for inclusion in a report, or empty if none.
@@ -144,7 +145,12 @@ impl SubAgentConfig {
 
     /// Render the message main receives for messages the person wrote to a
     /// sub-agent after its last turn.
-    pub fn forwarded(&self, title: &str, run: &str, unread: &[String]) -> String {
+    pub fn forwarded(
+        &self,
+        title: &str,
+        run: &str,
+        unread: &[String],
+    ) -> String {
         let header = self
             .forwarded_header_template
             .replace("{title}", title)

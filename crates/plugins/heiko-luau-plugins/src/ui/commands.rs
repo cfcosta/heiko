@@ -1,18 +1,14 @@
 //! Slash commands and composer popovers declared by Luau plugins.
 
-use serde_json::{Value, json};
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     ListedCommand,
     ViewCx,
     tree::{Node, draft_key},
 };
+use serde_json::{Value, json};
 
-use super::{
-    LuauPluginsUi,
-    actions::luau_action,
-    embed::embed,
-};
+use super::{LuauPluginsUi, actions::luau_action, embed::embed};
 use crate::{Overview, Standing};
 
 /// The active plugins' slash commands, for the composer's menu.
@@ -118,7 +114,11 @@ pub(super) fn command_popover(
     let keyed = heiko_decide::keyed(view);
     let (plugin, spec) = command_of(view.data, command)?;
     let popover = spec.popover.as_ref()?;
-    let pieces = if keyed { &popover.decide } else { &popover.no_decide };
+    let pieces = if keyed {
+        &popover.decide
+    } else {
+        &popover.no_decide
+    };
     Some(embed(pieces, plugin))
 }
 

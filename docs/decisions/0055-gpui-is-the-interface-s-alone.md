@@ -30,12 +30,12 @@ kernel draws it with `heiko-ui-kit`. The crates did not follow. Measured on
 - **Every UI edit is a full rebuild.** Touching a crate and rebuilding
   `--workspace --all-targets`:
 
-  | Touched | Libs rebuilt | Targets rebuilt | Unit-seconds |
-  | --- | --- | --- | --- |
-  | `heiko-ui-kit` | 30 | 31 | 1,617 |
-  | `heiko-terminal` | 31 | 32 | 1,624 |
-  | `heiko-ui-plugin` | 29 | 30 | 1,604 |
-  | every crate of ours | 41 | — | 1,796 |
+  | Touched             | Libs rebuilt | Targets rebuilt | Unit-seconds |
+  | ------------------- | ------------ | --------------- | ------------ |
+  | `heiko-ui-kit`      | 30           | 31              | 1,617        |
+  | `heiko-terminal`    | 31           | 32              | 1,624        |
+  | `heiko-ui-plugin`   | 29           | 30              | 1,604        |
+  | every crate of ours | 41           | —               | 1,796        |
 
   A change to a widget, a colour or the terminal's view recompiles the
   host crates, the plugins and their tests, which use none of it, and

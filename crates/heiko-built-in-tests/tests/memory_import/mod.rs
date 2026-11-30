@@ -4,12 +4,12 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::{
     files::Files,
     runtime::{self, Context, Hook, Loaded, NoReach, WithFiles, load},
 };
 use heiko_testing::block_on_io;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// A package of heiko-memory's modules and an entry of the test's own: one

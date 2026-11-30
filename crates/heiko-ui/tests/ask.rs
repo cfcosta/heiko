@@ -19,7 +19,6 @@ use std::{
 };
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use serde_json::{Value, json};
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_demo as demo;
 use heiko_luau_plugins::{Act, ActionDone, Record};
@@ -39,6 +38,7 @@ use heiko_ui_remote::{
     view::RunView,
 };
 use heiko_vcs_host::{Identity, Project};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
@@ -389,9 +389,10 @@ type Events = Rc<RefCell<Vec<WorkspaceEvent>>>;
 
 /// heiko-ask's Luau, as heiko loads it.
 fn plugin() -> Loaded {
-    let files =
-        heiko_luau_plugins_host::built_in::files(heiko_luau_plugins::names::ASK)
-            .unwrap();
+    let files = heiko_luau_plugins_host::built_in::files(
+        heiko_luau_plugins::names::ASK,
+    )
+    .unwrap();
     block_on_io(load(heiko_luau_plugins::names::ASK, files)).unwrap()
 }
 
@@ -462,7 +463,10 @@ struct Serving {
     loaded: Loaded,
     events: Events,
     /// Per-run actor paused on `heiko.cmd.ask`.
-    actors: std::collections::HashMap<String, heiko_luau_plugins_host::actor::Actor>,
+    actors: std::collections::HashMap<
+        String,
+        heiko_luau_plugins_host::actor::Actor,
+    >,
     /// The answers given, by run: `{ call, answers?, declined }` as sent via
     /// `heiko.cmd.answer`.
     sent: Vec<(String, Value)>,
@@ -500,8 +504,9 @@ impl Serving {
             "ask tool must pause on heiko.cmd.ask"
         );
         self.actors.insert(run.0.to_string(), actor);
-        workspace
-            .update(cx, |ws, cx| publish(ws, &self.loaded, run, step.model, cx));
+        workspace.update(cx, |ws, cx| {
+            publish(ws, &self.loaded, run, step.model, cx)
+        });
         cx.run_until_parked();
     }
 
@@ -520,12 +525,15 @@ impl Serving {
             async fn call(
                 &self,
                 call: heiko_luau_plugins_host::runtime::ToolCall,
-            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String> {
+            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String>
+            {
                 if call.name == "answer" {
                     *self.0.lock().unwrap() = Some(call.args);
-                    return Ok(heiko_luau_plugins_host::runtime::ToolReply::success(
-                        Value::Null,
-                    ));
+                    return Ok(
+                        heiko_luau_plugins_host::runtime::ToolReply::success(
+                            Value::Null,
+                        ),
+                    );
                 }
                 Err(format!("unexpected op {}", call.name))
             }

@@ -57,7 +57,6 @@ use std::{
 use async_trait::async_trait;
 use futures_util::{FutureExt, Stream, future::BoxFuture};
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_ai::{
     event::{AssistantEvent, DoneReason, ErrorReason},
     llm::{EventStream, Llm, LlmError, LlmSession},
@@ -88,6 +87,7 @@ use heiko_store::{
     Table,
     TurnUsage,
 };
+use serde_json::{Value, json};
 use tokio::{runtime::Runtime, sync::mpsc, task::JoinHandle, time::Instant};
 
 use super::support::{
@@ -604,7 +604,11 @@ impl Flaky {
 
 #[async_trait]
 impl Backend for Flaky {
-    async fn query(&self, sql: &str, limit: usize) -> heiko_store::Result<Table> {
+    async fn query(
+        &self,
+        sql: &str,
+        limit: usize,
+    ) -> heiko_store::Result<Table> {
         self.track(self.inner.query(sql, limit)).await
     }
     async fn create_run(&self, run: &NewRun<'_>) -> heiko_store::Result<()> {
@@ -698,7 +702,11 @@ impl Backend for Flaky {
     async fn interrupt_running(&self) -> heiko_store::Result<Vec<String>> {
         self.track(self.inner.interrupt_running()).await
     }
-    async fn set_title(&self, run: &str, title: &str) -> heiko_store::Result<()> {
+    async fn set_title(
+        &self,
+        run: &str,
+        title: &str,
+    ) -> heiko_store::Result<()> {
         self.track(self.inner.set_title(run, title)).await
     }
     async fn reopen_run(

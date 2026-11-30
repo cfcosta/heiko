@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
 use heiko_agents::{
     Last,
     Notice,
@@ -12,6 +11,7 @@ use heiko_agents::{
     event::{Event, Kind},
 };
 use heiko_ui_plugin::agent_policy::HopCheck;
+use serde_json::{Value, json};
 
 use super::Agents;
 

@@ -37,13 +37,13 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
 use heiko_ai::{
     event::Accumulator,
     message::{AssistantMessage, Timestamp},
     responses::{input::response_items, stream::StreamProcessor},
     ws::io::connection::Connector,
 };
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     time::{Instant, sleep_until},

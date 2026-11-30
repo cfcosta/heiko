@@ -6,9 +6,9 @@
 //! updates over the wire and applies them the same way, so both
 //! interfaces take one path.
 
-use serde::{Deserialize, Serialize};
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_ui_plugin::vcs::Landing;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{Catalog, Repo},
@@ -403,7 +403,8 @@ impl RunView {
     /// Takes away the state plugins only the computer may reach keep in
     /// the run ([`HostUpdate::for_phones`]).
     pub fn strip_for_phones(&mut self) {
-        self.plugin_states.retain(|plugin, _| !computer_only(plugin));
+        self.plugin_states
+            .retain(|plugin, _| !computer_only(plugin));
         self.strip_pending_rewrites(computer_only);
     }
 }
@@ -463,6 +464,7 @@ pub fn event_kind(event: &RunEvent) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use hegel::{TestCase, generators as gs};
     use heiko_ui_plugin::{
         PluginValue,
         Request,
@@ -470,7 +472,6 @@ mod tests {
         UiState,
         wire::{AtKey, Built, Contributed, Layout, View, ViewKey},
     };
-    use hegel::{TestCase, generators as gs};
     use serde_json::json;
 
     use super::*;

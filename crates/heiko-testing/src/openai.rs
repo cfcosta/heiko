@@ -42,7 +42,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _, PrintableGenerator},
 };
-use serde_json::{Value, json};
 use heiko_ai::{
     message::{
         AssistantBlock,
@@ -54,6 +53,7 @@ use heiko_ai::{
     },
     responses::stream::encode_text_signature_v1,
 };
+use serde_json::{Value, json};
 
 use crate::{generators, stream::draw_split};
 

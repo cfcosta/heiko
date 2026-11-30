@@ -4,7 +4,6 @@
 use std::sync::OnceLock;
 
 use hegel::{TestCase, generators as gs, generators::Generator as _};
-use serde_json::Value;
 use heiko_output_pruning_eval::{
     measure::{self, estimate_tokens},
     runner::{self, exec_result},
@@ -12,6 +11,7 @@ use heiko_output_pruning_eval::{
 };
 use heiko_testing::block_on_io;
 use heiko_tools_host::truncate::MAX_LINES;
+use serde_json::Value;
 
 /// The plugin's settings `key`, by its default, as it declares them.
 fn default(key: &str) -> usize {

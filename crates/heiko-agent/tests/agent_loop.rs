@@ -14,7 +14,6 @@ use common::{
     stored,
 };
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::{PluginError, ToolError},
@@ -30,6 +29,7 @@ use heiko_ai::message::{
     StopReason as MessageStop,
 };
 use heiko_testing::{block_on, scripted::ScriptedModel};
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::common;
@@ -664,7 +664,8 @@ fn images_go_with_the_input_and_with_steering() {
         let Message::User(user) = &transcript[0] else {
             unreachable!()
         };
-        let heiko_ai::message::UserContent::Blocks(blocks) = &user.content else {
+        let heiko_ai::message::UserContent::Blocks(blocks) = &user.content
+        else {
             panic!("text and images are blocks");
         };
         assert!(

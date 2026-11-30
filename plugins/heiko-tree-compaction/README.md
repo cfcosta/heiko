@@ -19,7 +19,7 @@ built. Its rules are in
 
 | Item               | What it is                                      |
 | ------------------ | ----------------------------------------------- |
-| `NAME`             | `"heiko-tree-compaction"`                         |
+| `NAME`             | `"heiko-tree-compaction"`                       |
 | `FILES`            | The Luau files, by their paths in its folder    |
 | `DEMO_DECLARATION` | What it declares, as the demo lists it, as JSON |
 

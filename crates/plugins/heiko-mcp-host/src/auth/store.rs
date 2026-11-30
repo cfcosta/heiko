@@ -35,6 +35,12 @@ use std::{
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use heiko_ai::files::{
+    create_private_dir,
+    private_options,
+    write_private,
+    write_private_async,
+};
 use rmcp::transport::auth::{
     AuthError,
     CredentialRefreshGuard,
@@ -44,12 +50,6 @@ use rmcp::transport::auth::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ai::files::{
-    create_private_dir,
-    private_options,
-    write_private,
-    write_private_async,
-};
 
 /// The file, in heiko's configuration directory.
 pub const AUTH_FILE: &str = "mcp-auth.json";
@@ -482,7 +482,11 @@ impl CredentialStore for GrantCredentials {
     async fn acquire_refresh_guard(
         &self,
     ) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        let lock = self.store.lock_async("refresh").await.map_err(store_error)?;
+        let lock = self
+            .store
+            .lock_async("refresh")
+            .await
+            .map_err(store_error)?;
         Ok(Some(CredentialRefreshGuard::new(lock)))
     }
 }

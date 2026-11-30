@@ -6,9 +6,9 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{App, AppContext as _, Entity};
-use serde_json::Value;
 use heiko_ui_kit::input::{InputEvent, TextInput};
 use heiko_ui_tree::{InputSpec, OnSubmit};
+use serde_json::Value;
 
 use crate::plugins::Asker;
 
@@ -236,8 +236,8 @@ fn make(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use heiko_ui_plugin::Request;
+    use serde_json::json;
 
     use super::*;
     use crate::plugins::Ask;

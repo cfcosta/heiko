@@ -7,8 +7,8 @@
 //! | the ranking is a function of the query's words | metamorphic |
 
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_codemode_host::{ToolEntry, search::Index};
+use serde_json::json;
 
 fn tool(name: &str, description: &str) -> ToolEntry {
     ToolEntry {
@@ -77,11 +77,8 @@ fn the_ranking_is_a_function_of_the_querys_words(tc: TestCase) {
             .min_size(words.len())
             .max_size(words.len()),
     );
-    let orders: Vec<Vec<usize>> = tc.draw(
-        gs::vecs(gs::permutations(base))
-            .min_size(2)
-            .max_size(8),
-    );
+    let orders: Vec<Vec<usize>> =
+        tc.draw(gs::vecs(gs::permutations(base)).min_size(2).max_size(8));
     let tools: Vec<ToolEntry> = orders
         .iter()
         .enumerate()

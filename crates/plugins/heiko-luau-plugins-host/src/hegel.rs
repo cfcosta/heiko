@@ -452,10 +452,9 @@ impl Case {
                 // Bounds rounded inward, to whole numbers a Luau number
                 // holds exactly: `min = 0.5` draws from 1.
                 let exact = EXACT as f64;
-                let min = number("min")
-                    .map_or(-exact, |n| n.ceil().max(-exact));
-                let max =
-                    number("max").map_or(exact, |n| n.floor().min(exact));
+                let min =
+                    number("min").map_or(-exact, |n| n.ceil().max(-exact));
+                let max = number("max").map_or(exact, |n| n.floor().min(exact));
                 if min > max {
                     return Err(format!(
                         "integers: no whole number from min {} to max {}",
@@ -567,11 +566,11 @@ impl Case {
                     Some(ptrs) => (ptrs.as_ptr(), ptrs.len()),
                     None => (ptr::null(), 0),
                 };
-                let (exc_cats_ptr, exc_cats_len) = match &exclude_categories_ptrs
-                {
-                    Some(ptrs) => (ptrs.as_ptr(), ptrs.len()),
-                    None => (ptr::null(), 0),
-                };
+                let (exc_cats_ptr, exc_cats_len) =
+                    match &exclude_categories_ptrs {
+                        Some(ptrs) => (ptrs.as_ptr(), ptrs.len()),
+                        None => (ptr::null(), 0),
+                    };
                 let include_combined: Option<String> =
                     match (alphabet, args["include_characters"].as_str()) {
                         (Some(a), Some(b)) => Some(format!("{a}{b}")),
@@ -583,11 +582,11 @@ impl Case {
                     Some(s) => (s.as_ptr(), s.len()),
                     None => (ptr::null(), 0),
                 };
-                let (exc_ptr, exc_len) = match args["exclude_characters"].as_str()
-                {
-                    Some(s) => (s.as_ptr(), s.len()),
-                    None => (ptr::null(), 0),
-                };
+                let (exc_ptr, exc_len) =
+                    match args["exclude_characters"].as_str() {
+                        Some(s) => (s.as_ptr(), s.len()),
+                        None => (ptr::null(), 0),
+                    };
                 let mut generator = ptr::null_mut();
                 // SAFETY: every pointer is valid or null, as the engine
                 // allows; owned buffers outlive the call.
@@ -863,8 +862,7 @@ fn origin(error: &str) -> String {
             .take_while(char::is_ascii_digit)
             .collect();
         if !line.is_empty() {
-            let mod_name =
-                name_part.split('@').next().unwrap_or(name_part);
+            let mod_name = name_part.split('@').next().unwrap_or(name_part);
             return format!("module:{mod_name}:{line}");
         }
     }
@@ -1137,14 +1135,22 @@ mod tests {
 
     #[test]
     fn timeout_without_failure_is_reported_as_failure() {
-        let run = Run::start(&Settings { cases: 100, seed: 7 }, None)
-            .expect("hegel run starts");
+        let run = Run::start(
+            &Settings {
+                cases: 100,
+                seed: 7,
+            },
+            None,
+        )
+        .expect("hegel run starts");
         let mut driver = Driver::new(run, Duration::from_secs(0));
         driver.ran_out = true;
         driver.ran = 2;
         let failure = driver.failure(None);
         assert!(
-            failure.as_deref().is_some_and(|msg| msg.contains("timed out")),
+            failure
+                .as_deref()
+                .is_some_and(|msg| msg.contains("timed out")),
             "expected explicit timeout failure, got: {failure:?}"
         );
     }

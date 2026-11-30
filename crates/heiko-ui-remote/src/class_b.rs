@@ -113,8 +113,8 @@ pub fn views_merkle_map(views: &BTreeMap<ViewKey, Built>) -> MerkleMap {
     let mut map = MerkleMap::new();
     for (key, built) in views {
         let stripped = strip_built_for_phones(key, built);
-        let k = canonical::encode(key)
-            .expect("ViewKey encodes to canonical CBOR");
+        let k =
+            canonical::encode(key).expect("ViewKey encodes to canonical CBOR");
         let v = canonical::encode(&stripped)
             .expect("Built view encodes to canonical CBOR");
         map.insert(k, v);
@@ -174,8 +174,7 @@ impl ClassBMerkle {
         let pushes: BTreeMap<&String, &PushState> =
             phone_synced.pushes.iter().collect();
         insert_cbor(&mut catalog, KEY_PUSHES, &pushes);
-        let proposed: BTreeSet<&RunId> =
-            phone_synced.proposed.iter().collect();
+        let proposed: BTreeSet<&RunId> = phone_synced.proposed.iter().collect();
         insert_cbor(&mut catalog, KEY_PROPOSED, &proposed);
         let pull_requests: BTreeMap<&RunId, &PullRequest> =
             phone_synced.pull_requests.iter().collect();
@@ -226,8 +225,7 @@ impl ClassBMerkle {
             decode_or_default(&self.catalog, KEY_BRANCH_CODE)?;
         let query_result: Option<Result<heiko_store::Table, String>> =
             decode_or_default(&self.catalog, KEY_QUERY_RESULT)?;
-        let ui_state: UiState =
-            decode_or_default(&self.catalog, KEY_UI_STATE)?;
+        let ui_state: UiState = decode_or_default(&self.catalog, KEY_UI_STATE)?;
 
         let mut by_id: BTreeMap<RunId, RunView> = BTreeMap::new();
         for (_, bytes) in self.runs.iter() {
@@ -260,7 +258,9 @@ impl ClassBMerkle {
     }
 
     /// Decodes all cached `ViewKey -> Built` entries stored in `self.views`.
-    pub fn views_map(&self) -> Result<BTreeMap<ViewKey, Built>, CanonicalError> {
+    pub fn views_map(
+        &self,
+    ) -> Result<BTreeMap<ViewKey, Built>, CanonicalError> {
         let mut out = BTreeMap::new();
         for (k, v) in self.views.iter() {
             let key: ViewKey = canonical::decode(k)?;
@@ -360,8 +360,8 @@ fn insert_cbor<T: Serialize + ?Sized>(
     key: &[u8],
     value: &T,
 ) {
-    let bytes =
-        canonical::encode(value).expect("Synced field encodes to canonical CBOR");
+    let bytes = canonical::encode(value)
+        .expect("Synced field encodes to canonical CBOR");
     map.insert(key.to_vec(), bytes);
 }
 
@@ -457,7 +457,8 @@ mod tests {
     use crate::view::Item;
 
     fn sample_run(id: &str, text: &str) -> RunView {
-        let mut run = RunView::new(RunId(id.into()), "title", "coder", "model-a");
+        let mut run =
+            RunView::new(RunId(id.into()), "title", "coder", "model-a");
         run.items.push(Item::Text(text.into()));
         run
     }
@@ -507,8 +508,10 @@ mod tests {
             .collect();
         let m2 = ClassBMerkle::from_synced(&synced2, &views);
         assert_eq!(
-            m1.root_digest(&ClassAState::new(), &DotContext::new()).root_hash(),
-            m2.root_digest(&ClassAState::new(), &DotContext::new()).root_hash(),
+            m1.root_digest(&ClassAState::new(), &DotContext::new())
+                .root_hash(),
+            m2.root_digest(&ClassAState::new(), &DotContext::new())
+                .root_hash(),
         );
     }
 
@@ -566,8 +569,11 @@ mod tests {
         let mut expected_keys = BTreeSet::new();
         for e in 0..edits {
             let idx = tc.draw(gs::integers::<usize>().max_value(count - 1));
-            host_synced.runs[idx].items.push(Item::Text(format!("e{e}")));
-            expected_keys.insert(host_synced.runs[idx].id.0.as_bytes().to_vec());
+            host_synced.runs[idx]
+                .items
+                .push(Item::Text(format!("e{e}")));
+            expected_keys
+                .insert(host_synced.runs[idx].id.0.as_bytes().to_vec());
         }
         if tc.draw(gs::booleans()) {
             let extra = sample_run("run-new", "fresh");
@@ -601,10 +607,7 @@ mod tests {
             phone.root_digest(&ClassAState::new(), &DotContext::new()),
             host.root_digest(&ClassAState::new(), &DotContext::new()),
         );
-        assert_eq!(
-            phone.to_synced(ClassAState::new()).unwrap(),
-            host_synced
-        );
+        assert_eq!(phone.to_synced(ClassAState::new()).unwrap(), host_synced);
         assert_eq!(
             fetched_keys, expected_keys,
             "runs Merkle sync fetched unchanged runs"

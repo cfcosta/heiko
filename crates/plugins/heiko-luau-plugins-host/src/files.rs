@@ -17,8 +17,8 @@ use std::{
 };
 
 use base64::Engine as _;
-use serde_json::{Value, json};
 use heiko_luau::{ToolEntry, ToolReply};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// The most a file read, or a blob, takes: 8 MiB, so a blob's base64
@@ -882,9 +882,7 @@ async fn frontmatter(input: &str, path: &Path) -> Result<Value, String> {
         .await
         .map_err(cannot)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(format!(
-            "{input} is larger than {MAX_BYTES} bytes"
-        ));
+        return Err(format!("{input} is larger than {MAX_BYTES} bytes"));
     }
     let text = String::from_utf8(bytes)
         .map_err(|_| format!("{input} is not UTF-8 text"))?;

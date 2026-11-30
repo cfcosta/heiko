@@ -21,11 +21,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_codemode_host::{ToolCall, ToolEntry, ToolReply};
 use heiko_decide::Decider;
 use heiko_luau_plugins_host::runtime::{Context, Hook, Loaded, Reach, load};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// One entry of a stored run's timeline, as the replay reads it.
@@ -254,7 +254,9 @@ fn user_text(content: &UserContent) -> String {
 fn ran_at(plugin: &str, body: &str) -> Option<Option<String>> {
     let body: Value = serde_json::from_str(body).ok()?;
     let choice = match plugin {
-        heiko_luau_plugins::names::REASONING if body["kind"] == "choice" => body,
+        heiko_luau_plugins::names::REASONING if body["kind"] == "choice" => {
+            body
+        }
         "heiko-luau-plugins"
             if body["kind"] == "state"
                 && body["plugin"] == heiko_luau_plugins::names::REASONING =>
@@ -275,7 +277,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: replay <runs.db> [runs]")?;
     let limit: u32 = args.next().map_or(Ok(20), |n| n.parse())?;
-    let decide: Arc<dyn Decider> = Arc::new(heiko_decide::TypeSafe::from_env()?);
+    let decide: Arc<dyn Decider> =
+        Arc::new(heiko_decide::TypeSafe::from_env()?);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

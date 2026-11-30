@@ -6,9 +6,9 @@
 //! model. The alert says what to do instead: manage usage, sign in
 //! again, enable plan use, or read why it stopped.
 
-use serde::{Deserialize, Serialize};
 use heiko_ai::{refusal::Refusal, retry::Recovery};
 use heiko_ui_plugin::provider::{StopAction, Stopped};
+use serde::{Deserialize, Serialize};
 
 use crate::ui::USAGE_SETTINGS_URL;
 
@@ -93,10 +93,12 @@ impl PlanAlert {
                 "OpenAI no longer accepts this sign-in. Sign in again to \
                  keep using your plan. ({detail})"
             ),
-            Self::EnablePlanUsage => "This sign-in does not allow heiko to use \
+            Self::EnablePlanUsage => {
+                "This sign-in does not allow heiko to use \
                                       your ChatGPT plan. Enable plan use to \
                                       keep going."
-                .into(),
+                    .into()
+            }
             Self::Stopped { detail } => detail.clone(),
         }
     }

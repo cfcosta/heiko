@@ -15,7 +15,7 @@ A Luau package of heiko's own (ADR 0050, gap K).
 | --------------------- | ---------------------------------------------------------------------------------------------- |
 | `src/plugin.luau`     | The plugin: `start`'s list, the `skill` tool and its card, `app`, `page`, the `/name` commands |
 | `src/scan.luau`       | Reading the folders: what makes a skill, why a folder is not one, and the list                 |
-| `skills/`             | The skills heiko ships, read where the package is installed                                      |
+| `skills/`             | The skills heiko ships, read where the package is installed                                    |
 | `tests/scan.luau`     | The folders' rules, as cases and properties, on fake files                                     |
 | `tests/plugin.luau`   | The run, the page and the commands, on fake files                                              |
 | `tests/loop.luau`     | The list and the tool in a real run                                                            |

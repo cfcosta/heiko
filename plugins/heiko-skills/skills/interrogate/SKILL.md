@@ -52,7 +52,6 @@ You are the lead reviewer, a pragmatic senior engineer, not a neutral aggregator
 
 ## Output format
 
-
 ### Intent
 
 > The intent paragraph from step 2.

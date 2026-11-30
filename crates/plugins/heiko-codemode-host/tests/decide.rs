@@ -19,8 +19,8 @@ use hegel::generators as gs;
 use heiko_codemode_host::{CallStatus, decide::MAX_IN_FLIGHT};
 use heiko_decide::{
     Answer,
-    Decider,
     DecideError,
+    Decider,
     Question,
     Request,
     Response,
@@ -81,7 +81,9 @@ fn chooser() -> FakeDecider {
             .iter()
             .map(|(id, question)| {
                 let answer = match question {
-                    Question::Predicate { .. } => Answer::Predicate { predicate: 0.5 },
+                    Question::Predicate { .. } => {
+                        Answer::Predicate { predicate: 0.5 }
+                    }
                     Question::Choice { criteria, .. } => Answer::Choice {
                         choice: criteria.keys().next().unwrap().clone(),
                         probabilities: BTreeMap::new(),
@@ -137,7 +139,8 @@ async fn bad_arguments_fail_before_a_request() {
 
 #[tokio::test]
 async fn a_bad_answer_raises() {
-    let host = Arc::new(FakeHost::with_decide(FakeDecider::predicates(|_| 1.5)));
+    let host =
+        Arc::new(FakeHost::with_decide(FakeDecider::predicates(|_| 1.5)));
     let outcome = script(
         &host,
         "local ok, e = pcall(decide.predicate, { state = 1, question = 'q' })\nreturn e",

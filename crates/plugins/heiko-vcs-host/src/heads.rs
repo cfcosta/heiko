@@ -58,6 +58,7 @@ use gix::refs::{
     Target,
     transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog},
 };
+use heiko_agent::tool::RunId;
 use jj_lib::{
     backend::CommitId,
     git::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, get_git_backend},
@@ -68,7 +69,6 @@ use jj_lib::{
     transaction::Transaction,
 };
 use pollster::block_on;
-use heiko_agent::tool::RunId;
 
 use crate::{ProjectRepo, error::VcsError};
 

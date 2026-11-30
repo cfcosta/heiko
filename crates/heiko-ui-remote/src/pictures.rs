@@ -130,11 +130,7 @@ impl Workspace {
             return ready;
         }
         let now = Instant::now();
-        insert_bounded(
-            &mut pictures,
-            picture.key.clone(),
-            Shown::Waiting(now),
-        );
+        insert_bounded(&mut pictures, picture.key.clone(), Shown::Waiting(now));
         cx.emit(WorkspaceEvent::Picture {
             run: run.clone(),
             picture: picture.clone(),

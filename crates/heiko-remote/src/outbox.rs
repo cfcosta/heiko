@@ -201,8 +201,20 @@ mod tests {
         let mut outbox = Outbox::load(dir.path());
         let replica = outbox.replica();
         assert!(!outbox.bind_host(host_a));
-        assert_eq!(outbox.push(json!("one")), Up::Up { id: 1, body: json!("one") });
-        assert_eq!(outbox.push(json!("two")), Up::Up { id: 2, body: json!("two") });
+        assert_eq!(
+            outbox.push(json!("one")),
+            Up::Up {
+                id: 1,
+                body: json!("one")
+            }
+        );
+        assert_eq!(
+            outbox.push(json!("two")),
+            Up::Up {
+                id: 2,
+                body: json!("two")
+            }
+        );
         outbox.store(dir.path()).unwrap();
 
         // Reload after restart: same replica, same pending, monotonic counter.
@@ -222,7 +234,10 @@ mod tests {
         assert_eq!(reloaded.len(), 1);
         assert_eq!(
             reloaded.pending().collect::<Vec<_>>(),
-            vec![Up::Up { id: 2, body: json!("two") }]
+            vec![Up::Up {
+                id: 2,
+                body: json!("two")
+            }]
         );
 
         // Switch to a different computer: pending cleared, counter keeps growing.
@@ -230,7 +245,10 @@ mod tests {
         assert!(reloaded.is_empty());
         assert_eq!(
             reloaded.push(json!("three")),
-            Up::Up { id: 3, body: json!("three") }
+            Up::Up {
+                id: 3,
+                body: json!("three")
+            }
         );
     }
 }

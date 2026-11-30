@@ -4,12 +4,12 @@
 
 mod common;
 
+mod decide;
 mod http;
 mod infer_tool;
 mod inference;
 mod inference_budget;
 mod inference_trace;
-mod decide;
 mod json;
 mod map;
 mod mapping;

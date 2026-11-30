@@ -10,13 +10,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::{
     runtime::{Context, Hook, JobRef, Loaded, NoReach, StoreRef, load},
     store::Stores,
 };
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::{Conversations, Turn, Waking, registry::HostFuture};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn loaded() -> Loaded {
@@ -97,8 +97,9 @@ fn call(loaded: &Loaded, hook: Hook, input: Value, context: &Context) -> Value {
 fn a_chat_is_woken_on_its_note_through_the_host() {
     let loaded = loaded();
     let stores = Arc::new(Stores::memory());
-    let kv = block_on_io(stores.of(heiko_luau_plugins::names::SCHEDULE, "repo"))
-        .unwrap();
+    let kv =
+        block_on_io(stores.of(heiko_luau_plugins::names::SCHEDULE, "repo"))
+            .unwrap();
     let now = heiko_luau_plugins_host::agent::now();
     let unix = now["unix"].as_i64().unwrap();
     let in_chat = Context {

@@ -238,12 +238,8 @@ impl SequenceTree {
         let mid = start + split_point(len);
         let left = self.subtree_non_root(start, mid);
         let right = self.subtree_non_root(mid, end);
-        *merge_subtrees_root(
-            &left,
-            &right,
-            Mode::KeyedHash(&DOMAIN_SEQ_PARENT),
-        )
-        .as_bytes()
+        *merge_subtrees_root(&left, &right, Mode::KeyedHash(&DOMAIN_SEQ_PARENT))
+            .as_bytes()
     }
 }
 
@@ -394,7 +390,12 @@ impl TrieNode {
                     let mut children: Box<[TrieNode; 16]> =
                         Box::new(std::array::from_fn(|_| Self::Empty));
                     let old_n = nibble_at(&old_path, depth) as usize;
-                    children[old_n].insert(depth + 1, old_path, old_key, old_vh);
+                    children[old_n].insert(
+                        depth + 1,
+                        old_path,
+                        old_key,
+                        old_vh,
+                    );
                     let new_n = nibble_at(&path, depth) as usize;
                     children[new_n].insert(depth + 1, path, key, value_hash);
                     let node_hash = Self::hash_branch(depth, &children);
@@ -472,9 +473,10 @@ impl TrieNode {
                 Self::Leaf { path, .. } => {
                     // Check whether this compressed leaf still matches the
                     // remaining prefix nibbles.
-                    let matches = prefix.iter().enumerate().all(|(d, &n)| {
-                        nibble_at(path, d) == n
-                    });
+                    let matches = prefix
+                        .iter()
+                        .enumerate()
+                        .all(|(d, &n)| nibble_at(path, d) == n);
                     return if matches { node } else { &EMPTY_NODE };
                 }
                 Self::Empty => return &EMPTY_NODE,

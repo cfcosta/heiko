@@ -10,7 +10,6 @@ use std::{
     },
 };
 
-use serde_json::Value;
 use heiko_agent::plugin::Plugin;
 use heiko_ai::{
     chatgpt::{
@@ -37,6 +36,7 @@ use heiko_ui_plugin::{
     provider::{Lapse, ModelOption, PROVIDER, Provider, Stopped},
     slots::Fills,
 };
+use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::{
@@ -249,8 +249,7 @@ impl Host {
     /// tokens, and says so when OpenAI did not confirm.
     async fn sign_out(&self) -> Result<(), String> {
         let chatgpt = self.chatgpt().await?;
-        let Some(account) =
-            chatgpt.store().active_async().await.ok().flatten()
+        let Some(account) = chatgpt.store().active_async().await.ok().flatten()
         else {
             return Ok(());
         };
@@ -344,7 +343,10 @@ impl HostHalf for ChatGptHost {
             let label = accounts
                 .iter()
                 .find(|saved| saved.id == account.to_string())
-                .map_or_else(|| account.to_string(), |saved| saved.label.clone());
+                .map_or_else(
+                    || account.to_string(),
+                    |saved| saved.label.clone(),
+                );
             sign_in = SignIn::Connected { account: label };
         }
         Data { sign_in, accounts }

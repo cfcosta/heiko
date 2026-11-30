@@ -7,7 +7,6 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use serde_json::Value;
 use heiko_agents::{NAME, Settings};
 use heiko_net::secrets::SecretStore;
 use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
@@ -23,6 +22,7 @@ use heiko_ui_plugin::{
     registry::HostFuture,
     vcs::Vcs,
 };
+use serde_json::Value;
 
 /// What the agents reach of the host.
 pub trait Env: Send + Sync {

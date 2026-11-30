@@ -7,7 +7,6 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
-use serde_json::json;
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     PluginStatus,
@@ -26,6 +25,7 @@ use heiko_ui_remote::{
     view::RunView,
     workspace::WorkspaceEvent,
 };
+use serde_json::json;
 
 const REPO: &str = "heiko-agent";
 const GOAL: &str = "heiko-goal";
@@ -372,9 +372,7 @@ fn phone_without_plugins_applies_host_fold_effects_and_keeps_atkey_indices(
                             cost: 0.0,
                         },
                     },
-                    FoldEffect::Rewrite {
-                        key: "rw-1".into(),
-                    },
+                    FoldEffect::Rewrite { key: "rw-1".into() },
                 ],
             },
             cx,

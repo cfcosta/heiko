@@ -1,14 +1,14 @@
 // Only tools can be added as tools: a typed tool must be wrapped with
 // `typed`.
 use async_trait::async_trait;
-use schemars::JsonSchema;
-use serde::Deserialize;
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
     tool::{ToolCtx, ToolOutput, TypedTool},
 };
 use heiko_testing::scripted::ScriptedModel;
+use schemars::JsonSchema;
+use serde::Deserialize;
 
 #[derive(Deserialize, JsonSchema)]
 struct Args {

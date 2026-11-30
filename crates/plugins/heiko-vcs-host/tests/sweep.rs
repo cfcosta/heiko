@@ -9,6 +9,10 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
+use heiko_agent::tool::RunId;
+use heiko_testing::block_on_io as block_on;
+use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
+use heiko_vcs_host::{Head, MAIN_WORKSPACE, ProjectRepo, Vcs};
 use jj_lib::{
     backend::ChangeId,
     default_backend_factories::{
@@ -17,10 +21,6 @@ use jj_lib::{
     },
     repo::Repo as _,
 };
-use heiko_agent::tool::RunId;
-use heiko_testing::block_on_io as block_on;
-use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs_host::{Head, MAIN_WORKSPACE, ProjectRepo, Vcs};
 
 use crate::common;
 

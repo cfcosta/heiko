@@ -493,8 +493,8 @@ impl Backend for SqliteStore {
             .await
             .map_err(database)?;
         // One row past the limit says whether there are more.
-        let fetch_limit = i64::try_from(limit)
-            .map_or(i64::MAX, |n| n.saturating_add(1));
+        let fetch_limit =
+            i64::try_from(limit).map_or(i64::MAX, |n| n.saturating_add(1));
         let wrapped = format!("SELECT * FROM ({sql}) LIMIT {fetch_limit}");
         let rows = sqlx::query(sqlx::AssertSqlSafe(wrapped))
             .fetch_all(&mut *connection)
@@ -775,13 +775,11 @@ impl Backend for SqliteStore {
                 created_at: row.created_at,
             });
         }
-        let exists = sqlx::query_scalar!(
-            "SELECT status FROM runs WHERE id = ?1",
-            run
-        )
-        .fetch_optional(&mut *connection)
-        .await
-        .map_err(database)?;
+        let exists =
+            sqlx::query_scalar!("SELECT status FROM runs WHERE id = ?1", run)
+                .fetch_optional(&mut *connection)
+                .await
+                .map_err(database)?;
         match exists {
             Some(_) => Err(StoreError::StillRunning(run.to_owned())),
             None => Err(StoreError::UnknownRun(run.to_owned())),

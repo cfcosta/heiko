@@ -477,7 +477,10 @@ fn a_plugin_s_page_says_what_it_reads(cx: &mut TestAppContext) {
         ws.set_catalog(catalog, cx);
         ws.navigate(Route::Plugins, cx);
         ws.pick_plugin(NAME, None, cx);
-        ws.set_plugin_tab(heiko_ui_remote::ui::screens::plugins::Tab::About, cx);
+        ws.set_plugin_tab(
+            heiko_ui_remote::ui::screens::plugins::Tab::About,
+            cx,
+        );
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("plugin-reach").is_some());

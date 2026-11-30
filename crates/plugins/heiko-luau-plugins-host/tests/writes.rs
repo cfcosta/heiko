@@ -11,9 +11,9 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::{files::Files, remote, runtime};
 use heiko_testing::block_on_io;
+use serde_json::{Value, json};
 
 /// A folder to write, `notes`, one beside it only read, `shelf`, and one
 /// outside both, with a link to it from `notes`.
@@ -163,7 +163,8 @@ fn nothing_past_its_written_folders_is_written() {
         call(&files, "files_remove", json!({ "path": f.path("notes") }))
             .unwrap_err();
     assert!(error.contains("not one in it"), "{error}");
-    let big = "x".repeat(heiko_luau_plugins_host::files::MAX_BYTES as usize + 1);
+    let big =
+        "x".repeat(heiko_luau_plugins_host::files::MAX_BYTES as usize + 1);
     let error = call(
         &files,
         "files_write",
@@ -375,7 +376,11 @@ fn a_plugins_own_folder_stays_inside_its_folder(tc: hegel::TestCase) {
         .writing(std::slice::from_ref(&folder));
     let own = std::fs::canonicalize(root.join(base).join("p")).unwrap();
     let target = tc.draw(gs::sampled_from(vec![
-        "kept.md", "q/kept.md", "p/kept.md", "x/kept.md", "n.md",
+        "kept.md",
+        "q/kept.md",
+        "p/kept.md",
+        "x/kept.md",
+        "n.md",
     ]));
     let roots = files.root_paths();
     for path in roots

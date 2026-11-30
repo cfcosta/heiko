@@ -12,14 +12,14 @@ shows of it.
 
 ## What it provides
 
-| Item               | What it is                                                                |
-| ------------------ | ------------------------------------------------------------------------- |
+| Item               | What it is                                                                  |
+| ------------------ | --------------------------------------------------------------------------- |
 | `NAME`             | `"heiko-ask"`, the plugin's name and its folder's                           |
 | `FILES`            | Its Luau files by their paths in its folder, which heiko-luau-plugins loads |
-| `DEMO_ASK`         | The demo's run waiting on three questions: its state and view, untouched  |
-| `DEMO_NOTE`        | The same, a checklist's note being written                                |
-| `DEMO_REVIEW`      | The same, on the review                                                   |
-| `DEMO_SWEEP`       | Another chat waiting on one question, as the sidebar shows it             |
+| `DEMO_ASK`         | The demo's run waiting on three questions: its state and view, untouched    |
+| `DEMO_NOTE`        | The same, a checklist's note being written                                  |
+| `DEMO_REVIEW`      | The same, on the review                                                     |
+| `DEMO_SWEEP`       | Another chat waiting on one question, as the sidebar shows it               |
 | `DEMO_DECLARATION` | What the plugin declares, as the demo lists it among heiko's Luau plugins   |
 
 The Luau, under `src/`:

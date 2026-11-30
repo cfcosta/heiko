@@ -13,7 +13,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde_json::{Value, json};
 use heiko_ui_plugin::{
     OutsideResources,
     ResourceSource,
@@ -21,6 +20,7 @@ use heiko_ui_plugin::{
     WatchError,
     registry::HostFuture,
 };
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 /// Has the server `server`: reads answer where they were asked, and

@@ -18,7 +18,6 @@ use std::{
     },
 };
 
-use serde_json::Value;
 use heiko_decide::{Decider, fake::FakeDecider};
 use heiko_ui::hosted::{self, Hosted};
 use heiko_ui_plugin::{
@@ -32,6 +31,7 @@ use heiko_ui_plugin::{
     Services,
 };
 use heiko_ui_remote::catalog::{Catalog, PluginInfo};
+use serde_json::Value;
 use tokio::{runtime::Runtime, sync::mpsc};
 
 /// What the demo's runs cost each plugin over the last 30 days, as the

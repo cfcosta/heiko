@@ -17,7 +17,6 @@ use std::{
     },
 };
 
-use serde_json::{Value, json};
 use heiko_agents::{
     Act,
     Settings,
@@ -31,8 +30,8 @@ use heiko_agents_host::{
     env::Env,
     message_data,
 };
-use heiko_testing::block_on_io;
 use heiko_net::secrets::SecretStore;
+use heiko_testing::block_on_io;
 use heiko_tools::artifact_grant::ArtifactMetadata;
 use heiko_ui_plugin::{
     Conversations,
@@ -45,6 +44,7 @@ use heiko_ui_plugin::{
     registry::HostFuture,
 };
 use heiko_vcs_host::{Identity, ProjectRepo};
+use serde_json::{Value, json};
 
 /// 2026-10-12T08:00:00Z.
 const NOW: i64 = 1_791_792_000;
@@ -522,9 +522,7 @@ fn a_chain_of_messages_stops_after_its_hops() {
 /// artifact, or one cut where it could not be, says how far it went as
 /// one that is read whole does.
 #[hegel::test(test_cases = 200)]
-fn a_replys_hops_are_one_more_than_the_furthest_message(
-    tc: hegel::TestCase,
-) {
+fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
     use hegel::generators as gs;
     let messages: Vec<(u64, usize, &str, bool)> = tc.draw(
         gs::vecs(hegel::tuples!(
@@ -544,21 +542,20 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(
         .iter()
         .map(|(hops, length, letter, kept)| {
             let data = message_data("digest", &letter.repeat(*length), *hops);
-            let data = if *kept
-                && heiko_agents_host::artifacts::too_large(&data)
-            {
-                let artifact = ArtifactMetadata {
-                    id: "a1".into(),
-                    digest: "d".into(),
-                    size_bytes: data.to_string().len() as u64,
+            let data =
+                if *kept && heiko_agents_host::artifacts::too_large(&data) {
+                    let artifact = ArtifactMetadata {
+                        id: "a1".into(),
+                        digest: "d".into(),
+                        size_bytes: data.to_string().len() as u64,
+                    };
+                    heiko_agents_host::artifacts::reference(
+                        &artifact,
+                        &data.to_string(),
+                    )
+                } else {
+                    data
                 };
-                heiko_agents_host::artifacts::reference(
-                    &artifact,
-                    &data.to_string(),
-                )
-            } else {
-                data
-            };
             (Kind::Message, data)
         })
         .collect();

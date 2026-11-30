@@ -35,12 +35,12 @@ mod tree;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
-use serde_json::json;
 use heiko_luau_plugins_host::{
     built_in,
     packages::{self, Fixtures, Package},
     runtime::TestOptions,
 };
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 const USAGE: &str = "\
@@ -307,11 +307,13 @@ fn write_types(out: Option<&std::path::Path>) -> Result<(), String> {
     let text = heiko_luau_plugins::HEIKO_TYPES;
     match out {
         Some(path) => {
-            if let Some(parent) =
-                path.parent().filter(|parent| !parent.as_os_str().is_empty())
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
             {
-                std::fs::create_dir_all(parent)
-                    .map_err(|error| format!("{}: {error}", parent.display()))?;
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    format!("{}: {error}", parent.display())
+                })?;
             }
             std::fs::write(path, text)
                 .map_err(|error| format!("{}: {error}", path.display()))?;

@@ -223,10 +223,8 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let asked = matches!(
-            self.landings.remove(run),
-            Some(LandingState::Dropping)
-        );
+        let asked =
+            matches!(self.landings.remove(run), Some(LandingState::Dropping));
         let parent = self.run(run).and_then(|child| match &child.origin {
             Origin::Fork { from, .. } => Some(from.clone()),
             Origin::SubAgent { parent } => Some(parent.clone()),

@@ -317,7 +317,8 @@ mod tests {
                         assert!(
                             self.running
                                 .iter()
-                                .all(|(_, m)| m == &CallMode::Grouped(name.clone())),
+                                .all(|(_, m)| m
+                                    == &CallMode::Grouped(name.clone())),
                             "grouped runs only beside same group: {:?}",
                             self.running
                         );
@@ -346,7 +347,8 @@ mod tests {
     }
 
     #[test]
-    fn grouped_calls_run_together_by_name_and_isolate_from_parallel_and_other_groups() {
+    fn grouped_calls_run_together_by_name_and_isolate_from_parallel_and_other_groups()
+     {
         let mut calls = Calls::default();
         assert_eq!(calls.queue(1, CallMode::Grouped("sub_agent".into())), None);
         assert_eq!(calls.queue(2, CallMode::Grouped("sub_agent".into())), None);

@@ -151,10 +151,8 @@ impl Pool {
             if let Some(queued) = waiting.0.pop() {
                 return queued.job;
             }
-            waiting = self
-                .ready
-                .wait(waiting)
-                .unwrap_or_else(|e| e.into_inner());
+            waiting =
+                self.ready.wait(waiting).unwrap_or_else(|e| e.into_inner());
         }
     }
 }

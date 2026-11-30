@@ -13,7 +13,7 @@ A Luau package of heiko's own (ADR 0050, gaps E and H).
 | `src/plugin.luau`    | The plugin: the forge, the sign-in's actions and job, `app`, `setup` and `models`                  |
 | `src/github.luau`    | GitHub's web and API: the device sign-in, the account, repositories, pushes, pull requests, checks |
 | `src/sign_in.luau`   | What the setup step and the Models screen draw of the sign-in                                      |
-| `src/endpoints.luau` | Where GitHub is, and the app heiko signs in through                                                  |
+| `src/endpoints.luau` | Where GitHub is, and the app heiko signs in through                                                |
 | `tests/sign_in.luau` | Signing in, polling, tokens and what the step draws, on a fake GitHub                              |
 | `tests/forge.luau`   | The forge's answers, on a fake GitHub                                                              |
 

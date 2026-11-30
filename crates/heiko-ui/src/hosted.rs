@@ -4,7 +4,6 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use serde_json::Value;
 use heiko_ui_plugin::{
     ErasedPlugin,
     HostCx,
@@ -15,6 +14,7 @@ use heiko_ui_plugin::{
     slots::Fills,
 };
 use heiko_ui_remote::{catalog::PluginInfo, plugins::registry};
+use serde_json::Value;
 
 /// A plugin with its UI, and its state on this host.
 #[derive(Clone)]

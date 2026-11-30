@@ -3,13 +3,13 @@
 //! `sync_model`, and which events a phone may send is `heiko_ui_remote`'s
 //! `phones` table.)
 
-use serde::{Deserialize, Serialize};
 use heiko_demo as demo;
 use heiko_ui_remote::{
     update::HostUpdate,
     view::{CodeState, RunUpdate},
     workspace::Synced,
 };
+use serde::{Deserialize, Serialize};
 
 fn round_trip<T>(value: &T) -> T
 where

@@ -11,8 +11,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator},
 };
-use serde_json::json;
-use sha2::{Digest, Sha256};
 use heiko_mcp::config::callback_address;
 use heiko_mcp_host::auth::{
     CallbackError,
@@ -23,6 +21,8 @@ use heiko_mcp_host::auth::{
     read_callback,
     valid_verifier,
 };
+use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// RFC 7636's unreserved characters.
 const UNRESERVED: &str =

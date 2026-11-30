@@ -8,13 +8,13 @@ mod shipped;
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::{
     files::Files,
     runtime::{Context, Hook, Loaded, NoReach, WithFiles, load},
 };
 use heiko_testing::block_on_io;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// A skill, as the plugin's `app` keeps it.
@@ -46,9 +46,10 @@ pub struct Skills {
 }
 
 pub fn loaded() -> Loaded {
-    let files =
-        heiko_luau_plugins_host::built_in::files(heiko_luau_plugins::names::SKILLS)
-            .unwrap();
+    let files = heiko_luau_plugins_host::built_in::files(
+        heiko_luau_plugins::names::SKILLS,
+    )
+    .unwrap();
     block_on_io(load(heiko_luau_plugins::names::SKILLS, files)).unwrap()
 }
 

@@ -76,9 +76,17 @@ pub struct PlanInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ValidatedWhen {
-    Once { at: i64 },
-    Every { every: String },
-    Daily { at: String, #[serde(default)] days: Vec<String> },
+    Once {
+        at: i64,
+    },
+    Every {
+        every: String,
+    },
+    Daily {
+        at: String,
+        #[serde(default)]
+        days: Vec<String>,
+    },
 }
 
 /// Output of `agent_policy.validate_plan`.

@@ -6,13 +6,13 @@
 )]
 
 use async_trait::async_trait;
-use schemars::JsonSchema;
-use serde::Deserialize;
-use serde_json::json;
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput, TypedTool, typed},
 };
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct SearchArgs {

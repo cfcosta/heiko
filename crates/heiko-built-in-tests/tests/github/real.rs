@@ -8,9 +8,9 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use serde_json::json;
 use heiko_luau_plugins_host::runtime::Hook;
 use heiko_testing::block_on_io;
+use serde_json::json;
 
 #[test]
 fn a_device_sign_in_keeps_the_token_past_the_plugin() {

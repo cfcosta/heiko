@@ -8,17 +8,17 @@ connection. It has no GPUI in it, so a host without a window could serve it.
 
 ## What it provides
 
-| Module    | What it holds                                                                                                   |
-| --------- | --------------------------------------------------------------------------------------------------------------- |
-| `pairing` | `PairingCode`, the `heiko-pair://` URI the computer shows as a QR code; `Address`, `Fingerprint`, `PairingSecret` |
-| `tls`     | `Identity`, the computer's self-signed certificate, and `fingerprint_of`                                        |
-| `clock`   | `Clock`, the time both sides go by, `SystemClock`, and `count_from`, where numbering starts                     |
+| Module    | What it holds                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------ |
+| `pairing` | `PairingCode`, the `heiko-pair://` URI the computer shows as a QR code; `Address`, `Fingerprint`, `PairingSecret`  |
+| `tls`     | `Identity`, the computer's self-signed certificate, and `fingerprint_of`                                           |
+| `clock`   | `Clock`, the time both sides go by, `SystemClock`, and `count_from`, where numbering starts                        |
 | `devices` | `Device`, a paired phone; `phones.cbor` keeps the host's `ReplicaId`, token SHA-256 digests, and `ExecutedIntents` |
 | `wire`    | Protocol v4 canonical binary CBOR frames: `Hello`, `Answer`, `Refusal`, `Down`, `Up`, and `FeedCursor`             |
 | `feed`    | `Feed`, numbered messages scoped per host boot (`FeedCursor`), kept so a returning phone gets what it missed       |
 | `outbox`  | `Outbox`, durable phone requests and stable `ReplicaId` (`outbox.cbor`), sent until the host takes them once       |
-| `server`  | The computer's side: `Server::start`, `ServerHandle`, `ServerEvent`                                             |
-| `client`  | The phone's side: `probe`, `pair`, `resume`, `Connection`, `Sender`, `Credentials`                              |
+| `server`  | The computer's side: `Server::start`, `ServerHandle`, `ServerEvent`                                                |
+| `client`  | The phone's side: `probe`, `pair`, `resume`, `Connection`, `Sender`, `Credentials`                                 |
 
 The pairing code looks like this:
 

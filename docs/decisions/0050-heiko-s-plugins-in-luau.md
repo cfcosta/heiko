@@ -646,7 +646,7 @@ things more, each any plugin's:
   result's new text. `ctx.measure(rewrite)` gives the bytes of JSON
   before and after it, to decide whether it saves enough.
 - **A result shortened without a flag.** `heiko.result(text, { flag =
-false })` replaces a result without marking the call for review: what
+  false })` replaces a result without marking the call for review: what
   pruning keeps is verbatim.
 - **`after_tool_result` sees more:** a result's `images`, whether a
   tool made the call (`nested`), and, with `uses.transcript`, what the
@@ -711,7 +711,7 @@ What the port found besides:
   and heads that put a result at the cut's length. All equal. A vertical tab left out of the white space, an 8 for the 9
   tenths a comma costs in the history's split, the output's plan or the
   history stage's, a cut at `head + 119`, `line omitted` for `lines
-omitted` and DEL left unescaped each failed it. It went with the Rust
+  omitted` and DEL left unescaped each failed it. It went with the Rust
   crate.
 
 ### Gap C, and heiko-ask
@@ -733,7 +733,7 @@ on. heiko-ask needed these things more, each any plugin's:
 - **A tool the model's alone**: `model_only = true` is
   `Exposure::ModelOnly`, as a call that waits ends with a script.
 - **Keys and focus in a view**: `ui.keys(id, keys, action, children, {
-through, focus })`, an input's `focus`, and `ui.card`, `ui.spacer`
+  through, focus })`, an input's `focus`, and `ui.card`, `ui.spacer`
   and a table's `widths`, the pieces the panel is drawn with.
 - **`heiko.cancel`**, a button that stops the run.
 - **An action that leaves the state as it was records nothing.** The
@@ -788,9 +788,9 @@ What the port found besides:
   show on a phone too, where the Rust panel left them out.
 - **Smaller differences.** A call's shape that does not read is the
   Luau's own message (`questions[0]: \`header\` is not a string`), not
-serde's. A header that is too long is quoted as Rust's `{:?}`quotes
-it, from a table of the characters it escapes, read off Rust itself.
-The result's`structured`is`{ call, answers }`or`{ call, declined
+  serde's. A header that is too long is quoted as Rust's `{:?}`quotes
+  it, from a table of the characters it escapes, read off Rust itself.
+  The result's`structured`is`{ call, answers }`or`{ call, declined
   }`. The catalog's row is one of heiko-luau-plugins'.
 - **The parity check** ran the Rust plugin beside the Luau on drawn
   inputs: 3 000 calls' arguments, with Unicode white space, quotes,
@@ -990,7 +990,7 @@ As built:
 Added on 2026-11-10, the last port.
 
 - **The token past the plugin (H).** `http.request{ keep = { secret,
-from } }` saves a field of the JSON that comes back as a secret the
+  from } }` saves a field of the JSON that comes back as a secret the
   plugin declares, and takes it out of the answer and anything else it
   came back in; the HTTP client never sees `keep`. `ui.secret(name)` is
   a secret input whose Enter is `Act::SetSecret`, as the settings pane's.
@@ -1029,7 +1029,7 @@ for its embeddings and its files. The embeddings went with ColBERT (ADR
 0052), so it moves too; what it needed besides is gap L.
 
 - **The write gap.** A folder of `uses.files` named `{ name, write =
-true }` is written as well as read (`Uses::writes`):
+  true }` is written as well as read (`Uses::writes`):
   `ctx.files.write(path, text)` writes a file whole, to a file beside it
   then in its place, making the folders it is in, at most 8 MiB;
   `remove`, `rename` and `mkdir` do what they say. A path is written
@@ -1045,7 +1045,7 @@ true }` is written as well as read (`Uses::writes`):
   outside a run, `ctx.files.repository(name)` is heiko's directory for
   each repository the host has, by name.
 - **`infer` takes tools.** `ctx.tools.infer{ task, context, tools,
-wait_for?, rounds?, instructions?, effort?, model? }` offers the
+  wait_for?, rounds?, instructions?, effort?, model? }` offers the
   plugin's own tools, by name and no other: `heiko.luau` asks one round
   at a time (`infer_turn`, in a run's hooks and outside them alike),
   calls each tool the model asks for with the hook's own `ctx`, in the
@@ -1182,7 +1182,7 @@ gap E):
   one changes, the search over memory's notes and over what imports
   propose.
 - **`heiko.open`**: a button, or an action's `heiko.interface("open", { page,
-params, repo })`, opens one of the plugin's own pages, of `repo` or of
+  params, repo })`, opens one of the plugin's own pages, of `repo` or of
   the app. A repository page's actions answer what they ask of the
   interface as an app page's do.
 - **`ui.switch(label, detail, on, action, args)`**: a switch that
@@ -1198,9 +1198,9 @@ params, repo })`, opens one of the plugin's own pages, of `repo` or of
 - **Setup.** Each of heiko's own plugins draws its own step (it was the
   first one only), and with repositories picked the step's body is
   drawn again of them, as `ctx.run.picked` (`{ name, id, folder,
-remote }` each).
+  remote }` each).
 - **The repositories heiko lists**: `ctx.files.repositories()`, `{ id,
-name, folder, remote, normalized }` each, for a plugin whose
+  name, folder, remote, normalized }` each, for a plugin whose
   `uses.files` names `repository`: memory's imports match proposals'
   places by folder or remote as the Rust half did with the host's list,
   without reading project folders. Outside any repository, a

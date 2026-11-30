@@ -9,7 +9,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator, PrintableGenerator},
 };
-use serde_json::{Map, Number, Value};
 use heiko_ai::{
     message::{
         AssistantBlock,
@@ -29,6 +28,7 @@ use heiko_ai::{
     },
     responses::stream::encode_text_signature_v1,
 };
+use serde_json::{Map, Number, Value};
 
 /// Characters the code handles specially: line endings, a BOM, the
 /// Unicode line separators, NNBSP, smart quotes, a combining mark and

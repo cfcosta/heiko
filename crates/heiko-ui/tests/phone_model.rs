@@ -68,7 +68,6 @@ use std::{
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use hegel::{HealthCheck, TestCase, generators as gs};
-use serde_json::json;
 use heiko_agent::tool::RunId;
 use heiko_demo as demo;
 use heiko_phones::{Act, Phones};
@@ -105,6 +104,7 @@ use heiko_ui_remote::{
     route::Route,
     update::HostUpdate,
 };
+use serde_json::json;
 use tokio::{
     net::{TcpListener, TcpStream},
     runtime::Runtime,

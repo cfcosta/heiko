@@ -1,11 +1,11 @@
 //! Embedding and action-namespacing for Luau-authored view trees.
 
-use serde_json::{Value, json};
 use heiko_ui_plugin::{
     Link,
     points::AtCard,
     tree::{Kind, MarkState, Node, Tab, Tone},
 };
+use serde_json::{Value, json};
 
 use super::{
     actions::SUBMIT,
@@ -38,7 +38,6 @@ pub const PAGE_PARAM: &str = "page";
 
 /// The page parameter naming the repository a plugin's page shows.
 pub const REPO_PARAM: &str = "repo";
-
 
 /// `node`, with each child rewritten first, then itself by `f`.
 pub(crate) fn rewrite(node: Node, f: &mut dyn FnMut(Node) -> Node) -> Node {

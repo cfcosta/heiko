@@ -1,6 +1,5 @@
 //! App and repository chrome contributions drawn from active Luau plugins.
 
-use serde_json::{Value, json};
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     NavEntry,
@@ -15,6 +14,7 @@ use heiko_ui_plugin::{
     },
     tree::{Node, Tone},
 };
+use serde_json::{Value, json};
 
 use super::{
     embed::{LUAU_APP, LUAU_REPO, embed_app, embed_as},
@@ -433,7 +433,9 @@ fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
 }
 
 /// The active plugins' sidebar entries, by name, each opening its page.
-pub(super) fn nav_entries(overview: &Overview) -> impl Iterator<Item = NavEntry> + '_ {
+pub(super) fn nav_entries(
+    overview: &Overview,
+) -> impl Iterator<Item = NavEntry> + '_ {
     overview
         .plugins
         .iter()

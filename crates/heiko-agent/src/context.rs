@@ -225,9 +225,16 @@ mod tests {
         );
         // When reported usage is lower than the char estimate, subtracting
         // the removed char estimate preserves the tighter estimate.
-        let half_before = [user(&"first ".repeat(20_000)), user(&"second ".repeat(20_000))];
+        let half_before = [
+            user(&"first ".repeat(20_000)),
+            user(&"second ".repeat(20_000)),
+        ];
         let half_after = [user("summary"), user(&"second ".repeat(20_000))];
-        let tight = estimate_tokens_after_rewrite(40_000, &half_before, &half_after);
-        assert!(tight < 20_000, "tight usage anchor should drop by removed chars: {tight}");
+        let tight =
+            estimate_tokens_after_rewrite(40_000, &half_before, &half_after);
+        assert!(
+            tight < 20_000,
+            "tight usage anchor should drop by removed chars: {tight}"
+        );
     }
 }

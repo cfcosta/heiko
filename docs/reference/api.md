@@ -195,7 +195,7 @@ started through `as_tool` count toward their parent's limits.
    A recursive type has no strict form and fails with
    `AgentError::OutputSchema` before the model is asked anything.
 3. It sends the result as `text: { format: { type: "json_schema", name,
-schema, strict: true } }`.
+   schema, strict: true } }`.
 
 Tools stay available during a typed run. Only the final message must
 match `T`. A final message that does not parse fails the run with

@@ -31,6 +31,8 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
+use heiko_ai::message::Usage;
+use heiko_decide::Decider;
 use mlua::{
     Function,
     Lua,
@@ -45,15 +47,13 @@ use mlua::{
     chunk::{ChunkMode, Compiler},
 };
 use serde_json::{Value, json};
-use heiko_ai::message::Usage;
-use heiko_decide::Decider;
 use tokio::sync::{Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    decide,
     host::{Host, Namespace, ToolCall, ToolEntry},
     image,
-    decide,
     live::DecideUpdate,
     modules::{self, Definition},
     options::Source,
@@ -521,7 +521,12 @@ impl State {
     /// Starts a row; `decide` rows have their own numbering. A decider row is
     /// reported to the host as it starts and as it ends ([`DecideUpdate`]):
     /// its request makes no run events, unlike a tool call.
-    fn begin(&self, name: &str, args: &Value, is_decide: bool) -> CallGuard<'_> {
+    fn begin(
+        &self,
+        name: &str,
+        args: &Value,
+        is_decide: bool,
+    ) -> CallGuard<'_> {
         let mut calls = self.calls.lock().expect("not poisoned");
         calls.total += 1;
         let after = calls.tools;
@@ -1591,11 +1596,8 @@ async fn evaluate_module(
     environment
         .set("require", dependency_require)
         .map_err(|e| e.to_string())?;
-    let chunk_name = format!(
-        "=module:{}@{}",
-        definition.name(),
-        definition.version()
-    );
+    let chunk_name =
+        format!("=module:{}@{}", definition.name(), definition.version());
     let function = match crate::bytecode::compile_module(
         definition.version(),
         definition.source(),
@@ -1746,8 +1748,7 @@ async fn run_parallel(
             async move {
                 let thread = lua.create_thread(function)?;
                 state.own(&thread);
-                let result =
-                    thread.clone().into_async::<MultiValue>(())?.await;
+                let result = thread.clone().into_async::<MultiValue>(())?.await;
                 state.disown(&thread);
                 Ok::<_, mlua::Error>((index, result))
             }

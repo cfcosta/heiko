@@ -11,7 +11,6 @@ use std::{
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hegel::{Generator as _, TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
@@ -26,6 +25,7 @@ use heiko_tools_host::{
     plugin::CodingTools,
     secrets::{Scrub, SecretStore, valid_name},
 };
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 
@@ -686,12 +686,8 @@ fn scrubbed_text_never_holds_a_secret(tc: TestCase) {
 fn scrub_handles_overlapping_adjacent_and_marker_colliding_secrets(
     tc: TestCase,
 ) {
-    let base: String = tc.draw(
-        gs::text()
-            .alphabet("ab01_:[]")
-            .min_size(4)
-            .max_size(10),
-    );
+    let base: String =
+        tc.draw(gs::text().alphabet("ab01_:[]").min_size(4).max_size(10));
     let prefix = base[..4].to_owned();
     let extended = format!("{base}XY");
     let marker_like = format!("[secret:{base}]");
@@ -728,9 +724,10 @@ fn scrub_handles_overlapping_adjacent_and_marker_colliding_secrets(
         // Replacement markers are `[secret:s1]`..`[secret:s4]`, none of which
         // can equal a 4+ char secret drawn from `ab01_:[]` unless the secret
         // itself is a substring of `[secret:s1]`.
-        let in_marker = ["[secret:s1]", "[secret:s2]", "[secret:s3]", "[secret:s4]"]
-            .iter()
-            .any(|m| m.contains(secret.as_str()));
+        let in_marker =
+            ["[secret:s1]", "[secret:s2]", "[secret:s3]", "[secret:s4]"]
+                .iter()
+                .any(|m| m.contains(secret.as_str()));
         if !in_marker {
             assert!(
                 !scrubbed.contains(secret.as_str()),
@@ -762,8 +759,22 @@ fn each_agent_s_keys_are_its_own() {
 fn secret_store_of_agent_rejects_traversal_names(tc: hegel::TestCase) {
     let dir = tempfile::tempdir().unwrap();
     let segments = [
-        "", ".", "..", "/", "\\", "\0", ".env", "a", "b1", "-", "_", "foo/bar",
-        "../escape", "a\\b", ".hidden", "ok_agent",
+        "",
+        ".",
+        "..",
+        "/",
+        "\\",
+        "\0",
+        ".env",
+        "a",
+        "b1",
+        "-",
+        "_",
+        "foo/bar",
+        "../escape",
+        "a\\b",
+        ".hidden",
+        "ok_agent",
     ];
     let parts: Vec<usize> = tc.draw(
         gs::vecs(gs::integers::<usize>().max_value(segments.len() - 1))

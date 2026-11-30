@@ -12,8 +12,6 @@ pub mod page;
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use heiko_ui_data::{assets::Icon, theme::Tone};
 use heiko_ui_plugin::{
     Handle,
@@ -27,6 +25,8 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtRepo, AtRun},
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::{
     NAME,
@@ -441,7 +441,10 @@ impl UiPlugin for McpUi {
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         heiko_ui_plugin::Declaration::new()
-            .seams(&[heiko_ui_plugin::Seam::Tools, heiko_ui_plugin::Seam::Start])
+            .seams(&[
+                heiko_ui_plugin::Seam::Tools,
+                heiko_ui_plugin::Seam::Start,
+            ])
             .services(&[
                 heiko_ui_plugin::services::names::OUTSIDE_TOOLS,
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,

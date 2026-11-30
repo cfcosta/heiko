@@ -31,7 +31,7 @@ place.
 ### A plugin, `heiko-ask`, whose call waits
 
 - The `ask` tool takes `{ questions: [{ question, header, options:
-[{ label, description, preview? }], multi_select }] }`, with the
+  [{ label, description, preview? }], multi_select }] }`, with the
   limits above. A question breaking them is refused with the reason,
   and nothing is shown.
 - The call holds open. Its plugin's host half keeps the call's sender

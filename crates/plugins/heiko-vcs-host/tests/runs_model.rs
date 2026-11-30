@@ -1317,9 +1317,11 @@ impl Machine {
             } else {
                 dir
             };
-            self.runs[r].vcs =
-                heiko_testing::block_on_io(Vcs::open(&dir, Identity::default()))
-                    .unwrap();
+            self.runs[r].vcs = heiko_testing::block_on_io(Vcs::open(
+                &dir,
+                Identity::default(),
+            ))
+            .unwrap();
         }
     }
 

@@ -10,11 +10,11 @@ use std::{
 };
 
 use gpui::Entity;
-use serde_json::Value;
 use heiko_ui_plugin::{
     app::{App, Feed, Reply, Sink, Up},
     wire::ViewKey,
 };
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::{
@@ -40,8 +40,14 @@ enum Ask {
         stamp: heiko_crdt::dot::Hlc,
         delta: Option<Box<heiko_ui_remote::class_a::ClassAState>>,
     },
-    Views { device: String, keys: Vec<ViewKey> },
-    DropViews { device: String, keys: Vec<ViewKey> },
+    Views {
+        device: String,
+        keys: Vec<ViewKey>,
+    },
+    DropViews {
+        device: String,
+        keys: Vec<ViewKey>,
+    },
     MerkleProbe {
         device: String,
         domain: heiko_crdt::sync::Domain,
@@ -205,9 +211,7 @@ impl Mirrored {
                 let Some(workspace) = workspace.upgrade() else {
                     return;
                 };
-                cx.update(|cx| {
-                    answer(ask, &send, &heartbeat, &workspace, cx)
-                });
+                cx.update(|cx| answer(ask, &send, &heartbeat, &workspace, cx));
             }
         })
         .detach();

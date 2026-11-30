@@ -15,7 +15,6 @@ use std::{
 
 use async_trait::async_trait;
 use hegel::generators as gs;
-use serde_json::{Value, json};
 use heiko_agent::tool::{RunId, ToolOutput};
 use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode::{
@@ -64,6 +63,7 @@ use heiko_ui_plugin::{
     points::AtCard,
     tree::{Node, StepState, open_key},
 };
+use serde_json::{Value, json};
 
 fn module_record(record: modules::Record) -> Value {
     serde_json::to_value(store::Record::Module(record)).unwrap()
@@ -831,7 +831,9 @@ fn live_rows_are_the_stored_rows(tc: hegel::TestCase) {
             Call::Echo(_) => ("echo", "ok"),
             Call::Fail(_) => ("fail", "error"),
             Call::Typed(_) => ("typed", "error"),
-            Call::Decider(bad) => ("decide.predicate", if *bad { "error" } else { "ok" }),
+            Call::Decider(bad) => {
+                ("decide.predicate", if *bad { "error" } else { "ok" })
+            }
             Call::Infer(fails) => {
                 ("infer", if *fails { "error" } else { "ok" })
             }

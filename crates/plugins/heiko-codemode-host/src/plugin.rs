@@ -26,8 +26,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde::Deserialize;
-use serde_json::{Value, json};
 use heiko_agent::{
     error::{PluginError, ToolError},
     plugin::{
@@ -55,6 +53,8 @@ use heiko_ai::{
     responses::request::{ReasoningEffort, Settings},
 };
 use heiko_decide::Decider;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -704,7 +704,10 @@ pub struct CodemodeTool {
 }
 
 impl CodemodeTool {
-    fn new(decide: Option<Arc<dyn Decider>>, repository_required: bool) -> Self {
+    fn new(
+        decide: Option<Arc<dyn Decider>>,
+        repository_required: bool,
+    ) -> Self {
         Self {
             description: description::description(decide.is_some()),
             decide,

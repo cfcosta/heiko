@@ -11,9 +11,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, PrintableGenerator},
 };
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::{Agent, AgentError, Input},
     error::ToolError,
@@ -25,6 +22,9 @@ use heiko_agent::{
 use heiko_ai::message::{AssistantBlock, Message, UserContent};
 use heiko_store::{RunKind, Status};
 use heiko_testing::{block_on, scripted::ScriptedModel};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::common;
 
@@ -332,8 +332,10 @@ fn forks_continue_from_their_checkpoint(tc: TestCase) {
             .with_loop(driver.clone())
             .tool(typed(Echo));
         // Per run: its outcome and the model's transcript for it.
-        let mut runs: Vec<(heiko_agent::agent::Outcome, Vec<(String, String)>)> =
-            Vec::new();
+        let mut runs: Vec<(
+            heiko_agent::agent::Outcome,
+            Vec<(String, String)>,
+        )> = Vec::new();
         for (i, &(from, calls)) in plan.iter().enumerate() {
             let input = format!("input {i}");
             let before = llm.requests().len();

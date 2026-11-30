@@ -22,7 +22,9 @@ pub fn check_name(name: &str, built_in: bool) -> Result<(), String> {
         ));
     }
     if built_in && !name.starts_with("heiko-") {
-        return Err(format!("{name}: a plugin heiko comes with begins `heiko-`"));
+        return Err(format!(
+            "{name}: a plugin heiko comes with begins `heiko-`"
+        ));
     }
     Ok(())
 }

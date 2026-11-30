@@ -15,7 +15,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -27,6 +26,7 @@ use heiko_ui_remote::{
     view::{Item, RunView},
 };
 use heiko_vcs_host::{Identity, Project};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -68,7 +68,10 @@ fn host_on(
     llm: &ScriptedModel,
     decide: Option<heiko_decide::fake::FakeDecider>,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    host_with(llm, decide.map(|decide| Arc::new(decide) as Arc<dyn heiko_decide::Decider>))
+    host_with(
+        llm,
+        decide.map(|decide| Arc::new(decide) as Arc<dyn heiko_decide::Decider>),
+    )
 }
 
 /// [`host_on`], with any decider.
@@ -304,7 +307,12 @@ fn a_pause_pressed_while_the_goal_is_checked_is_kept() {
             let answers = request
                 .questions
                 .keys()
-                .map(|id| (id.clone(), heiko_decide::Answer::Predicate { predicate: 0.1 }))
+                .map(|id| {
+                    (
+                        id.clone(),
+                        heiko_decide::Answer::Predicate { predicate: 0.1 },
+                    )
+                })
                 .collect();
             Ok(heiko_decide::fake::response(answers, request))
         }),
@@ -367,7 +375,9 @@ fn a_goal_keeps_the_chat_going_until_it_holds() {
         let answers = request
             .questions
             .keys()
-            .map(|id| (id.clone(), heiko_decide::Answer::Predicate { predicate: p }))
+            .map(|id| {
+                (id.clone(), heiko_decide::Answer::Predicate { predicate: p })
+            })
             .collect();
         Ok(heiko_decide::fake::response(answers, request))
     });
@@ -414,7 +424,8 @@ fn a_goal_keeps_the_chat_going_until_it_holds() {
     // A met goal is not checked again; a new one is, until paused. This
     // one runs out at once, then gets more continuations, paused.
     let goal_checks = || {
-        decide.requests()
+        decide
+            .requests()
             .iter()
             .filter(|request| request.questions.contains_key("met"))
             .count()

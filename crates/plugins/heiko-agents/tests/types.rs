@@ -3,11 +3,11 @@
 //! where it shows: its first turns and its cap, in `heiko-agents-host`.
 
 use hegel::generators::{self as gs, Generator as _};
-use serde_json::{Value, json};
 use heiko_agents::{
     event::{Batch, Event, INLINE_DATA, Kind, Message, clock},
     valid_name,
 };
+use serde_json::{Value, json};
 
 /// A name or an id: any short text, mostly of letters, but with line
 /// breaks and the line's separator `·` anywhere, beside each other, at

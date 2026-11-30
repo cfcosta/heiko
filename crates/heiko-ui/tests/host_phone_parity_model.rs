@@ -31,7 +31,6 @@ use std::{
 
 use gpui::{Context, Entity, TestAppContext, VisualTestContext, px, size};
 use hegel::{HealthCheck, TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     event::RunEvent,
     plugin::Trigger,
@@ -67,6 +66,7 @@ use heiko_ui_remote::{
     view::{Item, Origin, RunView},
     workspace::Synced,
 };
+use serde_json::{Value, json};
 
 const REPO: &str = "app";
 const MAIN: &str = "main-run";
@@ -277,8 +277,8 @@ impl HostPhoneParity {
 
         let wire = Rc::new(RefCell::new(Wire::new()));
 
-        let main_run = RunView::new(main_id(), "main", "coder", "gpt-5.5")
-            .in_repo(REPO);
+        let main_run =
+            RunView::new(main_id(), "main", "coder", "gpt-5.5").in_repo(REPO);
         let fork_run = RunView::new(fork_id(), "fork", "coder", "gpt-5.5")
             .in_repo(REPO)
             .with_origin(Origin::Fork {
@@ -313,9 +313,9 @@ impl HostPhoneParity {
             .detach();
             cx.subscribe_self(move |ws, event: &WorkspaceEvent, _| {
                 if let Some((_, Some(delta))) = ws.take_class_a_stamp(event) {
-                    crdt_wire
-                        .borrow_mut()
-                        .broadcast_update(&HostUpdate::ClassADelta(Box::new(delta)));
+                    crdt_wire.borrow_mut().broadcast_update(
+                        &HostUpdate::ClassADelta(Box::new(delta)),
+                    );
                 }
             })
             .detach();
@@ -479,14 +479,12 @@ impl HostPhoneParity {
         let device = format!("phone-{idx}");
         match event {
             WorkspaceEvent::AskViews(keys) => {
-                let answers = self
-                    .computer
-                    .update(|ws, _| ws.ask_views(&device, keys));
+                let answers =
+                    self.computer.update(|ws, _| ws.ask_views(&device, keys));
                 self.wire.borrow_mut().broadcast_views(answers);
             }
             WorkspaceEvent::DropViews(keys) => {
-                self.computer
-                    .update(|ws, _| ws.drop_views(&device, &keys));
+                self.computer.update(|ws, _| ws.drop_views(&device, &keys));
             }
             WorkspaceEvent::PluginCall {
                 id,
@@ -635,10 +633,11 @@ impl HostPhoneParity {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             let empty_ctx = heiko_crdt::dot::DotContext::new();
-            let phone_scoped = heiko_ui_remote::class_b::ClassBMerkle::from_synced(
-                &actual,
-                &active_phone_views,
-            );
+            let phone_scoped =
+                heiko_ui_remote::class_b::ClassBMerkle::from_synced(
+                    &actual,
+                    &active_phone_views,
+                );
             assert_eq!(
                 phone_scoped
                     .root_digest(&actual.crdt, &empty_ctx)
@@ -715,7 +714,8 @@ impl HostPhoneParity {
                             },
                             layout,
                         };
-                        let built = self.computer.read(|ws| ws.build_view(&key));
+                        let built =
+                            self.computer.read(|ws| ws.build_view(&key));
                         assert!(
                             !matches!(built, Built::Nothing),
                             "phone {idx} anchor AtKey[{item_idx}] resolved to Nothing"
@@ -739,7 +739,8 @@ impl HostPhoneParity {
                             },
                             layout,
                         };
-                        let built = self.computer.read(|ws| ws.build_view(&key));
+                        let built =
+                            self.computer.read(|ws| ws.build_view(&key));
                         assert!(
                             !matches!(built, Built::Nothing),
                             "phone {idx} rewrite AtKey[{item_idx}] resolved to Nothing"
@@ -778,7 +779,8 @@ impl HostPhoneParity {
                             };
                             assert_eq!(
                                 self.computer.read(|ws| ws.build_view(&vk)),
-                                self.computer.read(|ws| ws.build_view(&host_vk)),
+                                self.computer
+                                    .read(|ws| ws.build_view(&host_vk)),
                                 "phone {idx} card {point} diverged"
                             );
                         }
@@ -802,9 +804,8 @@ impl HostPhoneParity {
                             drawn(ws, points::RUN_BANNER, |_| Some(&at))
                         })
                     } else {
-                        self.phones[idx].read(|ws| {
-                            drawn(ws, points::PANE, |_| Some(&at))
-                        })
+                        self.phones[idx]
+                            .read(|ws| drawn(ws, points::PANE, |_| Some(&at)))
                     };
                     self.phones[idx].update(|ws, cx| ws.ask_for_views(cx));
                     while self.deliver_one_up(idx) {}
@@ -822,9 +823,8 @@ impl HostPhoneParity {
                             drawn(ws, points::RUN_BANNER, |_| Some(&at))
                         })
                     } else {
-                        self.phones[idx].read(|ws| {
-                            drawn(ws, points::PANE, |_| Some(&at))
-                        })
+                        self.phones[idx]
+                            .read(|ws| drawn(ws, points::PANE, |_| Some(&at)))
                     };
                     assert_eq!(
                         got, want,
@@ -1083,8 +1083,9 @@ impl HostPhoneParity {
                     "heiko-chatgpt".into(),
                     PluginValue::from_json(json!({ "secret": SECRET_MARKER })),
                 );
-                self.computer
-                    .update(|ws, cx| ws.apply(HostUpdate::Repo { repo, main: None }, cx));
+                self.computer.update(|ws, cx| {
+                    ws.apply(HostUpdate::Repo { repo, main: None }, cx)
+                });
             }
             _ => {
                 let mut catalog = self.computer.read(|ws| ws.catalog().clone());
@@ -1097,8 +1098,9 @@ impl HostPhoneParity {
                     page: None,
                     stopping: false,
                 });
-                self.computer
-                    .update(|ws, cx| ws.apply(HostUpdate::catalog(catalog), cx));
+                self.computer.update(|ws, cx| {
+                    ws.apply(HostUpdate::catalog(catalog), cx)
+                });
             }
         }
         self.refresh_computer_views();
@@ -1193,11 +1195,11 @@ impl HostPhoneParity {
             });
         } else {
             let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
-            self.phones[idx]
-                .update(|ws, cx| ws.navigate(Route::PullRequest(main_id()), cx));
+            self.phones[idx].update(|ws, cx| {
+                ws.navigate(Route::PullRequest(main_id()), cx)
+            });
             self.pr_open_on = Some(idx);
-            let comp_route_before =
-                self.computer.read(|ws| ws.route().clone());
+            let comp_route_before = self.computer.read(|ws| ws.route().clone());
             self.computer.update(|ws, cx| {
                 ws.apply(
                     HostUpdate::PullRequestState {
@@ -1374,9 +1376,11 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
         let mut probes = vec![NibblePrefix::root()];
         while !probes.is_empty() {
             // Round-trip probe & reply through the real PhoneUp / HostUpdate wire.
-            let probe_wire =
-                remote::to_computer(&PhoneUp::MerkleProbe { domain, prefixes: probes })
-                    .unwrap();
+            let probe_wire = remote::to_computer(&PhoneUp::MerkleProbe {
+                domain,
+                prefixes: probes,
+            })
+            .unwrap();
             let Some(PhoneUp::MerkleProbe {
                 domain: d,
                 prefixes,
@@ -1385,16 +1389,19 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
                 panic!("MerkleProbe failed wire round-trip");
             };
             let answers = host_merkle.answer_probe(d, &prefixes);
-            let reply_wire =
-                mirror::to_phones(&HostUpdate::MerkleReply { domain: d, answers })
-                    .unwrap();
+            let reply_wire = mirror::to_phones(&HostUpdate::MerkleReply {
+                domain: d,
+                answers,
+            })
+            .unwrap();
             let HostUpdate::MerkleReply { domain: d, answers } =
                 serde_json::from_value(reply_wire).unwrap()
             else {
                 panic!("MerkleReply failed wire round-trip");
             };
 
-            let step = reconcile_merkle_reply(phone_merkle.map_mut(d), &answers);
+            let step =
+                reconcile_merkle_reply(phone_merkle.map_mut(d), &answers);
             if !step.fetch_keys.is_empty() {
                 if d == Domain::Runs {
                     fetched_run_keys.extend(step.fetch_keys.iter().cloned());
@@ -1449,8 +1456,9 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
     );
     let phone_run =
         parity.phones[0].read(|ws| ws.run(&edited_id).unwrap().clone());
-    let host_run =
-        parity.computer.read(|ws| ws.run(&edited_id).unwrap().clone());
+    let host_run = parity
+        .computer
+        .read(|ws| ws.run(&edited_id).unwrap().clone());
     assert_eq!(run_items_root(&phone_run), run_items_root(&host_run));
 }
 
@@ -1477,14 +1485,16 @@ fn offline_phone_cold_start_restores_replica_views_and_blake3_blobs() {
     let dir = tempfile::tempdir().unwrap();
     let blob_dir = dir.path().join(BLOBS_DIR);
     let cache = BlobCache::open(&blob_dir);
-    let raw_png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    let raw_png =
+        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
     let img = ImageContent {
         mime_type: "image/png".into(),
         data: STANDARD.encode(&raw_png),
     };
     let pic = Picture::of(&img);
     assert!(cache.put_verified(&pic.key, &raw_png).unwrap());
-    let replica_id = parity.phones[0].read(|ws| ws.persisted_class_a().hlc.replica());
+    let replica_id =
+        parity.phones[0].read(|ws| ws.persisted_class_a().hlc.replica());
     let persisted = parity.phones[0].read(Workspace::persisted_replica);
     persisted.store(dir.path()).unwrap();
     let expected_views = persisted.views.clone();

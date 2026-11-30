@@ -27,13 +27,6 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use ring::{
-    rand::SystemRandom,
-    rsa::{KeyPair, PublicKeyComponents},
-    signature::RSA_PKCS1_SHA256,
-};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use heiko_ai::{
     chatgpt::{
         AGENT_NAME,
@@ -47,6 +40,13 @@ use heiko_ai::{
     },
     http::Dialer,
 };
+use ring::{
+    rand::SystemRandom,
+    rsa::{KeyPair, PublicKeyComponents},
+    signature::RSA_PKCS1_SHA256,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 

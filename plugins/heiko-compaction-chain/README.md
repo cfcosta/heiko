@@ -15,7 +15,7 @@ slot filled by heiko-luau-plugins, whose own plugins' rewrites run first.
 
 | Item    | What it is                                   |
 | ------- | -------------------------------------------- |
-| `NAME`  | `"heiko-compaction-chain"`                     |
+| `NAME`  | `"heiko-compaction-chain"`                   |
 | `FILES` | The Luau files, by their paths in its folder |
 
 `heiko-plugin test plugins/heiko-compaction-chain` loads the plugin as heiko

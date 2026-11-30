@@ -121,11 +121,11 @@ end,
 | `ctx.files.write` / `remove` / `rename` / `mkdir`    | `cmd.files.*`                                      | nothing         |
 | `ctx.transcript()`, `ctx.measure`, `ctx.secrets.has` | `cmd.transcript`, `cmd.measure`, `cmd.secrets.has` | the host        |
 | `ctx.time.local` / `parse`, the clock                | `cmd.time.*`, or the message's time                | the host        |
-| `ctx.decide.*`, `ctx.http.request`                      | `cmd.decide.*`, `cmd.http.request`                    | the network     |
+| `ctx.decide.*`, `ctx.http.request`                   | `cmd.decide.*`, `cmd.http.request`                 | the network     |
 | `ctx.tools.infer`, `ctx.tools.<tool>`                | `cmd.infer`, `cmd.tool(name, args)`                | a model, a tool |
 | `ctx.chats.wake`, `ctx.desktop.notice`               | `cmd.chats.wake`, `cmd.notice`                     | another run     |
 | `ctx.blobs.put_file`, `ctx.archive.*`                | `cmd.blobs.put_file`, `cmd.archive.*`              | the disk        |
-| `ctx.log`                                            | `heiko.log` (given, not awaited)                     | nothing         |
+| `ctx.log`                                            | `heiko.log` (given, not awaited)                   | nothing         |
 
 A command that needs no answer is given with `heiko.give(command)` and does
 not end the step. A read is awaited like any other: it costs a word,

@@ -14,8 +14,8 @@ as separate tested commits.
 
 ### Core crates (~7.5k lines)
 
-| Crate / module                                                 | Est. lines | Difficulty (1–5) | Key dependencies                            |
-| -------------------------------------------------------------- | ---------: | :--------------: | ------------------------------------------- |
+| Crate / module                                                   | Est. lines | Difficulty (1–5) | Key dependencies                            |
+| ---------------------------------------------------------------- | ---------: | :--------------: | ------------------------------------------- |
 | `heiko-ai`: types, events, accumulator                           |       0.8k |        2         | `serde_json` (`preserve_order`), `indexmap` |
 | `heiko-ai`: Responses conversion + event processor               |       1.0k |        3         | `serde`, `jiter`                            |
 | `heiko-ai`: WebSocket pool, lanes, continuation                  |       0.9k |        4         | `tokio-tungstenite` (rustls)                |
@@ -29,8 +29,8 @@ as separate tested commits.
 
 ### Optional crate (~2k lines)
 
-| Crate                                                | Est. lines | Difficulty (1–5) | Key dependencies                                       |
-| ---------------------------------------------------- | ---------: | :--------------: | ------------------------------------------------------ |
+| Crate                                                  | Est. lines | Difficulty (1–5) | Key dependencies                                       |
+| ------------------------------------------------------ | ---------: | :--------------: | ------------------------------------------------------ |
 | `heiko-tools`: read, bash, edit, write, grep, find, ls |       2.0k |        2         | `nix`, `similar`, `grep-searcher`, `ignore`, `globset` |
 
 ### Hardest part
@@ -234,7 +234,7 @@ The hardest part is the WebSocket layer. It has to:
 | Risk                                                                                                            | Mitigation                                                                                                                                                                                                                                                             |
 | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | WebSocket mode is recent, and networks that block WebSocket upgrades stop every agent.                          | Surface connection failures clearly. Document the network requirement.                                                                                                                                                                                                 |
-| One vendor.                                                                                                     | Keep `heiko-ai` behind an `Llm` trait, which `ScriptedModel` already implements.                                                                                                                                                                                         |
+| One vendor.                                                                                                     | Keep `heiko-ai` behind an `Llm` trait, which `ScriptedModel` already implements.                                                                                                                                                                                       |
 | Continuation correctness across lanes: a cancel, a compaction or a reconnect must reset exactly the right lane. | An I/O-free `ws::proto` tested with properties over generated event orders, and transport tests in turmoil against `FakeOpenAi`, which rebuilds the input server-side. `PoolStats` from M1. A nightly live probe asserts the delta hit rate against the real endpoint. |
 | SQLite has a single writer.                                                                                     | Batch appends per turn. Measure writer wait time. It only matters at very wide fan-out.                                                                                                                                                                                |
-| No upstream to track. heiko-agent reuses pi's ideas as of `2b0a123`; it does not follow pi's releases.            | Pull fixes from pi by hand when they are relevant.                                                                                                                                                                                                                     |
+| No upstream to track. heiko-agent reuses pi's ideas as of `2b0a123`; it does not follow pi's releases.          | Pull fixes from pi by hand when they are relevant.                                                                                                                                                                                                                     |

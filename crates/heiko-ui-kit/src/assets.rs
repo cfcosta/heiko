@@ -33,9 +33,7 @@ fn icon_body(icon: Icon) -> &'static str {
         Icon::Fork => {
             r#"<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 4-12 7"/>"#
         }
-        Icon::SubAgent => {
-            r#"<path d="M6 3v12a3 3 0 003 3h9M15 15l3 3-3 3"/>"#
-        }
+        Icon::SubAgent => r#"<path d="M6 3v12a3 3 0 003 3h9M15 15l3 3-3 3"/>"#,
         Icon::Search => {
             r#"<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>"#
         }

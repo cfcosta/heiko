@@ -780,7 +780,10 @@ fn publish_cancels_while_waiting_for_publication_lock() {
         .publish_reader(Cursor::new(b"blocked"), &cancel)
         .unwrap_err();
     handle.join().unwrap();
-    assert!(matches!(err, Error::Cancelled), "expected Cancelled, got {err:?}");
+    assert!(
+        matches!(err, Error::Cancelled),
+        "expected Cancelled, got {err:?}"
+    );
 }
 
 /// A publication's lease holds the lock a prune takes until the grant
@@ -842,9 +845,7 @@ fn op(tc: &TestCase) -> Op {
             tc.draw(gs::integers::<usize>().max_value(14)),
         ),
         2 => Op::Prune(
-            tc.draw(
-                gs::vecs(gs::integers::<usize>().max_value(7)).max_size(5),
-            ),
+            tc.draw(gs::vecs(gs::integers::<usize>().max_value(7)).max_size(5)),
             tc.draw(gs::booleans()),
         ),
         _ => Op::Reopen,
@@ -871,8 +872,7 @@ fn an_artifact_prune_keeps_the_roots_and_what_came_after(tc: TestCase) {
         match op {
             Op::Publish(byte, size) => {
                 let input = vec![byte; size];
-                let held: u64 =
-                    live.iter().map(|(a, _)| a.size_bytes()).sum();
+                let held: u64 = live.iter().map(|(a, _)| a.size_bytes()).sum();
                 let published =
                     bytes.publish_reader(Cursor::new(input.clone()), &never);
                 if size as u64 > quotas.max_artifact_bytes {
@@ -909,7 +909,10 @@ fn an_artifact_prune_keeps_the_roots_and_what_came_after(tc: TestCase) {
                     assert_eq!(report.removed_objects, removed.len() as u64);
                     assert_eq!(
                         report.reclaimed_bytes,
-                        removed.iter().map(|(a, _)| a.size_bytes()).sum::<u64>()
+                        removed
+                            .iter()
+                            .map(|(a, _)| a.size_bytes())
+                            .sum::<u64>()
                     );
                     gone.extend(removed.into_iter().map(|(a, _)| a));
                     live = kept;

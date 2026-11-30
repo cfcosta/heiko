@@ -64,8 +64,9 @@ impl Disk {
             .enable_all()
             .build()
             .unwrap();
-        let store =
-            runtime.block_on(heiko_store_sqlite::open(self.db())).unwrap();
+        let store = runtime
+            .block_on(heiko_store_sqlite::open(self.db()))
+            .unwrap();
         let root = self.dir.path();
         // heiko lists only repositories from GitHub, as this one stands
         // for: so the list keeps its main chat across starts.
@@ -308,7 +309,10 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     let asked = llm.requests();
     let told = asked[0].transcript.last().unwrap();
     let told = serde_json::to_string(told).unwrap();
-    assert!(told.contains("heiko closed while you were working"), "{told}");
+    assert!(
+        told.contains("heiko closed while you were working"),
+        "{told}"
+    );
     assert_eq!(disk.record(&run).status, heiko_store::Status::Done);
     assert!(
         host.block_on(host.resume_cut_off(&run)).is_err(),

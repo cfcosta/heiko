@@ -7,10 +7,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::json;
 use heiko_ai::retry::{RetryPolicy, jitter, parse_retry_after};
+use serde_json::json;
 
-use crate::{DEFAULT_MODEL, Decider, DecideError, Request, Response, SYSTEM_ONE_URL};
+use crate::{
+    DEFAULT_MODEL,
+    DecideError,
+    Decider,
+    Request,
+    Response,
+    SYSTEM_ONE_URL,
+};
 
 /// The environment variable [`TypeSafe::from_env`] reads.
 pub const API_KEY_VAR: &str = "TYPESAFE_API_KEY";
@@ -121,7 +128,10 @@ impl TypeSafe {
             .send()
             .await
             .map_err(|error| {
-                (DecideError::Transport(error.without_url().to_string()), None)
+                (
+                    DecideError::Transport(error.without_url().to_string()),
+                    None,
+                )
             })?;
         let status = response.status().as_u16();
         if !response.status().is_success() {
@@ -135,7 +145,10 @@ impl TypeSafe {
             return Err((DecideError::Status(status), retry_after));
         }
         let text = response.text().await.map_err(|error| {
-            (DecideError::Transport(error.without_url().to_string()), None)
+            (
+                DecideError::Transport(error.without_url().to_string()),
+                None,
+            )
         })?;
         serde_json::from_str(&text)
             .map_err(|error| (DecideError::Malformed(error.to_string()), None))

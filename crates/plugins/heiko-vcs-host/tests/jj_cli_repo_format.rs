@@ -20,10 +20,10 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
 use heiko_vcs_host::{Identity, JjEnv, Vcs, VcsPlugin};
+use serde_json::json;
 
 use crate::common::jj_cli;
 

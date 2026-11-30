@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
 use heiko_agent::{context::estimate_message_tokens, plugin::Rewrite};
 use heiko_ai::message::{
     AssistantBlock,
@@ -17,6 +16,7 @@ use heiko_ai::message::{
     UserMessage,
     text_of,
 };
+use serde_json::{Value, json};
 
 /// `transcript` as `rewrite_context` reads it: each message by its place
 /// (from 1), its role, its whole text (ADR 0050, gap B: a transcript too

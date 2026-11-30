@@ -20,19 +20,19 @@ notice in the chat). Each state has a mark (`Attention::marks`, one of
 the kit's seven), a word for lists (`Attention::word`) and a line
 (`Attention::line`):
 
-| State             | Mark                 | Word        | Line                                                             | When                                      |
-| ----------------- | -------------------- | ----------- | ---------------------------------------------------------------- | ----------------------------------------- |
-| `Landed`          | (none)               | landed      | (none)                                                           | it landed on its parent and closed        |
-| `Dropped`         | (none)               | dropped     | (none)                                                           | it was dropped and closed                 |
-| `Asks`            | asks                 | asks you    | Asks you a question                                              | live, and a plugin waits on an answer     |
-| `Working`         | working              | running     | Working · turn N                                                 | live                                      |
-| `ConflictsOnMain` | failing, by N files  | conflicts   | Conflicts on main · N files                                      | a main chat a turn left conflicts on      |
-| `Interrupted`     | (none)               | interrupted | Interrupted · heiko closed                                       | it was going when heiko closed            |
-| `Failed`          | failing              | failed      | (none)                                                           | it stopped with an error                  |
-| `Queued`          | asks, to confirm     | queued      | Queued · lands after main's turn, or Queued · needs confirmation | it waits in its main chat's landing queue |
-| `WouldConflict`   | failing, by N files  | conflicts   | Would conflict in N files                                        | a stopped fork whose landing conflicts    |
-| `ReadyToLand`     | met                  | to land     | Ready to land · N changes                                        | a stopped fork with changes to land       |
-| `Idle`            | (none)               |             | (none)                                                           | anything else                             |
+| State             | Mark                | Word        | Line                                                             | When                                      |
+| ----------------- | ------------------- | ----------- | ---------------------------------------------------------------- | ----------------------------------------- |
+| `Landed`          | (none)              | landed      | (none)                                                           | it landed on its parent and closed        |
+| `Dropped`         | (none)              | dropped     | (none)                                                           | it was dropped and closed                 |
+| `Asks`            | asks                | asks you    | Asks you a question                                              | live, and a plugin waits on an answer     |
+| `Working`         | working             | running     | Working · turn N                                                 | live                                      |
+| `ConflictsOnMain` | failing, by N files | conflicts   | Conflicts on main · N files                                      | a main chat a turn left conflicts on      |
+| `Interrupted`     | (none)              | interrupted | Interrupted · heiko closed                                       | it was going when heiko closed            |
+| `Failed`          | failing             | failed      | (none)                                                           | it stopped with an error                  |
+| `Queued`          | asks, to confirm    | queued      | Queued · lands after main's turn, or Queued · needs confirmation | it waits in its main chat's landing queue |
+| `WouldConflict`   | failing, by N files | conflicts   | Would conflict in N files                                        | a stopped fork whose landing conflicts    |
+| `ReadyToLand`     | met                 | to land     | Ready to land · N changes                                        | a stopped fork with changes to land       |
+| `Idle`            | (none)              |             | (none)                                                           | anything else                             |
 
 The first that holds, top to bottom, wins. A queued chat needs
 confirmation when it would conflict in a file the person did not
@@ -86,12 +86,12 @@ open forks get new forecasts, so a forecast follows main's head.
 
 `heiko_ui::notify` notifies while heiko's window is not focused:
 
-| Kind              | Title                       | Body                                            |
-| ----------------- | --------------------------- | ----------------------------------------------- |
-| `Asks`            | `<chat> asks you`           | the question                                    |
-| `ReadyToLand`     | `<chat> is ready to land`   | `N changes on <parent> · <repo>`                |
+| Kind              | Title                       | Body                                              |
+| ----------------- | --------------------------- | ------------------------------------------------- |
+| `Asks`            | `<chat> asks you`           | the question                                      |
+| `ReadyToLand`     | `<chat> is ready to land`   | `N changes on <parent> · <repo>`                  |
 | `ConflictsOnMain` | Conflicts are still on main | `heiko's turn left conflicts in N files · <repo>` |
-| `Failed`          | `<chat> failed`             | `The run stopped with an error · <repo>`        |
+| `Failed`          | `<chat> failed`             | `The run stopped with an error · <repo>`          |
 
 - `Notifier` sends one notice each time a chat's state turns into one
   of these; a chat seen for the first time gets none, and a turn while

@@ -32,7 +32,8 @@ pub(crate) struct Toolbox {
     /// Compiled schemas for dynamic `ToolSource` tools, keyed by
     /// `(name, serialized parameters)` so repeated nested/MCP calls avoid
     /// recompiling `jsonschema` validators.
-    source_schemas: std::sync::Mutex<HashMap<(String, String), Arc<ArgumentSchema>>>,
+    source_schemas:
+        std::sync::Mutex<HashMap<(String, String), Arc<ArgumentSchema>>>,
 }
 
 impl Toolbox {

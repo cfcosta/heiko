@@ -17,7 +17,7 @@ tree. Its rules are in
 
 | Item               | What it is                                      |
 | ------------------ | ----------------------------------------------- |
-| `NAME`             | `"heiko-compaction"`                              |
+| `NAME`             | `"heiko-compaction"`                            |
 | `FILES`            | The Luau files, by their paths in its folder    |
 | `DEMO_DECLARATION` | What it declares, as the demo lists it, as JSON |
 

@@ -108,7 +108,15 @@ impl Dot {
 ///   structurally equal (`==`) and produce identical canonical CBOR & BLAKE3
 ///   hashes.
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
 )]
 pub struct DotContext {
     pub intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
@@ -132,9 +140,9 @@ impl DotContext {
             return false;
         };
         let pos = ranges.partition_point(|&(_, end)| end < dot.counter);
-        ranges
-            .get(pos)
-            .is_some_and(|&(start, end)| start <= dot.counter && dot.counter <= end)
+        ranges.get(pos).is_some_and(|&(start, end)| {
+            start <= dot.counter && dot.counter <= end
+        })
     }
 
     /// Returns the contiguous frontier starting at `1` for `replica` (`0` if

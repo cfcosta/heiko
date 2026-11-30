@@ -4,8 +4,8 @@
 use std::io::Cursor;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{DynamicImage, ImageFormat, RgbImage};
 use heiko_tools_host::image::{MAX_BASE64_BYTES, detect, process};
+use image::{DynamicImage, ImageFormat, RgbImage};
 
 fn encoded(image: DynamicImage, format: ImageFormat) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());

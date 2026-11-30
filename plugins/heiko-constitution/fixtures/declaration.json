@@ -61,9 +61,7 @@
   "nav": null,
   "commands": [],
   "jobs": [],
-  "pages": [
-    "rules"
-  ],
+  "pages": ["rules"],
   "repo_nav": {
     "label": "Constitution",
     "page": "rules",

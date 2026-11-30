@@ -149,7 +149,8 @@ fn a_plugin_saying_its_name_or_description_is_refused() {
 /// `heiko.toml`'s word for the declaration.
 #[test]
 fn the_declaration_says_what_the_manifest_says() {
-    let source = "return require(\"heiko\").plugin { nav = { icon = \"list\" } }";
+    let source =
+        "return require(\"heiko\").plugin { nav = { icon = \"list\" } }";
     let files = Files::from_paths(
         &paths(&[(MANIFEST, GOOD), ("src/plugin.luau", source)]),
         PLUGIN,
@@ -297,8 +298,8 @@ fn the_list_and_the_folder_must_agree() {
 #[hegel::composite]
 fn manifest_text(tc: &hegel::TestCase, name: bool) -> String {
     let tricky = gs::sampled_from(vec![
-        '\u{7f}', '\u{0}', '\u{1}', '\u{1f}', '\t', '\r', '"', '\\', '\'',
-        'é', '\u{85}', '\u{2028}', '\u{feff}', 'a', 'z',
+        '\u{7f}', '\u{0}', '\u{1}', '\u{1f}', '\t', '\r', '"', '\\', '\'', 'é',
+        '\u{85}', '\u{2028}', '\u{feff}', 'a', 'z',
     ]);
     let letters: Vec<char> = tc.draw(
         gs::vecs(hegel::one_of!(tricky, gs::characters()))

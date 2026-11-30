@@ -36,7 +36,6 @@ Write the explanation yourself, following `references/explainer-prompt.md` with 
 
 Present the explanation. Keep the sections in the explainer template and drop any that do not apply.
 
-
 Load the `humanizer` skill and apply it to the prose before you send it.
 
 ## Output format

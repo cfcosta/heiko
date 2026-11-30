@@ -24,7 +24,6 @@ use std::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use gpui::{App, Entity};
-use serde::{Deserialize, Serialize};
 use heiko_agent::{
     agent::{Agent, Checkpoint, Input, Prompt, RunControl},
     error::PluginError,
@@ -59,6 +58,7 @@ use heiko_ui_plugin::{
         WORKSPACE_PLUGIN,
     },
 };
+use serde::{Deserialize, Serialize};
 use tokio::{runtime::Runtime, sync::mpsc};
 
 use crate::{
@@ -78,13 +78,13 @@ use crate::{
         FileChange,
         FileKind,
         FileStat,
+        HEIKO_MESSAGE_RECORD,
         LANDING_RECORD,
         LandingRecord,
         Origin,
         Picture,
         RunView,
         Stored,
-        HEIKO_MESSAGE_RECORD,
     },
     workspace::{Workspace, WorkspaceEvent},
 };
@@ -416,7 +416,9 @@ fn coder(
         // continuations.
         .limits(Limits::default().max_continuations(u32::MAX))
         // Driven by what fills `heiko.loop`, else heiko-agent's own loop.
-        .with_loop(Arc::new(heiko_ui_plugin::loop_::SlotLoop::new(slots.clone())))
+        .with_loop(Arc::new(heiko_ui_plugin::loop_::SlotLoop::new(
+            slots.clone(),
+        )))
 }
 
 /// What every run's instructions start with, before the plugins' parts
@@ -636,7 +638,8 @@ impl Host {
             .map(|id| RunId(id.as_str().into()))
             .collect();
         crdt.state.project_closed(&mut closed_set);
-        list.closed = closed_set.into_iter().map(|id| id.0.to_string()).collect();
+        list.closed =
+            closed_set.into_iter().map(|id| id.0.to_string()).collect();
         list.closed.sort();
         let repos = Arc::default();
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &repos, &pushes);
@@ -799,7 +802,9 @@ impl Host {
     }
 
     /// What fills the `heiko.forge` slot now.
-    pub(crate) fn forge(&self) -> Option<Arc<dyn heiko_ui_plugin::forge::Forge>> {
+    pub(crate) fn forge(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::forge::Forge>> {
         self.forge_override.clone().or_else(|| {
             self.slots
                 .lock()
@@ -1379,7 +1384,11 @@ impl Host {
         // in the main chat, which heiko-goal goes on checking; then what it
         // says as the fork starts.
         let starting = self
-            .starting(&self.run_ctx(heiko_ui_plugin::RunKind::Chat, repo, choice))
+            .starting(&self.run_ctx(
+                heiko_ui_plugin::RunKind::Chat,
+                repo,
+                choice,
+            ))
             .await;
         let mut inherited: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
         for hosted in &self.hosted {
@@ -2581,4 +2590,3 @@ enum Resumer {
     /// chat, whose stop is held once while conflicts remain.
     Resolving,
 }
-

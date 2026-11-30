@@ -461,7 +461,6 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use async_trait::async_trait;
-    use serde_json::{Value, json};
     use heiko_agent::{
         agent::Agent,
         error::PluginError,
@@ -470,6 +469,7 @@ mod tests {
     use heiko_ai::message::{InputBlock, Message};
     use heiko_store::{Entry, Store};
     use heiko_testing::{block_on_io, scripted::ScriptedModel};
+    use serde_json::{Value, json};
 
     use super::*;
 

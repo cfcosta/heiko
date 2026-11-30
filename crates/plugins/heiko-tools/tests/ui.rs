@@ -20,12 +20,7 @@ use heiko_tools::{
     },
 };
 use heiko_ui_data::diff::{DiffKind, DiffLine};
-use heiko_ui_plugin::{
-    CallData,
-    CallResult,
-    Fold,
-    testing::FakeRun,
-};
+use heiko_ui_plugin::{CallData, CallResult, Fold, testing::FakeRun};
 use serde_json::json;
 
 /// A result's diff is read as heiko-ui-kit reads any diff (its property

@@ -1,6 +1,5 @@
 //! heiko-luau-plugins' host half (ADR 0030).
 
-use serde_json::Value;
 use heiko_agent::plugin::Plugin;
 use heiko_luau_plugins::{
     Act,
@@ -12,6 +11,7 @@ use heiko_luau_plugins::{
 };
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{HostCx, HostHalf, Link, PluginInfo, RepoCtx, RunCtx};
+use serde_json::Value;
 
 /// heiko-luau-plugins on the host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -82,13 +82,18 @@ impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
         root: heiko_ui_plugin::luau::Root,
     ) -> heiko_ui_plugin::registry::HostFuture<
         'a,
-        Result<std::sync::Arc<dyn heiko_ui_plugin::luau::CompiledPackage>, String>,
+        Result<
+            std::sync::Arc<dyn heiko_ui_plugin::luau::CompiledPackage>,
+            String,
+        >,
     > {
         Box::pin(async move {
             let files = crate::runtime::Files::from_paths(paths, root)?;
             let modules = std::sync::Arc::new(files.modules_async().await?);
             Ok(std::sync::Arc::new(LoadedPackage { files, modules })
-                as std::sync::Arc<dyn heiko_ui_plugin::luau::CompiledPackage>)
+                as std::sync::Arc<
+                    dyn heiko_ui_plugin::luau::CompiledPackage,
+                >)
         })
     }
 }
@@ -245,7 +250,8 @@ impl HostHalf for LuauPluginsHost {
         // What they write of the repository is in heiko's directory for it
         // (`uses.files`' `repository`, ADR 0050, gap L), and `data` comes
         // from the host (`HostCx::dir`).
-        let luau = luau.with_folders(Some(run.repo.dir.clone()), host.data_dir());
+        let luau =
+            luau.with_folders(Some(run.repo.dir.clone()), host.data_dir());
         // `turn_end` is told the commit the turn left.
         if let Some(hooks) = run.services.get::<heiko_ui_plugin::TurnHooks>() {
             let heard = luau.clone();
@@ -402,7 +408,8 @@ impl HostHalf for LuauPluginsHost {
                                         .get(&id)
                                         .map_or(0, |(n, _)| *n)
                                         .saturating_add(1);
-                                    let shift = failures.saturating_sub(1).min(4);
+                                    let shift =
+                                        failures.saturating_sub(1).min(4);
                                     let delay = std::time::Duration::from_secs(
                                         (5u64 << shift).min(60),
                                     );
@@ -463,9 +470,7 @@ impl HostHalf for LuauPluginsHost {
         );
         services.offer(
             heiko_ui_plugin::services::names::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy(
-                host.downgrade(),
-            ))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.downgrade()))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
@@ -474,7 +479,11 @@ impl HostHalf for LuauPluginsHost {
 
     /// Fills the slots a Luau plugin may fill with stand-ins that ask
     /// the active one that does.
-    fn fill(&self, host: &Self::Host, fills: &mut heiko_ui_plugin::slots::Fills) {
+    fn fill(
+        &self,
+        host: &Self::Host,
+        fills: &mut heiko_ui_plugin::slots::Fills,
+    ) {
         fills.fill(
             &heiko_ui_plugin::title::TITLE,
             std::sync::Arc::new(crate::slots::LuauTitle(host.clone()))
@@ -502,9 +511,7 @@ impl HostHalf for LuauPluginsHost {
         );
         fills.fill(
             &heiko_ui_plugin::agent_policy::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy(
-                host.downgrade(),
-            ))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.downgrade()))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,

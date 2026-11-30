@@ -11,8 +11,6 @@ use std::{
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hegel::{TestCase, generators as gs};
-use image::{DynamicImage, ImageFormat, RgbImage};
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
@@ -33,6 +31,8 @@ use heiko_tools_host::{
     plugin::CodingTools,
     read::Read,
 };
+use image::{DynamicImage, ImageFormat, RgbImage};
+use serde_json::{Value, json};
 
 fn empty_args_schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();

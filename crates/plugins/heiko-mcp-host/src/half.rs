@@ -43,7 +43,6 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::future::join_all;
-use serde_json::Value;
 use heiko_agent::{
     plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
     tool::ToolSource,
@@ -62,6 +61,7 @@ use heiko_ui_plugin::{
     RepoCtx,
     RunCtx,
 };
+use serde_json::Value;
 
 use crate::{
     McpPlugin,
@@ -1152,7 +1152,8 @@ impl heiko_ui_plugin::ToolSource for Outside {
         }
         Some(Box::pin(async move {
             let settings = self.settings();
-            let plugin = self.host.plugin_async(Some(checkout), &settings).await;
+            let plugin =
+                self.host.plugin_async(Some(checkout), &settings).await;
             // A server that only now started lists its tools once it
             // connects.
             let cancel = tokio_util::sync::CancellationToken::new();
@@ -1395,7 +1396,8 @@ async fn act(
                 Some(name) => Some(repo(cx, name)?.checkout.clone()),
                 None => None,
             };
-            let plugin = host.plugin_async(checkout.as_deref(), &settings).await;
+            let plugin =
+                host.plugin_async(checkout.as_deref(), &settings).await;
             let _runtime = host.runtime.enter();
             match server {
                 Some(server) => plugin.reconnect(server),

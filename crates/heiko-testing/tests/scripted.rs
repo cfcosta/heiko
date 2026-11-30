@@ -8,7 +8,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _, PrintableGenerator},
 };
-use serde_json::{Map, Value};
 use heiko_ai::{
     event::{Accumulator, AssistantEvent, ErrorReason, GrammarError},
     llm::{EventStream, Llm},
@@ -32,6 +31,7 @@ use heiko_testing::scripted::{
     FAILS_BEFORE_START_MESSAGE,
     ScriptedModel,
 };
+use serde_json::{Map, Value};
 
 fn settings(model: &str) -> Settings {
     Settings {

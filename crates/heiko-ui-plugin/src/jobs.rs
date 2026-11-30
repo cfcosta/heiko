@@ -477,7 +477,10 @@ mod tests {
         jobs.start("p", "import", "Importing", |job| {
             job.page(Link::page("review").param("repo", "heiko"));
             async move {
-                assert_eq!(job.plugin_dir(), Path::new("/data/heiko/plugins/p"));
+                assert_eq!(
+                    job.plugin_dir(),
+                    Path::new("/data/heiko/plugins/p")
+                );
                 job.progress(0.25, "read 1 of 4");
                 job.progress(f32::NAN, "nothing yet");
                 job.progress(7., "read 4 of 4");

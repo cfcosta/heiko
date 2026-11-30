@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
@@ -30,6 +29,7 @@ use heiko_luau_plugins_host::{
 };
 use heiko_store::Store;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
+use serde_json::{Value, json};
 
 const EVERY_DAY: &str = r#"
 local heiko = require("heiko")

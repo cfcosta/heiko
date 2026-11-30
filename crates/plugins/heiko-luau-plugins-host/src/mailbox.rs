@@ -379,35 +379,32 @@ impl Mailbox {
             .filter(|_| {
                 !matches!(
                     message,
-                    Message::Cancel { .. }
-                        | Message::Answer { ok: false, .. }
+                    Message::Cancel { .. } | Message::Answer { ok: false, .. }
                 )
             })
             .cloned();
         let (actor, ran) = on_vm(actor, move |actor| {
             let before = actor.model().ok();
             let step = actor.deliver_with_cancel(&taken, limit, cancel_vm)?;
-            let drawn = drawing.filter(|_| step.changed).map(|(path, env)| {
-                actor.draw(&path, None, &env, DRAW_LIMIT)
-            });
+            let drawn = drawing
+                .filter(|_| step.changed)
+                .map(|(path, env)| actor.draw(&path, None, &env, DRAW_LIMIT));
             let quiet = actor.waiting()?.is_empty();
             Ok::<_, String>((before, step, drawn, quiet))
         })
         .await?;
         let (before, mut step, mut drawn, quiet) = ran?;
         self.keep.taken(message).await;
-        let given = match tokio::time::timeout(
-            GIVE_LIMIT,
-            executor.give(&step.given),
-        )
-        .await
-        {
-            Ok(res) => res,
-            Err(_) => Err(format!(
-                "carrying out the step's commands exceeded {} s",
-                GIVE_LIMIT.as_secs()
-            )),
-        };
+        let given =
+            match tokio::time::timeout(GIVE_LIMIT, executor.give(&step.given))
+                .await
+            {
+                Ok(res) => res,
+                Err(_) => Err(format!(
+                    "carrying out the step's commands exceeded {} s",
+                    GIVE_LIMIT.as_secs()
+                )),
+            };
         if let Err(why) = given {
             self.keep.not_given(&why).await;
             // A step is one with its writes (ADR 0056): roll the in-memory
@@ -481,7 +478,9 @@ impl Mailbox {
     pub async fn replace_model(&self, model: Value) -> Result<(), String> {
         let actor = self.actor.clone().lock_owned().await;
         let restored = model.clone();
-        on_vm(actor, move |actor| actor.restore(&restored)).await?.1?;
+        on_vm(actor, move |actor| actor.restore(&restored))
+            .await?
+            .1?;
         self.keep.quiet(&model).await;
         Ok(())
     }

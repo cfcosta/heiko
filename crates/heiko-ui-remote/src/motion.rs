@@ -284,7 +284,9 @@ pub fn save_zoom(path: &Path, zoom: f32) -> std::io::Result<()> {
         .map_err(|error| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("existing interface settings are invalid JSON: {error}"),
+                format!(
+                    "existing interface settings are invalid JSON: {error}"
+                ),
             )
         })?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -554,11 +556,8 @@ mod tests {
         assert_eq!(saved_zoom(&path), Some(1.25));
 
         // Unrelated keys survive zoom updates.
-        std::fs::write(
-            &path,
-            r#"{"reduce_motion": true, "custom": "keep"}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"reduce_motion": true, "custom": "keep"}"#)
+            .unwrap();
         save_zoom(&path, 1.5).unwrap();
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap())
@@ -591,17 +590,14 @@ mod tests {
         let mut initial = serde_json::Map::new();
         for i in 0..count {
             let key = format!("k_{i}");
-            let val = tc.draw(gs::integers::<i32>().min_value(-100).max_value(100));
+            let val =
+                tc.draw(gs::integers::<i32>().min_value(-100).max_value(100));
             initial.insert(key, serde_json::json!(val));
         }
-        std::fs::write(
-            &path,
-            serde_json::to_string_pretty(&initial).unwrap(),
-        )
-        .unwrap();
-        let zoom = tc.draw(
-            gs::sampled_from(vec![0.75f32, 1.0, 1.25, 1.5, 2.0]),
-        );
+        std::fs::write(&path, serde_json::to_string_pretty(&initial).unwrap())
+            .unwrap();
+        let zoom =
+            tc.draw(gs::sampled_from(vec![0.75f32, 1.0, 1.25, 1.5, 2.0]));
         save_zoom(&path, zoom).unwrap();
 
         let after: serde_json::Map<String, serde_json::Value> =

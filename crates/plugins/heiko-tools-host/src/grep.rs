@@ -31,6 +31,10 @@ use grep_searcher::{
     SinkContextKind,
     SinkMatch,
 };
+use heiko_agent::{
+    error::ToolError,
+    tool::{AgentTool, ToolCtx, ToolOutput},
+};
 use ignore::{
     WalkBuilder,
     WalkState,
@@ -39,10 +43,6 @@ use ignore::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_agent::{
-    error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
-};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

@@ -22,8 +22,6 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use hegel::{HealthCheck, TestCase, generators as gs};
-use serde_json::{Value, json};
-use sync::{Keep, Net, Reply, Who};
 use heiko_agent::tool::RunId;
 use heiko_luau_plugins_host::store::{Fuse, Kv};
 use heiko_testing::block_on_io;
@@ -31,6 +29,8 @@ use heiko_ui_remote::{
     WorkspaceEvent,
     view::{Item, ToolState},
 };
+use serde_json::{Value, json};
+use sync::{Keep, Net, Reply, Who};
 
 use crate::sync;
 

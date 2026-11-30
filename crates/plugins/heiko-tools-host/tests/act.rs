@@ -161,7 +161,12 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     let services = plugin.provide(&state, Services::default());
 
     // Undeclared consumer does not get the service.
-    assert!(services.scoped("other", &[]).get::<ArtifactGrants>().is_none());
+    assert!(
+        services
+            .scoped("other", &[])
+            .get::<ArtifactGrants>()
+            .is_none()
+    );
 
     // Declared consumer gets the service.
     let declared = services.scoped("heiko-agents", &[SERVICE.to_owned()]);

@@ -159,7 +159,7 @@ return heiko.plugin {
 | `ctx.settings` | the person's settings, defaults filled in                                             |
 | `ctx.state`    | the plugin's state for this run; what a hook changes is kept (below)                  |
 | `ctx.tools`    | in a tool's `call`: the tools `uses` names, as codemode calls them, through the loop  |
-| `ctx.decide`      | the decider, when `uses.decide` and the run has a key; charged to the run                        |
+| `ctx.decide`   | the decider, when `uses.decide` and the run has a key; charged to the run             |
 | `infer`        | codemode's global, when `uses.infer`; charged to the run                              |
 | `ctx.log`      | `ctx.log(text)`: a line in the plugin's log on its page, never in the model's context |
 
@@ -169,8 +169,8 @@ return heiko.plugin {
 | ------------- | -------------------------------------- | --------------------------------------------- | ---------- |
 | tool `call`   | the arguments                          | a JSON value, or `error(message)`             | 60 s       |
 | tool `card`   | the call and its result                | a view tree                                   | 200 ms     |
-| `before_tool` | `{ id, name, args }`                   | `nil`, `heiko.block(why)`, `heiko.flag(why)`      | 2 s        |
-| `before_stop` | `{ text, turn, reason }`               | `nil`, `heiko.continue(message)`                | 10 s       |
+| `before_tool` | `{ id, name, args }`                   | `nil`, `heiko.block(why)`, `heiko.flag(why)`  | 2 s        |
+| `before_stop` | `{ text, turn, reason }`               | `nil`, `heiko.continue(message)`              | 10 s       |
 | `turn_end`    | `{ turn, text, calls = { name, ok } }` | nothing                                       | 2 s        |
 | `run_end`     | `{ stop, turns, cost }`                | nothing                                       | 10 s       |
 | `view`        | the state                              | `{ status?, note?, card?, page? }` view trees | 200 ms     |
@@ -276,7 +276,7 @@ repository as a change of their own.
   reference.
 - **`/plugin <what it should do>`** in any chat starts a chat in the
   plugins repository whose first message is `/heiko-plugins <what it
-should do>`, which loads the skill, with the person's words as its
+  should do>`, which loads the skill, with the person's words as its
   task. "Edit with heiko" on a plugin's page does the same for that
   plugin.
 - **Tests** are Luau files under `tests/`, run in fresh VMs with a fake

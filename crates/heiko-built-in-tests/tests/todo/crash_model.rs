@@ -13,13 +13,13 @@
 use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
+use heiko_luau_plugins_host::store::{Fuse, Stores};
+use heiko_testing::block_on_io;
 use support::{
     Plugin,
     kept,
     store::{Op, Step, Store, draw_step},
 };
-use heiko_luau_plugins_host::store::{Fuse, Stores};
-use heiko_testing::block_on_io;
 
 use super::support;
 
@@ -30,7 +30,8 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
     let fuse = Fuse::after(writes);
     let stores = Stores::at(dir.path().to_owned()).with_fuse(fuse.clone());
     let store =
-        block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home")).unwrap();
+        block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home"))
+            .unwrap();
     let mut model = Store::default();
     for step in steps {
         let (hook, input) = step.call();

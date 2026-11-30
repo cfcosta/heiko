@@ -6,9 +6,9 @@
 
 pub mod view;
 
+use heiko_ui_plugin::{Fold, Manifest, RunCx, UiPlugin, ViewCx, points};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ui_plugin::{Fold, Manifest, RunCx, UiPlugin, ViewCx, points};
 
 use crate::{NAME, Record, RepoData, Settings};
 
@@ -43,7 +43,10 @@ impl UiPlugin for DirenvUi {
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         heiko_ui_plugin::Declaration::new()
-            .seams(&[heiko_ui_plugin::Seam::Start, heiko_ui_plugin::Seam::OnEvent])
+            .seams(&[
+                heiko_ui_plugin::Seam::Start,
+                heiko_ui_plugin::Seam::OnEvent,
+            ])
             .services(&[heiko_ui_plugin::services::names::WORKSPACE_DIR])
     }
 

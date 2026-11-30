@@ -164,7 +164,9 @@ impl Host {
                             }),
                         ) if cd == ca
                             && cb.is_none_or(|c| cd > &c)
-                            && ab.as_ref().is_none_or(|a| cd > &a.last_edit) =>
+                            && ab
+                                .as_ref()
+                                .is_none_or(|a| cd > &a.last_edit) =>
                         {
                             true
                         }
@@ -184,9 +186,7 @@ impl Host {
                         }
                         _ => false,
                     };
-                if !linear_extension
-                    && let Some(slot) = after_slot
-                {
+                if !linear_extension && let Some(slot) = after_slot {
                     let mut drafts = std::collections::BTreeMap::new();
                     drafts.insert(key.clone(), slot.clone());
                     delta.join(ClassAState {
@@ -229,7 +229,10 @@ impl Host {
             key: event.key.clone(),
             value: winning_value.clone(),
         };
-        self.ui_state.lock().expect("not poisoned").apply(&projected);
+        self.ui_state
+            .lock()
+            .expect("not poisoned")
+            .apply(&projected);
         if changed && event.plugin == heiko_ui_plugin::slots::PICKS {
             self.slots.lock().expect("not poisoned").pick(
                 &event.key,
@@ -281,8 +284,8 @@ impl Host {
         incoming: Option<(Hlc, Option<ClassAState>)>,
     ) -> ClassAState {
         let mut guard = self.crdt.lock().expect("not poisoned");
-        let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
-            match event {
+        let mut delta =
+            merge_incoming(&mut guard, incoming, |s, r, t| match event {
                 WorkspaceEvent::SetDefaultModel { agent, choice } => {
                     s.set_model_default(agent, choice.clone(), r, t)
                 }
@@ -290,8 +293,7 @@ impl Host {
                     s.set_model_hidden(id, *hidden, r, t)
                 }
                 _ => ClassAState::default(),
-            }
-        });
+            });
         let winner = match event {
             WorkspaceEvent::SetDefaultModel { agent, .. } => ClassAState {
                 model_defaults: CausalLwwMap::from_delta(

@@ -20,7 +20,6 @@ use std::{
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
 pub use heiko_luau_plugins::{
     REPO,
     repository::{ROOT, first_files},
@@ -30,6 +29,7 @@ use heiko_ui_plugin::{
     PluginHost,
     vcs::{Open, Repository, Vcs},
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -127,7 +127,8 @@ struct Shared {
     /// The host's chats, which what the person allows starts or steers.
     chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`heiko.agents`, ADR 0071).
-    agents: std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
+    agents:
+        std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
     /// Monotonic counter bumped whenever any plugin's SQLite store commits a
@@ -159,9 +160,9 @@ impl BackgroundTasks {
 
 impl Drop for BackgroundTasks {
     fn drop(&mut self) {
-        for handle in
-            std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
-        {
+        for handle in std::mem::take(
+            &mut *self.0.lock().unwrap_or_else(|e| e.into_inner()),
+        ) {
             handle.abort();
         }
     }
@@ -259,7 +260,8 @@ impl PluginHost for Registry {
         tokio::task::spawn_blocking(move || crate::skill::install(&skills))
             .await??;
         let refresher = cx.refresher();
-        let saved = cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned();
+        let saved =
+            cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned();
         let registry = Self::at(
             cx.dir.join(ROOT),
             cx.plugin_dir(crate::NAME).join("allowed.json"),
@@ -452,14 +454,15 @@ impl Registry {
                 .find(|(name, _)| name == repo)
                 .map(|(_, dir)| dir.clone())
         });
-        let files = crate::files::Files::new(&declaration.uses.files, None, None)
-            .writing(&declaration.uses.writes)
-            .with_package(crate::runtime::package_dir(&declaration.name))
-            .with_skills(self.0.skills.clone())
-            .with_home(self.0.home.clone())
-            .with_repository(repository)
-            .with_repositories(known)
-            .with_listed(&self.0.listed.read().expect("not poisoned"));
+        let files =
+            crate::files::Files::new(&declaration.uses.files, None, None)
+                .writing(&declaration.uses.writes)
+                .with_package(crate::runtime::package_dir(&declaration.name))
+                .with_skills(self.0.skills.clone())
+                .with_home(self.0.home.clone())
+                .with_repository(repository)
+                .with_repositories(known)
+                .with_listed(&self.0.listed.read().expect("not poisoned"));
         Some(match &self.0.data {
             Some(data) => files.with_data(data.clone()),
             None => files,
@@ -589,7 +592,10 @@ impl Registry {
 
     /// The person's model as the Luau plugin `plugin` asks it outside
     /// any run, booked to it.
-    pub fn model_of(&self, plugin: &str) -> Option<heiko_ui_plugin::PluginModel> {
+    pub fn model_of(
+        &self,
+        plugin: &str,
+    ) -> Option<heiko_ui_plugin::PluginModel> {
         let model = self.0.model.as_ref()?;
         model.signed_in().then(|| model.of(plugin))
     }
@@ -620,7 +626,15 @@ impl Registry {
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
     ) -> Arc<dyn crate::runtime::Reach> {
-        self.action_reach(active, repo, decide, fallback_model, None, None, None)
+        self.action_reach(
+            active,
+            repo,
+            decide,
+            fallback_model,
+            None,
+            None,
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -925,8 +939,15 @@ impl Registry {
             built_in,
             recorded: recorded.clone(),
         };
-        let reach =
-            self.action_reach(&active, None, decide, None, chats, None, Some(sink));
+        let reach = self.action_reach(
+            &active,
+            None,
+            decide,
+            None,
+            chats,
+            None,
+            Some(sink),
+        );
         let outcome = active
             .loaded
             .call(
@@ -945,10 +966,8 @@ impl Registry {
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
             None => {
-                let interface = recorded
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
+                let interface =
+                    recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
                 Ok((outcome.value, interface))
             }
         }
@@ -956,7 +975,10 @@ impl Registry {
 
     /// What each active plugin keeps of `repo` (`repo_data`), by plugin.
     /// One whose hook fails gives nothing, and says why.
-    pub async fn repo_data(&self, repo: &str) -> heiko_luau_plugins::RepoValues {
+    pub async fn repo_data(
+        &self,
+        repo: &str,
+    ) -> heiko_luau_plugins::RepoValues {
         let gen_before = self
             .0
             .repo_data_gen
@@ -1114,9 +1136,10 @@ impl Registry {
                         plugin,
                         repo,
                     ),
-                    None => {
-                        heiko_luau_plugins::ui::embed_app(&outcome.value, plugin)
-                    }
+                    None => heiko_luau_plugins::ui::embed_app(
+                        &outcome.value,
+                        plugin,
+                    ),
                 };
                 serde_json::json!({ "tree": tree.value() })
             }
@@ -1244,10 +1267,8 @@ impl Registry {
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
             None => {
-                let interface = recorded
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
+                let interface =
+                    recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
                 Ok((outcome.value, interface))
             }
         }
@@ -1459,16 +1480,12 @@ impl Registry {
                 if repo.is_none()
                     && let Some(vcs) = registry.0.vcs.get()
                 {
-                    repo = vcs
-                        .open(&registry.0.root, Open::Existing)
-                        .await
-                        .ok();
+                    repo =
+                        vcs.open(&registry.0.root, Open::Existing).await.ok();
                 }
                 if let Some(open) = &repo {
-                    let read = open
-                        .trunk()
-                        .await
-                        .map_err(|error| error.to_string());
+                    let read =
+                        open.trunk().await.map_err(|error| error.to_string());
                     let (moved, shown) = {
                         let overview =
                             &mut registry.0.state.write().await.overview;
@@ -1993,10 +2010,8 @@ impl Registry {
         // the model of a run not going on, whole.
         done.changed = live.is_none() && outcome.state != *state;
         done.state = outcome.state;
-        done.interface = recorded
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        done.interface =
+            recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
         if loaded.declaration.hooks.view && live.is_none() {
             // Fresh `env` right before drawing `view()` so `env.now` reflects
             // the time after any awaited commands completed (ADR 0067).
@@ -2150,13 +2165,9 @@ impl Registry {
             Ok(paths) => paths,
             Err(_) => shipped.files.to_paths(),
         };
-        let repo = vcs
-            .open(&self.0.root, Open::OrInit(first_files()))
-            .await?;
+        let repo = vcs.open(&self.0.root, Open::OrInit(first_files())).await?;
         let desc = format!("Fork built-in {plugin}");
-        let trunk = repo
-            .commit_folder_on_trunk(plugin, &paths, &desc)
-            .await?;
+        let trunk = repo.commit_folder_on_trunk(plugin, &paths, &desc).await?;
         let mut allowed = read_allowed(&self.0.allowed_path).await;
         allowed.insert(
             plugin.to_owned(),
@@ -2260,10 +2271,7 @@ async fn write_disabled(path: &Path, disabled: &BTreeSet<String>) {
     if let Err(error) =
         heiko_ai::files::write_private_async(path, text.as_bytes()).await
     {
-        eprintln!(
-            "{}: cannot keep disabled plugins: {error}",
-            crate::NAME
-        );
+        eprintln!("{}: cannot keep disabled plugins: {error}", crate::NAME);
     }
 }
 
@@ -2284,7 +2292,8 @@ fn grown_for(
             if is_built_in {
                 grown.push(format!("overriding the built-in `{name}`"));
             }
-            grown.extend(loaded.declaration.grown_from(&Declaration::default()));
+            grown
+                .extend(loaded.declaration.grown_from(&Declaration::default()));
             grown
         }
     }

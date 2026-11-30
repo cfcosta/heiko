@@ -518,7 +518,9 @@ impl Drop for InFlight<'_> {
 /// The `resources/unsubscribe` requests going, by resource, tagged with a
 /// monotonic sequence number so each completed task removes only its own entry.
 type Unsubscribing = Arc<
-    Mutex<std::collections::BTreeMap<String, (u64, tokio::task::JoinHandle<()>)>>,
+    Mutex<
+        std::collections::BTreeMap<String, (u64, tokio::task::JoinHandle<()>)>,
+    >,
 >;
 
 /// What a server offers besides tools, from its capabilities.
@@ -1146,7 +1148,8 @@ impl Session {
                 "the server asked for input, which heiko cannot give".into(),
             )),
             ServerResult::CreateTaskResult(_) => Err(CallError::Protocol(
-                "the server started a task, which heiko does not support".into(),
+                "the server started a task, which heiko does not support"
+                    .into(),
             )),
             _ => Err(CallError::Protocol(
                 "the server's answer is not a tool result".into(),
@@ -1706,7 +1709,8 @@ async fn end_group(group: i32) {
     if !alive() {
         return;
     }
-    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
+    let _ =
+        rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
     let deadline = tokio::time::Instant::now() + KILL_GRACE;
     while tokio::time::Instant::now() < deadline {
         if !alive() {
@@ -1714,7 +1718,8 @@ async fn end_group(group: i32) {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    let _ =
+        rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
 }
 
 /// The error for an answer that is not the one asked for.
@@ -1911,15 +1916,13 @@ pub(crate) fn scope_of(challenge: &str) -> Option<String> {
 /// a `scope=` inside another parameter's quoted value is no parameter.
 /// A scheme, or a `token68`, is not one either.
 fn auth_params(challenge: &str) -> Vec<(String, String)> {
-    let is_tchar = |c: char| {
-        c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
-    };
+    let is_tchar =
+        |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
     let mut params = Vec::new();
     let mut rest = challenge;
     loop {
-        rest = rest.trim_start_matches(|c: char| {
-            c == ',' || c.is_ascii_whitespace()
-        });
+        rest = rest
+            .trim_start_matches(|c: char| c == ',' || c.is_ascii_whitespace());
         let Some(first) = rest.chars().next() else {
             return params;
         };
@@ -2072,10 +2075,8 @@ mod tests {
     async fn dropping_connect_during_stdio_handshake_kills_process_group() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("child.pid");
-        let script = format!(
-            "echo $$ > '{}'; exec sleep 60",
-            pid_file.display()
-        );
+        let script =
+            format!("echo $$ > '{}'; exec sleep 60", pid_file.display());
         let endpoint = Endpoint::Stdio {
             program: "sh".into(),
             args: vec!["-c".into(), script],

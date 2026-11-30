@@ -30,7 +30,6 @@ use std::{
 use futures_util::{FutureExt as _, StreamExt as _, future::BoxFuture, stream};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use hegel::{TestCase, generators as gs};
-use serde_json::Value;
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
 use heiko_ai::{
     llm::{EventStream, Llm, LlmError, LlmSession},
@@ -62,6 +61,7 @@ use heiko_ui_remote::{
     workspace::Synced,
 };
 use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 
 use crate::common::LuauSettings as _;
@@ -960,7 +960,9 @@ fn phone(
     phone_cx.update(|_, cx| {
         workspace.update(cx, |ws, cx| {
             ws.restore_class_a(persisted, cx);
-            ws.set_clock(clock.map(|ts| Rc::new(move || ts) as Rc<dyn Fn() -> u64>));
+            ws.set_clock(
+                clock.map(|ts| Rc::new(move || ts) as Rc<dyn Fn() -> u64>),
+            );
         });
         cx.subscribe(&workspace, move |ws, event: &WorkspaceEvent, cx| {
             if !event.from_phone() {

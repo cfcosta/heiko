@@ -8,12 +8,12 @@
 use std::path::PathBuf;
 
 use base64::Engine;
-use serde_json::{Map, Value, json};
 use heiko_agent::{
     output::{Spill, estimate_tokens, truncated, truncated_async},
     tool::ToolOutput,
 };
 use heiko_ai::message::{ImageContent, InputBlock, TextContent};
+use serde_json::{Map, Value, json};
 
 /// The most text the model gets from one call, in tokens (about
 /// 20 KB). Past it, the text is cut in the middle.
@@ -50,12 +50,14 @@ pub async fn map_result_async(
     result: Value,
     spill: Spill,
 ) -> Mapped {
-    tokio::task::spawn_blocking(move || map_result(&server, &tool, &result, &spill))
-        .await
-        .unwrap_or_else(|_| Mapped {
-            output: ToolOutput::text("MCP tool result rendering panicked"),
-            is_error: true,
-        })
+    tokio::task::spawn_blocking(move || {
+        map_result(&server, &tool, &result, &spill)
+    })
+    .await
+    .unwrap_or_else(|_| Mapped {
+        output: ToolOutput::text("MCP tool result rendering panicked"),
+        is_error: true,
+    })
 }
 
 /// Async counterpart to [`resource_contents`], offloading base64 decoding and

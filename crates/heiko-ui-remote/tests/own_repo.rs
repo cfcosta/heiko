@@ -107,7 +107,8 @@ fn with_agents() -> Catalog {
 }
 
 #[test]
-fn agents_are_heiko_s_own_and_neither_the_person_s_nor_the_plugins_repository() {
+fn agents_are_heiko_s_own_and_neither_the_person_s_nor_the_plugins_repository()
+{
     let catalog = with_agents();
     let names = |kind: &str| -> Vec<String> {
         catalog

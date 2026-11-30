@@ -184,9 +184,8 @@ pub fn beat() {
 /// `path` every two seconds. Call it once, before the first [`beat`].
 pub fn watch(path: PathBuf) {
     started();
-    let spawned = std::thread::Builder::new()
-        .name("heiko-perf".into())
-        .spawn(move || {
+    let spawned = std::thread::Builder::new().name("heiko-perf".into()).spawn(
+        move || {
             let mut stall: Option<(Instant, Vec<&'static str>)> = None;
             let mut seen = 0;
             let mut written = Instant::now();
@@ -212,7 +211,8 @@ pub fn watch(path: PathBuf) {
                     let _ = write(&path);
                 }
             }
-        });
+        },
+    );
     if let Err(error) = spawned {
         eprintln!("heiko-perf: no thread to watch with: {error}");
     }

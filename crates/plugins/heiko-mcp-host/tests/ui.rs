@@ -22,7 +22,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
-use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_mcp::{
     config::{
@@ -73,6 +72,7 @@ use heiko_ui_plugin::{
     step::{Body, Receipt},
     tree,
 };
+use serde_json::{Value, json};
 
 use crate::common;
 

@@ -11,7 +11,7 @@ cards the desktop does.
 | Item                    | What it is                                                    |
 | ----------------------- | ------------------------------------------------------------- |
 | `CodemodeUi`            | The `UiPlugin`: the card, the inspector, the plugin-list line |
-| `PLUGIN`                | The plugin's name, `heiko-codemode`                             |
+| `PLUGIN`                | The plugin's name, `heiko-codemode`                           |
 | `Outcome`, `Rendered`   | What a script returned, and what the model reads              |
 | `CallRow`, `CallStatus` | One nested call on the card, and its status                   |
 | `Failure`, `Item`       | Why a script failed; one output item                          |
@@ -20,7 +20,7 @@ cards the desktop does.
 | `modules`               | Module definitions, selections, tests and pins                |
 | `promotion`             | Requests to promote a module, and their decisions             |
 | `inference_trace`       | Records of nested `infer` calls; `restore_budget`             |
-| `live`                  | What a running call reports: `DecideUpdate`, `InferUpdate`       |
+| `live`                  | What a running call reports: `DecideUpdate`, `InferUpdate`    |
 | `format::formatted`     | A script laid out one statement a line, for the cards only    |
 | `outline`               | A script's output on its card, one line per item              |
 | `image`                 | `image()` payloads, typed by their bytes (`parse`, `sniff`)   |

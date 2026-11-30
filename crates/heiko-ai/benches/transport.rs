@@ -31,7 +31,6 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
 use heiko_ai::{
     client::OpenAi,
     event::{Accumulator, AssistantEvent},
@@ -39,6 +38,7 @@ use heiko_ai::{
     responses::request::Settings,
     ws::{io::connection::Connector, proto::pool::Limits},
 };
+use serde_json::{Value, json};
 use tokio::{io::DuplexStream, sync::mpsc};
 use tokio_tungstenite::tungstenite::{self, http};
 

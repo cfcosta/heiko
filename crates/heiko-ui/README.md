@@ -9,15 +9,15 @@ It is a library: the `heiko` app (`crates/heiko`) is the binary.
 
 ## What it provides
 
-| Module        | What it holds                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| `host`        | `Host`, the wiring for a real coding agent, and `HostConfig`; it starts signed out or in               |
-| `host::queue` | A main chat's landing queue: `Lane` decides, the host acts                                             |
+| Module        | What it holds                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| `host`        | `Host`, the wiring for a real coding agent, and `HostConfig`; it starts signed out or in                 |
+| `host::queue` | A main chat's landing queue: `Lane` decides, the host acts                                               |
 | `hosted`      | The plugins' host halves: `halves` gives them to `heiko-ui-remote`'s plugins, `install` once             |
 | `accounts`    | `Credentials`: where sign-ins are kept; heiko-chatgpt signs in                                           |
 | `mirror`      | The window as phones mirror it: what crosses, what a phone may ask, the `heiko.app` service              |
 | `notify`      | When to notify while the window is not focused (`Notifier`), through the `heiko.notify` slot (`Slotted`) |
-| `metered`     | decider requests counted for the Plugins screen: `Metered`                                                 |
+| `metered`     | decider requests counted for the Plugins screen: `Metered`                                               |
 
 `Host` owns a tokio runtime beside GPUI's executor. A new run starts on that
 runtime; a task reads its events and sends them to the workspace on the UI
@@ -29,15 +29,15 @@ host adds the repository's `AGENTS.md` to a run's instructions.
 
 Where it keeps its files (`HostConfig`):
 
-| Path                                  | What                                                  |
-| ------------------------------------- | ----------------------------------------------------- |
+| Path                                    | What                                                  |
+| --------------------------------------- | ----------------------------------------------------- |
 | `$XDG_DATA_HOME/heiko/runs.db`          | The run store                                         |
 | `$XDG_DATA_HOME/heiko/uploads`          | The images the person sent, by key, for interfaces    |
 | `$XDG_DATA_HOME/heiko/repos`            | The projects                                          |
-| `$XDG_DATA_HOME/heiko/repos.json`       | The repositories heiko lists                            |
+| `$XDG_DATA_HOME/heiko/repos.json`       | The repositories heiko lists                          |
 | `$XDG_CONFIG_HOME/heiko/models.json`    | The person's model choices                            |
 | `$XDG_CONFIG_HOME/heiko/interface.json` | Interface settings (`reduce_motion`, `notifications`) |
-| `~/.agents/skills`                    | The person's skills (heiko-skills, a Luau package)      |
+| `~/.agents/skills`                      | The person's skills (heiko-skills, a Luau package)    |
 
 `$XDG_DATA_HOME` falls back to `~/.local/share`. ChatGPT sign-ins sit in
 `$XDG_CONFIG_HOME/heiko/chatgpt`, and heiko-github, a Luau plugin, keeps the

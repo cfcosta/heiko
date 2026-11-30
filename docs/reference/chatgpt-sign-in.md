@@ -37,7 +37,7 @@ let client = heiko_ai::client::OpenAi::chatgpt(chatgpt, signed_in.account);
 | JWKS       | the discovery document's `jwks_uri`                          |
 | Revocation | the discovery document's `revocation_endpoint`               |
 | Models     | `GET https://api.openai.com/v1/models`                       |
-| Inference  | `wss://api.openai.com/v1/responses` (bearer token; heiko's)    |
+| Inference  | `wss://api.openai.com/v1/responses` (bearer token; heiko's)  |
 | Issuer     | `https://auth.openai.com`                                    |
 | `resource` | `https://api.openai.com/v1`, on authorize, exchange, refresh |
 
@@ -58,7 +58,7 @@ authorization URL with a fresh `state`, `nonce` and PKCE verifier:
 | Parameter                 | First sign-in                                                                   | Returning (`account` given) |
 | ------------------------- | ------------------------------------------------------------------------------- | --------------------------- |
 | `client_id`               | `dynamic_agent_client`                                                          | the saved issued id         |
-| `agent_name_hint`         | `heiko`                                                                           | omitted                     |
+| `agent_name_hint`         | `heiko`                                                                         | omitted                     |
 | `ext_agent_host_id`       | this host's id                                                                  | this host's id              |
 | `id_token_hint`           | omitted                                                                         | the saved ID token, if any  |
 | `login_hint`              | omitted                                                                         | the saved email, if any     |

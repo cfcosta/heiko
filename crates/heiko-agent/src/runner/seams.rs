@@ -177,29 +177,31 @@ impl Runner {
             let (name, outcome) = result;
             match outcome {
                 Ok(None) => {}
-                Ok(Some(rewrite)) => match check_rewrite(transcript, &rewrite) {
-                    Ok(()) => {
-                        tokens = self
-                            .apply_rewrite(
-                                transcript,
-                                name.clone(),
-                                rewrite,
-                                tokens,
-                                trigger,
-                            )
-                            .await?;
-                        last_plugin = Some(name);
-                        let resolved = trigger != Trigger::Overflow
-                            || window.is_none_or(|w| tokens < w);
-                        if resolved {
-                            break;
+                Ok(Some(rewrite)) => {
+                    match check_rewrite(transcript, &rewrite) {
+                        Ok(()) => {
+                            tokens = self
+                                .apply_rewrite(
+                                    transcript,
+                                    name.clone(),
+                                    rewrite,
+                                    tokens,
+                                    trigger,
+                                )
+                                .await?;
+                            last_plugin = Some(name);
+                            let resolved = trigger != Trigger::Overflow
+                                || window.is_none_or(|w| tokens < w);
+                            if resolved {
+                                break;
+                            }
                         }
+                        Err(problem) => failures.push((
+                            name,
+                            format!("rejected rewrite: {problem}"),
+                        )),
                     }
-                    Err(problem) => failures.push((
-                        name,
-                        format!("rejected rewrite: {problem}"),
-                    )),
-                },
+                }
                 Err(error) => failures.push((name, describe(&error))),
             }
         }

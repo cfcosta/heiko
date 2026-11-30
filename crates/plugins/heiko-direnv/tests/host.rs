@@ -18,7 +18,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::json;
 use heiko_agent::launch::{Launch, Launcher};
 use heiko_direnv::{
     NAME,
@@ -26,6 +25,7 @@ use heiko_direnv::{
     launch::{Direnv, Status},
 };
 use heiko_ui_plugin::{HostCx, RepoCtx, SavedSettings, Services};
+use serde_json::json;
 
 const FAKE: &str = include_str!("fixtures/fake-direnv.sh");
 
@@ -90,7 +90,8 @@ impl Fixture {
     }
 
     fn host(&self, direnv: Option<Direnv>) -> Host {
-        let store = self.runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let store =
+            self.runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let cx = HostCx::new(
             store,
             self.runtime.handle().clone(),

@@ -306,19 +306,21 @@ mod tests {
             .eval()
             .unwrap();
         let err = from_lua(&lua, &val).unwrap_err();
-        assert!(err.contains("bytes of JSON text"), "unexpected error: {err}");
+        assert!(
+            err.contains("bytes of JSON text"),
+            "unexpected error: {err}"
+        );
     }
 
     #[hegel::test(test_cases = 150)]
     fn random_luau_dags_respect_node_and_byte_budgets(tc: hegel::TestCase) {
         let lua = Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
             .unwrap();
-        let layers = tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
+        let layers =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
         let base_str_len =
             tc.draw(gs::integers::<usize>().min_value(0).max_value(2048));
-        let leaf = lua
-            .create_string("a".repeat(base_str_len))
-            .unwrap();
+        let leaf = lua.create_string("a".repeat(base_str_len)).unwrap();
         let mut nodes: Vec<(LuaValue, usize, usize)> =
             vec![(LuaValue::String(leaf), 1, base_str_len)];
 
@@ -330,9 +332,8 @@ mod tests {
             let mut total_nodes = 1usize;
             let mut total_bytes = 0usize;
             for i in 0..fanout {
-                let idx = tc.draw(
-                    gs::integers::<usize>().max_value(nodes.len() - 1),
-                );
+                let idx =
+                    tc.draw(gs::integers::<usize>().max_value(nodes.len() - 1));
                 let (child, cn, cb) = &nodes[idx];
                 if is_array {
                     table.raw_set(i + 1, child.clone()).unwrap();

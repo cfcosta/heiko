@@ -347,7 +347,10 @@ impl State {
                     let mut stalled = Vec::new();
                     for id in to {
                         if let Some(conn) = self.conns.get(&id)
-                            && conn.out.try_send(Out::Frame(frame.clone())).is_err()
+                            && conn
+                                .out
+                                .try_send(Out::Frame(frame.clone()))
+                                .is_err()
                         {
                             stalled.push(id);
                         }
@@ -375,7 +378,10 @@ impl State {
                     let mut stalled = Vec::new();
                     for id in targets {
                         if let Some(conn) = self.conns.get(&id)
-                            && conn.out.try_send(Out::Frame(frame.clone())).is_err()
+                            && conn
+                                .out
+                                .try_send(Out::Frame(frame.clone()))
+                                .is_err()
                         {
                             stalled.push(id);
                         }
@@ -407,9 +413,7 @@ impl State {
                     self.hello(conn, hello, out).await
                 }
                 Command::Up { conn, id, body } => self.up(conn, id, body).await,
-                Command::Ephemeral { conn, body } => {
-                    self.ephemeral(conn, body)
-                }
+                Command::Ephemeral { conn, body } => self.ephemeral(conn, body),
                 Command::Closed(conn) => self.leave(conn),
             }
         }
@@ -596,12 +600,7 @@ impl State {
         let Some((taken, device)) = taken_and_device else {
             return;
         };
-        if taken
-            && self
-                .devices
-                .save_or_undo(Undo::Take { dot })
-                .await
-                .is_err()
+        if taken && self.devices.save_or_undo(Undo::Take { dot }).await.is_err()
         {
             // Not saved: not taken after all, and not answered. Nothing
             // after it on this connection is taken either: the connection
@@ -741,13 +740,15 @@ async fn serve(
     };
     let (mut sink, mut stream) = socket.split();
     let hello = match timeout(HANDSHAKE, stream.next()).await {
-        Ok(Some(Ok(Message::Binary(bytes)))) => match wire::decode::<Hello>(&bytes) {
-            Ok(hello) => hello,
-            Err(_) => {
-                refuse_incompatible(&mut sink).await;
-                return;
+        Ok(Some(Ok(Message::Binary(bytes)))) => {
+            match wire::decode::<Hello>(&bytes) {
+                Ok(hello) => hello,
+                Err(_) => {
+                    refuse_incompatible(&mut sink).await;
+                    return;
+                }
             }
-        },
+        }
         // Pre-v4 phones speak JSON in Text frames: reply with an explicit
         // `Refusal::Version` and a clean close frame instead of dropping silently.
         Ok(Some(Ok(Message::Text(_)))) => {

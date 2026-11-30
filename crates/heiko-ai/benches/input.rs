@@ -13,7 +13,6 @@
 
 use std::{hint::black_box, time::Instant};
 
-use serde_json::{Map, json};
 use heiko_ai::{
     message::{
         AssistantBlock,
@@ -31,6 +30,7 @@ use heiko_ai::{
     },
     responses::input::InputCache,
 };
+use serde_json::{Map, json};
 
 fn env(name: &str, default: usize) -> usize {
     std::env::var(name)

@@ -33,10 +33,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "criterion"
-        ],
+        "required": ["id", "criterion"],
         "type": "object"
       },
       "step": true,
@@ -54,9 +51,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "step": true,
@@ -80,9 +75,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "step": true,
@@ -103,10 +96,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "text"
-        ],
+        "required": ["id", "text"],
         "type": "object"
       },
       "step": true,
@@ -143,32 +133,18 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": [
-              "P0",
-              "P1",
-              "P2",
-              "P3",
-              "P4"
-            ],
+            "enum": ["P0", "P1", "P2", "P3", "P4"],
             "type": "string"
           },
           "title": {
             "type": "string"
           },
           "type": {
-            "enum": [
-              "bug",
-              "feature",
-              "task",
-              "epic",
-              "chore"
-            ],
+            "enum": ["bug", "feature", "task", "epic", "chore"],
             "type": "string"
           }
         },
-        "required": [
-          "title"
-        ],
+        "required": ["title"],
         "type": "object"
       },
       "step": true,
@@ -189,9 +165,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "step": true,
@@ -213,9 +187,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "step": false,
@@ -233,12 +205,7 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
-              "blocks",
-              "parent",
-              "found_while",
-              "related"
-            ],
+            "enum": ["blocks", "parent", "found_while", "related"],
             "type": "string"
           },
           "on": {
@@ -249,11 +216,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "id",
-          "kind",
-          "on"
-        ],
+        "required": ["id", "kind", "on"],
         "type": "object"
       },
       "step": true,
@@ -275,36 +238,18 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": [
-              "P0",
-              "P1",
-              "P2",
-              "P3",
-              "P4"
-            ],
+            "enum": ["P0", "P1", "P2", "P3", "P4"],
             "type": "string"
           },
           "status": {
-            "enum": [
-              "open",
-              "in_progress",
-              "blocked",
-              "deferred",
-              "closed"
-            ],
+            "enum": ["open", "in_progress", "blocked", "deferred", "closed"],
             "type": "string"
           },
           "tree": {
             "type": "boolean"
           },
           "type": {
-            "enum": [
-              "bug",
-              "feature",
-              "task",
-              "epic",
-              "chore"
-            ],
+            "enum": ["bug", "feature", "task", "epic", "chore"],
             "type": "string"
           }
         },
@@ -329,23 +274,11 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": [
-              "P0",
-              "P1",
-              "P2",
-              "P3",
-              "P4"
-            ],
+            "enum": ["P0", "P1", "P2", "P3", "P4"],
             "type": "string"
           },
           "type": {
-            "enum": [
-              "bug",
-              "feature",
-              "task",
-              "epic",
-              "chore"
-            ],
+            "enum": ["bug", "feature", "task", "epic", "chore"],
             "type": "string"
           }
         },
@@ -365,9 +298,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "text"
-        ],
+        "required": ["text"],
         "type": "object"
       },
       "step": true,
@@ -385,9 +316,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "step": true,
@@ -427,41 +356,22 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": [
-              "P0",
-              "P1",
-              "P2",
-              "P3",
-              "P4"
-            ],
+            "enum": ["P0", "P1", "P2", "P3", "P4"],
             "type": "string"
           },
           "status": {
-            "enum": [
-              "open",
-              "in_progress",
-              "blocked",
-              "deferred"
-            ],
+            "enum": ["open", "in_progress", "blocked", "deferred"],
             "type": "string"
           },
           "title": {
             "type": "string"
           },
           "type": {
-            "enum": [
-              "bug",
-              "feature",
-              "task",
-              "epic",
-              "chore"
-            ],
+            "enum": ["bug", "feature", "task", "epic", "chore"],
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "step": true,
@@ -513,9 +423,7 @@
   "nav": null,
   "commands": [],
   "jobs": [],
-  "pages": [
-    "board"
-  ],
+  "pages": ["board"],
   "repo_nav": {
     "label": "Issues",
     "page": "board",

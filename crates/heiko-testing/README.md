@@ -11,7 +11,7 @@ a ChatGPT sign-in or a network.
 | --------------------------- | -------------------------------------------------------------------------- |
 | `block_on`                  | Runs a future on a current-thread runtime with paused time                 |
 | `block_on_io`               | Runs a future on this thread's runtime with real time and I/O              |
-| `scripted::ScriptedModel`   | A deterministic `heiko_ai::llm::Llm`, scripted turn by turn                  |
+| `scripted::ScriptedModel`   | A deterministic `heiko_ai::llm::Llm`, scripted turn by turn                |
 | `scripted::TurnBuilder`     | Builds one turn: text, thinking, tool calls, usage, cost, errors, delays   |
 | `fake_openai::FakeOpenAi`   | A Responses WebSocket server that keeps OpenAI's continuation rules        |
 | `fake_chatgpt::FakeChatGpt` | OpenAI's auth server and model list, for the Sign in with ChatGPT tests    |

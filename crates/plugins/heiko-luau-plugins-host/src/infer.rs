@@ -1,13 +1,15 @@
 //! `infer` in a run hook (ADR 0050): its arguments, a request a plugin
 //! writes itself, and the answers it refuses.
 
+use heiko_ai::{
+    message::AssistantMessage,
+    responses::request::ReasoningEffort,
+};
 use serde_json::{Value, json};
-use heiko_ai::{message::AssistantMessage, responses::request::ReasoningEffort};
 
 /// `infer`'s arguments in a run hook: codemode's, and `conversation`.
 pub fn parameters() -> Value {
-    let mut parameters =
-        heiko_luau::inference::InferRequest::parameters();
+    let mut parameters = heiko_luau::inference::InferRequest::parameters();
     parameters["properties"]["conversation"] = json!({
         "description": "In rewrite_context: true sends the run's conversation \
                         before the task, or a number its first messages."

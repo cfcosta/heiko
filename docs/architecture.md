@@ -203,17 +203,17 @@ the request stays identical. So:
 
 ## Mapping from pi
 
-| pi (TypeScript)                                    | heiko-agent (Rust)                                                   |
+| pi (TypeScript)                                    | heiko-agent (Rust)                                                 |
 | -------------------------------------------------- | ------------------------------------------------------------------ |
-| `pi-ai` `AssistantMessageEvent` + shared `partial` | `heiko_ai::event::AssistantEvent` (owned deltas) + `Accumulator`     |
-| `openai-responses-shared.ts`                       | `heiko_ai::responses`                                                |
-| `openai-codex-responses.ts` WebSocket cache        | `heiko_ai::ws` (plan endpoint, one lane per connection)              |
-| `pi-agent-core` `Agent` / `agentLoop`              | `heiko_agent::agent::Agent` / `Run`                                  |
+| `pi-ai` `AssistantMessageEvent` + shared `partial` | `heiko_ai::event::AssistantEvent` (owned deltas) + `Accumulator`   |
+| `openai-responses-shared.ts`                       | `heiko_ai::responses`                                              |
+| `openai-codex-responses.ts` WebSocket cache        | `heiko_ai::ws` (plan endpoint, one lane per connection)            |
+| `pi-agent-core` `Agent` / `agentLoop`              | `heiko_agent::agent::Agent` / `Run`                                |
 | `AgentTool.execute(id, params, signal, onUpdate)`  | `AgentTool::call(args, ToolCtx { cancel, updates })`               |
 | `beforeToolCall` / `afterToolCall` / listeners     | `PluginRun` (`before_tool` / `after_tool_result` / `on_event`)     |
 | steering queue                                     | `Run::steer`                                                       |
 | follow-up queue                                    | not ported (start another run)                                     |
 | JSONL session tree                                 | `runs` + `messages` tables; forks via `parent_run_id` / `fork_seq` |
-| compaction (`coding-agent/src/core/compaction`)    | `heiko-compaction` (a plugin)                                        |
-| faux provider                                      | `heiko_testing::scripted::ScriptedModel`                             |
-| built-in tools                                     | `heiko-tools-host`                                                   |
+| compaction (`coding-agent/src/core/compaction`)    | `heiko-compaction` (a plugin)                                      |
+| faux provider                                      | `heiko_testing::scripted::ScriptedModel`                           |
+| built-in tools                                     | `heiko-tools-host`                                                 |

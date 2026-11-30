@@ -16,7 +16,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -28,6 +27,7 @@ use heiko_ui_remote::{
     view::{Item, RunView, ToolState},
 };
 use heiko_vcs_host::{Identity, Project};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -127,7 +127,12 @@ fn decide(score: f64) -> heiko_decide::fake::FakeDecider {
         let answers = request
             .questions
             .keys()
-            .map(|id| (id.clone(), heiko_decide::Answer::Predicate { predicate: score }))
+            .map(|id| {
+                (
+                    id.clone(),
+                    heiko_decide::Answer::Predicate { predicate: score },
+                )
+            })
             .collect();
         Ok(heiko_decide::fake::response(answers, request))
     })
@@ -226,7 +231,8 @@ fn write_rule(host: &Host, text: &str, place: &str) {
 fn decide_stats(host: &Host) -> heiko_decide::ui::Stats {
     let catalog = host.block_on(host.catalog());
     let data = catalog.plugin_data[heiko_decide::NAME].json();
-    serde_json::from_value(data["stats"].clone()).expect("The decider is set up")
+    serde_json::from_value(data["stats"].clone())
+        .expect("The decider is set up")
 }
 
 #[test]

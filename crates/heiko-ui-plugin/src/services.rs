@@ -176,9 +176,7 @@ impl Services {
                 names: existing
                     .names
                     .iter()
-                    .filter(|name| {
-                        names.iter().any(|allowed| allowed == *name)
-                    })
+                    .filter(|name| names.iter().any(|allowed| allowed == *name))
                     .cloned()
                     .collect(),
             },

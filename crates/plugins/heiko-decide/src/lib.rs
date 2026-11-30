@@ -36,10 +36,10 @@ use async_trait::async_trait;
 pub use client::{API_KEY_VAR, MissingApiKey, TypeSafe, api_key};
 #[cfg(feature = "host")]
 pub use half::{DecideHost, Upstream};
+use heiko_ai::message::{Usage, UsageCost};
 pub use metered::{Meter, Metered};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ai::message::{Usage, UsageCost};
 pub use ui::{DecideUi, NO_KEY, key_page, keyed, needs_decide};
 
 /// The plugin's name.
@@ -312,12 +312,17 @@ impl std::fmt::Display for DecideError {
             Self::Malformed(message) => {
                 write!(f, "The decider's response is malformed: {message}")
             }
-            Self::MissingAnswer(id) => write!(f, "The decider gave no answer for {id}"),
+            Self::MissingAnswer(id) => {
+                write!(f, "The decider gave no answer for {id}")
+            }
             Self::WrongAnswer { id, expected } => {
                 write!(f, "The decider's answer for {id} is not a {expected}")
             }
             Self::OutOfRange { id, value } => {
-                write!(f, "The decider's answer for {id} is out of range: {value}")
+                write!(
+                    f,
+                    "The decider's answer for {id} is out of range: {value}"
+                )
             }
         }
     }

@@ -5,7 +5,6 @@
 //! definition/alias oracle lives in modules.rs and uses workspace hegel.toml.
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::{PluginError, ToolError},
@@ -16,6 +15,7 @@ use heiko_ai::message::{InputBlock, Message, ToolResultMessage};
 use heiko_codemode_host::{Codemode, PLUGIN};
 use heiko_store::{Entry, Store};
 use heiko_testing::{block_on, scripted::ScriptedModel};
+use serde_json::{Value, json};
 
 fn model(scripts: &[&str]) -> ScriptedModel {
     let mut model = ScriptedModel::new();

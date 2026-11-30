@@ -14,7 +14,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use common::State as Fixture;
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_mcp::{
     config::{ServerConfig, Transport},
     info::{PromptArgument, PromptInfo},
@@ -30,6 +29,7 @@ use heiko_mcp_host::{
         usage,
     },
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::common;

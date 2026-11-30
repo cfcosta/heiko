@@ -2,9 +2,6 @@
 
 use std::{collections::BTreeMap, fs::File, io::Read as _, path::Path};
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use heiko_agent::agent::{Agent, Checkpoint};
 use heiko_ai::message::{InputBlock, Message, ToolResultMessage, Usage};
 use heiko_artifacts::{Bytes, Quotas};
@@ -16,6 +13,9 @@ use heiko_tools_host::{
     path::Root,
     plugin::{CodingTools, Tool},
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     fixtures::{self, Fixture},
@@ -169,7 +169,8 @@ impl ExternalManifest {
             registered_bytes = registered_bytes
                 .checked_add(definition_size(&definition)?)
                 .ok_or("module definitions exceed 1 MiB")?;
-            if registered_bytes > heiko_codemode::modules::MAX_REGISTERED_BYTES {
+            if registered_bytes > heiko_codemode::modules::MAX_REGISTERED_BYTES
+            {
                 return Err("module definitions exceed 1 MiB".into());
             }
             if definition.version() != child.version {

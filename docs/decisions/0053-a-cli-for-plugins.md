@@ -41,8 +41,8 @@ The work is in `heiko_luau_plugins_host::testing` and a new
 So the in-app `plugin_test` tool, `heiko-built-in-tests` and the CLI run
 the same code, and a plugin passing in one passes in all three.
 
-| Command                              | What it does                                                                                   |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Command                                | What it does                                                                                   |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `heiko-plugin new <name> [--in <dir>]` | Writes a package that loads and passes its tests                                               |
 | `heiko-plugin new --built-in <name>`   | The same under `plugins/`, with its line in `plugins/built-in.toml`                            |
 | `heiko-plugin check [<folder>...]`     | Loads each and says what it declares and what it reaches                                       |
@@ -197,7 +197,7 @@ goes. `heiko-built-in-tests` keeps:
 
 - one test that runs `testing::test` over every built-in and fails with
   their failures, which replaces each plugin's `the_plugin_loads_and_
-passes_its_tests`;
+  passes_its_tests`;
 - what Luau cannot say: heiko-todo's `crash_model`, `store_model`,
   `beads_oracle` and `schemas` (the SQLite store under a fuse, an
   external oracle, providers' schema rules), heiko-reasoning's `replayed`

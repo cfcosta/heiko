@@ -11,12 +11,12 @@ use std::{
 };
 
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
 use heiko_ai::{
     llm::{Llm, LlmError, LlmSession},
     responses::request::{ReasoningEffort, Settings},
     ws::io::driver::CacheLapse,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::slots::{Fills, Slot};
 

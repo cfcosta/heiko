@@ -8,13 +8,13 @@
 use std::collections::BTreeMap;
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_codemode::{
     CodemodeUi,
     PLUGIN,
     store::{self, Store, Writes},
     ui::State,
 };
+use serde_json::{Value, json};
 
 /// `writes` as the record heiko-codemode publishes.
 fn record(writes: &Writes) -> Value {

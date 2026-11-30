@@ -370,8 +370,7 @@ mod tests {
         let declarations: Vec<Declaration> = (0..count)
             .map(|_| {
                 let after: Vec<&str> = tc.draw(gs::vecs(other()).max_size(2));
-                let before: Vec<&str> =
-                    tc.draw(gs::vecs(other()).max_size(1));
+                let before: Vec<&str> = tc.draw(gs::vecs(other()).max_size(1));
                 Declaration::new().after(&after).before(&before)
             })
             .collect();

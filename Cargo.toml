@@ -2,7 +2,12 @@
 # The app, core crates, then plugins (docs/decisions/0006-plugin-crates.md),
 # then evaluations that run agents end to end. `crates/heiko-terminal`
 # stands alone: it depends on no other heiko crate.
-members = ["crates/heiko", "crates/heiko-*", "crates/plugins/*", "crates/evals/*"]
+members = [
+  "crates/heiko",
+  "crates/heiko-*",
+  "crates/plugins/*",
+  "crates/evals/*",
+]
 resolver = "3"
 
 [workspace.package]

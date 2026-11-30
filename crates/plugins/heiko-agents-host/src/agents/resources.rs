@@ -171,7 +171,12 @@ impl Agents {
                 () = cancel.cancelled() => break,
                 watched = self.watch_once(agent, trigger, kind, server, uri, &mut failures) => watched,
             };
-            self.0.resources.open.lock().expect("not poisoned").remove(&key);
+            self.0
+                .resources
+                .open
+                .lock()
+                .expect("not poisoned")
+                .remove(&key);
             // A server that cannot subscribe will not soon learn to: it
             // tries again when its connection changes, or after the
             // longest wait.
@@ -212,7 +217,12 @@ impl Agents {
                 () = changed => {}
             }
         }
-        self.0.resources.open.lock().expect("not poisoned").remove(&key);
+        self.0
+            .resources
+            .open
+            .lock()
+            .expect("not poisoned")
+            .remove(&key);
         self.0.env.refresh();
     }
 

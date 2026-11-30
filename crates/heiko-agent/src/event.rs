@@ -11,8 +11,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use serde_json::Value;
 use heiko_ai::message::{StopReason as MessageStop, Usage};
+use serde_json::Value;
 
 use crate::{
     plugin::Trigger,
@@ -220,8 +220,8 @@ mod tests {
         TestCase,
         generators::{self as gs, Generator as _},
     };
-    use serde_json::json;
     use heiko_ai::message::{ImageContent, InputBlock, TextContent, UsageCost};
+    use serde_json::json;
 
     use super::*;
 

@@ -1291,9 +1291,8 @@ mod tests {
             let (range_utf16, range) = self.target(&tc);
             let new_text = tc.draw(text());
             let new: Vec<char> = new_text.chars().collect();
-            let inner = tc
-                .draw(gs::booleans())
-                .then(|| char_range(&tc, new.len()));
+            let inner =
+                tc.draw(gs::booleans()).then(|| char_range(&tc, new.len()));
             let inner_utf16 = inner
                 .clone()
                 .map(|inner| units(&new, inner.start)..units(&new, inner.end));

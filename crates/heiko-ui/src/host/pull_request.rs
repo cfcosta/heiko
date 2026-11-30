@@ -100,12 +100,12 @@ impl Host {
             .expect("not poisoned")
             .get(&PR_DRAFT)
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "no plugin fills {}; enable `heiko-pr-draft` to compose \
+            anyhow::anyhow!(
+                "no plugin fills {}; enable `heiko-pr-draft` to compose \
                      pull request drafts",
-                    PR_DRAFT.name()
-                )
-            })?;
+                PR_DRAFT.name()
+            )
+        })?;
         let composed = drafter
             .draft(PrDraftInput {
                 repo: repo.clone(),

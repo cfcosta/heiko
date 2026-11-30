@@ -39,10 +39,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "note"
-        ],
+        "required": ["name", "note"],
         "type": "object"
       },
       "step": true,
@@ -70,9 +67,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "step": true,
@@ -102,9 +97,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "cancel"
-  ],
+  "actions": ["cancel"],
   "events": [],
   "fills": [],
   "compaction": null,

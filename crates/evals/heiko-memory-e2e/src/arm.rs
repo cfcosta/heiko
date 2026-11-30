@@ -13,8 +13,6 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
-use serde::Serialize;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::PluginError,
@@ -32,6 +30,8 @@ use heiko_luau_plugins_host::{
     runtime::{Context, Hook, NoReach, WithFiles},
 };
 use heiko_tools_host::{path::Root, plugin::CodingTools};
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::{E2eError, bm25::Bm25};
 

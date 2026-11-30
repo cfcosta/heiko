@@ -26,14 +26,14 @@ compaction writes nothing, and heiko-compaction summarizes in the same
 turn. An agent of its own adds both with `Active::built_in` in a
 `LuauPlugins`, the tree first.
 
-| Setting              | Default | Meaning                                                        |
-| -------------------- | ------- | -------------------------------------------------------------- |
-| `on`                 | off     | Whether it folds, and whether the run has `zoom`               |
-| `reserve_tokens`     | 16,384  | Compacts once the estimate passes the window minus this        |
-| `keep_recent_tokens` | 20,000  | The newest messages kept as they are, as heiko-compaction keeps  |
-| `window`             | 0       | For a model the registry does not know; 0 is the model's       |
-| `view_bytes`         | 64,000  | The view's budget, in bytes of its lines (about 16,000 tokens) |
-| `jobs`               | 8       | Compactor requests at once                                     |
+| Setting              | Default | Meaning                                                         |
+| -------------------- | ------- | --------------------------------------------------------------- |
+| `on`                 | off     | Whether it folds, and whether the run has `zoom`                |
+| `reserve_tokens`     | 16,384  | Compacts once the estimate passes the window minus this         |
+| `keep_recent_tokens` | 20,000  | The newest messages kept as they are, as heiko-compaction keeps |
+| `window`             | 0       | For a model the registry does not know; 0 is the model's        |
+| `view_bytes`         | 64,000  | The view's budget, in bytes of its lines (about 16,000 tokens)  |
+| `jobs`               | 8       | Compactor requests at once                                      |
 
 It triggers as heiko-compaction does: after a turn past the threshold,
 before the first request of a run on an inherited transcript, and on an

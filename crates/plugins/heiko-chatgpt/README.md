@@ -10,10 +10,10 @@ conversation's prompt cache lapses; signed out, it gives none.
 
 | Item           | What it is                                                              |
 | -------------- | ----------------------------------------------------------------------- |
-| `NAME`         | `"heiko-chatgpt"`                                                         |
+| `NAME`         | `"heiko-chatgpt"`                                                       |
 | `ChatGptUi`    | The plugin's `UiPlugin`: its row on the Plugins screen                  |
-| `plan_account` | The active account in heiko's config directory, when it has plan usage    |
-| `ChatGptHost`  | The `HostHalf`: fills `heiko.provider` from the saved sign-ins (`host`)   |
+| `plan_account` | The active account in heiko's config directory, when it has plan usage  |
+| `ChatGptHost`  | The `HostHalf`: fills `heiko.provider` from the saved sign-ins (`host`) |
 | `Over`         | A provider over a client given it, always signed in: for tests (`host`) |
 
 ## How it fits

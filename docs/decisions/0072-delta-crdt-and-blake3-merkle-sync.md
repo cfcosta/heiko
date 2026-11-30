@@ -71,9 +71,9 @@ Every piece of replicated data falls into exactly one class:
 
 ### 2. Causal Delta-State CRDT Core (`crates/heiko-crdt`)
 
-Following Almeida, Shoker, and Baquero (*Delta State Replicated Data
-Types*, JPDC 2018) and Enes et al. (*Efficient Synchronization of
-State-based CRDTs*, ICDE 2019):
+Following Almeida, Shoker, and Baquero (_Delta State Replicated Data
+Types_, JPDC 2018) and Enes et al. (_Efficient Synchronization of
+State-based CRDTs_, ICDE 2019):
 
 - **`ReplicaId([u8; 16])`:** Generated once per device and persisted
   separately from the pairing auth token (`identity.cbor` vs

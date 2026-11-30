@@ -92,10 +92,10 @@ pub const PROVIDER: Slot<dyn Provider> = Slot::new("heiko.provider");
 pub const VCS: Slot<dyn Vcs> = Slot::new("heiko.vcs");
 ```
 
-| Slot             | What fills it                                                                   | Default filler                   | When it changes |
-| ---------------- | ------------------------------------------------------------------------------- | -------------------------------- | --------------- |
+| Slot               | What fills it                                                                   | Default filler                     | When it changes |
+| ------------------ | ------------------------------------------------------------------------------- | ---------------------------------- | --------------- |
 | `heiko.provider`   | sign-in, model catalog, `Llm`, plan limits and refusals                         | `heiko-chatgpt` (OpenAI WebSocket) | per run         |
-| `heiko.side-model` | a small model plugins ask (today's `Decider`)                                       | `heiko-decide`                        | per call        |
+| `heiko.side-model` | a small model plugins ask (today's `Decider`)                                   | `heiko-decide`                     | per call        |
 | `heiko.store`      | `Backend`, opened at startup                                                    | `heiko-store-sqlite`               | at startup      |
 | `heiko.loop`       | drives one run: turns, tool calls, seams, stored writes                         | `heiko-agent`'s runner (kernel)    | per run         |
 | `heiko.vcs`        | open and clone repositories, a workspace per run, a commit per turn, land, push | `heiko-vcs` (jj)                   | per repository  |
@@ -275,27 +275,27 @@ uses = {
 
 ### Where today's hard-coded features go
 
-| Feature                                                    | Goes to                                              |
-| ---------------------------------------------------------- | ---------------------------------------------------- |
-| Coding tools, processes, artifacts and their maintenance   | `heiko-tools` (run assembly, `jobs`)                   |
-| Run workspaces, commits, `vcs_land`, landing merge, push   | `heiko-vcs`, filling `heiko.vcs`                         |
-| Landing intent, queue, lanes, conflict turn, startup sweep | kernel, through `heiko.vcs`                            |
-| `spawn` / `wait` and the child factory                     | kernel (sub-agents are lifecycle)                    |
-| Main chat prompt                                           | kernel's text; tools' parts by `prompt(kind)`        |
-| AGENTS.md                                                  | new `heiko-instructions`                               |
-| GitHub sign-in, clone, pull requests, push screens, `/pr`  | new `heiko-github` (repository kinds, VCS remote)      |
-| ChatGPT sign-in, models screen, plan usage                 | new `heiko-chatgpt`, filling `heiko.provider`            |
-| The decider key, metering, its Models section                      | `heiko-decide` becomes a plugin, filling `heiko.side-model` |
-| Idle compaction                                            | `heiko.compaction`'s filler                            |
-| Run titles                                                 | new `heiko-titles`, filling `heiko.title`                |
-| Reasoning timer                                            | `heiko-reasoning`                                      |
-| Desktop notices                                            | new `heiko-notify`, filling `heiko.notify`               |
-| Phones: server, pairing, the phones screen                 | new `heiko-phones` (app seams); `Synced` stays         |
-| Onboarding's GitHub and model stages                       | `heiko-github`, `heiko-chatgpt` (`setup` stages)         |
-| Agents' and plugins repository's sidebar sections          | `heiko-agents`, `heiko-luau-plugins` (repo kinds)        |
-| The store's SQL box                                        | new `heiko-store-query` (`store = "read"`)             |
-| Compare forks' `exec_command` summary                      | heiko-tools' `CARD` output                             |
-| The fake "workspace" catalog row                           | heiko-vcs's catalog                                    |
+| Feature                                                    | Goes to                                                     |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| Coding tools, processes, artifacts and their maintenance   | `heiko-tools` (run assembly, `jobs`)                        |
+| Run workspaces, commits, `vcs_land`, landing merge, push   | `heiko-vcs`, filling `heiko.vcs`                            |
+| Landing intent, queue, lanes, conflict turn, startup sweep | kernel, through `heiko.vcs`                                 |
+| `spawn` / `wait` and the child factory                     | kernel (sub-agents are lifecycle)                           |
+| Main chat prompt                                           | kernel's text; tools' parts by `prompt(kind)`               |
+| AGENTS.md                                                  | new `heiko-instructions`                                    |
+| GitHub sign-in, clone, pull requests, push screens, `/pr`  | new `heiko-github` (repository kinds, VCS remote)           |
+| ChatGPT sign-in, models screen, plan usage                 | new `heiko-chatgpt`, filling `heiko.provider`               |
+| The decider key, metering, its Models section              | `heiko-decide` becomes a plugin, filling `heiko.side-model` |
+| Idle compaction                                            | `heiko.compaction`'s filler                                 |
+| Run titles                                                 | new `heiko-titles`, filling `heiko.title`                   |
+| Reasoning timer                                            | `heiko-reasoning`                                           |
+| Desktop notices                                            | new `heiko-notify`, filling `heiko.notify`                  |
+| Phones: server, pairing, the phones screen                 | new `heiko-phones` (app seams); `Synced` stays              |
+| Onboarding's GitHub and model stages                       | `heiko-github`, `heiko-chatgpt` (`setup` stages)            |
+| Agents' and plugins repository's sidebar sections          | `heiko-agents`, `heiko-luau-plugins` (repo kinds)           |
+| The store's SQL box                                        | new `heiko-store-query` (`store = "read"`)                  |
+| Compare forks' `exec_command` summary                      | heiko-tools' `CARD` output                                  |
+| The fake "workspace" catalog row                           | heiko-vcs's catalog                                         |
 
 ### What Luau gains
 
@@ -315,7 +315,7 @@ largest pieces are:
 | `tool_source`                                | internal only         |
 | `data`, `repo_data`, `act`, `jobs`, `resume` | missing               |
 | Pages, notes, commands, keys, points         | status and cards only |
-| Services, slots, repository kinds, app seams | the decider only              |
+| Services, slots, repository kinds, app seams | the decider only      |
 
 ## Order of work
 

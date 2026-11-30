@@ -11,29 +11,29 @@ is one crate they share instead of code copied into each.
 
 | Item                       | What it is                                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `Decider`                      | The trait plugins depend on: `ask(&Request) -> Result<Response, _>`                               |
+| `Decider`                  | The trait plugins depend on: `ask(&Request) -> Result<Response, _>`                               |
 | `TypeSafe`                 | The HTTPS client: `new(key)` or `from_env()`; clones share a pool                                 |
 | `Request`                  | A state and its questions; `Request::new(state).question(id, q)`                                  |
-| `Question`                 | `predicate` (yes or no), `choice` (one of a set), `score` (levels)                                     |
-| `PredicateCriteria`             | What counts as yes and as no for a `Predicate`                                                         |
-| `Response`                 | The answers by question id, read with `predicate`, `choice` and `score`                                |
-| `Response::usage`          | Tokens and cost as a `heiko_ai` `Usage`, for `PluginCtx::charge`                                    |
-| `Answer`, `DecideUsage`       | The raw answers and token counts                                                                  |
-| `DecideError`                 | Transport, status, malformed, missing, wrong-kind or out-of-range                                 |
-| `fake::FakeDecider`            | A `Decider` that answers from a function and records requests, for tests                              |
+| `Question`                 | `predicate` (yes or no), `choice` (one of a set), `score` (levels)                                |
+| `PredicateCriteria`        | What counts as yes and as no for a `Predicate`                                                    |
+| `Response`                 | The answers by question id, read with `predicate`, `choice` and `score`                           |
+| `Response::usage`          | Tokens and cost as a `heiko_ai` `Usage`, for `PluginCtx::charge`                                  |
+| `Answer`, `DecideUsage`    | The raw answers and token counts                                                                  |
+| `DecideError`              | Transport, status, malformed, missing, wrong-kind or out-of-range                                 |
+| `fake::FakeDecider`        | A `Decider` that answers from a function and records requests, for tests                          |
 | `fake::response`           | Builds a `Response` billed one input token per request byte                                       |
 | `api_key`, `MissingApiKey` | Reading a key; the error when it is missing or blank                                              |
 | `API_KEY_VAR`              | `TYPESAFE_API_KEY`                                                                                |
-| `DEFAULT_MODEL`            | `jev-latest`                                                                                         |
+| `DEFAULT_MODEL`            | `jev-latest`                                                                                      |
 | `SYSTEM_ONE_URL`           | `https://api.typesafe.ai/v1/systemone`                                                            |
 | `PRICE_PER_MILLION_INPUT`  | US dollars per million input tokens; output tokens are free                                       |
-| `NAME`, `SERVICE`          | `"heiko-decide"`, and the service it gives, `"heiko.decide"`                                                |
-| `DecideUi`, `ui::Data`        | The plugin's UI: its Models section and key page; whether a key is saved, and the session's stats |
-| `DecideHost`                  | The host half: keeps the key, gives the counted client while there is one                         |
-| `Upstream`                 | A decider given in place of TypeSafe's, as if a key were saved: tests and the demo                    |
-| `Metered`, `Meter`         | A decider that counts its requests, cost and latency                                                  |
+| `NAME`, `SERVICE`          | `"heiko-decide"`, and the service it gives, `"heiko.decide"`                                      |
+| `DecideUi`, `ui::Data`     | The plugin's UI: its Models section and key page; whether a key is saved, and the session's stats |
+| `DecideHost`               | The host half: keeps the key, gives the counted client while there is one                         |
+| `Upstream`                 | A decider given in place of TypeSafe's, as if a key were saved: tests and the demo                |
+| `Metered`, `Meter`         | A decider that counts its requests, cost and latency                                              |
 | `keyed`, `key_page`        | Whether a key is saved, as another plugin's view reads it; the page that takes it                 |
-| `needs_decide`, `NO_KEY`      | What a plugin that asks the decider says of itself without a key                                          |
+| `needs_decide`, `NO_KEY`   | What a plugin that asks the decider says of itself without a key                                  |
 
 `TypeSafe::model`, `url` and `retry` change the model, the endpoint (for a
 proxy or a test server) and the retry policy.

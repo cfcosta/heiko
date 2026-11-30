@@ -31,8 +31,6 @@ use std::{
 };
 
 use hegel::{HealthCheck, TestCase, generators as gs};
-use serde_json::{Value, json};
-use sync::{Keep, Net, Reply, Who, assert_synced, models, pick};
 use heiko_agent::tool::RunId;
 use heiko_remote::Up;
 use heiko_ui_remote::{
@@ -42,6 +40,8 @@ use heiko_ui_remote::{
     view::{Origin, RunView},
     workspace::Synced,
 };
+use serde_json::{Value, json};
+use sync::{Keep, Net, Reply, Who, assert_synced, models, pick};
 
 use crate::sync;
 
@@ -393,7 +393,8 @@ impl Heiko {
                 && heiko_ui_remote::class_a::is_draft_key(plugin, key)
             {
                 let actual = shown(&computer, &reg);
-                let last = last_made.get(&reg).cloned().unwrap_or(arrived_value);
+                let last =
+                    last_made.get(&reg).cloned().unwrap_or(arrived_value);
                 if last.is_null() {
                     assert_eq!(
                         actual,
@@ -429,10 +430,9 @@ impl Heiko {
                             );
                         }
                         if !had_clear
-                            && let Some(latest_word) =
-                                last.as_str().and_then(|s| {
-                                    s.split_whitespace().last()
-                                })
+                            && let Some(latest_word) = last
+                                .as_str()
+                                .and_then(|s| s.split_whitespace().last())
                         {
                             assert!(
                                 seen.contains(latest_word),

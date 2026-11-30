@@ -1,10 +1,15 @@
 //! Reading unified diffs back into lines.
 
 use hegel::generators::{self as gs, Generator as _};
-use similar::TextDiff;
 use heiko_ui_kit::diff::{
-    DiffKind, DiffLine, SQUARES, line_numbers, parse, squares,
+    DiffKind,
+    DiffLine,
+    SQUARES,
+    line_numbers,
+    parse,
+    squares,
 };
+use similar::TextDiff;
 
 /// Lines that look like diff headers once a sign is put in front.
 const LINES: [&str; 8] = ["-- a", "--", "++b", "+", "@@ x", "a", "", "\\ c"];
@@ -54,15 +59,15 @@ fn a_whole_file_diff_gives_back_both_sides(tc: hegel::TestCase) {
 /// headers among them, diffed with a context of 0 to 2 lines, so that a
 /// diff has several hunks, some of one side only.
 #[hegel::test(test_cases = 300)]
-fn diff_line_numbers_point_at_their_line_in_each_version(
-    tc: hegel::TestCase,
-) {
+fn diff_line_numbers_point_at_their_line_in_each_version(tc: hegel::TestCase) {
     let line = || {
         hegel::one_of!(
-            gs::integers::<usize>().max_value(LINES.len() - 1).map(|i| {
-                LINES[i].to_owned()
-            }),
-            gs::integers::<u8>().max_value(30).map(|n| format!("line {n}")),
+            gs::integers::<usize>()
+                .max_value(LINES.len() - 1)
+                .map(|i| { LINES[i].to_owned() }),
+            gs::integers::<u8>()
+                .max_value(30)
+                .map(|n| format!("line {n}")),
         )
     };
     let old: Vec<String> = tc.draw(gs::vecs(line()).max_size(24));

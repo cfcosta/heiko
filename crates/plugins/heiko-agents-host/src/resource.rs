@@ -7,10 +7,10 @@
 //! resource and a digest of what it read, its data what it read.
 
 use base64::Engine;
+use heiko_agents::TriggerKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use heiko_agents::TriggerKind;
 
 /// What heiko keeps of one `mcp` trigger across restarts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

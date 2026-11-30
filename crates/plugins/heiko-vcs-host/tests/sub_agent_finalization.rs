@@ -18,18 +18,16 @@ use common::{
     ready_child,
 };
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_agent::{
     limits::Limits,
     plugin::{FinishedRun, Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
     tool::RunId,
 };
-use heiko_testing::scripted::ScriptedModel;
 use heiko_sub_agents::{Ending, Spawn};
-use heiko_ui_plugin::{
-    vcs::{Link, WORKSPACE_PLUGIN},
-};
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
 use heiko_vcs_host::{Head, Identity, Vcs};
+use serde_json::json;
 
 use crate::common;
 
@@ -377,4 +375,3 @@ fn oversized_untracked_child_files_are_not_discarded() {
         });
     }
 }
-

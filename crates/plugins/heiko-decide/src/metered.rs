@@ -8,7 +8,7 @@ use std::{
 
 use async_trait::async_trait;
 
-use crate::{Decider, DecideError, Request, Response};
+use crate::{DecideError, Decider, Request, Response};
 
 /// What the decider did this session.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -79,8 +79,10 @@ mod tests {
     #[test]
     fn requests_are_counted_answered_or_not() {
         let meter = Arc::new(Mutex::new(Meter::default()));
-        let answering =
-            Metered::new(Arc::new(FakeDecider::predicates(|_| 0.5)), meter.clone());
+        let answering = Metered::new(
+            Arc::new(FakeDecider::predicates(|_| 0.5)),
+            meter.clone(),
+        );
         let failing = Metered::new(
             Arc::new(FakeDecider::new(|_| Err(DecideError::Status(503)))),
             meter.clone(),
@@ -89,8 +91,8 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let request =
-                Request::new("state").question("q", crate::Question::predicate("?"));
+            let request = Request::new("state")
+                .question("q", crate::Question::predicate("?"));
             answering.ask(&request).await.unwrap();
             answering.ask(&request).await.unwrap();
             failing.ask(&request).await.unwrap_err();

@@ -15,11 +15,11 @@ One generated file, `data/tickets.txt`, of customer support messages
 is mainly about one of five things; some deliberately share words with
 another (a message asking for a refund _button_ is a feature request).
 
-| Task     | Question                                       | Needs                          |
-| -------- | ---------------------------------------------- | ------------------------------ |
-| `count`  | how many messages are billing messages         | every line classified (OOLONG) |
-| `top`    | which category has the most messages           | every line, five counts        |
-| `needle` | the passphrase hidden in one line              | a `grep`: the control          |
+| Task     | Question                                         | Needs                          |
+| -------- | ------------------------------------------------ | ------------------------------ |
+| `count`  | how many messages are billing messages           | every line classified (OOLONG) |
+| `top`    | which category has the most messages             | every line, five counts        |
+| `needle` | the passphrase hidden in one line                | a `grep`: the control          |
 | `docs`   | how many of heiko's documents are about codemode | real text, not templates       |
 
 The answer is the last `ANSWER:` line of the reply. `exact` is a match;

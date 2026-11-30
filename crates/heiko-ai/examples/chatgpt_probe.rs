@@ -32,7 +32,6 @@
 use std::{collections::HashMap, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
 use heiko_ai::{
     chatgpt::{
         AccountId,
@@ -48,6 +47,7 @@ use heiko_ai::{
     time::rfc3339,
     ws::io::connection::Connector,
 };
+use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::{self, Message};
 
 type Error = Box<dyn std::error::Error>;

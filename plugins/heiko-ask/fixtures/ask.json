@@ -64,32 +64,12 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [
-            0,
-            0,
-            0
-          ],
+          "cursor": [0, 0, 0],
           "note_open": false,
-          "notes": [
-            "",
-            "",
-            ""
-          ],
-          "other": [
-            "",
-            "",
-            ""
-          ],
-          "other_on": [
-            false,
-            false,
-            false
-          ],
-          "picked": [
-            [],
-            [],
-            []
-          ],
+          "notes": ["", "", ""],
+          "other": ["", "", ""],
+          "other_on": [false, false, false],
+          "picked": [[], [], []],
           "tab": 0
         },
         "focus": {
@@ -168,10 +148,7 @@
                   }
                 ]
               ],
-              "widths": [
-                1,
-                4
-              ]
+              "widths": [1, 4]
             },
             {
               "children": [
@@ -306,10 +283,7 @@
                       }
                     ]
                   ],
-                  "widths": [
-                    1,
-                    22
-                  ]
+                  "widths": [1, 22]
                 },
                 {
                   "head": [],
@@ -332,10 +306,7 @@
                       }
                     ]
                   ],
-                  "widths": [
-                    1,
-                    22
-                  ]
+                  "widths": [1, 22]
                 },
                 {
                   "head": [],
@@ -363,10 +334,7 @@
                       }
                     ]
                   ],
-                  "widths": [
-                    1,
-                    22
-                  ]
+                  "widths": [1, 22]
                 },
                 {
                   "children": [
@@ -445,9 +413,7 @@
         "escape"
       ],
       "piece": "keys",
-      "through": [
-        "escape"
-      ]
+      "through": ["escape"]
     },
     "status": {
       "detail": null,

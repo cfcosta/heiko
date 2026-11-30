@@ -54,8 +54,6 @@ use gpui::{
     size,
 };
 use hegel::{HealthCheck, TestCase, generators as gs};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_remote::{
     Down,
@@ -101,6 +99,8 @@ use heiko_ui_remote::{
     view::RunView,
     workspace::Synced,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 /// The repository the run is in, and the run: its main chat.
 const REPO: &str = "repo";
@@ -606,8 +606,9 @@ impl Device {
             LazyLock::new(Mutex::default);
         let key: &'static str = {
             let mut map = INTERNED.lock().unwrap();
-            map.entry(selector.to_owned())
-                .or_insert_with(|| Box::leak(selector.to_owned().into_boxed_str()))
+            map.entry(selector.to_owned()).or_insert_with(|| {
+                Box::leak(selector.to_owned().into_boxed_str())
+            })
         };
         self.cx.debug_bounds(key)
     }
@@ -801,17 +802,17 @@ impl Heiko {
                             if !event.from_phone() {
                                 return;
                             }
-                            let up_event =
-                                match ws.read(cx).take_class_a_stamp(event) {
-                                    Some((stamp, delta)) => {
-                                        PhoneUp::StampedEvent {
-                                            event: event.clone(),
-                                            stamp,
-                                            delta: delta.map(Box::new),
-                                        }
-                                    }
-                                    None => PhoneUp::Event(event.clone()),
-                                };
+                            let up_event = match ws
+                                .read(cx)
+                                .take_class_a_stamp(event)
+                            {
+                                Some((stamp, delta)) => PhoneUp::StampedEvent {
+                                    event: event.clone(),
+                                    stamp,
+                                    delta: delta.map(Box::new),
+                                },
+                                None => PhoneUp::Event(event.clone()),
+                            };
                             let Some(body) = remote::to_computer(&up_event)
                             else {
                                 return;
@@ -1014,7 +1015,11 @@ impl Heiko {
             }
             match mirror::from_phone(body) {
                 Some(PhoneUp::Event(event)) => {
-                    self.inbox.borrow_mut().push_back((Some(phone), event, None));
+                    self.inbox.borrow_mut().push_back((
+                        Some(phone),
+                        event,
+                        None,
+                    ));
                 }
                 Some(PhoneUp::StampedEvent { event, delta, .. }) => {
                     self.inbox.borrow_mut().push_back((
@@ -1277,10 +1282,8 @@ fn computer(
         })
         .detach();
         cx.subscribe(&workspace, move |ws, event: &WorkspaceEvent, cx| {
-            let delta = ws
-                .read(cx)
-                .take_class_a_stamp(event)
-                .and_then(|(_, d)| d);
+            let delta =
+                ws.read(cx).take_class_a_stamp(event).and_then(|(_, d)| d);
             mine.borrow_mut().push_back((None, event.clone(), delta));
         })
         .detach();
@@ -1647,8 +1650,9 @@ impl Heiko {
             .get(&heiko_ui_plugin::forge::FORGE)
             .map(|forge| forge.id().to_owned());
         if names.contains(&heiko_luau_plugins::NAME) {
-            let id =
-                forge.as_deref().expect("heiko-luau-plugins fills heiko.forge");
+            let id = forge
+                .as_deref()
+                .expect("heiko-luau-plugins fills heiko.forge");
             assert!(["github", "luau"].contains(&id), "the forge is {id}");
         }
         alone.insert(
@@ -1931,7 +1935,9 @@ impl Heiko {
 #[hegel::test(test_cases = 12, suppress_health_check = [HealthCheck::TooSlow])]
 fn plugins_build_the_same_screen_on_every_device(tc: TestCase) {
     let phones = tc.draw(gs::integers().min_value(1).max_value(2));
-    hegel::stateful::machine(Heiko::new(phones)).steps(20).run(tc);
+    hegel::stateful::machine(Heiko::new(phones))
+        .steps(20)
+        .run(tc);
 }
 
 #[hegel::test(
@@ -1941,7 +1947,9 @@ fn plugins_build_the_same_screen_on_every_device(tc: TestCase) {
 #[ignore = "nightly"]
 fn plugins_build_the_same_screen_on_every_device_nightly(tc: TestCase) {
     let phones = tc.draw(gs::integers().min_value(1).max_value(2));
-    hegel::stateful::machine(Heiko::new(phones)).steps(40).run(tc);
+    hegel::stateful::machine(Heiko::new(phones))
+        .steps(40)
+        .run(tc);
 }
 
 /// A plugin that can fill `probe-a`'s slot too, registered after it and

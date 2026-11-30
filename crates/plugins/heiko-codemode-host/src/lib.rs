@@ -25,13 +25,7 @@ pub use heiko_codemode::{
     PLUGIN,
     Rendered,
 };
-use heiko_codemode::{
-    description,
-    inference_trace,
-    modules,
-    promotion,
-    store,
-};
+use heiko_codemode::{description, inference_trace, modules, promotion, store};
 pub use heiko_luau::{
     CancellationToken,
     Host,

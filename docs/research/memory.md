@@ -120,7 +120,7 @@ needs. Off by default behind the `memories` feature
   (`min_rollout_idle_hours`) and is at most 10 days old, a low-effort
   model reads the rollout (up to 70% of its context window), with
   secrets redacted first, and returns `{rollout_summary, rollout_slug,
-raw_memory}` (`memories/write/templates/memories/stage_one_system.md`).
+  raw_memory}` (`memories/write/templates/memories/stage_one_system.md`).
   - The prompt has a **minimum signal gate**: return empty fields when
     nothing durable was learned.
   - Each task is marked success, partial, uncertain or fail, and memories
@@ -143,7 +143,7 @@ raw_memory}` (`memories/write/templates/memories/stage_one_system.md`).
   `codex debug clear-memories` or `/memories`.
 - **Known limits.** Grep misses paraphrases; items past the caps are
   dropped silently (Mem0's write-up of it, `How Memory Works in Codex
-CLI`).
+  CLI`).
 
 ### Claude Code
 
@@ -248,7 +248,7 @@ within the same k.
 - **Independent runs disagree.** Mem0's paper puts A-MEM last among the
   systems it tested; the agent-native memory benchmark
   ([arXiv 2606.24775](https://arxiv.org/abs/2606.24775), `Are We Ready
-For An Agent-Native Memory System`) finds weak answer F1 but among the
+  For An Agent-Native Memory System`) finds weak answer F1 but among the
   best evidence recall (R@5/R@10 of 69.5/85.9) and stable recall as
   evidence grows far apart, where flat embedding retrieval "drops
   sharply".
@@ -329,7 +329,7 @@ From the papers in `~/Notes/resources/ai-ml`, read in full:
   "Fine" 2.5 against "Fast" 25.5 EM on LoCoMo). Atomic should mean one
   coherent idea in full prose, not one extracted fact.
 - **Similarity-based memory forgets, by construction.** `The Price of
-Meaning` proves that retrieval by a similarity threshold over a
+  Meaning` proves that retrieval by a similarity threshold over a
   semantic space eventually suffers interference and false recall; its
   graph with cosine-derived edges forgot like the vector store (b =
   0.478 against 0.440). BM25 did not forget but agreed with semantic
@@ -349,7 +349,7 @@ Meaning` proves that retrieval by a similarity threshold over a
   MemoryBench finds existing systems no better than plain retrieval over
   feedback logs.
 - **Coding agents search files well.** `Coding Agents are Effective
-Long-Context Processors`: agents using `rg` and `sed` over a folder of
+  Long-Context Processors`: agents using `rg` and `sed` over a folder of
   files beat published retrieval systems; adding a retriever lowered
   scores and crowded out grep. Notes should be real files at meaningful
   paths, and docbert should be offered next to file tools, not instead
@@ -459,7 +459,7 @@ Asked and answered on 2026-09-29; the plan in plugins.md follows them.
 
 | Question                    | Decision                                                                                                                                                                  |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where repository notes live | heiko's data directory, private and versioned; nothing in the project's history                                                                                             |
+| Where repository notes live | heiko's data directory, private and versioned; nothing in the project's history                                                                                           |
 | Background consolidation    | Built, off until the evaluation shows it helps; on by default since 2026-10-07, a setting                                                                                 |
 | Context at `start`          | The index note plus the top few search hits, fenced as untrusted                                                                                                          |
 | The index note              | Written by the agent, about 2k tokens; a write past the budget is refused with a request to rewrite it                                                                    |
@@ -499,10 +499,10 @@ Asked and answered on 2026-09-29; the plan in plugins.md follows them.
   <https://arxiv.org/abs/2507.03724>. LoCoMo audit:
   <https://github.com/dial481/locomo-audit>.
 - In `~/Notes/resources/ai-ml`: `Are We Ready For An Agent-Native Memory
-System`, `The Price of Meaning - Why Every Semantic Memory System
-Forgets`, `AtomMem`, `AutoMem`, `MemEvolve`, `Evo-Memory`,
+  System`, `The Price of Meaning - Why Every Semantic Memory System
+  Forgets`, `AtomMem`, `AutoMem`, `MemEvolve`, `Evo-Memory`,
   `MemoryBench`, `Memory Matters More`, `Memento`, `Coding Agents are
-Effective Long-Context Processors`, `How Memory Works in Codex CLI`,
+  Effective Long-Context Processors`, `How Memory Works in Codex CLI`,
   `Why long-term memory for LLMs remains unsolved`, `I Read Hermes
-Agent's Memory System`, and the other articles under
+  Agent's Memory System`, and the other articles under
   `retrieval-agents/`.

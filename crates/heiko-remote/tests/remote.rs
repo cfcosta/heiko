@@ -102,7 +102,8 @@ impl Host {
         .await
         .unwrap();
         // A new phone needs everything.
-        let ServerEvent::NeedSnapshot { conn: cid, device } = self.event().await
+        let ServerEvent::NeedSnapshot { conn: cid, device } =
+            self.event().await
         else {
             panic!("no snapshot asked for");
         };

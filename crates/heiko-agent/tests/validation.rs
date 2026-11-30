@@ -8,9 +8,9 @@
 //! before validation" for the rules ported here.
 
 use hegel::{TestCase, extras::serde_json as json_gs, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::validation::ArgumentSchema;
 use heiko_testing::generators;
+use serde_json::{Value, json};
 
 fn compile(schema: &Value) -> ArgumentSchema {
     ArgumentSchema::new(schema)
@@ -1044,15 +1044,13 @@ fn wide_integer(tc: &TestCase) -> Value {
         0 => json!(tc.draw(gs::integers::<i64>())),
         1 => json!(tc.draw(gs::integers::<u64>())),
         2 => {
-            let past: i64 = tc.draw(
-                gs::integers::<i64>().min_value(-1_000).max_value(1_000),
-            );
+            let past: i64 = tc
+                .draw(gs::integers::<i64>().min_value(-1_000).max_value(1_000));
             json!((1i64 << 53) + past)
         }
         _ => {
-            let past: i64 = tc.draw(
-                gs::integers::<i64>().min_value(-1_000).max_value(1_000),
-            );
+            let past: i64 = tc
+                .draw(gs::integers::<i64>().min_value(-1_000).max_value(1_000));
             json!(-(1i64 << 53) + past)
         }
     }

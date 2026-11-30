@@ -7,12 +7,12 @@
 //! (ADR 0045). The host draws the plugin's own page, bound, and the
 //! interface fetches it as a tree of the pane's.
 
-use serde_json::{Value, json};
 use heiko_ui_plugin::{
     Handle,
     ViewCx,
     tree::{Kind, Node, Tone},
 };
+use serde_json::{Value, json};
 
 use crate::{
     Act,

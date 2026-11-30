@@ -137,9 +137,6 @@ mod tests {
             r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"#,
         );
         assert_eq!(not_eligible(&limit), None);
-        assert_eq!(
-            not_eligible(&ChatGptError::PlanUsageDisabled),
-            None
-        );
+        assert_eq!(not_eligible(&ChatGptError::PlanUsageDisabled), None);
     }
 }

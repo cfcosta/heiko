@@ -10,9 +10,9 @@
 
 use std::{io::Cursor, path::Path};
 
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::files::{Files, blob, blobs_dir};
 use heiko_testing::block_on_io;
+use serde_json::{Value, json};
 
 /// A PNG of `width`×`height`.
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -325,15 +325,19 @@ fn the_package_data_and_skills_folders_are_where_the_host_says() {
 /// `files_repository` requires `"repository"` in `uses.files`.
 #[test]
 fn frontmatter_rejects_oversized_files_and_files_repository_requires_capability()
-{
+ {
     let f = Fixture::new();
     let big = f.dir.path().join("work/huge.md");
     let over =
         vec![b'a'; (heiko_luau_plugins_host::files::MAX_BYTES as usize) + 16];
     std::fs::write(&big, over).unwrap();
 
-    let files = Files::new(&["workspace".into()], Some(f.dir.path().join("work")), None)
-        .with_repositories(vec![("demo".into(), f.dir.path().join("outside"))]);
+    let files = Files::new(
+        &["workspace".into()],
+        Some(f.dir.path().join("work")),
+        None,
+    )
+    .with_repositories(vec![("demo".into(), f.dir.path().join("outside"))]);
 
     let err = call(
         &files,
@@ -343,8 +347,8 @@ fn frontmatter_rejects_oversized_files_and_files_repository_requires_capability(
     .unwrap_err();
     assert!(err.contains("at most"), "{err}");
 
-    let err =
-        call(&files, "files_repository", json!({ "name": "demo" })).unwrap_err();
+    let err = call(&files, "files_repository", json!({ "name": "demo" }))
+        .unwrap_err();
     assert!(err.contains("repository"), "{err}");
 }
 
@@ -466,8 +470,16 @@ fn files_frontmatter_never_panics_on_arbitrary_input(tc: hegel::TestCase) {
         1 => {
             let yaml = tc.draw(gs::text().max_size(120));
             let body = tc.draw(gs::text().max_size(80));
-            let nl = if tc.draw(gs::booleans()) { "\r\n" } else { "\n" };
-            let bom = if tc.draw(gs::booleans()) { "\u{feff}" } else { "" };
+            let nl = if tc.draw(gs::booleans()) {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let bom = if tc.draw(gs::booleans()) {
+                "\u{feff}"
+            } else {
+                ""
+            };
             format!("{bom}---{nl}{yaml}{nl}---{nl}{body}")
         }
         2 => {
@@ -505,7 +517,12 @@ fn files_frontmatter_never_panics_on_arbitrary_input(tc: hegel::TestCase) {
             assert!(
                 matches!(
                     kind,
-                    "string" | "integer" | "float" | "boolean" | "null" | "other"
+                    "string"
+                        | "integer"
+                        | "float"
+                        | "boolean"
+                        | "null"
+                        | "other"
                 ),
                 "unexpected scalar kind: {kind}"
             );

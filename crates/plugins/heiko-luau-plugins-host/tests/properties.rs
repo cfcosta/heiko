@@ -378,9 +378,8 @@ end, {{ cases = 10 }})
     let by: BTreeMap<&str, &TestResult> =
         results.iter().map(|r| (r.name.as_str(), r)).collect();
     let exact = 9_007_199_254_740_992.0_f64;
-    let whole = |min: f64, max: f64| {
-        min.ceil().max(-exact) <= max.floor().min(exact)
-    };
+    let whole =
+        |min: f64, max: f64| min.ceil().max(-exact) <= max.floor().min(exact);
     for (name, min, max) in [
         ("integers", min, max),
         ("text", lo.max(0.0), hi),
@@ -538,7 +537,11 @@ t.property("same", function() end)
 "#,
     );
     assert!(!dup[0].passed);
-    assert!(error(&dup[0]).contains("duplicate property"), "{:?}", dup[0]);
+    assert!(
+        error(&dup[0]).contains("duplicate property"),
+        "{:?}",
+        dup[0]
+    );
 
     let reserved = results(
         r#"

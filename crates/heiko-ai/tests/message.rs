@@ -1,9 +1,14 @@
 //! Message serialization: the serde shape mirrors pi's JSON.
 
 use hegel::TestCase;
-use serde_json::json;
-use heiko_ai::message::{AssistantBlock, Message, StopReason, ToolResultMessage};
+use heiko_ai::message::{
+    AssistantBlock,
+    Message,
+    StopReason,
+    ToolResultMessage,
+};
 use heiko_testing::generators;
+use serde_json::json;
 
 /// Any message survives a JSON round trip unchanged. The pinned case is
 /// a regression: an explicit `null` in `details` came back as an absent

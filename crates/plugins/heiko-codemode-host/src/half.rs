@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use heiko_agent::{plugin::Plugin, tool::RunId};
 use heiko_codemode::{
     CodemodeUi,
@@ -14,6 +13,7 @@ use heiko_codemode::{
 };
 use heiko_decide::Decider;
 use heiko_ui_plugin::{HostCx, HostHalf, PluginInfo, RunCtx};
+use serde_json::Value;
 
 /// heiko-codemode on the host.
 #[derive(Debug, Clone, Copy, Default)]

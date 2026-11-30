@@ -222,7 +222,7 @@ impl Request {
             && !is_loopback(&self.url)
         {
             return Err(
-                "secrets are sent over https only (not plain http)".into(),
+                "secrets are sent over https only (not plain http)".into()
             );
         }
         let mut headers = header_map(&self.headers, secrets)?;
@@ -546,9 +546,11 @@ mod tests {
     fn marked(tc: &hegel::TestCase, depth: u8) -> Value {
         let words = || gs::text().alphabet("xyz ").max_size(4);
         let name = || gs::sampled_from(NAMES.to_vec());
-        let kind = tc.draw(
-            gs::integers::<u8>().max_value(if depth == 0 { 3 } else { 5 }),
-        );
+        let kind = tc.draw(gs::integers::<u8>().max_value(if depth == 0 {
+            3
+        } else {
+            5
+        }));
         match kind {
             0 => Value::String(tc.draw(words())),
             1 => json!({ SECRET_KEY: tc.draw(name()) }),
@@ -557,12 +559,9 @@ mod tests {
                 "prefix": tc.draw(gs::sampled_from(vec!["Bearer ", "x"])),
             }),
             3 => json!({ SECRET_KEY: tc.draw(name()), "other": 1 }),
-            4 => Value::Array(
-                tc.draw(gs::vecs(marked(depth - 1)).max_size(3)),
-            ),
+            4 => Value::Array(tc.draw(gs::vecs(marked(depth - 1)).max_size(3))),
             _ => {
-                let keys: Vec<String> =
-                    tc.draw(gs::vecs(words()).max_size(3));
+                let keys: Vec<String> = tc.draw(gs::vecs(words()).max_size(3));
                 Value::Object(
                     keys.into_iter()
                         .map(|key| (key, tc.draw(marked(depth - 1))))
@@ -610,9 +609,8 @@ mod tests {
             if !tc.draw(gs::booleans()) {
                 continue;
             }
-            let fresh: String = tc.draw(
-                gs::text().alphabet("0123").min_size(4).max_size(8),
-            );
+            let fresh: String =
+                tc.draw(gs::text().alphabet("0123").min_size(4).max_size(8));
             let secret = match taken.first() {
                 Some(earlier) if tc.draw(gs::booleans()) => {
                     format!("{earlier}{}", taken.len())

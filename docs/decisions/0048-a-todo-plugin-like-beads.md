@@ -521,10 +521,10 @@ showed a better way, or where the kernel had no piece for it:
     checklist, its composer band (`todo-band`), run header `doing` line,
     and folded transcript step summary, reaching nothing past per-run
     state (zero store/chat permissions).
-  Cross-plugin coupling (`promote` button / `issue_create.step` and
-  appending unfinished chat steps to `run_end` release comments) was
-  removed so each plugin can be toggled independently and their bands
-  stack cleanly above the composer.
+    Cross-plugin coupling (`promote` button / `issue_create.step` and
+    appending unfinished chat steps to `run_end` release comments) was
+    removed so each plugin can be toggled independently and their bands
+    stack cleanly above the composer.
 - **Tests.** Every layer above landed: the graph laws, the store and
   crash models, the claims and dispatch model in the real host
   (`crates/heiko-ui/tests/todo_model.rs`), the board sync model

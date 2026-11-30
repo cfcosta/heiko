@@ -9,7 +9,6 @@
 
 use std::{sync::Arc, time::Duration};
 
-use serde_json::{Value, json};
 use heiko_luau_plugins_host::runtime::{
     Files,
     Manifest,
@@ -17,6 +16,7 @@ use heiko_luau_plugins_host::runtime::{
     evaluate,
     run_tests,
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 /// An agent's repository: `src/agent.luau`, required as `agent`.

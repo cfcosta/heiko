@@ -15,7 +15,6 @@ use std::{
 };
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use serde_json::json;
 use heiko_agent::tool::RunId;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -30,6 +29,7 @@ use heiko_ui_remote::{
     workspace::{LandingState, WorkspaceEvent},
 };
 use heiko_vcs_host::{Identity, Project};
+use serde_json::json;
 
 use crate::common::LuauSettings as _;
 

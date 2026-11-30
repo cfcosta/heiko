@@ -9,12 +9,12 @@
 use std::collections::BTreeMap;
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use heiko_codemode::{
     modules::{self, Definition, RepositoryPin},
     store,
 };
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 fn definition(name: &str, number: u8) -> Definition {
     Definition::new(

@@ -18,12 +18,12 @@ pub mod repository;
 pub mod shown;
 pub mod ui;
 
+/// One case of an agent's tests, as a Luau plugin's come out.
+pub use heiko_luau_plugins::TestResult;
 /// The directory under heiko's data directory where agents live, one
 /// repository each.
 pub use repository::ROOT;
 use serde::{Deserialize, Serialize};
-/// One case of an agent's tests, as a Luau plugin's come out.
-pub use heiko_luau_plugins::TestResult;
 pub use ui::AgentsUi;
 
 /// The host plugin's name, for both its halves.

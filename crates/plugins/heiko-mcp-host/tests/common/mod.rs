@@ -38,6 +38,7 @@ use std::{
     time::Duration,
 };
 
+use heiko_mcp::config::Dial;
 use rmcp::{
     Peer,
     RoleServer,
@@ -79,7 +80,6 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use heiko_mcp::config::Dial;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 

@@ -71,7 +71,6 @@ use std::{
 use async_trait::async_trait;
 use base64::Engine as _;
 use futures_util::StreamExt;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
@@ -81,6 +80,7 @@ use heiko_agent::{
 use heiko_ai::message::StopReason;
 use heiko_decide::{Answer, DecideError, fake::FakeDecider};
 use heiko_scripted::{ScriptedModel, TurnBuilder};
+use serde_json::{Value, json};
 
 use crate::{
     agent::{Active, LuauPlugins},
@@ -177,11 +177,10 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     came["blobs"] = read_back(&blobs, &came["state"]).await;
     let data_dir = dir.path().join("data");
     let repo_dir = dir.path().join("repository");
-    let (data_tree, repo_tree) = tokio::task::spawn_blocking(move || {
-        (tree(&data_dir), tree(&repo_dir))
-    })
-    .await
-    .map_err(|error| error.to_string())?;
+    let (data_tree, repo_tree) =
+        tokio::task::spawn_blocking(move || (tree(&data_dir), tree(&repo_dir)))
+            .await
+            .map_err(|error| error.to_string())?;
     came["data"] = data_tree;
     came["repository"] = repo_tree;
     Ok(came)
@@ -223,7 +222,9 @@ impl Looped {
         let (mut came, mut last) = self.account(run, store).await;
         let mut forks = Vec::new();
         for step in self.spec["then"].as_array().into_iter().flatten() {
-            if let (Some(decide), Some(rules)) = (&self.decide, step.get("decide")) {
+            if let (Some(decide), Some(rules)) =
+                (&self.decide, step.get("decide"))
+            {
                 decide.replace(rules)?;
             }
             let settings = if step["settings"].is_object() {
@@ -322,9 +323,9 @@ impl Looped {
         let plugins = LuauPlugins::new(
             active,
             run,
-            self.decide
-                .as_ref()
-                .map(|decide| Arc::new(decide.fake.clone()) as Arc<dyn heiko_decide::Decider>),
+            self.decide.as_ref().map(|decide| {
+                Arc::new(decide.fake.clone()) as Arc<dyn heiko_decide::Decider>
+            }),
         )
         .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))
         .with_skills(

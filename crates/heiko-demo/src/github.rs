@@ -3,13 +3,13 @@
 //! has it, its store and secret store filled as the plugin would have
 //! them. The demo reaches no GitHub; the plugin's `app` asks none.
 
-use serde_json::json;
 use heiko_luau_plugins_host::{
     agent::Active,
     files::Files,
     runtime::{self, Context, StoreRef},
     store::{Fuse, Kv},
 };
+use serde_json::json;
 
 /// heiko-github's name.
 pub const NAME: &str = heiko_luau_plugins::names::GITHUB;

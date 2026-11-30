@@ -7,7 +7,6 @@ use std::{
 };
 
 use anyhow::Context as _;
-use serde_json::Value;
 use heiko_agent::plugin::Plugin;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas};
 use heiko_tools::{
@@ -35,6 +34,7 @@ use heiko_ui_plugin::{
     RunWake,
     WorkspaceDir,
 };
+use serde_json::Value;
 
 #[cfg(unix)]
 use crate::{
@@ -250,7 +250,8 @@ impl HostHalf for ToolsHost {
             if starts.len() != 1 {
                 anyhow::bail!("ambiguous repository");
             }
-            let start: heiko_ui_plugin::HostRecord = serde_json::from_str(start)?;
+            let start: heiko_ui_plugin::HostRecord =
+                serde_json::from_str(start)?;
             let repo =
                 cx.repo(&start.repo).context("repository unavailable")?;
             let records: Vec<Value> = cx

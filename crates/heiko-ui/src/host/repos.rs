@@ -933,7 +933,9 @@ impl Host {
             }
         }
         if let Err(error) = self.save_list().await {
-            eprintln!("heiko-ui: cannot list heiko's own repositories: {error:#}");
+            eprintln!(
+                "heiko-ui: cannot list heiko's own repositories: {error:#}"
+            );
         }
     }
 

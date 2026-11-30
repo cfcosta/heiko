@@ -104,11 +104,8 @@ fn spill_files_are_new_private_and_named() {
 fn rapid_spills_always_produce_distinct_private_files(tc: TestCase) {
     let dir = tempfile::tempdir().unwrap();
     let spill = Spill::new(dir.path(), "heiko-prop");
-    let payloads: Vec<String> = tc.draw(
-        gs::vecs(gs::text().max_size(32))
-            .min_size(1)
-            .max_size(32),
-    );
+    let payloads: Vec<String> =
+        tc.draw(gs::vecs(gs::text().max_size(32)).min_size(1).max_size(32));
     let mut paths = Vec::with_capacity(payloads.len());
     for payload in &payloads {
         let path = spill.write(payload.as_bytes(), "txt").unwrap();

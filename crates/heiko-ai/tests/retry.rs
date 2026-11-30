@@ -280,8 +280,7 @@ fn a_refusal_and_classify_agree_on_one_failure(tc: TestCase) {
 #[test]
 fn a_bare_409_and_a_spent_quota_are_not_retried_from_a_refusal() {
     let refusal = |status: u16, body: &str| {
-        Refusal::from_api(&ApiError::new(status, None, body.as_bytes()))
-            .class()
+        Refusal::from_api(&ApiError::new(status, None, body.as_bytes())).class()
     };
     assert_eq!(refusal(409, ""), Class::Fatal);
     assert_eq!(refusal(409, &error_body(None, None)), Class::Fatal);

@@ -100,7 +100,6 @@ actions!(
     ]
 );
 
-
 mod cards;
 mod composer;
 pub(crate) mod events;
@@ -117,6 +116,7 @@ mod reasoning;
 mod submit;
 mod synced;
 
+use keys::CONTEXT;
 pub use keys::{
     ResolvedPluginKey,
     bind_keys,
@@ -124,7 +124,6 @@ pub use keys::{
     resolve_plugin_keys,
 };
 pub use synced::Synced;
-use keys::CONTEXT;
 
 /// What the user asked for. The host subscribes and acts on these.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

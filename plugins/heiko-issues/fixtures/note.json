@@ -10,16 +10,10 @@
     "issue": "is-0cad",
     "notes": [
       {
-        "calls": [
-          "call_todo_1",
-          "call_todo_2"
-        ],
+        "calls": ["call_todo_1", "call_todo_2"],
         "claimed": true,
         "id": "is-0cad",
-        "said": [
-          "filed",
-          "claimed by this run"
-        ],
+        "said": ["filed", "claimed by this run"],
         "title": "Honor retry-after on 429 and 503",
         "undo": {
           "forget": "is-0cad"

@@ -7,25 +7,25 @@ repositories cloned from GitHub. Without one, it opens onboarding to sign in.
 
 ## What it provides
 
-| Item        | What it is                                                                 |
-| ----------- | -------------------------------------------------------------------------- |
-| `heiko` (bin) | The app: parses its flags, starts a `Host` when signed in, opens a window  |
-| `plugins`   | Every plugin `heiko-ui-remote` lists, each with its host half, as a Registry |
-| `install`   | Installs `plugins` as the process's, once, before anything starts a host   |
+| Item          | What it is                                                                   |
+| ------------- | ---------------------------------------------------------------------------- |
+| `heiko` (bin) | The app: parses its flags, starts a `Host` when signed in, opens a window    |
+| `plugins`     | Every plugin `heiko-ui-remote` lists, each with its host half, as a Registry |
+| `install`     | Installs `plugins` as the process's, once, before anything starts a host     |
 
 The binary's flags:
 
-| Flag              | What it does                                                          |
-| ----------------- | --------------------------------------------------------------------- |
-| `--model <id>`    | The model; gpt-6.1-sol by default                                     |
-| `--prompt <text>` | Starts a run with this task right away                                |
-| `--demo`          | Replays the scripted session instead of running agents                |
-| `--finished`      | Opens the demo already done                                           |
+| Flag              | What it does                                                            |
+| ----------------- | ----------------------------------------------------------------------- |
+| `--model <id>`    | The model; gpt-6.1-sol by default                                       |
+| `--prompt <text>` | Starts a run with this task right away                                  |
+| `--demo`          | Replays the scripted session instead of running agents                  |
+| `--finished`      | Opens the demo already done                                             |
 | `--open <screen>` | A demo screen from `heiko_ui::demo::SCREENS`, or `page:<plugin>/<page>` |
-| `--phone`         | The phone layout in a 390×844 frame                                   |
-| `--frame <w>x<h>` | Lays out at exactly that size, to compare with the designs            |
-| `--steps <n>`     | Stops the demo script after its first `n` updates                     |
-| `--reduce-motion` | No looping motion, and transitions as plain fades                     |
+| `--phone`         | The phone layout in a 390×844 frame                                     |
+| `--frame <w>x<h>` | Lays out at exactly that size, to compare with the designs              |
+| `--steps <n>`     | Stops the demo script after its first `n` updates                       |
+| `--reduce-motion` | No looping motion, and transitions as plain fades                       |
 
 With a sign-in, `--open` takes only a plugin's page, such as
 `page:heiko-mcp/servers?repo=` for the MCP servers outside a repository.

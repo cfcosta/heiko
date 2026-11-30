@@ -34,11 +34,16 @@ use heiko_ai::{
     message::{InputBlock, Message},
     responses::request::ReasoningEffort,
 };
-use heiko_testing::scripted::{ScriptedModel, TurnBuilder};
-use heiko_sub_agents::{ChildModel, Ending, MAX_RUNNING, Spawn, SubAgents, Taken};
-use heiko_ui_plugin::{
-    vcs::{Link, WORKSPACE_PLUGIN},
+use heiko_sub_agents::{
+    ChildModel,
+    Ending,
+    MAX_RUNNING,
+    Spawn,
+    SubAgents,
+    Taken,
 };
+use heiko_testing::scripted::{ScriptedModel, TurnBuilder};
+use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
 use heiko_vcs_host::{Head, ProjectRepo};
 use serde_json::{Value, json};
 
@@ -795,4 +800,3 @@ fn a_sub_agent_not_to_land_keeps_its_work_beside_the_callers() {
         );
     });
 }
-

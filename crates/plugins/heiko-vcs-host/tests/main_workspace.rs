@@ -38,6 +38,10 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
+use heiko_agent::tool::RunId;
+use heiko_testing::{block_on_io, git::git};
+use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
+use heiko_vcs_host::{Head, Identity, JjEnv, MAIN_WORKSPACE, ProjectRepo, Vcs};
 use jj_lib::{
     default_backend_factories::{
         default_backend_factories,
@@ -50,10 +54,6 @@ use jj_lib::{
     workspace_store::WorkspaceStore as _,
 };
 use pollster::block_on;
-use heiko_agent::tool::RunId;
-use heiko_testing::{block_on_io, git::git};
-use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs_host::{Head, Identity, JjEnv, MAIN_WORKSPACE, ProjectRepo, Vcs};
 
 use crate::common::{jj_cli, ops};
 
@@ -309,8 +309,10 @@ impl Kept {
             files: files(main),
             head: git(main, &["rev-parse", "HEAD"]),
             index: std::fs::read(main.join(".git").join("index")).unwrap(),
-            moved_onto: std::fs::read(main.join(".jj").join("heiko-moved-onto"))
-                .ok(),
+            moved_onto: std::fs::read(
+                main.join(".jj").join("heiko-moved-onto"),
+            )
+            .ok(),
         }
     }
 }

@@ -12,7 +12,6 @@
 use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
-use serde_json::{Value, json};
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_luau_plugins::{NAME, Outcome, Record};
 use heiko_luau_plugins_host::{
@@ -23,6 +22,7 @@ use heiko_luau_plugins_host::{
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
 use heiko_vcs_host::{Identity, JjRepository, Project, ProjectRepo};
+use serde_json::{Value, json};
 
 const HAND_OFF: &str = r#"
 local heiko = require("heiko")
@@ -468,7 +468,13 @@ return heiko.plugin {
     block_on_io(registry.reload(&jj, &trunk));
     let chats = Arc::new(Chats::default());
 
-    for action in ["start_chat", "steer_chat", "ui_start", "ui_open", "ui_setup"] {
+    for action in [
+        "start_chat",
+        "steer_chat",
+        "ui_start",
+        "ui_open",
+        "ui_setup",
+    ] {
         let err = block_on_io(registry.repo_action(
             "rogue",
             "home",

@@ -1146,9 +1146,8 @@ mod tests {
         } else {
             tc.draw(gs::vecs(word(pieces.clone())).min_size(1).max_size(4))
         };
-        let parts: Vec<&str> = tc.draw(
-            gs::vecs(gs::sampled_from(pieces)).max_size(12),
-        );
+        let parts: Vec<&str> =
+            tc.draw(gs::vecs(gs::sampled_from(pieces)).max_size(12));
         let text = parts.concat();
 
         let pattern = literals.join("|");

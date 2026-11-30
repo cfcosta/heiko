@@ -219,8 +219,8 @@ person's own `jj` commands from its own in the operation log:
 - Its description starts `heiko: ` (`DESCRIPTION_PREFIX`), so
   `jj op log` shows whose it is:
 
-  | Description                           | Written by                                             |
-  | ------------------------------------- | ------------------------------------------------------ |
+  | Description                             | Written by                                             |
+  | --------------------------------------- | ------------------------------------------------------ |
   | `heiko: vcs_<tool>`                     | a write tool, `vcs_land` included                      |
   | `heiko: snapshot working copy`          | a tool's or a turn's snapshot, a local setup's         |
   | `heiko: import git refs`                | in a local repository, a write's import of Git's refs  |
@@ -235,7 +235,7 @@ person's own `jj` commands from its own in the operation log:
   | `heiko: forget workspace <name>`        | a sweep, a landing, a dropped child, a sub-agent's end |
   | `heiko: abandon <n> changes`            | a sweep, a dropped child, a sub-agent's end            |
   | `heiko: remove bookmark <name>`         | `remove_head` of a branch                              |
-  | `heiko: move run heads to refs/heiko`     | opening a project whose runs' heads were bookmarks     |
+  | `heiko: move run heads to refs/heiko`   | opening a project whose runs' heads were bookmarks     |
   | `heiko: push <branch>`                  | `push_trunk`                                           |
   | `heiko: sign commits before pushing`    | `push_trunk` with `git.sign-on-push`                   |
 
@@ -450,7 +450,7 @@ A changed path is a `FileChange`:
   call there fails with `why`.
 - Proposes landing the run's commits. It moves nothing: it refuses
   while `@` holds changes (`Your working copy has uncommitted changes
-(…). Commit your work with vcs_commit first.`), and otherwise returns
+  (…). Commit your work with vcs_commit first.`), and otherwise returns
   `{ "proposed": true, "head": <@'s parent> }` for the host, which
   shows the person what would land and waits for them to confirm.
 - heiko-ui opens the landing card once the run stops, if a `vcs_land`
@@ -744,7 +744,7 @@ The checks run in this order, and the first that holds is the answer:
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `Missing`, `NotAFolder`         | The path is not there, or is a file.                                                                                               |
 | `Unreadable { path, reason }`   | The folder, its repository or its jj config could not be read.                                                                     |
-| `NotARepository`                | No Git or jj repository holds the folder. heiko does not offer to make one.                                                          |
+| `NotARepository`                | No Git or jj repository holds the folder. heiko does not offer to make one.                                                        |
 | `Bare`                          | The folder is a bare repository, or inside one.                                                                                    |
 | `Worktree { main }`             | A linked Git worktree, or a jj workspace other than the repository's own; `main` is the main checkout (none when it is bare).      |
 | `Inside { root }`               | A folder inside a repository, `.git` included; `root` is the repository's folder.                                                  |
@@ -799,12 +799,12 @@ breaking stops the setup (`SetupStopped`).
 In a Git repository the steps are `jj git init --colocate`'s there
 (jj-cli 0.46.0's `commands/git/init.rs`), each a `heiko: …` operation:
 
-| Step         | What it does                                                                                                                                                                                                                                                   |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Step         | What it does                                                                                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ImportRefs` | jj's repository on the folder's `.git` (`init_external_git`), `.jj/.gitignore`, `default` on the root commit, and Git's branches and tags imported with nothing abandoned and the person's `auto-track-bookmarks` (`heiko: import git refs`).                    |
 | `Snapshot`   | Git's `HEAD` imported and `default`'s `@` made a new commit on it, its working copy reset with no file written (`heiko: import git head`); the files snapshotted with the person's snapshot settings; Git's refs imported again; the `trunk()` alias written.    |
 | `Workspace`  | The main chat's workspace, `main_workspace_name` over the names the repository has, made as a run's is: a Git worktree of the folder's `.git` at `main_dir`, then the jj workspace on a new commit on the root (`heiko: add workspace <name>`), after an import. |
-| `Record`     | heiko's state, `.jj/repo/heiko/state.json` (`local::State`): `repo_id` (a new UUID, kept when the file was there), `main_workspace`, `runs_dir`, the runs' directory's name, and `trunk`, trunk's branch (below).                                                  |
+| `Record`     | heiko's state, `.jj/repo/heiko/state.json` (`local::State`): `repo_id` (a new UUID, kept when the file was there), `main_workspace`, `runs_dir`, the runs' directory's name, and `trunk`, trunk's branch (below).                                                |
 
 - Unlike `jj git init`, heiko never moves Git's `HEAD` or index in the
   folder (ADR 0043, decision 1): the CLI resets the index after its

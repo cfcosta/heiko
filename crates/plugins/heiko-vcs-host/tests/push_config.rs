@@ -291,7 +291,12 @@ fn a_branch_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
     let copies = replayed.unwrap();
     let head = origin
         .project
-        .push_branch(origin.remote(), "heiko/chat", None, copies.last().unwrap())
+        .push_branch(
+            origin.remote(),
+            "heiko/chat",
+            None,
+            copies.last().unwrap(),
+        )
         .unwrap();
     assert_eq!(origin.origin_ref(branch), Some(head.clone()));
     if !sign {

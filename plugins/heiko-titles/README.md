@@ -19,7 +19,7 @@ always active and fills `heiko.title` for it; what it asks is booked to
 
 | Item    | What it is                                   |
 | ------- | -------------------------------------------- |
-| `NAME`  | `"heiko-titles"`                               |
+| `NAME`  | `"heiko-titles"`                             |
 | `FILES` | The Luau files, by their paths in its folder |
 
 `heiko-plugin test plugins/heiko-titles` loads the plugin as heiko does and

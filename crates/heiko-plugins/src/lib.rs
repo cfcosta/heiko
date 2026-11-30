@@ -23,14 +23,20 @@ pub fn plugins() -> Registry {
         // Who fills each slot first when several plugins can, until the
         // person picks another on the Plugins screen (ADR 0045).
         .slot_order(&heiko_ui_plugin::vcs::VCS, &[heiko_vcs::ui::NAME])
-        .slot_order(&heiko_ui_plugin::provider::PROVIDER, &[heiko_chatgpt::NAME])
+        .slot_order(
+            &heiko_ui_plugin::provider::PROVIDER,
+            &[heiko_chatgpt::NAME],
+        )
         // heiko-titles, heiko-compaction-chain, heiko-compaction, heiko-github and
         // heiko-notify
         // are Luau (ADR 0050): the slots are heiko-luau-plugins', which
         // fills them for them.
         .slot_order(&heiko_ui_plugin::title::TITLE, &[heiko_luau_plugins::NAME])
         .slot_order(&heiko_ui_plugin::forge::FORGE, &[heiko_luau_plugins::NAME])
-        .slot_order(&heiko_ui_plugin::notify::NOTIFY, &[heiko_luau_plugins::NAME])
+        .slot_order(
+            &heiko_ui_plugin::notify::NOTIFY,
+            &[heiko_luau_plugins::NAME],
+        )
         .slot_order(
             &heiko_ui_plugin::compaction::COMPACTION,
             &[heiko_luau_plugins::NAME],

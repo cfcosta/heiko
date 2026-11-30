@@ -1,14 +1,14 @@
 //! Authorized, bounded artifact ranges for nested Code Mode calls.
 
 use async_trait::async_trait;
-use schemars::JsonSchema;
-use serde::Deserialize;
-use serde_json::{Value, json};
 use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, Exposure, ToolCtx, ToolOutput},
 };
 use heiko_artifacts::{Artifact, Bytes, DEFAULT_RANGE_BYTES, Encoding};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{ABORTED, artifact_grant::fold_grants};
 

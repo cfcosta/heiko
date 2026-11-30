@@ -23,9 +23,9 @@ use gpui::{
     rems,
 };
 use heiko_terminal::Size;
-use heiko_ui_kit::terminal::{TerminalView, ViewOptions};
 use heiko_ui_kit::{
     components::mono,
+    terminal::{TerminalView, ViewOptions},
     theme::{MONO, Theme, Type, theme},
     ticker::now,
 };
@@ -216,10 +216,7 @@ pub fn tree(
     let kept = {
         let mut all = widgets.borrow_mut();
         let entry = all.trees.get(&id).cloned();
-        if matches!(
-            &entry,
-            Some(Fetching::Ready(_) | Fetching::Failed(_))
-        ) {
+        if matches!(&entry, Some(Fetching::Ready(_) | Fetching::Failed(_))) {
             let used = all.touch();
             all.tree_used.insert(id.clone(), used);
         }
@@ -335,10 +332,7 @@ fn picture(
     let kept = {
         let mut all = widgets.borrow_mut();
         let entry = all.pictures.get(&id).cloned();
-        if matches!(
-            &entry,
-            Some(Picture::Ready(_) | Picture::Failed(_))
-        ) {
+        if matches!(&entry, Some(Picture::Ready(_) | Picture::Failed(_))) {
             let used = all.touch();
             all.picture_used.insert(id.clone(), used);
         }
@@ -449,8 +443,12 @@ fn tick(
     let drawn = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
     all.tickers
         .retain(|_, ticking| ticking.drawn.get().elapsed() <= SHOWN_FOR);
-    let (shown, handle, weak_widgets, tick_id) =
-        (drawn.clone(), handle.clone(), Rc::downgrade(widgets), id.clone());
+    let (shown, handle, weak_widgets, tick_id) = (
+        drawn.clone(),
+        handle.clone(),
+        Rc::downgrade(widgets),
+        id.clone(),
+    );
     let timer = cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
@@ -658,8 +656,8 @@ mod tests {
     /// key is dropped.
     #[gpui::test]
     fn a_fetched_tree_is_asked_for_once(cx: &mut gpui::TestAppContext) {
-        use serde_json::json;
         use heiko_ui_plugin::Request;
+        use serde_json::json;
 
         let widgets = Rc::new(RefCell::new(TreeWidgets::default()));
         let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -688,9 +686,9 @@ mod tests {
             }]
         );
         let answer = json!({ "tree": { "piece": "text", "text": "hi" } });
-        let expected = std::sync::Arc::new(
-            heiko_ui_plugin::tree::Node::read(&answer["tree"]),
-        );
+        let expected = std::sync::Arc::new(heiko_ui_plugin::tree::Node::read(
+            &answer["tree"],
+        ));
         widgets.borrow_mut().fetched("p", "page/2", &answer);
         assert_eq!(drawn(cx), None);
         widgets.borrow_mut().fetched("p", "page/1", &answer);

@@ -13,8 +13,15 @@
 
 use std::collections::BTreeMap;
 
+use heiko_decide::{
+    Answer,
+    DecideError,
+    PredicateCriteria,
+    Question,
+    Request,
+    Response,
+};
 use serde_json::{Map, Value, json};
-use heiko_decide::{Answer, DecideError, PredicateCriteria, Question, Request, Response};
 
 /// Decider requests a script may have in flight at once, as pi limits its
 /// classifier calls.
@@ -90,7 +97,8 @@ pub fn request(
     if function == "ask" {
         let Some(Value::Object(questions)) = map.get("questions") else {
             return Err(
-                "decide.ask needs `questions`, a table of questions by id".into(),
+                "decide.ask needs `questions`, a table of questions by id"
+                    .into(),
             );
         };
         if questions.is_empty() {
@@ -197,7 +205,10 @@ fn question(kind: Kind, spec: &Map<String, Value>) -> Result<Question, String> {
 }
 
 /// The script's value for `response`, checked as heiko-decide checks it.
-pub fn answer(shape: &Shape, response: &Response) -> Result<Value, DecideError> {
+pub fn answer(
+    shape: &Shape,
+    response: &Response,
+) -> Result<Value, DecideError> {
     match shape {
         Shape::One(kind) => one(*kind, SINGLE, response),
         Shape::Many(kinds) => {
@@ -210,7 +221,11 @@ pub fn answer(shape: &Shape, response: &Response) -> Result<Value, DecideError> 
     }
 }
 
-fn one(kind: Kind, id: &str, response: &Response) -> Result<Value, DecideError> {
+fn one(
+    kind: Kind,
+    id: &str,
+    response: &Response,
+) -> Result<Value, DecideError> {
     let probabilities = |id: &str| match response.answers.get(id) {
         Some(
             Answer::Choice { probabilities, .. }

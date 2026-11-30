@@ -5,7 +5,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::Value;
 use heiko_agent::plugin::AskError;
 use heiko_ai::{
     llm::Llm,
@@ -14,6 +13,7 @@ use heiko_ai::{
     retry::RetryPolicy,
 };
 use heiko_store::Store;
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 /// What a host half asks the model with: the model and how hard it

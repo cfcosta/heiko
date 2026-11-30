@@ -12,7 +12,6 @@ use async_trait::async_trait;
 use common::{assert_grammar, stored};
 use futures_util::future::join_all;
 use hegel::generators as gs;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::Agent,
     error::{PluginError, ToolError},
@@ -39,6 +38,7 @@ use heiko_agent::{
 };
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::{block_on, block_on_io, scripted::ScriptedModel};
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::common;
@@ -1483,10 +1483,7 @@ fn cancelled_mutator_waiting_on_slow_predecessor_stops_immediately() {
                     "slow_mutate",
                     json!({ "file": "a.txt", "ms": 30_000 }),
                 )
-                .tool_call(
-                    "slow_mutate",
-                    json!({ "file": "a.txt", "ms": 0 }),
-                )
+                .tool_call("slow_mutate", json!({ "file": "a.txt", "ms": 0 }))
             })
             .turn(|t| t.text("never"));
         let agent = Agent::new(llm).tool(SlowThenMutate);

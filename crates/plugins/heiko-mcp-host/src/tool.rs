@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{
     output::Spill,
     tool::{AgentTool, Exposure, ToolCtx, ToolError, ToolOutput},
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

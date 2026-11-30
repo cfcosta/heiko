@@ -18,13 +18,13 @@ whitelists the repositories the person allowed.
 | `Settings`           | The person's answer per repository (`repos`)                                                               |
 | `RepoData`           | Whether a repository has an `.envrc`, and whether direnv is on `PATH`                                      |
 | `Act`                | What the UI asks the host half: `Decide` for a repository, `Reload` a failed load                          |
-| `NAME`               | `"heiko-direnv"`, the name both halves go by                                                                 |
+| `NAME`               | `"heiko-direnv"`, the name both halves go by                                                               |
 | `DirenvHost`         | The `HostHalf`: the agent plugin and the launcher (feature `host`)                                         |
 | `host::Host`         | The host state: direnv, the answers, each workspace's status (feature `host`)                              |
-| `launch::Direnv`     | The `direnv` program and where heiko keeps its files; `Direnv::find` looks on `PATH`                         |
+| `launch::Direnv`     | The `direnv` program and where heiko keeps its files; `Direnv::find` looks on `PATH`                       |
 | `launch::Status`     | Where a workspace's environment stands                                                                     |
 | `launch::launch_for` | Pure: how a command in a workspace starts, given direnv, the answer and the status                         |
-| `config`             | heiko's `direnv.toml`: the person's, with allowed repositories in `[whitelist] prefix`                       |
+| `config`             | heiko's `direnv.toml`: the person's, with allowed repositories in `[whitelist] prefix`                     |
 
 ## How it fits
 

@@ -48,9 +48,9 @@ database on their behalf would be heiko deciding for them.
   answer is the plugin's setting, per repository, and changes on the
   repository's menu.
 - Allowed, each workspace loads in the background (`direnv export
-json`); a card shows while it loads, and one if it failed, with Try
+  json`); a card shows while it loads, and one if it failed, with Try
   again. Commands then start as `direnv exec <workspace> <shell> -c
-<command>`; a failed load runs them without it.
+  <command>`; a failed load runs them without it.
 - heiko points `DIRENV_CONFIG` at its own directory: the person's
   `direnv.toml` with the allowed repositories' directories added to
   `[whitelist] prefix`, and links to their `lib/` and `direnvrc`. The

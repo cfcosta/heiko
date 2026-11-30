@@ -8,7 +8,6 @@
 )]
 #![cfg(unix)]
 
-use serde_json::json;
 use heiko_agent::agent::Agent;
 use heiko_ai::message::{InputBlock, Message};
 use heiko_store::Entry;
@@ -18,6 +17,7 @@ use heiko_tools_host::{
     path::Root,
     plugin::{CodingTools, Tool},
 };
+use serde_json::json;
 
 /// Every tool is offered to the model in strict or plain form, each
 /// call runs against the root, and each result lands in the transcript

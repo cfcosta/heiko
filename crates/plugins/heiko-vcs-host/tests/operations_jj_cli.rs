@@ -23,8 +23,6 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use jj_lib::object_id::ObjectId as _;
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::Plugin as _,
     tool::{AgentTool, ToolCtx},
@@ -39,6 +37,8 @@ use heiko_vcs_host::{
     VcsPlugin,
     is_heikos,
 };
+use jj_lib::object_id::ObjectId as _;
+use serde_json::{Value, json};
 
 use crate::common::{jj_cli, ops};
 

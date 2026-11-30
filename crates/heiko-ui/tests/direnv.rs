@@ -20,7 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::json;
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
 use heiko_direnv::{Act, NAME, Record};
 use heiko_testing::{git::git, scripted::ScriptedModel};
@@ -30,6 +29,7 @@ use heiko_ui::{
 };
 use heiko_ui_remote::{models::ModelChoice, view::Item};
 use heiko_vcs_host::{Identity, Project};
+use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;

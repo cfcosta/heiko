@@ -33,14 +33,7 @@ pub use heiko_codemode::{
     PLUGIN,
     Rendered,
 };
-use heiko_codemode::{
-    image,
-    inference_trace,
-    live,
-    modules,
-    result,
-    store,
-};
+use heiko_codemode::{image, inference_trace, live, modules, result, store};
 pub use host::{Host, Namespace, ToolCall, ToolEntry, ToolReply};
 pub use options::{Options, Source, SourceError};
 pub use signature::describe;

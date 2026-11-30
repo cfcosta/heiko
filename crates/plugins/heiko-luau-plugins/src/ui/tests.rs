@@ -1,16 +1,18 @@
-use serde_json::json;
-
-use super::*;
-use super::actions::{FORK_BUILT_IN, REVERT_BUILT_IN, SET_ENABLED, reveal_path};
-use super::commands::{command_of, input_ids};
-use super::pages::{counts, plugin_row, reaches, standing_label};
-use super::state::MAX_LOGS;
 use heiko_ui_plugin::{
     CardMark,
     Fold,
     NavEntry,
     RunInfo,
     points::{ComposerHint, HomeAction, HomeList, HomeRow, SetupRepo},
+};
+use serde_json::json;
+
+use super::{
+    actions::{FORK_BUILT_IN, REVERT_BUILT_IN, SET_ENABLED, reveal_path},
+    commands::{command_of, input_ids},
+    pages::{counts, plugin_row, reaches, standing_label},
+    state::MAX_LOGS,
+    *,
 };
 use crate::{Entry, Record};
 
@@ -58,8 +60,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
                     value["args"].clone(),
                 ));
             }
-            for child in value["children"].as_array().into_iter().flatten()
-            {
+            for child in value["children"].as_array().into_iter().flatten() {
                 walk(child, found);
             }
         }
@@ -145,7 +146,8 @@ fn only_one_plugin_fills_the_composers_place() {
         off: off.then(|| "failed".to_owned()),
         ..PluginState::default()
     };
-    let form = |text: &str| json!({ "composer": { "piece": "text", "text": text } });
+    let form =
+        |text: &str| json!({ "composer": { "piece": "text", "text": text } });
     let mut state = State::default();
     assert_eq!(first_drawn(&state, "composer"), None);
     state.plugins.insert("a".into(), part(json!({}), false));
@@ -210,7 +212,13 @@ fn a_trees_heiko_actions_ask_the_interface() {
         caps,
         &handle
     ));
-    assert!(!kernel_action("reset", &json!({}), Some(&run), caps, &handle));
+    assert!(!kernel_action(
+        "reset",
+        &json!({}),
+        Some(&run),
+        caps,
+        &handle
+    ));
     assert!(kernel_action("heiko.nope", &json!({}), None, caps, &handle));
     let asked = asked.borrow();
     assert_eq!(asked[3], Request::Cancel(run.clone()));
@@ -474,9 +482,7 @@ fn what_a_plugin_keeps_as_home_is_its_list_there() {
                     id: "td-1".into(),
                     title: "Log once".into(),
                     detail: "P3".into(),
-                    action: HomeAction::Write(
-                        "Work on td-1: Log once.".into()
-                    ),
+                    action: HomeAction::Write("Work on td-1: Log once.".into()),
                 },
                 HomeRow {
                     id: "td-2".into(),
@@ -792,8 +798,7 @@ fn a_views_link_to_its_page_of_a_repository_opens_it() {
     ));
     assert_eq!(
         opened,
-        repo_page_link("rules-plugin", "rules", "docbert")
-            .param("rule", "R2")
+        repo_page_link("rules-plugin", "rules", "docbert").param("rule", "R2")
     );
     // One that names no repository opens its page of the app (ADR
     // 0050, gap L).
@@ -911,9 +916,8 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
 /// `heiko.open_run` from a plugin's tree opens the run it names.
 #[test]
 fn open_run_opens_the_run_it_names() {
-    let asked: std::rc::Rc<
-        std::cell::RefCell<Vec<heiko_ui_plugin::Request>>,
-    > = std::rc::Rc::default();
+    let asked: std::rc::Rc<std::cell::RefCell<Vec<heiko_ui_plugin::Request>>> =
+        std::rc::Rc::default();
     let sink = asked.clone();
     let handle = Handle::new(
         NAME,
@@ -1021,7 +1025,12 @@ fn the_run_is_doing_what_the_first_view_says() {
     put(&mut state, "b", json!({ "doing": 3 }), false);
     put(&mut state, "c", json!({ "doing": "skipped" }), true);
     assert_eq!(doing(&state), None);
-    put(&mut state, "d", json!({ "doing": " Fix the parser " }), false);
+    put(
+        &mut state,
+        "d",
+        json!({ "doing": " Fix the parser " }),
+        false,
+    );
     put(&mut state, "e", json!({ "doing": "later" }), false);
     assert_eq!(doing(&state).as_deref(), Some("Fix the parser"));
 }
@@ -1064,8 +1073,7 @@ fn what_an_action_left_folds_into_the_run() {
     };
     let mut state = State::default();
     for record in done.records() {
-        state
-            .apply(record, &mut heiko_ui_plugin::testing::FakeRun::default());
+        state.apply(record, &mut heiko_ui_plugin::testing::FakeRun::default());
     }
     let part = &state.plugins["p"];
     assert_eq!(part.state, json!({ "n": 2 }));
@@ -1114,8 +1122,7 @@ fn records_fold_by_plugin() {
             reason: "big".into(),
         },
     ] {
-        state
-            .apply(record, &mut heiko_ui_plugin::testing::FakeRun::default());
+        state.apply(record, &mut heiko_ui_plugin::testing::FakeRun::default());
     }
     let part = &state.plugins["p"];
     assert_eq!(part.state, json!({ "turns": 2 }));
@@ -1243,6 +1250,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
 #[test]
 fn built_in_override_and_disable_ui_actions() {
     use std::{cell::RefCell, rc::Rc};
+
     use heiko_ui_plugin::Request;
 
     let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -1256,11 +1264,7 @@ fn built_in_override_and_disable_ui_actions() {
         SET_ENABLED,
         &json!({ "plugin": "heiko-titles", "enabled": false }),
     );
-    page_action(
-        &handle,
-        FORK_BUILT_IN,
-        &json!({ "plugin": "heiko-titles" }),
-    );
+    page_action(&handle, FORK_BUILT_IN, &json!({ "plugin": "heiko-titles" }));
     page_action(
         &handle,
         REVERT_BUILT_IN,
@@ -1314,9 +1318,8 @@ fn built_in_override_and_disable_ui_actions() {
         plugins: vec![shipped, forked],
         ..Overview::default()
     };
-    let counts_json = serde_json::to_value(counts(&overview))
-        .unwrap()
-        .to_string();
+    let counts_json =
+        serde_json::to_value(counts(&overview)).unwrap().to_string();
     assert!(counts_json.contains("disabled"));
 }
 
@@ -1324,7 +1327,10 @@ fn built_in_override_and_disable_ui_actions() {
 /// and app-backed `app.run_status` project cleanly through `heiko-luau-plugins`.
 #[test]
 fn adr_0071_app_points_and_ago_node_project_cleanly() {
-    let ago = embed(&json!({ "piece": "ago", "id": "last-a", "at": 123_000 }), "demo");
+    let ago = embed(
+        &json!({ "piece": "ago", "id": "last-a", "at": 123_000 }),
+        "demo",
+    );
     assert_eq!(
         ago,
         Node::Ago {
@@ -1402,7 +1408,8 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert_eq!(waiting.groups.len(), 1);
     assert_eq!(waiting.groups[0].items[0].id, "q1");
 
-    let statuses: Vec<_> = chrome::app_run_status(&overview, "triage").collect();
+    let statuses: Vec<_> =
+        chrome::app_run_status(&overview, "triage").collect();
     assert_eq!(statuses.len(), 1);
     assert_eq!(statuses[0].name, "agents");
     assert_eq!(statuses[0].state, "waiting");

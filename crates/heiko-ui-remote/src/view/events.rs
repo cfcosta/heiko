@@ -1,6 +1,5 @@
 //! Live [`RunEvent`] folding into [`RunView`] and tool output completion.
 
-use serde_json::Value;
 use heiko_agent::{
     event::RunEvent,
     plugin::Trigger,
@@ -8,6 +7,7 @@ use heiko_agent::{
 };
 use heiko_ai::message::Usage;
 use heiko_ui_plugin::vcs::LAND;
+use serde_json::Value;
 
 use super::{
     CallData,
@@ -20,9 +20,9 @@ use super::{
     PluginNote,
     RunStatus,
     RunView,
+    Tone,
     ToolCard,
     ToolState,
-    Tone,
     first_line,
     line_count,
     summarize_args,
@@ -214,11 +214,9 @@ impl RunView {
                 if crate::plugins::has_ui(plugin) => {}
             RunEvent::PluginReport { plugin, body, .. } => {
                 if fold_plugins {
-                    return self
-                        .fold_collecting(plugin, body)
-                        .map(|(state, effects)| {
-                            (plugin.to_string(), state, effects)
-                        });
+                    return self.fold_collecting(plugin, body).map(
+                        |(state, effects)| (plugin.to_string(), state, effects),
+                    );
                 }
             }
             RunEvent::Continued {
@@ -396,7 +394,11 @@ pub(super) fn lists_landing(details: &Value) -> bool {
         })
 }
 
-pub(super) fn finish_tool(card: &mut ToolCard, output: &ToolOutput, is_error: bool) {
+pub(super) fn finish_tool(
+    card: &mut ToolCard,
+    output: &ToolOutput,
+    is_error: bool,
+) {
     let text = output.text_content();
     card.size = card.args().to_string().len() + text.len();
     let reported = output

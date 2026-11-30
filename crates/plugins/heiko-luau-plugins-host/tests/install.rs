@@ -50,8 +50,7 @@ fn an_installed_package_is_a_version_on_trunk() {
     );
 
     // It reaches nothing past its state, so it is active by itself.
-    let registry =
-        Registry::at(root, home.path().join("allowed.json"), || {});
+    let registry = Registry::at(root, home.path().join("allowed.json"), || {});
     let repo = JjRepository::new(project.clone(), Identity::default());
     block_on_io(registry.reload(&repo, &trunk));
     let overview = block_on_io(registry.overview());

@@ -10,12 +10,12 @@ shows of it.
 
 ## What it provides
 
-| Item               | What it is                                                                |
-| ------------------ | ------------------------------------------------------------------------- |
+| Item               | What it is                                                                  |
+| ------------------ | --------------------------------------------------------------------------- |
 | `NAME`             | `"heiko-constitution"`, the plugin's name and its folder's                  |
 | `FILES`            | Its Luau files by their paths in its folder, which heiko-luau-plugins loads |
-| `DEMO_RUN`         | The state and view after each check of the demo's run                     |
-| `DEMO_PAGES`       | The demo's rules page in each state its screens show                      |
+| `DEMO_RUN`         | The state and view after each check of the demo's run                       |
+| `DEMO_PAGES`       | The demo's rules page in each state its screens show                        |
 | `DEMO_DECLARATION` | What the plugin declares, as the demo lists it among heiko's Luau plugins   |
 
 The Luau, under `src/`:
@@ -24,7 +24,7 @@ The Luau, under `src/`:
 | ----------------- | --------------------------------------------------------------------------------- |
 | `plugin.luau`     | The plugin: `start`, `before_tool`, `before_stop`, its view, its page and actions |
 | `lib/rules.luau`  | Rules: targets, checking a rule, reading one back, editing, what a rule reads     |
-| `lib/checks.luau` | What the decider is asked, the records a check makes, their fold, the counts              |
+| `lib/checks.luau` | What the decider is asked, the records a check makes, their fold, the counts      |
 | `lib/page.luau`   | The repository's page: the editor's draft, Try it, and the page's tree            |
 | `tests/*.luau`    | Its tests: cases, properties and a state machine, against fake runs               |
 

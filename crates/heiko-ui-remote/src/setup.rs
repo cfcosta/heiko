@@ -6,8 +6,8 @@
 //! The host fills it in as sign-ins and clones progress, through
 //! [`Workspace::update_setup`](crate::Workspace::update_setup).
 
-use serde::{Deserialize, Serialize};
 use heiko_ui_plugin::points::{SetupAt, SetupClone, SetupRepo};
+use serde::{Deserialize, Serialize};
 
 /// The screens of onboarding, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

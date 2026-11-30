@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use common::assert_grammar;
-use serde_json::{Value, json};
 use heiko_agent::{
     agent::{Agent, AgentError},
     error::{PluginError, ToolError},
@@ -37,6 +36,7 @@ use heiko_ai::{
 };
 use heiko_store::{Status, Store};
 use heiko_testing::{block_on, scripted::ScriptedModel};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::common;
@@ -1931,7 +1931,9 @@ fn an_idle_compaction_starts_only_the_plugins_that_take_part() {
         assert!(
             matches!(
                 refused,
-                Err(AgentError::Store(heiko_store::StoreError::StillRunning(_)))
+                Err(AgentError::Store(heiko_store::StoreError::StillRunning(
+                    _
+                )))
             ),
             "{refused:?}"
         );
@@ -2005,7 +2007,9 @@ fn an_idle_compaction_of_a_run_resumed_meanwhile_stores_nothing() {
         assert!(
             matches!(
                 refused,
-                Err(AgentError::Store(heiko_store::StoreError::StillRunning(_)))
+                Err(AgentError::Store(heiko_store::StoreError::StillRunning(
+                    _
+                )))
             ),
             "{refused:?}"
         );

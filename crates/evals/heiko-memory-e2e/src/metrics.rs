@@ -3,14 +3,14 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use regex::Regex;
-use serde::Serialize;
-use serde_json::Value;
 use heiko_agent::{
     agent::{AgentError, Outcome},
     event::{RunEvent, StopReason},
 };
 use heiko_ai::message::Usage;
+use regex::Regex;
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::{arm::Arm, scenario::Variant};
 

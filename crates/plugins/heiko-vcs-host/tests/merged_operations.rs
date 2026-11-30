@@ -13,12 +13,12 @@
 use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
+use heiko_vcs_host::{HEIKO_OP_ATTRIBUTE, Identity, ProjectRepo, is_heikos};
 use jj_lib::{
     backend::CommitId,
     repo::{ReadonlyRepo, Repo as _},
 };
 use pollster::block_on;
-use heiko_vcs_host::{Identity, ProjectRepo, HEIKO_OP_ATTRIBUTE, is_heikos};
 
 use crate::common::ops;
 

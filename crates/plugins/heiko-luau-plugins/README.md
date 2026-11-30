@@ -24,8 +24,8 @@ runs no Luau, so the phone draws what the computer does.
 | `settings`                      | Settings schemas: `check`, `effective`, `fields`            |
 | `pane`                          | A plugin's settings pane: its own page, or a form           |
 | `repository`                    | The plugins repository's directory (`ROOT`) and first files |
-| `HEIKO_MODULE`                    | The `heiko` Luau module every plugin requires                 |
-| `NAME`, `REPO`, `SKILL`         | `heiko-luau-plugins`, `heiko-plugins`, and the skill's name     |
+| `HEIKO_MODULE`                  | The `heiko` Luau module every plugin requires               |
+| `NAME`, `REPO`, `SKILL`         | `heiko-luau-plugins`, `heiko-plugins`, and the skill's name |
 
 A plugin's `view`, `settings.view` and tool cards return JSON view
 trees. `ui::draw` turns them into heiko-ui-kit pieces, so drawing needs no

@@ -4,9 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use heiko_luau_plugins::{Declaration, TestKind, TestResult, Uses, packages};
 use serde::Serialize;
 use serde_json::Value;
-use heiko_luau_plugins::{Declaration, TestKind, TestResult, Uses, packages};
 use tokio_util::sync::CancellationToken;
 
 use crate::runtime::{Files, MANIFEST, PLUGIN, Progress, Step, load};

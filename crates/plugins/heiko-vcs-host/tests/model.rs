@@ -24,7 +24,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::Plugin,
     tool::{AgentTool, ToolCtx},
@@ -32,6 +31,7 @@ use heiko_agent::{
 use heiko_ai::message::InputBlock;
 use heiko_testing::block_on;
 use heiko_vcs_host::{Identity, Vcs, VcsPlugin};
+use serde_json::{Value, json};
 
 /// The files a test touches: nested, so a directory can be restored as
 /// a whole, and one name that is not ASCII.

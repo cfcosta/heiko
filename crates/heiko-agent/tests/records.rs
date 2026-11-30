@@ -6,10 +6,10 @@
 //! the unreadable left out and the order kept.
 
 use hegel::{TestCase, generators as gs};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use heiko_agent::plugin::{read_record, read_records};
 use heiko_testing::generators;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Note {

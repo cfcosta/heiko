@@ -7,7 +7,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
-use serde_json::json;
 use heiko_ai::{
     client::OpenAi,
     cost,
@@ -34,6 +33,7 @@ use heiko_testing::{
     fake_openai::{FakeOpenAi, PORT, Reply},
     openai,
 };
+use serde_json::json;
 use tokio_tungstenite::tungstenite::http;
 
 struct SimConnector;
@@ -69,9 +69,9 @@ fn one_response(
     let mut message = tc.draw(openai::wire_assistant_message());
     message.stop_reason = StopReason::Stop;
     message.error_message = None;
-    message
-        .content
-        .retain(|b| !matches!(b, heiko_ai::message::AssistantBlock::ToolCall(_)));
+    message.content.retain(|b| {
+        !matches!(b, heiko_ai::message::AssistantBlock::ToolCall(_))
+    });
     message.response_id = Some("resp_1".into());
     message.usage = usage;
     let fake = FakeOpenAi::new(vec![Reply::Respond {
@@ -361,9 +361,9 @@ fn the_first_turn_continues_from_the_warm_up(tc: TestCase) {
     let mut message = tc.draw(openai::wire_assistant_message());
     message.stop_reason = StopReason::Stop;
     message.error_message = None;
-    message
-        .content
-        .retain(|b| !matches!(b, heiko_ai::message::AssistantBlock::ToolCall(_)));
+    message.content.retain(|b| {
+        !matches!(b, heiko_ai::message::AssistantBlock::ToolCall(_))
+    });
     message.response_id = Some("resp_1".into());
     let mut warm = tc.draw(openai::wire_assistant_message());
     warm.content.clear();
@@ -461,9 +461,9 @@ fn llm_trait_streams_the_response(tc: TestCase) {
     let mut message = tc.draw(openai::wire_assistant_message());
     message.stop_reason = StopReason::Stop;
     message.error_message = None;
-    message
-        .content
-        .retain(|b| !matches!(b, heiko_ai::message::AssistantBlock::ToolCall(_)));
+    message.content.retain(|b| {
+        !matches!(b, heiko_ai::message::AssistantBlock::ToolCall(_))
+    });
     message.response_id = Some("resp_1".into());
     let fake = FakeOpenAi::new(vec![Reply::Respond {
         frames: openai::draw_response_frames(&tc, &message),

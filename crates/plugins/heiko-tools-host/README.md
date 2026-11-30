@@ -19,13 +19,13 @@ access.
 | `read`, `edit`, ...      | One module per tool: `Read`, `Edit`, `Write`, `Grep`, `Find`, `Ls`        |
 | `exec`                   | `ExecCommand`, `WriteStdin`, and the `Processes` they share; `Cleaner`    |
 | `artifact_read`          | `ArtifactRead`, the nested `artifact_read` tool over granted artifacts    |
-| `artifact_grant`         | `publish_artifact`, plus the grant shapes re-exported from `heiko-tools`    |
+| `artifact_grant`         | `publish_artifact`, plus the grant shapes re-exported from `heiko-tools`  |
 | `truncate`               | `truncate_head`, `truncate_tail`, `truncate_line` and the shared limits   |
 | `lock`                   | Process-wide per-path locks that `edit` and `write` hold                  |
 | `image`                  | Image detection and resizing for `read`                                   |
 | `errno`                  | I/O errors written as Node prints them, as models saw them from pi        |
-| `details`                | Re-export of `heiko_tools::details`, the `ls` listing shape                 |
-| `ToolsHost`              | heiko-tools' `HostHalf`, for heiko's plugin registry                          |
+| `details`                | Re-export of `heiko_tools::details`, the `ls` listing shape               |
+| `ToolsHost`              | heiko-tools' `HostHalf`, for heiko's plugin registry                      |
 | `SearchError`, `ABORTED` | A search whose glob or pattern does not parse; the cancelled-call message |
 
 `CodingTools` has builder methods: `only(&[Tool])` and `without(Tool)`

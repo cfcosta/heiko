@@ -503,10 +503,7 @@ pub enum Node {
     /// A small map: nodes at fractions of a box `height` rems tall,
     /// joined by `edges` of node ids.
     Graph {
-        #[serde(
-            default = "default_graph_height",
-            deserialize_with = "finite"
-        )]
+        #[serde(default = "default_graph_height", deserialize_with = "finite")]
         height: f32,
         #[serde(default)]
         nodes: Vec<GraphNode>,
@@ -1478,10 +1475,7 @@ mod tests {
             ("toggle", &[("key", Text), ("label", MaybeText)]),
             ("choice", &[("key", Text), ("args", Any)]),
             ("field", &[("key", Text)]),
-            (
-                "ticks",
-                &[("lit", Count), ("total", Count), ("tone", Ink)],
-            ),
+            ("ticks", &[("lit", Count), ("total", Count), ("tone", Ink)]),
             ("mark", &[("count", Count)]),
             ("stamp", &[("label", Text), ("tone", Ink)]),
             (
@@ -1539,9 +1533,9 @@ mod tests {
                 Field::Tone => json!(
                     ["neutral", "good", "warn", "bad", "info", "loud"][pick(5)]
                 ),
-                Field::Ink => json!(
-                    ["neutral", "teal", "bright", "bad", "loud"][pick(4)]
-                ),
+                Field::Ink => {
+                    json!(["neutral", "teal", "bright", "bad", "loud"][pick(4)])
+                }
                 Field::Children => children(tc),
                 Field::Rows => {
                     let rows = pick(2);

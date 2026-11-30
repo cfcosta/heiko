@@ -12,16 +12,16 @@ uses.
 | Item                        | What it is                                                       |
 | --------------------------- | ---------------------------------------------------------------- |
 | `LuauPluginsHost`           | The `HostHalf` the app registers: the plugins for each run       |
-| `agent::LuauPlugins`        | The run's active Luau plugins, as one heiko-agent `Plugin`         |
+| `agent::LuauPlugins`        | The run's active Luau plugins, as one heiko-agent `Plugin`       |
 | `agent::Active`             | A loaded plugin with the person's settings                       |
-| `runtime::Files`            | A package: `heiko.toml`, `src/`, `tests/`, README                  |
+| `runtime::Files`            | A package: `heiko.toml`, `src/`, `tests/`, README                |
 | `runtime::load`             | Reads what a folder declares, in a fresh VM, and checks it       |
 | `runtime::Loaded`           | A checked plugin: `call` runs a hook, `test` runs its tests      |
 | `runtime::Hook`             | A hook as the host calls it, with its time limit (`Hook::limit`) |
-| `runtime::Reach`, `NoReach` | What a hook may reach beyond its VM: tools, the decider                  |
+| `runtime::Reach`, `NoReach` | What a hook may reach beyond its VM: tools, the decider          |
 | `registry::Registry`        | The active plugins, read from the repository's trunk             |
 | `testing::PluginTesting`    | Adds the `plugin_test` tool to a run                             |
-| `skill`                     | The `heiko-plugins` skill: `render`, `install`, `EXAMPLES`         |
+| `skill`                     | The `heiko-plugins` skill: `render`, `install`, `EXAMPLES`       |
 | `rewrite`                   | A context rewrite from what a plugin keeps and inserts           |
 | `slots`                     | The slots Luau plugins fill: title, notify, compaction, forge    |
 | `parity`                    | How a Luau plugin reaches each seam, slot, point and service     |

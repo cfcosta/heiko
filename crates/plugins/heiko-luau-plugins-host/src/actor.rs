@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use heiko_luau::value::{from_lua, to_lua};
 use mlua::{
     Function,
     Lua,
@@ -32,7 +33,6 @@ use mlua::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use heiko_luau::value::{from_lua, to_lua};
 use tokio_util::sync::CancellationToken;
 
 use crate::runtime::Modules;
@@ -293,8 +293,7 @@ impl Actor {
             guard.disarm();
             loaded
         })();
-        let actor =
-            made.map_err(|error| heiko_luau::error_text(&error))?;
+        let actor = made.map_err(|error| heiko_luau::error_text(&error))?;
         Ok(Self {
             lua,
             actor,
@@ -345,10 +344,7 @@ impl Actor {
                 _ => format!("it ran past its {} ms", limit.as_millis()),
             };
             let mut ended = BTreeMap::new();
-            ended.insert(
-                message.id().to_owned(),
-                Ended::Error { error: err },
-            );
+            ended.insert(message.id().to_owned(), Ended::Error { error: err });
             return Ok(Step {
                 model: before.unwrap_or_else(|| json!({})),
                 changed: false,
@@ -454,8 +450,7 @@ impl Actor {
         let result = run();
         heiko_perf::record("luau", &self.name, started.elapsed());
         let tripped = self.guard.disarm();
-        let mapped =
-            result.map_err(|error| heiko_luau::error_text(&error));
+        let mapped = result.map_err(|error| heiko_luau::error_text(&error));
         (mapped, tripped)
     }
 }

@@ -20,13 +20,13 @@
 )]
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode::{
     inference_trace::{self, Attempt, AttemptOutcome, Record, UsageProvenance},
     store,
 };
+use serde_json::{Value, json};
 
 fn owner(id: &str) -> RunId {
     RunId(id.into())

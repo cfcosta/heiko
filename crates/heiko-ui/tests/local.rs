@@ -28,7 +28,6 @@ use std::{
 
 use gpui::{TestAppContext, VisualTestContext};
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -45,6 +44,7 @@ use heiko_vcs_host::{
     ProjectRepo,
     local::{Refusal, State, Step},
 };
+use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{LuauSettings as _, forge::FakeForge};

@@ -26,14 +26,7 @@ use crate::{
     setup::SetupStep,
     theme::PHONE_MAX,
     update::HostUpdate,
-    view::{
-        ChildKind,
-        ChildRun,
-        Ending,
-        Origin,
-        RunUpdate,
-        RunView,
-    },
+    view::{ChildKind, ChildRun, Ending, Origin, RunUpdate, RunView},
 };
 
 /// Tag matching a staged `(Hlc, Option<ClassAState>)` in
@@ -65,9 +58,13 @@ impl ClassAKind {
             {
                 Some(Self::PluginRecord)
             }
-            WorkspaceEvent::CloseRun { run } => Some(Self::CloseRun(run.clone())),
+            WorkspaceEvent::CloseRun { run } => {
+                Some(Self::CloseRun(run.clone()))
+            }
             WorkspaceEvent::Say { run, .. } => Some(Self::Say(run.clone())),
-            WorkspaceEvent::SetDefaultModel { .. } => Some(Self::SetDefaultModel),
+            WorkspaceEvent::SetDefaultModel { .. } => {
+                Some(Self::SetDefaultModel)
+            }
             WorkspaceEvent::HideModel { .. } => Some(Self::HideModel),
             WorkspaceEvent::HideRepo { .. } => Some(Self::HideRepo),
             _ => None,
@@ -116,7 +113,8 @@ impl Workspace {
     /// `Outbox` or host `crdt.cbor`), preserving any already-advanced HLC time.
     pub fn set_replica(&mut self, replica: ReplicaId) {
         let last = self.hlc.last();
-        self.hlc = HlcClock::from_last(Hlc::new(last.millis, last.logical, replica));
+        self.hlc =
+            HlcClock::from_last(Hlc::new(last.millis, last.logical, replica));
     }
 
     /// Restores persisted Class A CRDT state and monotonic [`HlcClock`] (e.g.
@@ -572,7 +570,11 @@ impl Workspace {
 
     /// Shows `runs` in place of the ones shown, as a host that
     /// reconnected has them; the screen stays if its run is still there.
-    pub(super) fn replace_runs(&mut self, runs: Vec<RunView>, cx: &mut Context<Self>) {
+    pub(super) fn replace_runs(
+        &mut self,
+        runs: Vec<RunView>,
+        cx: &mut Context<Self>,
+    ) {
         self.runs = runs;
         let live: std::collections::HashSet<&RunId> =
             self.runs.iter().map(|run| &run.id).collect();

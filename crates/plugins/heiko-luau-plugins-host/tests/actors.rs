@@ -195,11 +195,11 @@ mod host {
 
     use std::time::Duration;
 
-    use serde_json::{Value, json};
     use heiko_luau_plugins_host::{
         actor::{Actor, Ended, Message},
         runtime::Files,
     };
+    use serde_json::{Value, json};
 
     fn actor(source: &str) -> Actor {
         let files = Files {
@@ -311,8 +311,7 @@ mod mailbox {
     use std::{sync::Arc, time::Duration};
 
     use async_trait::async_trait;
-    use serde_json::json;
-    use heiko_decide::{Decider, DecideError, Request, Response};
+    use heiko_decide::{DecideError, Decider, Request, Response};
     use heiko_luau_plugins_host::{
         actor::{Actor, Ended},
         mailbox::{KeepNothing, Mailbox},
@@ -320,6 +319,7 @@ mod mailbox {
         store::{Fuse, Kv},
     };
     use heiko_testing::block_on_io;
+    use serde_json::json;
     use tokio::sync::{Mutex, Notify};
     use tokio_util::sync::CancellationToken;
 
@@ -361,7 +361,10 @@ return heiko.plugin({
 
     #[async_trait]
     impl Decider for Held {
-        async fn ask(&self, request: &Request) -> Result<Response, DecideError> {
+        async fn ask(
+            &self,
+            request: &Request,
+        ) -> Result<Response, DecideError> {
             if *self.held.lock().await {
                 self.asked.notify_one();
                 self.go.notified().await;
@@ -369,7 +372,12 @@ return heiko.plugin({
             let answers = request
                 .questions
                 .keys()
-                .map(|id| (id.clone(), heiko_decide::Answer::Predicate { predicate: 0.75 }))
+                .map(|id| {
+                    (
+                        id.clone(),
+                        heiko_decide::Answer::Predicate { predicate: 0.75 },
+                    )
+                })
                 .collect();
             Ok(heiko_decide::fake::response(answers, request))
         }
@@ -539,7 +547,10 @@ return heiko.plugin({
 
     #[async_trait]
     impl heiko_luau_plugins_host::mailbox::Keep for Journal {
-        async fn taken(&self, message: &heiko_luau_plugins_host::actor::Message) {
+        async fn taken(
+            &self,
+            message: &heiko_luau_plugins_host::actor::Message,
+        ) {
             self.log.lock().unwrap().push(message.clone());
         }
         async fn quiet(&self, model: &serde_json::Value) {
@@ -723,7 +734,10 @@ return heiko.plugin({
     /// quiet model must yield the exact same live model and waiting commands.
     struct MailboxReplayMachine {
         runtime: tokio::runtime::Runtime,
-        modules: std::collections::BTreeMap<String, heiko_codemode::modules::Definition>,
+        modules: std::collections::BTreeMap<
+            String,
+            heiko_codemode::modules::Definition,
+        >,
         decide: Arc<Held>,
         executor: Arc<Executor>,
         journal: Arc<Journal>,
@@ -826,7 +840,8 @@ return heiko.plugin({
         fn answer_waiting(&mut self, tc: hegel::TestCase) {
             use hegel::generators as gs;
             use heiko_luau_plugins_host::actor::Answer;
-            let waiting = self.runtime.block_on(self.mailbox.waiting()).unwrap();
+            let waiting =
+                self.runtime.block_on(self.mailbox.waiting()).unwrap();
             tc.assume(!waiting.is_empty());
             let ids: Vec<String> = waiting.keys().cloned().collect();
             let id = tc.draw(gs::sampled_from(ids));
@@ -839,10 +854,12 @@ return heiko.plugin({
                 Answer::failed("no answer")
             };
             self.runtime
-                .block_on(
-                    self.mailbox
-                        .answer(&id, answer, &self.executor, LIMIT),
-                )
+                .block_on(self.mailbox.answer(
+                    &id,
+                    answer,
+                    &self.executor,
+                    LIMIT,
+                ))
                 .unwrap();
         }
 
@@ -874,13 +891,9 @@ return heiko.plugin({
                 .clone()
                 .unwrap_or(json!({}));
             let actor = Actor::new(&self.modules, "plugin", &quiet).unwrap();
-            let again = Mailbox::replayed(
-                actor,
-                &log,
-                Arc::new(KeepNothing),
-                LIMIT,
-            )
-            .unwrap();
+            let again =
+                Mailbox::replayed(actor, &log, Arc::new(KeepNothing), LIMIT)
+                    .unwrap();
             self.runtime.block_on(async {
                 assert_eq!(
                     again.model().await.unwrap(),
@@ -923,10 +936,7 @@ return heiko.plugin({
     #[test]
     fn a_cancel_after_its_hook_ended_is_not_replayed() {
         replays_as_it_went(vec![
-            Op::Start {
-                n: 0,
-                twice: false,
-            },
+            Op::Start { n: 0, twice: false },
             Op::Answer {
                 pick: 0,
                 ok: false,
@@ -1025,9 +1035,13 @@ return heiko.plugin({
                 let quiet =
                     journal.quiet.lock().unwrap().clone().unwrap_or(json!({}));
                 let actor = Actor::new(&modules, "plugin", &quiet).unwrap();
-                let again =
-                    Mailbox::replayed(actor, &log, Arc::new(KeepNothing), LIMIT)
-                        .unwrap();
+                let again = Mailbox::replayed(
+                    actor,
+                    &log,
+                    Arc::new(KeepNothing),
+                    LIMIT,
+                )
+                .unwrap();
                 assert_eq!(
                     again.model().await.unwrap(),
                     mailbox.model().await.unwrap(),
@@ -1266,11 +1280,8 @@ return heiko.plugin({{
                 go: Notify::new(),
                 held: Mutex::new(false),
             });
-            let executor = Executor::new(
-                &loaded,
-                &context,
-                Arc::new(WithDecider(decide)),
-            );
+            let executor =
+                Executor::new(&loaded, &context, Arc::new(WithDecider(decide)));
             let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
             let mailbox = Mailbox::new(actor, Arc::new(KeepNothing));
             let ended = tokio::time::timeout(
@@ -1287,7 +1298,12 @@ return heiko.plugin({{
             )
             .await
             .expect("non-store heiko.all must not deadlock on held store lock");
-            assert_eq!(ended, Ended::Value { value: json!(count) });
+            assert_eq!(
+                ended,
+                Ended::Value {
+                    value: json!(count)
+                }
+            );
 
             // Fan-out above cap must fail cleanly.
             let over = mailbox
@@ -1414,6 +1430,7 @@ return heiko.plugin({
     #[test]
     fn draw_env_updates_between_steps_and_cancel_aborts_spinning_step() {
         use std::sync::atomic::{AtomicU32, Ordering};
+
         use heiko_luau_plugins_host::mailbox::Keep;
 
         #[derive(Default)]
@@ -1599,10 +1616,8 @@ return heiko.plugin({{
                 LIMIT,
             )
             .unwrap();
-        let waited = step
-            .waits
-            .get("m1")
-            .expect("cmd.tool must await a command");
+        let waited =
+            step.waits.get("m1").expect("cmd.tool must await a command");
         assert_eq!(waited.op, "tool_call");
         assert_eq!(waited.args["name"], json!(name));
         assert_eq!(waited.args["args"], json!({ "key": "secret" }));
@@ -1655,10 +1670,7 @@ return heiko.plugin({{
             Request as DecideRequest,
             Response as DecideResponse,
         };
-        use heiko_luau_plugins_host::{
-            registry::Registry,
-            runtime::Manifest,
-        };
+        use heiko_luau_plugins_host::{registry::Registry, runtime::Manifest};
 
         struct ConstantDecider;
         #[async_trait]
@@ -1683,7 +1695,11 @@ return heiko.plugin({{
         let uses_files: bool = tc.draw(gs::booleans());
         let hook_kind: u8 = tc.draw(gs::integers().min_value(0).max_value(3));
 
-        let files_clause = if uses_files { r#"{"repository"}"# } else { "{}" };
+        let files_clause = if uses_files {
+            r#"{"repository"}"#
+        } else {
+            "{}"
+        };
         let source = format!(
             r#"
 local heiko = require("heiko")

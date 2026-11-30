@@ -63,9 +63,13 @@ pub fn pairing_code(frame: Frame<'_>) -> Option<String> {
             }
         }
         let cut = |level: u8| {
-            read(width, height, |x, y| {
-                if pixel(x, y) < level { 0 } else { 255 }
-            })
+            read(
+                width,
+                height,
+                |x, y| {
+                    if pixel(x, y) < level { 0 } else { 255 }
+                },
+            )
         };
         let (mean, parting) = (mean(&counts), parting(&counts));
         cut(mean).or_else(|| (parting != mean).then(|| cut(parting))?)
@@ -436,8 +440,7 @@ mod tests {
     #[hegel::composite]
     fn histogram(tc: &TestCase) -> [u64; 256] {
         let mut counts = [0u64; 256];
-        let groups =
-            tc.draw(gs::integers::<usize>().min_value(2).max_value(6));
+        let groups = tc.draw(gs::integers::<usize>().min_value(2).max_value(6));
         let mirrored = tc.draw(gs::booleans());
         for _ in 0..groups {
             let level = tc.draw(gs::integers::<u8>());

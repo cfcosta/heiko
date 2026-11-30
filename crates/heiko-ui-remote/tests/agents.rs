@@ -6,7 +6,6 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use serde_json::json;
 use heiko_agent::tool::RunId;
 use heiko_agents::{Agent, Overview, Status, Trigger, TriggerKind};
 use heiko_ui_plugin::{PluginValue, points};
@@ -18,6 +17,7 @@ use heiko_ui_remote::{
     view::{Origin, RunView},
     workspace::WorkspaceEvent,
 };
+use serde_json::json;
 
 const AGENT: &str = "pr-triage";
 const NEW: &str = "deps-watch";
@@ -289,7 +289,9 @@ fn a_tapped_notice_opens_its_agent_once_the_window_knows_it(
 /// Gives this process every plugin heiko comes with, once.
 fn install_plugins() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| heiko_ui_remote::plugins::install(heiko_plugins::plugins()));
+    ONCE.call_once(|| {
+        heiko_ui_remote::plugins::install(heiko_plugins::plugins())
+    });
 }
 
 /// heiko-agents' page `page`.

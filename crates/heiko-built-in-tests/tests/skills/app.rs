@@ -2,9 +2,9 @@
 //! K): the commands it lists, the page `nav` opens, and the folders
 //! `reveal` may show.
 
-use serde_json::json;
 use heiko_luau_plugins_host::{agent::Active, files::Files, runtime::Context};
 use heiko_testing::block_on_io;
+use serde_json::json;
 
 #[test]
 fn the_host_draws_its_commands_page_and_folders() {

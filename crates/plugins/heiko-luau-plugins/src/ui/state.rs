@@ -2,15 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use heiko_ui_plugin::{CardMark, Fold, RunCx};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ui_plugin::{CardMark, Fold, RunCx};
 
 use crate::Record;
 
 /// Log lines a run keeps per plugin, the newest.
 pub(super) const MAX_LOGS: usize = 200;
-
 
 /// What a run's Luau plugins left, by plugin.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -101,7 +100,10 @@ impl Fold for State {
                             );
                         }
                         Some("call") => {
-                            run.dropped(call_id, heiko_ui_plugin::Dropped::Call);
+                            run.dropped(
+                                call_id,
+                                heiko_ui_plugin::Dropped::Call,
+                            );
                         }
                         _ => {}
                     }
@@ -216,4 +218,3 @@ impl State {
         (!lines.is_empty()).then(|| lines.join("; "))
     }
 }
-

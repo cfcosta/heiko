@@ -205,7 +205,11 @@ impl FusedStore {
 
 #[async_trait]
 impl Backend for FusedStore {
-    async fn query(&self, sql: &str, limit: usize) -> heiko_store::Result<Table> {
+    async fn query(
+        &self,
+        sql: &str,
+        limit: usize,
+    ) -> heiko_store::Result<Table> {
         self.inner.query(sql, limit).await
     }
 
@@ -305,7 +309,11 @@ impl Backend for FusedStore {
         self.inner.interrupt_running().await
     }
 
-    async fn set_title(&self, run: &str, title: &str) -> heiko_store::Result<()> {
+    async fn set_title(
+        &self,
+        run: &str,
+        title: &str,
+    ) -> heiko_store::Result<()> {
         self.write("set_title")?;
         self.inner.set_title(run, title).await
     }
@@ -610,9 +618,10 @@ impl Repository for FusedRepository {
         description: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>> {
         match self.fuse.write("commit_folder_on_trunk") {
-            Ok(()) => self
-                .inner
-                .commit_folder_on_trunk(folder, files, description),
+            Ok(()) => {
+                self.inner
+                    .commit_folder_on_trunk(folder, files, description)
+            }
             Err(error) => closed(error),
         }
     }
@@ -849,7 +858,9 @@ impl Life {
             .build()
             .unwrap();
         let fuse = Arc::new(Fuse::default());
-        let raw = runtime.block_on(heiko_store_sqlite::open(disk.db())).unwrap();
+        let raw = runtime
+            .block_on(heiko_store_sqlite::open(disk.db()))
+            .unwrap();
         let store: Store = Arc::new(FusedStore {
             inner: raw.clone(),
             fuse: fuse.clone(),
@@ -2166,10 +2177,7 @@ fn every_write_is_a_place_to_close() {
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap())
-            .collect()
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     for (cut, count) in counts {
         // Walk a small margin past the probed count in case a write order
@@ -2203,7 +2211,9 @@ fn every_write_is_a_place_to_close() {
                         continue;
                     }
                     let at = machine.life.as_ref().unwrap().fuse.blown();
-                    eprintln!("{cut:?}: heiko closed at write {writes}, {at:?}");
+                    eprintln!(
+                        "{cut:?}: heiko closed at write {writes}, {at:?}"
+                    );
                     machine.closed();
                     check(&mut machine);
                     let open: Vec<RunId> = machine

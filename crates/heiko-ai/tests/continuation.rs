@@ -4,12 +4,17 @@
 use std::collections::HashMap;
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Map, Value, json};
-use heiko_ai::ws::proto::continuation::{self, Body, Continuation, RequestKind};
+use heiko_ai::ws::proto::continuation::{
+    self,
+    Body,
+    Continuation,
+    RequestKind,
+};
 use heiko_testing::generators::{
     self,
     lane::{LaneHistory, Turn, item, lane_history},
 };
+use serde_json::{Map, Value, json};
 
 /// A request prepared from a JSON body, as a JSON body again.
 struct Prepared {

@@ -24,9 +24,7 @@ use heiko_agent::{
     },
     tool::{AgentTool, ToolOutput, ToolSource},
 };
-use heiko_ai::{
-    message::{AssistantMessage, Message},
-};
+use heiko_ai::message::{AssistantMessage, Message};
 
 use crate::Seam;
 

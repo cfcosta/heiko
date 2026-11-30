@@ -1,8 +1,8 @@
 //! heiko-direnv's host half (ADR 0030).
 
-use serde_json::Value;
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{HostCx, HostHalf, PluginInfo, RepoCtx, RunCtx};
+use serde_json::Value;
 
 use crate::{Act, DirenvUi, RepoData, Settings, host::Host};
 

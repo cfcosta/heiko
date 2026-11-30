@@ -59,7 +59,9 @@ impl Workspace {
         let round: HashSet<RunId> = main.items[since..]
             .iter()
             .filter_map(|item| match item {
-                Item::Tool(card) if card.tool == heiko_ui_plugin::vcs::SPAWN => {
+                Item::Tool(card)
+                    if card.tool == heiko_ui_plugin::vcs::SPAWN =>
+                {
                     heiko_ui_plugin::vcs::spawned(&card.data)
                 }
                 _ => None,

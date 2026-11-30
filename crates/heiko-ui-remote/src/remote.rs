@@ -501,7 +501,9 @@ fn arrive(
                         state,
                         PhoneUp::MerkleProbe {
                             domain,
-                            prefixes: vec![heiko_crdt::merkle::NibblePrefix::root()],
+                            prefixes: vec![
+                                heiko_crdt::merkle::NibblePrefix::root(),
+                            ],
                         },
                     );
                 }

@@ -27,15 +27,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_agent::{plugin::PluginCtx, tool::RunId};
 use heiko_decide::Decider;
+use serde_json::{Value, json};
 
-use crate::{
-    Record,
-    mailbox::Mailbox,
-    runtime::Loaded,
-};
+use crate::{Record, mailbox::Mailbox, runtime::Loaded};
 
 /// Failed hooks a plugin may have in a run before it is turned off.
 pub const MAX_FAILURES: u32 = 3;

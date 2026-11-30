@@ -9,6 +9,9 @@
 
 use std::path::Path;
 
+use heiko_agent::{plugin::Plugin, tool::ToolCtx};
+use heiko_testing::block_on_io as block_on;
+use heiko_vcs_host::{Identity, VcsPlugin};
 use jj_lib::{
     config::{ConfigLayer, ConfigSource, StackedConfig},
     default_backend_factories::{
@@ -20,9 +23,6 @@ use jj_lib::{
     settings::UserSettings,
 };
 use serde_json::json;
-use heiko_agent::{plugin::Plugin, tool::ToolCtx};
-use heiko_testing::block_on_io as block_on;
-use heiko_vcs_host::{Identity, VcsPlugin};
 
 /// Tags the working-copy commit of the workspace at `dir`.
 fn tag_working_copy(dir: &Path) {

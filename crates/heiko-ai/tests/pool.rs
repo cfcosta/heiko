@@ -10,7 +10,6 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_ai::ws::proto::{
     continuation::Body,
     lane::{CONNECTION_LIMIT_REACHED, Event, PREVIOUS_RESPONSE_NOT_FOUND},
@@ -25,6 +24,7 @@ use heiko_ai::ws::proto::{
         PoolError,
     },
 };
+use serde_json::{Value, json};
 
 fn body(n: u64) -> Body {
     with_input(json!([{"type": "message", "text": n.to_string()}]))

@@ -521,7 +521,9 @@ impl Store {
     }
 
     /// Async counterpart to [`Self::accounts`].
-    pub async fn accounts_async(&self) -> Result<Vec<Credentials>, ChatGptError> {
+    pub async fn accounts_async(
+        &self,
+    ) -> Result<Vec<Credentials>, ChatGptError> {
         let dir = self.dir.join("accounts");
         let mut entries = tokio::fs::read_dir(&dir)
             .await
@@ -637,9 +639,8 @@ fn pick_label(
     accounts: &[Credentials],
 ) -> String {
     let base = email.unwrap_or(subject).to_owned();
-    let taken = |label: &str| {
-        accounts.iter().any(|account| account.label == label)
-    };
+    let taken =
+        |label: &str| accounts.iter().any(|account| account.label == label);
     if !taken(&base) {
         return base;
     }

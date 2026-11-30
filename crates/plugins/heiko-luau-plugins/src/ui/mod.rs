@@ -6,7 +6,6 @@
 //! The drawing reads JSON only, so the phone, which runs no Luau, draws
 //! what the computer does.
 
-use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
@@ -32,6 +31,7 @@ use heiko_ui_plugin::{
     step::{Body, Step},
     tree::{Node, Tone},
 };
+use serde_json::{Value, json};
 
 use crate::{
     Act,
@@ -54,28 +54,46 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use embed::rewrite;
-pub use embed::{PAGE_PARAM, REPO_PARAM, embed, embed_app, embed_repo};
-pub use commands::read_command;
-pub use pages::{app_page_link, entry_link, repo_page_link};
-pub use state::{PluginState, State};
-
 use actions::{
-    kernel_action, luau_action, open_own, page_action, page_run, reveal,
-};
-use chrome::{
-    composer_hint, home_lists, models_section, nav_entries, repo_menu,
-    repo_nav_entries, setup_steps,
+    kernel_action,
+    luau_action,
+    open_own,
+    page_action,
+    page_run,
+    reveal,
 };
 #[cfg(test)]
 use chrome::setup_step;
+use chrome::{
+    composer_hint,
+    home_lists,
+    models_section,
+    nav_entries,
+    repo_menu,
+    repo_nav_entries,
+    setup_steps,
+};
+pub use commands::read_command;
 use commands::{command_popover, commands, run_command};
+pub(crate) use embed::rewrite;
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_REPO, allow_card};
+pub use embed::{PAGE_PARAM, REPO_PARAM, embed, embed_app, embed_repo};
+pub use pages::{app_page_link, entry_link, repo_page_link};
 use pages::{page, start_plugin_chat};
 use run::{
-    declared, doing, drawn, first_drawn, on_card, over_step, own_step, pane,
-    plan_field, row, user_message,
+    declared,
+    doing,
+    drawn,
+    first_drawn,
+    on_card,
+    over_step,
+    own_step,
+    pane,
+    plan_field,
+    row,
+    user_message,
 };
+pub use state::{PluginState, State};
 
 /// The page of the person's own plugins, and, with an entry, of one.
 pub const PAGE: &str = "luau-plugins";
@@ -83,11 +101,9 @@ pub const PAGE: &str = "luau-plugins";
 /// The command that writes or changes a plugin.
 const COMMAND: &str = "plugin";
 
-
 /// heiko-luau-plugins with its UI.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LuauPluginsUi;
-
 
 impl UiPlugin for LuauPluginsUi {
     type State = State;
@@ -393,9 +409,7 @@ impl UiPlugin for LuauPluginsUi {
             })
             // What each plugin's `view` draws at the run's places.
             .contribute(points::PANE, |_: &AtRun, view| pane(view.state?))
-            .contribute(points::RUN_DOING, |_: &AtRun, view| {
-                doing(view.state?)
-            })
+            .contribute(points::RUN_DOING, |_: &AtRun, view| doing(view.state?))
             .contribute(points::RUN_BANNER, |_: &AtRun, view| {
                 drawn(view.state?, "banner")
             })
@@ -610,12 +624,9 @@ impl UiPlugin for LuauPluginsUi {
                 chrome::app_run_status(view.data, &at.run.repo).collect()
             })
             // Under each repository, the plugins' entries for it.
-            .contribute_many(
-                points::SIDEBAR_REPO,
-                |at_repo: &AtRepo, view| {
-                    let kept = view.repo(&at_repo.repo);
-                    repo_nav_entries(view.data, kept, &at_repo.repo).collect()
-                },
-            )
+            .contribute_many(points::SIDEBAR_REPO, |at_repo: &AtRepo, view| {
+                let kept = view.repo(&at_repo.repo);
+                repo_nav_entries(view.data, kept, &at_repo.repo).collect()
+            })
     }
 }

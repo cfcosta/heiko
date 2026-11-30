@@ -11,18 +11,18 @@ the page and the cards without linking the MCP client.
 | Item                   | What it is                                                       |
 | ---------------------- | ---------------------------------------------------------------- |
 | `McpUi`                | The `UiPlugin`: Servers page, tool cards, sidebar row, commands  |
-| `NAME`                 | The plugin's name, `heiko-mcp`                                     |
+| `NAME`                 | The plugin's name, `heiko-mcp`                                   |
 | `config`               | The `mcpServers` format, its checks, and where servers come from |
 | `config::McpConfig`    | One file's servers: `parse`, `from_value`, `to_json`             |
 | `config::ServerConfig` | One validated entry, with its `Transport` and `Exposure`         |
-| `config::Sources`      | Every server heiko would run, merged, with errors and approvals    |
+| `config::Sources`      | Every server heiko would run, merged, with errors and approvals  |
 | `config::Settings`     | The page's servers, approved repository servers, servers off     |
 | `names`                | `mcp__<server>__<tool>` names: `tool_names`, `namespace`         |
 | `prompts`              | Prompts as `/mcp__<server>__<prompt> key=value` commands         |
 | `info`                 | What a server lists: tool `Annotations`, resources, prompts      |
 | `ui::Servers`          | The page's data: `ServerRow`, `ToolRow`, `PendingRow`, ...       |
 | `ui::Act`              | What a page action asks the host                                 |
-| `demo`                 | Sample servers for heiko-ui's demo (feature `demo`)                |
+| `demo`                 | Sample servers for heiko-ui's demo (feature `demo`)              |
 
 Servers come from three places, merged in this order: the user's
 `~/.config/heiko/mcp.json` (`config::USER_FILE`), the plugin's settings,
@@ -69,8 +69,8 @@ kept.
 
 ## Features
 
-| Feature | What it adds                                                      |
-| ------- | ----------------------------------------------------------------- |
+| Feature | What it adds                                                        |
+| ------- | ------------------------------------------------------------------- |
 | `demo`  | `demo::servers`, the servers heiko-ui's demo shows. Off by default. |
 
 ## Testing

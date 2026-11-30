@@ -1899,8 +1899,8 @@ fn sign_in_saved(
         scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
         saved_at: String::new(),
     };
-    let store =
-        heiko_ai::chatgpt::Store::open(credentials.dir.join("chatgpt")).unwrap();
+    let store = heiko_ai::chatgpt::Store::open(credentials.dir.join("chatgpt"))
+        .unwrap();
     store.save(&record).unwrap();
     store.set_active(&record.id()).unwrap();
     record.id()
@@ -2938,7 +2938,8 @@ impl heiko_agent::tool::AgentTool for ProbeHttp {
         &self,
         _args: serde_json::Value,
         ctx: heiko_agent::tool::ToolCtx,
-    ) -> Result<heiko_agent::tool::ToolOutput, heiko_agent::error::ToolError> {
+    ) -> Result<heiko_agent::tool::ToolOutput, heiko_agent::error::ToolError>
+    {
         // Nothing listens on port 1: the call fails either way, and how
         // says whether the run has `http`.
         let came = match ctx

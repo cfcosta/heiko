@@ -1,17 +1,14 @@
 //! Run-level UI projections drawn from each Luau plugin's folded state.
 
-use serde_json::Value;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     RowNote,
     step::{Body, Step},
     tree::Node,
 };
+use serde_json::Value;
 
-use super::{
-    State,
-    embed::embed,
-};
+use super::{State, embed::embed};
 use crate::{Overview, ToolSpec};
 
 /// What every plugin on in the run drew as `key` of its view, each in
@@ -101,7 +98,10 @@ pub(super) fn pane(state: &State) -> Option<heiko_ui_plugin::points::PaneView> {
 }
 
 /// How the active plugin that adds the tool `tool` declares it.
-pub(super) fn declared<'a>(overview: &'a Overview, tool: &str) -> Option<&'a ToolSpec> {
+pub(super) fn declared<'a>(
+    overview: &'a Overview,
+    tool: &str,
+) -> Option<&'a ToolSpec> {
     overview
         .plugins
         .iter()
@@ -130,7 +130,11 @@ pub(super) fn own_step(value: &Value, plugin: &str) -> Step {
 /// action, waits, line } }`, live; `action = false` takes the step's
 /// own away, and `line = false` leaves the call no line. None when no
 /// view says anything of it.
-pub(super) fn over_step(state: &State, call_id: &str, step: &mut Step) -> Option<()> {
+pub(super) fn over_step(
+    state: &State,
+    call_id: &str,
+    step: &mut Step,
+) -> Option<()> {
     state
         .plugins
         .iter()
@@ -167,7 +171,11 @@ pub(super) fn over_step(state: &State, call_id: &str, step: &mut Step) -> Option
         })
 }
 
-pub(super) fn on_card(state: &State, call_id: &str, place: &str) -> Option<Node> {
+pub(super) fn on_card(
+    state: &State,
+    call_id: &str,
+    place: &str,
+) -> Option<Node> {
     let mut trees: Vec<Node> = state
         .plugins
         .iter()

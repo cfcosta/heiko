@@ -12,8 +12,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use heiko_agent::tool::{AgentTool, ToolCtx};
 use heiko_ai::message::InputBlock;
 use heiko_codemode::store::Snapshot;
@@ -29,6 +27,8 @@ use heiko_codemode_host::{
     run,
 };
 use heiko_tools_host::{grep::Grep, path::Root, read::Read};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::fixtures::{self, Fixture};
 

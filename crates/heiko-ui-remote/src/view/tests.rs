@@ -2,14 +2,15 @@
 mod cases {
     use std::sync::Arc;
 
+    use heiko_agent::{
+        event::{RunEvent, StopReason},
+        plugin::Trigger,
+        tool::{RunId, ToolOutput},
+    };
+    use heiko_ai::message::{Message, Usage, UsageCost};
     use serde_json::json;
-    use heiko_ai::message::{Usage, UsageCost};
 
     use super::super::*;
-    use heiko_agent::event::{RunEvent, StopReason};
-    use heiko_agent::plugin::Trigger;
-    use heiko_agent::tool::{RunId, ToolOutput};
-    use heiko_ai::message::Message;
 
     fn run() -> RunId {
         RunId(Arc::from("r1"))
@@ -112,7 +113,10 @@ mod cases {
         };
         let cut = card.cut.clone().unwrap();
         assert_eq!(cut.label(), "kept 212 of 4,810 lines · 12k → 900 tokens");
-        assert_eq!(cut.archive, "/data/heiko/repos/app/archive/heiko-output-1.txt");
+        assert_eq!(
+            cut.archive,
+            "/data/heiko/repos/app/archive/heiko-output-1.txt"
+        );
         assert_eq!(card.dropped, None);
 
         // The decider looked, but the result stayed: nothing to say on the card.

@@ -30,26 +30,26 @@ and ticks.
 
 ## Components
 
-| What                | Components                                                                                         |
-| ------------------- | -------------------------------------------------------------------------------------------------- |
-| Rules and sections  | `rule` (a hairline), `heavy_rule`, `section_header` (a title in the display face over the rule)    |
-| Text                | `text`, `mono`, `title`, `screen_title`, `lead`, `heading`, `label`, `big_figure`, `stat`, `empty` |
-| The primary action  | `primary_block` with `BlockSize::{Small, Medium, Large}`: a blue block over a pink offset          |
-| Other actions       | `link_action` (an underlined word), `text_link`, `link`, `hot_action` (one that needs the person)  |
-| Buttons             | `button` and `big_button` with `ButtonKind`, `square_button`, `icon_button`                        |
-| State               | `mark` and `counted_mark` with `State` (working, asks, failing, met, limit, cap, idle)             |
-| Stamps              | `stamp`, `stamp_in`: a word or two in mono, outlined: `exit 0`, `queued`                           |
-| Squares             | `square` with `SquareStyle::{Quiet, Outlined, Filled}`: a step, a check, a place in a queue        |
-| Slips               | `slip`, `dashed_slip`, `slip_in`: a note or an id on an outlined label over an offset              |
-| Quantities          | `ticks`, `marked_ticks` (thresholds in white), `colored_ticks`, `bar` (a share as ticks)           |
-| Names and values    | `chip` (a word the person can change), `tag`, `key_values`, `repo_mark`, `unread_count`            |
-| Blocks              | `card` and `panel` (under a hairline, no fill or outline), `band` (a result's flat plane), `rail`  |
-| The brand           | `wordmark` (並行 and heiko, overprinted), `logo` (並 alone)                                        |
-| News and dialogs    | `notice`, `note` with `NoteHead` (a plugin's note), `dialog`, `modal`, `tile`                      |
-| Inputs              | `field`, `switch`, `checkbox`, `hints`, `key_hint`                                                 |
-| A reply's blocks    | `table`, `weighted_table`, `code_block`, `numbered_code_block`, `marked_line`, `quote`, `list_item`, `md_heading` |
-| Screens             | `screen`, `phone_body`, `qr_code`, `icon`, `dot`, `live_dot`, `status_mark`                        |
-| Surfaces            | The `Material` trait on any element: `printed` (the offset), `pressed`, `chrome`, `lifted`, `sunk` |
+| What               | Components                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Rules and sections | `rule` (a hairline), `heavy_rule`, `section_header` (a title in the display face over the rule)                   |
+| Text               | `text`, `mono`, `title`, `screen_title`, `lead`, `heading`, `label`, `big_figure`, `stat`, `empty`                |
+| The primary action | `primary_block` with `BlockSize::{Small, Medium, Large}`: a blue block over a pink offset                         |
+| Other actions      | `link_action` (an underlined word), `text_link`, `link`, `hot_action` (one that needs the person)                 |
+| Buttons            | `button` and `big_button` with `ButtonKind`, `square_button`, `icon_button`                                       |
+| State              | `mark` and `counted_mark` with `State` (working, asks, failing, met, limit, cap, idle)                            |
+| Stamps             | `stamp`, `stamp_in`: a word or two in mono, outlined: `exit 0`, `queued`                                          |
+| Squares            | `square` with `SquareStyle::{Quiet, Outlined, Filled}`: a step, a check, a place in a queue                       |
+| Slips              | `slip`, `dashed_slip`, `slip_in`: a note or an id on an outlined label over an offset                             |
+| Quantities         | `ticks`, `marked_ticks` (thresholds in white), `colored_ticks`, `bar` (a share as ticks)                          |
+| Names and values   | `chip` (a word the person can change), `tag`, `key_values`, `repo_mark`, `unread_count`                           |
+| Blocks             | `card` and `panel` (under a hairline, no fill or outline), `band` (a result's flat plane), `rail`                 |
+| The brand          | `wordmark` (並行 and heiko, overprinted), `logo` (並 alone)                                                       |
+| News and dialogs   | `notice`, `note` with `NoteHead` (a plugin's note), `dialog`, `modal`, `tile`                                     |
+| Inputs             | `field`, `switch`, `checkbox`, `hints`, `key_hint`                                                                |
+| A reply's blocks   | `table`, `weighted_table`, `code_block`, `numbered_code_block`, `marked_line`, `quote`, `list_item`, `md_heading` |
+| Screens            | `screen`, `phone_body`, `qr_code`, `icon`, `dot`, `live_dot`, `status_mark`                                       |
+| Surfaces           | The `Material` trait on any element: `printed` (the offset), `pressed`, `chrome`, `lifted`, `sunk`                |
 
 - Use `primary_block` once or twice a screen, for its main action, and
   `link_action` for the rest.

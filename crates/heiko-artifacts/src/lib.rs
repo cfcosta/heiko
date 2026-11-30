@@ -530,7 +530,8 @@ impl PublicationLock {
                 Ok(()) => return Ok(Self(file)),
                 Err(std::fs::TryLockError::WouldBlock) => {
                     std::thread::sleep(delay);
-                    delay = (delay * 2).min(std::time::Duration::from_millis(10));
+                    delay =
+                        (delay * 2).min(std::time::Duration::from_millis(10));
                 }
                 Err(std::fs::TryLockError::Error(error)) => {
                     return Err(Error::Io(error));

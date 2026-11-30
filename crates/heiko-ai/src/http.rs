@@ -756,9 +756,7 @@ mod tests {
     /// in its name or value) is refused, so nothing in it can add a
     /// header of its own.
     #[hegel::test(test_cases = 300)]
-    fn a_request_head_has_exactly_the_lines_it_was_given(
-        tc: hegel::TestCase,
-    ) {
+    fn a_request_head_has_exactly_the_lines_it_was_given(tc: hegel::TestCase) {
         use hegel::generators as gs;
         let headers = tc.draw(gs::vecs(header_pair()).max_size(4));
         let post = tc.draw(gs::booleans());
@@ -772,8 +770,7 @@ mod tests {
         for (name, value) in &headers {
             request = request.header(name, value);
         }
-        let breaks =
-            |text: &String| text.contains('\r') || text.contains('\n');
+        let breaks = |text: &String| text.contains('\r') || text.contains('\n');
         let broken = headers
             .iter()
             .any(|(name, value)| breaks(name) || breaks(value));

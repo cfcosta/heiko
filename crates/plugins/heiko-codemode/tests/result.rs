@@ -11,7 +11,6 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _, PrintableGenerator},
 };
-use serde_json::{Value, json};
 use heiko_agent::output::estimate_tokens;
 use heiko_codemode::{
     image::Image,
@@ -25,6 +24,7 @@ use heiko_codemode::{
         preview,
     },
 };
+use serde_json::{Value, json};
 
 /// Text with multi-byte characters, so cuts can land inside one.
 fn text(max: usize) -> impl PrintableGenerator<String> {

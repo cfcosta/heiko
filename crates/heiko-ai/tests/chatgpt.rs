@@ -4,7 +4,6 @@
 
 use std::{future::Future, path::PathBuf, time::Duration};
 
-use serde_json::json;
 use heiko_ai::chatgpt::{
     AccountId,
     AccountStatus,
@@ -24,6 +23,7 @@ use heiko_testing::fake_chatgpt::{
     IdTokenFault,
     SimDialer,
 };
+use serde_json::json;
 
 type Client = ChatGpt<SimDialer>;
 

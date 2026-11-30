@@ -1,8 +1,8 @@
 //! Plugin state folding (`RunCx` implementation) and `RunView::{fold, restate}`.
 
+use heiko_ui_plugin::PluginValue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use heiko_ui_plugin::PluginValue;
 
 use super::{CardMark, Dropped, Item, OutputCut, RunView, ToolState};
 

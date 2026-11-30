@@ -36,7 +36,7 @@ Its rules are in
 
 | Item               | What it is                                             |
 | ------------------ | ------------------------------------------------------ |
-| `NAME`             | `"heiko-fast-compaction"`                                |
+| `NAME`             | `"heiko-fast-compaction"`                              |
 | `FILES`            | The Luau files, by their paths in its folder           |
 | `HEADER`           | The first line of a pruned output                      |
 | `DEMO_DECLARATION` | What it declares, as the demo lists it, as JSON        |

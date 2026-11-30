@@ -351,9 +351,9 @@ pub struct Rewrite {
   and fast pruning its ledger. No plugin heiko comes with reads
   `last_rewrite` now.
 - **Events.** `ContextRewritten { run, plugin, tokens_before,
-tokens_after, trigger }` marks each rewrite.
+  tokens_after, trigger }` marks each rewrite.
 - **Idle compaction.** `Resumed::compact_idle(request, store, events,
-cancel)` offers a finished run's transcript for a rewrite with
+  cancel)` offers a finished run's transcript for a rewrite with
   `Trigger::Idle`, and stops. `request` is the settings the run's last
   request went with (`Outcome::request`): the session opens with them,
   so a summary asked in `ContextView::conversation` reads the cache
@@ -628,7 +628,7 @@ heiko-luau-plugins the plugins repository.
 - **Values.** The interface keeps a plugin's state, data and settings
   as `PluginValue`: its own type once read, JSON only on the wire.
 - **Agent commands' environment.** `HostHalf::launcher(host, repo,
-settings)` gives what commands in a repository start through: a
+  settings)` gives what commands in a repository start through: a
   `heiko_agent::launch::Launcher`, which answers, for a directory, the
   words to put before the program and the variables to set (`Launch`),
   and may wait first (an environment loading). The host joins every
@@ -883,10 +883,10 @@ nothing to compile. `plugins/examples/` holds the worked plugins and agents
 the `heiko-plugins` and `heiko-agents` skills teach, read as the skills install;
 no package lives under `crates/`.
 
-| Command                                             | What it does                                                         |
-| --------------------------------------------------- | -------------------------------------------------------------------- |
+| Command                                               | What it does                                                         |
+| ----------------------------------------------------- | -------------------------------------------------------------------- |
 | `heiko-plugin new <name>`                             | Writes a package that loads and passes its tests                     |
-| `heiko-plugin new --built-in heiko-<name>`              | The same under the checkout's `plugins/`, listed in `built-in.toml`  |
+| `heiko-plugin new --built-in heiko-<name>`            | The same under the checkout's `plugins/`, listed in `built-in.toml`  |
 | `heiko-plugin test [<folder>...]`                     | Its cases, properties, fixtures and loops (`t.fixture`, `t.loop`)    |
 | `heiko-plugin test --bless [<folder>...]`             | Writes the fixtures anew from what the plugins make                  |
 | `heiko-plugin test --watch [<folder>...]`             | Runs them again each time a package changes                          |

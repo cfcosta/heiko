@@ -48,7 +48,6 @@ use std::{
 
 use common::merge::*;
 use hegel::{TestCase, generators as gs};
-use serde_json::{Value, json};
 use heiko_agent::{
     plugin::Plugin,
     tool::{AgentTool, ToolCtx},
@@ -63,6 +62,7 @@ use heiko_vcs_host::{
     Vcs,
     VcsPlugin,
 };
+use serde_json::{Value, json};
 
 use crate::common;
 
@@ -1589,8 +1589,9 @@ fn a_restored_conflict_is_nothing_to_commit() {
     chat.ok("vcs_restore", json!({ "paths": ["dir/c.txt"] }));
     let (_, status) = chat.ok("vcs_status", json!({}));
     assert_eq!(status["changes"], json!([]), "{status}");
-    let turn = block_on(chat.vcs.commit_all("heiko: the end", run_head("chat")))
-        .unwrap();
+    let turn =
+        block_on(chat.vcs.commit_all("heiko: the end", run_head("chat")))
+            .unwrap();
     assert!(!turn.changed, "nothing to commit, yet it committed");
 }
 

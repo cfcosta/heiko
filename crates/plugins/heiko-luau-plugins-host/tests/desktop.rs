@@ -12,12 +12,12 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use serde_json::json;
 use heiko_luau_plugins_host::{
     desktop::{DesktopReach, Opened},
     runtime::{Context, Files, Hook, NoReach, load},
 };
 use heiko_testing::block_on_io;
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 const NOTIFIER: &str = r#"

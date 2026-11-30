@@ -8,7 +8,6 @@
 //! cases" table.
 
 use hegel::{TestCase, generators as gs};
-use serde_json::json;
 use heiko_ai::{
     event::{Accumulator, AssistantEvent, DoneReason, ErrorReason},
     message::{AssistantBlock, StopReason, Usage},
@@ -20,6 +19,7 @@ use heiko_testing::openai::{
     interleave_unknown_frames,
     wire_assistant_message,
 };
+use serde_json::json;
 
 /// Runs `frames` through a fresh processor, checking every event against
 /// the [`Accumulator`] grammar as it goes (the "processor output always

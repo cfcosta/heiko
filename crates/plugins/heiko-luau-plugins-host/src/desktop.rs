@@ -6,10 +6,10 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use heiko_ai::message::Usage;
-use heiko_luau::{ToolCall, ToolEntry, ToolReply};
 use heiko_decide::Decider;
+use heiko_luau::{ToolCall, ToolEntry, ToolReply};
+use serde_json::{Value, json};
 
 use crate::runtime::Reach;
 
@@ -157,8 +157,9 @@ pub fn show(title: String, body: String, opened: Opened) {
         );
         return;
     };
-    let spawned = std::thread::Builder::new().name("heiko-notice".into()).spawn(
-        move || {
+    let spawned = std::thread::Builder::new()
+        .name("heiko-notice".into())
+        .spawn(move || {
             let _guard = guard;
             let shown = notify_rust::Notification::new()
                 .appname("heiko")
@@ -178,11 +179,12 @@ pub fn show(title: String, body: String, opened: Opened) {
                     });
                 }
                 Err(error) => {
-                    eprintln!("heiko-notify: cannot show a notification: {error}")
+                    eprintln!(
+                        "heiko-notify: cannot show a notification: {error}"
+                    )
                 }
             }
-        },
-    );
+        });
     if let Err(error) = spawned {
         eprintln!("heiko-notify: cannot show a notification: {error}");
     }

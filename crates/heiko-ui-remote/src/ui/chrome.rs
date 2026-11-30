@@ -1477,18 +1477,21 @@ pub fn phone_header(
         .when(
             matches!(ws.route, Route::Home) && !ws.draws_remote_views(),
             |bar| {
-            bar.child(
-                div()
-                    .id("phone-add-repo")
-                    .flex_shrink_0()
-                    .ml(sp(2.))
-                    .min_h(rems(2.75))
-                    .flex()
-                    .items_center()
-                    .child(text_link("add repository", Type::SMALL, t))
-                    .on_click(cx.listener(|ws, _, _, cx| ws.pick_repos(cx))),
-            )
-        })
+                bar.child(
+                    div()
+                        .id("phone-add-repo")
+                        .flex_shrink_0()
+                        .ml(sp(2.))
+                        .min_h(rems(2.75))
+                        .flex()
+                        .items_center()
+                        .child(text_link("add repository", Type::SMALL, t))
+                        .on_click(
+                            cx.listener(|ws, _, _, cx| ws.pick_repos(cx)),
+                        ),
+                )
+            },
+        )
 }
 
 /// The phone's home: runs grouped by repository, each group with what

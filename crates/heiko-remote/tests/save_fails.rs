@@ -198,12 +198,7 @@ async fn run(steps: Vec<Step>) {
         writable(dir.path(), !full);
         world.settle(if full { QUIET } else { WAIT }).await;
         let told: Vec<u64> = (1..=world.made)
-            .filter(|id| {
-                !world
-                    .outbox
-                    .pending()
-                    .any(|up| up.id() == Some(*id))
-            })
+            .filter(|id| !world.outbox.pending().any(|up| up.id() == Some(*id)))
             .collect();
         for id in told {
             assert_eq!(
@@ -405,7 +400,9 @@ fn a_hello_not_saved_changes_nothing(tc: TestCase) {
         ]))
         .max_size(8),
     );
-    tokio::runtime::Runtime::new().unwrap().block_on(meet(steps));
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(meet(steps));
 }
 
 /// A phone that pairs while the computer cannot save is not among its

@@ -12,7 +12,7 @@ desktop host is running.
 | Item                          | What it is                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------ |
 | `ToolsUi`                     | The plugin's `UiPlugin`: the cards of the eight tools                          |
-| `ui::NAME`                    | `"heiko-tools"`, the name both halves go by                                      |
+| `ui::NAME`                    | `"heiko-tools"`, the name both halves go by                                    |
 | `ui::State`                   | The fold of the run's artifact grants, the same live and reloaded              |
 | `ui::Action`, `ActionReply`   | What a card asks the host half (a range of a granted artifact), and the answer |
 | `ui::ReadView`                | A `read` card's view of a call: path, range and lines                          |
@@ -55,8 +55,8 @@ A host then gives it its half, in its place, with
 
 ## Features
 
-| Feature    | Default | Effect                                                                                     |
-| ---------- | ------- | ------------------------------------------------------------------------------------------ |
+| Feature    | Default | Effect                                                                                       |
+| ---------- | ------- | -------------------------------------------------------------------------------------------- |
 | `terminal` | off     | Draws command output as a terminal through `heiko-terminal` (libghostty-vt): `ui::term_card` |
 
 Without `terminal`, command cards show the last lines of the output and

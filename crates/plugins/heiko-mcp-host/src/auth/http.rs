@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use heiko_ai::http::tls_config;
 use rmcp::transport::auth::{
     OAuthHttpClient,
     OAuthHttpClientError,
@@ -11,7 +12,6 @@ use rmcp::transport::auth::{
     OAuthHttpRedirectPolicy,
     OAuthHttpRequest,
 };
-use heiko_ai::http::tls_config;
 
 /// The most an OAuth answer may be: metadata, a registration, a token.
 const MAX_BODY: usize = 1024 * 1024;
