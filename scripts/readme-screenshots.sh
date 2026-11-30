@@ -30,15 +30,15 @@ oxipng=$(echo "$tools" | grep -- '-oxipng-' | head -1)/bin/oxipng
 # pushes the card out of view; `--finished` opens the run done.
 shots='
 home               home              7
-run                run               7
-crew               crew              7
+run                run               8
+crew               crew              8
 land               land              7
-land-queue         land-queue        7
+land-queue         land-queue        8
 vcs                log               7  --steps 0
-compare            compare           7
-pull-request       pr                7
+compare            compare           7  --finished
+pull-request       pr                7  --finished
 pushed             pushed            7  --steps 0
-ask                ask               7
+ask                ask               8
 uploads            uploads           7  --steps 0
 agents             agents            7
 agent              agent             7
@@ -50,22 +50,22 @@ memory             memory            7
 constitution       constitution      7
 mcp                mcp               7
 ledger             ledger            12 --finished
-direnv             envrc-consent     7
+direnv             envrc-consent     8
 skill              skill             7  --steps 0
 issues             issues            7  --steps 0
 todo               todo              7  --steps 0
-goal               goal              7
+goal               goal              8
 watcher            watcher-open      7  --finished
-reasoning          note-open         7  --steps 6
+reasoning          note-open         7  --steps 9
 history            history           7
-search             search            7
+search             search            8
 welcome            welcome           7
 model              model             7
 phones             phones            7
-phone-run          run               7  --phone
+phone-run          run               8  --phone
 phone-pair         pair-scan         7  --phone
 phone-agents       agents-home       7  --phone
-phone-ask          ask               7  --phone
+phone-ask          ask               8  --phone
 '
 
 shoot() {
