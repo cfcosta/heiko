@@ -111,32 +111,7 @@ impl Asked {
                 }
                 self.said.push((Some(run.clone()), text.clone(), false));
                 self.ending.remove(run);
-                // It may open the chat again, or start it again.
-                self.closed.remove(run);
                 self.cancelled.remove(run);
-            }
-            WorkspaceEvent::CloseRun { run } => {
-                self.closed.insert(run.clone());
-            }
-            WorkspaceEvent::PluginRecord { run, plugin, body }
-                if plugin == heiko_luau_plugins::NAME =>
-            {
-                // heiko-goal's state with a goal (ADR 0050).
-                if let Ok(heiko_luau_plugins::Record::State { plugin, state }) =
-                    serde_json::from_value(body.clone())
-                    && plugin == heiko_luau_plugins::names::GOAL
-                    && let Some(goal) = state["goal"]["condition"].as_str()
-                {
-                    self.goals.insert(run.clone(), goal.to_owned());
-                }
-            }
-            WorkspaceEvent::HideModel { id, hidden } => {
-                self.hidden.insert(id.clone(), *hidden);
-            }
-            WorkspaceEvent::SetDefaultModel { agent, choice }
-                if agent == "coder" =>
-            {
-                self.default = Some(choice.clone());
             }
             WorkspaceEvent::Cancel { run } => {
                 for (said, _, stopped) in &mut self.said {
@@ -442,7 +417,17 @@ impl Heiko {
         tc.assume(!runs.is_empty());
         let run = pick(&tc, &runs);
         let text = self.prompt();
+        let can_say = {
+            let device = self.device(who);
+            device.workspace.read_with(&device.cx, |ws, _| {
+                ws.run(&run).is_some_and(|view| view.ending.is_none())
+            })
+        };
         self.say_to(who, &run, text);
+        if can_say {
+            // Class A LWW: writing reopens a closed chat in creation order.
+            self.asked.borrow_mut().closed.remove(&run);
+        }
         self.after_action(who);
     }
 
@@ -454,10 +439,14 @@ impl Heiko {
         tc.assume(!runs.is_empty());
         let run = pick(&tc, &runs);
         let device = self.device(who);
-        device.workspace.update(&mut device.cx, |ws, cx| {
+        let closed = device.workspace.update(&mut device.cx, |ws, cx| {
             ws.close_run(&run, cx);
+            ws.synced().closed.contains(&run)
         });
         device.cx.run_until_parked();
+        if closed {
+            self.asked.borrow_mut().closed.insert(run);
+        }
         self.after_action(who);
     }
 
@@ -506,6 +495,7 @@ impl Heiko {
             ws.drain_plugin_requests(cx);
         });
         device.cx.run_until_parked();
+        self.asked.borrow_mut().goals.insert(run, goal);
         self.after_action(who);
     }
 
@@ -515,10 +505,12 @@ impl Heiko {
         let who = self.who(&tc);
         let id = tc.draw(gs::sampled_from(models()));
         let device = self.device(who);
-        device
-            .workspace
-            .update(&mut device.cx, |ws, cx| ws.toggle_model_hidden(&id, cx));
+        let hidden = device.workspace.update(&mut device.cx, |ws, cx| {
+            ws.toggle_model_hidden(&id, cx);
+            ws.synced().catalog.models.settings.is_hidden(&id)
+        });
         device.cx.run_until_parked();
+        self.asked.borrow_mut().hidden.insert(id, hidden);
         self.after_action(who);
     }
 
@@ -527,12 +519,13 @@ impl Heiko {
     fn pick_default_model(&mut self, tc: TestCase) {
         let who = self.who(&tc);
         let model = tc.draw(gs::sampled_from(models()));
+        let choice = ModelChoice::new(model, Effort::Auto);
         let device = self.device(who);
         device.workspace.update(&mut device.cx, |ws, cx| {
-            let choice = ModelChoice::new(model.clone(), Effort::Auto);
-            ws.set_default_model("coder", choice, cx)
+            ws.set_default_model("coder", choice.clone(), cx)
         });
         device.cx.run_until_parked();
+        self.asked.borrow_mut().default = Some(choice);
         self.after_action(who);
     }
 
@@ -856,4 +849,203 @@ fn every_device_shows_what_any_device_did(tc: TestCase) {
     let phones = tc.draw(gs::integers().min_value(1).max_value(2));
     let heiko = Heiko::new(phones);
     hegel::stateful::machine(heiko).steps(30).run(tc);
+}
+
+#[test]
+fn a_sub_agent_closed_on_a_phone_before_cancel_is_still_marked_dropped() {
+    let mut heiko = Heiko::new(1);
+    let main = heiko.computer.runs()[0].id.clone();
+    heiko.say_to(Who::Computer, &main, "spawn one".into());
+    heiko.host_settles();
+    heiko.gate.answer(
+        0,
+        Reply::Delegate {
+            task: "write the notes".into(),
+        },
+    );
+    // The sub-agent initializes its workspace and Luau plugins asynchronously
+    // after `spawn` returns, so settle until its `RunStart` reaches the window.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let child = loop {
+        heiko.settle();
+        if let Some(child) = heiko
+            .computer
+            .runs()
+            .into_iter()
+            .find(|run| matches!(run.origin, Origin::SubAgent { .. }))
+        {
+            break child.id;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sub-agent never started; runs: {:#?}",
+            heiko.computer.runs()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+
+    // Phone closes the running sub-agent locally before the computer
+    // cancels it: when RunEnd(Cancelled) arrives at the phone, it must
+    // still mark the sub-agent as Dropped even though it is already
+    // closed.
+    let phone = heiko.device(Who::Phone(0));
+    phone
+        .workspace
+        .update(&mut phone.cx, |ws, cx| ws.close_run(&child, cx));
+    phone.cx.run_until_parked();
+
+    let computer = heiko.device(Who::Computer);
+    computer.workspace.update(&mut computer.cx, |_, cx| {
+        cx.emit(WorkspaceEvent::Cancel { run: child.clone() });
+    });
+    computer.cx.run_until_parked();
+    heiko.settle();
+
+    let computer = heiko.computer.synced();
+    let phone = heiko.phones[0].synced();
+    assert_synced("phone 0", &computer, &phone);
+    let view = phone
+        .runs
+        .iter()
+        .find(|run| run.id == child)
+        .expect("sub-agent listed");
+    assert_eq!(
+        view.ending,
+        Some(heiko_ui_remote::view::Ending::Dropped),
+        "sub-agent closed before cancel must still be marked dropped"
+    );
+}
+
+#[test]
+fn saying_to_a_hidden_repo_main_from_a_phone_converges_crdt() {
+    let mut heiko = Heiko::new(1);
+    let other_main = heiko
+        .computer
+        .runs()
+        .into_iter()
+        .find(|run| run.repo == "other")
+        .expect("other repo main")
+        .id;
+
+    // Phone hides "other" locally (so `phone.is_main(other_main)` becomes
+    // false) and then sends a message to `other_main`, stamping
+    // `closed(other_main) = false` in its Class A CRDT before the computer
+    // has processed `HideRepo`.
+    let phone = heiko.device(Who::Phone(0));
+    phone
+        .workspace
+        .update(&mut phone.cx, |ws, cx| ws.remove_repo("other", cx));
+    phone.cx.run_until_parked();
+    heiko.say_to(Who::Phone(0), &other_main, "hello after hide".into());
+    heiko.settle();
+
+    let computer = heiko.computer.synced();
+    let phone = heiko.phones[0].synced();
+    assert_synced("phone 0", &computer, &phone);
+}
+
+#[test]
+fn dropping_net_releases_the_host() {
+    let heiko = Heiko::new(1);
+    let weak = std::sync::Arc::downgrade(&heiko.host);
+    drop(heiko);
+    assert!(
+        weak.upgrade().is_none(),
+        "dropping Net must release Arc<Host> and its runtime/SQLite threads"
+    );
+}
+
+#[test]
+fn dropping_net_with_live_run_releases_the_host() {
+    let mut heiko = Heiko::new(1);
+    let main = heiko.computer.runs()[0].id.clone();
+    heiko.say_to(Who::Computer, &main, "stay live".into());
+    heiko.host_settles();
+    assert_eq!(heiko.gate.waiting(), 1, "run is live and waiting on gate");
+    let weak = std::sync::Arc::downgrade(&heiko.host);
+    drop(heiko);
+    assert!(
+        weak.upgrade().is_none(),
+        "dropping Net with a live run must still release Arc<Host>"
+    );
+}
+
+#[test]
+fn a_sub_agent_cancelled_before_phone_say_converges_closed() {
+    let mut heiko = Heiko::new(1);
+    let main = heiko.computer.runs()[0].id.clone();
+    heiko.say_to(Who::Computer, &main, "spawn one".into());
+    heiko.host_settles();
+    heiko.gate.answer(
+        0,
+        Reply::Delegate {
+            task: "write the notes".into(),
+        },
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let child = loop {
+        heiko.settle();
+        if let Some(child) = heiko
+            .computer
+            .runs()
+            .into_iter()
+            .find(|run| matches!(run.origin, Origin::SubAgent { .. }))
+        {
+            break child.id;
+        }
+        assert!(std::time::Instant::now() < deadline, "sub-agent never started");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+
+    // Computer cancels the sub-agent (stamping closed=true at T1), while
+    // phone has not yet received RunEnd(Cancelled) and sends Say (stamping
+    // closed=false at T2 > T1). Once everything settles, phone must not
+    // re-insert `child` into `closed` when RunEnd(Cancelled) arrives.
+    let computer = heiko.device(Who::Computer);
+    computer.workspace.update(&mut computer.cx, |_, cx| {
+        cx.emit(WorkspaceEvent::Cancel { run: child.clone() });
+    });
+    computer.cx.run_until_parked();
+    heiko.host_settles();
+
+    heiko.say_to(Who::Phone(0), &child, "late message".into());
+    heiko.settle();
+
+    let computer = heiko.computer.synced();
+    let phone = heiko.phones[0].synced();
+    assert_synced("phone 0", &computer, &phone);
+}
+
+#[test]
+fn closing_a_hidden_repo_main_from_a_phone_converges_closed() {
+    let mut heiko = Heiko::new(1);
+    let other_main = heiko
+        .computer
+        .runs()
+        .into_iter()
+        .find(|run| run.repo == "other")
+        .expect("other repo main")
+        .id;
+
+    // Computer hides "other", then phone closes `other_main` (which is no
+    // longer a visible repo's main chat in `catalog.repos`). Host must accept
+    // the close so computer and phone converge on `closed` and `crdt`.
+    let computer = heiko.device(Who::Computer);
+    computer
+        .workspace
+        .update(&mut computer.cx, |ws, cx| ws.remove_repo("other", cx));
+    computer.cx.run_until_parked();
+    heiko.settle();
+
+    let phone = heiko.device(Who::Phone(0));
+    phone
+        .workspace
+        .update(&mut phone.cx, |ws, cx| ws.close_run(&other_main, cx));
+    phone.cx.run_until_parked();
+    heiko.settle();
+
+    let computer = heiko.computer.synced();
+    let phone = heiko.phones[0].synced();
+    assert_synced("phone 0", &computer, &phone);
+    assert!(computer.closed.contains(&other_main));
 }

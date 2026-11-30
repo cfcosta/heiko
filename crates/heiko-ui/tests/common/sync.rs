@@ -145,6 +145,12 @@ impl Gate {
         waiting.retain(|(_, answer)| !answer.is_closed());
         waiting.iter().any(|(first, _)| first.contains(mark))
     }
+
+    /// Drops all waiting model requests so cancelled or tearing-down runs
+    /// unblock immediately.
+    pub fn release_all(&self) {
+        self.waiting.lock().unwrap().clear();
+    }
 }
 
 impl Llm for Gate {
@@ -397,12 +403,41 @@ struct Disk {
     _temp: tempfile::TempDir,
 }
 
+fn copy_dir_all(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir_all(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+/// Template containing a pre-built 1-commit `checkout` and imported `project`,
+/// created once per test binary and copied into each case's isolated tempdir.
+fn seed_repo_template() -> &'static Path {
+    static TEMPLATE: std::sync::OnceLock<tempfile::TempDir> =
+        std::sync::OnceLock::new();
+    TEMPLATE
+        .get_or_init(|| {
+            let root = tempfile::tempdir().unwrap();
+            new_project(&root.path().join("checkout"));
+            root
+        })
+        .path()
+}
+
 impl Disk {
     fn new(keep: Keep) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().to_owned();
+        let template = seed_repo_template();
         for repo in REPOS {
-            new_project(&dir.join(repo).join("checkout"));
+            copy_dir_all(template, &dir.join(repo));
         }
         Self {
             dir,
@@ -415,6 +450,7 @@ impl Disk {
     fn start(&self, gate: &Gate) -> (Host, UnboundedReceiver<RunEvent>) {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .max_blocking_threads(8)
             .enable_all()
             .build()
             .unwrap();
@@ -448,7 +484,8 @@ impl Disk {
         };
         let agent = Agent::new(gate.clone()).name("coder");
         heiko::install();
-        let (host, events) = Host::with_agent(runtime, agent, store, config);
+        let (host, events) =
+            Host::with_agent_no_jobs(runtime, agent, store, config);
         // Memory's pass after each run asks the model once more: these
         // scripts answer only the requests they write.
         let host = host.with_luau_settings(
@@ -507,6 +544,33 @@ pub struct Net {
     disk: Disk,
     /// How many times the computer started again.
     pub restarts: u64,
+}
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        // Cancel attached host loops, live runs, and pending model requests,
+        // then remove GPUI windows so `Arc<Host>` (and its Tokio runtime +
+        // SQLite threads) tears down cleanly before the next Hegel case starts.
+        self.host.cancel_all();
+        self.host.detach();
+        self.gate.release_all();
+        for phone in &mut self.phones {
+            phone.cx.update(|window, _| window.remove_window());
+            phone.cx.run_until_parked();
+        }
+        self.computer.cx.update(|window, _| window.remove_window());
+        self.computer.cx.run_until_parked();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while (Arc::strong_count(&self.host) > 1
+            || self.gate.sessions.load(Ordering::SeqCst) > 0
+            || self.host.busy())
+            && Instant::now() < deadline
+        {
+            self.gate.release_all();
+            self.computer.cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 /// The feed's first number for the computer's `start`th start: a new
@@ -596,26 +660,28 @@ impl Net {
             let sessions = self.gate.sessions.load(Ordering::SeqCst);
             let idle = sessions == live
                 && self.gate.waiting() == live
-                && !self.host.busy();
+                && !self.host.busy()
+                && !self.host.catalog_pending();
             unsettled = format!(
                 "{live} runs live, {sessions} model sessions, {} waiting \
-                 for the model, host busy: {}",
+                 for the model, host busy: {}, catalog pending: {}",
                 self.gate.waiting(),
                 self.host.busy(),
+                self.host.catalog_pending(),
             );
             let now =
                 (synced, self.wire.borrow().feed.seq(), self.gate.waiting());
             // The host builds its catalog on its own, outside its
             // counted work: the window waits for the models' settings it
             // would build one with now.
-            if idle && still == 1 {
-                let catalog = self.host.block_on(self.host.catalog());
-                if catalog.models.settings != now.0.catalog.models.settings {
-                    still = 0;
-                    last = None;
-                    std::thread::sleep(Duration::from_millis(2));
-                    continue;
-                }
+            if idle
+                && still == 1
+                && self.host.model_settings() != now.0.catalog.models.settings
+            {
+                still = 0;
+                last = None;
+                std::thread::sleep(Duration::from_micros(500));
+                continue;
             }
             if idle && last.as_ref() == Some(&now) {
                 still += 1;
@@ -623,7 +689,7 @@ impl Net {
                 still = 0;
                 last = Some(now);
             }
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_micros(500));
         }
     }
 
@@ -796,6 +862,7 @@ impl Net {
         }
         self.restarts += 1;
         self.wire.borrow_mut().feed = feed(self.restarts);
+        self.host.detach();
         self.computer.cx.update(|window, _| window.remove_window());
         self.computer.cx.run_until_parked();
         // The cut runs' requests go unanswered with the host they were

@@ -755,13 +755,40 @@ struct Disk {
     base: String,
 }
 
+fn copy_dir_all(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir_all(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+fn seed_upstream() -> &'static Path {
+    static TEMPLATE: std::sync::OnceLock<tempfile::TempDir> =
+        std::sync::OnceLock::new();
+    TEMPLATE
+        .get_or_init(|| {
+            let upstream = tempfile::tempdir().unwrap();
+            git(upstream.path(), &["init", "--quiet"]);
+            std::fs::write(upstream.path().join("README.md"), "hello\n")
+                .unwrap();
+            git(upstream.path(), &["add", "README.md"]);
+            git(upstream.path(), &["commit", "--quiet", "-m", "first"]);
+            upstream
+        })
+        .path()
+}
+
 impl Disk {
     fn new() -> Self {
         let upstream = tempfile::tempdir().unwrap();
-        git(upstream.path(), &["init", "--quiet"]);
-        std::fs::write(upstream.path().join("README.md"), "hello\n").unwrap();
-        git(upstream.path(), &["add", "README.md"]);
-        git(upstream.path(), &["commit", "--quiet", "-m", "first"]);
+        copy_dir_all(seed_upstream(), upstream.path());
         let dir = tempfile::tempdir().unwrap();
         let project = ProjectRepo::import(
             upstream.path().to_str().unwrap(),
@@ -815,6 +842,9 @@ impl Life {
     /// done yet.
     fn open(disk: &Disk) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(8)
+            .thread_keep_alive(Duration::from_millis(200))
             .enable_all()
             .build()
             .unwrap();
@@ -848,7 +878,8 @@ impl Life {
         };
         let agent = Agent::new(Coder::default()).name("coder");
         heiko::install();
-        let (host, events) = Host::with_agent(runtime, agent, store, config);
+        let (host, events) =
+            Host::with_agent_no_jobs(runtime, agent, store, config);
         // Memory's pass after each run would ask the model on the side.
         let host = host.with_luau_settings(
             heiko_luau_plugins::names::MEMORY,
@@ -920,7 +951,7 @@ impl Life {
                 return false;
             }
             assert!(Instant::now() < deadline, "{} did not stop", run.0);
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_micros(500));
         }
     }
 
@@ -2102,44 +2133,94 @@ fn every_write_is_a_place_to_close() {
         Cut::Drop,
         Cut::Upstream,
     ];
-    for cut in cuts {
-        for writes in 0.. {
-            // Main with a commit, and a chat with one.
-            let mut machine = Machine::new();
-            machine.write_to_main();
-            machine.start_chat();
-            let chat = machine.chats[0].id.clone();
-            machine.life().fuse.arm(writes);
-            match cut {
-                Cut::StartChat => machine.start_chat(),
-                Cut::WriteToChat => machine.write_to(&chat),
-                Cut::WriteToMain => machine.write_to_main(),
-                Cut::Spawn => machine.spawn(),
-                Cut::LandQueued => machine.land_queued(&chat),
-                Cut::LandNow => machine.land_now(&chat),
-                Cut::Drop => machine.drop_one(&chat),
-                Cut::Upstream => machine.upstream(),
-            }
-            if !machine.blown() {
-                break;
-            }
-            let at = machine.life.as_ref().unwrap().fuse.blown();
-            eprintln!("{cut:?}: heiko closed at write {writes}, {at:?}");
-            machine.closed();
-            check(&mut machine);
-            let open: Vec<RunId> = machine
-                .chats
-                .iter()
-                .filter(|chat| chat.fate == Fate::Open)
-                .map(|chat| chat.id.clone())
-                .collect();
-            for chat in open {
-                machine.write_to(&chat);
-            }
-            machine.write_to_main();
-            check(&mut machine);
+    fn run_cut(cut: Cut, machine: &mut Machine, chat: &RunId) {
+        match cut {
+            Cut::StartChat => machine.start_chat(),
+            Cut::WriteToChat => machine.write_to(chat),
+            Cut::WriteToMain => machine.write_to_main(),
+            Cut::Spawn => machine.spawn(),
+            Cut::LandQueued => machine.land_queued(chat),
+            Cut::LandNow => machine.land_now(chat),
+            Cut::Drop => machine.drop_one(chat),
+            Cut::Upstream => machine.upstream(),
         }
     }
+
+    // Measure how many writes each cut performs (in parallel) so every
+    // `(cut, writes)` boundary can be distributed evenly across workers —
+    // otherwise the longest cut (`Spawn`, ~50+ writes) dominates wall time.
+    let mut work: Vec<(Cut, usize)> = Vec::new();
+    let counts: Vec<(Cut, usize)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = cuts
+            .into_iter()
+            .map(|cut| {
+                scope.spawn(move || {
+                    let mut machine = Machine::new();
+                    machine.write_to_main();
+                    machine.start_chat();
+                    let chat = machine.chats[0].id.clone();
+                    machine.life().fuse.arm(usize::MAX);
+                    run_cut(cut, &mut machine, &chat);
+                    let counted = machine.life().fuse.disarm();
+                    (cut, counted)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect()
+    });
+    for (cut, count) in counts {
+        // Walk a small margin past the probed count in case a write order
+        // varies slightly; workers stop once `!machine.blown()`.
+        for writes in 0..count + 4 {
+            work.push((cut, writes));
+        }
+    }
+
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(4, 16))
+        .unwrap_or(8);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let idx =
+                        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&(cut, writes)) = work.get(idx) else {
+                        break;
+                    };
+                    // Main with a commit, and a chat with one.
+                    let mut machine = Machine::new();
+                    machine.write_to_main();
+                    machine.start_chat();
+                    let chat = machine.chats[0].id.clone();
+                    machine.life().fuse.arm(writes);
+                    run_cut(cut, &mut machine, &chat);
+                    if !machine.blown() {
+                        continue;
+                    }
+                    let at = machine.life.as_ref().unwrap().fuse.blown();
+                    eprintln!("{cut:?}: heiko closed at write {writes}, {at:?}");
+                    machine.closed();
+                    check(&mut machine);
+                    let open: Vec<RunId> = machine
+                        .chats
+                        .iter()
+                        .filter(|chat| chat.fate == Fate::Open)
+                        .map(|chat| chat.id.clone())
+                        .collect();
+                    for chat in open {
+                        machine.write_to(&chat);
+                    }
+                    machine.write_to_main();
+                    check(&mut machine);
+                }
+            });
+        }
+    });
 }
 
 /// The threads this process has, by comm name.

@@ -590,15 +590,34 @@ impl Device {
         })
     }
 
+    /// Draws one fresh frame on the window so `debug_bounds` reflects what
+    /// was applied since the last frame.
+    fn draw(&mut self) {
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        self.cx.run_until_parked();
+    }
+
+    /// Where `selector` was drawn on the last frame (call [`Self::draw`]
+    /// first if the window changed since).
+    fn bounds_drawn(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
+        // gpui keeps the selectors it looks up; intern once per distinct
+        // selector so repeated invariant checks do not leak allocations.
+        static INTERNED: LazyLock<Mutex<BTreeMap<String, &'static str>>> =
+            LazyLock::new(Mutex::default);
+        let key: &'static str = {
+            let mut map = INTERNED.lock().unwrap();
+            map.entry(selector.to_owned())
+                .or_insert_with(|| Box::leak(selector.to_owned().into_boxed_str()))
+        };
+        self.cx.debug_bounds(key)
+    }
+
     /// Where `selector` is drawn now. The window draws first: what the
     /// host applied since its last frame moved things, and a click is
     /// dispatched on a fresh frame.
     fn bounds(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
-        self.cx.run_until_parked();
-        // gpui keeps the selectors it looks up.
-        self.cx
-            .debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
+        self.draw();
+        self.bounds_drawn(selector)
     }
 
     /// A click at `bounds`. A dialog covers the whole window and takes
@@ -628,17 +647,28 @@ enum Who {
 }
 
 /// What reached the host, in order: the computer's own requests, and
-/// each phone's as the computer takes them.
-type Inbox = Rc<RefCell<VecDeque<(Option<usize>, WorkspaceEvent)>>>;
+/// each phone's as the computer takes them, with any Class A CRDT delta
+/// stamped by the sending device.
+type Inbox = Rc<
+    RefCell<
+        VecDeque<(
+            Option<usize>,
+            WorkspaceEvent,
+            Option<heiko_ui_remote::class_a::ClassAState>,
+        )>,
+    >,
+>;
 
-/// What the host keeps: the records stored with the run, and the UI
-/// state as it saved it.
+/// What the host keeps: the records stored with the run, the UI state it
+/// saved, and the Class A CRDT state it saved.
 #[derive(Default)]
 struct Stored {
     records: Vec<(RunId, String, Value)>,
     ui: UiState,
     /// `ui`, as written to `ui.json`.
     saved: String,
+    /// Class A CRDT state, as written to `crdt.cbor`.
+    crdt: heiko_ui_remote::class_a::ClassAState,
     /// What fills the slots, with the picks the host took, as `heiko-ui`'s
     /// host keeps them.
     slots: Fills,
@@ -650,6 +680,7 @@ impl Stored {
         Self {
             records: Vec::new(),
             saved: serde_json::to_string(&ui).unwrap(),
+            crdt: heiko_ui_remote::class_a::ClassAState::default(),
             slots: slots_from(&ui),
             ui,
         }
@@ -760,7 +791,7 @@ impl Heiko {
                 phone_cx.update(|_, cx| {
                     cx.subscribe(
                         &workspace,
-                        move |_, event: &WorkspaceEvent, _| {
+                        move |ws, event: &WorkspaceEvent, cx| {
                             if let WorkspaceEvent::PluginCall {
                                 plugin, ..
                             } = event
@@ -770,9 +801,19 @@ impl Heiko {
                             if !event.from_phone() {
                                 return;
                             }
-                            let Some(body) = remote::to_computer(
-                                &PhoneUp::Event(event.clone()),
-                            ) else {
+                            let up_event =
+                                match ws.read(cx).take_class_a_stamp(event) {
+                                    Some((stamp, delta)) => {
+                                        PhoneUp::StampedEvent {
+                                            event: event.clone(),
+                                            stamp,
+                                            delta: delta.map(Box::new),
+                                        }
+                                    }
+                                    None => PhoneUp::Event(event.clone()),
+                                };
+                            let Some(body) = remote::to_computer(&up_event)
+                            else {
                                 return;
                             };
                             let mut wire = up.borrow_mut();
@@ -835,7 +876,7 @@ impl Heiko {
         loop {
             self.computer.cx.run_until_parked();
             let next = self.inbox.borrow_mut().pop_front();
-            let Some((from, event)) = next else {
+            let Some((from, event, delta)) = next else {
                 if !std::mem::take(&mut *self.refresh.borrow_mut()) {
                     return;
                 }
@@ -849,6 +890,15 @@ impl Heiko {
                 continue;
             };
             let computer = &mut self.computer;
+            if let Some(delta) = delta {
+                heiko_crdt::store::JoinSemilattice::join(
+                    &mut self.host.crdt,
+                    delta.clone(),
+                );
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx)
+                });
+            }
             match event {
                 WorkspaceEvent::Ui(event) => {
                     self.host.ui.apply(&event);
@@ -962,8 +1012,18 @@ impl Heiko {
             if !taken {
                 return true;
             }
-            if let Some(PhoneUp::Event(event)) = mirror::from_phone(body) {
-                self.inbox.borrow_mut().push_back((Some(phone), event));
+            match mirror::from_phone(body) {
+                Some(PhoneUp::Event(event)) => {
+                    self.inbox.borrow_mut().push_back((Some(phone), event, None));
+                }
+                Some(PhoneUp::StampedEvent { event, delta, .. }) => {
+                    self.inbox.borrow_mut().push_back((
+                        Some(phone),
+                        event,
+                        delta.map(|d| *d),
+                    ));
+                }
+                _ => {}
             }
             self.host_settles();
         }
@@ -1201,6 +1261,9 @@ fn computer(
     let saved: UiState = serde_json::from_str(&host.saved).unwrap();
     workspace.update(&mut computer_cx, |ws, cx| {
         ws.apply(HostUpdate::UiState(saved), cx);
+        if !host.crdt.is_empty() {
+            ws.apply(HostUpdate::ClassADelta(Box::new(host.crdt.clone())), cx);
+        }
         ws.navigate(Route::Run(main_run()), cx);
         ws.set_mirrored(true);
     });
@@ -1213,8 +1276,12 @@ fn computer(
             }
         })
         .detach();
-        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
-            mine.borrow_mut().push_back((None, event.clone()));
+        cx.subscribe(&workspace, move |ws, event: &WorkspaceEvent, cx| {
+            let delta = ws
+                .read(cx)
+                .take_class_a_stamp(event)
+                .and_then(|(_, d)| d);
+            mine.borrow_mut().push_back((None, event.clone(), delta));
         })
         .detach();
     });
@@ -1335,7 +1402,7 @@ impl Heiko {
             for (by, _, _) in &acted()[before..] {
                 assert_eq!(*by, plugin, "{label} reached another plugin");
             }
-            for (_, event) in self.inbox.borrow().iter().skip(asked) {
+            for (_, event, _) in self.inbox.borrow().iter().skip(asked) {
                 let named = match event {
                     WorkspaceEvent::PluginRecord { plugin, .. }
                     | WorkspaceEvent::PluginAct { plugin, .. }
@@ -1431,6 +1498,7 @@ impl Heiko {
                     plugin: heiko_luau_plugins::NAME.into(),
                     body,
                 },
+                None,
             ));
         }
         self.host_settles();
@@ -1835,10 +1903,12 @@ impl Heiko {
                 continue;
             }
             let window = device.read(|ws| f32::from(ws.screen_width()));
+            // Draw the window once per device instead of six times (2 per probe).
+            device.draw();
             for probe in PROBES {
                 let (Some(mark), Some(section)) = (
-                    device.bounds(&format!("button:{probe} mark")),
-                    device.bounds(&format!("section:{probe} details")),
+                    device.bounds_drawn(&format!("button:{probe} mark")),
+                    device.bounds_drawn(&format!("section:{probe} details")),
                 ) else {
                     continue;
                 };
