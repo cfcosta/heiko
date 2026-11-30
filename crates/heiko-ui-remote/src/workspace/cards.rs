@@ -45,15 +45,19 @@ impl Workspace {
         call_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let key = (run.clone(), call_id.to_owned());
-        if !self.open_cards.remove(&key) {
-            self.open_cards.insert(key);
+        let entry = self.open_cards.entry(run.clone()).or_default();
+        if !entry.remove(call_id) {
+            entry.insert(call_id.to_owned());
+        } else if entry.is_empty() {
+            self.open_cards.remove(run);
         }
         cx.notify();
     }
 
     pub fn card_open(&self, run: &RunId, call_id: &str) -> bool {
-        self.open_cards.contains(&(run.clone(), call_id.to_owned()))
+        self.open_cards
+            .get(run)
+            .is_some_and(|calls| calls.contains(call_id))
     }
 
     /// Shows all of a call's body, past its peek, or its peek again.
@@ -63,16 +67,19 @@ impl Workspace {
         call_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let key = (run.clone(), call_id.to_owned());
-        if !self.whole_cards.remove(&key) {
-            self.whole_cards.insert(key);
+        let entry = self.whole_cards.entry(run.clone()).or_default();
+        if !entry.remove(call_id) {
+            entry.insert(call_id.to_owned());
+        } else if entry.is_empty() {
+            self.whole_cards.remove(run);
         }
         cx.notify();
     }
 
     pub fn card_whole(&self, run: &RunId, call_id: &str) -> bool {
         self.whole_cards
-            .contains(&(run.clone(), call_id.to_owned()))
+            .get(run)
+            .is_some_and(|calls| calls.contains(call_id))
     }
 
     /// Folds the stretch of calls starting at `first_call`, or opens it,
@@ -85,7 +92,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.stretch_folds
-            .insert((run.clone(), first_call.to_owned()), !folded);
+            .entry(run.clone())
+            .or_default()
+            .insert(first_call.to_owned(), !folded);
         cx.notify();
     }
 
@@ -98,7 +107,8 @@ impl Workspace {
         default: bool,
     ) -> bool {
         self.stretch_folds
-            .get(&(run.clone(), first_call.to_owned()))
+            .get(run)
+            .and_then(|folds| folds.get(first_call))
             .copied()
             .unwrap_or(default)
     }

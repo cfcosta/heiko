@@ -64,9 +64,11 @@ use actions::{
     kernel_action, luau_action, open_own, page_action, page_run, reveal,
 };
 use chrome::{
-    NAV_ENTRIES, composer_hint, home_lists, models_section, nav_entries,
-    repo_menu, repo_nav_entries, setup_step,
+    composer_hint, home_lists, models_section, nav_entries, repo_menu,
+    repo_nav_entries, setup_steps,
 };
+#[cfg(test)]
+use chrome::setup_step;
 use commands::{command_popover, commands, run_command};
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_REPO, allow_card};
 use pages::{page, start_plugin_chat};
@@ -353,7 +355,7 @@ impl UiPlugin for LuauPluginsUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        let manifest = Manifest::new()
+        Manifest::new()
             .page(
                 Page::new(PAGE, page)
                     .title(|view| {
@@ -531,75 +533,62 @@ impl UiPlugin for LuauPluginsUi {
             // Models screen, drawn of what its `app` keeps (gap E).
             .contribute(points::MODELS, |_: &AtApp, view| {
                 models_section(view.data)
-            });
-        // Each of heiko's own plugins' steps of first-run setup.
-        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
-            manifest.contribute(points::SETUP, move |at: &AtSetup, view| {
-                setup_step(view.data, nth, &at.repos)
             })
-        });
-        // The plugins that ask for one, in the sidebar: the first few.
-        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, at| {
-            manifest.contribute(points::SIDEBAR, move |_: &AtApp, view| {
-                nav_entries(view.data).nth(at)
+            // Each of heiko's own plugins' steps of first-run setup.
+            .contribute_many(points::SETUP, |at: &AtSetup, view| {
+                setup_steps(view.data, &at.repos)
             })
-        });
-        // In each repository's menu, the plugins' entries for it, and
-        // what their `app` adds there (ADR 0050, gap L).
-        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
-            manifest.contribute_at(
-                points::REPO_MENU,
-                -10,
-                move |at: &AtRepo, view| {
-                    repo_menu(view.data, &at.repo).nth(nth)
-                },
-            )
-        });
-        // Dynamic manifest-declared keys from active Luau plugins,
-        // resolved in active plugin order (first claimant wins, ADR 0068).
-        let manifest = manifest.listed_keys(
-            |data| {
-                let mut keys = Vec::new();
-                for entry in &data.plugins {
-                    if !matches!(entry.standing, Standing::Active) {
-                        continue;
-                    }
-                    let Some(declaration) = &entry.declaration else {
-                        continue;
-                    };
-                    for key in declaration.keys.keys() {
-                        if !keys.contains(key) {
-                            keys.push(key.clone());
+            // Active plugins that ask for a sidebar entry.
+            .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
+                nav_entries(view.data).collect()
+            })
+            // In each repository's menu, the plugins' entries for it, and
+            // what their `app` adds there (ADR 0050, gap L).
+            .contribute_many_at(points::REPO_MENU, -10, |at: &AtRepo, view| {
+                repo_menu(view.data, &at.repo).collect()
+            })
+            // Dynamic manifest-declared keys from active Luau plugins,
+            // resolved in active plugin order (first claimant wins, ADR 0068).
+            .listed_keys(
+                |data| {
+                    let mut keys = Vec::new();
+                    for entry in &data.plugins {
+                        if !matches!(entry.standing, Standing::Active) {
+                            continue;
+                        }
+                        let Some(declaration) = &entry.declaration else {
+                            continue;
+                        };
+                        for key in declaration.keys.keys() {
+                            if !keys.contains(key) {
+                                keys.push(key.clone());
+                            }
                         }
                     }
-                }
-                keys
-            },
-            |key, at, view| {
-                let Some(repo) = at.repo.clone() else {
-                    return;
-                };
-                let bound = view.data.plugins.iter().find_map(|entry| {
-                    if !matches!(entry.standing, Standing::Active) {
-                        return None;
+                    keys
+                },
+                |key, at, view| {
+                    let Some(repo) = at.repo.clone() else {
+                        return;
+                    };
+                    let bound = view.data.plugins.iter().find_map(|entry| {
+                        if !matches!(entry.standing, Standing::Active) {
+                            return None;
+                        }
+                        let page = entry.declaration.as_ref()?.keys.get(key)?;
+                        Some(repo_page_link(&entry.name, page, &repo))
+                    });
+                    if let Some(link) = bound {
+                        view.handle.navigate(link);
                     }
-                    let page = entry.declaration.as_ref()?.keys.get(key)?;
-                    Some(repo_page_link(&entry.name, page, &repo))
-                });
-                if let Some(link) = bound {
-                    view.handle.navigate(link);
-                }
-            },
-        );
-        // On Home, what each plugin lists of the selected repository.
-        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
-            manifest.contribute(points::HOME, move |at: &AtRepo, view| {
-                home_lists(view.data, view.repo(&at.repo)).nth(nth)
+                },
+            )
+            // On Home, what each plugin lists of the selected repository.
+            .contribute_many(points::HOME, |at: &AtRepo, view| {
+                home_lists(view.data, view.repo(&at.repo)).collect()
             })
-        });
-        // The new run's composer: the first plugin's suggestion for the
-        // repository (ADR 0063).
-        let manifest = manifest
+            // The new run's composer: the first plugin's suggestion for the
+            // repository (ADR 0063).
             .contribute(points::COMPOSER_HINT, |at: &AtRepo, view| {
                 composer_hint(view.data, view.repo(&at.repo))
             })
@@ -611,28 +600,22 @@ impl UiPlugin for LuauPluginsUi {
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
-            });
-        // App-backed repository kind sections (`app.repo_kind`, ADR 0071).
-        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
-            manifest.contribute(points::REPO_KIND, move |_: &AtApp, view| {
-                chrome::app_repo_kinds(view.data).nth(nth)
             })
-        });
-        // App-backed run status badges (`app.run_status[repo]`, ADR 0071).
-        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
-            manifest.contribute(points::STATUS, move |at: &AtRun, view| {
-                chrome::app_run_status(view.data, &at.run.repo).nth(nth)
+            // App-backed repository kind sections (`app.repo_kind`, ADR 0071).
+            .contribute_many(points::REPO_KIND, |_: &AtApp, view| {
+                chrome::app_repo_kinds(view.data).collect()
             })
-        });
-        // Under each repository, the plugins' entries for it.
-        (0..NAV_ENTRIES).fold(manifest, |manifest, at| {
-            manifest.contribute(
+            // App-backed run status badges (`app.run_status[repo]`, ADR 0071).
+            .contribute_many(points::STATUS, |at: &AtRun, view| {
+                chrome::app_run_status(view.data, &at.run.repo).collect()
+            })
+            // Under each repository, the plugins' entries for it.
+            .contribute_many(
                 points::SIDEBAR_REPO,
-                move |at_repo: &AtRepo, view| {
+                |at_repo: &AtRepo, view| {
                     let kept = view.repo(&at_repo.repo);
-                    repo_nav_entries(view.data, kept, &at_repo.repo).nth(at)
+                    repo_nav_entries(view.data, kept, &at_repo.repo).collect()
                 },
             )
-        })
     }
 }

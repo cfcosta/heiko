@@ -479,15 +479,14 @@ pub struct Workspace {
     /// Plugin notes opened to show their detail, as `(run, item index)`.
     /// Notes start closed.
     pub(crate) open_notes: HashSet<(RunId, usize)>,
-    /// Tool cards that fold, opened, as `(run, call id)`. They start
-    /// closed.
-    open_cards: HashSet<(RunId, String)>,
+    /// Tool cards that fold, opened, by run and call id. They start closed.
+    open_cards: HashMap<RunId, HashSet<String>>,
     /// The calls whose body the person asked to see all of: past its
     /// peek, `+ N more` clicked.
-    whole_cards: HashSet<(RunId, String)>,
+    whole_cards: HashMap<RunId, HashSet<String>>,
     /// Stretches of calls the person folded or opened, by their run and
     /// first call's id: whether each is folded (ADR 0060).
-    stretch_folds: HashMap<(RunId, String), bool>,
+    stretch_folds: HashMap<RunId, HashMap<String, bool>>,
     pub(crate) kept_branch: Option<RunId>,
     /// Child runs on their way to landing, by run.
     landings: HashMap<RunId, LandingState>,
@@ -792,8 +791,8 @@ impl Workspace {
             runs_filter: Default::default(),
             history_repo: None,
             open_notes: HashSet::new(),
-            open_cards: HashSet::new(),
-            whole_cards: HashSet::new(),
+            open_cards: HashMap::new(),
+            whole_cards: HashMap::new(),
             stretch_folds: HashMap::new(),
             kept_branch: None,
             landings: HashMap::new(),

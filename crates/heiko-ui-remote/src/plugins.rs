@@ -1066,7 +1066,7 @@ impl Workspace {
         }
         let empty = BTreeMap::new();
         let mut found: Vec<(i32, usize, &'static str, Out)> = Vec::new();
-        for (n, plugin) in registry().plugins().enumerate() {
+        for (n, plugin) in registry().plugins_for_point(point.name) {
             let Some(at) = at(plugin.name()) else {
                 continue;
             };

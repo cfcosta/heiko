@@ -693,12 +693,13 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             return Vec::new();
         }
         self.with_view(env, |view| {
-            mine.iter()
-                .filter_map(|contribution| {
-                    (contribution.contribute)(point_cx, view)
-                        .map(|out| (contribution.order, out))
-                })
-                .collect()
+            let mut out = Vec::new();
+            for contribution in mine {
+                for item in (contribution.contribute)(point_cx, view) {
+                    out.push((contribution.order, item));
+                }
+            }
+            out
         })
         .unwrap_or_default()
     }
@@ -845,6 +846,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
 #[derive(Default)]
 pub struct Registry {
     plugins: Vec<Arc<dyn ErasedPlugin>>,
+    /// Plugin indices subscribed to each point name, in declared plugin order.
+    by_point: BTreeMap<&'static str, Vec<usize>>,
     /// Each slot's order: who fills it first when several can (ADR
     /// 0045), by slot name.
     slot_orders: BTreeMap<&'static str, Vec<&'static str>>,
@@ -903,6 +906,19 @@ impl Registry {
             .into_iter()
             .map(|at| plugins[at].take().expect("each plugin once"))
             .collect();
+        self.reindex_points();
+    }
+
+    fn reindex_points(&mut self) {
+        self.by_point.clear();
+        for (idx, plugin) in self.plugins.iter().enumerate() {
+            let mut seen = BTreeSet::new();
+            for point in plugin.contributes_to() {
+                if seen.insert(point) {
+                    self.by_point.entry(point).or_default().push(idx);
+                }
+            }
+        }
     }
 
     /// Gives `half` to the plugin it is the host half of, in its place.
@@ -966,6 +982,20 @@ impl Registry {
 
     pub fn plugins(&self) -> impl Iterator<Item = &Arc<dyn ErasedPlugin>> {
         self.plugins.iter()
+    }
+
+    /// Only the plugins registered to contribute to `point`, yielding their
+    /// original registry order index `(n, plugin)`.
+    pub fn plugins_for_point(
+        &self,
+        point: &str,
+    ) -> impl Iterator<Item = (usize, &Arc<dyn ErasedPlugin>)> {
+        self.by_point
+            .get(point)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .map(|&idx| (idx, &self.plugins[idx]))
     }
 
     pub fn get(&self, name: &str) -> Option<&Arc<dyn ErasedPlugin>> {

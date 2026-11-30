@@ -57,9 +57,11 @@ impl Typed {
 /// `value` as a `T`, or `T`'s default when it is not one, said once per
 /// type: a value the plugin can no longer read must not blank the rest.
 pub(crate) fn decode<T: DeserializeOwned + Default>(value: &Value) -> T {
+    if value.is_null() {
+        return T::default();
+    }
     match serde_json::from_value(value.clone()) {
         Ok(typed) => typed,
-        Err(_) if value.is_null() => T::default(),
         Err(error) => {
             static LOGGED: Mutex<BTreeSet<&'static str>> =
                 Mutex::new(BTreeSet::new());

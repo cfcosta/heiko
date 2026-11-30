@@ -27,15 +27,14 @@ use crate::{Act, Overview, Standing};
 /// `model`, `before_repositories` and `after_repositories`. A person's
 /// plugin draws none: setup runs before theirs load.
 ///
-/// The `nth` of them: each plugin draws its own. With repositories
-/// picked, the body is drawn again of them, as `ctx.run.picked` (ADR
+/// All built-in Luau plugins' setup steps, in active order. With repositories
+/// picked, each body is drawn again of them, as `ctx.run.picked` (ADR
 /// 0050, gap L).
-pub(super) fn setup_step(
+pub(super) fn setup_steps(
     overview: &Overview,
-    nth: usize,
     picked: &[SetupRepo],
-) -> Option<SetupView> {
-    let (plugin, setup, app) = overview
+) -> Vec<SetupView> {
+    overview
         .plugins
         .iter()
         .filter(|entry| {
@@ -44,50 +43,63 @@ pub(super) fn setup_step(
         .filter_map(|entry| {
             let app = entry.app.as_ref()?;
             let setup = app.setup.as_ref()?;
-            (!setup.is_null()).then_some((
-                entry.name.as_str(),
-                setup,
-                &app.value,
-            ))
-        })
-        .nth(nth)?;
-    let text = |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
-    let body = if picked.is_empty() {
-        embed_as(&setup["body"], plugin, LUAU_APP)
-    } else {
-        let picked: Vec<Value> = picked
-            .iter()
-            .map(|repo| {
-                json!({
-                    "name": repo.name,
-                    "id": repo.id.as_ref().map(|id| id.0.to_string()),
-                    "folder": repo.folder.as_ref().map(|f| f.display().to_string()),
-                    "remote": repo.remote,
-                })
+            if setup.is_null() {
+                return None;
+            }
+            let plugin = entry.name.as_str();
+            let app = &app.value;
+            let text =
+                |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
+            let body = if picked.is_empty() {
+                embed_as(&setup["body"], plugin, LUAU_APP)
+            } else {
+                let picked: Vec<Value> = picked
+                    .iter()
+                    .map(|repo| {
+                        json!({
+                            "name": repo.name,
+                            "id": repo.id.as_ref().map(|id| id.0.to_string()),
+                            "folder": repo
+                                .folder
+                                .as_ref()
+                                .map(|f| f.display().to_string()),
+                            "remote": repo.remote,
+                        })
+                    })
+                    .collect();
+                Node::Fetched {
+                    key: format!("luau-setup/{plugin}/{}/{app}", json!(picked)),
+                    fetch: json!(Act::Setup {
+                        plugin: plugin.to_owned(),
+                        picked,
+                    }),
+                }
+            };
+            Some(SetupView {
+                step: crate::interned(&format!("{plugin}/{}", text("step"))),
+                at: match setup["at"].as_str() {
+                    Some("model") => SetupAt::Model,
+                    Some("before_repositories") => SetupAt::BeforeRepositories,
+                    _ => SetupAt::AfterRepositories,
+                },
+                title: text("title"),
+                heading: text("heading"),
+                detail: text("detail"),
+                body,
+                required: false,
+                link: None,
             })
-            .collect();
-        Node::Fetched {
-            key: format!("luau-setup/{plugin}/{}/{app}", json!(picked)),
-            fetch: json!(Act::Setup {
-                plugin: plugin.to_owned(),
-                picked,
-            }),
-        }
-    };
-    Some(SetupView {
-        step: crate::interned(&format!("{plugin}/{}", text("step"))),
-        at: match setup["at"].as_str() {
-            Some("model") => SetupAt::Model,
-            Some("before_repositories") => SetupAt::BeforeRepositories,
-            _ => SetupAt::AfterRepositories,
-        },
-        title: text("title"),
-        heading: text("heading"),
-        detail: text("detail"),
-        body,
-        required: false,
-        link: None,
-    })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(super) fn setup_step(
+    overview: &Overview,
+    nth: usize,
+    picked: &[SetupRepo],
+) -> Option<SetupView> {
+    setup_steps(overview, picked).into_iter().nth(nth)
 }
 
 /// The sections of the Models screen the Luau plugins draw of what their
@@ -396,9 +408,6 @@ fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
         _ => return None,
     })
 }
-
-/// The most of the person's plugins the sidebar lists.
-pub(super) const NAV_ENTRIES: usize = 64;
 
 /// The active plugins' sidebar entries, by name, each opening its page.
 pub(super) fn nav_entries(overview: &Overview) -> impl Iterator<Item = NavEntry> + '_ {

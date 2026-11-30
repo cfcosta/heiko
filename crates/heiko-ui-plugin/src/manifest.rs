@@ -60,7 +60,7 @@ pub trait PointCx: 'static {
 }
 
 type Contribute<P> = Box<
-    dyn for<'a> Fn(&dyn Any, &mut ViewCx<'a, P>) -> Option<Box<dyn Any>>
+    dyn for<'a> Fn(&dyn Any, &mut ViewCx<'a, P>) -> Vec<Box<dyn Any>>
         + Send
         + Sync,
 >;
@@ -390,8 +390,53 @@ impl<P: UiPlugin> Manifest<P> {
             point: point.name,
             order,
             contribute: Box::new(move |cx, view| {
-                let cx = cx.downcast_ref::<Cx>()?;
-                contribute(cx, view).map(|out| Box::new(out) as Box<dyn Any>)
+                let Some(cx) = cx.downcast_ref::<Cx>() else {
+                    return Vec::new();
+                };
+                contribute(cx, view)
+                    .into_iter()
+                    .map(|out| Box::new(out) as Box<dyn Any>)
+                    .collect()
+            }),
+        });
+        self
+    }
+
+    /// Contributes zero or more items to `point` in a single evaluation pass
+    /// (avoiding N separate closures for dynamic plugin collections).
+    pub fn contribute_many<Cx: PointCx, Out: 'static>(
+        self,
+        point: Point<Cx, Out>,
+        contribute: impl for<'a> Fn(&Cx, &mut ViewCx<'a, P>) -> Vec<Out>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.contribute_many_at(point, 0, contribute)
+    }
+
+    /// [`Self::contribute_many`], placed by `order` among the point's
+    /// contributions: lower first.
+    pub fn contribute_many_at<Cx: PointCx, Out: 'static>(
+        mut self,
+        point: Point<Cx, Out>,
+        order: i32,
+        contribute: impl for<'a> Fn(&Cx, &mut ViewCx<'a, P>) -> Vec<Out>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.contributions.push(Contribution {
+            point: point.name,
+            order,
+            contribute: Box::new(move |cx, view| {
+                let Some(cx) = cx.downcast_ref::<Cx>() else {
+                    return Vec::new();
+                };
+                contribute(cx, view)
+                    .into_iter()
+                    .map(|out| Box::new(out) as Box<dyn Any>)
+                    .collect()
             }),
         });
         self

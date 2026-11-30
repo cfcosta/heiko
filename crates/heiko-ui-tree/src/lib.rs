@@ -243,10 +243,13 @@ pub type Inputs<'a> = &'a dyn Fn(
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 
 /// What the interface has of a fetched tree: given its key and the
-/// action that asks for it, the answer once there is one, and why it
+/// action that asks for it, the parsed tree once there is one, and why it
 /// failed when it did. The interface asks for it the first time.
-pub type Fetches<'a> =
-    &'a dyn Fn(&str, &Value, &mut App) -> Option<Result<Value, String>>;
+pub type Fetches<'a> = &'a dyn Fn(
+    &str,
+    &Value,
+    &mut App,
+) -> Option<Result<std::sync::Arc<Node>, String>>;
 
 /// What a tree is drawn with.
 pub struct Draw<'a> {
@@ -1244,8 +1247,7 @@ impl<'a> Draw<'a> {
             }
             Node::Fetched { key, fetch } => match self.fetches {
                 Some(fetches) => match fetches(key, fetch, cx) {
-                    Some(Ok(answer)) => {
-                        let tree = Node::read(&answer["tree"]);
+                    Some(Ok(tree)) => {
                         self.at(&tree, depth + 1, &format!("{path}.0"), cx)
                     }
                     Some(Err(why)) => invalid(&why, t),

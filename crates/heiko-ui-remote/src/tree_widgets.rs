@@ -144,7 +144,7 @@ enum Picture {
 #[derive(Clone)]
 enum Fetching {
     Waiting(std::time::Instant),
-    Ready(serde_json::Value),
+    Ready(std::sync::Arc<heiko_ui_plugin::tree::Node>),
     Failed(String),
 }
 
@@ -182,7 +182,9 @@ impl TreeWidgets {
         if let Some(Fetching::Waiting(_)) = self.trees.get(&id) {
             let fetched = match reply.get("error").and_then(|e| e.as_str()) {
                 Some(why) => Fetching::Failed(why.to_owned()),
-                None => Fetching::Ready(reply.clone()),
+                None => Fetching::Ready(std::sync::Arc::new(
+                    heiko_ui_plugin::tree::Node::read(&reply["tree"]),
+                )),
             };
             self.trees.insert(id, fetched);
             return;
@@ -223,11 +225,22 @@ pub fn tree(
     key: &str,
     fetch: &serde_json::Value,
     cx: &mut App,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Option<Result<std::sync::Arc<heiko_ui_plugin::tree::Node>, String>> {
     let id = format!("{}\u{0}{key}", handle.plugin());
-    let kept = widgets.borrow().trees.get(&id).cloned();
+    let kept = {
+        let mut all = widgets.borrow_mut();
+        let entry = all.trees.get(&id).cloned();
+        if matches!(
+            &entry,
+            Some(Fetching::Ready(_) | Fetching::Failed(_))
+        ) {
+            let used = all.touch();
+            all.tree_used.insert(id.clone(), used);
+        }
+        entry
+    };
     match kept {
-        Some(Fetching::Ready(answer)) => Some(Ok(answer)),
+        Some(Fetching::Ready(tree)) => Some(Ok(tree)),
         Some(Fetching::Failed(why)) => Some(Err(why)),
         Some(Fetching::Waiting(at)) if at.elapsed() < RETRY => None,
         _ => {
@@ -333,7 +346,18 @@ fn picture(
     use heiko_ui_kit::theme::{Design as _, sp};
 
     let id = format!("{}\u{0}{}", handle.plugin(), spec.key);
-    let kept = widgets.borrow().pictures.get(&id).cloned();
+    let kept = {
+        let mut all = widgets.borrow_mut();
+        let entry = all.pictures.get(&id).cloned();
+        if matches!(
+            &entry,
+            Some(Picture::Ready(_) | Picture::Failed(_))
+        ) {
+            let used = all.touch();
+            all.picture_used.insert(id.clone(), used);
+        }
+        entry
+    };
     let picture = match kept {
         Some(Picture::Waiting(_, at)) if at.elapsed() >= RETRY => None,
         kept => kept,
@@ -439,13 +463,17 @@ fn tick(
     let drawn = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
     all.tickers
         .retain(|_, ticking| ticking.drawn.get().elapsed() <= SHOWN_FOR);
-    let (shown, handle) = (drawn.clone(), handle.clone());
+    let (shown, handle, weak_widgets, tick_id) =
+        (drawn.clone(), handle.clone(), Rc::downgrade(widgets), id.clone());
     let timer = cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
             if shown.get().elapsed() > SHOWN_FOR {
+                if let Some(widgets) = weak_widgets.upgrade() {
+                    widgets.borrow_mut().tickers.remove(&tick_id);
+                }
                 return;
             }
             cx.update(|cx| handle.refresh(cx));
@@ -525,20 +553,26 @@ fn view(
 ) -> Option<Entity<TerminalView>> {
     let id = format!("{plugin}\u{0}{}", spec.key);
     let size = (spec.cols, spec.rows);
-    let kept =
-        terminals.borrow().screens.get(&id).map(|screen| {
-            (screen.view.clone(), screen.fed.clone(), screen.size)
-        });
+    let kept = {
+        let mut all = terminals.borrow_mut();
+        let now = all.touch();
+        all.screens.get_mut(&id).and_then(|screen| {
+            if screen.size == size && spec.bytes.starts_with(&screen.fed) {
+                screen.used = now;
+                Some((screen.view.clone(), screen.fed.len()))
+            } else {
+                None
+            }
+        })
+    };
     let view = match kept {
-        Some((view, fed, was))
-            if was == size && spec.bytes.starts_with(&fed) =>
-        {
-            let more = spec.bytes[fed.len()..].to_vec();
+        Some((view, fed_len)) => {
+            let more = &spec.bytes[fed_len..];
             let fed_all = view.update(cx, |view, cx| {
                 if view.is_frozen() {
                     return more.is_empty();
                 }
-                if !more.is_empty() && view.write(&more, cx).is_err() {
+                if !more.is_empty() && view.write(more, cx).is_err() {
                     return false;
                 }
                 if !spec.live {
@@ -547,18 +581,18 @@ fn view(
                 true
             });
             if fed_all {
-                let mut all = terminals.borrow_mut();
-                let now = all.touch();
-                if let Some(screen) = all.screens.get_mut(&id) {
-                    screen.fed = spec.bytes.clone();
-                    screen.used = now;
+                if !more.is_empty() {
+                    let mut all = terminals.borrow_mut();
+                    if let Some(screen) = all.screens.get_mut(&id) {
+                        screen.fed.extend_from_slice(more);
+                    }
                 }
                 Some(view)
             } else {
                 None
             }
         }
-        _ => None,
+        None => None,
     };
     let view = match view {
         Some(view) => view,
@@ -653,10 +687,11 @@ mod tests {
             }),
         );
         let fetch = json!({ "draw": "page" });
-        let drawn =
-            |cx: &mut gpui::TestAppContext| -> Option<Result<serde_json::Value, String>> {
-                cx.update(|cx| tree(&widgets, &handle, "page/1", &fetch, cx))
-            };
+        let drawn = |cx: &mut gpui::TestAppContext| -> Option<
+            Result<std::sync::Arc<heiko_ui_plugin::tree::Node>, String>,
+        > {
+            cx.update(|cx| tree(&widgets, &handle, "page/1", &fetch, cx))
+        };
         assert_eq!(drawn(cx), None);
         assert_eq!(drawn(cx), None);
         assert_eq!(
@@ -667,10 +702,13 @@ mod tests {
             }]
         );
         let answer = json!({ "tree": { "piece": "text", "text": "hi" } });
+        let expected = std::sync::Arc::new(
+            heiko_ui_plugin::tree::Node::read(&answer["tree"]),
+        );
         widgets.borrow_mut().fetched("p", "page/2", &answer);
         assert_eq!(drawn(cx), None);
         widgets.borrow_mut().fetched("p", "page/1", &answer);
-        assert_eq!(drawn(cx), Some(Ok(answer)));
+        assert_eq!(drawn(cx), Some(Ok(expected)));
         widgets.borrow_mut().fetched(
             "p",
             "page/1",

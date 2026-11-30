@@ -425,10 +425,11 @@ impl Workspace {
 
     /// What [`Attention::of`] reads of `run`.
     pub fn facts(&self, run: &RunView) -> Facts {
-        let asks = self
-            .contributions(points::ASKS, &points::AtRun { run: run.info() })
-            .into_iter()
-            .next();
+        let asks = run.status.is_live().then(|| {
+            self.contributions(points::ASKS, &points::AtRun { run: run.info() })
+                .into_iter()
+                .next()
+        }).flatten();
         Facts {
             status: Status::of(&run.status),
             turn: run.turn,
@@ -467,15 +468,28 @@ impl Workspace {
             .sum()
     }
 
+    /// Per-repository count of open chats that need the person, computed in a
+    /// single pass over `self.runs`.
+    pub(crate) fn need_you_by_repo(&self) -> std::collections::HashMap<&str, usize> {
+        let mut counts = std::collections::HashMap::new();
+        for run in &self.runs {
+            if !self.is_closed(&run.id) && self.attention(run).needs_you() {
+                *counts.entry(self.repo_of(run)).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
     /// How many things need the person, everywhere: the chats that do
     /// in every repository, what agents left for them, and their own
     /// plugins that wait on them. Home's badge.
     pub fn need_you_everywhere(&self) -> usize {
+        let by_repo = self.need_you_by_repo();
         let chats: usize = self
             .catalog
             .repos
             .iter()
-            .map(|repo| self.need_you(&repo.name))
+            .map(|repo| by_repo.get(repo.name.as_str()).copied().unwrap_or(0))
             .sum();
         let left: usize = self
             .waiting()

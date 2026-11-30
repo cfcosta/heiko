@@ -248,7 +248,21 @@ fn nested(
 /// foot is kept for the plan's usage, which nothing reports yet.
 fn rail(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let of = ws.tree_of();
-    let needs = ws.need_you_everywhere();
+    let need_by_repo = ws.need_you_by_repo();
+    let repo_needs = |name: &str| need_by_repo.get(name).copied().unwrap_or(0);
+    let waiting = ws.waiting();
+    let left_total: usize = waiting
+        .iter()
+        .flat_map(|(_, w)| &w.groups)
+        .map(|group| group.items.len())
+        .sum();
+    let chats_total: usize = ws
+        .catalog
+        .repos
+        .iter()
+        .map(|repo| repo_needs(&repo.name))
+        .sum();
+    let needs = chats_total + left_total + ws.catalog.yours_need_you();
     let home = div()
         .id("home")
         .relative()
@@ -325,7 +339,7 @@ fn rail(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 letters_of(&name),
                 t.mark(&name),
                 current,
-                ws.need_you(&name) > 0,
+                repo_needs(&name) > 0,
                 t,
             )
             .on_click(
@@ -368,7 +382,13 @@ fn rail(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         for repo in ws.catalog.of_kind(&kind.kind) {
             let name = repo.name.clone();
             let current = of == Some(TreeOf::Agent(name.clone()));
-            let pip = ws.agent_waits(&name) > 0 || ws.need_you(&name) > 0;
+            let agent_waits: usize = waiting
+                .iter()
+                .flat_map(|(_, w)| &w.groups)
+                .filter(|group| group.name == name)
+                .map(|group| group.items.len())
+                .sum();
+            let pip = agent_waits > 0 || repo_needs(&name) > 0;
             let open = name.clone();
             agents.push(
                 tile(
