@@ -4383,6 +4383,8 @@ dependencies = [
  "hegeltest",
  "heiko-testing",
  "httparse",
+ "httpdate",
+ "jiff",
  "ring",
  "serde",
  "serde_json",
@@ -4464,7 +4466,7 @@ name = "heiko-clock"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "libc",
+ "jiff",
 ]
 
 [[package]]

@@ -342,16 +342,28 @@ fn scale_duration(duration: Duration, fraction: f64) -> Duration {
 /// Parse a `Retry-After`-family header into a [`Duration`].
 ///
 /// Supports `retry-after-ms` (an integer number of milliseconds, as pi's
-/// providers send it) and `retry-after` as an integer number of seconds.
-/// The HTTP-date form of `retry-after` needs a date library we do not
-/// depend on, so it returns `None`, as does any other header or value.
+/// providers send it) and `retry-after` as either an integer number of
+/// seconds or an RFC 9110 HTTP-date.
 pub fn parse_retry_after(header_name: &str, value: &str) -> Option<Duration> {
+    parse_retry_after_at(header_name, value, std::time::SystemTime::now())
+}
+
+fn parse_retry_after_at(
+    header_name: &str,
+    value: &str,
+    now: std::time::SystemTime,
+) -> Option<Duration> {
     let trimmed = value.trim();
     if header_name.eq_ignore_ascii_case("retry-after-ms") {
         return trimmed.parse::<u64>().ok().map(Duration::from_millis);
     }
     if header_name.eq_ignore_ascii_case("retry-after") {
-        return trimmed.parse::<u64>().ok().map(Duration::from_secs);
+        if let Ok(seconds) = trimmed.parse::<u64>() {
+            return Some(Duration::from_secs(seconds));
+        }
+        if let Ok(target) = httpdate::parse_http_date(trimmed) {
+            return Some(target.duration_since(now).unwrap_or(Duration::ZERO));
+        }
     }
     None
 }
@@ -372,5 +384,21 @@ mod jitter_tests {
         assert!(samples.iter().any(|x| *x != samples[0]));
         let mean = samples.iter().sum::<f64>() / samples.len() as f64;
         assert!((0.3..0.7).contains(&mean), "{mean}");
+    }
+
+    #[test]
+    fn retry_after_parses_http_dates() {
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(1_760_000_000);
+        let future = httpdate::fmt_http_date(now + Duration::from_secs(42));
+        let past = httpdate::fmt_http_date(now - Duration::from_secs(10));
+        assert_eq!(
+            parse_retry_after_at("Retry-After", &future, now),
+            Some(Duration::from_secs(42)),
+        );
+        assert_eq!(
+            parse_retry_after_at("retry-after", &past, now),
+            Some(Duration::ZERO),
+        );
+        assert_eq!(parse_retry_after_at("retry-after-ms", &future, now), None);
     }
 }

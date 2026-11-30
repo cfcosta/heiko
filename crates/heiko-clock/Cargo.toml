@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The host's offset from UTC, for times in its local time.
-libc.workspace = true
+# The host's time zone and civil calendar math.
+jiff.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true

@@ -337,9 +337,9 @@ fn retry_after_header(tc: &TestCase) -> String {
 
 /// Either header, in any letter case, is a whole number after trimming
 /// whitespace, or nothing: seconds for `retry-after`, milliseconds for
-/// `retry-after-ms`. Anything else (a negative or fractional number,
-/// one past `u64::MAX`, blank or arbitrary text, an HTTP-date; see the
-/// doc comment on [`parse_retry_after`]) is not a supported value. A
+/// `retry-after-ms` (`retry-after` also accepts RFC 9110 HTTP-dates, tested
+/// separately in unit tests). Anything else (a negative or fractional number,
+/// one past `u64::MAX`, blank or arbitrary text) is not a supported value. A
 /// leading `+` is accepted, as Rust's integer parsing and pi's
 /// `Number()` both do.
 #[hegel::test(test_cases = 500)]

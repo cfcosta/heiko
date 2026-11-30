@@ -1,4 +1,4 @@
-//! Times as RFC 3339 in UTC, without a date library.
+//! Times as RFC 3339 in UTC via `jiff`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,29 +11,32 @@ pub fn now_seconds() -> u64 {
 
 /// `seconds` since 1970 as RFC 3339 UTC, e.g. `2026-09-29T12:00:00Z`.
 pub fn rfc3339(seconds: u64) -> String {
-    let rest = seconds % 86_400;
+    let dt = utc_datetime(i64::try_from(seconds).unwrap_or(i64::MAX));
     format!(
-        "{}T{:02}:{:02}:{:02}Z",
-        date(seconds / 86_400),
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
     )
 }
 
-/// The proleptic Gregorian date `days` after 1970-01-01, as
-/// `YYYY-MM-DD` (Howard Hinnant's `civil_from_days`).
+/// The proleptic Gregorian date `days` after 1970-01-01, as `YYYY-MM-DD`.
 pub fn date(days: u64) -> String {
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+    let secs = i64::try_from(days)
+        .ok()
+        .and_then(|d| d.checked_mul(86_400))
+        .unwrap_or(i64::MAX);
+    let dt = utc_datetime(secs);
+    format!("{:04}-{:02}-{:02}", dt.year(), dt.month(), dt.day())
+}
+
+fn utc_datetime(seconds: i64) -> jiff::civil::DateTime {
+    let ts = jiff::Timestamp::from_second(seconds)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    jiff::tz::Offset::UTC.to_datetime(ts)
 }
 
 #[cfg(test)]
