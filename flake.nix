@@ -166,6 +166,8 @@
                   fileset = pkgs.lib.fileset.unions [
                     ./Cargo.toml
                     ./Cargo.lock
+                    ./LICENSE
+                    ./THIRD_PARTY_NOTICES.md
                     ./crates
                     # heiko's Luau plugins (ADR 0051).
                     ./plugins
@@ -222,8 +224,12 @@
                 # the icon, drawn as scalable and at the sizes menus look
                 # for first.
                 postInstall = ''
-                  mkdir -p $out/share/heiko
+                  mkdir -p $out/share/heiko $out/share/licenses/heiko
                   cp -r plugins $out/share/heiko/plugins
+                  install -Dm644 LICENSE $out/share/licenses/heiko/LICENSE
+                  install -Dm644 THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
+                  install -Dm644 plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md
+                  install -Dm644 crates/heiko-ui-kit/assets/fonts/OFL*.txt -t $out/share/licenses/heiko/
                   icon=crates/heiko/assets/heiko-ui.svg
                   install -Dm644 $icon $out/share/icons/hicolor/scalable/apps/heiko-ui.svg
                   for size in 16 24 32 48 64 128 256 512; do
@@ -258,6 +264,9 @@
                   $out/bin/heiko-plugin test
                   test -f $out/share/heiko/plugins/heiko-goal/fixtures/working.json
                   test -f $out/share/heiko/plugins/examples/word-count/heiko.toml
+                  test -f $out/share/licenses/heiko/LICENSE
+                  test -f $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
+                  test -f $out/share/licenses/heiko/OFL.txt
                   runHook postInstallCheck
                 '';
 

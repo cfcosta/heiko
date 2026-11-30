@@ -102,8 +102,8 @@ SOFTWARE.
 
 ## jj
 
-<https://github.com/jj-vcs/jj>. `heiko-vcs-host`'s `config` module ports
-jj-cli 0.46.0's config loading (`cli/src/config.rs`): where the
+<https://github.com/jj-vcs/jj>. Heiko embeds `jj-lib` 0.47.0, and
+`heiko-vcs-host`'s `config` module ports jj-cli 0.46.0's config loading (`cli/src/config.rs`): where the
 person's and the system's config files are, the layers the environment
 sets, and the order the layers stack in, so heiko follows the person's jj
 config as jj does. It copies jj-cli's default values for the settings
@@ -115,6 +115,27 @@ Git excludes), `revsets` its parsing of revsets from the config, and
 `jj git push` (`cli/src/commands/git/push.rs`).
 
 Copyright 2020 The Jujutsu Authors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+## gpui-mobile
+
+<https://github.com/longbridge/gpui-mobile>.
+`crates/heiko-phone/android/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java`
+is adapted from `example/android` at commit `9075e3a` under the Apache-2.0
+license option.
+
+Copyright Longbridge Technology Pte. Ltd. and gpui-mobile contributors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

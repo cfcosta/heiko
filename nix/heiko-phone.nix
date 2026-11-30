@@ -159,6 +159,12 @@ let
 
       preBuild = ''
         export ANDROID_USER_HOME="$TMPDIR/android-user-home"
+        mkdir -p app/src/main/assets/licenses
+        install -Dm444 ${../LICENSE} app/src/main/assets/licenses/LICENSE
+        install -Dm444 ${../THIRD_PARTY_NOTICES.md} app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
+        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL.txt} app/src/main/assets/licenses/OFL.txt
+        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-Newsreader.txt} app/src/main/assets/licenses/OFL-Newsreader.txt
+        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-RocknRollOne.txt} app/src/main/assets/licenses/OFL-RocknRollOne.txt
       ''
       + lib.optionalString (jniLibs != null) ''
         mkdir -p app/src/main/jniLibs
@@ -169,6 +175,11 @@ let
       installPhase = ''
         runHook preInstall
         install -Dm444 app/build/outputs/apk/debug/app-debug.apk $out/heiko-phone-debug.apk
+        install -Dm444 ${../LICENSE} $out/share/licenses/heiko-phone/LICENSE
+        install -Dm444 ${../THIRD_PARTY_NOTICES.md} $out/share/licenses/heiko-phone/THIRD_PARTY_NOTICES.md
+        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL.txt} $out/share/licenses/heiko-phone/OFL.txt
+        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-Newsreader.txt} $out/share/licenses/heiko-phone/OFL-Newsreader.txt
+        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-RocknRollOne.txt} $out/share/licenses/heiko-phone/OFL-RocknRollOne.txt
         runHook postInstall
       '';
 
