@@ -150,20 +150,29 @@ const MAIN: usize = 0;
 
 impl Machine {
     fn new() -> Self {
+        static TEMPLATE: std::sync::OnceLock<tempfile::TempDir> =
+            std::sync::OnceLock::new();
+        let template = TEMPLATE
+            .get_or_init(|| {
+                let root = tempfile::tempdir().unwrap();
+                let src = root.path().join("src");
+                std::fs::create_dir_all(src.join("dir")).unwrap();
+                git(&src, &["init", "--quiet"]);
+                std::fs::write(src.join("a.txt"), "one\n").unwrap();
+                std::fs::write(src.join("dir/b.txt"), "two\n").unwrap();
+                git(&src, &["add", "."]);
+                git(&src, &["commit", "--quiet", "-m", "first"]);
+                let _ = heiko_vcs_host::ProjectRepo::import(
+                    src.to_str().unwrap(),
+                    root.path().join("p"),
+                    Identity::default(),
+                )
+                .unwrap();
+                root
+            })
+            .path();
         let home = tempfile::tempdir().unwrap();
-        let src = home.path().join("src");
-        std::fs::create_dir_all(src.join("dir")).unwrap();
-        git(&src, &["init", "--quiet"]);
-        std::fs::write(src.join("a.txt"), "one\n").unwrap();
-        std::fs::write(src.join("dir/b.txt"), "two\n").unwrap();
-        git(&src, &["add", "."]);
-        git(&src, &["commit", "--quiet", "-m", "first"]);
-        let project = heiko_vcs_host::ProjectRepo::import(
-            src.to_str().unwrap(),
-            home.path().join("p"),
-            Identity::default(),
-        )
-        .unwrap();
+        let project = common::open_seeded_project(template, home.path());
         let trunk = project.trunk().unwrap();
         let mut tree = Tree::new();
         set(&mut tree, "a.txt", Term::resolved(Some("one\n")));

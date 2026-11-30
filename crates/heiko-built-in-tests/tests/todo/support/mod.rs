@@ -286,13 +286,24 @@ impl Plugin {
     }
 
     pub fn named(name: &str) -> Self {
-        let files = heiko_luau_plugins_host::built_in::files(name).unwrap();
-        Self {
-            loaded: block_on_io(heiko_luau_plugins_host::runtime::load(
-                name, files,
-            ))
-            .unwrap(),
+        static CACHE: std::sync::OnceLock<
+            std::sync::Mutex<
+                BTreeMap<String, heiko_luau_plugins_host::runtime::Loaded>,
+            >,
+        > = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(Default::default);
+        if let Some(loaded) = cache.lock().unwrap().get(name).cloned() {
+            return Self { loaded };
         }
+        let files = heiko_luau_plugins_host::built_in::files(name).unwrap();
+        let loaded =
+            block_on_io(heiko_luau_plugins_host::runtime::load(name, files))
+                .unwrap();
+        cache
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), loaded.clone());
+        Self { loaded }
     }
 
     /// The tools it declares.

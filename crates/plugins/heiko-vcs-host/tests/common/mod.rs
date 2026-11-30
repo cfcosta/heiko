@@ -63,27 +63,72 @@ pub fn project_with(home: &Path, files: &[(&str, &str)]) -> ProjectRepo {
     .unwrap()
 }
 
+/// Recursively copies `src` into `dst`.
+pub fn copy_dir_all(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir_all(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+/// Copies a pre-imported `(src, p)` template directory into `home`, rewrites
+/// `p/main/.git/config`'s `origin` URL to `home/src`, and opens `ProjectRepo`.
+pub fn open_seeded_project(template: &Path, home: &Path) -> ProjectRepo {
+    copy_dir_all(&template.join("src"), &home.join("src"));
+    copy_dir_all(&template.join("p"), &home.join("p"));
+    let config_path = home.join("p/main/.git/config");
+    if let Ok(config) = std::fs::read_to_string(&config_path) {
+        let old = std::fs::canonicalize(template.join("src"))
+            .unwrap_or_else(|_| template.join("src"));
+        let new = std::fs::canonicalize(home.join("src"))
+            .unwrap_or_else(|_| home.join("src"));
+        let updated =
+            config.replace(&*old.to_string_lossy(), &new.to_string_lossy());
+        std::fs::write(&config_path, updated).unwrap();
+    }
+    ProjectRepo::open(home.join("p"), Identity::default()).unwrap()
+}
+
 /// A project whose trunk holds `a.txt`, `one`.
 pub fn project(home: &Path) -> ProjectRepo {
-    project_with(home, &[("a.txt", "one\n")])
+    static TEMPLATE: std::sync::OnceLock<tempfile::TempDir> =
+        std::sync::OnceLock::new();
+    let template = TEMPLATE
+        .get_or_init(|| {
+            let root = tempfile::tempdir().unwrap();
+            let _ = project_with(root.path(), &[("a.txt", "one\n")]);
+            root
+        })
+        .path();
+    open_seeded_project(template, home)
 }
 
 /// The project's Git refs under `prefix`, as `git for-each-ref` lists
-/// them, by name, at their commits.
+/// them, by name, at their commits. Read in-process via `gix` to avoid
+/// spawning a `git` subprocess on every stateful-model step.
 pub fn git_refs(
     project: &ProjectRepo,
     prefix: &str,
 ) -> std::collections::BTreeMap<String, String> {
-    git(
-        project.main_dir(),
-        &["for-each-ref", "--format=%(refname) %(objectname)", prefix],
-    )
-    .lines()
-    .map(|line| {
-        let (name, id) = line.split_once(' ').unwrap();
-        (name.to_owned(), id.to_owned())
-    })
-    .collect()
+    let repo = gix::open(project.main_dir()).unwrap();
+    let references = repo.references().unwrap();
+    references
+        .prefixed(prefix)
+        .unwrap()
+        .filter_map(|reference| {
+            let reference = reference.unwrap();
+            let name = reference.name().as_bstr().to_string();
+            let id = reference.target().try_id()?.to_owned();
+            Some((name, id.to_string()))
+        })
+        .collect()
 }
 
 /// No run's head is a branch to Git, nor a bookmark to jj (ADR 0043):
@@ -92,20 +137,17 @@ pub fn git_refs(
 /// (`git branch` itself fails while `main/`'s `HEAD` is jj's unborn
 /// root, before the main chat's first catch-up.)
 pub fn assert_no_run_branches(project: &ProjectRepo) {
-    let branches = git(
-        project.main_dir(),
-        &[
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads",
-            "refs/remotes",
-        ],
-    );
-    for name in branches.lines() {
-        assert!(
-            !name.contains("heiko/"),
-            "git branch -a lists a run's head: {name}"
-        );
+    let repo = gix::open(project.main_dir()).unwrap();
+    let references = repo.references().unwrap();
+    for prefix in ["refs/heads/", "refs/remotes/"] {
+        for reference in references.prefixed(prefix).unwrap() {
+            let reference = reference.unwrap();
+            let name = reference.name().as_bstr().to_string();
+            assert!(
+                !name.contains("heiko/"),
+                "git branch -a lists a run's head: {name}"
+            );
+        }
     }
     assert_eq!(
         project.bookmarks("heiko/").unwrap(),

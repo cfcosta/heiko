@@ -395,9 +395,16 @@ impl Machine {
         let (name, id) = self.trunk_over(&want);
         assert_eq!(self.project.trunk_name().unwrap(), name, "trunk's name");
         assert_eq!(self.project.trunk().unwrap(), id, "trunk");
-        // Every branch's files are readable at its commit.
+        // Every branch's files are readable at its commit. Read the oracle
+        // blob in-process via `gix` to avoid spawning `git show` per branch.
+        let source_repo = gix::open(&source).unwrap();
         for id in branches.values() {
-            let want = git(&source, &["show", &format!("{id}:f.txt")]);
+            let oid = gix::ObjectId::from_hex(id.as_bytes()).unwrap();
+            let commit = source_repo.find_commit(oid).unwrap();
+            let tree = commit.tree().unwrap();
+            let entry = tree.lookup_entry_by_path("f.txt").unwrap().unwrap();
+            let blob = entry.object().unwrap();
+            let want = std::str::from_utf8(&blob.data).unwrap().trim();
             let (got, _) = self.project.file_at(id, "f.txt").unwrap().unwrap();
             assert_eq!(String::from_utf8(got).unwrap().trim(), want);
         }
