@@ -16,7 +16,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -30,7 +30,6 @@ use heiko_ui_plugin::{
     vcs::{Open, Repository, Vcs},
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -87,7 +86,7 @@ struct Shared {
     /// loading and testing them went, which their files alone decide.
     /// Each is loaded and tested once; what it may reach is weighed
     /// against what is allowed as it is each time.
-    tried: tokio::sync::Mutex<BTreeMap<String, Tried>>,
+    tried: std::sync::Mutex<BTreeMap<String, Tried>>,
     /// Asks the interface to draw the catalog again.
     refresh: Box<dyn Fn() + Send + Sync>,
     /// The person's settings, as they are now.
@@ -115,11 +114,9 @@ struct Shared {
     /// Heiko's shared data directory, as the host has it (`HostCx::dir`):
     /// a tempdir in tests so plugins never write into `~/.local/share/heiko`.
     data: Option<PathBuf>,
-    /// heiko's directory for each repository, by name, as the host last
-    /// listed them (`uses.files`' `repository`, ADR 0050, gap L).
-    repositories: std::sync::RwLock<Vec<(String, PathBuf)>>,
-    /// The repositories heiko lists, as it last said them.
-    listed: std::sync::RwLock<Vec<heiko_ui_plugin::RepoCtx>>,
+    /// Known repository directories (`uses.files`' `repository`, ADR 0050
+    /// gap L) and the repositories heiko currently lists, updated together.
+    repos: RwLock<RepoSnapshot>,
     /// What runs' tools ask the person to allow, waiting for an answer.
     allows: crate::chats::Allows,
     /// The forms runs' tools ask the person, waiting for the answers.
@@ -134,6 +131,12 @@ struct Shared {
     /// Monotonic counter bumped whenever any plugin's SQLite store commits a
     /// write or plugin state changes, invalidating cached `repo_data` views.
     repo_data_gen: Arc<std::sync::atomic::AtomicU64>,
+}
+
+#[derive(Default)]
+struct RepoSnapshot {
+    known: Vec<(String, PathBuf)>,
+    listed: Vec<heiko_ui_plugin::RepoCtx>,
 }
 
 /// A weak handle to a [`Registry`] for background tasks that should stop
@@ -353,7 +356,7 @@ impl Registry {
             live: Default::default(),
             idle: Default::default(),
             state: RwLock::default(),
-            tried: tokio::sync::Mutex::default(),
+            tried: std::sync::Mutex::default(),
             built_in: Vec::new(),
             refresh: Box::new(refresh),
             settings: Box::new(Default::default),
@@ -370,8 +373,7 @@ impl Registry {
             skills: None,
             home: None,
             data: None,
-            repositories: Default::default(),
-            listed: Default::default(),
+            repos: RwLock::default(),
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
             chats: None,
@@ -420,11 +422,14 @@ impl Registry {
     /// outside a run reach of them (`ctx.files.repository`), and a repo's
     /// hooks as its `repository`.
     pub fn knows_repositories(&self, repos: &[heiko_ui_plugin::RepoCtx]) {
-        let mut known = self.0.repositories.write().expect("not poisoned");
+        let mut snapshot = self.0.repos.write().expect("not poisoned");
         for repo in repos {
-            match known.iter_mut().find(|(name, _)| name == &repo.name) {
+            match snapshot.known.iter_mut().find(|(name, _)| name == &repo.name)
+            {
                 Some(found) => found.1 = repo.dir.clone(),
-                None => known.push((repo.name.clone(), repo.dir.clone())),
+                None => {
+                    snapshot.known.push((repo.name.clone(), repo.dir.clone()))
+                }
             }
         }
     }
@@ -432,8 +437,17 @@ impl Registry {
     /// Takes `repos` as the repositories heiko lists, which
     /// `ctx.files.repositories` gives, and heiko's directory for each.
     pub fn lists_repositories(&self, repos: &[heiko_ui_plugin::RepoCtx]) {
-        self.knows_repositories(repos);
-        *self.0.listed.write().expect("not poisoned") = repos.to_vec();
+        let mut snapshot = self.0.repos.write().expect("not poisoned");
+        for repo in repos {
+            match snapshot.known.iter_mut().find(|(name, _)| name == &repo.name)
+            {
+                Some(found) => found.1 = repo.dir.clone(),
+                None => {
+                    snapshot.known.push((repo.name.clone(), repo.dir.clone()))
+                }
+            }
+        }
+        snapshot.listed = repos.to_vec();
     }
 
     /// What `ctx.files` reaches of `declaration`'s folders in a hook
@@ -447,9 +461,10 @@ impl Registry {
         if declaration.uses.files.is_empty() {
             return None;
         }
-        let known = self.0.repositories.read().expect("not poisoned").clone();
+        let snapshot = self.0.repos.read().expect("not poisoned");
         let repository = repo.and_then(|repo| {
-            known
+            snapshot
+                .known
                 .iter()
                 .find(|(name, _)| name == repo)
                 .map(|(_, dir)| dir.clone())
@@ -461,8 +476,9 @@ impl Registry {
                 .with_skills(self.0.skills.clone())
                 .with_home(self.0.home.clone())
                 .with_repository(repository)
-                .with_repositories(known)
-                .with_listed(&self.0.listed.read().expect("not poisoned"));
+                .with_repositories(snapshot.known.clone())
+                .with_listed(&snapshot.listed);
+        drop(snapshot);
         Some(match &self.0.data {
             Some(data) => files.with_data(data.clone()),
             None => files,
@@ -719,7 +735,7 @@ impl Registry {
                 )
             })
             .collect();
-        let mut state = self.0.state.write().await;
+        let mut state = self.0.state.write().expect("not poisoned");
         state.built_in = loaded;
         state.disabled = disabled;
         state.app = None;
@@ -754,16 +770,19 @@ impl Registry {
         name: &str,
         value: &str,
     ) -> anyhow::Result<()> {
-        let declared = self.active().await.iter().any(|active| {
-            active.loaded.declaration.name == plugin
-                && active
-                    .loaded
-                    .declaration
-                    .uses
-                    .secrets
-                    .iter()
-                    .any(|s| s == name)
-        });
+        let declared = {
+            let state = self.0.state.read().expect("not poisoned");
+            state.active.iter().any(|active| {
+                active.loaded.declaration.name == plugin
+                    && active
+                        .loaded
+                        .declaration
+                        .uses
+                        .secrets
+                        .iter()
+                        .any(|s| s == name)
+            })
+        };
         anyhow::ensure!(declared, "{plugin} does not use the secret `{name}`");
         let path = self
             .secrets_of(plugin)
@@ -773,7 +792,7 @@ impl Registry {
             .await?;
         // What `app` keeps may say who is signed in: read it again.
         {
-            let mut state = self.0.state.write().await;
+            let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
             state.repo_data.clear();
         }
@@ -800,15 +819,22 @@ impl Registry {
     /// The active plugin that fills `slot`, with the person's settings
     /// for it: the first by name.
     pub async fn filler(&self, slot: &str) -> Option<Active> {
-        let active = self.active().await;
-        self.filler_of(slot, active)
+        self.filler_now(slot)
     }
 
-    /// [`Self::filler`] without waiting: none while trunk's plugins are
-    /// being read again.
+    /// [`Self::filler`] without waiting.
     pub fn filler_now(&self, slot: &str) -> Option<Active> {
-        let active = self.0.state.try_read().ok()?.active.clone();
-        self.filler_of(slot, active)
+        let active = {
+            let state = self.0.state.read().expect("not poisoned");
+            state
+                .active
+                .iter()
+                .find(|active| {
+                    active.loaded.declaration.fills.iter().any(|s| s == slot)
+                })
+                .cloned()?
+        };
+        Some(self.with_effective_settings(active, &(self.0.settings)()))
     }
 
     /// A hook's context in the repository `repo`, outside any run: the
@@ -842,23 +868,31 @@ impl Registry {
     }
 
     async fn app_views(&self) -> BTreeMap<String, heiko_luau_plugins::AppView> {
-        if let Some((at, views)) = &self.0.state.read().await.app
-            && at.elapsed() < APP_EVERY
         {
-            return views.clone();
-        }
-        let mut views = BTreeMap::new();
-        for active in self.active().await {
-            if !active.loaded.declaration.hooks.app {
-                continue;
+            let state = self.0.state.read().expect("not poisoned");
+            if let Some((at, views)) = &state.app
+                && at.elapsed() < APP_EVERY
+            {
+                return views.clone();
             }
+        }
+        let settings = (self.0.settings)();
+        let plugins: Vec<Active> = {
+            let state = self.0.state.read().expect("not poisoned");
+            state
+                .active
+                .iter()
+                .filter(|active| active.loaded.declaration.hooks.app)
+                .cloned()
+                .collect()
+        };
+        let mut views = BTreeMap::new();
+        for active in plugins {
             let name = active.loaded.declaration.name.clone();
-            let Some(active) = self.plugin(&name).await else {
-                continue;
-            };
+            let active = self.with_effective_settings(active, &settings);
             views.insert(name, self.app_view(&active).await);
         }
-        self.0.state.write().await.app =
+        self.0.state.write().expect("not poisoned").app =
             Some((std::time::Instant::now(), views.clone()));
         views
     }
@@ -925,7 +959,7 @@ impl Registry {
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let built_in = self.is_built_in(plugin).await;
+        let built_in = self.is_built_in(plugin);
         let mut context = self.app_context(&active).await;
         if let Some(run) = context.run.as_object_mut() {
             run.insert(
@@ -959,7 +993,7 @@ impl Registry {
             )
             .await;
         {
-            let mut state = self.0.state.write().await;
+            let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
             state.repo_data.clear();
         }
@@ -984,23 +1018,27 @@ impl Registry {
             .repo_data_gen
             .load(std::sync::atomic::Ordering::SeqCst);
         let settings = (self.0.settings)();
-        if let Some((cached_gen, at, cached_settings, cached)) =
-            self.0.state.read().await.repo_data.get(repo)
-            && *cached_gen == gen_before
-            && at.elapsed() < APP_EVERY
-            && *cached_settings == settings
-        {
-            return cached.clone();
-        }
-        let mut values = BTreeMap::new();
-        for active in self.active().await {
-            if !active.loaded.declaration.hooks.repo_data {
-                continue;
+        let plugins: Vec<Active> = {
+            let state = self.0.state.read().expect("not poisoned");
+            if let Some((cached_gen, at, cached_settings, cached)) =
+                state.repo_data.get(repo)
+                && *cached_gen == gen_before
+                && at.elapsed() < APP_EVERY
+                && *cached_settings == settings
+            {
+                return cached.clone();
             }
+            state
+                .active
+                .iter()
+                .filter(|active| active.loaded.declaration.hooks.repo_data)
+                .cloned()
+                .collect()
+        };
+        let mut values = BTreeMap::new();
+        for active in plugins {
             let name = active.loaded.declaration.name.clone();
-            let Some(active) = self.plugin(&name).await else {
-                continue;
-            };
+            let active = self.with_effective_settings(active, &settings);
             let context = self.repo_context(&active, repo).await;
             let reach = self.reach(&active, Some(repo), None, None);
             let outcome = active
@@ -1029,7 +1067,7 @@ impl Registry {
             .load(std::sync::atomic::Ordering::SeqCst)
             == gen_before
         {
-            self.0.state.write().await.repo_data.insert(
+            self.0.state.write().expect("not poisoned").repo_data.insert(
                 repo.to_owned(),
                 (
                     gen_before,
@@ -1046,14 +1084,19 @@ impl Registry {
     /// `recover` lets go of what it held for them, in each repository of
     /// `repos`, on its store there.
     pub async fn recover(&self, repos: &[String], runs: &[String]) {
-        for active in self.active().await {
-            if !active.loaded.declaration.hooks.recover {
-                continue;
-            }
+        let settings = (self.0.settings)();
+        let plugins: Vec<Active> = {
+            let state = self.0.state.read().expect("not poisoned");
+            state
+                .active
+                .iter()
+                .filter(|active| active.loaded.declaration.hooks.recover)
+                .cloned()
+                .collect()
+        };
+        for active in plugins {
             let name = active.loaded.declaration.name.clone();
-            let Some(active) = self.plugin(&name).await else {
-                continue;
-            };
+            let active = self.with_effective_settings(active, &settings);
             // Every repository it keeps a store in, listed now or not
             // yet, as heiko starts before it lists them.
             let mut all: Vec<String> = repos.to_vec();
@@ -1082,7 +1125,12 @@ impl Registry {
         self.0
             .repo_data_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.0.state.write().await.repo_data.clear();
+        self.0
+            .state
+            .write()
+            .expect("not poisoned")
+            .repo_data
+            .clear();
     }
 
     /// Draws `plugin`'s page `page` of `params` as a fetched tree: of the
@@ -1230,7 +1278,7 @@ impl Registry {
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let built_in = self.is_built_in(plugin).await;
+        let built_in = self.is_built_in(plugin);
         let mut context = self.repo_context(&active, repo).await;
         context.run["decide"] =
             serde_json::json!(decide.is_some() || self.decide().is_some());
@@ -1260,7 +1308,7 @@ impl Registry {
             )
             .await;
         {
-            let mut state = self.0.state.write().await;
+            let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
             state.repo_data.remove(repo);
         }
@@ -1274,38 +1322,35 @@ impl Registry {
         }
     }
 
-    /// The active version of `plugin`, with the person's settings for it.
-    pub async fn plugin(&self, plugin: &str) -> Option<Active> {
-        let mut active = self
-            .active()
-            .await
-            .into_iter()
-            .find(|active| active.loaded.declaration.name == plugin)?;
-        let settings = (self.0.settings)();
-        active.settings = heiko_luau_plugins::settings::effective(
-            &active.loaded.declaration,
-            settings.plugins.get(plugin),
-        )
-        .0;
-        Some(active)
-    }
-
-    fn filler_of(&self, slot: &str, active: Vec<Active>) -> Option<Active> {
-        let mut active = active.into_iter().find(|active| {
-            active.loaded.declaration.fills.iter().any(|s| s == slot)
-        })?;
-        let settings = (self.0.settings)();
+    fn with_effective_settings(
+        &self,
+        mut active: Active,
+        settings: &heiko_luau_plugins::LuauSettings,
+    ) -> Active {
         active.settings = heiko_luau_plugins::settings::effective(
             &active.loaded.declaration,
             settings.plugins.get(&active.loaded.declaration.name),
         )
         .0;
-        Some(active)
+        active
+    }
+
+    /// The active version of `plugin`, with the person's settings for it.
+    pub async fn plugin(&self, plugin: &str) -> Option<Active> {
+        let active = {
+            let state = self.0.state.read().expect("not poisoned");
+            state
+                .active
+                .iter()
+                .find(|active| active.loaded.declaration.name == plugin)
+                .cloned()?
+        };
+        Some(self.with_effective_settings(active, &(self.0.settings)()))
     }
 
     /// The plugins every new run gets.
     pub async fn active(&self) -> Vec<Active> {
-        self.0.state.read().await.active.clone()
+        self.0.state.read().expect("not poisoned").active.clone()
     }
 
     /// The plugins a run whose workspace is `dir`, in the plugins
@@ -1377,7 +1422,7 @@ impl Registry {
     /// One that is the same as trunk's does not count, even when trunk's
     /// fails.
     pub async fn ready(&self, dir: &Path) -> bool {
-        let trunk = self.0.state.read().await.trunk.clone();
+        let trunk = self.0.state.read().expect("not poisoned").trunk.clone();
         let dir = dir.to_owned();
         let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
             .await
@@ -1416,7 +1461,13 @@ impl Registry {
     ) -> Option<Loaded> {
         const MAX_TRIED: usize = 64;
         let digest = files.digest();
-        let cached = self.0.tried.lock().await.get(&digest).cloned();
+        let cached = self
+            .0
+            .tried
+            .lock()
+            .expect("not poisoned")
+            .get(&digest)
+            .cloned();
         let tried = match cached {
             Some(known) => known,
             None => {
@@ -1434,7 +1485,7 @@ impl Registry {
                     }
                     Err(_) => Tried::Broken,
                 };
-                let mut tried = self.0.tried.lock().await;
+                let mut tried = self.0.tried.lock().expect("not poisoned");
                 if tried.len() >= MAX_TRIED && !tried.contains_key(&digest) {
                     tried.pop_first();
                 }
@@ -1451,7 +1502,7 @@ impl Registry {
 
     /// The repository as last read, for the Plugins screen.
     pub async fn overview(&self) -> Overview {
-        self.0.state.read().await.overview.clone()
+        self.0.state.read().expect("not poisoned").overview.clone()
     }
 
     /// Reads trunk every [`POLL`], and reloads when it moved. Runs for
@@ -1487,8 +1538,9 @@ impl Registry {
                     let read =
                         open.trunk().await.map_err(|error| error.to_string());
                     let (moved, shown) = {
-                        let overview =
-                            &mut registry.0.state.write().await.overview;
+                        let mut state =
+                            registry.0.state.write().expect("not poisoned");
+                        let overview = &mut state.overview;
                         let before = overview.error.clone();
                         let moved = overview
                             .trunk_read(read.as_deref().map_err(Clone::clone));
@@ -1518,7 +1570,7 @@ impl Registry {
         let files = match read {
             Ok(files) => files,
             Err(error) => {
-                self.0.state.write().await.overview.error =
+                self.0.state.write().expect("not poisoned").overview.error =
                     Some(error.to_string());
                 (self.0.refresh)();
                 return;
@@ -1542,7 +1594,7 @@ impl Registry {
             .0
             .state
             .read()
-            .await
+            .expect("not poisoned")
             .active
             .iter()
             .map(|active| {
@@ -1672,7 +1724,7 @@ impl Registry {
             }
         }
         write_allowed(&path, &allowed).await;
-        let mut held = self.0.state.write().await;
+        let mut held = self.0.state.write().expect("not poisoned");
         state.built_in = std::mem::take(&mut held.built_in);
         state.app = None;
         state.repo_data.clear();
@@ -1690,7 +1742,7 @@ impl Registry {
         settings: serde_json::Value,
     ) -> crate::SettingsPage {
         let loaded = {
-            let state = self.0.state.read().await;
+            let state = self.0.state.read().expect("not poisoned");
             state
                 .waiting
                 .get(plugin)
@@ -1886,7 +1938,7 @@ impl Registry {
             interface: None,
         };
         let loaded = {
-            let state = self.0.state.read().await;
+            let state = self.0.state.read().expect("not poisoned");
             state
                 .active
                 .iter()
@@ -1920,7 +1972,7 @@ impl Registry {
             store: self.store_of(&loaded.declaration, repo).await,
             job: None,
         };
-        let built_in = self.is_built_in(plugin).await;
+        let built_in = self.is_built_in(plugin);
         let recorded = Arc::new(std::sync::Mutex::new(None));
         let sink = crate::slots::InterfaceSink {
             declaration: loaded.declaration.clone(),
@@ -2048,28 +2100,32 @@ impl Registry {
         shown: &[String],
     ) -> anyhow::Result<()> {
         let _allowing = self.0.allowing.lock().await;
-        let mut state = self.0.state.write().await;
-        let asks = state.overview.plugins.iter().find_map(|entry| match &entry
-            .standing
-        {
-            Standing::Waiting { grown } if entry.name == plugin => {
-                Some(grown.clone())
+        let loaded = {
+            let state = self.0.state.read().expect("not poisoned");
+            let asks =
+                state
+                    .overview
+                    .plugins
+                    .iter()
+                    .find_map(|entry| match &entry.standing {
+                        Standing::Waiting { grown } if entry.name == plugin => {
+                            Some(grown.clone())
+                        }
+                        _ => None,
+                    });
+            if asks.as_deref().is_some_and(|asks| asks != shown) {
+                anyhow::bail!(
+                    "{plugin}'s waiting version asks for more than was shown: \
+                     look at it again"
+                );
             }
-            _ => None,
-        });
-        if asks.as_deref().is_some_and(|asks| asks != shown) {
-            anyhow::bail!(
-                "{plugin}'s waiting version asks for more than was shown: \
-                 look at it again"
-            );
-        }
-        let loaded = match state.waiting.remove(plugin) {
-            Some(Held::Waiting(loaded)) => loaded,
-            Some(failing @ Held::Failing(_)) => {
-                state.waiting.insert(plugin.to_owned(), failing);
-                anyhow::bail!("{plugin}'s waiting version fails its tests");
+            match state.waiting.get(plugin) {
+                Some(Held::Waiting(loaded)) => loaded.clone(),
+                Some(Held::Failing(_)) => {
+                    anyhow::bail!("{plugin}'s waiting version fails its tests");
+                }
+                None => anyhow::bail!("{plugin} has no version waiting"),
             }
-            None => anyhow::bail!("{plugin} has no version waiting"),
         };
         let path = self.0.allowed_path.clone();
         let mut allowed = read_allowed(&path).await;
@@ -2081,21 +2137,24 @@ impl Registry {
             },
         );
         write_allowed(&path, &allowed).await;
-        state
-            .active
-            .retain(|active| active.loaded.declaration.name != plugin);
-        let settings = loaded.declaration.default_settings();
-        state.active.push(Active { loaded, settings });
-        for entry in &mut state.overview.plugins {
-            if entry.name == plugin {
-                entry.standing = Standing::Active;
-                entry.keeps_earlier = false;
+        {
+            let mut state = self.0.state.write().expect("not poisoned");
+            state.waiting.remove(plugin);
+            state
+                .active
+                .retain(|active| active.loaded.declaration.name != plugin);
+            let settings = loaded.declaration.default_settings();
+            state.active.push(Active { loaded, settings });
+            for entry in &mut state.overview.plugins {
+                if entry.name == plugin {
+                    entry.standing = Standing::Active;
+                    entry.keeps_earlier = false;
+                }
             }
+            state.app = None;
+            state.repo_data.clear();
+            merge_built_in(&mut state);
         }
-        state.app = None;
-        state.repo_data.clear();
-        merge_built_in(&mut state);
-        drop(state);
         (self.0.refresh)();
         Ok(())
     }
@@ -2126,7 +2185,7 @@ impl Registry {
         if let (Some(repo), Some(trunk)) = (&open, trunk.as_deref()) {
             self.reload_inner(repo.as_ref(), trunk).await;
         } else {
-            let mut state = self.0.state.write().await;
+            let mut state = self.0.state.write().expect("not poisoned");
             state.disabled = disabled;
             state.app = None;
             state.repo_data.clear();
@@ -2206,14 +2265,11 @@ impl Registry {
         Ok(())
     }
 
-    async fn is_built_in(&self, plugin: &str) -> bool {
+    fn is_built_in(&self, plugin: &str) -> bool {
         self.0
-            .state
-            .read()
-            .await
             .built_in
             .iter()
-            .any(|(entry, _)| entry.name == plugin)
+            .any(|loaded| loaded.declaration.name == plugin)
     }
 }
 

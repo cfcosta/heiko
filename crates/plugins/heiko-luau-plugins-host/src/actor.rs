@@ -471,7 +471,7 @@ fn install_require(lua: &Lua, modules: &Modules) -> mlua::Result<()> {
         })
         .collect();
     let loaded = lua.create_table()?;
-    let loading: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let loading: Mutex<HashSet<String>> = Mutex::default();
     let require = lua.create_function(move |lua, name: String| {
         if let Some(value) =
             loaded.raw_get::<Option<LuaValue>>(name.as_str())?

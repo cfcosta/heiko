@@ -416,8 +416,7 @@ struct State {
     yield_owed: AtomicBool,
     threads: Mutex<HashMap<usize, Thread>>,
     modules: Mutex<HashMap<String, LuaValue>>,
-    module_aliases: Mutex<HashMap<String, String>>,
-    module_load: tokio::sync::Mutex<()>,
+    module_load: tokio::sync::Mutex<HashMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -474,8 +473,7 @@ impl State {
             yield_owed: AtomicBool::new(false),
             threads: Mutex::default(),
             modules: Mutex::default(),
-            module_aliases: Mutex::default(),
-            module_load: tokio::sync::Mutex::new(()),
+            module_load: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -1459,16 +1457,11 @@ async fn load_module(
     name: &str,
     version: Option<&str>,
 ) -> Result<LuaValue, String> {
-    let _loading = state.module_load.lock().await;
+    let mut aliases = state.module_load.lock().await;
     if version.is_none()
-        && let Some(pin) = state
-            .module_aliases
-            .lock()
-            .expect("not poisoned")
-            .get(name)
-            .cloned()
+        && let Some(pin) = aliases.get(name)
     {
-        return Ok(state.modules.lock().expect("not poisoned")[&pin].clone());
+        return Ok(state.modules.lock().expect("not poisoned")[pin].clone());
     }
     let mut definitions = HashMap::new();
     let mut order = Vec::new();
@@ -1481,6 +1474,7 @@ async fn load_module(
         &mut order,
     )
     .await?;
+    let mut loaded_key: Option<LuaValue> = None;
     for version in order {
         if state
             .modules
@@ -1492,6 +1486,9 @@ async fn load_module(
         }
         let definition = &definitions[&version];
         let value = evaluate_module(lua, state, definition).await?;
+        if version == key {
+            loaded_key = Some(value.clone());
+        }
         state
             .modules
             .lock()
@@ -1499,13 +1496,11 @@ async fn load_module(
             .insert(version, value);
     }
     if version.is_none() {
-        state
-            .module_aliases
-            .lock()
-            .expect("not poisoned")
-            .insert(name.to_owned(), key.clone());
+        aliases.insert(name.to_owned(), key.clone());
     }
-    Ok(state.modules.lock().expect("not poisoned")[&key].clone())
+    Ok(loaded_key.unwrap_or_else(|| {
+        state.modules.lock().expect("not poisoned")[&key].clone()
+    }))
 }
 
 async fn evaluate_module(

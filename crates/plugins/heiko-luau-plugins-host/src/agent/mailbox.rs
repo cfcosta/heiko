@@ -1,6 +1,6 @@
 //! Per-run actor/mailbox orchestration, hook execution, and state persistence.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{plugin::PluginCtx, tool::RunId};
@@ -33,7 +33,7 @@ impl Inner {
     pub(super) fn run_state(
         &self,
         run: &RunId,
-    ) -> Arc<tokio::sync::Mutex<RunState>> {
+    ) -> Arc<std::sync::Mutex<RunState>> {
         self.runs
             .lock()
             .expect("not poisoned")
@@ -185,16 +185,11 @@ impl Inner {
         }
     }
 
-    fn context(
-        &self,
-        run: &RunId,
-        state: &RunState,
-        active: &Active,
-    ) -> Context {
+    fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {
         let mut info = self.run.clone();
         if let Some(info) = info.as_object_mut() {
             info.insert("id".into(), json!(run.0.as_ref()));
-            info.insert("turn".into(), json!(state.turn));
+            info.insert("turn".into(), json!(turn));
             // As an action of the run sees them: the run goes on, and
             // whether the decider answers.
             info.insert("live".into(), json!(true));
@@ -235,32 +230,28 @@ impl Inner {
         }
     }
 
-    pub(super) fn off(&self, state: &RunState, name: &str) -> bool {
-        is_off(state, name)
+    pub(super) fn off(&self, failures: &Failures, name: &str) -> bool {
+        is_off(failures, name)
     }
 }
 
 impl Inner {
-    /// Calls `hook` of `active`, dropping `shared`'s lock while the hook runs
-    /// so concurrent tool calls and UI actions on the same run are never
-    /// blocked on awaited I/O.
+    /// Calls `hook` of `active`, keeping `shared` unlocked while stores,
+    /// VM initialization, hooks, and failure publishing run.
     pub(super) async fn call_unlocked(
         &self,
         active: &Active,
         hook: Hook,
         input: Value,
-        shared: &tokio::sync::Mutex<RunState>,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
         reach: Arc<dyn Reach>,
     ) -> Option<Value> {
-        let ready = {
-            let mut state = shared.lock().await;
-            self.ready_hook(active, &hook, input, &mut state, ctx, reach, None)
-                .await?
-        };
+        let (ready, failures) = self
+            .ready_hook(active, &hook, input, shared, ctx, reach, None)
+            .await?;
         let outcome = ready.run(active, &hook).await;
-        let mut state = shared.lock().await;
-        self.apply(active, &hook, outcome, &mut state, ctx).await
+        self.apply(active, &hook, outcome, &failures, ctx).await
     }
 
     /// `hook` of `active` made ready to run, from what it needs of the
@@ -272,27 +263,38 @@ impl Inner {
         active: &Active,
         hook: &Hook,
         input: Value,
-        state: &mut RunState,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
         reach: Arc<dyn Reach>,
         call: Option<&str>,
-    ) -> Option<ReadyHook> {
-        let name = &active.loaded.declaration.name;
-        if self.off(state, name)
-            || !hook.declared_in(&active.loaded.declaration)
-        {
+    ) -> Option<(ReadyHook, Failures)> {
+        if !hook.declared_in(&active.loaded.declaration) {
             return None;
         }
-        let mut context = self.context(&ctx.run, state, active);
+        let name = &active.loaded.declaration.name;
+        let (failures, turn) = {
+            let state = shared.lock().expect("not poisoned");
+            if self.off(&state.failures, name) {
+                return None;
+            }
+            (
+                state.failures.clone(),
+                state.live_turn.load(std::sync::atomic::Ordering::Relaxed),
+            )
+        };
+        let mut context = self.context(&ctx.run, turn, active);
         context.store = self.store_of(active).await;
         if let (Some(call), Some(run)) = (call, context.run.as_object_mut()) {
             run.insert("call".into(), json!(call));
         }
         let started = std::time::Instant::now();
-        let mailbox = match self.mailbox(active, state, ctx).await {
+        let mailbox = match self.mailbox(active, shared, ctx).await {
             Ok(mailbox) => mailbox,
             Err(error) => {
-                return Some(ReadyHook::Failed(failed_outcome(error, started)));
+                return Some((
+                    ReadyHook::Failed(failed_outcome(error, started)),
+                    failures,
+                ));
             }
         };
         let env = json!({
@@ -304,13 +306,16 @@ impl Inner {
         let limit = hook.limit_for(&active.loaded.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(input);
-            return Some(ReadyHook::Draw {
-                mailbox,
-                input,
-                env,
-                limit,
-                started,
-            });
+            return Some((
+                ReadyHook::Draw {
+                    mailbox,
+                    input,
+                    env,
+                    limit,
+                    started,
+                },
+                failures,
+            ));
         }
         // `run_end` runs however the run ended, stopped by the person
         // too: what it lets go of goes, the run's cancel or not; an
@@ -330,16 +335,19 @@ impl Inner {
         // in history as live.
         let place = matches!(hook, Hook::Start)
             .then_some(heiko_ui_plugin::PLACE_MESSAGE);
-        Some(ReadyHook::Call {
-            mailbox,
-            input,
-            env,
-            executor,
-            limit,
-            cancel,
-            place,
-            started,
-        })
+        Some((
+            ReadyHook::Call {
+                mailbox,
+                input,
+                env,
+                executor,
+                limit,
+                cancel,
+                place,
+                started,
+            },
+            failures,
+        ))
     }
 
     /// `active`'s mailbox in the run, made from the model the run
@@ -348,28 +356,78 @@ impl Inner {
     async fn mailbox(
         &self,
         active: &Active,
-        state: &mut RunState,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
     ) -> Result<Arc<Mailbox>, String> {
         let name = active.loaded.declaration.name.clone();
-        let model = match state.mailboxes.get(&name) {
-            Some((digest, mailbox)) => {
-                if *digest == active.loaded.digest
-                    || !mailbox.waiting().await?.is_empty()
-                {
-                    return Ok(mailbox.clone());
+        enum Lookup {
+            Hit(Arc<Mailbox>),
+            Reload {
+                existing: Arc<Mailbox>,
+                journal: Option<heiko_luau_plugins::Journal>,
+                failures: Failures,
+                last_views: LastViews,
+                live_turn: Arc<std::sync::atomic::AtomicU32>,
+            },
+            Cold {
+                model: Value,
+                journal: Option<heiko_luau_plugins::Journal>,
+                failures: Failures,
+                last_views: LastViews,
+                live_turn: Arc<std::sync::atomic::AtomicU32>,
+            },
+        }
+        let lookup = {
+            let mut state = shared.lock().expect("not poisoned");
+            match state.mailboxes.get(&name) {
+                Some((digest, mailbox)) if *digest == active.loaded.digest => {
+                    Lookup::Hit(mailbox.clone())
                 }
-                mailbox.model().await?
+                Some((_, mailbox)) => Lookup::Reload {
+                    existing: mailbox.clone(),
+                    journal: state.journals.remove(&name),
+                    failures: state.failures.clone(),
+                    last_views: state.last_views.clone(),
+                    live_turn: state.live_turn.clone(),
+                },
+                None => Lookup::Cold {
+                    model: state
+                        .models
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or_else(|| json!({})),
+                    journal: state.journals.remove(&name),
+                    failures: state.failures.clone(),
+                    last_views: state.last_views.clone(),
+                    live_turn: state.live_turn.clone(),
+                },
             }
-            None => state
-                .models
-                .get(&name)
-                .cloned()
-                .unwrap_or_else(|| json!({})),
+        };
+        let (model, journal, failures, last_views, live_turn) = match lookup {
+            Lookup::Hit(mailbox) => return Ok(mailbox),
+            Lookup::Reload {
+                existing,
+                journal,
+                failures,
+                last_views,
+                live_turn,
+            } => {
+                if !existing.waiting().await?.is_empty() {
+                    return Ok(existing);
+                }
+                let model = existing.model().await?;
+                (model, journal, failures, last_views, live_turn)
+            }
+            Lookup::Cold {
+                model,
+                journal,
+                failures,
+                last_views,
+                live_turn,
+            } => (model, journal, failures, last_views, live_turn),
         };
         // A journal left open is taken again by the version that kept it;
         // another starts from the run's last model, and closes it.
-        let journal = state.journals.remove(&name);
         let (replay, model) = match journal {
             Some(journal) if journal.digest == active.loaded.digest => {
                 let model = journal.model.clone();
@@ -396,8 +454,28 @@ impl Inner {
             .await
             .map_err(|error| format!("the plugin's VM stopped: {error}"))??
         };
-        self.finish_mailbox(active, actor, model, replay, state, ctx)
-            .await
+        let mailbox = self
+            .build_mailbox(
+                active,
+                actor,
+                model,
+                replay,
+                failures,
+                last_views,
+                live_turn,
+                ctx,
+            )
+            .await?;
+        let mut state = shared.lock().expect("not poisoned");
+        if let Some((digest, existing)) = state.mailboxes.get(&name)
+            && *digest == active.loaded.digest
+        {
+            return Ok(existing.clone());
+        }
+        state
+            .mailboxes
+            .insert(name, (active.loaded.digest.clone(), mailbox.clone()));
+        Ok(mailbox)
     }
 
     /// Pre-constructs missing `Actor` VMs for `actives` concurrently outside
@@ -406,17 +484,22 @@ impl Inner {
     pub(super) async fn warm_mailboxes(
         &self,
         actives: &[Active],
-        shared: &tokio::sync::Mutex<RunState>,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
     ) {
-        let to_build: Vec<(Active, Value)> = {
-            let state = shared.lock().await;
-            actives
+        let (to_build, failures, last_views, live_turn): (
+            Vec<(Active, Value)>,
+            Failures,
+            LastViews,
+            Arc<std::sync::atomic::AtomicU32>,
+        ) = {
+            let state = shared.lock().expect("not poisoned");
+            let list = actives
                 .iter()
                 .filter_map(|active| {
                     let name = &active.loaded.declaration.name;
                     let hooks = &active.loaded.declaration.hooks;
-                    if self.off(&state, name)
+                    if self.off(&state.failures, name)
                         || (!hooks.view && !hooks.start)
                         || state.mailboxes.contains_key(name)
                         || state.journals.contains_key(name)
@@ -430,7 +513,13 @@ impl Inner {
                         .unwrap_or_else(|| json!({}));
                     Some((active.clone(), model))
                 })
-                .collect()
+                .collect();
+            (
+                list,
+                state.failures.clone(),
+                state.last_views.clone(),
+                state.live_turn.clone(),
+            )
         };
         if to_build.is_empty() {
             return;
@@ -451,66 +540,81 @@ impl Inner {
             },
         ))
         .await;
-        let mut state = shared.lock().await;
+        let mut ready = Vec::with_capacity(built.len());
         for (active, model, actor) in built {
             let Ok(actor) = actor else {
                 // Leave failed plugins out so the subsequent deterministic
                 // hook path surfaces and counts the error in order.
                 continue;
             };
-            let name = &active.loaded.declaration.name;
-            if state.mailboxes.contains_key(name)
-                || state.journals.contains_key(name)
+            let mailbox = self.wrap_mailbox(
+                &active,
+                actor,
+                model,
+                failures.clone(),
+                last_views.clone(),
+                live_turn.clone(),
+                ctx,
+            );
+            ready.push((active, mailbox));
+        }
+        let mut state = shared.lock().expect("not poisoned");
+        for (active, mailbox) in ready {
+            let name = active.loaded.declaration.name.clone();
+            if state.mailboxes.contains_key(&name)
+                || state.journals.contains_key(&name)
             {
                 continue;
             }
-            let _ = self
-                .finish_mailbox(&active, actor, model, None, &mut state, ctx)
-                .await;
+            if let Some(dispatch) = &self.dispatch {
+                dispatch.registry.hold_live(&ctx.run.0, &name, &mailbox);
+            }
+            state
+                .mailboxes
+                .insert(name, (active.loaded.digest.clone(), mailbox));
         }
     }
 
-    async fn finish_mailbox(
+    #[allow(clippy::too_many_arguments)]
+    fn wrap_mailbox(
         &self,
         active: &Active,
         actor: Actor,
         model: Value,
-        replay: Option<heiko_luau_plugins::Journal>,
-        state: &mut RunState,
+        failures: Failures,
+        last_views: LastViews,
+        live_turn: Arc<std::sync::atomic::AtomicU32>,
         ctx: &PluginCtx,
-    ) -> Result<Arc<Mailbox>, String> {
+    ) -> Arc<Mailbox> {
         let name = active.loaded.declaration.name.clone();
         let keep = Arc::new(RunKeep {
             ctx: ctx.clone(),
             plugin: name.clone(),
-            failures: state.failures.clone(),
-            last_views: state.last_views.clone(),
+            failures,
+            last_views,
             digest: active.loaded.digest.clone(),
             journal: std::sync::Mutex::new(JournalKept {
                 quiet: model,
-                open: replay.is_some(),
+                open: false,
                 pending: Vec::new(),
             }),
         });
-        let mut mailbox = match &replay {
-            Some(journal) => {
-                let messages: Vec<crate::actor::Message> = journal
-                    .messages
-                    .iter()
-                    .filter_map(|message| {
-                        serde_json::from_value(message.clone()).ok()
-                    })
-                    .collect();
-                tokio::task::spawn_blocking(move || {
-                    Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
-                })
-                .await
-                .map_err(|error| {
-                    format!("the plugin's VM stopped: {error}")
-                })??
-            }
-            None => Mailbox::new(actor, keep),
-        };
+        let mailbox = self.attach_view_drawer(
+            Mailbox::new(actor, keep),
+            active,
+            live_turn,
+            ctx,
+        );
+        Arc::new(mailbox)
+    }
+
+    fn attach_view_drawer(
+        &self,
+        mut mailbox: Mailbox,
+        active: &Active,
+        live_turn: Arc<std::sync::atomic::AtomicU32>,
+        ctx: &PluginCtx,
+    ) -> Mailbox {
         if active.loaded.declaration.hooks.view {
             let mut run_base = match &self.run {
                 Value::Object(fields) => fields.clone(),
@@ -518,9 +622,8 @@ impl Inner {
             };
             run_base.insert("id".into(), json!(ctx.run.0));
             run_base.insert("decide".into(), json!(self.decide.is_some()));
-            let live_turn = state.live_turn.clone();
             let active_ref = self.active.clone();
-            let plugin_name = name.clone();
+            let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
             mailbox = mailbox.drawing(Hook::View.path(), move || {
                 let mut run = run_base.clone();
@@ -543,14 +646,61 @@ impl Inner {
                 })
             });
         }
-        let mailbox = Arc::new(mailbox);
+        mailbox
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_mailbox(
+        &self,
+        active: &Active,
+        actor: Actor,
+        model: Value,
+        replay: Option<heiko_luau_plugins::Journal>,
+        failures: Failures,
+        last_views: LastViews,
+        live_turn: Arc<std::sync::atomic::AtomicU32>,
+        ctx: &PluginCtx,
+    ) -> Result<Arc<Mailbox>, String> {
+        let name = active.loaded.declaration.name.clone();
+        let keep = Arc::new(RunKeep {
+            ctx: ctx.clone(),
+            plugin: name.clone(),
+            failures,
+            last_views,
+            digest: active.loaded.digest.clone(),
+            journal: std::sync::Mutex::new(JournalKept {
+                quiet: model,
+                open: replay.is_some(),
+                pending: Vec::new(),
+            }),
+        });
+        let mailbox = match &replay {
+            Some(journal) => {
+                let messages: Vec<crate::actor::Message> = journal
+                    .messages
+                    .iter()
+                    .filter_map(|message| {
+                        serde_json::from_value(message.clone()).ok()
+                    })
+                    .collect();
+                tokio::task::spawn_blocking(move || {
+                    Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
+                })
+                .await
+                .map_err(|error| format!("the plugin's VM stopped: {error}"))??
+            }
+            None => Mailbox::new(actor, keep),
+        };
+        let turn = live_turn.load(std::sync::atomic::Ordering::Relaxed);
+        let mailbox =
+            Arc::new(self.attach_view_drawer(mailbox, active, live_turn, ctx));
         if let Some(dispatch) = &self.dispatch {
             dispatch.registry.hold_live(&ctx.run.0, &name, &mailbox);
         }
         // The hooks the journal had under way go on, each awaiting what
         // it awaited: what answers them now, they take.
         if replay.is_some() {
-            let mut context = self.context(&ctx.run, state, active);
+            let mut context = self.context(&ctx.run, turn, active);
             context.store = self.store_of(active).await;
             for id in mailbox.waiting().await?.into_keys() {
                 let executor = crate::runtime::Executor::new(
@@ -573,9 +723,6 @@ impl Inner {
                 });
             }
         }
-        state
-            .mailboxes
-            .insert(name, (active.loaded.digest.clone(), mailbox.clone()));
         Ok(mailbox)
     }
 
@@ -586,12 +733,12 @@ impl Inner {
         active: &Active,
         hook: &Hook,
         outcome: Outcome,
-        state: &mut RunState,
+        failures: &Failures,
         ctx: &PluginCtx,
     ) -> Option<Value> {
         let plugin = active.loaded.declaration.name.clone();
         if let Some(error) = outcome.error {
-            failed(state, ctx, plugin, hook_name(hook), error).await;
+            failed(failures, ctx, plugin, hook_name(hook), error).await;
             return None;
         }
         Some(outcome.value)
@@ -602,52 +749,41 @@ impl Inner {
     pub(super) async fn draw_initial_views(
         &self,
         actives: &[Active],
-        shared: &tokio::sync::Mutex<RunState>,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
+        drawn: &mut HashMap<String, String>,
     ) -> Vec<Value> {
-        let (prepared, last_views) = {
-            let mut state = shared.lock().await;
-            let last_views = state.last_views.clone();
-            let mut prepared = Vec::with_capacity(actives.len());
-            for active in actives {
-                let name = active.loaded.declaration.name.clone();
-                state
-                    .drawn
-                    .insert(name.clone(), active.loaded.digest.clone());
-                if self.off(&state, &name)
-                    || !active.loaded.declaration.hooks.view
-                {
-                    continue;
-                }
-                if let Some(ready) = self
-                    .ready_hook(
-                        active,
-                        &Hook::View,
-                        Value::Null,
-                        &mut state,
-                        ctx,
-                        Arc::new(NoReach),
-                        None,
-                    )
-                    .await
-                {
-                    prepared.push((active, ready));
-                }
+        let last_views = shared.lock().expect("not poisoned").last_views.clone();
+        let mut prepared = Vec::with_capacity(actives.len());
+        for active in actives {
+            let name = active.loaded.declaration.name.clone();
+            drawn.insert(name, active.loaded.digest.clone());
+            if let Some((ready, failures)) = self
+                .ready_hook(
+                    active,
+                    &Hook::View,
+                    Value::Null,
+                    shared,
+                    ctx,
+                    Arc::new(NoReach),
+                    None,
+                )
+                .await
+            {
+                prepared.push((active, ready, failures));
             }
-            (prepared, last_views)
-        };
+        }
         let outcomes = futures_util::future::join_all(
-            prepared.into_iter().map(|(active, ready)| async move {
+            prepared.into_iter().map(|(active, ready, failures)| async move {
                 let outcome = ready.run(active, &Hook::View).await;
-                (active, outcome)
+                (active, outcome, failures)
             }),
         )
         .await;
         let mut records = Vec::new();
-        let mut state = shared.lock().await;
-        for (active, outcome) in outcomes {
+        for (active, outcome, failures) in outcomes {
             let Some(view) = self
-                .apply(active, &Hook::View, outcome, &mut state, ctx)
+                .apply(active, &Hook::View, outcome, &failures, ctx)
                 .await
             else {
                 continue;
@@ -665,46 +801,31 @@ impl Inner {
 
     /// Draws `active`'s view from its state, returning a serialized record
     /// ready to publish if the view is non-empty or changed from the last
-    /// published view; drops `shared`'s lock while the VM draws.
+    /// published view; keeps `shared` unlocked while the VM draws.
     pub(super) async fn draw_record_unlocked(
         &self,
         active: &Active,
-        shared: &tokio::sync::Mutex<RunState>,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
         place: Option<&str>,
     ) -> Option<Value> {
-        let (ready, last_views) = {
-            let mut state = shared.lock().await;
-            let name = active.loaded.declaration.name.clone();
-            state
-                .drawn
-                .insert(name.clone(), active.loaded.digest.clone());
-            if self.off(&state, &name) || !active.loaded.declaration.hooks.view
-            {
-                return None;
-            }
-            let last_views = state.last_views.clone();
-            let ready = self
-                .ready_hook(
-                    active,
-                    &Hook::View,
-                    Value::Null,
-                    &mut state,
-                    ctx,
-                    Arc::new(NoReach),
-                    None,
-                )
-                .await;
-            (ready, last_views)
-        };
-        let ready = ready?;
+        let (ready, failures) = self
+            .ready_hook(
+                active,
+                &Hook::View,
+                Value::Null,
+                shared,
+                ctx,
+                Arc::new(NoReach),
+                None,
+            )
+            .await?;
+        let last_views = shared.lock().expect("not poisoned").last_views.clone();
         let outcome = ready.run(active, &Hook::View).await;
         let name = active.loaded.declaration.name.clone();
-        let view = {
-            let mut state = shared.lock().await;
-            self.apply(active, &Hook::View, outcome, &mut state, ctx)
-                .await
-        }?;
+        let view = self
+            .apply(active, &Hook::View, outcome, &failures, ctx)
+            .await?;
         if !should_publish_view(&last_views, &name, &view) {
             return None;
         }
@@ -712,12 +833,12 @@ impl Inner {
     }
 
     /// Draws `active`'s view from its state and publishes it, at
-    /// `place` in history ([`heiko_ui_plugin::PLACE`]), dropping `shared`'s
-    /// lock while the VM draws.
+    /// `place` in history ([`heiko_ui_plugin::PLACE`]), keeping `shared`
+    /// unlocked while the VM draws.
     pub(super) async fn draw_unlocked(
         &self,
         active: &Active,
-        shared: &tokio::sync::Mutex<RunState>,
+        shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
         place: Option<&str>,
     ) {

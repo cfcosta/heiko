@@ -2691,8 +2691,12 @@ struct JobReaches {
     /// so `repo_store_*` targeting the same `Kv` shares its session instead
     /// of self-deadlocking.
     own_store: Option<(Arc<crate::store::Kv>, SessionRef)>,
-    sessions:
-        tokio::sync::Mutex<std::collections::BTreeMap<String, SessionRef>>,
+    sessions: std::sync::Mutex<
+        std::collections::BTreeMap<
+            String,
+            Arc<tokio::sync::OnceCell<SessionRef>>,
+        >,
+    >,
 }
 
 impl JobReaches {
@@ -2732,11 +2736,15 @@ impl JobReaches {
             .ok_or_else(|| format!("`{}` needs its `repo`", call.name))?
             .to_owned();
         let op = call.name.strip_prefix("repo_store_").unwrap_or_default();
-        let session = {
-            let mut sessions = self.sessions.lock().await;
-            if let Some(existing) = sessions.get(&repo) {
-                existing.clone()
-            } else {
+        let cell = {
+            let mut sessions = self.sessions.lock().expect("not poisoned");
+            sessions
+                .entry(repo.clone())
+                .or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()))
+                .clone()
+        };
+        let session = cell
+            .get_or_try_init(|| async {
                 let kv = self.stores.of(&self.plugin, &repo).await?;
                 let session = match &self.own_store {
                     Some((own_kv, own_session)) if Arc::ptr_eq(&kv, own_kv) => {
@@ -2744,19 +2752,22 @@ impl JobReaches {
                     }
                     _ => Arc::new(tokio::sync::Mutex::new(kv.session().await)),
                 };
-                sessions.insert(repo.clone(), session.clone());
-                session
-            }
-        };
+                Ok::<SessionRef, String>(session)
+            })
+            .await?
+            .clone();
         let mut guard = session.lock().await;
         store_op(&mut guard, op, call).await
     }
 
     /// Keeps what the job wrote to each store, and lets go of them.
     async fn commit(&self) -> Result<(), String> {
-        let sessions = std::mem::take(&mut *self.sessions.lock().await);
-        for (_, session) in sessions {
-            session.lock().await.flush().await?;
+        let sessions =
+            std::mem::take(&mut *self.sessions.lock().expect("not poisoned"));
+        for (_, cell) in sessions {
+            if let Some(session) = cell.get() {
+                session.lock().await.flush().await?;
+            }
         }
         Ok(())
     }
@@ -2894,14 +2905,17 @@ impl Executor {
                         .get(&(Arc::as_ptr(kv) as usize))
                         .expect("just locked")
                         .clone();
-                    pre_sessions.insert(repo.clone(), s);
+                    pre_sessions.insert(
+                        repo.clone(),
+                        Arc::new(tokio::sync::OnceCell::from(s)),
+                    );
                 }
                 Arc::new(JobReaches {
                     plugin: self.declaration.name.clone(),
                     stores: job.stores.clone(),
                     conversations: job.conversations.clone(),
                     own_store: own_kv.zip(session.clone()),
-                    sessions: tokio::sync::Mutex::new(pre_sessions),
+                    sessions: std::sync::Mutex::new(pre_sessions),
                 })
             });
         let reaches = Reaches::of(&self.declaration, self.secrets.as_deref());
@@ -2931,9 +2945,13 @@ impl Executor {
     ) -> Result<(), String> {
         let mut unique: Vec<(usize, SessionRef)> = Vec::new();
         if let Some(job) = job {
-            let sessions = std::mem::take(&mut *job.sessions.lock().await);
-            for (_, s) in sessions {
-                unique.push((Arc::as_ptr(&s) as usize, s));
+            let sessions = std::mem::take(
+                &mut *job.sessions.lock().expect("not poisoned"),
+            );
+            for (_, cell) in sessions {
+                if let Some(s) = cell.get().cloned() {
+                    unique.push((Arc::as_ptr(&s) as usize, s));
+                }
             }
             drop(job);
         }

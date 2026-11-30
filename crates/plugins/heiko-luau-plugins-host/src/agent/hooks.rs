@@ -1,6 +1,6 @@
 //! `heiko_agent::plugin::{Plugin, PluginRun}` hook implementations for Luau plugins.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -177,9 +177,9 @@ fn usage_json(usage: &Usage) -> Value {
 /// plus turn and plugin usage; streaming deltas stay out (ADR 0068).
 fn luau_event(
     event: &RunEvent,
-    state: &RunState,
+    turn: u32,
+    names: &HashMap<String, String>,
 ) -> Option<(&'static str, Value)> {
-    let turn = state.turn;
     Some(match event {
         RunEvent::RunStart {
             run,
@@ -261,7 +261,7 @@ fn luau_event(
                 "kind": "tool_end",
                 "turn": turn,
                 "id": call_id,
-                "name": state.names.get(call_id),
+                "name": names.get(call_id),
                 "ok": !is_error,
             });
             if let Some(parent) = parent {
@@ -390,19 +390,26 @@ impl Plugin for LuauPlugins {
         ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         let shared = self.0.run_state(&ctx.run);
-        {
-            let mut state = shared.lock().await;
+        let live_turn = {
+            let mut state = shared.lock().expect("not poisoned");
             inherit(plan, &mut state);
-        }
+            state.live_turn.clone()
+        };
         let actives = self.0.active();
         self.0.warm_mailboxes(&actives, &shared, ctx).await;
-        let initial_views =
-            self.0.draw_initial_views(&actives, &shared, ctx).await;
+        let mut drawn = HashMap::new();
+        let initial_views = self
+            .0
+            .draw_initial_views(&actives, &shared, ctx, &mut drawn)
+            .await;
         ctx.publish_all(&initial_views).await;
         // What each plugin adds to what the run starts with; the
         // ones after it see it.
         let mut replaced = false;
         for active in self.0.active().iter() {
+            if !active.loaded.declaration.hooks.start {
+                continue;
+            }
             // The prefix a change of effort resends uncached: what
             // the run inherits, and its instructions.
             let prefix = plan.inherited_tokens()
@@ -449,6 +456,13 @@ impl Plugin for LuauPlugins {
         Ok(Box::new(LuauRun {
             plugins: self.clone(),
             state: shared,
+            live_turn,
+            drawn,
+            continued: HashMap::new(),
+            turn: 0,
+            text: String::new(),
+            names: HashMap::new(),
+            calls: Vec::new(),
         }))
     }
 
@@ -468,10 +482,21 @@ impl Plugin for LuauPlugins {
             return Ok(None);
         }
         let shared = self.0.run_state(&ctx.run);
-        inherit(plan, &mut *shared.lock().await);
+        let live_turn = {
+            let mut state = shared.lock().expect("not poisoned");
+            inherit(plan, &mut state);
+            state.live_turn.clone()
+        };
         Ok(Some(Box::new(LuauRun {
             plugins: self.clone(),
             state: shared,
+            live_turn,
+            drawn: HashMap::new(),
+            continued: HashMap::new(),
+            turn: 0,
+            text: String::new(),
+            names: HashMap::new(),
+            calls: Vec::new(),
         })))
     }
 }
@@ -495,7 +520,18 @@ fn inherit(plan: &RunPlan, state: &mut RunState) {
 /// The plugins' part in one run.
 struct LuauRun {
     plugins: LuauPlugins,
-    state: Arc<tokio::sync::Mutex<RunState>>,
+    state: Arc<std::sync::Mutex<RunState>>,
+    /// Shared live turn counter read by hooks and mailbox `view()` draws.
+    live_turn: Arc<std::sync::atomic::AtomicU32>,
+    /// The digest of each plugin's version the run last drew.
+    drawn: HashMap<String, String>,
+    /// Times each plugin's `before_stop` kept the run going.
+    continued: HashMap<String, u32>,
+    turn: u32,
+    /// The current turn's text and its calls, by id.
+    text: String,
+    names: HashMap<String, String>,
+    calls: Vec<Value>,
 }
 
 #[async_trait]
@@ -616,15 +652,10 @@ impl PluginRun for LuauRun {
                 Some(asks.clone()),
                 Some(current),
             );
-            let ready = {
-                let mut state = self.state.lock().await;
-                inner
-                    .ready_hook(
-                        active, &hook, input, &mut state, ctx, reach, None,
-                    )
-                    .await
-            };
-            let Some(ready) = ready else {
+            let Some((ready, failures)) = inner
+                .ready_hook(active, &hook, input, &self.state, ctx, reach, None)
+                .await
+            else {
                 continue;
             };
             let outcome = in_conversation(
@@ -639,10 +670,9 @@ impl PluginRun for LuauRun {
             if let Some(error) = &outcome.error {
                 failed.push(format!("{name}: {error}"));
             }
-            let answer = {
-                let mut state = self.state.lock().await;
-                inner.apply(active, &hook, outcome, &mut state, ctx).await
-            };
+            let answer = inner
+                .apply(active, &hook, outcome, &failures, ctx)
+                .await;
             let Some(answer) = answer else {
                 continue;
             };
@@ -836,9 +866,12 @@ impl PluginRun for LuauRun {
                 _ => None,
             })
             .collect();
-        let turn = self.state.lock().await.turn;
+        let turn = self.turn;
         let input = json!({ "text": text, "turn": turn, "reason": "stop" });
         for active in inner.active().iter() {
+            if !active.loaded.declaration.hooks.before_stop {
+                continue;
+            }
             let name = &active.loaded.declaration.name;
             let most = active
                 .loaded
@@ -846,16 +879,7 @@ impl PluginRun for LuauRun {
                 .continues
                 .unwrap_or(MAX_CONTINUATIONS)
                 .min(MOST_CONTINUATIONS);
-            if self
-                .state
-                .lock()
-                .await
-                .continued
-                .get(name)
-                .copied()
-                .unwrap_or(0)
-                >= most
-            {
+            if self.continued.get(name).copied().unwrap_or(0) >= most {
                 continue;
             }
             let Some(answer) = inner
@@ -872,13 +896,7 @@ impl PluginRun for LuauRun {
                 continue;
             };
             if answer["decision"] == "continue" {
-                *self
-                    .state
-                    .lock()
-                    .await
-                    .continued
-                    .entry(name.clone())
-                    .or_default() += 1;
+                *self.continued.entry(name.clone()).or_default() += 1;
                 let message =
                     answer["message"].as_str().unwrap_or_default().to_owned();
                 return Ok(StopDecision::Continue(message));
@@ -898,9 +916,11 @@ impl PluginRun for LuauRun {
         inner.refresh().await;
         for active in inner.active().iter() {
             let name = &active.loaded.declaration.name;
-            let needs_draw = self.state.lock().await.drawn.get(name)
-                != Some(&active.loaded.digest);
+            let needs_draw =
+                self.drawn.get(name) != Some(&active.loaded.digest);
             if needs_draw {
+                self.drawn
+                    .insert(name.clone(), active.loaded.digest.clone());
                 inner.draw_unlocked(active, &self.state, ctx, None).await;
             }
         }
@@ -920,6 +940,9 @@ impl PluginRun for LuauRun {
             input["effort"] = json!(effort);
         }
         for active in inner.active().iter() {
+            if !active.loaded.declaration.hooks.before_request {
+                continue;
+            }
             let Some(answer) = inner
                 .call_unlocked(
                     active,
@@ -955,11 +978,7 @@ impl PluginRun for LuauRun {
 
     async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
         let inner = &self.plugins.0;
-        let event_payload = {
-            let state = self.state.lock().await;
-            luau_event(event, &state)
-        };
-        if let Some((kind, input)) = event_payload {
+        if let Some((kind, input)) = luau_event(event, self.turn, &self.names) {
             for active in inner.active().iter() {
                 if !active.loaded.declaration.events.iter().any(|e| e == kind) {
                     continue;
@@ -976,74 +995,72 @@ impl PluginRun for LuauRun {
                     .await;
             }
         }
-        let turn_end_input = {
-            let mut state = self.state.lock().await;
-            match event {
-                RunEvent::TurnStart { turn, .. } => {
-                    state.turn = *turn;
-                    state
-                        .live_turn
-                        .store(*turn, std::sync::atomic::Ordering::Relaxed);
-                    state.text.clear();
-                    state.calls.clear();
-                    None
-                }
-                RunEvent::TextDelta {
-                    parent: None,
-                    delta,
-                    ..
-                } => {
-                    state.text.push_str(delta);
-                    None
-                }
-                RunEvent::ToolStart { call_id, tool, .. } => {
-                    state.names.insert(call_id.clone(), tool.to_string());
-                    None
-                }
-                RunEvent::ToolEnd {
-                    call_id,
-                    is_error,
-                    parent,
-                    ..
-                } => {
-                    let name = state.names.remove(call_id).unwrap_or_default();
-                    if parent.is_none() {
-                        state
-                            .calls
-                            .push(json!({ "name": name, "ok": !is_error }));
-                    }
-                    None
-                }
-                RunEvent::TurnEnd { turn, usage, .. } => {
-                    let mut input = json!({
-                        "turn": turn, "text": state.text, "calls": state.calls,
-                        "cost": usage.cost.total,
-                        "tokens": usage.input
-                            + usage.output
-                            + usage.cache_read
-                            + usage.cache_write,
-                        "usage": usage_json(usage),
-                    });
-                    // The turn's commit, which the run's workspace made as it
-                    // heard the turn end, before the plugins hear it.
-                    let commit = inner
-                        .commit
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take();
-                    if let Some(commit) = commit {
-                        input["commit"] = json!({
-                            "change": commit.change_id,
-                            "paths": commit.paths,
-                        });
-                    }
-                    Some(input)
-                }
-                _ => None,
+        let turn_end_input = match event {
+            RunEvent::TurnStart { turn, .. } => {
+                self.turn = *turn;
+                self.live_turn
+                    .store(*turn, std::sync::atomic::Ordering::Relaxed);
+                self.text.clear();
+                self.calls.clear();
+                None
             }
+            RunEvent::TextDelta {
+                parent: None,
+                delta,
+                ..
+            } => {
+                self.text.push_str(delta);
+                None
+            }
+            RunEvent::ToolStart { call_id, tool, .. } => {
+                self.names.insert(call_id.clone(), tool.to_string());
+                None
+            }
+            RunEvent::ToolEnd {
+                call_id,
+                is_error,
+                parent,
+                ..
+            } => {
+                let name = self.names.remove(call_id).unwrap_or_default();
+                if parent.is_none() {
+                    self.calls
+                        .push(json!({ "name": name, "ok": !is_error }));
+                }
+                None
+            }
+            RunEvent::TurnEnd { turn, usage, .. } => {
+                let mut input = json!({
+                    "turn": turn, "text": self.text, "calls": self.calls,
+                    "cost": usage.cost.total,
+                    "tokens": usage.input
+                        + usage.output
+                        + usage.cache_read
+                        + usage.cache_write,
+                    "usage": usage_json(usage),
+                });
+                // The turn's commit, which the run's workspace made as it
+                // heard the turn end, before the plugins hear it.
+                let commit = inner
+                    .commit
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some(commit) = commit {
+                    input["commit"] = json!({
+                        "change": commit.change_id,
+                        "paths": commit.paths,
+                    });
+                }
+                Some(input)
+            }
+            _ => None,
         };
         if let Some(input) = turn_end_input {
             for active in inner.active().iter() {
+                if !active.loaded.declaration.hooks.turn_end {
+                    continue;
+                }
                 inner
                     .call_unlocked(
                         active,
@@ -1060,7 +1077,7 @@ impl PluginRun for LuauRun {
 
     async fn finish(&mut self, run: &FinishedRun<'_>, ctx: &PluginCtx) {
         let inner = &self.plugins.0;
-        let turn = self.state.lock().await.turn;
+        let turn = self.turn;
         let input = json!({
             "stop": format!("{:?}", run.stop),
             "turns": turn,

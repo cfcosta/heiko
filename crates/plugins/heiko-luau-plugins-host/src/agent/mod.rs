@@ -116,11 +116,11 @@ struct Inner {
     data: Option<std::path::PathBuf>,
     /// The commit the turn ending left, as the run's workspace told it,
     /// for `turn_end` (ADR 0050, gap L).
-    commit: Arc<Mutex<Option<heiko_ui_plugin::TurnCommit>>>,
+    commit: Mutex<Option<heiko_ui_plugin::TurnCommit>>,
     /// What carries out what a tool asked once the person allows it.
     dispatch: Option<Dispatch>,
     /// The state of each run going on, by run.
-    runs: Mutex<HashMap<RunId, Arc<tokio::sync::Mutex<RunState>>>>,
+    runs: Mutex<HashMap<RunId, Arc<Mutex<RunState>>>>,
 }
 
 /// Each plugin's failed hooks in a run, by name.
@@ -164,19 +164,11 @@ struct RunState {
     /// Each plugin's failed hooks in this run, shared with the keep of
     /// its mailbox, which counts the views its steps fail to draw.
     failures: Failures,
-    /// The digest of each plugin's version the run last drew.
-    drawn: HashMap<String, String>,
     /// The last view published for each plugin in this run.
     last_views: LastViews,
-    /// Times each plugin's `before_stop` kept the run going.
-    continued: HashMap<String, u32>,
-    turn: u32,
-    /// Shared live turn counter read by mailbox `view()` draws (ADR 0067).
+    /// Shared live turn counter read by hooks and mailbox `view()` draws
+    /// (ADR 0067).
     live_turn: Arc<std::sync::atomic::AtomicU32>,
-    /// The current turn's text and its calls, by id.
-    text: String,
-    names: HashMap<String, String>,
-    calls: Vec<Value>,
 }
 
 /// What a run's tool reaches once the person allows what it asked: the
@@ -336,20 +328,20 @@ impl LuauPlugins {
 }
 
 /// Whether `name` failed often enough in this run to be off.
-fn is_off(state: &RunState, name: &str) -> bool {
-    failures_of(&state.failures, name) >= MAX_FAILURES
+fn is_off(failures: &Failures, name: &str) -> bool {
+    failures_of(failures, name) >= MAX_FAILURES
 }
 
 /// `plugin`'s `hook` failed with `error`: the run hears it, and that it
 /// is off now when this failure turned it off, whichever hook it was.
 async fn failed(
-    state: &mut RunState,
+    failures: &Failures,
     ctx: &PluginCtx,
     plugin: String,
     hook: String,
     error: String,
 ) {
-    let turned_off = count_failure(&state.failures, &plugin);
+    let turned_off = count_failure(failures, &plugin);
     ctx.publish(&Record::Error {
         plugin: plugin.clone(),
         hook,

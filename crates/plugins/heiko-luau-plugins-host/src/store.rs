@@ -14,7 +14,7 @@ use std::{
     str::FromStr,
     sync::{
         Arc,
-        Mutex,
+        RwLock,
         atomic::{AtomicI64, Ordering},
     },
     time::Duration,
@@ -334,17 +334,19 @@ impl Session {
 /// H). No repository's name starts with a dot.
 pub const APP: &str = ".app";
 
+type StoreCell = Arc<tokio::sync::OnceCell<Arc<Kv>>>;
+
 /// Every Luau plugin's stores, opened as they are first asked for: in
 /// `dir`, `<plugin>/<repo>.db`, or in memory.
 #[derive(Default)]
 pub struct Stores {
     dir: Option<PathBuf>,
-    open: tokio::sync::Mutex<HashMap<(String, String), Arc<Kv>>>,
+    open: RwLock<HashMap<(String, String), StoreCell>>,
     /// By plugin, the repositories its folder held when first looked at:
     /// what it gets since is opened here, so a job that asks each second
     /// reads the folder once.
-    on_disk: tokio::sync::Mutex<HashMap<String, Vec<String>>>,
-    fuse: Mutex<Option<Arc<Fuse>>>,
+    on_disk: RwLock<HashMap<String, Vec<String>>>,
+    fuse: Option<Arc<Fuse>>,
     changed: Option<Changed>,
 }
 
@@ -377,8 +379,8 @@ impl Stores {
 
     /// Stores opened from now on write through `fuse`: for the crash
     /// model.
-    pub fn with_fuse(self, fuse: Arc<Fuse>) -> Self {
-        *self.fuse.lock().expect("not poisoned") = Some(fuse);
+    pub fn with_fuse(mut self, fuse: Arc<Fuse>) -> Self {
+        self.fuse = Some(fuse);
         self
     }
 
@@ -397,39 +399,73 @@ impl Stores {
             ));
         }
         let key = (plugin.to_owned(), repo.to_owned());
-        let mut open = self.open.lock().await;
-        if let Some(kv) = open.get(&key) {
-            return Ok(kv.clone());
-        }
-        if open.len() >= MAX_OPEN_STORES {
-            if let Some(evict) = open
-                .iter()
-                .find(|(_, kv)| Arc::strong_count(kv) == 1)
-                .map(|(k, _)| k.clone())
-            {
-                open.remove(&evict);
-            } else {
-                return Err(format!(
-                    "too many plugin stores are open at once (limit {MAX_OPEN_STORES})"
-                ));
-            }
-        }
-        let fuse = self
-            .fuse
-            .lock()
-            .expect("not poisoned")
-            .clone()
-            .unwrap_or_else(Fuse::never);
-        let kv = match &self.dir {
-            Some(dir) => {
-                let file = dir.join(plugin).join(format!("{}.db", safe(repo)));
-                Kv::open(&file, fuse).await?
-            }
-            None => Kv::memory(fuse).await?,
+        let existing = {
+            let open = self.open.read().expect("not poisoned");
+            open.get(&key).cloned()
         };
-        let kv = Arc::new(kv.with_changed(self.changed.clone()));
-        open.insert(key, kv.clone());
-        Ok(kv)
+        let cell = match existing {
+            Some(cell) => {
+                if let Some(kv) = cell.get() {
+                    return Ok(kv.clone());
+                }
+                cell
+            }
+            None => {
+                let mut open = self.open.write().expect("not poisoned");
+                if let Some(cell) = open.get(&key) {
+                    cell.clone()
+                } else {
+                    if open.len() >= MAX_OPEN_STORES {
+                        if let Some(evict) = open
+                            .iter()
+                            .find(|(_, cell)| {
+                                Arc::strong_count(cell) == 1
+                                    && cell
+                                        .get()
+                                        .is_some_and(|kv| Arc::strong_count(kv) == 1)
+                            })
+                            .map(|(k, _)| k.clone())
+                        {
+                            open.remove(&evict);
+                        } else {
+                            return Err(format!(
+                                "too many plugin stores are open at once (limit {MAX_OPEN_STORES})"
+                            ));
+                        }
+                    }
+                    let cell = Arc::new(tokio::sync::OnceCell::new());
+                    open.insert(key.clone(), cell.clone());
+                    cell
+                }
+            }
+        };
+        let result = cell
+            .get_or_try_init(|| async {
+                let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
+                let kv = match &self.dir {
+                    Some(dir) => {
+                        let file =
+                            dir.join(plugin).join(format!("{}.db", safe(repo)));
+                        Kv::open(&file, fuse).await?
+                    }
+                    None => Kv::memory(fuse).await?,
+                };
+                Ok::<Arc<Kv>, String>(Arc::new(
+                    kv.with_changed(self.changed.clone()),
+                ))
+            })
+            .await
+            .cloned();
+        if result.is_err() {
+            let mut open = self.open.write().expect("not poisoned");
+            if open
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &cell))
+            {
+                open.remove(&key);
+            }
+        }
+        result
     }
 
     /// The repositories `plugin` keeps a store in: on disk, and opened;
@@ -438,33 +474,45 @@ impl Stores {
     pub async fn repos_of(&self, plugin: &str) -> Vec<String> {
         let mut repos: Vec<String> = self
             .open
-            .lock()
-            .await
+            .read()
+            .expect("not poisoned")
             .keys()
             .filter(|(of, _)| of == plugin)
             .map(|(_, repo)| repo.clone())
             .collect();
-        let mut on_disk = self.on_disk.lock().await;
-        if !on_disk.contains_key(plugin) {
-            let mut found = Vec::new();
-            if let Some(dir) = &self.dir
-                && let Ok(mut files) =
-                    tokio::fs::read_dir(dir.join(plugin)).await
-            {
-                while let Ok(Some(file)) = files.next_entry().await {
-                    let name = file.file_name().to_string_lossy().into_owned();
-                    if let Some(repo) =
-                        name.strip_suffix(".db").and_then(unsafe_name)
-                    {
-                        found.push(repo);
+        let disk_repos = {
+            let on_disk = self.on_disk.read().expect("not poisoned");
+            on_disk.get(plugin).cloned()
+        };
+        let disk_repos = match disk_repos {
+            Some(found) => found,
+            None => {
+                let mut found = Vec::new();
+                if let Some(dir) = &self.dir
+                    && let Ok(mut files) =
+                        tokio::fs::read_dir(dir.join(plugin)).await
+                {
+                    while let Ok(Some(file)) = files.next_entry().await {
+                        let name =
+                            file.file_name().to_string_lossy().into_owned();
+                        if let Some(repo) =
+                            name.strip_suffix(".db").and_then(unsafe_name)
+                        {
+                            found.push(repo);
+                        }
                     }
                 }
+                self.on_disk
+                    .write()
+                    .expect("not poisoned")
+                    .entry(plugin.to_owned())
+                    .or_insert(found)
+                    .clone()
             }
-            on_disk.insert(plugin.to_owned(), found);
-        }
-        for repo in &on_disk[plugin] {
-            if !repos.contains(repo) {
-                repos.push(repo.clone());
+        };
+        for repo in disk_repos {
+            if !repos.contains(&repo) {
+                repos.push(repo);
             }
         }
         repos.retain(|repo| repo != APP);
@@ -474,8 +522,8 @@ impl Stores {
 
     /// Forgets the stores opened, as a new process would.
     pub async fn close(&self) {
-        self.open.lock().await.clear();
-        self.on_disk.lock().await.clear();
+        self.open.write().expect("not poisoned").clear();
+        self.on_disk.write().expect("not poisoned").clear();
     }
 }
 
@@ -553,7 +601,9 @@ mod tests {
         for i in 0..(MAX_OPEN_STORES + 16) {
             let _ = stores.of("p", &format!("r-{i}")).await.unwrap();
         }
-        assert!(stores.open.lock().await.len() <= MAX_OPEN_STORES);
+        assert!(
+            stores.open.read().expect("not poisoned").len() <= MAX_OPEN_STORES
+        );
     }
 
     #[hegel::test(test_cases = 100)]

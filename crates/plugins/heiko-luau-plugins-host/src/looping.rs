@@ -879,20 +879,19 @@ fn model(turns: &Value) -> Result<ScriptedModel, String> {
 /// replace, and every request it was asked.
 struct Rules {
     fake: FakeDecider,
-    rules: Arc<Mutex<Vec<Value>>>,
-    failing: Arc<Mutex<Option<u16>>>,
+    state: Arc<Mutex<(Option<u16>, Vec<Value>)>>,
 }
 
 impl Rules {
     fn new(spec: &Value) -> Result<Self, String> {
-        let rules: Arc<Mutex<Vec<Value>>> = Arc::default();
-        let failing: Arc<Mutex<Option<u16>>> = Arc::default();
-        let (answering, status) = (rules.clone(), failing.clone());
+        let state: Arc<Mutex<(Option<u16>, Vec<Value>)>> = Arc::default();
+        let answering = state.clone();
         let fake = FakeDecider::new(move |request| {
-            if let Some(status) = *status.lock().expect("not poisoned") {
+            let (status, rules) =
+                answering.lock().expect("not poisoned").clone();
+            if let Some(status) = status {
                 return Err(DecideError::Status(status));
             }
-            let rules = answering.lock().expect("not poisoned").clone();
             let mut answers = BTreeMap::new();
             for id in request.questions.keys() {
                 let held = held(&request.state, id);
@@ -911,11 +910,7 @@ impl Rules {
             }
             Ok(heiko_decide::fake::response(answers, request))
         });
-        let made = Self {
-            fake,
-            rules,
-            failing,
-        };
+        let made = Self { fake, state };
         made.replace(spec)?;
         Ok(made)
     }
@@ -931,8 +926,7 @@ impl Rules {
             Value::Array(rules) => rules.clone(),
             _ => spec["rules"].as_array().cloned().unwrap_or_default(),
         };
-        *self.failing.lock().expect("not poisoned") = status;
-        *self.rules.lock().expect("not poisoned") = rules;
+        *self.state.lock().expect("not poisoned") = (status, rules);
         Ok(())
     }
 
@@ -1006,7 +1000,7 @@ fn answer(rule: &Value) -> Answer {
 struct Fake {
     name: String,
     answers: Vec<Value>,
-    next: Mutex<usize>,
+    next: std::sync::atomic::AtomicUsize,
 }
 
 impl Fake {
@@ -1018,7 +1012,7 @@ impl Fake {
         Self {
             name: name.to_owned(),
             answers,
-            next: Mutex::new(0),
+            next: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }
@@ -1045,12 +1039,11 @@ impl AgentTool for Fake {
         args: Value,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let answer = {
-            let mut next = self.next.lock().expect("not poisoned");
-            let at = (*next).min(self.answers.len().saturating_sub(1));
-            *next += 1;
-            self.answers.get(at).cloned().unwrap_or(Value::Null)
-        };
+        let index = self
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let at = index.min(self.answers.len().saturating_sub(1));
+        let answer = self.answers.get(at).cloned().unwrap_or(Value::Null);
         match answer {
             Value::String(text) => Ok(ToolOutput::text(filled(&text, &args))),
             _ if answer["error"].is_string() => {

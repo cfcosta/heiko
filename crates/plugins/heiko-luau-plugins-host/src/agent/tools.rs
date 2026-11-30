@@ -99,8 +99,6 @@ impl AgentTool for LuauTool {
         let Some(plugin) = ctx.plugin().cloned() else {
             return Err("a Luau plugin's tool runs only in a run".into());
         };
-        let shared = inner.run_state(&ctx.run);
-        let mut state = shared.lock().await;
         let tool = Hook::Tool(self.spec.name.clone());
         let Some(active) = inner.plugin(&self.plugin).filter(|active| {
             active.loaded.declaration.tools.iter().any(|spec| {
@@ -145,27 +143,25 @@ impl AgentTool for LuauTool {
             dispatch: inner.dispatch.clone(),
             repo: inner.run["repo"].as_str().map(str::to_owned),
         });
-        let failures = failures_of(&state.failures, &self.plugin);
+        let shared = inner.run_state(&ctx.run);
+        let failures_map =
+            shared.lock().expect("not poisoned").failures.clone();
+        let failures_before = failures_of(&failures_map, &self.plugin);
         let ready = inner
             .ready_hook(
                 &active,
                 &tool,
                 args.clone(),
-                &mut state,
+                &shared,
                 &plugin,
                 reach,
                 Some(ctx.call_id()),
             )
             .await;
-        // The run's state goes while the tool runs, so the run's other
-        // hooks and calls go on meanwhile: the calls it makes, which go
-        // through every plugin's `before_tool`, and the calls beside it.
-        drop(state);
         let outcome = match ready {
-            Some(ready) => Some(ready.run(&active, &tool).await),
+            Some((ready, _)) => Some(ready.run(&active, &tool).await),
             None => None,
         };
-        let mut state = shared.lock().await;
         let value = match outcome {
             // An error the tool raised is its answer, as a value is: the
             // model reads it, and its plugin is not at fault (ADR 0027).
@@ -184,13 +180,15 @@ impl AgentTool for LuauTool {
             }
             Some(outcome) => {
                 inner
-                    .apply(&active, &tool, outcome, &mut state, &plugin)
+                    .apply(&active, &tool, outcome, &failures_map, &plugin)
                     .await
             }
             None => None,
         };
         let Some(value) = value else {
-            if inner.off(&state, &self.plugin) && failures >= MAX_FAILURES {
+            if inner.off(&failures_map, &self.plugin)
+                && failures_before >= MAX_FAILURES
+            {
                 return Err(format!(
                     "{} is off for this run: {MAX_FAILURES} of its hooks failed",
                     self.plugin
@@ -203,7 +201,6 @@ impl AgentTool for LuauTool {
             )
             .into());
         };
-        drop(state);
         let (text, value) = replied(value);
         let step = if self.spec.step {
             let input = json!({ "call": args, "result": value });

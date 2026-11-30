@@ -285,7 +285,7 @@ struct Inner<D> {
     dialer: D,
     config: Config,
     store: Store,
-    discovery: Mutex<Option<Discovery>>,
+    discovery: tokio::sync::OnceCell<Discovery>,
     jwks: Mutex<Option<Jwks>>,
     /// Refreshes and sign-outs in this process take turns; the lock file
     /// does the same across processes.
@@ -306,7 +306,7 @@ impl<D: Dialer> ChatGpt<D> {
                 dialer,
                 config,
                 store,
-                discovery: Mutex::new(None),
+                discovery: tokio::sync::OnceCell::new(),
                 jwks: Mutex::new(None),
                 turn: Mutex::new(()),
             }),
@@ -354,19 +354,18 @@ impl<D: Dialer> ChatGpt<D> {
 
     /// OpenAI's discovery document, fetched once.
     pub async fn discovery(&self) -> Result<Discovery, ChatGptError> {
-        let mut cached = self.inner.discovery.lock().await;
-        if let Some(discovery) = &*cached {
-            return Ok(discovery.clone());
-        }
-        let value = self
-            .get_json(self.inner.config.discovery_url.clone())
-            .await?;
-        let discovery: Discovery =
-            serde_json::from_value(value).map_err(|error| {
-                ChatGptError::Protocol(format!("discovery: {error}"))
-            })?;
-        *cached = Some(discovery.clone());
-        Ok(discovery)
+        self.inner
+            .discovery
+            .get_or_try_init(|| async {
+                let value = self
+                    .get_json(self.inner.config.discovery_url.clone())
+                    .await?;
+                serde_json::from_value(value).map_err(|error| {
+                    ChatGptError::Protocol(format!("discovery: {error}"))
+                })
+            })
+            .await
+            .cloned()
     }
 
     async fn jwks(&self, fresh: bool) -> Result<Jwks, ChatGptError> {
