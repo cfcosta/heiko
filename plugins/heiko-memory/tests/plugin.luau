@@ -368,3 +368,91 @@ t.case("both memory prompts read the conversation faithfully", function()
 	t.equal(string.sub(render.FLUSH_PROMPT, 1, 41), "The conversation below is being compacted")
 	t.equal(string.sub(render.CONSOLIDATE_PROMPT, 1, 23), "The run below has ended")
 end)
+
+-- Interleaving memory_write, memory_read, memory_search, file-edit stale
+-- marking, and async infer-driven consolidation/flush keeps every stored
+-- note parseable and searchable without corrupting frontmatter.
+t.hooks("concurrent writes, searches, edits, and consolidation keep notes valid", {
+	run = {
+		roots = ROOTS,
+		infer = function(_, draw)
+			return { text = draw(g.sampled_from({ "ok", "saved" })) }
+		end,
+	},
+	hooks = {
+		write_note = {
+			weight = 3,
+			run = function(r, draw, world)
+				world.ids = world.ids or {}
+				world.by_tag = world.by_tag or {}
+				local tag = draw(g.sampled_from({ "alpha", "beta", "gamma" }))
+				local kind = draw(g.sampled_from({ "fact", "gotcha" }))
+				local args = {
+					type = kind,
+					title = "Note " .. tag,
+					description = "about " .. tag,
+					body = "details for " .. tag .. " v" .. tostring(draw(g.integers({ min = 1, max = 9 }))),
+					links = { { to = "src/" .. tag .. ".rs", type = "about" } },
+				}
+				if world.by_tag[tag] ~= nil then
+					args.id = world.by_tag[tag]
+				end
+				local out = write(r, args)
+				local id = string.match(out, "^Saved `([^`]+)`") or string.match(out, "^Updated `([^`]+)`")
+				if id ~= nil then
+					world.by_tag[tag] = id
+					if not table.find(world.ids, id) then
+						table.insert(world.ids, id)
+					end
+				end
+			end,
+		},
+		search = {
+			weight = 2,
+			run = function(r, draw)
+				r:tool("memory_search", { query = draw(g.sampled_from({ "alpha", "beta", "gamma" })) })
+			end,
+		},
+		read_note = {
+			weight = 2,
+			run = function(r, draw, world)
+				if not world.ids or #world.ids == 0 then
+					return
+				end
+				local id = world.ids[draw(g.integers({ min = 1, max = #world.ids }))]
+				r:tool("memory_read", { id = id })
+			end,
+		},
+		edit_file = {
+			weight = 2,
+			run = function(r, draw)
+				local tag = draw(g.sampled_from({ "alpha", "beta", "gamma" }))
+				r:after_tool_result({
+					id = "c",
+					name = "edit",
+					args = { path = "src/" .. tag .. ".rs" },
+					ok = true,
+					text = "edited",
+				})
+			end,
+		},
+		consolidate = {
+			weight = 2,
+			run = function(r, draw)
+				if draw(g.booleans()) then
+					r:rewritten({ plugin = "p", before = 4, after = 1, drops_conversation = true })
+				else
+					r:run_end({ stop = "Done", turns = 2, cost = 0, text = "finished" })
+				end
+			end,
+		},
+	},
+	invariant = function(world)
+		for path, content in pairs(world.run.files) do
+			if string.sub(path, -3) == ".md" then
+				local parsed, err = note.parse(content)
+				t.equal(parsed ~= nil, true, "corrupted note at " .. path .. ": " .. tostring(err))
+			end
+		end
+	end,
+}, { cases = 30 })

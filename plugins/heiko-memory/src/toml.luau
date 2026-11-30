@@ -274,8 +274,13 @@ function Parser:string_body(close, basic, multi)
 			if not multi then
 				fail(self, "a line break in a one-line string")
 			end
-			table.insert(out, "\n")
-			self.at += c == "\n" and 1 or 2
+			if c == "\n" then
+				table.insert(out, "\n")
+				self.at += 1
+			else
+				table.insert(out, "\r\n")
+				self.at += 2
+			end
 		elseif (b < 32 and b ~= 9) or b == 127 then
 			fail(self, "a control character in a string")
 		else
@@ -288,11 +293,9 @@ end
 function Parser:quoted()
 	if self:peek(3) == '"""' then
 		self.at += 3
-		self:newline()
 		return self:string_body('"""', true, true)
 	elseif self:peek(3) == "'''" then
 		self.at += 3
-		self:newline()
 		return self:string_body("'''", false, true)
 	elseif self:peek() == '"' then
 		self.at += 1

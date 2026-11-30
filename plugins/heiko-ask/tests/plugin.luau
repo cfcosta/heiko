@@ -358,3 +358,78 @@ t.machine("the view shows the first call still waiting", {
 		end
 	end,
 })
+
+-- Interleaving panel interactions (choose, go, note, other, send, decline)
+-- with start and run_end keeps view() consistent and never leaves a closed
+-- or answered call waiting.
+t.hooks("interleaved panel actions and lifecycle hooks keep view consistent", {
+	run = {
+		id = "r1",
+		state = {
+			calls = {
+				{ call = "call_1", ask = questions() },
+			},
+		},
+	},
+	hooks = {
+		choose = {
+			weight = 3,
+			run = function(r, draw)
+				r:action("choose", { row = draw(g.integers({ min = 0, max = 2 })) })
+			end,
+		},
+		go = {
+			weight = 2,
+			run = function(r, draw)
+				r:action("go", { to = draw(g.integers({ min = 0, max = 1 })) })
+			end,
+		},
+		other = {
+			weight = 2,
+			run = function(r, draw)
+				r:action("other-done", { text = draw(g.sampled_from({ "", "custom" })) })
+			end,
+		},
+		note = {
+			weight = 1,
+			run = function(r, draw)
+				r:action("note-done", { text = draw(g.sampled_from({ "", "extra detail" })) })
+			end,
+		},
+		send = {
+			weight = 2,
+			run = function(r)
+				r:action("send", {})
+			end,
+		},
+		decline = {
+			weight = 2,
+			run = function(r)
+				r:action("decline", {})
+			end,
+		},
+		close = {
+			weight = 1,
+			run = function(r, draw)
+				if draw(g.booleans()) then
+					r:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
+				else
+					r:start({ input = "continue" })
+				end
+			end,
+		},
+	},
+	invariant = function(world)
+		local r = world.run
+		local has_waiting = false
+		for _, call in ipairs(r.state.calls or {}) do
+			if call.reply == nil and not call.closed then
+				has_waiting = true
+			end
+		end
+		local view = r:view()
+		t.equal(view.composer ~= nil, has_waiting, "composer iff a call waits")
+		t.equal(view.asks ~= nil, has_waiting, "asks iff a call waits")
+		t.equal(view.status ~= nil, has_waiting, "status iff a call waits")
+	end,
+}, { cases = 40 })

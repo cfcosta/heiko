@@ -339,3 +339,97 @@ t.case("run_end preserves valid UTF-8 and create/update accept json.null", funct
 	local note = store["issue/" .. created.id].comments[1].text
 	t.equal(utf8.len(note) ~= nil, true, "stored release note must remain valid UTF-8")
 end)
+
+-- Interleaving create, update, claim, comment, close, and dispatch across
+-- async approval/chat-start pauses preserves every created issue, monotonic
+-- revisions, valid status, and never leaves a closed issue claimed.
+t.hooks("interleaved todo tools and dispatch keep store invariants", {
+	run = {
+		id = "r1",
+		now = "2026-11-05T09:00:00Z",
+		allow = function(_, draw)
+			return { allowed = draw(t.gen.booleans({ p = 0.7 })) }
+		end,
+		chats = {
+			start = function(_, draw)
+				return { run = "chat-" .. tostring(draw(t.gen.integers({ min = 1, max = 50 }))) }
+			end,
+		},
+	},
+	may_fail = function(hook, _)
+		return hook == "claim" or hook == "close" or hook == "update" or hook == "dispatch" or hook == "comment"
+	end,
+	hooks = {
+		create = {
+			weight = 3,
+			run = function(r, draw, world)
+				world.ids = world.ids or {}
+				if #world.ids >= 6 then
+					return
+				end
+				local res = r:tool("todo_create", {
+					title = "task " .. tostring(#world.ids + 1),
+					priority = draw(t.gen.sampled_from({ "P0", "P1", "P2", "P3" })),
+				})
+				table.insert(world.ids, res.issue.id)
+			end,
+		},
+		claim = {
+			weight = 2,
+			run = function(r, draw, world)
+				if not world.ids or #world.ids == 0 then
+					return
+				end
+				local id = world.ids[draw(t.gen.integers({ min = 1, max = #world.ids }))]
+				r:tool("todo_claim", { id = id })
+			end,
+		},
+		comment = {
+			weight = 2,
+			run = function(r, draw, world)
+				if not world.ids or #world.ids == 0 then
+					return
+				end
+				local id = world.ids[draw(t.gen.integers({ min = 1, max = #world.ids }))]
+				r:tool("todo_comment", { id = id, text = "note" })
+			end,
+		},
+		close = {
+			weight = 2,
+			run = function(r, draw, world)
+				if not world.ids or #world.ids == 0 then
+					return
+				end
+				local id = world.ids[draw(t.gen.integers({ min = 1, max = #world.ids }))]
+				r:tool("todo_close", { id = id, reason = "done" })
+			end,
+		},
+		dispatch = {
+			weight = 2,
+			run = function(r, draw, world)
+				if not world.ids or #world.ids == 0 then
+					return
+				end
+				local id = world.ids[draw(t.gen.integers({ min = 1, max = #world.ids }))]
+				r:tool("todo_dispatch", { id = id })
+			end,
+		},
+	},
+	invariant = function(world)
+		local store = world.run.store
+		local rev = store.rev or 0
+		if world.last_rev ~= nil then
+			t.equal(rev >= world.last_rev, true, "store rev must be monotonic")
+		end
+		world.last_rev = rev
+		for _, id in ipairs(world.ids or {}) do
+			local issue = store["issue/" .. id]
+			t.equal(issue ~= nil, true, "created issue must not vanish: " .. id)
+			local valid = issue.status == "open" or issue.status == "in_progress" or issue.status == "closed"
+			t.equal(valid, true, "valid issue status: " .. tostring(issue.status))
+			if issue.status == "closed" then
+				t.equal(issue.claim, nil, "closed issue must not remain claimed")
+			end
+		end
+	end,
+}, { cases = 40 })

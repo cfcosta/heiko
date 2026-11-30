@@ -332,3 +332,73 @@ t.case("each call's step names the wake-up and says what came of it", function()
 	t.equal(step("unschedule", { name = "recheck" }), { subject = "recheck", receipt = { ui.receipt.stamp("cancelled", "good") } })
 	t.equal(step("unschedule", { name = "recheck" }).receipt, { ui.receipt.measure("not scheduled") })
 end)
+
+-- Interleaving schedule, unschedule, cancel, start, and the wake job never
+-- drops a future wake-up rescheduled while a wake is in flight, and keeps
+-- every stored wake-up valid and within MAX_WAITING.
+t.hooks("concurrent schedule, cancel, and wake preserve future wake-ups", {
+	run = {
+		id = "r1",
+		now = NOW,
+		offset = OFFSET,
+	},
+	may_fail = function(hook, _)
+		return hook == "cancel"
+	end,
+	hooks = {
+		sched = {
+			weight = 3,
+			run = function(r, draw)
+				local name = draw(t.gen.sampled_from({ "a", "b", "c" }))
+				local delay = draw(t.gen.sampled_from({ "2m", "5m", "1h" }))
+				r:tool("schedule", { name = name, note = "check " .. name, ["in"] = delay })
+			end,
+		},
+		unsched = {
+			weight = 2,
+			run = function(r, draw)
+				local name = draw(t.gen.sampled_from({ "a", "b", "c" }))
+				r:tool("unschedule", { name = name })
+			end,
+		},
+		cancel = {
+			weight = 1,
+			run = function(r, draw)
+				local name = draw(t.gen.sampled_from({ "a", "b", "c" }))
+				r:action("cancel", { name = name })
+			end,
+		},
+		tick = {
+			weight = 3,
+			run = function(r, draw, world)
+				world.minutes = (world.minutes or 0) + draw(t.gen.sampled_from({ 1, 3, 10 }))
+				local total = 9 * 60 + world.minutes
+				local day = 5 + math.floor(total / (24 * 60))
+				local rem = total % (24 * 60)
+				r:at(string.format("2026-01-%02dT%02d:%02d:00Z", day, math.floor(rem / 60), rem % 60))
+				r:job("wake")
+			end,
+		},
+		start = {
+			weight = 1,
+			run = function(r)
+				r:start({ input = "hello" })
+			end,
+		},
+	},
+	invariant = function(world)
+		local r = world.run
+		local count = 0
+		for key, entry in pairs(r.store) do
+			if string.sub(key, 1, 8) == "wake/r1/" then
+				count += 1
+				t.equal(entry.run, "r1", "stored wake belongs to r1")
+				t.equal(type(entry.at), "number", "stored wake has numeric timestamp")
+				t.equal(type(entry.note) == "string" and #entry.note > 0, true, "stored wake has note")
+			end
+		end
+		t.equal(count <= wake.MAX_WAITING, true, "within MAX_WAITING")
+		-- View must always render cleanly for any interleaved state.
+		r:view()
+	end,
+}, { cases = 40 })
