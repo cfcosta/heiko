@@ -102,6 +102,9 @@ struct RunVersions {
     workspace: Option<std::path::PathBuf>,
     /// The plugins the run's repository leaves out, by name.
     left_out: &'static [&'static str],
+    /// Repository kind (`Some("agent")` for autonomous agent repos), used to
+    /// filter plugins declaring `repo_kinds` (ADR 0071).
+    repo_kind: Option<&'static str>,
 }
 
 #[async_trait::async_trait]
@@ -114,9 +117,12 @@ impl crate::agent::Versions for RunVersions {
         active
             .into_iter()
             .filter(|active| {
-                !self
-                    .left_out
-                    .contains(&active.loaded.declaration.name.as_str())
+                let decl = &active.loaded.declaration;
+                !self.left_out.contains(&decl.name.as_str())
+                    && (decl.repo_kinds.is_empty()
+                        || self.repo_kind.is_some_and(|rk| {
+                            decl.repo_kinds.iter().any(|k| k == rk)
+                        }))
             })
             .map(|mut active| {
                 let name = &active.loaded.declaration.name;
@@ -159,9 +165,14 @@ impl HostHalf for LuauPluginsHost {
             heiko_ui_plugin::RunKind::Chat => "chat",
             heiko_ui_plugin::RunKind::SubAgent => "sub_agent",
         };
+        let repo_kind = run
+            .services
+            .get::<heiko_ui_plugin::AgentRepo>()
+            .map(|_| "agent");
         let info = serde_json::json!({
             "kind": kind,
             "repo": run.repo.name,
+            "repo_kind": repo_kind,
             "model": run.model,
         });
         let decide = run
@@ -180,6 +191,7 @@ impl HostHalf for LuauPluginsHost {
                 .services
                 .get::<heiko_ui_plugin::LeftOut>()
                 .map_or(&[][..], |left_out| left_out.0),
+            repo_kind,
         };
         let luau = crate::agent::LuauPlugins::live(
             std::sync::Arc::new(versions),
@@ -236,6 +248,13 @@ impl HostHalf for LuauPluginsHost {
             .cloned()
         {
             host.bind_vcs(vcs);
+        }
+        if let Some(agents) = cx
+            .services
+            .get::<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
+            .cloned()
+        {
+            host.bind_agents(agents);
         }
         host.lists_repositories(&cx.repos);
         // What the plugins held for runs the last heiko left cut off goes.

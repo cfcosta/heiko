@@ -528,6 +528,11 @@ so far, to count steps without reading it.
   `heiko.continue(message)`.
 - `heiko.cmd.chats.start`, `heiko.cmd.chats.steer` and `heiko.cmd.allow`:
   typed Elm commands for starting/steering chats and asking human approval.
+- `heiko.cmd.agents`: typed Elm commands (`overview`, `notify`, `asked`,
+  `ask`, `waiting`, `hops_of`, `send`, `schedule`, `scheduled`, `unschedule`,
+  `act`) for autonomous-agent runtime control (`uses.agents`, ADR 0071).
+  Plugins may also declare `repo_kinds = { "agent" }` and inspect
+  `env.run.repo_kind` (`"agent"` vs `nil`).
 - `heiko.cmd.ask` and `heiko.cmd.answer`: typed Elm commands for tool forms
   and action answers.
 - `heiko.cmd.interface(action, args)`: typed Elm command asking the UI to
@@ -706,7 +711,20 @@ Plain tables, drawn by heiko on the computer and on the phone:
   one of its pages, or another plugin's
 - `ui.switch(label, detail, on, action, args)`: a switch, `on` or off,
   that carries out `actions[action]` with `args` when flipped
+- `ui.due(id, at)` and `ui.ago(id, at)`: live countdown / elapsed time since
+  `at` (milliseconds since epoch)
 - `ui.status(text, detail, tone)`: the run's status line, from `view`
+
+App-level views returned from `app()` may also populate:
+
+- `app.repo_kind`: `{ kind, title, page, new?, empty?, place? }`, a sidebar
+  section for a repository kind.
+- `app.kind_rows`: `{ [repo] = { end?, line? } }`, trailing status node and
+  sub-line for a repository in its kind's sidebar section.
+- `app.waiting`: `{ groups = { { name, run?, items = { ... }, away? } } }`,
+  pending items waiting on the person for desktop/phone notifications.
+- `app.run_status`: `{ [repo] = { name?, state, tone? } }`, app-backed run
+  status line entry.
 
 `view` is drawn after each step that changed the model, from a frozen
 copy of it: `view(model, env)` reads, and cannot change the model nor

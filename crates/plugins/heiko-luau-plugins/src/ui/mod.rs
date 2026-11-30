@@ -327,6 +327,8 @@ impl UiPlugin for LuauPluginsUi {
                 heiko_ui_plugin::services::names::VCS,
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::CONVERSATIONS,
+                heiko_ui_plugin::services::names::AGENT_REPO,
+                heiko_ui_plugin::services::names::AGENTS,
                 // Each turn's commit, for `turn_end` (ADR 0050, gap L).
                 heiko_ui_plugin::services::names::TURN_HOOKS,
                 heiko_decide::SERVICE,
@@ -600,7 +602,28 @@ impl UiPlugin for LuauPluginsUi {
         let manifest = manifest
             .contribute(points::COMPOSER_HINT, |at: &AtRepo, view| {
                 composer_hint(view.data, view.repo(&at.repo))
+            })
+            .contribute(points::KIND_ROW_END, |at: &AtRepo, view| {
+                chrome::app_kind_row(view.data, &at.repo, "end")
+            })
+            .contribute(points::KIND_ROW_LINE, |at: &AtRepo, view| {
+                chrome::app_kind_row(view.data, &at.repo, "line")
+            })
+            .contribute(points::WAITING, |_: &AtApp, view| {
+                chrome::app_waiting(view.data)
             });
+        // App-backed repository kind sections (`app.repo_kind`, ADR 0071).
+        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
+            manifest.contribute(points::REPO_KIND, move |_: &AtApp, view| {
+                chrome::app_repo_kinds(view.data).nth(nth)
+            })
+        });
+        // App-backed run status badges (`app.run_status[repo]`, ADR 0071).
+        let manifest = (0..NAV_ENTRIES).fold(manifest, |manifest, nth| {
+            manifest.contribute(points::STATUS, move |at: &AtRun, view| {
+                chrome::app_run_status(view.data, &at.run.repo).nth(nth)
+            })
+        });
         // Under each repository, the plugins' entries for it.
         (0..NAV_ENTRIES).fold(manifest, |manifest, at| {
             manifest.contribute(

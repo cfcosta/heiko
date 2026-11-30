@@ -140,6 +140,7 @@ async fn a_plugin_declares_what_it_is() {
             transcript: false,
             archive: false,
             chats: false,
+            agents: false,
             files: Vec::new(),
             writes: Vec::new(),
         }

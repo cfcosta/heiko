@@ -783,6 +783,7 @@ function test.run(spec)
 	end
 	-- Elm chat, allow, ask/answer, and interface commands (ADR 0067).
 	local chats_asked = array({})
+	local agents_asked = array({})
 	local allows_asked = array({})
 	local asks_asked = array({})
 	local answers_given = array({})
@@ -813,6 +814,60 @@ function test.run(spec)
 				end
 			end
 			return { run = args.run }
+		end
+	end
+	if plugin.uses and plugin.uses.agents then
+		local function dispatch_agent(method, args, default)
+			table.insert(agents_asked, { method = method, args = args })
+			local handler = spec.agents and spec.agents[method]
+			if type(handler) == "function" then
+				return handler(args)
+			elseif handler ~= nil then
+				return handler
+			end
+			return default
+		end
+		fakes.agents_overview = function(args)
+			return dispatch_agent("overview", args, { agents = array({}) })
+		end
+		fakes.agents_notify = function(args)
+			return dispatch_agent("notify", args, { ok = true })
+		end
+		fakes.agents_asked = function(args)
+			return dispatch_agent("asked", args, { id = json.null })
+		end
+		fakes.agents_ask = function(args)
+			return dispatch_agent("ask", args, { id = "ask_1" })
+		end
+		fakes.agents_waiting = function(args)
+			return dispatch_agent("waiting", args, array({}))
+		end
+		fakes.agents_hops_of = function(args)
+			return dispatch_agent("hops_of", args, { hops = 1 })
+		end
+		fakes.agents_send = function(args)
+			return dispatch_agent("send", args, { ok = true })
+		end
+		fakes.agents_schedule = function(args)
+			return dispatch_agent("schedule", args, {
+				replaced = false,
+				name = args.plan and args.plan.name or "s1",
+				label = "once",
+				next_local = "2026-10-12 09:30",
+			})
+		end
+		fakes.agents_scheduled = function(args)
+			return dispatch_agent("scheduled", args, {
+				now_local = "2026-10-12 08:00",
+				max_scheduled = 100,
+				items = array({}),
+			})
+		end
+		fakes.agents_unschedule = function(args)
+			return dispatch_agent("unschedule", args, { removed = false })
+		end
+		fakes.agents_act = function(args)
+			return dispatch_agent("act", args, json.null)
 		end
 	end
 	fakes.allow = function(args)
@@ -868,6 +923,7 @@ function test.run(spec)
 		infers = infers,
 		woken = woken,
 		chats = chats_asked,
+		agents = agents_asked,
 		allows = allows_asked,
 		asks = asks_asked,
 		answers = answers_given,
@@ -885,6 +941,7 @@ function test.run(spec)
 				id = spec.id or "test",
 				kind = spec.kind or "main",
 				repo = spec.repo or "test",
+				repo_kind = spec.repo_kind,
 				model = "test",
 				turn = 1,
 				live = spec.live == true,

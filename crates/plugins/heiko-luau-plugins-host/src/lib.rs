@@ -10,6 +10,7 @@
 
 pub mod actor;
 pub mod agent;
+pub mod agents_bridge;
 pub mod archive;
 pub mod built_in;
 pub mod chats;

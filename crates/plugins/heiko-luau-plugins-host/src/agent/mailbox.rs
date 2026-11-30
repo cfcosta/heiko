@@ -145,6 +145,7 @@ impl Inner {
             && !uses.decide
             && !uses.archive
             && !uses.chats
+            && !uses.agents
             && transcript.is_none()
             && rewriting.is_none()
         {
@@ -164,6 +165,10 @@ impl Inner {
                     .map(|messages| Arc::from(messages.to_vec())),
                 archive: self.archive.clone(),
                 chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
+                agents: self
+                    .dispatch
+                    .as_ref()
+                    .and_then(|d| d.registry.agents()),
                 repo: self.run["repo"].as_str().map(str::to_owned),
             })
         };

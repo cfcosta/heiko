@@ -99,6 +99,9 @@ pub struct Uses {
     /// every repository (ADR 0050, gap D).
     #[serde(default)]
     pub chats: bool,
+    /// Reaches autonomous-agent runtime control (`cmd.agents.*`, ADR 0071).
+    #[serde(default)]
+    pub agents: bool,
     /// The folders its tools read, read-only (`ctx.files`, ADR 0050, gap
     /// G): [`WORKSPACE`] for the run's own, `~` or `~/x` under the home
     /// folder, [`PACKAGE`] or [`DATA`] and folders in them (gap K), or an
@@ -234,6 +237,9 @@ impl Uses {
         );
         if self.chats && !before.chats {
             grown.push("waking chats".into());
+        }
+        if self.agents && !before.agents {
+            grown.push("reaching autonomous agents".into());
         }
         grown.extend(
             self.network
@@ -545,6 +551,10 @@ pub struct Declaration {
     /// The run's events `on_event` hears, of [`EVENTS`].
     #[serde(default)]
     pub events: Vec<String>,
+    /// If non-empty, only activate in runs whose repository kind matches
+    /// (e.g. `["agent"]`, ADR 0071).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repo_kinds: Vec<String>,
     /// The slots it fills, of [`SLOTS`].
     #[serde(default)]
     pub fills: Vec<String>,
@@ -1266,6 +1276,7 @@ mod tests {
                 transcript: false,
                 archive: false,
                 chats: false,
+                agents: false,
                 files: Vec::new(),
                 writes: Vec::new(),
             },
@@ -1277,6 +1288,7 @@ mod tests {
             },
             actions: Vec::new(),
             events: Vec::new(),
+            repo_kinds: Vec::new(),
             fills: Vec::new(),
             compaction: None,
             sub_agent_policy: None,

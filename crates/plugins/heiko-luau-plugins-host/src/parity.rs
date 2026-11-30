@@ -106,6 +106,10 @@ pub fn point(name: &str) -> Option<Luau> {
         (COMPOSER.name, "composer"),
         (PANE.name, "pane"),
         (COMPOSER_HINT.name, "repo_data.composer"),
+        (REPO_KIND.name, "app.repo_kind"),
+        (KIND_ROW_END.name, "app.kind_rows"),
+        (KIND_ROW_LINE.name, "app.kind_rows"),
+        (WAITING.name, "app.waiting"),
     ];
     if let Some((_, hook)) = hooks.iter().find(|(point, _)| *point == name) {
         return Some(Luau::Hook(hook));
@@ -113,18 +117,6 @@ pub fn point(name: &str) -> Option<Luau> {
     let outside = "drawn outside any run, where a Luau plugin has no view; \
                    its place there is its sidebar entry (`nav`)";
     let excluded = [
-        (
-            REPO_KIND.name,
-            "heiko-luau-plugins' own: the plugins repository",
-        ),
-        (
-            KIND_ROW_END.name,
-            "a repository kind's, which a Rust plugin keeps",
-        ),
-        (
-            KIND_ROW_LINE.name,
-            "a repository kind's, which a Rust plugin keeps",
-        ),
         (
             CONTEXT_TRIGGER.name,
             "a typed answer the kernel reads, not a tree",
@@ -141,7 +133,6 @@ pub fn point(name: &str) -> Option<Luau> {
         (REPO_ACTIONS.name, outside),
         (ACTIVITY.name, outside),
         (MODELS.name, outside),
-        (WAITING.name, outside),
         (REWRITE.name, NOT_YET),
         (CONTEXT.name, NOT_YET),
         (CHANGES.name, NOT_YET),
@@ -168,10 +159,11 @@ pub fn service(name: &str) -> Option<Luau> {
             "the host's own Luau package compiler/runner service, used by host halves to evaluate packages",
         ),
         names::AGENT_POLICY => Luau::Hook("agent_policy"),
+        names::AGENTS => Luau::Hook("heiko.cmd.agents"),
+        names::AGENT_REPO => Luau::Hook("env.run.repo_kind"),
         names::TURN_HOOKS => Luau::Hook("turn_end"),
         names::RUN_COMMANDS
         | names::RUN_WAKE
-        | names::AGENT_REPO
         | names::REPO_LAUNCHER
         | names::OUTSIDE_TOOLS
         | names::OUTSIDE_RESOURCES

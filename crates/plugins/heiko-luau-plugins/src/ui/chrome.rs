@@ -262,6 +262,131 @@ pub(super) fn repo_menu<'a>(
         })
 }
 
+/// Sidebar repository-kind sections declared by active plugins' `app.repo_kind`
+/// (ADR 0071): `{ kind, title, page, new?, empty?, place? }`.
+pub(super) fn app_repo_kinds<'a>(
+    overview: &'a Overview,
+) -> impl Iterator<Item = heiko_ui_plugin::RepoKind> + 'a {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .filter_map(|entry| {
+            let rk = entry.app.as_ref()?.value.get("repo_kind")?;
+            let kind = rk.get("kind")?.as_str()?.to_owned();
+            let title = rk.get("title")?.as_str()?.to_owned();
+            let page = rk.get("page")?.as_str()?;
+            let new = rk
+                .get("new")
+                .and_then(Value::as_str)
+                .map(|p| app_page_link(&entry.name, p));
+            let empty = rk
+                .get("empty")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let place = match rk.get("place").and_then(Value::as_str) {
+                Some("plugins") => heiko_ui_plugin::KindPlace::Plugins,
+                _ => heiko_ui_plugin::KindPlace::Section,
+            };
+            Some(heiko_ui_plugin::RepoKind {
+                kind,
+                title,
+                page: app_page_link(&entry.name, page),
+                new,
+                empty,
+                place,
+            })
+        })
+}
+
+/// Trailing node or sub-line for `repo` in its kind's sidebar section, from
+/// the first active plugin whose `app.kind_rows[repo][field]` sets it
+/// (`field` is `"end"` for `KIND_ROW_END` or `"line"` for `KIND_ROW_LINE`).
+pub(super) fn app_kind_row(
+    overview: &Overview,
+    repo: &str,
+    field: &str,
+) -> Option<Node> {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .find_map(|entry| {
+            let piece = entry
+                .app
+                .as_ref()?
+                .value
+                .get("kind_rows")?
+                .get(repo)?
+                .get(field)
+                .filter(|v| !v.is_null())?;
+            Some(embed_app(piece, &entry.name))
+        })
+}
+
+/// Waiting notification groups from active plugins' `app.waiting` (`WAITING`).
+pub(super) fn app_waiting(
+    overview: &Overview,
+) -> Option<heiko_ui_plugin::Waiting> {
+    let mut groups = Vec::new();
+    for entry in overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+    {
+        let Some(waiting) = entry
+            .app
+            .as_ref()
+            .and_then(|app| app.value.get("waiting"))
+            .filter(|v| !v.is_null())
+        else {
+            continue;
+        };
+        if let Ok(parsed) =
+            serde_json::from_value::<heiko_ui_plugin::Waiting>(waiting.clone())
+        {
+            groups.extend(parsed.groups);
+        }
+    }
+    (!groups.is_empty()).then_some(heiko_ui_plugin::Waiting { groups })
+}
+
+/// App-backed run status badge for `repo`, from active plugins'
+/// `app.run_status[repo]` (`{ name?, state, tone? }`, ADR 0071).
+pub(super) fn app_run_status<'a>(
+    overview: &'a Overview,
+    repo: &'a str,
+) -> impl Iterator<Item = heiko_ui_plugin::PluginStatus> + 'a {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .filter_map(move |entry| {
+            let status = entry
+                .app
+                .as_ref()?
+                .value
+                .get("run_status")?
+                .get(repo)
+                .filter(|v| !v.is_null())?;
+            let state = status.get("state")?.as_str()?.to_owned();
+            let name = status
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(&entry.name)
+                .to_owned();
+            let tone = match status.get("tone").and_then(Value::as_str) {
+                Some("good") => heiko_ui_data::theme::Tone::Good,
+                Some("warn") => heiko_ui_data::theme::Tone::Warn,
+                Some("bad" | "danger") => heiko_ui_data::theme::Tone::Danger,
+                Some("info") => heiko_ui_data::theme::Tone::Info,
+                _ => heiko_ui_data::theme::Tone::Quiet,
+            };
+            Some(heiko_ui_plugin::PluginStatus { name, state, tone })
+        })
+}
+
 fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
     Some(match nav?["tone"].as_str()? {
         "good" => heiko_ui_data::theme::Tone::Good,

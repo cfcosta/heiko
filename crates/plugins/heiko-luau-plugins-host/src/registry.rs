@@ -120,6 +120,8 @@ struct Shared {
     forms: crate::forms::Forms,
     /// The host's chats, which what the person allows starts or steers.
     chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+    /// Autonomous-agent runtime control bridge (`heiko.agents`, ADR 0071).
+    agents: std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
 }
@@ -327,6 +329,7 @@ impl Registry {
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
             chats: None,
+            agents: std::sync::OnceLock::new(),
             background: BackgroundTasks::default(),
         }))
     }
@@ -468,6 +471,21 @@ impl Registry {
     /// The forms runs' tools ask the person, waiting for the answers.
     pub fn forms(&self) -> crate::forms::Forms {
         self.0.forms.clone()
+    }
+
+    /// Binds the autonomous-agent runtime control bridge once available (`resume`).
+    pub fn bind_agents(
+        &self,
+        agents: Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+    ) {
+        let _ = self.0.agents.set(agents);
+    }
+
+    /// The bound autonomous-agent runtime control bridge, if any.
+    pub fn agents(
+        &self,
+    ) -> Option<Arc<dyn heiko_ui_plugin::agents::AgentsControl>> {
+        self.0.agents.get().cloned()
     }
 
     /// `plugin`'s store in `repo`, when its declaration uses one.

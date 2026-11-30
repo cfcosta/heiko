@@ -28,6 +28,7 @@
 //!   `heiko-ui`'s ([`points`]) or other plugins'.
 
 pub mod agent_policy;
+pub mod agents;
 pub mod app;
 pub mod compaction;
 pub mod declare;

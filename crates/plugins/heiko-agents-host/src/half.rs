@@ -111,6 +111,160 @@ impl HostHalf for AgentsHost {
     ) -> anyhow::Result<Option<Value>> {
         host.act(serde_json::from_value::<Act>(action)?).await
     }
+
+    fn provide(
+        &self,
+        host: &Agents,
+        provide: &mut heiko_ui_plugin::services::Provide<'_>,
+    ) {
+        provide.offer(
+            heiko_ui_plugin::services::names::AGENTS,
+            Arc::new(host.clone())
+                as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+        );
+    }
+}
+
+impl heiko_ui_plugin::agents::AgentsControl for Agents {
+    fn overview<'a>(
+        &'a self,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
+        Box::pin(async move {
+            serde_json::to_value(Agents::overview(self).await)
+                .unwrap_or(Value::Null)
+        })
+    }
+
+    fn notify<'a>(
+        &'a self,
+        agent: &'a str,
+        text: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            Agents::notify(self, agent, text)
+                .await
+                .map(|_| ())
+                .map_err(|error| format!("{error:#}"))
+        })
+    }
+
+    fn asked<'a>(
+        &'a self,
+        agent: &'a str,
+        question: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Option<String>> {
+        Box::pin(async move { Agents::asked(self, agent, question).await })
+    }
+
+    fn ask<'a>(
+        &'a self,
+        agent: &'a str,
+        question: &'a str,
+        choices: Vec<String>,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            Agents::ask(self, agent, question, choices)
+                .await
+                .map_err(|error| format!("{error:#}"))
+        })
+    }
+
+    fn waiting<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
+        Box::pin(async move {
+            let waiting = Agents::waiting(self, agent).await;
+            serde_json::to_value(waiting).unwrap_or_else(|_| serde_json::json!([]))
+        })
+    }
+
+    fn hops_of<'a>(
+        &'a self,
+        input: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<u64, String>> {
+        Box::pin(async move {
+            Agents::hops_of(self, input)
+                .await
+                .map(|check| check.next_hops)
+        })
+    }
+
+    fn send_message<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        text: &'a str,
+        hops: u64,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<(), String>> {
+        Box::pin(async move { Agents::send(self, from, to, text, hops).await })
+    }
+
+    fn schedule<'a>(
+        &'a self,
+        agent: &'a str,
+        plan: Value,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let plan: crate::Plan = serde_json::from_value(plan)
+                .map_err(|error| error.to_string())?;
+            let made = Agents::schedule(self, agent, plan).await?;
+            let scheduled = &made.scheduled;
+            Ok(serde_json::json!({
+                "replaced": made.replaced,
+                "name": scheduled.name,
+                "label": scheduled.when.label(),
+                "next_local": self.local_time(scheduled.next),
+            }))
+        })
+    }
+
+    fn scheduled<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
+        Box::pin(async move {
+            let list = Agents::scheduled(self, agent).await;
+            let items: Vec<Value> = list
+                .iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "name": s.name,
+                        "label": s.when.label(),
+                        "next_local": self.local_time(s.next),
+                        "note": s.note,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "now_local": self.local_time(self.now()),
+                "max_scheduled": crate::MAX_SCHEDULED,
+                "items": items,
+            })
+        })
+    }
+
+    fn unschedule<'a>(
+        &'a self,
+        agent: &'a str,
+        name: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, bool> {
+        Box::pin(async move { Agents::unschedule(self, agent, name).await })
+    }
+
+    fn act<'a>(
+        &'a self,
+        action: Value,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Option<Value>, String>>
+    {
+        Box::pin(async move {
+            let act: Act = serde_json::from_value(action)
+                .map_err(|error| error.to_string())?;
+            Agents::act(self, act)
+                .await
+                .map_err(|error| format!("{error:#}"))
+        })
+    }
 }
 
 /// An agent as a row of the Plugins screen, with a word when it needs

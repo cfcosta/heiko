@@ -1319,3 +1319,92 @@ fn built_in_override_and_disable_ui_actions() {
         .to_string();
     assert!(counts_json.contains("disabled"));
 }
+
+/// Pin (ADR 0071): `ui.ago`, `app.repo_kind`, `app.kind_rows`, `app.waiting`,
+/// and app-backed `app.run_status` project cleanly through `heiko-luau-plugins`.
+#[test]
+fn adr_0071_app_points_and_ago_node_project_cleanly() {
+    let ago = embed(&json!({ "piece": "ago", "id": "last-a", "at": 123_000 }), "demo");
+    assert_eq!(
+        ago,
+        Node::Ago {
+            id: "demo/last-a".into(),
+            at: 123_000,
+        }
+    );
+
+    let overview = Overview {
+        plugins: vec![Entry {
+            name: "demo-agents".into(),
+            description: "Agents".into(),
+            version: "0.1.0".into(),
+            standing: Standing::Active,
+            declaration: Some(Declaration::named("demo-agents")),
+            tests: Vec::new(),
+            keeps_earlier: false,
+            built_in: true,
+            overrides_built_in: false,
+            app: Some(crate::AppView {
+                value: json!({
+                    "repo_kind": {
+                        "kind": "agent",
+                        "title": "Agents",
+                        "page": "overview",
+                        "new": "new",
+                        "empty": "None yet.",
+                        "place": "section",
+                    },
+                    "kind_rows": {
+                        "triage": {
+                            "end": { "piece": "due", "id": "next", "at": 900_000 },
+                            "line": { "piece": "ago", "id": "last", "at": 500_000 },
+                        }
+                    },
+                    "waiting": {
+                        "groups": [{
+                            "name": "triage",
+                            "run": null,
+                            "items": [{ "id": "q1", "title": "triage", "body": "Ship?" }],
+                            "away": null,
+                        }]
+                    },
+                    "run_status": {
+                        "triage": { "name": "agents", "state": "waiting", "tone": "good" }
+                    }
+                }),
+                ..crate::AppView::default()
+            }),
+        }],
+        ..Overview::default()
+    };
+
+    let kinds: Vec<_> = chrome::app_repo_kinds(&overview).collect();
+    assert_eq!(kinds.len(), 1);
+    assert_eq!(kinds[0].kind, "agent");
+    assert_eq!(kinds[0].title, "Agents");
+    assert!(kinds[0].new.is_some());
+
+    assert_eq!(
+        chrome::app_kind_row(&overview, "triage", "end"),
+        Some(Node::Due {
+            id: "demo-agents/next".into(),
+            at: 900_000,
+        })
+    );
+    assert_eq!(
+        chrome::app_kind_row(&overview, "triage", "line"),
+        Some(Node::Ago {
+            id: "demo-agents/last".into(),
+            at: 500_000,
+        })
+    );
+    let waiting = chrome::app_waiting(&overview).expect("waiting groups");
+    assert_eq!(waiting.groups.len(), 1);
+    assert_eq!(waiting.groups[0].items[0].id, "q1");
+
+    let statuses: Vec<_> = chrome::app_run_status(&overview, "triage").collect();
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0].name, "agents");
+    assert_eq!(statuses[0].state, "waiting");
+    assert_eq!(statuses[0].tone, heiko_ui_data::theme::Tone::Good);
+}

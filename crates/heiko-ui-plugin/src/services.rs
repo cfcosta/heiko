@@ -52,9 +52,12 @@ pub mod names {
     /// Autonomous agent orchestration policy
     /// (`Arc<dyn crate::agent_policy::AgentPolicy>`, ADR 0070).
     pub const AGENT_POLICY: &str = "heiko.agent-policy";
+    /// Autonomous agent runtime control bridge
+    /// (`Arc<dyn crate::agents::AgentsControl>`, ADR 0071).
+    pub const AGENTS: &str = "heiko.agents";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 17] = [
+    pub const ALL: [&str; 18] = [
         WORKSPACE_DIR,
         SKILLS_DIR,
         TURN_HOOKS,
@@ -72,6 +75,7 @@ pub mod names {
         VCS,
         LUAU_PACKAGES,
         AGENT_POLICY,
+        AGENTS,
     ];
 }
 

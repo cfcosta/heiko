@@ -1950,6 +1950,8 @@ struct Reaches {
     files: bool,
     /// Starting, steering, and waking chats (`uses.chats`).
     chats: bool,
+    /// Reaching autonomous-agent runtime control (`uses.agents`).
+    agents: bool,
     /// The property case its draws come from, while a property runs
     /// (ADR 0049).
     hegel: Option<crate::hegel::Shared>,
@@ -1987,6 +1989,7 @@ impl Reaches {
             archive: uses.archive,
             files: !uses.files.is_empty(),
             chats: uses.chats,
+            agents: uses.agents,
             hegel: None,
             job: None,
         }
@@ -2004,6 +2007,7 @@ impl Reaches {
             archive: false,
             files: false,
             chats: false,
+            agents: false,
             hegel: None,
             job: None,
         }
@@ -2038,6 +2042,7 @@ async fn run(
         archive: reaches.archive,
         files: reaches.files,
         chats: reaches.chats,
+        agents: reaches.agents,
         hegel: reaches.hegel,
         job: reaches.job,
     });
@@ -2106,6 +2111,8 @@ struct PluginHost {
     files: bool,
     /// Whether it starts, steers, or wakes chats (`uses.chats`).
     chats: bool,
+    /// Whether it reaches autonomous-agent control (`uses.agents`).
+    agents: bool,
     /// The case a property's draws come from, while one runs.
     hegel: Option<crate::hegel::Shared>,
     job: Option<Arc<JobReaches>>,
@@ -2221,6 +2228,7 @@ impl PluginHost {
             || (self.archive && matches!(name, "archive_path" | "archive_write"))
             || (self.files && crate::files::Files::handles(name))
             || (self.chats && matches!(name, "chat_start" | "chat_steer"))
+            || (self.agents && crate::agents_bridge::handles(name))
             || matches!(name, "allow" | "ask" | "answer" | "interface")
             // Sizes only, where the hook holds the run's conversation.
             || name == "measure"
@@ -2519,6 +2527,7 @@ impl Host for PluginHost {
                 "transcript" => "uses.transcript",
                 "archive_path" | "archive_write" => "uses.archive",
                 "chat_start" | "chat_steer" => "uses.chats",
+                name if crate::agents_bridge::handles(name) => "uses.agents",
                 "files_write" | "files_remove" | "files_rename"
                 | "files_mkdir" => "uses.writes",
                 name if crate::files::Files::handles(name) => "uses.files",
@@ -2852,6 +2861,7 @@ impl Executor {
             archive: reaches.archive,
             files: reaches.files,
             chats: reaches.chats,
+            agents: reaches.agents,
             hegel: None,
             job: job.clone(),
         });

@@ -213,6 +213,72 @@ cmd.chats = {
 	end,
 }
 
+-- Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
+cmd.agents = {
+	overview = function()
+		return command("agents_overview", {})
+	end,
+	notify = function(args)
+		return command("agents_notify", {
+			agent = args.agent and tostring(args.agent) or nil,
+			text = tostring(args.text),
+		})
+	end,
+	asked = function(args)
+		return command("agents_asked", {
+			agent = args.agent and tostring(args.agent) or nil,
+			question = tostring(args.question),
+		})
+	end,
+	ask = function(args)
+		return command("agents_ask", {
+			agent = args.agent and tostring(args.agent) or nil,
+			question = tostring(args.question),
+			choices = args.choices or array({}),
+		})
+	end,
+	waiting = function(args)
+		return command("agents_waiting", {
+			agent = args and args.agent and tostring(args.agent) or nil,
+		})
+	end,
+	hops_of = function(input)
+		return command("agents_hops_of", {
+			input = tostring(input or ""),
+		})
+	end,
+	send = function(args)
+		return command("agents_send", {
+			from = args.from and tostring(args.from) or nil,
+			to = tostring(args.to),
+			text = tostring(args.text),
+			hops = math.floor(tonumber(args.hops) or 1),
+		})
+	end,
+	schedule = function(args)
+		return command("agents_schedule", {
+			agent = args.agent and tostring(args.agent) or nil,
+			plan = args.plan or args,
+		})
+	end,
+	scheduled = function(args)
+		return command("agents_scheduled", {
+			agent = args and args.agent and tostring(args.agent) or nil,
+		})
+	end,
+	unschedule = function(args)
+		return command("agents_unschedule", {
+			agent = args.agent and tostring(args.agent) or nil,
+			name = tostring(args.name),
+		})
+	end,
+	act = function(action)
+		return command("agents_act", {
+			action = action,
+		})
+	end,
+}
+
 -- Asks the person to allow a tool's action (`{ title, text? }`), awaiting
 -- `{ allowed = bool, reason = string }` (ADR 0067).
 function cmd.allow(ask)

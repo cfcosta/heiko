@@ -1044,6 +1044,12 @@ function ui.due(id, at)
 	return { piece = "due", id = tostring(id), at = math.floor(tonumber(at) or 0) }
 end
 
+-- The time elapsed since `at`, in milliseconds since 1970 (`ctx.now.unix *
+-- 1000` from a hook): `5m ago`, updating live. `id` names it.
+function ui.ago(id, at)
+	return { piece = "ago", id = tostring(id), at = math.floor(tonumber(at) or 0) }
+end
+
 -- A small map: `nodes` are `{ id, label, x, y, tone, focus, page }`, with
 -- `x` and `y` from 0 to 1 and `page` one of this plugin's pages to open;
 -- `edges` are `{ from_id, to_id }`. `height` is in rems (12.5 by default).
@@ -1402,6 +1408,7 @@ function heiko._describe(plugin)
 			transcript = uses.transcript == true,
 			archive = uses.archive == true,
 			chats = uses.chats == true,
+			agents = uses.agents == true,
 			files = files,
 			writes = writes,
 		},
@@ -1438,6 +1445,7 @@ function heiko._describe(plugin)
 		listed_commands = plugin.listed ~= nil,
 		actions = actions,
 		events = plugin.events or array({}),
+		repo_kinds = plugin.repo_kinds and heiko._strings(plugin.repo_kinds, "repo_kinds") or array({}),
 		commands = heiko._commands(plugin.commands),
 		jobs = heiko._jobs(plugin.jobs),
 		pages = heiko._names(plugin.pages),

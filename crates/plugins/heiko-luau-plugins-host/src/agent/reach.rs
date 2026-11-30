@@ -168,6 +168,18 @@ impl Reach for ToolReach {
                     .await
                     .map(ToolReply::success);
             }
+            name if crate::agents_bridge::handles(name) => {
+                let agents =
+                    self.dispatch.as_ref().and_then(|d| d.registry.agents());
+                return crate::agents_bridge::call(
+                    agents.as_deref(),
+                    self.repo.as_deref(),
+                    name,
+                    &call.args,
+                )
+                .await
+                .map(ToolReply::success);
+            }
             _ => {}
         }
         if let Some(run) = &self.run
@@ -225,6 +237,8 @@ pub(super) struct RunReach {
     pub(super) archive: std::path::PathBuf,
     /// The host's chats, for `chat_start` / `chat_steer` (`uses.chats`).
     pub(super) chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+    /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
+    pub(super) agents: Option<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
     /// The run's repository name, if any.
     pub(super) repo: Option<String>,
 }
@@ -319,6 +333,16 @@ impl Reach for RunReach {
                 return crate::chats::steer(self.chats.as_deref(), &call.args)
                     .await
                     .map(ToolReply::success);
+            }
+            name if crate::agents_bridge::handles(name) => {
+                return crate::agents_bridge::call(
+                    self.agents.as_deref(),
+                    self.repo.as_deref(),
+                    name,
+                    &call.args,
+                )
+                .await
+                .map(ToolReply::success);
             }
             _ => {}
         }

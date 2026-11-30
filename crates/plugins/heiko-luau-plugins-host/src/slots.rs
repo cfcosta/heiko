@@ -70,6 +70,11 @@ pub(crate) struct ModelReach {
         std::sync::Arc<dyn heiko_ui_plugin::Conversations>,
         Option<String>,
     )>,
+    /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
+    agents: Option<(
+        std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+        Option<String>,
+    )>,
     /// Waiting forms, plugin name, and run id, for `answer`.
     forms: Option<(crate::forms::Forms, String, String)>,
     /// Interface command collector, for action hooks.
@@ -95,12 +100,14 @@ impl ModelReach {
         let chats = chats
             .or_else(|| registry.chats())
             .map(|c| (c, repo.map(str::to_owned)));
+        let agents = registry.agents().map(|a| (a, repo.map(str::to_owned)));
         std::sync::Arc::new(Self {
             model: registry.model_of(&declaration.name),
             named: declaration.uses.model.clone(),
             fallback: fallback.map(str::to_owned),
             decide: decide.or_else(|| registry.decide()),
             chats,
+            agents,
             forms,
             interface,
         })
@@ -150,6 +157,15 @@ impl crate::runtime::Reach for ModelReach {
             "chat_steer" => {
                 let chats = self.chats.as_ref().map(|(c, _)| c.as_ref());
                 return crate::chats::steer(chats, &call.args)
+                    .await
+                    .map(heiko_luau::ToolReply::success);
+            }
+            name if crate::agents_bridge::handles(name) => {
+                let (agents, repo) = match &self.agents {
+                    Some((a, r)) => (Some(a.as_ref()), r.as_deref()),
+                    None => (None, None),
+                };
+                return crate::agents_bridge::call(agents, repo, name, &call.args)
                     .await
                     .map(heiko_luau::ToolReply::success);
             }
@@ -1107,6 +1123,7 @@ mod tests {
             fallback: None,
             decide: None,
             chats: None,
+            agents: None,
             forms: None,
             interface: None,
         };
