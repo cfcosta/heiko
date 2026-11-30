@@ -8,22 +8,45 @@ local graph = require("graph")
 local issues = require("issues")
 local beads = require("beads")
 local time = require("time")
-local tx = require("tx")
 local views = require("views")
 
-local STORE = tx.STORE
-local bump = tx.bump
-local atomic = tx.atomic
-local run_tx = tx.run_tx
 local opt = heiko.values.opt
 local check = views.check
 
+-- Bumps `rev` inside an active store transaction so pages redraw.
+local function bump(store)
+	store.put("rev", (store.get("rev") or 0) + 1)
+end
+
+-- Runs `f(store)` inside `heiko.store.transact`, fencing on `rev` and
+-- rolling back `model` in place if a concurrent write forces a retry.
+local function run_tx(model, f)
+	local before = model and heiko.values.copy(model) or nil
+	local attempt = 0
+	return heiko.store.transact(function(store)
+		attempt += 1
+		if attempt > 1 and before ~= nil and model ~= nil then
+			table.clear(model)
+			for key, value in pairs(heiko.values.copy(before)) do
+				model[key] = value
+			end
+		end
+		store.get("rev")
+		return f(store)
+	end)
+end
+
+-- Wraps a pure store hook `(input, model, env, store)` in `run_tx`.
+local function atomic(f)
+	return function(input, model, env)
+		return run_tx(model, function(store)
+			return f(input, model, env, store)
+		end)
+	end
+end
+
 -- What a run is told of the issues, as it starts.
 local PROMPT = [[This repository keeps persistent project issues for all chats, managed with the issue_* tools. Before choosing work, check issue_ready; claim what you work on with issue_claim, and check off its "done when" criteria with issue_check as you meet them. When you find work outside your current issue, file it with issue_create rather than drift into it. Close finished issues with issue_close and the reason; anything left open goes back for the next chat when yours ends. To hand an issue to another chat, ask with issue_dispatch (the person allows it).]]
-
-local function store_of()
-	return STORE
-end
 
 -- One line of an issue, for the model.
 local function brief(issue)
@@ -305,8 +328,8 @@ local tools = {
 			priority = PRIORITY,
 			blocked = { type = "boolean", description = "List what is blocked, and on what." },
 		}),
-		call = function(args, model, env)
-			local all = issues.all(store_of())
+		call = function(args, model, env, store)
+			local all = issues.all(store)
 			local filter = filter_of(args)
 			if args.blocked then
 				local out = array({})
@@ -333,8 +356,8 @@ local tools = {
 			claim = { type = "string", description = "The run that holds them." },
 			tree = { type = "boolean" },
 		}),
-		call = function(args, model, env)
-			local all = issues.all(store_of())
+		call = function(args, model, env, store)
+			local all = issues.all(store)
 			local filter = filter_of(args)
 			local ids = {}
 			for id, issue in pairs(all) do
@@ -368,8 +391,8 @@ local tools = {
 		kind = "look",
 		description = "One project issue whole: its description, criteria, links, what blocks it and its comments.",
 		parameters = object({ id = ID }, { "id" }),
-		call = function(args, model, env)
-			local all = issues.all(store_of())
+		call = function(args, model, env, store)
+			local all = issues.all(store)
 			return { issue = whole(all, issues.find(all, args.id), heiko.now(env)) }
 		end,
 		step = read_step,
@@ -379,8 +402,8 @@ local tools = {
 		kind = "search",
 		description = "Project issues whose title, description or comments hold the text, any case.",
 		parameters = object({ text = { type = "string" } }, { "text" }),
-		call = function(args, model, env)
-			local all = issues.all(store_of())
+		call = function(args, model, env, store)
+			local all = issues.all(store)
 			return { issues = briefs(all, issues.search(all, args.text)) }
 		end,
 		step = read_step,
@@ -398,8 +421,7 @@ local tools = {
 			criteria = string_list("What done means, a line each."),
 			parent = { type = "string", description = "The epic it is part of." },
 		}, { "title" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local args2 = table.clone(args)
 			args2.found_while = held(store, env.run.id)
 			local issue = issues.create(store, heiko.now(env), args2)
@@ -426,8 +448,7 @@ local tools = {
 			status = { type = "string", enum = { "open", "in_progress", "blocked", "deferred" } },
 			blocked = { type = "string", description = "With status blocked: what it waits on." },
 		}, { "id" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local before = snapshot(store, args.id)
 			local issue = issues.update(store, heiko.now(env), args)
 			local line = issue.id .. " changed"
@@ -449,8 +470,7 @@ local tools = {
 		kind = "change",
 		description = "Claims an issue for this run: it goes in progress, yours until it is closed or your run ends. Refused when another run holds it.",
 		parameters = object({ id = ID }, { "id" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local issue = issues.claim(store, heiko.now(env), args.id, env.run.id)
 			model.issue = issue.id
 			local note = fold(model, env, issue, "claimed by this run")
@@ -467,8 +487,7 @@ local tools = {
 		kind = "change",
 		description = "Checks one of an issue's done-when criteria, by its number from 1; done false unchecks it.",
 		parameters = object({ id = ID, criterion = { type = "integer" }, done = { type = "boolean" } }, { "id", "criterion" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local before = snapshot(store, args.id)
 			local issue = issues.check(store, heiko.now(env), args.id, args.criterion, args.done)
 			local verb = args.done == false and "unmet" or "met"
@@ -486,8 +505,7 @@ local tools = {
 			on = { type = "string", description = "The other issue." },
 			remove = { type = "boolean" },
 		}, { "id", "kind", "on" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local before = snapshot(store, args.id)
 			local issue = issues.link(store, heiko.now(env), args.id, args.kind, args.on, args.remove)
 			local line = args.remove and (args.id .. ": no longer " .. args.kind .. " " .. args.on)
@@ -501,8 +519,7 @@ local tools = {
 		kind = "change",
 		description = "Adds a comment to an issue.",
 		parameters = object({ id = ID, text = { type = "string" } }, { "id", "text" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local issue = issues.comment(store, heiko.now(env), args.id, args.text, env.run.id)
 			bump(store)
 			return { issue = brief(issue), line = "commented on " .. issue.id }
@@ -514,8 +531,7 @@ local tools = {
 		kind = "change",
 		description = "Closes an issue with the reason; with reopen, opens a closed one again. Closing with criteria unmet is allowed, but the reason says why. An epic closes once its children have.",
 		parameters = object({ id = ID, reason = { type = "string" }, reopen = { type = "boolean" } }, { "id" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local before = snapshot(store, args.id)
 			if args.reopen then
 				local result = changed(store, issues.reopen(store, heiko.now(env), args.id), "reopened " .. args.id, before)
@@ -545,8 +561,7 @@ local tools = {
 		kind = "change",
 		description = "Defers an issue, until a date (2026-11-10) when given: it is not ready until then.",
 		parameters = object({ id = ID, ["until"] = { type = "string" } }, { "id" }),
-		call = function(args, model, env)
-			local store = store_of()
+		call = function(args, model, env, store)
 			local before = snapshot(store, args.id)
 			local issue = issues.defer(store, heiko.now(env), args.id, args["until"])
 			local line = "deferred " .. issue.id .. (issue.defer_until and (" until " .. string.sub(time.iso(issue.defer_until), 1, 10)) or "")
@@ -559,12 +574,11 @@ local tools = {
 	},
 	issue_dispatch = {
 		kind = "people",
-		external = true,
 		description = "Asks the person to start a chat on an issue, with it claimed, or to send it to a chat that exists (to, its run id). It is the one thing you cannot do alone: the person allows it, or says why not.",
 		parameters = object({ id = ID, to = { type = "string", description = "The chat's run id; none starts a new chat." } }, { "id" }),
-		call = function(args, model, env)
+		call = function(args, model, env, store)
 			local to = opt(args.to)
-			local issue = issues.find(issues.all(STORE), args.id)
+			local issue = issues.find(issues.all(store), args.id)
 			if issue.claim and issue.claim ~= env.run.id then
 				error(issue.id .. " is held by the run " .. issue.claim, 0)
 			end
@@ -581,7 +595,7 @@ local tools = {
 			end
 			-- Re-read store after awaiting the person: another run or action
 			-- may have claimed the issue meanwhile.
-			issue = issues.find(issues.all(STORE), args.id)
+			issue = issues.find(issues.all(store), args.id)
 			if issue.claim and issue.claim ~= env.run.id and issue.claim ~= to then
 				return issue.id .. " is held by the run " .. issue.claim .. " now: nothing was started"
 			end
@@ -651,16 +665,15 @@ local actions = {
 	start = function(args, model, env)
 		return start_chat(model, heiko.now(env), args.issue)
 	end,
-	ask = function(args, model, env)
-		store_of().put("ask", { kind = args.kind, issue = args.issue })
-		bump(STORE)
+	ask = function(args, model, env, store)
+		store.put("ask", { kind = args.kind, issue = args.issue })
+		bump(store)
 	end,
-	cancel = function(args, model, env)
-		store_of().delete("ask")
-		bump(STORE)
+	cancel = function(args, model, env, store)
+		store.delete("ask")
+		bump(store)
 	end,
-	close = function(args, model, env)
-		local store = store_of()
+	close = function(args, model, env, store)
 		local ask = store.get("ask")
 		if not ask then
 			return nil
@@ -669,8 +682,7 @@ local actions = {
 		store.delete("ask")
 		bump(store)
 	end,
-	block = function(args, model, env)
-		local store = store_of()
+	block = function(args, model, env, store)
 		local ask = store.get("ask")
 		if not ask then
 			return nil
@@ -689,25 +701,24 @@ local actions = {
 		store.delete("ask")
 		bump(store)
 	end,
-	reopen = function(args, model, env)
-		issues.reopen(store_of(), heiko.now(env), args.id)
-		bump(STORE)
+	reopen = function(args, model, env, store)
+		issues.reopen(store, heiko.now(env), args.id)
+		bump(store)
 	end,
-	defer = function(args, model, env)
-		issues.defer(store_of(), heiko.now(env), args.id, args["until"])
-		bump(STORE)
+	defer = function(args, model, env, store)
+		issues.defer(store, heiko.now(env), args.id, args["until"])
+		bump(store)
 	end,
-	let_go = function(args, model, env)
-		local store = store_of()
+	let_go = function(args, model, env, store)
 		local issue = issues.find(issues.all(store), args.id)
 		if issue.claim then
 			issues.let_go(store, heiko.now(env), issue.id, issue.claim, "The person let it go; the run goes on without it.", "the person")
 		end
 		bump(store)
 	end,
-	check = function(args, model, env)
-		issues.check(store_of(), heiko.now(env), args.id, args.at, args.done)
-		bump(STORE)
+	check = function(args, model, env, store)
+		issues.check(store, heiko.now(env), args.id, args.at, args.done)
+		bump(store)
 	end,
 	-- A comment on the issue the panel shows; commits the comment atomically
 	-- first, then steers any active claiming run once outside CAS.
@@ -726,8 +737,7 @@ local actions = {
 		end
 	end,
 	-- Undoes a change a run's card shows.
-	undo = function(args, model, env)
-		local store = store_of()
+	undo = function(args, model, env, store)
 		-- The issue's note says so, and has nothing more to undo.
 		local was = args.restore
 		local note = note_of(model, args.forget or (was and was.id))
@@ -758,8 +768,7 @@ local actions = {
 		bump(store)
 	end,
 	-- Beads' JSONL the person pasted, into this repository.
-	import = function(args, model, env)
-		local store = store_of()
+	import = function(args, model, env, store)
 		local n = issues.import(store, heiko.now(env), beads.import(args.text or ""))
 		bump(store)
 		return "Imported " .. heiko.count.plural(n, "issue") .. "."
@@ -773,7 +782,7 @@ local function refresh(model, env)
 	if run == nil then
 		return
 	end
-	local all = issues.all(STORE)
+	local all = issues.all(heiko.store)
 	local id = nil
 	for other, issue in pairs(all) do
 		if issue.claim == run and (id == nil or other < id) then
@@ -807,8 +816,12 @@ local function refresh(model, env)
 end
 
 -- `f` as a hook that leaves the band's issue as the store has it.
-local function refreshing(f, is_external)
-	local whole = is_external and f or atomic(f)
+local function refreshing(f, direct)
+	local whole = direct
+			and function(input, model, env)
+				return f(input, model, env, heiko.store)
+			end
+		or atomic(f)
 	return function(input, model, env)
 		local out = whole(input, model, env)
 		-- What it wrote goes in as this reads: the step ends here.
@@ -855,8 +868,7 @@ end
 local EXTERNAL_ACTIONS = { move = true, start = true, comment = true }
 
 for _, tool in pairs(tools) do
-	tool.call = refreshing(tool.call, tool.external == true)
-	tool.external = nil
+	tool.call = refreshing(tool.call, tool.kind ~= "change")
 end
 for name, action in pairs(actions) do
 	actions[name] = refreshing(action, EXTERNAL_ACTIONS[name] == true)
@@ -888,13 +900,13 @@ return heiko.plugin({
 	pages = { board = views.board_page },
 	repo_nav = { label = "Issues", page = "board", icon = "list" },
 	repo_data = function(_, model, env)
-		local ok, all = pcall(issues.all, STORE)
+		local ok, all = pcall(issues.all, heiko.store)
 		if not ok then
 			return {}
 		end
 		local ready = graph.ready(all, heiko.now(env))
 		return {
-			rev = STORE.get("rev") or 0,
+			rev = heiko.store.get("rev") or 0,
 			ready = #ready,
 			nav = { badge = #ready > 0 and tostring(#ready) or nil, detail = #ready .. " ready" },
 			home = home(all, ready),
@@ -911,37 +923,37 @@ return heiko.plugin({
 	end,
 	-- A claim is its run's: as the run ends, what it holds goes back to
 	-- open, with what it did.
-	run_end = atomic(function(run, model, env)
-		local held = issues.held_by(STORE, env.run.id)
+	run_end = atomic(function(run, model, env, store)
+		local held = issues.held_by(store, env.run.id)
 		local said = run.text and (heiko.text.prefix(run.text, 600)) or ""
 		local note = "The run " .. env.run.id .. " ended (" .. tostring(run.stop) .. ")."
 		if said ~= "" then
 			note = note .. " It said: " .. said
 		end
 		for _, id in ipairs(held) do
-			issues.let_go(STORE, heiko.now(env), id, env.run.id, note)
+			issues.let_go(store, heiko.now(env), id, env.run.id, note)
 		end
 		if #held > 0 then
-			bump(STORE)
+			bump(store)
 		end
 		model.held = nil
 	end),
 	-- As heiko starts: what the runs it found cut off held goes back to
 	-- open, and no chat is being started any more.
-	recover = atomic(function(input, model, env)
+	recover = atomic(function(input, model, env, store)
 		local any = false
 		for _, run in ipairs(input.runs or {}) do
-			for _, id in ipairs(issues.held_by(STORE, run)) do
-				issues.let_go(STORE, heiko.now(env), id, run, "heiko closed while the run " .. run .. " was going.", "heiko")
+			for _, id in ipairs(issues.held_by(store, run)) do
+				issues.let_go(store, heiko.now(env), id, run, "heiko closed while the run " .. run .. " was going.", "heiko")
 				any = true
 			end
 		end
-		for _, id in ipairs(issues.held_by(STORE, "starting")) do
-			issues.let_go(STORE, heiko.now(env), id, "starting", nil)
+		for _, id in ipairs(issues.held_by(store, "starting")) do
+			issues.let_go(store, heiko.now(env), id, "starting", nil)
 			any = true
 		end
 		if any then
-			bump(STORE)
+			bump(store)
 		end
 	end),
 	view = function(model, env)

@@ -6,7 +6,6 @@ local graph = require("graph")
 local issues = require("issues")
 local beads = require("beads")
 local time = require("time")
-local tx = require("tx")
 
 local M = {}
 
@@ -417,7 +416,7 @@ local function asked(store, all)
 end
 
 function M.board_page(params, _model, env)
-	local store = tx.STORE
+	local store = heiko.store
 	local ok, all = pcall(issues.all, store)
 	if not ok then
 		return ui.empty("Issues need the plugin's store.")
