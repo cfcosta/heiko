@@ -265,6 +265,15 @@ pub struct Host {
     /// The jobs plugins started, which the host keeps past any window
     /// (ADR 0044).
     plugin_jobs: heiko_ui_plugin::Jobs,
+    /// Whether `HostCx` exposes `plugin_jobs` so plugins start background
+    /// periodic jobs on `HostHalf::resume`. Always `true` in production;
+    /// tests that do not exercise background plugin jobs may opt out via
+    /// [`Host::with_agent_no_jobs`].
+    background_jobs: bool,
+    /// Cancelled when the attached workspace is released or [`Host::detach`]
+    /// is called, waking attached channel receivers so their `Arc<Host>`
+    /// references are dropped cleanly.
+    detach_token: tokio_util::sync::CancellationToken,
     /// The user's model choices, as loaded and last saved.
     settings: Arc<Mutex<ModelSettings>>,
     events: mpsc::UnboundedSender<RunEvent>,
@@ -296,6 +305,10 @@ pub struct Host {
     repo_states: Mutex<HashMap<String, Arc<RepoState>>>,
     /// Asks the catalog's builder for a new one ([`Host::catalog_changed`]).
     catalog_wanted: Arc<tokio::sync::Notify>,
+    /// Monotonic sequence bumped on every [`Host::catalog_changed`] and
+    /// matched by `catalog_done` once the rebuilt catalog is published.
+    catalog_seq: std::sync::atomic::AtomicU64,
+    catalog_done: std::sync::atomic::AtomicU64,
     /// The latest catalog the builder made, for the interface to show.
     catalog_feed: tokio::sync::watch::Sender<Option<Catalog>>,
     /// The step after which landings stop, as if heiko closed there: for
@@ -524,6 +537,61 @@ impl Host {
         (host, events)
     }
 
+    /// Like [`Self::with_agent`], but omits periodic background plugin jobs
+    /// (such as `heiko-memory` import / `heiko-github` / `heiko-schedule`
+    /// ticks) so stateful tests stay hermetic and fast.
+    pub fn with_agent_no_jobs(
+        runtime: Runtime,
+        agent: Agent,
+        store: Store,
+        config: HostConfig,
+    ) -> (Self, mpsc::UnboundedReceiver<RunEvent>) {
+        let (mut host, events) =
+            Self::without_plugins(runtime, agent, store, config);
+        host.background_jobs = false;
+        host.host_plugins();
+        (host, events)
+    }
+
+    /// The host's current saved model settings, read directly from memory
+    /// without rebuilding plugin catalogs or invoking Luau hooks.
+    pub fn model_settings(&self) -> ModelSettings {
+        self.settings.lock().expect("not poisoned").clone()
+    }
+
+    /// Cancels attached workspace background loops so their `Arc<Host>`
+    /// references are dropped when a window or test harness tears down.
+    pub fn detach(&self) {
+        self.detach_token.cancel();
+    }
+
+    /// Cancels every live run and sub-agent on this host so background run
+    /// tasks and their plugin threads exit promptly during teardown.
+    pub fn cancel_all(&self) {
+        let runs: Vec<RunId> = self
+            .runs
+            .lock()
+            .expect("not poisoned")
+            .keys()
+            .cloned()
+            .collect();
+        for run in runs {
+            self.cancel(&run);
+        }
+        let sub_agents: Vec<SubAgents> = self
+            .sub_agents
+            .lock()
+            .expect("not poisoned")
+            .values()
+            .cloned()
+            .collect();
+        for agents in sub_agents {
+            for child in agents.running() {
+                agents.stop(&child);
+            }
+        }
+    }
+
     /// [`Self::with_agent`] before any plugin's host state is made.
     #[allow(
         clippy::disallowed_methods,
@@ -596,6 +664,8 @@ impl Host {
             forecast_wait: forecast::SETTLE,
             jobs: Arc::default(),
             plugin_jobs,
+            background_jobs: true,
+            detach_token: tokio_util::sync::CancellationToken::new(),
             runs: Arc::default(),
             settled: Arc::default(),
             sub_agents: Mutex::default(),
@@ -612,6 +682,8 @@ impl Host {
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
             catalog_wanted: Arc::default(),
+            catalog_seq: std::sync::atomic::AtomicU64::new(0),
+            catalog_done: std::sync::atomic::AtomicU64::new(0),
             catalog_feed: tokio::sync::watch::Sender::new(None),
             cut_landing: Mutex::new(None),
             lanes: Mutex::default(),
@@ -762,8 +834,20 @@ impl Host {
 
     /// Keeps `run` closed or open, at once; [`Host::set_closed`] saves
     /// it too.
+    /// Whether `run` is the main chat of a currently visible (non-hidden)
+    /// repository, matching `Workspace::is_main`.
+    pub(super) fn is_visible_main(&self, run: &RunId) -> bool {
+        let crdt = self.crdt.lock().expect("not poisoned");
+        let list = self.list.lock().expect("not poisoned");
+        list.repos.iter().any(|listed| {
+            !listed.hidden
+                && !crdt.state.hidden_repos.contains(&listed.name)
+                && listed.main.as_deref() == Some(&*run.0)
+        })
+    }
+
     pub fn mark_closed(&self, run: &RunId, closed: bool) -> anyhow::Result<()> {
-        if closed && self.is_main(run) {
+        if closed && self.is_visible_main(run) {
             anyhow::bail!("A repository's main chat stays open");
         }
         let mut list = self.list.lock().expect("not poisoned");
@@ -1540,7 +1624,15 @@ impl Host {
     /// runtime and pushes it to the interface (ADR 0028). Changes that
     /// come together make one build.
     pub fn catalog_changed(&self) {
+        self.catalog_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.catalog_wanted.notify_one();
+    }
+
+    /// Whether a requested catalog rebuild has not finished publishing yet.
+    pub fn catalog_pending(&self) -> bool {
+        self.catalog_seq.load(std::sync::atomic::Ordering::SeqCst)
+            != self.catalog_done.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Starts the catalog's builder, which makes one whenever it is
@@ -1557,8 +1649,12 @@ impl Host {
                 let Some(host) = host.upgrade() else {
                     return;
                 };
+                let target =
+                    host.catalog_seq.load(std::sync::atomic::Ordering::SeqCst);
                 let catalog = host.catalog().await;
                 host.catalog_feed.send_replace(Some(catalog));
+                host.catalog_done
+                    .store(target, std::sync::atomic::Ordering::SeqCst);
             }
         });
         self.catalog_changed();

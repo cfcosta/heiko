@@ -147,8 +147,10 @@ impl Host {
             .with(saved)
             .with(ConfigDir(self.config.credentials.dir.clone()))
             .with(heiko_ui_plugin::Interrupted(self.interrupted.clone()))
-            .offer(names::MODEL, self.plugin_model())
-            .with(self.plugin_jobs.clone());
+            .offer(names::MODEL, self.plugin_model());
+        if self.background_jobs {
+            services = services.with(self.plugin_jobs.clone());
+        }
         if let Some(home) = &self.config.home {
             services = services.with(heiko_ui_plugin::HomeDir(home.clone()));
         }

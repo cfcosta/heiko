@@ -106,9 +106,14 @@ impl Workspace {
                 changes,
             });
         }
-        // Every interface applies this alike; the host keeps it closed.
-        self.closed.insert(run.clone());
-        if !self.draws_remote_views() {
+        // Every interface applies this alike; the host keeps it closed. On a
+        // phone, do not override a newer Class A reopen (`is_closed == false`).
+        if self.draws_remote_views() {
+            if self.crdt.is_closed(run) != Some(false) {
+                self.closed.insert(run.clone());
+            }
+        } else {
+            self.closed.insert(run.clone());
             self.emit_close_run(run.clone(), cx);
         }
         if asked {
@@ -151,8 +156,12 @@ impl Workspace {
                 changes,
             });
         }
-        self.closed.insert(run.clone());
-        if !self.draws_remote_views() {
+        if self.draws_remote_views() {
+            if self.crdt.is_closed(&run) != Some(false) {
+                self.closed.insert(run.clone());
+            }
+        } else {
+            self.closed.insert(run.clone());
             self.emit_close_run(run, cx);
         }
         cx.notify();
@@ -233,9 +242,14 @@ impl Workspace {
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
             view.ending = Some(Ending::Dropped);
         }
-        // Every interface applies this alike; the host keeps it closed.
-        self.closed.insert(run.clone());
-        if !self.draws_remote_views() {
+        // Every interface applies this alike; the host keeps it closed. On a
+        // phone, do not override a newer Class A reopen (`is_closed == false`).
+        if self.draws_remote_views() {
+            if self.crdt.is_closed(run) != Some(false) {
+                self.closed.insert(run.clone());
+            }
+        } else {
+            self.closed.insert(run.clone());
             self.emit_close_run(run.clone(), cx);
         }
         if let Some(parent) =

@@ -750,15 +750,17 @@ impl Workspace {
             && self.run(run).is_some_and(|view| {
                 matches!(view.origin, Origin::SubAgent { .. })
             })
-            && !self.closed.contains(run)
         {
             if let Some(view) =
                 self.runs.iter_mut().find(|view| view.id == *run)
             {
                 view.ending = Some(Ending::Dropped);
             }
-            self.closed.insert(run.clone());
-            if !self.draws_remote_views() {
+            if self.draws_remote_views() {
+                if self.crdt.is_closed(run) != Some(false) {
+                    self.closed.insert(run.clone());
+                }
+            } else if self.closed.insert(run.clone()) {
                 self.emit_close_run(run.clone(), cx);
             }
         }

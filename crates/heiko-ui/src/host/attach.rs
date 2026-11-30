@@ -6,6 +6,19 @@ use gpui::Context;
 
 use super::*;
 
+/// Receives the next item from `rx`, returning `None` as soon as `closed`
+/// fires (the attached workspace was released) or the channel closes.
+async fn recv_until_closed<T>(
+    rx: &mut mpsc::UnboundedReceiver<T>,
+    closed: &tokio_util::sync::CancellationToken,
+) -> Option<T> {
+    use futures_util::FutureExt as _;
+    futures_util::select_biased! {
+        _ = closed.cancelled().fuse() => None,
+        item = rx.recv().fuse() => item,
+    }
+}
+
 /// Runs `job`'s future on the host's runtime, then hands what it gave
 /// to the workspace: `done` with its value, or `failed` with what went
 /// wrong (ADR 0028). GPUI awaits the task without blocking a thread,
@@ -1296,8 +1309,11 @@ impl Host {
                 }
                 WorkspaceEvent::Say { run, text, model, images } => {
                     // A message opens a closed conversation again unless a
-                    // newer `CloseRun` won in the Class A CRDT.
-                    if !handler.is_main(run)
+                    // newer `CloseRun` won in the Class A CRDT. Always merge
+                    // an incoming phone stamp even if the host still sees
+                    // `run` as a main chat (e.g. a phone hid that repo first),
+                    // so every replica converges on the same `ClassAState`.
+                    if (!handler.is_main(run) || incoming.is_some())
                         && let Ok((_, delta)) =
                             handler.mark_closed_crdt(run, false, incoming)
                     {
@@ -1589,13 +1605,27 @@ impl Host {
             },
         )
         .detach();
+        // Cancel attached background receivers as soon as the workspace entity
+        // is released (or `Host::detach` is called) so their `Arc<Host>`
+        // references never keep a closed host (and its Tokio runtime + SQLite
+        // threads) alive forever.
+        let closed = host.detach_token.clone();
+        {
+            let closed = closed.clone();
+            cx.observe_release(workspace, move |_, _| closed.cancel())
+                .detach();
+        }
         // What plugins' host halves ask of the conversations (ADR 0037).
         if let Some(mut asked) = host.asked.lock().expect("not poisoned").take()
         {
-            let (host, workspace) = (host.clone(), workspace.downgrade());
+            let (host, workspace, closed) =
+                (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
-                while let Some(ask) = asked.recv().await {
-                    let Some(workspace) = workspace.upgrade() else {
+                while let Some(ask) = recv_until_closed(&mut asked, &closed).await
+                {
+                    let (Some(host), Some(workspace)) =
+                        (host.upgrade(), workspace.upgrade())
+                    else {
                         return;
                     };
                     cx.update(|cx| answer(&host, ask, &workspace, cx));
@@ -1607,10 +1637,15 @@ impl Host {
         // told: its next turn reads it, or the one running reads it.
         if let Some(mut woken) = host.woken.lock().expect("not poisoned").take()
         {
-            let (host, workspace) = (host.clone(), workspace.downgrade());
+            let (host, workspace, closed) =
+                (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
-                while let Some((name, text)) = woken.recv().await {
-                    let Some(workspace) = workspace.upgrade() else {
+                while let Some((name, text)) =
+                    recv_until_closed(&mut woken, &closed).await
+                {
+                    let (Some(host), Some(workspace)) =
+                        (host.upgrade(), workspace.upgrade())
+                    else {
                         return;
                     };
                     let Some(run) = host.run_in(&name) else {
@@ -1625,10 +1660,15 @@ impl Host {
         if let Some(mut pushed) =
             host.pushed.lock().expect("not poisoned").take()
         {
-            let (host, workspace) = (host.clone(), workspace.downgrade());
+            let (host, workspace, closed) =
+                (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
-                while let Some(push) = pushed.recv().await {
-                    let Some(workspace) = workspace.upgrade() else {
+                while let Some(push) =
+                    recv_until_closed(&mut pushed, &closed).await
+                {
+                    let (Some(host), Some(workspace)) =
+                        (host.upgrade(), workspace.upgrade())
+                    else {
                         return;
                     };
                     cx.update(|cx| {
@@ -1644,7 +1684,7 @@ impl Host {
             loop {
                 let event = match next_event.take() {
                     Some(event) => event,
-                    None => match events.recv().await {
+                    None => match recv_until_closed(&mut events, &closed).await {
                         Some(event) => event,
                         None => break,
                     },
