@@ -598,12 +598,7 @@ fn wake_chat(
     cx: &mut App,
 ) {
     use heiko_ui_plugin::Waking;
-    let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
-    let answer = move |result: anyhow::Result<Waking>| {
-        if let Some(done) = done.borrow_mut().take() {
-            let _ = done.send(result);
-        }
-    };
+    let answer = Answer::new(done);
     let (checked, starter) = (run.clone(), host.clone());
     let (failed, started) = (answer.clone(), answer.clone());
     on_host(
@@ -620,7 +615,7 @@ fn wake_chat(
         },
         move |ws, waking, cx| {
             if waking != Waking::Started {
-                answer(Ok(waking));
+                answer.send(Ok(waking));
                 return;
             }
             ws.apply(
@@ -641,16 +636,16 @@ fn wake_chat(
                         let choice = host.choice_of(&run);
                         host.resume_by_heiko(&run, &text, &choice).await
                     },
-                    move |_, (), _| answered(Ok(Waking::Started)),
+                    move |_, (), _| answered.send(Ok(Waking::Started)),
                     move |ws, error, cx| {
                         ws.apply(HostUpdate::ResumeFailed(failed_run), cx);
-                        started(Err(anyhow::anyhow!(error)));
+                        started.send(Err(anyhow::anyhow!(error)));
                     },
                     cx,
                 );
             });
         },
-        move |_, error, _| failed(Err(anyhow::anyhow!(error))),
+        move |_, error, _| failed.send(Err(anyhow::anyhow!(error))),
         cx,
     );
 }
@@ -688,6 +683,41 @@ fn start_turn(
         },
         cx,
     );
+}
+
+/// Defers applying a Class A CRDT `delta` onto `workspace` after the current
+/// event handler returns.
+fn defer_class_a(
+    workspace: &Entity<Workspace>,
+    delta: heiko_ui_remote::class_a::ClassAState,
+    cx: &mut App,
+) {
+    let workspace = workspace.clone();
+    cx.defer(move |cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
+        });
+    });
+}
+
+/// Persists `crdt.cbor` in a tracked host job, optionally followed by saving
+/// closed runs (`repos.json`) or interface state (`ui.json`).
+fn save_crdt_bg(host: &Arc<Host>, save_list: bool, save_ui: bool) {
+    let counted = host.job();
+    host.spawn(async move |host| {
+        let _counted = counted;
+        if let Err(error) = host.save_crdt().await {
+            eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
+        }
+        if save_list && let Err(error) = host.save_list().await {
+            eprintln!("heiko-ui: cannot save closed runs: {error:#}");
+        }
+        if save_ui && let Err(error) = host.save_ui().await {
+            eprintln!(
+                "heiko-ui: cannot save the interface's state: {error:#}"
+            );
+        }
+    });
 }
 
 /// Where a host half's answer goes, once: from whichever of a job's
@@ -1228,24 +1258,8 @@ impl Host {
                         let (won, delta) = handler.apply_plugin_record_crdt(
                             run, plugin, &subkey, body, incoming,
                         );
-                        let counted = handler.job();
-                        handler.spawn(async move |host| {
-                            let _counted = counted;
-                            if let Err(error) = host.save_crdt().await {
-                                eprintln!(
-                                    "heiko-ui: cannot save CRDT state: {error:#}"
-                                );
-                            }
-                        });
-                        let ws_delta = workspace.clone();
-                        cx.defer(move |cx| {
-                            ws_delta.update(cx, |ws, cx| {
-                                ws.apply(
-                                    HostUpdate::ClassADelta(Box::new(delta)),
-                                    cx,
-                                );
-                            });
-                        });
+                        save_crdt_bg(&handler, false, false);
+                        defer_class_a(&workspace, delta, cx);
                         if !won {
                             // Stale offline plugin state edit: keep the newer
                             // winner in SQLite and on every interface.
@@ -1276,22 +1290,8 @@ impl Host {
                     if let Ok((_, delta)) =
                         handler.mark_closed_crdt(run, true, incoming)
                     {
-                        let counted = handler.job();
-                        handler.spawn(async move |host| {
-                            let _counted = counted;
-                            if let Err(error) = host.save_crdt().await {
-                                eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
-                            }
-                            if let Err(error) = host.save_list().await {
-                                eprintln!("heiko-ui: cannot save closed runs: {error:#}");
-                            }
-                        });
-                        let ws_delta = workspace.clone();
-                        cx.defer(move |cx| {
-                            ws_delta.update(cx, |ws, cx| {
-                                ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
-                            });
-                        });
+                        save_crdt_bg(&handler, true, false);
+                        defer_class_a(&workspace, delta, cx);
                     }
                 }
                 WorkspaceEvent::Say { run, text, model, images } => {
@@ -1301,22 +1301,8 @@ impl Host {
                         && let Ok((_, delta)) =
                             handler.mark_closed_crdt(run, false, incoming)
                     {
-                        let counted = handler.job();
-                        handler.spawn(async move |host| {
-                            let _counted = counted;
-                            if let Err(error) = host.save_crdt().await {
-                                eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
-                            }
-                            if let Err(error) = host.save_list().await {
-                                eprintln!("heiko-ui: cannot save closed runs: {error:#}");
-                            }
-                        });
-                        let ws_delta = workspace.clone();
-                        cx.defer(move |cx| {
-                            ws_delta.update(cx, |ws, cx| {
-                                ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
-                            });
-                        });
+                        save_crdt_bg(&handler, true, false);
+                        defer_class_a(&workspace, delta, cx);
                     }
                     let said = Prompt::new(text).images(images.clone());
                     let (job_run, job_said) = (run.clone(), said.clone());
@@ -1416,12 +1402,7 @@ impl Host {
                     // Merged by HLC timestamp in Class A CRDT so stale offline
                     // model picks never overwrite newer ones (ADR 0072 Phase 3).
                     let delta = handler.apply_model_crdt(event, incoming);
-                    let ws_delta = workspace.clone();
-                    cx.defer(move |cx| {
-                        ws_delta.update(cx, |ws, cx| {
-                            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
-                        });
-                    });
+                    defer_class_a(&workspace, delta, cx);
                     on_host(
                         &handler,
                         &workspace,
@@ -1548,12 +1529,7 @@ impl Host {
                 }
                 WorkspaceEvent::HideRepo { repo } => {
                     let delta = handler.hide_repo_crdt(repo, incoming);
-                    let ws_delta = workspace.clone();
-                    cx.defer(move |cx| {
-                        ws_delta.update(cx, |ws, cx| {
-                            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
-                        });
-                    });
+                    defer_class_a(&workspace, delta, cx);
                     // The list without it, for every interface; the one
                     // that hid it showed that already.
                     let repo = repo.clone();
@@ -1603,26 +1579,8 @@ impl Host {
                         });
                     } else {
                         let delta = handler.apply_ui_crdt(event, incoming);
-                        let counted = handler.job();
-                        handler.spawn(async move |host| {
-                            let _counted = counted;
-                            if let Err(error) = host.save_crdt().await {
-                                eprintln!(
-                                    "heiko-ui: cannot save CRDT state: {error:#}"
-                                );
-                            }
-                            if let Err(error) = host.save_ui().await {
-                                eprintln!(
-                                    "heiko-ui: cannot save the interface's state: {error:#}"
-                                );
-                            }
-                        });
-                        let workspace = workspace.clone();
-                        cx.defer(move |cx| {
-                            workspace.update(cx, |ws, cx| {
-                                ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
-                            });
-                        });
+                        save_crdt_bg(&handler, false, true);
+                        defer_class_a(&workspace, delta, cx);
                     }
                 }
                 WorkspaceEvent::Cancel { run } => handler.cancel(run),

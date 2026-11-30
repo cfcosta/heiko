@@ -21,7 +21,6 @@ heiko-ui-data.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true
 toml.workspace = true
-uuid.workspace = true
 
 [features]
 # Fakes for testing a plugin's UI half: `heiko_ui_plugin::testing`.

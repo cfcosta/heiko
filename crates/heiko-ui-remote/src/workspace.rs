@@ -558,8 +558,10 @@ pub struct Workspace {
     /// turns it off; scrolling back down turns it on.
     follow: bool,
     focus: FocusHandle,
-    /// Scripted runs playing, for demos. Several can play at once.
-    replays: Vec<Task<()>>,
+    /// Scripted runs playing, for demos. Several can play at once; each
+    /// removes itself on completion.
+    replays: HashMap<u64, Task<()>>,
+    next_replay: u64,
     /// When each run asked its model, until the model answers: its
     /// reasoning row counts the seconds from here. This device's own;
     /// the computer that runs the model also times its reasoning by it
@@ -848,7 +850,8 @@ impl Workspace {
             listed: None,
             follow: true,
             focus: cx.focus_handle(),
-            replays: Vec::new(),
+            replays: HashMap::new(),
+            next_replay: 0,
             asked: HashMap::new(),
             ticking: false,
             phone_preview: false,

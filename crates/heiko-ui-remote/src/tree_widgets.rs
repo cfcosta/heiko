@@ -151,20 +151,6 @@ enum Fetching {
 /// How long an image asked for waits before it is asked for again.
 const RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The format gpui decodes an image of type `mime` as.
-fn format_of(mime: &str) -> Option<gpui::ImageFormat> {
-    use gpui::ImageFormat;
-    Some(match mime {
-        "image/png" => ImageFormat::Png,
-        "image/jpeg" => ImageFormat::Jpeg,
-        "image/gif" => ImageFormat::Gif,
-        "image/webp" => ImageFormat::Webp,
-        "image/bmp" => ImageFormat::Bmp,
-        "image/svg+xml" => ImageFormat::Svg,
-        _ => return None,
-    })
-}
-
 impl TreeWidgets {
     /// Keeps what `plugin`'s host half answered for its picture `key`,
     /// `{ "data": base64 }`, or for its fetched tree `key`,
@@ -194,7 +180,7 @@ impl TreeWidgets {
             return;
         };
         let data = reply.get("data").and_then(serde_json::Value::as_str);
-        let picture = match (data, format_of(&mime)) {
+        let picture = match (data, crate::attach::format_of(&mime)) {
             (Some(data), Some(format)) => {
                 match base64::engine::general_purpose::STANDARD.decode(data) {
                     Ok(bytes) => Picture::Ready(std::sync::Arc::new(

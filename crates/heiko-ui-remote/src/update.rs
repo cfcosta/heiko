@@ -335,17 +335,7 @@ impl HostUpdate {
             Self::ClassADelta(delta) => delta.strip_for_phones(computer_only),
             Self::Views { answers } => {
                 for (key, built) in answers.iter_mut() {
-                    if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
-                        *built = heiko_ui_plugin::wire::Built::Nothing;
-                    }
-                    if let heiko_ui_plugin::wire::Built::Outs { outs } = built {
-                        outs.retain(|out| kept(&out.plugin));
-                    }
-                    if let heiko_ui_plugin::wire::Built::Commands { commands } =
-                        built
-                    {
-                        commands.retain(|(plugin, _)| kept(plugin));
-                    }
+                    crate::class_b::strip_built_in_place(key, built);
                 }
             }
             Self::PluginRecord { plugin, .. }

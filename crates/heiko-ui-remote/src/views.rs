@@ -39,6 +39,10 @@ use crate::{
 /// drops it, and the computer stops building it for this phone.
 pub const KEEP: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Maximum number of cached views kept in a phone's [`ViewCache`]. Excess
+/// entries are evicted least-recently-drawn first.
+const MAX_VIEWS: usize = 256;
+
 /// What a phone has of plugins' views: each one it drew, asked for or
 /// not, and what the computer sent of it.
 #[derive(Default)]
@@ -109,8 +113,9 @@ impl ViewCache {
         (self.take_missing(), stale)
     }
 
-    /// Drops the views not drawn for [`KEEP`] by `now`, and gives those
-    /// the computer may build for this phone: it need not any more.
+    /// Drops the views not drawn for [`KEEP`] by `now` (and evicts the oldest
+    /// entries beyond [`MAX_VIEWS`]), returning those the computer may stop
+    /// building for this phone.
     fn take_stale(&mut self, now: std::time::Instant) -> Vec<ViewKey> {
         let mut stale = Vec::new();
         self.views.retain(|key, slot| {
@@ -120,6 +125,22 @@ impl ViewCache {
             }
             kept
         });
+        if self.views.len() > MAX_VIEWS {
+            let mut by_age: Vec<(std::time::Instant, ViewKey)> = self
+                .views
+                .iter()
+                .map(|(key, slot)| (slot.drawn, key.clone()))
+                .collect();
+            by_age.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let excess = self.views.len() - MAX_VIEWS;
+            for (_, key) in by_age.into_iter().take(excess) {
+                if let Some(slot) = self.views.remove(&key)
+                    && slot.asked
+                {
+                    stale.push(key);
+                }
+            }
+        }
         stale.sort();
         stale
     }
@@ -204,6 +225,26 @@ impl ViewCache {
                     drawn: now,
                     asked: true,
                     state: SlotState::Missing(Some(built)),
+                },
+            );
+        }
+    }
+
+    /// Replaces cached views with the reconciled `cached` map from Merkle
+    /// sync, removing entries no longer present on the host.
+    pub fn replace_cached(
+        &mut self,
+        cached: BTreeMap<ViewKey, Built>,
+        now: std::time::Instant,
+    ) {
+        self.views.retain(|key, _| cached.contains_key(key));
+        for (key, built) in cached {
+            self.views.insert(
+                key,
+                Slot {
+                    drawn: now,
+                    asked: true,
+                    state: SlotState::Built(built),
                 },
             );
         }
@@ -293,6 +334,22 @@ impl Workspace {
         cache
             .borrow_mut()
             .seed_cached(views, std::time::Instant::now());
+        cx.notify();
+    }
+
+    /// Replaces persisted `ViewCache` entries on a remote-view phone window
+    /// after Class B Merkle reconciliation, clearing stale removed views.
+    pub fn replace_remote_views(
+        &mut self,
+        views: BTreeMap<ViewKey, Built>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cache) = &self.remote_views else {
+            return;
+        };
+        cache
+            .borrow_mut()
+            .replace_cached(views, std::time::Instant::now());
         cx.notify();
     }
 
@@ -734,6 +791,86 @@ impl Workspace {
         Built::Outs { outs }
     }
 
+    /// Contributions at a tool-card `point`, building [`AtCard`] only for
+    /// plugins subscribed to `point` (and reading the remote view directly on
+    /// phones without allocating `AtCard`).
+    pub(crate) fn card_contributions<Out: Wired>(
+        &self,
+        point: Point<AtCard, Out>,
+        run: &RunView,
+        card: &crate::view::ToolCard,
+    ) -> Vec<(&'static str, Out)> {
+        self.card_contributions_in(point, run, card, None)
+    }
+
+    fn card_contributions_in<Out: Wired>(
+        &self,
+        point: Point<AtCard, Out>,
+        run: &RunView,
+        card: &crate::view::ToolCard,
+        layout: Option<Layout>,
+    ) -> Vec<(&'static str, Out)> {
+        if layout.is_none() && self.draws_remote_views() {
+            let view = View::Point {
+                point: point.name.to_owned(),
+                at: AtKey::Card {
+                    run: run.id.clone(),
+                    call: card.call_id.clone(),
+                },
+            };
+            let Some(Some(Built::Outs { outs })) = self.remote_view(view)
+            else {
+                return Vec::new();
+            };
+            return outs
+                .into_iter()
+                .filter_map(|out| {
+                    let plugin = self.plugin_named(&out.plugin)?;
+                    Some((plugin, Out::from_wire(out.out)?))
+                })
+                .collect();
+        }
+        let contexts: Vec<(&'static str, AtCard)> = registry()
+            .plugins_for_point(point.name)
+            .map(|(_, plugin)| {
+                (plugin.name(), at_card(run, card, plugin.name()))
+            })
+            .collect();
+        self.contributions_in(
+            point,
+            |plugin| {
+                contexts
+                    .iter()
+                    .find(|(name, _)| *name == plugin)
+                    .map(|(_, at)| at)
+            },
+            layout,
+        )
+    }
+
+    /// Draws every plugin's tree at a tool-card `point`.
+    pub(crate) fn draw_card_point(
+        &self,
+        point: Point<AtCard, heiko_ui_plugin::tree::Node>,
+        run: &RunView,
+        card: &crate::view::ToolCard,
+        cx: &mut gpui::App,
+    ) -> Vec<gpui::AnyElement> {
+        let key = format!("{}-{}", run.id.0, card.call_id);
+        let origin = crate::plugins::Origin {
+            run: Some(run.id.clone()),
+            params: BTreeMap::new(),
+        };
+        self.card_contributions(point, run, card)
+            .into_iter()
+            .enumerate()
+            .map(|(n, (plugin, node))| {
+                let id = format!("{plugin}-{}-{key}-{n}", point.name);
+                self.plugin_tree(plugin, &id, &node, origin.clone(), cx)
+            })
+            .collect()
+    }
+
     /// Each plugin's output at a card's `point`, each given its anchors
     /// on the card.
     fn card_outs<Out: Wired>(
@@ -754,20 +891,17 @@ impl Workspace {
         }) else {
             return Built::Nothing;
         };
-        let contexts: Vec<(&'static str, AtCard)> = registry()
-            .plugins()
-            .map(|plugin| (plugin.name(), at_card(run, card, plugin.name())))
+        let outs = self
+            .card_contributions_in(point, run, card, layout)
+            .into_iter()
+            .filter_map(|(plugin, out)| {
+                Some(Contributed {
+                    plugin: plugin.to_owned(),
+                    out: out.to_wire()?,
+                })
+            })
             .collect();
-        self.outs(
-            point,
-            |plugin| {
-                contexts
-                    .iter()
-                    .find(|(name, _)| *name == plugin)
-                    .map(|(_, at)| at)
-            },
-            layout,
-        )
+        Built::Outs { outs }
     }
 
     /// The anchor `at` names, if its run has it there.

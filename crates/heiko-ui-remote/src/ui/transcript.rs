@@ -248,18 +248,7 @@ fn card_view(
     run: &RunView,
     card: &ToolCard,
 ) -> Option<heiko_ui_plugin::step::Step> {
-    let contexts: Vec<(String, heiko_ui_plugin::points::AtCard)> = ws
-        .plugin_names()
-        .into_iter()
-        .map(|name| (name.to_owned(), crate::views::at_card(run, card, name)))
-        .collect();
-    let context_of = |plugin: &str| {
-        contexts
-            .iter()
-            .find(|(name, _)| name == plugin)
-            .map(|(_, at)| at)
-    };
-    ws.contributions_named(heiko_ui_plugin::points::CARD, context_of)
+    ws.card_contributions(heiko_ui_plugin::points::CARD, run, card)
         .into_iter()
         .next()
         .map(|(_, view)| view)
@@ -818,31 +807,20 @@ fn folded(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Folded> {
     {
         return None;
     }
-    let contexts: Vec<(String, points::AtCard)> = ws
-        .plugin_names()
-        .into_iter()
-        .map(|name| (name.to_owned(), crate::views::at_card(run, card, name)))
-        .collect();
-    let context_of = |plugin: &str| {
-        contexts
-            .iter()
-            .find(|(name, _)| name == plugin)
-            .map(|(_, at)| at)
-    };
     let (_, view) = ws
-        .contributions_named(points::CARD, context_of)
+        .card_contributions(points::CARD, run, card)
         .into_iter()
         .next()?;
     if !view.lineless
         || !ws
-            .contributions_named(points::CARD_BADGE, context_of)
+            .card_contributions(points::CARD_BADGE, run, card)
             .is_empty()
     {
         return None;
     }
     let under = view.body.is_some()
         || !ws
-            .contributions_named(points::CARD_BODY, context_of)
+            .card_contributions(points::CARD_BODY, run, card)
             .is_empty();
     Some(if under { Folded::Note } else { Folded::Away })
 }
@@ -863,27 +841,14 @@ fn tool(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let dropped = card.dropped.is_some();
-    // What plugins draw on the card, each given its own anchors on it.
-    let at_card = |plugin: &str| crate::views::at_card(run, card, plugin);
-    let names: Vec<String> =
-        ws.plugin_names().into_iter().map(str::to_owned).collect();
-    let contexts: Vec<(String, heiko_ui_plugin::points::AtCard)> = names
-        .into_iter()
-        .map(|name| {
-            let at = at_card(&name);
-            (name, at)
-        })
-        .collect();
-    let context_of = |plugin: &str| {
-        contexts
-            .iter()
-            .find(|(name, _)| name == plugin)
-            .map(|(_, at)| at)
+    let card_origin = crate::plugins::Origin {
+        run: Some(run.id.clone()),
+        params: std::collections::BTreeMap::new(),
     };
     // The tool's own plugin draws the card; a call a rewrite dropped
     // shows only its arguments.
     let (drew, view) = ws
-        .contributions_named(heiko_ui_plugin::points::CARD, context_of)
+        .card_contributions(heiko_ui_plugin::points::CARD, run, card)
         .into_iter()
         .next()
         .filter(|_| !dropped)
@@ -893,10 +858,8 @@ fn tool(
     // The card's trees, drawn with the plugin that gave them.
     let mut part = |name: &str, node: Option<heiko_ui_plugin::tree::Node>| {
         let (plugin, node) = (drew?, node?);
-        let at = context_of(plugin)?;
         let id = format!("{plugin}-card-{}-{name}", card.call_id);
-        let origin = crate::plugins::Origin::at(at);
-        Some(ws.plugin_tree(plugin, &id, &node, origin, cx))
+        Some(ws.plugin_tree(plugin, &id, &node, card_origin.clone(), cx))
     };
     let headless = view.lineless;
     // A form shows its peek until the person asks for all of it.
@@ -969,7 +932,7 @@ fn tool(
             .into_any_element()
     });
     let badges =
-        ws.drawn_with(heiko_ui_plugin::points::CARD_BADGE, context_of, cx);
+        ws.draw_card_point(heiko_ui_plugin::points::CARD_BADGE, run, card, cx);
     let blocked = matches!(card.state, ToolState::Blocked { .. });
     let lineless = headless
         && badges.is_empty()
@@ -982,19 +945,16 @@ fn tool(
     let (mut why, mut measure) = (Vec::new(), Vec::new());
     if blocked {
         use heiko_ui_plugin::tree::Node;
-        let found = ws.contributions_named(
+        let found = ws.card_contributions(
             heiko_ui_plugin::points::CARD_BODY,
-            context_of,
+            run,
+            card,
         );
         for (n, (plugin, node)) in found.into_iter().enumerate() {
-            let Some(at) = context_of(plugin) else {
-                continue;
-            };
             let mut draw = |name: usize, node: &Node| {
                 let id =
                     format!("{plugin}-verdict-{}-{n}-{name}", card.call_id);
-                let origin = crate::plugins::Origin::at(at);
-                ws.plugin_tree(plugin, &id, node, origin, cx)
+                ws.plugin_tree(plugin, &id, node, card_origin.clone(), cx)
             };
             match &node {
                 Node::Row { children } if children.len() > 1 => {
@@ -1011,8 +971,12 @@ fn tool(
             }
         }
     } else {
-        extras =
-            ws.drawn_with(heiko_ui_plugin::points::CARD_BODY, context_of, cx);
+        extras = ws.draw_card_point(
+            heiko_ui_plugin::points::CARD_BODY,
+            run,
+            card,
+            cx,
+        );
     }
 
     let failed =

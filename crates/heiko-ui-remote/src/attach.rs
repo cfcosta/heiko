@@ -68,6 +68,8 @@ pub fn format_of(mime: &str) -> Option<gpui::ImageFormat> {
         "image/jpeg" => ImageFormat::Jpeg,
         "image/gif" => ImageFormat::Gif,
         "image/webp" => ImageFormat::Webp,
+        "image/bmp" => ImageFormat::Bmp,
+        "image/svg+xml" => ImageFormat::Svg,
         _ => return None,
     })
 }

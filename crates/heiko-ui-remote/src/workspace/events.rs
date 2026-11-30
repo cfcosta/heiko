@@ -172,9 +172,12 @@ impl Workspace {
         stamp: Hlc,
         delta: Option<ClassAState>,
     ) {
-        self.pending_class_a
-            .borrow_mut()
-            .push_back((kind, stamp, delta));
+        const MAX_PENDING_CLASS_A: usize = 256;
+        let mut queue = self.pending_class_a.borrow_mut();
+        while queue.len() >= MAX_PENDING_CLASS_A {
+            queue.pop_front();
+        }
+        queue.push_back((kind, stamp, delta));
     }
 
     /// Consumes the FIFO-matched `(stamp, delta)` attached to `event`, if any.
@@ -570,6 +573,23 @@ impl Workspace {
     /// reconnected has them; the screen stays if its run is still there.
     pub(super) fn replace_runs(&mut self, runs: Vec<RunView>, cx: &mut Context<Self>) {
         self.runs = runs;
+        let live: std::collections::HashSet<&RunId> =
+            self.runs.iter().map(|run| &run.id).collect();
+        self.seen.retain(|id, _| live.contains(id));
+        self.run_models.retain(|id, _| live.contains(id));
+        self.pane_open.retain(|id| live.contains(id));
+        self.pane_seen.retain(|id, _| live.contains(id));
+        self.open_notes.retain(|(id, _)| live.contains(id));
+        self.open_cards.retain(|id, _| live.contains(id));
+        self.whole_cards.retain(|id, _| live.contains(id));
+        self.stretch_folds.retain(|id, _| live.contains(id));
+        self.landings.retain(|id, _| live.contains(id));
+        self.pull_requests.retain(|id, _| live.contains(id));
+        self.asked.retain(|id, _| live.contains(id));
+        self.proposed.retain(|id| live.contains(id));
+        self.folded.retain(|id| live.contains(id));
+        self.branch_code
+            .retain(|(a, b), _| live.contains(a) && live.contains(b));
         if self
             .current
             .as_ref()
@@ -818,7 +838,9 @@ impl Workspace {
         steps: Vec<(Duration, RunUpdate)>,
         cx: &mut Context<Self>,
     ) {
-        self.replays.push(cx.spawn(async move |this, cx| {
+        let id = self.next_replay;
+        self.next_replay = self.next_replay.wrapping_add(1);
+        let task = cx.spawn(async move |this, cx| {
             for (wait, update) in steps {
                 if !wait.is_zero() {
                     cx.background_executor().timer(wait).await;
@@ -830,7 +852,11 @@ impl Workspace {
                     return;
                 }
             }
-        }));
+            let _ = this.update(cx, |ws, _| {
+                ws.replays.remove(&id);
+            });
+        });
+        self.replays.insert(id, task);
     }
 
     /// Shows the phone layout in a 390×844 frame, for previewing it on a

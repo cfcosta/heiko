@@ -70,21 +70,28 @@ pub fn run_items_root(run: &RunView) -> Hash {
     run_items_tree(run).root()
 }
 
+/// Strips computer-only plugin contributions from one `(key, built)` pair in
+/// place, matching [`crate::update::HostUpdate::for_phones`].
+pub(crate) fn strip_built_in_place(key: &ViewKey, built: &mut Built) {
+    let kept = |plugin: &str| !crate::update::computer_only(plugin);
+    if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
+        *built = Built::Nothing;
+        return;
+    }
+    if let Built::Outs { outs } = built {
+        outs.retain(|out| kept(&out.plugin));
+    }
+    if let Built::Commands { commands } = built {
+        commands.retain(|(plugin, _)| kept(plugin));
+    }
+}
+
 /// Strips computer-only plugin contributions from one `(key, built)` pair,
 /// matching [`crate::update::HostUpdate::for_phones`].
 pub(crate) fn strip_built_for_phones(key: &ViewKey, built: &Built) -> Built {
-    let kept = |plugin: &str| !crate::update::computer_only(plugin);
-    if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
-        return Built::Nothing;
-    }
-    let mut built = built.clone();
-    if let Built::Outs { outs } = &mut built {
-        outs.retain(|out| kept(&out.plugin));
-    }
-    if let Built::Commands { commands } = &mut built {
-        commands.retain(|(plugin, _)| kept(plugin));
-    }
-    built
+    let mut out = built.clone();
+    strip_built_in_place(key, &mut out);
+    out
 }
 
 /// Strips computer-only plugin contributions from a `ViewKey -> Built` map so

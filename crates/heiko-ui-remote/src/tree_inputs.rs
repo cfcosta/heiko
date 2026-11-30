@@ -15,14 +15,21 @@ use crate::plugins::Asker;
 /// Maximum number of live plugin input editors retained per window.
 const MAX_EDITORS: usize = 128;
 
+/// Maximum number of unacknowledged sent drafts queued per editor.
+const MAX_SENT: usize = 32;
+
+/// How long an unacknowledged local draft blocks incoming remote updates
+/// before expiring (so a dropped or rejected edit never wedges the editor).
+const SENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// One input's editor, and what it knows of its draft.
 struct Editor {
     input: Entity<TextInput>,
     /// What the editor showed last: an edit is a change from it.
     shown: String,
     /// The drafts it sent that the state has not come back with yet,
-    /// oldest first.
-    sent: Vec<String>,
+    /// oldest first, each paired with when it was sent.
+    sent: Vec<(String, std::time::Instant)>,
     /// What its Enter does, as the tree drew it last.
     on_submit: Option<OnSubmit>,
     /// The focus number it last took the keys for.
@@ -78,24 +85,31 @@ pub fn editor(
             editor.on_submit = spec.on_submit.clone();
             let refocus = spec.focus.is_some() && spec.focus != editor.focused;
             editor.focused = spec.focus;
-            let replace =
-                match editor.sent.iter().position(|sent| *sent == spec.draft) {
-                    // Its own edits came back, up to this one.
-                    Some(at) => {
-                        editor.sent.drain(..=at);
-                        None
-                    }
-                    // Changed elsewhere, once its own are all back; a
-                    // secret is only ever what this editor holds.
-                    None if !spec.secret
-                        && editor.sent.is_empty()
-                        && editor.shown != spec.draft =>
-                    {
-                        editor.shown = spec.draft.clone();
-                        Some(spec.draft.clone())
-                    }
-                    None => None,
-                };
+            let now_instant = std::time::Instant::now();
+            editor.sent.retain(|(_, sent_at)| {
+                now_instant.saturating_duration_since(*sent_at) < SENT_TIMEOUT
+            });
+            let replace = match editor
+                .sent
+                .iter()
+                .position(|(sent, _)| *sent == spec.draft)
+            {
+                // Its own edits came back, up to this one.
+                Some(at) => {
+                    editor.sent.drain(..=at);
+                    None
+                }
+                // Changed elsewhere, once its own are all back; a
+                // secret is only ever what this editor holds.
+                None if !spec.secret
+                    && editor.sent.is_empty()
+                    && editor.shown != spec.draft =>
+                {
+                    editor.shown = spec.draft.clone();
+                    Some(spec.draft.clone())
+                }
+                None => None,
+            };
             (editor.input.clone(), replace, refocus)
         })
     };
@@ -173,7 +187,11 @@ fn make(
                     return;
                 }
                 editor.shown = text.clone();
-                editor.sent.push(text.clone());
+                if editor.sent.len() >= MAX_SENT {
+                    let drop = editor.sent.len() + 1 - MAX_SENT;
+                    editor.sent.drain(..drop);
+                }
+                editor.sent.push((text.clone(), std::time::Instant::now()));
             }
             let value = (!text.is_empty()).then(|| Value::String(text));
             handle.set_ui(key.clone(), value, cx);

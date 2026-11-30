@@ -21,7 +21,6 @@ serde.workspace = true
 serde_json.workspace = true
 heiko-agent.workspace = true
 uuid.workspace = true
-heiko-ai.workspace = true
 # Its UI (ADR 0017).
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true

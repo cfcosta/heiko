@@ -2,7 +2,28 @@
 
 use super::*;
 
+/// Maximum number of cached branch-comparison diffs held in memory.
+pub(super) const MAX_BRANCH_CODE: usize = 16;
+
 impl Workspace {
+    /// Caps [`Workspace::branch_code`] before inserting `keep` so long
+    /// sessions do not retain unbounded comparison diffs.
+    pub(super) fn trim_branch_code(&mut self, keep: &(RunId, RunId)) {
+        while self.branch_code.len() >= MAX_BRANCH_CODE
+            && !self.branch_code.contains_key(keep)
+        {
+            let Some(victim) = self
+                .branch_code
+                .keys()
+                .find(|k| *k != keep)
+                .cloned()
+            else {
+                break;
+            };
+            self.branch_code.remove(&victim);
+        }
+    }
+
     /// The code of a comparison, as the host found it.
     pub fn set_branch_code(
         &mut self,
@@ -11,7 +32,9 @@ impl Workspace {
         code: CodeState,
         cx: &mut Context<Self>,
     ) {
-        self.branch_code.insert((main.clone(), fork.clone()), code);
+        let key = (main.clone(), fork.clone());
+        self.trim_branch_code(&key);
+        self.branch_code.insert(key, code);
         cx.notify();
     }
 

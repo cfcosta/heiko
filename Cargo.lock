@@ -4523,7 +4523,6 @@ dependencies = [
  "heiko-testing",
  "heiko-ui-data",
  "heiko-ui-plugin",
- "jsonschema",
  "mlua",
  "serde",
  "serde_json",
@@ -4629,7 +4628,6 @@ dependencies = [
  "heiko-testing",
  "jsonschema",
  "mlua",
- "serde",
  "serde_json",
  "tokio",
  "tokio-util",
@@ -5033,7 +5031,6 @@ dependencies = [
  "base64 0.23.1",
  "hegeltest",
  "heiko-agent",
- "heiko-ai",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "regex",
@@ -5186,7 +5183,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.2.1+spec-1.1.0",
- "uuid",
 ]
 
 [[package]]
@@ -5226,7 +5222,6 @@ version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "hegeltest",
- "heiko-ui-data",
  "heiko-ui-kit",
  "heiko-ui-plugin",
  "serde_json",

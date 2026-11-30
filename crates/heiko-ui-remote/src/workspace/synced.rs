@@ -186,6 +186,7 @@ impl Workspace {
             follow: _,
             focus: _,
             replays: _,
+            next_replay: _,
             asked: _,
             ticking: _,
             phone_preview: _,
@@ -328,9 +329,7 @@ impl Workspace {
         let synced = merkle.to_synced(self.crdt.clone())?;
         self.restore(synced, cx);
         let views = merkle.views_map()?;
-        if !views.is_empty() {
-            self.seed_remote_views(views, cx);
-        }
+        self.replace_remote_views(views, cx);
         Ok(())
     }
 }

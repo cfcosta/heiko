@@ -85,15 +85,12 @@ impl Workspace {
         self.repo_menu = None;
         // Comparing two branches shows their code; ask for it once.
         if let Route::Compare { main, fork } = &self.route {
+            let (main, fork) = (main.clone(), fork.clone());
             let key = (main.clone(), fork.clone());
-            if let std::collections::hash_map::Entry::Vacant(entry) =
-                self.branch_code.entry(key)
-            {
-                entry.insert(CodeState::Loading);
-                cx.emit(WorkspaceEvent::CompareCode {
-                    main: main.clone(),
-                    fork: fork.clone(),
-                });
+            if !self.branch_code.contains_key(&key) {
+                self.trim_branch_code(&key);
+                self.branch_code.insert(key, CodeState::Loading);
+                cx.emit(WorkspaceEvent::CompareCode { main, fork });
             }
         }
         // A fork being written belongs to the run it forks.

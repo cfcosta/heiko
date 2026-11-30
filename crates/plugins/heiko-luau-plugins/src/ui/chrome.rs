@@ -67,8 +67,9 @@ pub(super) fn setup_steps(
                         })
                     })
                     .collect();
+                let key_digest = setup_key_hash(&picked, app);
                 Node::Fetched {
-                    key: format!("luau-setup/{plugin}/{}/{app}", json!(picked)),
+                    key: format!("luau-setup/{plugin}/{key_digest:016x}"),
                     fetch: json!(Act::Setup {
                         plugin: plugin.to_owned(),
                         picked,
@@ -91,6 +92,28 @@ pub(super) fn setup_steps(
             })
         })
         .collect()
+}
+
+/// Deterministic 64-bit FNV-1a digest of `(picked, app)` for compact
+/// `Node::Fetched` cache keys (avoiding embedding raw JSON state in keys).
+fn setup_key_hash(picked: &[Value], app: &Value) -> u64 {
+    const OFFSET: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let mut hash = OFFSET;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+    };
+    if let Ok(bytes) = serde_json::to_vec(picked) {
+        feed(&bytes);
+    }
+    feed(&[0xff]);
+    if let Ok(bytes) = serde_json::to_vec(app) {
+        feed(&bytes);
+    }
+    hash
 }
 
 #[cfg(test)]

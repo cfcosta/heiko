@@ -11,8 +11,6 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-futures-util.workspace = true
-jsonschema.workspace = true
 mlua.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,6 +25,7 @@ tokio-util.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 heiko-store-sqlite.workspace = true
 hegeltest.workspace = true
