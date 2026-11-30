@@ -5,11 +5,11 @@
 //! The computer runs the real server, with a clock the test sets, on a
 //! data directory kept across its restarts. One to three phones run the
 //! real client the way the phone app does (`heiko_ui_remote::remote`):
-//! credentials kept across the app's restarts, the last message's
-//! number and the [`Outbox`] only while it runs, the outbox numbered
-//! from the phone's own clock. Every connection goes over TLS on the
-//! loopback through a proxy the test drives, which can cut a
-//! connection, cut it in the middle of a frame, or hold it.
+//! credentials and the durable [`Outbox`] (holding the phone's stable
+//! [`ReplicaId`] and monotonic counter) kept across the app's restarts,
+//! and the last message's [`FeedCursor`] while it runs. Every connection
+//! goes over TLS on the loopback through a proxy the test drives, which
+//! can cut a connection, cut it in the middle of a frame, or hold it.
 //!
 //! Pairing codes are opened, used, used again, replaced and left to go
 //! stale; phones are revoked, connected or not; either side restarts;
@@ -25,18 +25,10 @@
 //!   twice, or a snapshot in their place;
 //! - a revoked token, a pairing secret stale, used or replaced, and
 //!   another computer's certificate are refused;
-//! - `phones.json` holds no token, and the computer's paired phones are
+//! - `phones.cbor` holds no token, and the computer's paired phones are
 //!   the model's, across its restarts;
 //! - the computer says a phone left exactly when its last connection
 //!   closed.
-//!
-//! Some of this does not hold yet, until the CRDT sync of ADR 0047: a wall
-//! clock moved back reuses numbers on either side, since both number
-//! from it; a phone revoked and paired again sends its unsent requests
-//! as a new device; and the phone app loses its unsent requests when it
-//! restarts. The ignored regressions at the end run each strictly. The
-//! default model accepts exactly those cases, where it predicts them,
-//! and counts them.
 
 #![allow(
     clippy::disallowed_methods,
@@ -59,10 +51,13 @@ use heiko_remote::{
     ClientError,
     Clock,
     Credentials,
+    Dot,
     Down,
+    FeedCursor,
     Fingerprint,
     PairingSecret,
     Refusal,
+    ReplicaId,
     Sender,
     Server,
     ServerConfig,
@@ -70,10 +65,9 @@ use heiko_remote::{
     ServerHandle,
     SystemClock,
     client,
-    clock::count_from,
-    devices::SECRET_LIFETIME,
+    devices::{self, SECRET_LIFETIME},
     outbox::Outbox,
-    wire::{Answer, Hello, VERSION},
+    wire::{self, Answer, Hello, VERSION},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -373,13 +367,13 @@ async fn say(address: &Address, hello: &Hello) -> Answer {
         .unwrap();
     let (mut socket, _) = client_async("wss://heiko/", tls).await.unwrap();
     socket
-        .send(Message::text(serde_json::to_string(hello).unwrap()))
+        .send(Message::Binary(wire::encode(hello).unwrap().into()))
         .await
         .unwrap();
     loop {
         match socket.next().await {
-            Some(Ok(Message::Text(text))) => {
-                return serde_json::from_str(&text).unwrap();
+            Some(Ok(Message::Binary(bytes))) => {
+                return wire::decode(&bytes).unwrap();
             }
             Some(Ok(_)) => {}
             other => panic!("no answer to an older hello: {other:?}"),
@@ -428,6 +422,7 @@ struct Live {
     reader: AbortHandle,
     link: Arc<Link>,
     device: String,
+    feed: ReplicaId,
     /// The proxy holds it both ways.
     held: bool,
     /// The computer still has it: not revoked, not restarted since.
@@ -452,22 +447,21 @@ struct Away {
 
 struct Phone {
     name: &'static str,
-    /// Its wall clock.
+    /// Its wall clock (tested for backwards/forwards jumps).
     wall: SystemTime,
+    /// App-private directory persisting `outbox.cbor` (with stable `ReplicaId`).
+    dir: tempfile::TempDir,
     /// Kept across the app's restarts.
     credentials: Option<Credentials>,
-    /// Lost with the app's restart, as `remote.rs` keeps it.
+    /// Durable outbox kept across the app's restarts and re-pairings.
     outbox: Outbox,
-    last_seq: Option<u64>,
+    last_seq: Option<FeedCursor>,
     /// The computer's run that numbered `last_seq`.
     last_run: Option<u32>,
     /// The computer's log as far as the phone has it.
     seen: Vec<u64>,
     /// A snapshot is owed on the live connection.
     waiting: bool,
-    /// It resumed from a number another run of the computer gave, and
-    /// so shows what it should not, until its next snapshot (known).
-    misled: bool,
     last_marker: Option<u64>,
     live: Option<Live>,
 }
@@ -481,8 +475,6 @@ enum Arrival {
 }
 
 struct Machine {
-    /// Fails on the clock cases the model otherwise counts as known.
-    strict: bool,
     clock: Arc<FakeClock>,
     computer: Computer,
     proxy: Proxy,
@@ -492,31 +484,19 @@ struct Machine {
     phones: Vec<Phone>,
     /// What the computer sent, kept, in order; message `n` is `n`.
     log: Vec<u64>,
-    /// The computer's runs: this one's number, its first and last
-    /// message numbers.
+    /// The computer's run index.
     run: u32,
-    run_first: u64,
-    run_seq: u64,
     secrets: Vec<Opened>,
     /// The paired phones, as the computer must list them.
     paired: BTreeMap<String, String>,
     /// Every device ever paired, revoked ones too.
     devices: Vec<String>,
-    /// Every token handed out, which `phones.json` must never hold.
+    /// Every token handed out, which `phones.cbor` must never hold.
     tokens: Vec<String>,
     /// Each request: who made it and its number.
     made: HashMap<u64, (usize, u64)>,
     /// The requests the computer took, and from which device.
     taken: HashMap<u64, String>,
-    /// The last request number taken from each device, as the computer
-    /// keeps it.
-    last_up: HashMap<String, u64>,
-    /// Requests the computer said it took and did not (known: clock).
-    vanished: Vec<u64>,
-    /// Requests taken again after their phone paired again (known).
-    retaken: Vec<u64>,
-    /// Requests lost with an app restart before they were sent.
-    dropped: Vec<u64>,
     next_request: u64,
     /// The phones the computer has connected: welcomed, not left since.
     present: BTreeSet<String>,
@@ -528,7 +508,7 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(phones: usize, strict: bool) -> Self {
+    fn new(phones: usize) -> Self {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -545,10 +525,8 @@ impl Machine {
             let proxy = proxy(computer.handle.local_addr()).await;
             (computer, impostor, proxy)
         });
-        let run_first = count_from(clock.now());
         let wall = clock.now();
         Self {
-            strict,
             fingerprint: computer.handle.fingerprint(),
             impostor_at: impostor.handle.local_addr(),
             clock,
@@ -556,34 +534,32 @@ impl Machine {
             proxy,
             impostor,
             phones: (0..phones)
-                .map(|i| Phone {
-                    name: NAMES[i % NAMES.len()],
-                    wall,
-                    credentials: None,
-                    outbox: Outbox::new(count_from(wall)),
-                    last_seq: None,
-                    last_run: None,
-                    seen: Vec::new(),
-                    waiting: false,
-                    misled: false,
-                    last_marker: None,
-                    live: None,
+                .map(|i| {
+                    let phone_dir = tempfile::tempdir().unwrap();
+                    let outbox = Outbox::load(phone_dir.path());
+                    Phone {
+                        name: NAMES[i % NAMES.len()],
+                        wall,
+                        dir: phone_dir,
+                        credentials: None,
+                        outbox,
+                        last_seq: None,
+                        last_run: None,
+                        seen: Vec::new(),
+                        waiting: false,
+                        last_marker: None,
+                        live: None,
+                    }
                 })
                 .collect(),
             log: Vec::new(),
             run: 0,
-            run_first,
-            run_seq: run_first,
             secrets: Vec::new(),
             paired: BTreeMap::new(),
             devices: Vec::new(),
             tokens: Vec::new(),
             made: HashMap::new(),
             taken: HashMap::new(),
-            last_up: HashMap::new(),
-            vanished: Vec::new(),
-            retaken: Vec::new(),
-            dropped: Vec::new(),
             next_request: 0,
             present: BTreeSet::new(),
             away: Vec::new(),
@@ -607,20 +583,12 @@ impl Machine {
                 if let Some(earlier) =
                     self.taken.insert(request, device.id.clone())
                 {
-                    // Known: the phone was revoked and paired again, and
-                    // the new device has no record of what the old took.
-                    let repaired = earlier != device.id
-                        && !self.paired.contains_key(&earlier);
-                    assert!(
-                        repaired && !self.strict,
+                    panic!(
                         "request {request} (number {id}) taken twice, from \
                          {earlier} then {}",
                         device.id
                     );
-                    self.retaken.push(request);
                 }
-                let last = self.last_up.entry(device.id).or_default();
-                *last = (*last).max(id);
             }
             ServerEvent::DevicesChanged(_) => {}
             ServerEvent::Left { device } => {
@@ -642,8 +610,6 @@ impl Machine {
             Down::Ack { up } => {
                 // The computer says what it took before it answers.
                 self.drain();
-                let device =
-                    self.phones[i].live.as_ref().unwrap().device.clone();
                 let acked: Vec<(u64, u64)> = self.phones[i]
                     .outbox
                     .pending()
@@ -653,52 +619,48 @@ impl Machine {
                     .take_while(|(id, _)| *id <= up)
                     .collect();
                 for (id, request) in acked {
-                    if self.taken.contains_key(&request) {
-                        continue;
-                    }
-                    let below = self
-                        .last_up
-                        .get(&device)
-                        .is_some_and(|last| id <= *last);
                     assert!(
-                        below && !self.strict,
+                        self.taken.contains_key(&request),
                         "the computer said it took request {request} (number \
-                         {id}) of phone {i}, and did not; it had taken up to \
-                         {:?} from {device}",
-                        self.last_up.get(&device)
+                         {id}) of phone {i}, and did not"
                     );
-                    self.vanished.push(request);
                 }
                 self.phones[i].outbox.taken(up);
+                self.phones[i]
+                    .outbox
+                    .store(self.phones[i].dir.path())
+                    .unwrap();
             }
             Down::Message { seq, body } => {
                 let phone = &mut self.phones[i];
+                let feed = phone.live.as_ref().unwrap().feed;
                 assert!(!phone.waiting, "a message before the snapshot");
                 assert_eq!(
-                    Some(seq),
-                    phone.last_seq.map(|last| last + 1),
+                    Some(FeedCursor { feed, seq }),
+                    phone.last_seq.map(|last| FeedCursor {
+                        feed: last.feed,
+                        seq: last.seq + 1,
+                    }),
                     "phone {i}: a message out of order, repeated, or after a gap"
                 );
-                if !phone.misled {
-                    assert_eq!(
-                        body,
-                        json!(phone.seen.len()),
-                        "phone {i}: not the computer's next message"
-                    );
-                }
+                assert_eq!(
+                    body,
+                    json!(phone.seen.len()),
+                    "phone {i}: not the computer's next message"
+                );
                 phone.seen.push(body.as_u64().unwrap());
-                phone.last_seq = Some(seq);
+                phone.last_seq = Some(FeedCursor { feed, seq });
             }
             Down::Snapshot { seq, bodies } => {
                 let phone = &mut self.phones[i];
+                let feed = phone.live.as_ref().unwrap().feed;
                 assert!(phone.waiting, "phone {i}: a snapshot not asked for");
                 let [log]: [Value; 1] = bodies.try_into().unwrap();
                 phone.seen = serde_json::from_value(log).unwrap();
                 assert_eq!(phone.seen[..], self.log[..phone.seen.len()]);
-                phone.last_seq = Some(seq);
+                phone.last_seq = Some(FeedCursor { feed, seq });
                 phone.last_run = Some(self.run);
                 phone.waiting = false;
-                phone.misled = false;
             }
             Down::Transient { body } => {
                 let marker = body["marker"].as_u64().unwrap();
@@ -808,11 +770,16 @@ impl Machine {
             .unwrap()
     }
 
-    /// Phone `i` connected: it sends what the computer has not taken,
+    /// Phone `i` connected: it reconciles its durable outbox against what the
+    /// computer already executed, then sends any remaining requests in order,
     /// as the app does.
     fn connected(&mut self, i: usize, connection: client::Connection) {
+        self.drain();
         let link = self.next_link();
         let device = connection.device().to_owned();
+        let feed = connection.feed();
+        let host_id = connection.host_id();
+        let executed = connection.executed().clone();
         let sender = connection.sender();
         let (to, downs) = mpsc::unbounded_channel();
         let reader = self
@@ -828,6 +795,20 @@ impl Machine {
             .abort_handle();
         self.present.insert(device.clone());
         let phone = &mut self.phones[i];
+        let replica = phone.outbox.replica();
+        for heiko_remote::Up::Up { id, body } in phone.outbox.pending() {
+            let request = body.as_u64().unwrap();
+            if executed.contains(Dot::new(replica, id)) {
+                assert!(
+                    self.taken.contains_key(&request),
+                    "the computer's Welcome said it executed request {request} \
+                     (dot {id}) of phone {i}, and did not"
+                );
+            }
+        }
+        phone.outbox.bind_host(host_id);
+        phone.outbox.acknowledge(&executed);
+        phone.outbox.store(phone.dir.path()).unwrap();
         for up in phone.outbox.pending() {
             sender.send(up).unwrap();
         }
@@ -837,6 +818,7 @@ impl Machine {
             reader,
             link,
             device,
+            feed,
             held: false,
             on_computer: true,
             since_marker: self.next_marker,
@@ -926,6 +908,7 @@ impl Machine {
         let phone = &self.phones[i];
         assert!(phone.credentials.is_none() && phone.live.is_none());
         let name = phone.name;
+        let replica = phone.outbox.replica();
         let (secret, good) = match pick {
             Some(k) => {
                 let opened = &self.secrets[k];
@@ -938,7 +921,13 @@ impl Machine {
         };
         let paired = block(
             &self.rt,
-            client::pair(&self.proxy.address, self.fingerprint, &secret, name),
+            client::pair(
+                &self.proxy.address,
+                self.fingerprint,
+                &secret,
+                name,
+                replica,
+            ),
         );
         match paired {
             Ok((connection, credentials)) => {
@@ -973,8 +962,10 @@ impl Machine {
         let phone = &self.phones[i];
         assert!(phone.live.is_none());
         let credentials = phone.credentials.clone().unwrap();
+        let replica = phone.outbox.replica();
         let last = phone.last_seq;
-        let resumed = block(&self.rt, client::resume(&credentials, last));
+        let resumed =
+            block(&self.rt, client::resume(&credentials, replica, last));
         match resumed {
             Ok(connection) => {
                 assert!(
@@ -985,28 +976,12 @@ impl Machine {
                 // The feed has what it missed only if this run of the
                 // computer numbered what it had.
                 let ours = self.phones[i].last_run == Some(self.run);
-                let in_range = last.is_some_and(|last| {
-                    last == self.run_seq
-                        || (self.run_first <= last && last < self.run_seq)
-                });
-                if connection.resumed() && !ours {
-                    assert!(
-                        in_range && !self.strict,
-                        "phone {i} resumed from number {last:?}, which an \
-                         earlier run of the computer gave (this run numbers \
-                         from {} to {})",
-                        self.run_first,
-                        self.run_seq
-                    );
-                    self.phones[i].misled = true;
-                } else {
-                    assert_eq!(
-                        connection.resumed(),
-                        ours,
-                        "phone {i} resumed from {last:?}: whether it is sent \
-                         what it missed"
-                    );
-                }
+                assert_eq!(
+                    connection.resumed(),
+                    ours,
+                    "phone {i} resumed from {last:?}: whether it is sent \
+                     what it missed"
+                );
                 self.phones[i].last_run = Some(self.run);
                 self.phones[i].waiting = !connection.resumed();
                 self.connected(i, connection);
@@ -1031,6 +1006,7 @@ impl Machine {
         self.next_request += 1;
         let phone = &mut self.phones[i];
         let up = phone.outbox.push(json!(request));
+        phone.outbox.store(phone.dir.path()).unwrap();
         let heiko_remote::Up::Up { id, .. } = &up;
         self.made.insert(request, (i, *id));
         let Some(live) = &phone.live else { return };
@@ -1049,14 +1025,9 @@ impl Machine {
     fn answer_lost(&mut self, i: usize) {
         let live = self.phones[i].live.as_ref().unwrap();
         live.link.set(|faults| faults.hold_down = true);
-        let device = live.device.clone();
         let request = self.next_request;
         self.request(i, false);
-        let (_, id) = self.made[&request];
-        // Known: one numbered at or below the last it took, after the
-        // phone's clock went back, the computer does not take.
-        let stale = self.last_up.get(&device).is_some_and(|last| id <= *last);
-        while !stale && !self.taken.contains_key(&request) {
+        while !self.taken.contains_key(&request) {
             match self.arrival(None) {
                 Arrival::Event(event) => self.on_event(event),
                 _ => panic!("request {request} never reached the computer"),
@@ -1075,7 +1046,6 @@ impl Machine {
         }
         let message = self.log.len() as u64;
         self.log.push(message);
-        self.run_seq += 1;
         self.computer.handle.broadcast(json!(message));
         if let Some(i) = half {
             self.closed(i);
@@ -1202,8 +1172,6 @@ impl Machine {
         assert_eq!(self.computer.handle.fingerprint(), self.fingerprint);
         *self.proxy.target.lock().unwrap() = self.computer.handle.local_addr();
         self.run += 1;
-        self.run_first = count_from(self.clock.now());
-        self.run_seq = self.run_first;
         self.present.clear();
         for opened in &mut self.secrets {
             if opened.state == Secret::Open {
@@ -1228,27 +1196,22 @@ impl Machine {
     }
 
     /// The phone app quits and starts again: it keeps its credentials,
-    /// and loses the rest.
+    /// its stable replica id, and its durable outbox across the restart.
     fn restart_phone(&mut self, i: usize) {
         let phone = &mut self.phones[i];
-        let pending: Vec<u64> = phone
-            .outbox
-            .pending()
-            .map(|heiko_remote::Up::Up { body, .. }| body.as_u64().unwrap())
-            .collect();
-        assert!(
-            pending.is_empty() || !self.strict,
-            "phone {i}'s requests {pending:?} are lost with the app"
-        );
+        let before: Vec<heiko_remote::Up> = phone.outbox.pending().collect();
         phone.wall += Duration::from_secs(1);
-        phone.outbox = Outbox::new(count_from(phone.wall));
+        phone.outbox = Outbox::load(phone.dir.path());
+        assert_eq!(
+            phone.outbox.pending().collect::<Vec<_>>(),
+            before,
+            "phone {i}'s pending requests must survive an app restart"
+        );
         phone.last_seq = None;
         phone.last_run = None;
         phone.seen.clear();
         phone.waiting = false;
-        phone.misled = false;
         phone.last_marker = None;
-        self.dropped.extend(pending);
         if let Some(live) = self.phones[i].live.take() {
             if live.held {
                 self.away.push(Away {
@@ -1275,14 +1238,17 @@ impl Machine {
             .iter()
             .find(|opened| opened.state == Secret::Open)
             .map(|opened| opened.secret.to_string());
+        let replica = self.phones[i].outbox.replica();
         let hello = match (&self.phones[i].credentials, open) {
             (Some(credentials), _) => Hello::Resume {
                 version,
+                replica,
                 token: credentials.token.clone(),
-                last_seq: self.phones[i].last_seq,
+                last: self.phones[i].last_seq,
             },
             (None, secret) => Hello::Pair {
                 version,
+                replica,
                 secret: secret.unwrap_or_else(|| "22222222".into()),
                 name: "Old".into(),
             },
@@ -1302,11 +1268,13 @@ impl Machine {
     fn impostor(&mut self, i: usize) {
         *self.proxy.target.lock().unwrap() = self.impostor_at;
         let phone = &self.phones[i];
+        let replica = phone.outbox.replica();
         let tried = match &phone.credentials {
-            Some(credentials) => {
-                block(&self.rt, client::resume(credentials, phone.last_seq))
-                    .map(drop)
-            }
+            Some(credentials) => block(
+                &self.rt,
+                client::resume(credentials, replica, phone.last_seq),
+            )
+            .map(drop),
             None => {
                 let secret = self
                     .secrets
@@ -1321,6 +1289,7 @@ impl Machine {
                         self.fingerprint,
                         &secret,
                         phone.name,
+                        replica,
                     ),
                 )
                 .map(drop)
@@ -1562,9 +1531,7 @@ impl Machine {
                 continue;
             }
             assert!(!phone.waiting);
-            if !phone.misled {
-                assert_eq!(phone.seen, self.log, "phone {i} misses messages");
-            }
+            assert_eq!(phone.seen, self.log, "phone {i} misses messages");
             assert!(phone.outbox.is_empty(), "phone {i} has requests left");
         }
     }
@@ -1580,22 +1547,25 @@ impl Machine {
             .map(|device| (device.id, device.name))
             .collect();
         assert_eq!(listed, self.paired);
-        let Ok(text) =
-            std::fs::read_to_string(self.dir.path().join("phones.json"))
+        let Ok(bytes) = std::fs::read(self.dir.path().join(devices::FILE))
         else {
-            assert!(self.devices.is_empty(), "no phones.json");
+            assert!(self.devices.is_empty(), "no phones.cbor");
             return;
         };
         for token in &self.tokens {
+            let needle = token.as_bytes();
             assert!(
-                !text.contains(token.as_str()),
-                "phones.json holds a token"
+                !bytes.windows(needle.len()).any(|w| w == needle),
+                "phones.cbor holds a raw token"
             );
         }
-        let kept: Vec<Value> = serde_json::from_str(&text).unwrap();
-        for device in kept {
-            assert!(device.get("token").is_none(), "phones.json holds a token");
-        }
+        let kept: BTreeMap<String, String> =
+            devices::read_devices(self.dir.path())
+                .unwrap()
+                .into_iter()
+                .map(|device| (device.id, device.name))
+                .collect();
+        assert_eq!(kept, self.paired);
     }
 
     /// The computer has as connected exactly the phones it has a
@@ -1614,7 +1584,7 @@ impl Machine {
 
 fn run(tc: TestCase, steps: i64) {
     let phones: usize = tc.draw(gs::integers().min_value(1).max_value(3));
-    hegel::stateful::machine(Machine::new(phones, false))
+    hegel::stateful::machine(Machine::new(phones))
         .steps(steps)
         .run(tc);
 }
@@ -1630,12 +1600,11 @@ fn phones_and_the_computer_agree_over_the_network_nightly(tc: TestCase) {
     run(tc, 80);
 }
 
-// Regressions the model found, as it shrank them. They fail today; the
-// CRDT sync of ADR 0047 fixes them.
+// Regressions the model found, as it shrank them — fixed by ADR 0072 Phase 2.
 
 /// A phone that sent a request.
 fn paired_and_asked() -> Machine {
-    let mut machine = Machine::new(1, true);
+    let mut machine = Machine::new(1);
     machine.open_code();
     machine.pair(0, Some(0));
     machine.request(0, false);
@@ -1644,24 +1613,20 @@ fn paired_and_asked() -> Machine {
 }
 
 #[test]
-#[ignore = "fixed by the CRDT sync of ADR 0047: a phone's clock moved back \
-            numbers its requests at or below the last the computer took, \
-            which acks them and never takes them"]
 fn a_request_after_the_phones_clock_went_back_is_taken() {
     let mut machine = paired_and_asked();
-    // Back by as long as the app takes to start again: its outbox
-    // numbers from where the last one did.
+    // Back by as long as the app takes to start again: its durable outbox
+    // counter stays monotonic regardless of wall clock.
     machine.phones[0].wall -= Duration::from_secs(1);
     machine.restart_phone(0);
+    let request = machine.next_request;
     machine.request(0, false);
     machine.resume(0);
     machine.settle();
+    assert!(machine.taken.contains_key(&request));
 }
 
 #[test]
-#[ignore = "fixed by the CRDT sync of ADR 0047: the computer's clock moved \
-            back across a restart lets a phone resume from an earlier run's \
-            number and be told it missed nothing"]
 fn a_phone_from_before_the_computers_clock_went_back_gets_a_snapshot() {
     let mut machine = paired_and_asked();
     machine.broadcast(None);
@@ -1673,12 +1638,10 @@ fn a_phone_from_before_the_computers_clock_went_back_gets_a_snapshot() {
     machine.settle();
     machine.resume(0);
     machine.settle();
+    assert_eq!(machine.phones[0].seen, machine.log);
 }
 
 #[test]
-#[ignore = "fixed by the CRDT sync of ADR 0047: a phone revoked and paired \
-            again sends its unsent requests as a new device, and one whose \
-            answer was lost is taken twice"]
 fn a_request_is_not_taken_again_after_pairing_again() {
     let mut machine = paired_and_asked();
     machine.answer_lost(0);
@@ -1690,13 +1653,15 @@ fn a_request_is_not_taken_again_after_pairing_again() {
 }
 
 #[test]
-#[ignore = "fixed by the CRDT sync of ADR 0047: the phone app loses its \
-            unsent requests when it restarts"]
 fn a_request_made_while_away_survives_the_apps_restart() {
     let mut machine = paired_and_asked();
     machine.cut(0);
+    let request = machine.next_request;
     machine.request(0, false);
     machine.restart_phone(0);
+    machine.resume(0);
+    machine.settle();
+    assert!(machine.taken.contains_key(&request));
 }
 
 /// A request that reaches the computer only after it revoked the phone
@@ -1707,7 +1672,7 @@ fn a_request_made_while_away_survives_the_apps_restart() {
 /// against what was taken (`on_down`).
 #[test]
 fn a_request_after_its_phone_is_revoked_is_kept_untaken() {
-    let mut machine = Machine::new(1, true);
+    let mut machine = Machine::new(1);
     machine.open_code();
     machine.pair(0, Some(0));
     machine.settle();

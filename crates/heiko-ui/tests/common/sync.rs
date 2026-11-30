@@ -39,6 +39,7 @@ use heiko_ai::{
 };
 use heiko_remote::{
     Down,
+    FeedCursor,
     Up,
     feed::{Feed, Joined},
     outbox::{self, Outbox},
@@ -264,8 +265,8 @@ pub struct Link {
     /// The last request the computer took from it, as it came: what a
     /// network that repeats would bring again.
     pub last_taken: Option<(u64, Value)>,
-    /// The last message's number it applied.
-    pub last: Option<u64>,
+    /// The last message's cursor it applied.
+    pub last: Option<FeedCursor>,
     /// It needs a snapshot the computer has not sent.
     pub waiting: bool,
 }
@@ -631,7 +632,9 @@ impl Net {
                     .update(&mut device.cx, |ws, cx| ws.apply(update, cx));
             }
             device.cx.run_until_parked();
-            self.wire.borrow_mut().links[phone].last = seq;
+            let mut wire = self.wire.borrow_mut();
+            let cursor = seq.map(|seq| wire.feed.cursor(seq));
+            wire.links[phone].last = cursor;
         } else {
             let next = self.wire.borrow_mut().links[phone].up.pop_front();
             let Some(Up::Up { id, body }) = next else {

@@ -1,6 +1,11 @@
-//! The phones paired with a host, kept in `phones.json`: by name, with
-//! the SHA-256 of each one's token, never the token itself. And the one
-//! pairing secret that may be open at a time.
+//! The phones paired with a host, kept in `phones.cbor` as canonical binary
+//! CBOR (ADR 0072): the host's stable [`ReplicaId`], each paired phone's
+//! name, replica id and SHA-256 token digest (never the token itself), and
+//! the durable [`ExecutedIntents`] set keyed by phone [`ReplicaId`].
+//!
+//! Revoking a phone removes its token entry while preserving its executed
+//! intent dots, so re-pairing rotates credentials without re-executing
+//! previously accepted intents.
 
 use std::{
     io,
@@ -10,12 +15,18 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use heiko_crdt::{
+    canonical::{self, CanonicalError},
+    dot::{Dot, DotContext, ReplicaId},
+    types::ExecutedIntents,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{clock::Clock, pairing::PairingSecret, wire::Refusal};
 
-const FILE: &str = "phones.json";
+/// File name of the host's paired-devices and executed-intents store.
+pub const FILE: &str = "phones.cbor";
 
 /// How long a pairing secret stays good.
 pub const SECRET_LIFETIME: Duration = Duration::from_secs(5 * 60);
@@ -33,13 +44,18 @@ pub struct Device {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Stored {
-    #[serde(flatten)]
     device: Device,
+    /// The phone's stable replica identity, kept across re-pairings.
+    replica: ReplicaId,
     /// Hexadecimal SHA-256 of the device token.
     token_sha256: String,
-    /// The number of the last request taken from it (`crate::outbox`).
-    #[serde(default)]
-    last_up: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DevicesData {
+    host_id: ReplicaId,
+    devices: Vec<Stored>,
+    executed: ExecutedIntents,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -47,12 +63,28 @@ pub enum DevicesError {
     #[error("could not read or write the paired phones: {0}")]
     Io(#[from] io::Error),
     #[error("the paired phones' file is not valid: {0}")]
-    Json(#[from] serde_json::Error),
+    Cbor(#[from] CanonicalError),
+}
+
+/// Reads the paired devices currently persisted in `dir/phones.cbor`, or an
+/// empty list if the file does not exist yet.
+pub fn read_devices(dir: &Path) -> Result<Vec<Device>, DevicesError> {
+    let bytes = match std::fs::read(dir.join(FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let data: DevicesData = canonical::decode(&bytes)?;
+    Ok(data.devices.into_iter().map(|s| s.device).collect())
 }
 
 pub(crate) struct Devices {
     path: PathBuf,
+    host_id: ReplicaId,
     list: Vec<Stored>,
+    executed: ExecutedIntents,
     secret: Option<(PairingSecret, Instant)>,
     /// How often the secret was opened, closed or used: a pairing put
     /// back opens its secret again only if this is as it left it.
@@ -75,16 +107,16 @@ pub(crate) enum Undo {
         id: String,
         last_seen: Option<String>,
     },
-    /// A request was taken from device `id`, whose last one taken was
-    /// `before`.
-    Take { id: String, before: Option<u64> },
+    /// A new intent `dot` was recorded as taken in memory and must be
+    /// removed if the save failed.
+    Take { dot: Dot },
 }
 
 /// The devices, as the server keeps them, and their file: each change
 /// is made in memory, then saved with [`DevicesFile::save`].
 pub(crate) struct DevicesFile {
     devices: std::sync::Mutex<Devices>,
-    /// The saves, one at a time, each writing the list as it is when
+    /// The saves, one at a time, each writing the state as it is when
     /// its turn comes: so they never land out of order.
     saving: tokio::sync::Mutex<()>,
 }
@@ -106,7 +138,7 @@ impl DevicesFile {
         self.devices.lock().expect("not poisoned")
     }
 
-    /// Writes the list as it is now, through tokio's files (ADR 0028).
+    /// Writes the state as it is now, through tokio's files (ADR 0028).
     /// It holds token digests: only its owner may read it.
     pub(crate) async fn save(&self) -> Result<(), DevicesError> {
         let _turn = self.saving.lock().await;
@@ -128,16 +160,18 @@ impl DevicesFile {
         saved
     }
 
-    /// Writes the list as it is now; the caller holds the turn.
+    /// Writes the state as it is now; the caller holds the turn.
     async fn write(&self) -> Result<(), DevicesError> {
-        let (path, list) = {
+        let (path, bytes) = {
             let devices = self.lock();
-            (
-                devices.path.clone(),
-                serde_json::to_vec_pretty(&devices.list)?,
-            )
+            let data = DevicesData {
+                host_id: devices.host_id,
+                devices: devices.list.clone(),
+                executed: devices.executed.clone(),
+            };
+            (devices.path.clone(), canonical::encode(&data)?)
         };
-        heiko_ai::files::write_private_async(&path, &list).await?;
+        heiko_ai::files::write_private_async(&path, &bytes).await?;
         Ok(())
     }
 }
@@ -148,18 +182,30 @@ impl Devices {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, DevicesError> {
         let path = dir.join(FILE);
-        let list = match tokio::fs::read(&path).await {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        let data = match tokio::fs::read(&path).await {
+            Ok(bytes) => canonical::decode::<DevicesData>(&bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                DevicesData {
+                    host_id: ReplicaId::random(),
+                    devices: Vec::new(),
+                    executed: ExecutedIntents::new(),
+                }
+            }
             Err(error) => return Err(error.into()),
         };
         Ok(Self {
             path,
-            list,
+            host_id: data.host_id,
+            list: data.devices,
+            executed: data.executed,
             secret: None,
             secret_turns: 0,
             clock,
         })
+    }
+
+    pub(crate) fn host_id(&self) -> ReplicaId {
+        self.host_id
     }
 
     pub(crate) fn list(&self) -> Vec<Device> {
@@ -167,6 +213,12 @@ impl Devices {
             .iter()
             .map(|stored| stored.device.clone())
             .collect()
+    }
+
+    /// Executed intent dots recorded for `replica` (persisted across
+    /// host restarts and device revocations).
+    pub(crate) fn executed_for(&self, replica: ReplicaId) -> DotContext {
+        self.executed.for_replica(replica)
     }
 
     /// A new pairing secret, in place of any open one.
@@ -182,13 +234,15 @@ impl Devices {
         self.secret_turns += 1;
     }
 
-    /// Trades the open secret for a new device and its token, and what
-    /// puts them back. The secret works once. Like every change here, it
-    /// is made in memory: [`DevicesFile::save`] writes it.
+    /// Trades the open secret for a new device and its token, bound to the
+    /// phone's stable `replica`, and what puts them back. The secret works
+    /// once. Like every change here, it is made in memory:
+    /// [`DevicesFile::save`] writes it.
     pub(crate) fn pair(
         &mut self,
         secret: &str,
         name: &str,
+        replica: ReplicaId,
     ) -> Result<(Device, String, Undo), Refusal> {
         let open = self.secret.as_ref().is_some_and(|(open, at)| {
             self.clock.instant().saturating_duration_since(*at)
@@ -211,8 +265,8 @@ impl Devices {
         };
         self.list.push(Stored {
             device: device.clone(),
+            replica,
             token_sha256: digest(&token),
-            last_up: None,
         });
         let undo = Undo::Pair {
             id: device.id.clone(),
@@ -222,14 +276,17 @@ impl Devices {
         Ok((device, token, undo))
     }
 
-    /// The device a token belongs to, marked as seen now, and what puts
-    /// back when it was seen before.
-    pub(crate) fn resume(&mut self, token: &str) -> Option<(Device, Undo)> {
+    /// The device a token and `replica` belong to, marked as seen now, and
+    /// what puts back when it was seen before.
+    pub(crate) fn resume(
+        &mut self,
+        token: &str,
+        replica: ReplicaId,
+    ) -> Option<(Device, Undo)> {
         let hash = digest(token);
-        let stored = self
-            .list
-            .iter_mut()
-            .find(|stored| stored.token_sha256 == hash)?;
+        let stored = self.list.iter_mut().find(|stored| {
+            stored.token_sha256 == hash && stored.replica == replica
+        })?;
         let last_seen = stored.device.last_seen.replace(
             heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()),
         );
@@ -259,44 +316,37 @@ impl Devices {
                     stored.device.last_seen = last_seen;
                 }
             }
-            Undo::Take { id, before } => {
-                if let Some(stored) =
-                    self.list.iter_mut().find(|stored| stored.device.id == id)
-                {
-                    stored.last_up = before;
-                }
+            Undo::Take { dot } => {
+                self.executed.remove(dot);
             }
         }
     }
 
-    /// Forgets a device; its token is refused from now on.
+    /// Forgets a device; its token is refused from now on, while its
+    /// replica's executed intents remain recorded so re-pairing never
+    /// duplicates an already-executed request.
     pub(crate) fn revoke(&mut self, id: &str) -> bool {
         let before = self.list.len();
         self.list.retain(|stored| stored.device.id != id);
         self.list.len() != before
     }
 
-    /// Whether request `up` from phone `id` is new, and so taken now: one
-    /// taken already is not taken again.
-    pub(crate) fn take(&mut self, id: &str, up: u64) -> bool {
-        let Some(stored) =
-            self.list.iter_mut().find(|stored| stored.device.id == id)
-        else {
-            return false;
-        };
-        if !crate::outbox::is_new(stored.last_up, up) {
-            return false;
-        }
-        stored.last_up = Some(up);
-        true
-    }
-
-    /// The number of the last request taken from phone `id`.
-    pub(crate) fn last_up(&self, id: &str) -> Option<u64> {
-        self.list
+    /// Whether request `dot` from currently-paired device `id` is new and
+    /// so taken now: one taken already (even before revocation + re-pair)
+    /// is not taken again. Returns `None` if `id` is no longer paired.
+    pub(crate) fn take(
+        &mut self,
+        id: &str,
+        dot: Dot,
+    ) -> Option<(bool, Device)> {
+        let device = self
+            .list
             .iter()
-            .find(|stored| stored.device.id == id)
-            .and_then(|stored| stored.last_up)
+            .find(|stored| stored.device.id == id)?
+            .device
+            .clone();
+        let taken = self.executed.take(dot);
+        Some((taken, device))
     }
 
     pub(crate) fn rename(&mut self, id: &str, name: &str) -> bool {
@@ -355,33 +405,40 @@ mod tests {
         })
     }
 
+    fn contains_slice(haystack: &[u8], needle: &[u8]) -> bool {
+        !needle.is_empty()
+            && haystack.windows(needle.len()).any(|window| window == needle)
+    }
+
     #[test]
     fn a_secret_pairs_once_and_the_token_resumes() {
         let dir = tempfile::tempdir().unwrap();
+        let replica = ReplicaId::random();
         let file =
             run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
                 .unwrap();
         let mut devices = file.lock();
         let secret = devices.open_secret();
         assert_eq!(
-            devices.pair("22222222", "Pixel").unwrap_err(),
+            devices.pair("22222222", "Pixel", replica).unwrap_err(),
             Refusal::BadSecret
         );
         let (device, token, _) = devices
-            .pair(&secret.to_string().to_lowercase(), " Pixel ")
+            .pair(&secret.to_string().to_lowercase(), " Pixel ", replica)
             .unwrap();
         assert_eq!(device.name, "Pixel");
         assert_eq!(
-            devices.pair(secret.as_str(), "again").unwrap_err(),
+            devices.pair(secret.as_str(), "again", replica).unwrap_err(),
             Refusal::BadSecret
         );
         drop(devices);
         run(file.save()).unwrap();
-        // What is kept is read back, and holds no token.
-        let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(!text.contains(&token));
+        // What is kept is read back, and holds no raw token.
+        let bytes = fs::read(dir.path().join(FILE)).unwrap();
+        assert!(!contains_slice(&bytes, token.as_bytes()));
         changed(dir.path(), |read| {
-            assert_eq!(read.resume(&token).unwrap().0.id, device.id);
+            assert_eq!(read.resume(&token, replica).unwrap().0.id, device.id);
+            assert!(read.resume(&token, ReplicaId::random()).is_none());
             assert!(read.rename(&device.id, "Pixel 9"));
         });
         changed(dir.path(), |read| {
@@ -389,26 +446,47 @@ mod tests {
             assert!(read.revoke(&device.id));
         });
         changed(dir.path(), |read| {
-            assert!(read.resume(&token).is_none());
+            assert!(read.resume(&token, replica).is_none());
         });
     }
 
-    /// A request taken stays taken across a restart of the host: sent
-    /// again, it is not taken twice.
+    /// A request taken stays taken across a restart of the host AND across
+    /// revocation + re-pairing of the same replica: sent again, it is not
+    /// taken twice.
     #[test]
-    fn a_request_is_taken_once_across_restarts() {
+    fn a_request_is_taken_once_across_restarts_and_repairs() {
         let dir = tempfile::tempdir().unwrap();
-        let device = changed(dir.path(), |devices| {
+        let replica = ReplicaId::random();
+        let (host_id, device) = changed(dir.path(), |devices| {
             let secret = devices.open_secret();
-            let (device, ..) = devices.pair(secret.as_str(), "Pixel").unwrap();
-            assert!(devices.take(&device.id, 7));
-            assert!(!devices.take(&device.id, 7));
-            device
+            let (device, ..) =
+                devices.pair(secret.as_str(), "Pixel", replica).unwrap();
+            assert!(devices.take(&device.id, Dot::new(replica, 7)).unwrap().0);
+            assert!(!devices.take(&device.id, Dot::new(replica, 7)).unwrap().0);
+            (devices.host_id(), device)
         });
         changed(dir.path(), |read| {
-            assert!(!read.take(&device.id, 7), "taken before the restart");
-            assert!(!read.take(&device.id, 6));
-            assert!(read.take(&device.id, 8));
+            assert_eq!(read.host_id(), host_id);
+            assert!(
+                !read.take(&device.id, Dot::new(replica, 7)).unwrap().0,
+                "taken before the restart"
+            );
+            assert!(read.take(&device.id, Dot::new(replica, 8)).unwrap().0);
+            assert!(read.revoke(&device.id));
+        });
+        // Re-pair same replica: previously executed dots remain recorded!
+        changed(dir.path(), |read| {
+            let secret = read.open_secret();
+            let (new_device, ..) =
+                read.pair(secret.as_str(), "Pixel", replica).unwrap();
+            assert_ne!(new_device.id, device.id);
+            let executed = read.executed_for(replica);
+            assert!(executed.contains(Dot::new(replica, 7)));
+            assert!(executed.contains(Dot::new(replica, 8)));
+            assert!(
+                !read.take(&new_device.id, Dot::new(replica, 7)).unwrap().0
+            );
+            assert!(read.take(&new_device.id, Dot::new(replica, 9)).unwrap().0);
         });
     }
 
@@ -463,8 +541,6 @@ mod tests {
         let mut devices = file.lock();
         let mut shown: Option<PairingSecret> = None;
         let mut open: Option<PairingSecret> = None;
-        // Each pairing not put back: its undo, and the secret it used
-        // if nothing has changed the secret since.
         let mut paired: Vec<(Undo, Option<PairingSecret>)> = Vec::new();
         for turn in turns {
             match turn {
@@ -485,7 +561,8 @@ mod tests {
                 }
                 Turn::Pair => {
                     let Some(secret) = &shown else { continue };
-                    let made = devices.pair(secret.as_str(), "Pixel");
+                    let made =
+                        devices.pair(secret.as_str(), "Pixel", ReplicaId::random());
                     assert_eq!(made.is_ok(), open.as_ref() == Some(secret));
                     if let Ok((.., undo)) = made {
                         for (_, used) in &mut paired {

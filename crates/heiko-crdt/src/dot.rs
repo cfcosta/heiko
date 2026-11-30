@@ -254,6 +254,17 @@ impl DotContext {
     pub fn replicas(&self) -> BTreeSet<ReplicaId> {
         self.intervals.keys().copied().collect()
     }
+
+    /// Returns a causal context containing only the intervals for `replica`.
+    pub fn for_replica(&self, replica: ReplicaId) -> DotContext {
+        let mut intervals = BTreeMap::new();
+        if let Some(ranges) = self.intervals.get(&replica)
+            && !ranges.is_empty()
+        {
+            intervals.insert(replica, ranges.clone());
+        }
+        DotContext { intervals }
+    }
 }
 
 impl crate::store::JoinSemilattice for DotContext {

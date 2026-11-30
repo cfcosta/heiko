@@ -1,43 +1,118 @@
 //! What a phone asks of the computer, sent so each request takes effect
-//! once, with no sockets in it: the client keeps an [`Outbox`] over the
-//! network, and tests keep one in process.
+//! once, with no sockets in it: the client keeps a durable [`Outbox`]
+//! persisted as canonical binary CBOR in `outbox.cbor`, and tests keep
+//! one in process.
 //!
-//! The phone numbers each request and keeps it until the computer says
-//! it took it ([`Down::Ack`](crate::Down::Ack)). Whenever the phone
-//! connects, it sends again what was not taken: a request made while
-//! away, or one lost with a connection. The computer remembers the last
-//! number it took from each phone and takes nothing at or below it, so
-//! a request it took before its answer was lost is not taken twice.
-//! Numbers only grow: a phone sends its requests in order, and each new
-//! connection sends the ones left in order too.
+//! Each phone owns a stable [`ReplicaId`] persisted alongside its
+//! strictly monotonic counter (`last`) and pending requests — separate
+//! from its pairing credentials/token. Numbers never depend on wall
+//! time, so clock rollbacks, app restarts, and re-pairings with the same
+//! computer never lose or duplicate requests (ADR 0072).
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, io, path::Path};
 
+use heiko_crdt::{
+    canonical,
+    dot::{Dot, DotContext, ReplicaId},
+};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::wire::Up;
 
-/// The phone's requests the computer has not said it took.
-#[derive(Debug, Clone)]
+/// File name of the persisted outbox + stable replica identity on a phone.
+pub const OUTBOX_FILE: &str = "outbox.cbor";
+
+/// The phone's stable identity and requests the computer has not said it
+/// took.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Outbox {
-    /// The last request's number.
+    /// This phone's stable identity, kept across restarts and re-pairings.
+    replica: ReplicaId,
+    /// The computer (`host_id`) the pending requests belong to, if any.
+    target_host: Option<ReplicaId>,
+    /// The last request's number (`0` before any request was made).
     last: u64,
     pending: VecDeque<(u64, Value)>,
 }
 
 impl Outbox {
-    /// An outbox whose first request is numbered `after + 1`. A phone
-    /// starts from the clock, so numbers grow across its restarts too.
+    /// An in-memory outbox whose first request is numbered `after + 1`,
+    /// with a fresh random [`ReplicaId`].
     pub fn new(after: u64) -> Self {
         Self {
+            replica: ReplicaId::random(),
+            target_host: None,
             last: after,
             pending: VecDeque::new(),
         }
     }
 
-    /// Numbers `body` and keeps it; returns it, to send now if connected.
+    /// An empty outbox for `replica`, starting its counter at `1`.
+    pub fn with_replica(replica: ReplicaId) -> Self {
+        Self {
+            replica,
+            target_host: None,
+            last: 0,
+            pending: VecDeque::new(),
+        }
+    }
+
+    /// Loads an existing persisted outbox from `dir`, returning `None` if
+    /// absent or unreadable.
+    pub fn load_existing(dir: &Path) -> Option<Self> {
+        let bytes = std::fs::read(dir.join(OUTBOX_FILE)).ok()?;
+        canonical::decode(&bytes).ok()
+    }
+
+    /// Loads the phone's durable outbox from `dir`, or creates and
+    /// persists a fresh one with a new [`ReplicaId`].
+    pub fn load(dir: &Path) -> Self {
+        if let Some(existing) = Self::load_existing(dir) {
+            return existing;
+        }
+        let fresh = Self::with_replica(ReplicaId::random());
+        let _ = fresh.store(dir);
+        fresh
+    }
+
+    /// Atomically persists the outbox (and stable [`ReplicaId`]) to
+    /// `dir/outbox.cbor` as canonical binary CBOR, owner-only.
+    pub fn store(&self, dir: &Path) -> io::Result<()> {
+        let bytes = canonical::encode(self)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        heiko_ai::files::write_private(&dir.join(OUTBOX_FILE), &bytes)
+    }
+
+    /// This phone's stable replica identity.
+    pub fn replica(&self) -> ReplicaId {
+        self.replica
+    }
+
+    /// The computer (`host_id`) the pending requests belong to, if any.
+    pub fn target_host(&self) -> Option<ReplicaId> {
+        self.target_host
+    }
+
+    /// Binds this outbox to `host_id`.
+    ///
+    /// If pending requests belonged to a *different* computer, they are
+    /// dropped (while preserving `replica` and the monotonic counter) and
+    /// `true` is returned. Re-pairing with the same computer keeps all
+    /// pending requests and returns `false`.
+    pub fn bind_host(&mut self, host_id: ReplicaId) -> bool {
+        let switched = self.target_host.is_some_and(|prev| prev != host_id);
+        if switched {
+            self.pending.clear();
+        }
+        self.target_host = Some(host_id);
+        switched
+    }
+
+    /// Numbers `body` monotonically and keeps it; returns it, to send now
+    /// if connected.
     pub fn push(&mut self, body: Value) -> Up {
-        self.last += 1;
+        self.last = self.last.checked_add(1).expect("outbox counter overflow");
         self.pending.push_back((self.last, body.clone()));
         Up::Up {
             id: self.last,
@@ -50,6 +125,16 @@ impl Outbox {
         while self.pending.front().is_some_and(|(first, _)| *first <= id) {
             self.pending.pop_front();
         }
+    }
+
+    /// Prunes every pending request already confirmed in the host's
+    /// `executed` context, and advances the local monotonic counter past
+    /// any counter the host already recorded for this replica.
+    pub fn acknowledge(&mut self, executed: &DotContext) {
+        let replica = self.replica;
+        self.pending
+            .retain(|(id, _)| !executed.contains(Dot::new(replica, *id)));
+        self.last = self.last.max(executed.max_counter(replica));
     }
 
     /// What to send again on a new connection, in order.
@@ -70,8 +155,56 @@ impl Outbox {
 }
 
 /// Whether the computer takes request `id` from a phone whose last
-/// request taken was `last`: one it took already comes again only
-/// because its answer was lost.
+/// request taken was `last`: kept for in-process single-counter tests.
 pub fn is_new(last: Option<u64>, id: u64) -> bool {
     last.is_none_or(|last| id > last)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn durable_outbox_persists_replica_and_pending_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let host_a = ReplicaId::from_bytes([10; 16]);
+        let host_b = ReplicaId::from_bytes([20; 16]);
+
+        let mut outbox = Outbox::load(dir.path());
+        let replica = outbox.replica();
+        assert!(!outbox.bind_host(host_a));
+        assert_eq!(outbox.push(json!("one")), Up::Up { id: 1, body: json!("one") });
+        assert_eq!(outbox.push(json!("two")), Up::Up { id: 2, body: json!("two") });
+        outbox.store(dir.path()).unwrap();
+
+        // Reload after restart: same replica, same pending, monotonic counter.
+        let mut reloaded = Outbox::load(dir.path());
+        assert_eq!(reloaded.replica(), replica);
+        assert_eq!(reloaded.target_host(), Some(host_a));
+        assert_eq!(reloaded.len(), 2);
+
+        // Re-pair with same computer: pending stays!
+        assert!(!reloaded.bind_host(host_a));
+        assert_eq!(reloaded.len(), 2);
+
+        // Host confirms dot 1 was already executed.
+        let mut executed = DotContext::new();
+        executed.insert(Dot::new(replica, 1));
+        reloaded.acknowledge(&executed);
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(
+            reloaded.pending().collect::<Vec<_>>(),
+            vec![Up::Up { id: 2, body: json!("two") }]
+        );
+
+        // Switch to a different computer: pending cleared, counter keeps growing.
+        assert!(reloaded.bind_host(host_b));
+        assert!(reloaded.is_empty());
+        assert_eq!(
+            reloaded.push(json!("three")),
+            Up::Up { id: 3, body: json!("three") }
+        );
+    }
 }

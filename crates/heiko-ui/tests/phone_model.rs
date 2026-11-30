@@ -74,13 +74,14 @@ use heiko_demo as demo;
 use heiko_phones::{Act, Phones};
 use heiko_remote::{
     Address,
-    Credentials,
     Fingerprint,
     PairingCode,
     Server,
     ServerConfig,
     ServerEvent,
     ServerHandle,
+    devices,
+    outbox::{OUTBOX_FILE, Outbox},
     reach,
 };
 use heiko_ui::mirror;
@@ -422,15 +423,10 @@ impl Computer {
 
     /// The paired phones in its file, read without running anything.
     fn devices_on_disk(&self) -> BTreeSet<String> {
-        let Ok(text) =
-            std::fs::read_to_string(self.dir.path().join("phones.json"))
-        else {
-            return BTreeSet::new();
-        };
-        let list: Vec<serde_json::Value> =
-            serde_json::from_str(&text).unwrap_or_default();
-        list.iter()
-            .filter_map(|device| device["id"].as_str().map(str::to_owned))
+        devices::read_devices(self.dir.path())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| device.id)
             .collect()
     }
 
@@ -1003,7 +999,24 @@ impl Machine {
             std::thread::sleep(LOOK);
         }
         assert!(given, "the computer never paired the phone");
-        self.restart();
+        self.kill_phone();
+        // Credentials are written atomically on the network runtime before
+        // `News::Paired` reaches the UI thread, so killing the app right after
+        // the server persists `phones.cbor` may land either just before or
+        // just after `remote.cbor` is renamed into place.
+        if let Some(creds) = remote::load(self.phone_dir.path())
+            && !before.contains(&creds.device)
+            && self.computers[c].devices_on_disk().contains(&creds.device)
+        {
+            self.life += 1;
+            self.paired = Some(Paired {
+                computer: c,
+                device: creds.device,
+                address: creds.address,
+                fingerprint: creds.fingerprint,
+            });
+        }
+        self.start_phone();
     }
 
     #[rule]
@@ -1057,9 +1070,9 @@ impl Machine {
         let c = self.pick(&tc);
         tc.assume(self.computers[c].impostor.is_none());
         let dir = tempfile::tempdir().unwrap();
-        let phones = self.computers[c].dir.path().join("phones.json");
+        let phones = self.computers[c].dir.path().join(devices::FILE);
         if phones.exists() {
-            std::fs::copy(phones, dir.path().join("phones.json")).unwrap();
+            std::fs::copy(phones, dir.path().join(devices::FILE)).unwrap();
         }
         let (handle, events) = self
             .runtime
@@ -1131,7 +1144,7 @@ impl Machine {
                 }
             })
         };
-        let file = dir.join("remote.json");
+        let file = dir.join(remote::CREDENTIALS_FILE);
         let mut seen = Vec::new();
         for _ in 0..=at {
             seen = std::fs::read(&file).unwrap_or_default();
@@ -1167,16 +1180,22 @@ impl Machine {
         self.ask(paired.computer);
     }
 
-    /// The phone's credentials on disk are whole, or not there: checked
-    /// first, as a torn file leaves the phone unpaired, not slow.
+    /// The phone's credentials and durable outbox on disk are whole, or not
+    /// there: checked first, as a torn file leaves the phone unpaired, not slow.
     #[invariant(always_run)]
     fn no_half_written_credentials(&mut self, _tc: TestCase) {
-        let file = self.phone_dir.path().join("remote.json");
+        let file = self.phone_dir.path().join(remote::CREDENTIALS_FILE);
         if file.exists() {
-            let text = std::fs::read_to_string(&file).unwrap();
             assert!(
-                serde_json::from_str::<Credentials>(&text).is_ok(),
-                "the phone kept credentials half-written: {text:?}"
+                remote::load(self.phone_dir.path()).is_some(),
+                "the phone kept credentials half-written"
+            );
+        }
+        let outbox = self.phone_dir.path().join(OUTBOX_FILE);
+        if outbox.exists() {
+            assert!(
+                Outbox::load_existing(self.phone_dir.path()).is_some(),
+                "the phone kept its durable outbox half-written"
             );
         }
     }
@@ -1290,11 +1309,9 @@ fn a_phone_keeps_its_computer_through_restarts_revokes_and_switches_nightly(
 // What the model leaves for later: each test is what the decided answer
 // looks like, and the ignore says what brings it.
 
-/// The phone's requests live in memory: one made while away is lost if
-/// the app closes before the computer is back.
+/// Requests made while away persist in the phone's durable outbox and
+/// outlive an app restart (ADR 0072 Phase 2).
 #[test]
-#[ignore = "fixed by the CRDT sync of ADR 0047: the phone persists its \
-            replica, so what it asked while away outlives a restart"]
 fn a_request_made_while_away_survives_a_restart() {
     let mut m = Machine::new(1);
     m.pair_with(0);
@@ -1308,12 +1325,10 @@ fn a_request_made_while_away_survives_a_restart() {
     assert!(m.computers[0].asked.borrow().contains(&id));
 }
 
-/// Paired again with the same computer, the phone drops what it asked of
-/// it before: the new pairing is a new device to the computer, which
-/// takes each device's requests once, not each phone's.
+/// Re-pairing with the same computer (same persisted `host_id`) preserves
+/// pending requests in the phone's durable outbox and delivers them once
+/// (ADR 0072 Phase 2).
 #[test]
-#[ignore = "fixed by the CRDT sync of ADR 0047: a stable phone identity, \
-            apart from the device token, keeps a re-pair from duplicating"]
 fn a_request_made_before_pairing_again_reaches_the_same_computer() {
     let mut m = Machine::new(1);
     m.pair_with(0);

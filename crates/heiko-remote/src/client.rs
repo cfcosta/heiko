@@ -1,5 +1,6 @@
 //! The phone's side: read a computer's certificate, pair with it, and
-//! connect again with the device token.
+//! connect again with the device token over canonical binary CBOR frames
+//! (protocol v4, ADR 0072).
 
 use std::{fmt, io, time::Duration};
 
@@ -7,6 +8,10 @@ use futures_util::{
     SinkExt as _,
     StreamExt as _,
     stream::{SplitSink, SplitStream},
+};
+use heiko_crdt::{
+    canonical::CanonicalError,
+    dot::{DotContext, ReplicaId},
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -28,7 +33,7 @@ use tokio_tungstenite::{
 use crate::{
     pairing::{Address, Fingerprint, PairingSecret},
     tls::{Pinned, SERVER_NAME},
-    wire::{Answer, Down, Hello, Refusal, Up, VERSION},
+    wire::{self, Answer, Down, FeedCursor, Hello, Refusal, Up, VERSION},
 };
 
 /// How long reaching a computer may take.
@@ -51,7 +56,7 @@ pub enum ClientError {
     #[error(transparent)]
     WebSocket(#[from] tungstenite::Error),
     #[error("a frame is not valid: {0}")]
-    Json(#[from] serde_json::Error),
+    Cbor(#[from] CanonicalError),
     #[error("the computer answered out of turn: {0}")]
     Protocol(&'static str),
     #[error("the connection is closed")]
@@ -72,14 +77,17 @@ impl ClientError {
     }
 }
 
-/// What a phone keeps to connect again.
+/// What a phone keeps to connect again (revocable authentication state,
+/// persisted separately from the phone's stable [`ReplicaId`] and outbox).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credentials {
+    /// The computer's stable replica identity.
+    pub host_id: ReplicaId,
     /// The computer's name.
     pub host: String,
     pub address: Address,
     pub fingerprint: Fingerprint,
-    /// This phone's device id.
+    /// This phone's device id (rotated on each pairing).
     pub device: String,
     pub token: String,
 }
@@ -88,6 +96,7 @@ pub struct Credentials {
 impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Credentials")
+            .field("host_id", &self.host_id)
             .field("host", &self.host)
             .field("address", &self.address)
             .field("device", &self.device)
@@ -104,21 +113,25 @@ pub async fn probe(address: &Address) -> Result<Fingerprint, ClientError> {
 }
 
 /// Pairs with the computer at `address`, whose certificate must be
-/// `fingerprint`, trading `secret` for a device token.
+/// `fingerprint`, trading `secret` for a device token while binding this
+/// phone's stable `replica` identity.
 pub async fn pair(
     address: &Address,
     fingerprint: Fingerprint,
     secret: &PairingSecret,
     name: &str,
+    replica: ReplicaId,
 ) -> Result<(Connection, Credentials), ClientError> {
     let hello = Hello::Pair {
         version: VERSION,
+        replica,
         secret: secret.to_string(),
         name: name.to_owned(),
     };
     let (connection, token) = open(address, fingerprint, &hello).await?;
     let token = token.ok_or(ClientError::Protocol("paired without a token"))?;
     let credentials = Credentials {
+        host_id: connection.host_id,
         host: connection.host.clone(),
         address: address.clone(),
         fingerprint,
@@ -128,16 +141,19 @@ pub async fn pair(
     Ok((connection, credentials))
 }
 
-/// Connects again as a paired phone. With the number of the last
-/// message it had, the computer sends what it missed, if it still can.
+/// Connects again as a paired phone with its stable `replica`. With the
+/// [`FeedCursor`] of the last message it had, the computer sends what it
+/// missed if it is still the same feed run and still has it.
 pub async fn resume(
     credentials: &Credentials,
-    last_seq: Option<u64>,
+    replica: ReplicaId,
+    last: Option<FeedCursor>,
 ) -> Result<Connection, ClientError> {
     let hello = Hello::Resume {
         version: VERSION,
+        replica,
         token: credentials.token.clone(),
-        last_seq,
+        last,
     };
     let (connection, _) =
         open(&credentials.address, credentials.fingerprint, &hello).await?;
@@ -192,7 +208,7 @@ async fn open(
         address: address.clone(),
     })??;
     let (mut sink, mut stream) = socket.split();
-    sink.send(Message::text(serde_json::to_string(hello)?))
+    sink.send(Message::Binary(wire::encode(hello)?.into()))
         .await?;
     let answer = loop {
         let frame = timeout(CONNECT, stream.next()).await.map_err(|_| {
@@ -201,8 +217,8 @@ async fn open(
             }
         })?;
         match frame {
-            Some(Ok(Message::Text(text))) => {
-                break serde_json::from_str::<Answer>(&text)?;
+            Some(Ok(Message::Binary(bytes))) => {
+                break wire::decode::<Answer>(&bytes)?;
             }
             Some(Ok(Message::Close(_))) | None => {
                 return Err(ClientError::Closed);
@@ -211,15 +227,18 @@ async fn open(
             Some(Ok(_)) => {}
         }
     };
-    let (host, device, token, resumed) = match answer {
+    let (host_id, host, device, token, feed, resumed, executed) = match answer {
         Answer::Refused { reason } => return Err(reason.into()),
         Answer::Welcome {
+            host_id,
             host,
             device,
             token,
+            feed,
             resumed,
+            executed,
             ..
-        } => (host, device, token, resumed),
+        } => (host_id, host, device, token, feed, resumed, executed),
     };
     let (sender, outgoing) = mpsc::unbounded_channel();
     tokio::spawn(write(sink, outgoing));
@@ -227,9 +246,12 @@ async fn open(
         address: address.clone(),
         stream,
         sender: Sender { sender },
+        host_id,
         host,
         device,
+        feed,
         resumed,
+        executed,
     };
     Ok((connection, token))
 }
@@ -240,8 +262,8 @@ async fn write(
     mut outgoing: mpsc::UnboundedReceiver<Up>,
 ) {
     while let Some(up) = outgoing.recv().await {
-        let frame = serde_json::to_string(&up).expect("frames are plain JSON");
-        if sink.send(Message::text(frame)).await.is_err() {
+        let frame = wire::encode(&up).expect("wire frames are canonical CBOR");
+        if sink.send(Message::Binary(frame.into())).await.is_err() {
             return;
         }
     }
@@ -253,9 +275,12 @@ pub struct Connection {
     address: Address,
     stream: SplitStream<Socket>,
     sender: Sender,
+    host_id: ReplicaId,
     host: String,
     device: String,
+    feed: ReplicaId,
     resumed: bool,
+    executed: DotContext,
 }
 
 impl Connection {
@@ -269,8 +294,8 @@ impl Connection {
                     }
                 })?;
             match frame {
-                Some(Ok(Message::Text(text))) => {
-                    return Ok(Some(serde_json::from_str(&text)?));
+                Some(Ok(Message::Binary(bytes))) => {
+                    return Ok(Some(wire::decode(&bytes)?));
                 }
                 Some(Ok(Message::Close(_))) | None => return Ok(None),
                 Some(Err(error)) => return Err(error.into()),
@@ -284,6 +309,11 @@ impl Connection {
         self.sender.clone()
     }
 
+    /// The computer's stable replica identity.
+    pub fn host_id(&self) -> ReplicaId {
+        self.host_id
+    }
+
     /// The computer's name.
     pub fn host(&self) -> &str {
         &self.host
@@ -294,10 +324,28 @@ impl Connection {
         &self.device
     }
 
+    /// The current host boot's feed id.
+    pub fn feed(&self) -> ReplicaId {
+        self.feed
+    }
+
+    /// Builds a [`FeedCursor`] for `seq` on this connection's feed.
+    pub fn cursor(&self, seq: u64) -> FeedCursor {
+        FeedCursor {
+            feed: self.feed,
+            seq,
+        }
+    }
+
     /// Whether the computer sends what the phone missed, rather than a
     /// snapshot.
     pub fn resumed(&self) -> bool {
         self.resumed
+    }
+
+    /// Intent dots of this phone's replica already executed by the host.
+    pub fn executed(&self) -> &DotContext {
+        &self.executed
     }
 }
 

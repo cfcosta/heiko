@@ -10,6 +10,8 @@ use hegel::{Generator, TestCase, generators as gs};
 use serde_json::{Value, json};
 use heiko_remote::{
     Down,
+    FeedCursor,
+    ReplicaId,
     feed::{Feed, Joined},
 };
 
@@ -142,7 +144,7 @@ impl Machine {
         let conn = self.next_conn;
         self.next_conn += 1;
         phone.conn = Some(conn);
-        match self.feed.join(conn, phone.last) {
+        match self.feed.join(conn, phone.last.map(|seq| self.feed.cursor(seq))) {
             Joined::Replay(missed) => {
                 // A transient message is for who was there: a phone that
                 // comes back never gets one it missed.
@@ -183,7 +185,7 @@ impl Machine {
         let conn = self.next_conn;
         self.next_conn += 1;
         phone.conn = Some(conn);
-        let joined = self.feed.join(conn, Some(seq + ahead));
+        let joined = self.feed.join(conn, Some(self.feed.cursor(seq + ahead)));
         assert_eq!(
             joined,
             Joined::NeedSnapshot,
@@ -260,11 +262,17 @@ fn a_returning_phone_gets_a_snapshot_only_when_it_must(tc: TestCase) {
         ]),
     ));
 
-    let joined = feed.join(0, last);
+    let same_feed = tc.draw(gs::booleans());
+    let feed_id = if same_feed {
+        feed.id()
+    } else {
+        ReplicaId::random()
+    };
+    let cursor = last.map(|seq| FeedCursor { feed: feed_id, seq });
+    let joined = feed.join(0, cursor);
 
-    let must_replay = last.is_some_and(|l| {
-        l == seq || (l < seq && seq - l <= held)
-    });
+    let must_replay = same_feed
+        && last.is_some_and(|l| l == seq || (l < seq && seq - l <= held));
     if must_replay {
         let l = last.unwrap();
         let missed: Vec<Down> = (l + 1..=seq)

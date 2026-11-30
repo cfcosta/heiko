@@ -2,11 +2,13 @@
 //! server drives a [`Feed`] over the network, and tests drive it in
 //! process.
 //!
-//! Each message the host sends is numbered. The feed keeps the last
-//! [`REPLAY`] of them, so a phone that comes back with the number of
-//! the last one it had gets what it missed. A phone that has none, or
-//! missed more than the feed kept, needs a snapshot: until it has one
-//! it takes no messages, since the snapshot holds them.
+//! Each feed instance is identified by a fresh random [`ReplicaId`] and
+//! numbers every message monotonically. The feed keeps the last
+//! [`REPLAY`] of them, so a phone that comes back with a [`FeedCursor`]
+//! matching this feed's id gets what it missed. A phone that has none,
+//! comes from an earlier host run (different feed id), or missed more
+//! than the feed kept needs a snapshot: until it has one it takes no
+//! messages, since the snapshot holds them.
 
 mod phone;
 
@@ -15,10 +17,11 @@ use std::{
     hash::Hash,
 };
 
+use heiko_crdt::dot::ReplicaId;
 use phone::Phone;
 use serde_json::Value;
 
-use crate::wire::Down;
+use crate::wire::{Down, FeedCursor};
 
 /// How many messages the host keeps for phones that come back.
 pub const REPLAY: usize = 4096;
@@ -36,6 +39,8 @@ pub enum Joined {
 /// The messages sent and the phones that take them, by connection `C`.
 #[derive(Debug, Clone)]
 pub struct Feed<C> {
+    /// Unique identifier for this host run's feed.
+    id: ReplicaId,
     /// The last message's number.
     seq: u64,
     /// The last messages, oldest first.
@@ -54,6 +59,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
     /// [`Feed::new`], keeping only `keep` messages.
     pub fn keeping(after: u64, keep: usize) -> Self {
         Self {
+            id: ReplicaId::random(),
             seq: after,
             buffer: VecDeque::new(),
             conns: HashMap::new(),
@@ -61,9 +67,22 @@ impl<C: Copy + Eq + Hash> Feed<C> {
         }
     }
 
+    /// Unique identifier for this feed instance.
+    pub fn id(&self) -> ReplicaId {
+        self.id
+    }
+
     /// The last message's number.
     pub fn seq(&self) -> u64 {
         self.seq
+    }
+
+    /// Builds a [`FeedCursor`] for `seq` on this feed.
+    pub fn cursor(&self, seq: u64) -> FeedCursor {
+        FeedCursor {
+            feed: self.id,
+            seq,
+        }
     }
 
     /// Numbers `body`; returns it, and the connections to send it to.
@@ -101,8 +120,10 @@ impl<C: Copy + Eq + Hash> Feed<C> {
     }
 
     /// `conn` joins, having had every message up to `last`, if any.
-    pub fn join(&mut self, conn: C, last: Option<u64>) -> Joined {
-        let missed = last.and_then(|last| self.missed(last));
+    pub fn join(&mut self, conn: C, last: Option<FeedCursor>) -> Joined {
+        let missed = last
+            .filter(|cursor| cursor.feed == self.id)
+            .and_then(|cursor| self.missed(cursor.seq));
         self.conns.insert(conn, Phone::joined(missed.is_some()));
         missed.map_or(Joined::NeedSnapshot, Joined::Replay)
     }

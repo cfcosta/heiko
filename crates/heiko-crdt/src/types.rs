@@ -413,8 +413,19 @@ impl ExecutedIntents {
         true
     }
 
+    /// Removes `dot` from the executed set (used strictly to roll back an
+    /// unpersisted in-memory `take` when disk persistence fails).
+    pub fn remove(&mut self, dot: Dot) {
+        self.context.remove(dot);
+    }
+
     pub fn contains(&self, dot: Dot) -> bool {
         self.context.contains(dot)
+    }
+
+    /// Returns only the executed dots belonging to `replica`.
+    pub fn for_replica(&self, replica: ReplicaId) -> DotContext {
+        self.context.for_replica(replica)
     }
 
     /// Returns the compressed causal context for acknowledging phones.

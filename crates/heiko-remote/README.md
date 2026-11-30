@@ -13,10 +13,10 @@ connection. It has no GPUI in it, so a host without a window could serve it.
 | `pairing` | `PairingCode`, the `heiko-pair://` URI the computer shows as a QR code; `Address`, `Fingerprint`, `PairingSecret` |
 | `tls`     | `Identity`, the computer's self-signed certificate, and `fingerprint_of`                                        |
 | `clock`   | `Clock`, the time both sides go by, `SystemClock`, and `count_from`, where numbering starts                     |
-| `devices` | `Device`, a paired phone; `phones.json` keeps each one's token as a SHA-256, never the token itself             |
-| `wire`    | The JSON frames: `Hello`, `Answer`, `Refusal`, `Down` (computer to phone) and `Up` (phone to computer)          |
-| `feed`    | `Feed`, the numbered messages, kept so a phone that comes back gets what it missed                              |
-| `outbox`  | `Outbox`, the phone's requests, sent again until the computer takes them, and taken once                        |
+| `devices` | `Device`, a paired phone; `phones.cbor` keeps the host's `ReplicaId`, token SHA-256 digests, and `ExecutedIntents` |
+| `wire`    | Protocol v4 canonical binary CBOR frames: `Hello`, `Answer`, `Refusal`, `Down`, `Up`, and `FeedCursor`             |
+| `feed`    | `Feed`, numbered messages scoped per host boot (`FeedCursor`), kept so a returning phone gets what it missed       |
+| `outbox`  | `Outbox`, durable phone requests and stable `ReplicaId` (`outbox.cbor`), sent until the host takes them once       |
 | `server`  | The computer's side: `Server::start`, `ServerHandle`, `ServerEvent`                                             |
 | `client`  | The phone's side: `probe`, `pair`, `resume`, `Connection`, `Sender`, `Credentials`                              |
 
@@ -51,7 +51,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use heiko_remote::{
-    Address, Server, ServerConfig, ServerEvent, SystemClock, client,
+    Address, ReplicaId, Server, ServerConfig, ServerEvent, SystemClock, client,
 };
 
 let (handle, mut events) = Server::start(ServerConfig {
@@ -68,10 +68,16 @@ let address = Address {
 let code = handle.pairing_code(address.clone());
 println!("{code}"); // the heiko-pair:// URI, for a QR code
 
-// On the phone, once it has read `code`:
-let (mut connection, credentials) =
-    client::pair(&code.address, code.fingerprint, &code.secret, "Pixel")
-        .await?;
+// On the phone, once it has read `code` (with its persisted `ReplicaId`):
+let replica = ReplicaId::random();
+let (mut connection, credentials) = client::pair(
+    &code.address,
+    code.fingerprint,
+    &code.secret,
+    "Pixel",
+    replica,
+)
+.await?;
 
 // The computer answers a new phone with everything it shows.
 if let Some(ServerEvent::NeedSnapshot { conn, .. }) = events.recv().await {
@@ -82,9 +88,9 @@ let down = connection.recv().await?;
 ```
 
 The phone keeps `credentials` and connects again later with
-`client::resume(&credentials, last_seq)`, which brings it the messages it
-missed while the computer still has them (`feed::REPLAY`), or a fresh
-snapshot otherwise.
+`client::resume(&credentials, replica, last_cursor)`, which brings it the
+messages it missed while the computer still runs the same feed and has them
+(`feed::REPLAY`), or a fresh snapshot otherwise.
 
 ## Testing
 
@@ -98,13 +104,9 @@ in process. `tests/network_model.rs` is a Hegel state machine over the real
 server and client, through a proxy that cuts and holds connections, with
 pairing, revoking, restarts of either side and wall clocks moved either
 way; a test sets the computer's time through `ServerConfig::clock`. Unit
-tests in `src/` cover pairing codes, TLS, devices and frames.
-
-Both sides number from their wall clock (`clock::count_from`): messages on
-the computer, requests on the phone. A clock moved back can reuse numbers;
-the ignored regressions in `tests/network_model.rs` show how; the CRDT sync
-of ADR 0047 fixes them.
+tests in `src/` cover pairing codes, TLS, devices, durable outbox and frames.
 
 ## Further reading
 
 - [docs/decisions/0013-phones-connect-to-a-running-heiko.md](../../docs/decisions/0013-phones-connect-to-a-running-heiko.md)
+- [docs/decisions/0072-delta-crdt-and-blake3-merkle-sync.md](../../docs/decisions/0072-delta-crdt-and-blake3-merkle-sync.md)

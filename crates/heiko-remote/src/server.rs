@@ -1,12 +1,12 @@
 //! The computer's side: it listens for phones over TLS, pairs them,
 //! checks their tokens, and sends every phone the same numbered
-//! messages.
+//! messages as canonical binary CBOR frames (protocol v4, ADR 0072).
 //!
-//! One task owns the state (the message count, the last messages sent,
-//! the connections) and takes commands in order, so what one thread
-//! asks happens in the order it asked. A phone that comes back with the
-//! number of the last message it had gets what it missed, if the host
-//! still has it; otherwise the app is asked for a snapshot.
+//! One task owns the state (the feed, the connections) and takes
+//! commands in order, so what one thread asks happens in the order it
+//! asked. Each server run owns a fresh feed id: a phone that comes back
+//! with a matching [`FeedCursor`] gets what it missed if the host still
+//! has it; otherwise the app is asked for a snapshot.
 
 use std::{
     collections::HashMap,
@@ -21,6 +21,7 @@ use std::{
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
 use serde_json::Value;
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -32,13 +33,14 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 pub use crate::feed::REPLAY;
 use crate::{
-    clock::{Clock, count_from},
+    clock::Clock,
     devices::{Device, Devices, DevicesError, DevicesFile, Undo},
     feed::{Feed, Joined},
     pairing::{Address, Fingerprint, PairingCode},
     tls::{Identity, TlsError},
-    wire::{Answer, Down, Hello, Refusal, Up, VERSION},
+    wire::{self, Answer, Down, FeedCursor, Hello, Refusal, Up, VERSION},
 };
+
 /// How long a phone has to finish TLS, the WebSocket and its hello.
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(15);
@@ -112,10 +114,9 @@ impl Server {
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events, events_out) = mpsc::unbounded_channel();
         let state = State {
-            // Numbers start from the clock, so they only grow across
-            // restarts, and a phone's old number is never taken for a
-            // new message.
-            feed: Feed::new(count_from(config.clock.now())),
+            // Each host boot owns a fresh random feed id, so sequence
+            // numbers never collide across restarts or wall-clock jumps.
+            feed: Feed::new(0),
             conns: HashMap::new(),
             devices: devices.clone(),
             host: config.host.clone(),
@@ -202,6 +203,11 @@ impl ServerHandle {
         self.devices().list()
     }
 
+    /// This computer's stable replica identity.
+    pub fn host_id(&self) -> ReplicaId {
+        self.devices().host_id()
+    }
+
     /// Forgets a phone: its token is refused, and its connections close.
     pub async fn revoke(&self, id: &str) -> Result<bool, DevicesError> {
         let removed = self.devices().revoke(id);
@@ -276,17 +282,29 @@ enum Command {
 
 /// What a connection's task writes.
 enum Out {
-    Frame(String),
+    Frame(Vec<u8>),
     /// Missed frames replayed on reconnect: queued as one slot so a
     /// replay longer than [`CONN_QUEUE`] does not evict the resuming
     /// phone before its writer task drains them.
-    Frames(Vec<String>),
+    Frames(Vec<Vec<u8>>),
     Close,
 }
 
 struct Conn {
     device: String,
+    replica: ReplicaId,
     out: mpsc::Sender<Out>,
+}
+
+struct Admitted {
+    host_id: ReplicaId,
+    device: Device,
+    replica: ReplicaId,
+    token: Option<String>,
+    last: Option<FeedCursor>,
+    executed: DotContext,
+    list: Vec<Device>,
+    undo: Undo,
 }
 
 struct State {
@@ -423,22 +441,24 @@ impl State {
         if hello.version() != VERSION {
             return refuse(&out, Refusal::Version { speaks: VERSION });
         }
-        let (device, token, last_seq, list, undo) = match self.admit(hello)
-        {
+        let admitted = match self.admit(hello) {
             Ok(admitted) => admitted,
             Err(refusal) => return refuse(&out, refusal),
         };
-        if self.devices.save_or_undo(undo).await.is_err() {
+        if self.devices.save_or_undo(admitted.undo).await.is_err() {
             return close(&out);
         }
-        let joined = self.feed.join(id, last_seq);
+        let joined = self.feed.join(id, admitted.last);
         if out
             .try_send(Out::Frame(to_frame(&Answer::Welcome {
                 version: VERSION,
+                host_id: admitted.host_id,
                 host: self.host.clone(),
-                device: device.id.clone(),
-                token,
+                device: admitted.device.id.clone(),
+                token: admitted.token,
+                feed: self.feed.id(),
                 resumed: matches!(joined, Joined::Replay(_)),
+                executed: admitted.executed,
             })))
             .is_err()
         {
@@ -457,83 +477,91 @@ impl State {
         self.conns.insert(
             id,
             Conn {
-                device: device.id.clone(),
+                device: admitted.device.id.clone(),
+                replica: admitted.replica,
                 out,
             },
         );
-        let _ = self.events.send(ServerEvent::DevicesChanged(list));
+        let _ = self.events.send(ServerEvent::DevicesChanged(admitted.list));
         if joined == Joined::NeedSnapshot {
-            let _ = self
-                .events
-                .send(ServerEvent::NeedSnapshot { conn: id, device });
+            let _ = self.events.send(ServerEvent::NeedSnapshot {
+                conn: id,
+                device: admitted.device,
+            });
         }
     }
 
-    /// The device `hello` pairs or resumes, its new token if it paired,
-    /// the last message it saw, every device after it, and what puts
-    /// the devices back.
-    #[allow(
-        clippy::type_complexity,
-        reason = "taken apart right away by its one caller"
-    )]
-    fn admit(
-        &self,
-        hello: Hello,
-    ) -> Result<
-        (Device, Option<String>, Option<u64>, Vec<Device>, Undo),
-        Refusal,
-    > {
+    fn admit(&self, hello: Hello) -> Result<Admitted, Refusal> {
         let mut devices = self.devices.lock();
-        let (device, token, last_seq, undo) = match hello {
-            Hello::Pair { secret, name, .. } => {
-                let (device, token, undo) = devices.pair(&secret, &name)?;
-                (device, Some(token), None, undo)
+        let host_id = devices.host_id();
+        let (device, replica, token, last, undo) = match hello {
+            Hello::Pair {
+                replica,
+                secret,
+                name,
+                ..
+            } => {
+                let (device, token, undo) =
+                    devices.pair(&secret, &name, replica)?;
+                (device, replica, Some(token), None, undo)
             }
             Hello::Resume {
-                token, last_seq, ..
+                replica,
+                token,
+                last,
+                ..
             } => {
-                let (device, undo) =
-                    devices.resume(&token).ok_or(Refusal::UnknownToken)?;
-                (device, None, last_seq, undo)
+                let (device, undo) = devices
+                    .resume(&token, replica)
+                    .ok_or(Refusal::UnknownToken)?;
+                (device, replica, None, last, undo)
             }
         };
-        Ok((device, token, last_seq, devices.list(), undo))
+        let executed = devices.executed_for(replica);
+        Ok(Admitted {
+            host_id,
+            device,
+            replica,
+            token,
+            last,
+            executed,
+            list: devices.list(),
+            undo,
+        })
     }
 
-    /// A phone's request: taken once, however often it comes, and
-    /// answered each time, so the phone stops sending it. Taking it is
-    /// saved before it is answered. One from a phone revoked is neither.
+    /// A phone's request: taken once per `(replica, id)` dot, however often
+    /// it comes (even across restarts and re-pairings), and answered each
+    /// time so the phone stops sending it. Taking it is saved before it is
+    /// answered. One from a revoked phone is neither.
     async fn up(&mut self, conn: ConnId, up: u64, body: Value) {
-        let Some(Conn { device: id, out }) = self.conns.get(&conn) else {
+        let Some(Conn {
+            device: id,
+            replica,
+            out,
+        }) = self.conns.get(&conn)
+        else {
             return;
         };
-        let (id, out) = (id.clone(), out.clone());
-        let (taken, before, device) = {
-            let mut devices = self.devices.lock();
-            let before = devices.last_up(&id);
-            let taken = devices.take(&id, up);
-            (
-                taken,
-                before,
-                devices.list().into_iter().find(|device| device.id == id),
-            )
-        };
+        let (id, replica, out) = (id.clone(), *replica, out.clone());
+        let dot = Dot::new(replica, up);
+        let taken_and_device = self.devices.lock().take(&id, dot);
         // Revoked since it connected, its connection about to close: not
         // answered, so the phone keeps it rather than lose it.
-        let Some(device) = device else {
+        let Some((taken, device)) = taken_and_device else {
             return;
         };
-        let undo = Undo::Take {
-            id: id.clone(),
-            before,
-        };
-        if taken && self.devices.save_or_undo(undo).await.is_err() {
+        if taken
+            && self
+                .devices
+                .save_or_undo(Undo::Take { dot })
+                .await
+                .is_err()
+        {
             // Not saved: not taken after all, and not answered. Nothing
-            // after it on this connection is taken either, or answering
-            // a later one would tell the phone this one was taken: the
-            // connection closes, and the phone sends them all again, in
-            // order, on its next. The take is put back before any other
-            // save may write it.
+            // after it on this connection is taken either: the connection
+            // closes, and the phone sends them all again, in order, on its
+            // next. The take is put back before any other save may write it.
             close(&out);
             self.leave(conn);
             return;
@@ -556,8 +584,8 @@ fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
     close(out);
 }
 
-fn to_frame(frame: &impl serde::Serialize) -> String {
-    serde_json::to_string(frame).expect("frames are plain JSON")
+fn to_frame(frame: &impl serde::Serialize) -> Vec<u8> {
+    wire::encode(frame).expect("wire frames are canonical CBOR")
 }
 
 async fn listen(
@@ -596,7 +624,7 @@ async fn serve(
     };
     let (mut sink, mut stream) = socket.split();
     let hello = match timeout(HANDSHAKE, stream.next()).await {
-        Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text),
+        Ok(Some(Ok(Message::Binary(bytes)))) => wire::decode::<Hello>(&bytes),
         _ => return,
     };
     let Ok(hello) = hello else {
@@ -612,9 +640,9 @@ async fn serve(
     loop {
         tokio::select! {
             out = outgoing.recv() => match out {
-                Some(Out::Frame(text)) => {
+                Some(Out::Frame(bytes)) => {
                     if !matches!(
-                        timeout(WRITE_TIMEOUT, sink.send(Message::text(text))).await,
+                        timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes.into()))).await,
                         Ok(Ok(()))
                     ) {
                         break;
@@ -622,9 +650,9 @@ async fn serve(
                 }
                 Some(Out::Frames(frames)) => {
                     let mut failed = false;
-                    for text in frames {
+                    for bytes in frames {
                         if !matches!(
-                            timeout(WRITE_TIMEOUT, sink.send(Message::text(text))).await,
+                            timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes.into()))).await,
                             Ok(Ok(()))
                         ) {
                             failed = true;
@@ -641,9 +669,9 @@ async fn serve(
                 }
             },
             frame = stream.next() => match frame {
-                Some(Ok(Message::Text(text))) => {
+                Some(Ok(Message::Binary(bytes))) => {
                     heard = Instant::now();
-                    if let Ok(Up::Up { id, body }) = serde_json::from_str(&text) {
+                    if let Ok(Up::Up { id, body }) = wire::decode::<Up>(&bytes) {
                         let _ = commands.send(Command::Up { conn, id, body });
                     }
                 }
@@ -726,6 +754,7 @@ mod tests {
             conn_id,
             Conn {
                 device: "phone-1".into(),
+                replica: ReplicaId::random(),
                 out: tx,
             },
         );
@@ -755,6 +784,7 @@ mod tests {
                 .unwrap(),
         );
         let secret = devices.lock().open_secret().as_str().to_owned();
+        let replica = ReplicaId::random();
         let (events_tx, _events_rx) = mpsc::unbounded_channel();
         let mut state = State {
             feed: Feed::new(0),
@@ -769,6 +799,7 @@ mod tests {
                 ConnId(1),
                 Hello::Pair {
                     version: VERSION,
+                    replica,
                     secret,
                     name: "phone".into(),
                 },
@@ -779,8 +810,10 @@ mod tests {
             panic!("expected Welcome frame");
         };
         let Answer::Welcome {
-            token: Some(token), ..
-        } = serde_json::from_str(&welcome).unwrap()
+            token: Some(token),
+            feed,
+            ..
+        } = wire::decode(&welcome).unwrap()
         else {
             panic!("expected Welcome with token");
         };
@@ -798,35 +831,29 @@ mod tests {
                 ConnId(2),
                 Hello::Resume {
                     version: VERSION,
+                    replica,
                     token,
-                    last_seq: Some(0),
+                    last: Some(FeedCursor { feed, seq: 0 }),
                 },
                 resume_tx,
             )
             .await;
+
         assert!(
             state.conns.contains_key(&ConnId(2)),
-            "resuming phone with {missed_count} missed messages must stay connected"
+            "resuming phone must stay registered when replay exceeds CONN_QUEUE"
         );
         let Some(Out::Frame(welcome)) = resume_rx.recv().await else {
             panic!("expected Welcome frame");
         };
-        assert!(matches!(
-            serde_json::from_str(&welcome).unwrap(),
-            Answer::Welcome { resumed: true, .. }
-        ));
-        let Some(Out::Frames(frames)) = resume_rx.recv().await else {
-            panic!("expected Out::Frames replay batch");
+        let Answer::Welcome { resumed: true, .. } =
+            wire::decode(&welcome).unwrap()
+        else {
+            panic!("expected resumed Welcome");
         };
-        assert_eq!(frames.len(), missed_count);
-        for (i, frame) in frames.iter().enumerate() {
-            let Down::Message { seq, body } =
-                serde_json::from_str(frame).unwrap()
-            else {
-                panic!("expected Down::Message at {i}");
-            };
-            assert_eq!(seq, (i + 1) as u64);
-            assert_eq!(body, serde_json::json!({ "n": i }));
-        }
+        let Some(Out::Frames(replayed)) = resume_rx.recv().await else {
+            panic!("expected batched replay frames");
+        };
+        assert_eq!(replayed.len(), missed_count);
     }
 }

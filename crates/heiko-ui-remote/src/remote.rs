@@ -14,15 +14,19 @@ use std::{
 };
 
 use gpui::{App, Entity, Task, WeakEntity};
+use heiko_crdt::canonical;
 use heiko_remote::{
     Address,
     ClientError,
     Credentials,
+    DotContext,
     Down,
+    FeedCursor,
     Fingerprint,
     PairingCode,
     PairingSecret,
     Refusal,
+    ReplicaId,
     Sender,
     client,
     outbox::Outbox,
@@ -64,7 +68,7 @@ enum News {
     /// The camera closed without a code.
     ScanCancelled,
     Paired(Credentials, client::Connection, std::io::Result<()>),
-    Connected(Sender, Computer),
+    Connected(Sender, Computer, DotContext),
     /// The computer took the requests up to this one.
     Taken(u64),
     /// The connection closed; the session connects again.
@@ -108,9 +112,9 @@ struct State {
     /// What the person asked here that the computer has not taken: sent
     /// again on each connection, until it is.
     outbox: Outbox,
-    /// The number of the last message applied, to resume from: each
-    /// session's own, so one aborted cannot write the next one's.
-    last_seq: Arc<Mutex<Option<u64>>>,
+    /// The last message applied (with the host run's feed id), to resume
+    /// from: each session's own, so one aborted cannot write the next one's.
+    last_seq: Arc<Mutex<Option<FeedCursor>>>,
     /// A typed address and code, until the certificate is compared.
     typed: Option<(Address, PairingSecret)>,
     /// A pairing under way, to stop on Cancel.
@@ -152,15 +156,18 @@ impl Numbers {
     }
 }
 
+/// File name of the phone's persisted credentials (canonical binary CBOR).
+pub const CREDENTIALS_FILE: &str = "remote.cbor";
+
 /// Where the phone keeps its credentials.
 fn credentials_path(dir: &Path) -> PathBuf {
-    dir.join("remote.json")
+    dir.join(CREDENTIALS_FILE)
 }
 
 /// The credentials the phone kept in `dir`, if it paired.
 pub fn load(dir: &Path) -> Option<Credentials> {
-    let text = std::fs::read_to_string(credentials_path(dir)).ok()?;
-    serde_json::from_str(&text).ok()
+    let bytes = std::fs::read(credentials_path(dir)).ok()?;
+    canonical::decode(&bytes).ok()
 }
 
 /// Keeps `credentials` in `dir`, or forgets them. They take the old
@@ -172,10 +179,11 @@ pub fn store(
 ) -> std::io::Result<()> {
     let path = credentials_path(dir);
     match credentials {
-        Some(credentials) => heiko_ai::files::write_private(
-            &path,
-            serde_json::to_string(credentials)?.as_bytes(),
-        ),
+        Some(credentials) => {
+            let bytes = canonical::encode(credentials)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            heiko_ai::files::write_private(&path, &bytes)
+        }
         None => match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 Err(error)
@@ -194,8 +202,9 @@ pub async fn store_async(
     let path = credentials_path(dir);
     match credentials {
         Some(credentials) => {
-            let text = serde_json::to_string(credentials)?;
-            heiko_ai::files::write_private_async(&path, text.as_bytes()).await
+            let bytes = canonical::encode(credentials)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            heiko_ai::files::write_private_async(&path, &bytes).await
         }
         None => match tokio::fs::remove_file(path).await {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -204,13 +213,6 @@ pub async fn store_async(
             _ => Ok(()),
         },
     }
-}
-
-/// Request numbers start from the clock, so they only grow across the
-/// phone's restarts, and the computer never takes a new one for one it
-/// had.
-fn clock() -> u64 {
-    heiko_remote::clock::count_from(std::time::SystemTime::now())
 }
 
 fn computer(credentials: &Credentials) -> Computer {
@@ -251,6 +253,11 @@ pub fn connect(
     workspace.update(cx, |ws, _| ws.draw_remote_views());
     let (news, mut arrivals) = mpsc::unbounded_channel();
     let credentials = load(&platform.dir);
+    let mut outbox = Outbox::load(&platform.dir);
+    if let Some(creds) = &credentials {
+        outbox.bind_host(creds.host_id);
+    }
+    let unsent = outbox.len();
     let name = platform.name.clone();
     let state = Rc::new(RefCell::new(State {
         runtime,
@@ -259,7 +266,7 @@ pub fn connect(
         numbers: Numbers::default(),
         credentials: credentials.clone(),
         sender: None,
-        outbox: Outbox::new(clock()),
+        outbox,
         last_seq: Arc::default(),
         typed: None,
         pairing: None,
@@ -308,6 +315,9 @@ pub fn connect(
                     },
                     cx,
                 );
+                if unsent > 0 {
+                    ws.update_pairing(PairingUpdate::Unsent(unsent), cx);
+                }
             }
             None => ws.start_pairing(PairStep::Welcome, cx),
         }
@@ -354,14 +364,23 @@ fn arrive(
         }),
         News::Paired(credentials, connection, stored) => {
             let computer = computer(&credentials);
-            state.borrow_mut().credentials = Some(credentials.clone());
-            // What was asked of the computer paired before is not this
-            // one's to take, and its messages' numbers are not this one's.
-            forget_requests(state);
+            let unsent = {
+                let mut state = state.borrow_mut();
+                state.credentials = Some(credentials.clone());
+                // Re-pairing with the same computer preserves pending
+                // requests (pruning any already executed); switching to a
+                // different computer drops the old computer's requests.
+                state.outbox.bind_host(credentials.host_id);
+                state.outbox.acknowledge(connection.executed());
+                let _ = state.outbox.store(&state.platform.dir);
+                // A new one: the session going on may still write its own.
+                state.last_seq = Arc::default();
+                state.outbox.len()
+            };
             start_session(state, credentials, Some(connection));
             workspace.update(cx, |ws, cx| {
                 ws.update_pairing(PairingUpdate::Paired(computer), cx);
-                ws.update_pairing(PairingUpdate::Unsent(0), cx);
+                ws.update_pairing(PairingUpdate::Unsent(unsent), cx);
                 if let Err(error) = stored {
                     ws.show_alert(
                         "Paired, but heiko could not save it",
@@ -371,27 +390,41 @@ fn arrive(
                 }
             });
         }
-        News::Connected(sender, computer) => {
-            state.borrow_mut().sender = Some(sender.clone());
-            // What the computer did not take yet, again, in order.
-            for up in state.borrow().outbox.pending() {
-                let _ = sender.send(up);
-            }
+        News::Connected(sender, computer, executed) => {
+            let unsent = {
+                let mut state = state.borrow_mut();
+                state.sender = Some(sender.clone());
+                state.outbox.acknowledge(&executed);
+                let _ = state.outbox.store(&state.platform.dir);
+                // What the computer did not take yet, again, in order.
+                for up in state.outbox.pending() {
+                    let _ = sender.send(up);
+                }
+                state.outbox.len()
+            };
             workspace.update(cx, |ws, cx| {
-                ws.update_pairing(PairingUpdate::Connected(computer), cx)
+                ws.update_pairing(PairingUpdate::Connected(computer), cx);
+                ws.update_pairing(PairingUpdate::Unsent(unsent), cx);
             });
         }
         News::Taken(up) => {
-            state.borrow_mut().outbox.taken(up);
+            {
+                let mut state = state.borrow_mut();
+                state.outbox.taken(up);
+                let _ = state.outbox.store(&state.platform.dir);
+            }
             show_unsent(state, &workspace, cx);
         }
         News::Disconnected => state.borrow_mut().sender = None,
         News::Revoked(credentials) => {
-            // What it asked of that computer goes nowhere now.
-            forget_requests(state);
+            // Keep the durable outbox (tagged with `target_host`) so
+            // re-pairing with the same computer delivers unexecuted requests
+            // once without duplicating executed ones; pairing with another
+            // computer drops them via `bind_host`.
             let mut state = state.borrow_mut();
             state.credentials = None;
             state.sender = None;
+            state.last_seq = Arc::default();
             drop(state);
             workspace.update(cx, |ws, cx| {
                 ws.update_pairing(PairingUpdate::Unsent(0), cx);
@@ -408,21 +441,14 @@ fn arrive(
     Some(())
 }
 
-/// Drops what the phone asked of its computer and the number of the
-/// last message it had from it: the pairing they belong to is over.
-fn forget_requests(state: &Rc<RefCell<State>>) {
-    let mut state = state.borrow_mut();
-    state.outbox = Outbox::new(clock());
-    // A new one: the session going on may still write its own.
-    state.last_seq = Arc::default();
-}
-
 /// Sends `up` once connected, and again on each connection until the
-/// computer takes it.
+/// computer takes it. Persisted to disk immediately so requests made while
+/// offline survive an app restart (ADR 0072).
 fn send(state: &Rc<RefCell<State>>, up: PhoneUp) {
     let Some(body) = to_computer(&up) else { return };
     let mut state = state.borrow_mut();
     let up = state.outbox.push(body);
+    let _ = state.outbox.store(&state.platform.dir);
     if let Some(sender) = &state.sender {
         // A closed connection comes back through the session, which
         // sends it again.
@@ -547,12 +573,13 @@ fn spawn_pairing<F: Future<Output = ()> + Send + 'static>(
 
 /// Reads a pairing code with the camera, then pairs with it.
 fn scan(state: &Rc<RefCell<State>>) {
-    let (scan, name, dir) = {
+    let (scan, name, dir, replica) = {
         let state = state.borrow();
         (
             state.platform.scan.clone(),
             state.platform.name.clone(),
             state.platform.dir.clone(),
+            state.outbox.replica(),
         )
     };
     spawn_pairing(state, |news| async move {
@@ -587,6 +614,7 @@ fn scan(state: &Rc<RefCell<State>>) {
         paired(
             &news,
             &dir,
+            replica,
             &code.address,
             code.fingerprint,
             &code.secret,
@@ -603,18 +631,24 @@ fn pair(
     fingerprint: Fingerprint,
     secret: PairingSecret,
 ) {
-    let (name, dir) = {
+    let (name, dir, replica) = {
         let state = state.borrow();
-        (state.platform.name.clone(), state.platform.dir.clone())
+        (
+            state.platform.name.clone(),
+            state.platform.dir.clone(),
+            state.outbox.replica(),
+        )
     };
     spawn_pairing(state, |news| async move {
-        paired(&news, &dir, &address, fingerprint, &secret, &name).await;
+        paired(&news, &dir, replica, &address, fingerprint, &secret, &name)
+            .await;
     });
 }
 
 async fn paired(
     news: &Tell,
     dir: &Path,
+    replica: ReplicaId,
     address: &Address,
     fingerprint: Fingerprint,
     secret: &PairingSecret,
@@ -624,15 +658,16 @@ async fn paired(
         address: address.clone(),
         fingerprint,
     })));
-    let news_of = match client::pair(address, fingerprint, secret, name).await {
-        Ok((connection, credentials)) => {
-            let stored = store_async(dir, Some(&credentials)).await;
-            News::Paired(credentials, connection, stored)
-        }
-        Err(error) => News::Pairing(PairingUpdate::Progress(Progress::Failed(
-            failure(&error),
-        ))),
-    };
+    let news_of =
+        match client::pair(address, fingerprint, secret, name, replica).await {
+            Ok((connection, credentials)) => {
+                let stored = store_async(dir, Some(&credentials)).await;
+                News::Paired(credentials, connection, stored)
+            }
+            Err(error) => News::Pairing(PairingUpdate::Progress(
+                Progress::Failed(failure(&error)),
+            )),
+        };
     news.send(news_of);
 }
 
@@ -681,10 +716,11 @@ fn start_session(
     // Its own, from where the last one left off.
     let from = *state.last_seq.lock().expect("not poisoned");
     state.last_seq = Arc::new(Mutex::new(from));
-    let (last_seq, retry, dir) = (
+    let (last_seq, retry, dir, replica) = (
         state.last_seq.clone(),
         state.retry.clone(),
         state.platform.dir.clone(),
+        state.outbox.replica(),
     );
     let work = async move {
         let computer = computer(&credentials);
@@ -695,7 +731,7 @@ fn start_session(
                 Some(connection) => Ok(connection),
                 None => {
                     let from = *last_seq.lock().expect("not poisoned");
-                    client::resume(&credentials, from).await
+                    client::resume(&credentials, replica, from).await
                 }
             };
             match connected {
@@ -704,18 +740,21 @@ fn start_session(
                     news.send(News::Connected(
                         connection.sender(),
                         computer.clone(),
+                        connection.executed().clone(),
                     ));
                     while let Ok(Some(down)) = connection.recv().await {
                         if let Down::Ack { up } = down {
                             news.send(News::Taken(up));
                             continue;
                         }
-                        let seq = down.seq();
+                        let cursor =
+                            down.seq().map(|seq| connection.cursor(seq));
                         for update in updates(down) {
                             news.send(News::Apply(update));
                         }
-                        if let Some(seq) = seq {
-                            *last_seq.lock().expect("not poisoned") = Some(seq);
+                        if let Some(cursor) = cursor {
+                            *last_seq.lock().expect("not poisoned") =
+                                Some(cursor);
                         }
                     }
                     news.send(News::Disconnected);
@@ -785,6 +824,7 @@ mod tests {
     fn credentials_are_never_seen_half_written() {
         let dir = tempfile::tempdir().unwrap();
         let credentials = Credentials {
+            host_id: ReplicaId::from_bytes([3; 16]),
             host: "desk".into(),
             address: "127.0.0.1:7443".parse().unwrap(),
             fingerprint: Fingerprint([7; 32]),

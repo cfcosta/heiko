@@ -59,6 +59,7 @@ use serde_json::{Value, json};
 use heiko_agent::tool::RunId;
 use heiko_remote::{
     Down,
+    FeedCursor,
     Up,
     feed::{Feed, Joined},
     outbox::{self, Outbox},
@@ -499,7 +500,7 @@ struct PhoneLink {
     /// The last request the computer took from it.
     taken: Option<u64>,
     /// The last numbered message it applied.
-    last: Option<u64>,
+    last: Option<FeedCursor>,
     /// It needs a snapshot the computer has not sent.
     waiting: bool,
 }
@@ -938,8 +939,10 @@ impl Heiko {
                     .update(&mut device.cx, |ws, cx| ws.apply(update, cx));
             }
             device.cx.run_until_parked();
-            if seq.is_some() {
-                self.wire.borrow_mut().links[phone].last = seq;
+            if let Some(seq) = seq {
+                let mut wire = self.wire.borrow_mut();
+                let cursor = wire.feed.cursor(seq);
+                wire.links[phone].last = Some(cursor);
             }
         } else {
             let next = self.wire.borrow_mut().links[phone].up.pop_front();

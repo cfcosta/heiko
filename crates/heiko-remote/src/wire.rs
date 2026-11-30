@@ -1,33 +1,53 @@
-//! What crosses the socket: JSON text frames, each an object tagged by
-//! `type`.
+//! What crosses the socket: RFC 8949 §4.2.1 canonical binary CBOR frames
+//! (ADR 0072, protocol v4).
 //!
 //! A phone opens with [`Hello`]; the host answers with an [`Answer`].
 //! From then on the host sends [`Down`] frames and the phone [`Up`]
-//! ones. The bodies are the app's own JSON; this crate does not look
+//! ones. The bodies are the app's own values; this crate does not look
 //! into them.
 
-use serde::{Deserialize, Serialize};
+use heiko_crdt::{
+    canonical::{self, CanonicalError},
+    dot::{DotContext, ReplicaId},
+    sync::PROTOCOL_VERSION,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 /// The protocol's version. A host refuses a phone that speaks another.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = PROTOCOL_VERSION;
+
+/// Position in one host run's [`Feed`](crate::feed::Feed): the run's unique
+/// id paired with the last message number applied.
+///
+/// Pairing `seq` with the run's random `feed` id guarantees a resuming phone
+/// never mistakes a restarted host's sequence numbers for its previous run,
+/// even if the host's wall clock jumped backwards across the restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedCursor {
+    pub feed: ReplicaId,
+    pub seq: u64,
+}
 
 /// A phone's first frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Hello {
     /// Trade a one-time pairing secret for a device token.
     Pair {
         version: u32,
+        /// The phone's stable replica identity, kept across re-pairings.
+        replica: ReplicaId,
         secret: String,
         name: String,
     },
-    /// Connect with a device token; `last_seq` is the last message the
-    /// phone had, to be sent what it missed.
+    /// Connect with a device token; `last` is the last message the phone
+    /// applied, to be sent what it missed.
     Resume {
         version: u32,
+        /// The phone's stable replica identity.
+        replica: ReplicaId,
         token: String,
-        last_seq: Option<u64>,
+        last: Option<FeedCursor>,
     },
 }
 
@@ -43,19 +63,26 @@ impl Hello {
 
 /// The host's answer to a [`Hello`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Answer {
     Welcome {
         version: u32,
+        /// The computer's stable replica identity, persisted across restarts
+        /// and certificate rotations.
+        host_id: ReplicaId,
         /// The computer's name.
         host: String,
-        /// The phone's device id.
+        /// The phone's device id (rotated on each pairing).
         device: String,
         /// The device token, only in answer to a pairing.
         token: Option<String>,
+        /// The current host boot's feed id, paired with `seq` to resume.
+        feed: ReplicaId,
         /// Whether the messages the phone missed follow, rather than a
         /// snapshot.
         resumed: bool,
+        /// Intent dots of this phone's replica already executed by the host
+        /// (persisted across host restarts and device revocations).
+        executed: DotContext,
     },
     Refused {
         reason: Refusal,
@@ -66,7 +93,6 @@ pub enum Answer {
 #[derive(
     Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error,
 )]
-#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Refusal {
     #[error("heiko on the computer speaks protocol version {speaks}")]
     Version { speaks: u32 },
@@ -78,7 +104,6 @@ pub enum Refusal {
 
 /// Host to phone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Down {
     /// Everything the phone needs, as of message `seq`.
     Snapshot {
@@ -89,8 +114,8 @@ pub enum Down {
         seq: u64,
         body: Value,
     },
-    /// The host took every request of this phone's up to `up`
-    /// ([`crate::outbox`]). Not numbered: it is for this phone alone.
+    /// The host took request `up` of this phone ([`crate::outbox`]). Not
+    /// numbered: it is for this phone alone.
     Ack {
         up: u64,
     },
@@ -118,47 +143,73 @@ impl Down {
 /// Phone to host: a request, numbered by the phone's
 /// [`Outbox`](crate::outbox::Outbox).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Up {
     Up { id: u64, body: Value },
 }
 
+/// Encodes a wire frame into canonical binary CBOR (RFC 8949 §4.2.1).
+pub fn encode<T: Serialize>(frame: &T) -> Result<Vec<u8>, CanonicalError> {
+    canonical::encode(frame)
+}
+
+/// Decodes a canonical binary CBOR wire frame.
+pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
+    canonical::decode(bytes)
+}
+
 #[cfg(test)]
 mod tests {
+    use heiko_crdt::dot::Dot;
     use serde_json::json;
 
     use super::*;
 
     #[test]
-    fn frames_are_tagged_objects() {
+    fn frames_roundtrip_as_canonical_cbor() {
+        let replica = ReplicaId::from_bytes([1; 16]);
+        let host_id = ReplicaId::from_bytes([2; 16]);
+        let feed = ReplicaId::from_bytes([3; 16]);
         let hello = Hello::Resume {
             version: VERSION,
+            replica,
             token: "t".into(),
-            last_seq: Some(3),
+            last: Some(FeedCursor { feed, seq: 3 }),
         };
-        assert_eq!(
-            serde_json::to_value(&hello).unwrap(),
-            json!({"type": "resume", "version": 3, "token": "t", "last_seq": 3})
-        );
+        let bytes = encode(&hello).unwrap();
+        assert_eq!(decode::<Hello>(&bytes).unwrap(), hello);
+
+        let mut executed = DotContext::new();
+        executed.insert(Dot::new(replica, 1));
+        executed.insert(Dot::new(replica, 2));
+        let welcome = Answer::Welcome {
+            version: VERSION,
+            host_id,
+            host: "desk".into(),
+            device: "dev-1".into(),
+            token: Some("tok".into()),
+            feed,
+            resumed: false,
+            executed,
+        };
+        assert_eq!(decode::<Answer>(&encode(&welcome).unwrap()).unwrap(), welcome);
+
         let refused = Answer::Refused {
-            reason: Refusal::Version { speaks: 1 },
+            reason: Refusal::Version { speaks: VERSION },
         };
-        let text = serde_json::to_string(&refused).unwrap();
-        assert_eq!(serde_json::from_str::<Answer>(&text).unwrap(), refused);
+        assert_eq!(decode::<Answer>(&encode(&refused).unwrap()).unwrap(), refused);
+
         let down = Down::Message {
             seq: 9,
-            body: json!({"a": 1}),
+            body: json!({"b": 2, "a": 1}),
         };
         assert_eq!(down.seq(), Some(9));
-        // An answer to the phone's request has no number in the feed.
+        assert_eq!(decode::<Down>(&encode(&down).unwrap()).unwrap(), down);
         assert_eq!(Down::Ack { up: 4 }.seq(), None);
+
         let up = Up::Up {
             id: 4,
             body: json!("go"),
         };
-        assert_eq!(
-            serde_json::to_value(&up).unwrap(),
-            json!({"type": "up", "id": 4, "body": "go"})
-        );
+        assert_eq!(decode::<Up>(&encode(&up).unwrap()).unwrap(), up);
     }
 }

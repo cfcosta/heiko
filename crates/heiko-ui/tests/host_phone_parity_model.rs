@@ -39,6 +39,7 @@ use heiko_agent::{
 };
 use heiko_remote::{
     Down,
+    FeedCursor,
     Up,
     feed::{Feed, Joined},
     outbox::Outbox,
@@ -106,7 +107,7 @@ fn computer_info() -> Computer {
 
 struct PhoneWire {
     conn: Option<usize>,
-    last_seq: Option<u64>,
+    last_seq: Option<FeedCursor>,
     waiting_snapshot: bool,
     down: VecDeque<Down>,
     views_down: VecDeque<HostUpdate>,
@@ -426,7 +427,9 @@ impl HostPhoneParity {
             return false;
         };
         if let Some(seq) = down.seq() {
-            self.wire.borrow_mut().phones[idx].last_seq = Some(seq);
+            let mut wire = self.wire.borrow_mut();
+            let cursor = wire.feed.cursor(seq);
+            wire.phones[idx].last_seq = Some(cursor);
         }
         if let Down::Ack { up } = down {
             self.wire.borrow_mut().phones[idx].outbox.taken(up);

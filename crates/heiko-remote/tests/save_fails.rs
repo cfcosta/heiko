@@ -27,12 +27,15 @@ use hegel::{TestCase, generators as gs};
 use heiko_remote::{
     Address,
     Down,
+    FeedCursor,
+    ReplicaId,
     Server,
     ServerConfig,
     ServerEvent,
     ServerHandle,
     SystemClock,
     client,
+    devices,
     outbox::Outbox,
 };
 use serde_json::json;
@@ -69,7 +72,7 @@ struct World {
     events: UnboundedReceiver<ServerEvent>,
     credentials: client::Credentials,
     phone: Option<client::Connection>,
-    last_seq: Option<u64>,
+    last_seq: Option<FeedCursor>,
     outbox: Outbox,
     /// How often the computer said it took each request, by number.
     taken: BTreeMap<u64, usize>,
@@ -106,7 +109,7 @@ impl World {
                 Ok(Ok(Some(Down::Ack { up }))) => self.outbox.taken(up),
                 Ok(Ok(Some(down))) => {
                     if let Some(seq) = down.seq() {
-                        self.last_seq = Some(seq);
+                        self.last_seq = Some(phone.cursor(seq));
                     }
                 }
                 Ok(Ok(None) | Err(_)) => self.phone = None,
@@ -118,11 +121,16 @@ impl World {
 
     async fn reconnect(&mut self) {
         self.phone = None;
-        let Ok(phone) =
-            client::resume(&self.credentials, self.last_seq).await
+        let Ok(phone) = client::resume(
+            &self.credentials,
+            self.outbox.replica(),
+            self.last_seq,
+        )
+        .await
         else {
             return;
         };
+        self.outbox.acknowledge(phone.executed());
         for up in self.outbox.pending() {
             phone.sender().send(up).unwrap();
         }
@@ -144,11 +152,17 @@ async fn run(steps: Vec<Step>) {
         host: "127.0.0.1".into(),
         port: handle.local_addr().port(),
     };
+    let outbox = Outbox::new(0);
     let code = handle.pairing_code(address.clone());
-    let (phone, credentials) =
-        client::pair(&address, code.fingerprint, &code.secret, "Pixel")
-            .await
-            .unwrap();
+    let (phone, credentials) = client::pair(
+        &address,
+        code.fingerprint,
+        &code.secret,
+        "Pixel",
+        outbox.replica(),
+    )
+    .await
+    .unwrap();
     // Taken here rather than by `World`, which has no phone yet.
     loop {
         let event = timeout(WAIT, events.recv()).await.unwrap().unwrap();
@@ -163,7 +177,7 @@ async fn run(steps: Vec<Step>) {
         credentials,
         phone: Some(phone),
         last_seq: None,
-        outbox: Outbox::new(0),
+        outbox,
         taken: BTreeMap::new(),
         made: 0,
     };
@@ -276,12 +290,9 @@ enum Meet {
 
 hegel::pretty_print_as_debug!(Meet);
 
-/// The phones as `phones.json` holds them.
+/// The phones as `phones.cbor` holds them.
 fn on_disk(dir: &Path) -> Vec<heiko_remote::Device> {
-    match std::fs::read(dir.join("phones.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
-        Err(_) => Vec::new(),
-    }
+    devices::read_devices(dir).unwrap()
 }
 
 async fn meet(steps: Vec<Meet>) {
@@ -302,7 +313,7 @@ async fn meet(steps: Vec<Meet>) {
     // The model: whether the code shown last still pairs, and the
     // phones paired, by their device ids.
     let mut open = true;
-    let mut phones: Vec<client::Credentials> = Vec::new();
+    let mut phones: Vec<(client::Credentials, ReplicaId)> = Vec::new();
     let mut full = false;
     for step in steps {
         let before = handle.paired();
@@ -322,11 +333,13 @@ async fn meet(steps: Vec<Meet>) {
             }
             Meet::Pair => {
                 writable(dir.path(), !full);
+                let replica = ReplicaId::random();
                 let paired = client::pair(
                     &address,
                     code.fingerprint,
                     &code.secret,
                     "Pixel",
+                    replica,
                 )
                 .await;
                 assert_eq!(
@@ -339,17 +352,18 @@ async fn meet(steps: Vec<Meet>) {
                 );
                 if let Ok((_, credentials)) = paired {
                     open = false;
-                    phones.push(credentials);
+                    phones.push((credentials, replica));
                 }
                 Some(!full)
             }
             Meet::Resume(at) => {
-                let Some(credentials) = phones.get(at % phones.len().max(1))
+                let Some((credentials, replica)) =
+                    phones.get(at % phones.len().max(1))
                 else {
                     continue;
                 };
                 writable(dir.path(), !full);
-                let resumed = client::resume(credentials, None).await;
+                let resumed = client::resume(credentials, *replica, None).await;
                 assert_eq!(resumed.is_ok(), !full, "{:?}", resumed.err());
                 Some(!full)
             }
@@ -358,8 +372,10 @@ async fn meet(steps: Vec<Meet>) {
         let now = handle.paired();
         let ids: Vec<&str> =
             now.iter().map(|device| device.id.as_str()).collect();
-        let model: Vec<&str> =
-            phones.iter().map(|phone| phone.device.as_str()).collect();
+        let model: Vec<&str> = phones
+            .iter()
+            .map(|(phone, _)| phone.device.as_str())
+            .collect();
         assert_eq!(ids, model, "the phones in memory after {step:?}");
         match welcomed {
             Some(false) => {

@@ -14,6 +14,7 @@ use heiko_remote::{
     Down,
     Fingerprint,
     Refusal,
+    ReplicaId,
     Server,
     ServerConfig,
     ServerEvent,
@@ -86,24 +87,28 @@ impl Host {
         }
     }
 
-    async fn pair(&mut self) -> (client::Connection, client::Credentials) {
+    async fn pair(
+        &mut self,
+    ) -> (client::Connection, client::Credentials, ReplicaId) {
+        let replica = ReplicaId::random();
         let code = self.handle.pairing_code(self.address.clone());
-        let paired = client::pair(
+        let (conn, creds) = client::pair(
             &self.address,
             code.fingerprint,
             &code.secret,
             "Pixel",
+            replica,
         )
         .await
         .unwrap();
         // A new phone needs everything.
-        let ServerEvent::NeedSnapshot { conn, device } = self.event().await
+        let ServerEvent::NeedSnapshot { conn: cid, device } = self.event().await
         else {
             panic!("no snapshot asked for");
         };
         assert_eq!(device.name, "Pixel");
-        self.handle.snapshot(conn, vec![json!("everything")]);
-        paired
+        self.handle.snapshot(cid, vec![json!("everything")]);
+        (conn, creds, replica)
     }
 }
 
@@ -121,7 +126,7 @@ fn body(down: Down) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_pairs_and_messages_go_both_ways() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
+    let (mut phone, credentials, _replica) = host.pair().await;
     assert_eq!(credentials.host, "desk");
     assert_eq!(credentials.fingerprint, host.handle.fingerprint());
     assert_eq!(host.handle.paired().len(), 1);
@@ -152,8 +157,9 @@ async fn a_phone_pairs_and_messages_go_both_ways() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_sent_again_is_taken_once() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
-    let last = recv(&mut phone).await.seq().unwrap();
+    let (mut phone, credentials, replica) = host.pair().await;
+    let last_seq = recv(&mut phone).await.seq().unwrap();
+    let last = phone.cursor(last_seq);
     let mut outbox = Outbox::new(0);
     let first = outbox.push(json!("first"));
     phone.sender().send(first.clone()).unwrap();
@@ -161,7 +167,9 @@ async fn a_request_sent_again_is_taken_once() {
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
     // Its answer was lost: the phone sends it again on a new connection.
     drop(phone);
-    let mut phone = client::resume(&credentials, Some(last)).await.unwrap();
+    let mut phone = client::resume(&credentials, replica, Some(last))
+        .await
+        .unwrap();
     phone.sender().send(first).unwrap();
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
     phone.sender().send(outbox.push(json!("second"))).unwrap();
@@ -178,8 +186,9 @@ async fn a_request_sent_again_is_taken_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transient_message_reaches_who_is_there_and_is_not_kept() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
-    let last = recv(&mut phone).await.seq().unwrap();
+    let (mut phone, credentials, replica) = host.pair().await;
+    let last_seq = recv(&mut phone).await.seq().unwrap();
+    let last = phone.cursor(last_seq);
     host.handle.broadcast_transient(json!({"image": "bytes"}));
     let transient = recv(&mut phone).await;
     assert_eq!(
@@ -193,13 +202,19 @@ async fn a_transient_message_reaches_who_is_there_and_is_not_kept() {
     host.handle.broadcast_transient(json!("missed"));
     host.handle.broadcast(json!(1));
     host.handle.broadcast(json!(2));
-    let mut phone = client::resume(&credentials, Some(last)).await.unwrap();
+    let mut phone = client::resume(&credentials, replica, Some(last))
+        .await
+        .unwrap();
     assert!(phone.resumed());
     let first = recv(&mut phone).await;
-    assert_eq!(first.seq(), Some(last + 1), "the transients took no number");
+    assert_eq!(
+        first.seq(),
+        Some(last_seq + 1),
+        "the transients took no number"
+    );
     assert_eq!(body(first), json!(1));
     let second = recv(&mut phone).await;
-    assert_eq!(second.seq(), Some(last + 2));
+    assert_eq!(second.seq(), Some(last_seq + 2));
     assert_eq!(body(second), json!(2));
     // New messages follow.
     host.handle.broadcast(json!(3));
@@ -209,9 +224,9 @@ async fn a_transient_message_reaches_who_is_there_and_is_not_kept() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unicast_transient_reaches_only_target_device() {
     let mut host = host().await;
-    let (mut phone_a, creds_a) = host.pair().await;
+    let (mut phone_a, creds_a, _) = host.pair().await;
     let _ = recv(&mut phone_a).await;
-    let (mut phone_b, _creds_b) = host.pair().await;
+    let (mut phone_b, _creds_b, _) = host.pair().await;
     let _ = recv(&mut phone_b).await;
 
     host.handle
@@ -235,8 +250,9 @@ async fn unicast_transient_reaches_only_target_device() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_away_for_hundreds_of_messages_replays_all_of_them() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
-    let last = recv(&mut phone).await.seq().unwrap();
+    let (mut phone, credentials, replica) = host.pair().await;
+    let last_seq = recv(&mut phone).await.seq().unwrap();
+    let last = phone.cursor(last_seq);
     drop(phone);
     // Exceeds the server's per-connection outbound queue (256), while
     // still well inside `REPLAY` (4096): the phone must resume without
@@ -245,13 +261,15 @@ async fn a_phone_away_for_hundreds_of_messages_replays_all_of_them() {
     for n in 0..missed {
         host.handle.broadcast(json!(n));
     }
-    let mut phone = client::resume(&credentials, Some(last)).await.unwrap();
+    let mut phone = client::resume(&credentials, replica, Some(last))
+        .await
+        .unwrap();
     assert!(phone.resumed(), "missed {missed} <= REPLAY must replay");
     for n in 0..missed {
         let Down::Message { seq, body } = recv(&mut phone).await else {
             panic!("expected replayed message {n}");
         };
-        assert_eq!(seq, last + 1 + n as u64);
+        assert_eq!(seq, last_seq + 1 + n as u64);
         assert_eq!(body, json!(n));
     }
     // Live messages after the replay keep arriving on the same link.
@@ -259,20 +277,23 @@ async fn a_phone_away_for_hundreds_of_messages_replays_all_of_them() {
     let Down::Message { seq, body } = recv(&mut phone).await else {
         panic!("expected live message after replay");
     };
-    assert_eq!(seq, last + 1 + missed as u64);
+    assert_eq!(seq, last_seq + 1 + missed as u64);
     assert_eq!(body, json!("live"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_away_too_long_gets_a_snapshot() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
-    let last = recv(&mut phone).await.seq().unwrap();
+    let (mut phone, credentials, replica) = host.pair().await;
+    let last_seq = recv(&mut phone).await.seq().unwrap();
+    let last = phone.cursor(last_seq);
     drop(phone);
     for n in 0..=REPLAY {
         host.handle.broadcast(json!(n));
     }
-    let mut phone = client::resume(&credentials, Some(last)).await.unwrap();
+    let mut phone = client::resume(&credentials, replica, Some(last))
+        .await
+        .unwrap();
     assert!(!phone.resumed());
     let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
         panic!("no snapshot asked for");
@@ -281,7 +302,7 @@ async fn a_phone_away_too_long_gets_a_snapshot() {
     let Down::Snapshot { seq, bodies } = recv(&mut phone).await else {
         panic!("no snapshot");
     };
-    assert_eq!(seq, last + REPLAY as u64 + 1);
+    assert_eq!(seq, last_seq + REPLAY as u64 + 1);
     assert_eq!(bodies, [json!("again")]);
 }
 
@@ -290,11 +311,11 @@ async fn a_phone_away_too_long_gets_a_snapshot() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_that_goes_has_left() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
+    let (mut phone, credentials, replica) = host.pair().await;
     recv(&mut phone).await;
     drop(phone);
     assert_eq!(host.left().await, credentials.device);
-    let mut phone = client::resume(&credentials, None).await.unwrap();
+    let mut phone = client::resume(&credentials, replica, None).await.unwrap();
     let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
         panic!("no snapshot asked for");
     };
@@ -307,11 +328,11 @@ async fn a_phone_that_goes_has_left() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_phone_is_cut_off() {
     let mut host = host().await;
-    let (mut phone, credentials) = host.pair().await;
+    let (mut phone, credentials, replica) = host.pair().await;
     recv(&mut phone).await;
     assert!(host.handle.revoke(&credentials.device).await.unwrap());
     assert!(matches!(phone.recv().await, Ok(None) | Err(_)));
-    let refused = client::resume(&credentials, None).await;
+    let refused = client::resume(&credentials, replica, None).await;
     assert!(matches!(
         refused,
         Err(ClientError::Refused(Refusal::UnknownToken))
@@ -327,8 +348,14 @@ async fn another_certificate_is_caught() {
     );
     let code = host.handle.pairing_code(host.address.clone());
     let other = Fingerprint([7; 32]);
-    let caught =
-        client::pair(&host.address, other, &code.secret, "Pixel").await;
+    let caught = client::pair(
+        &host.address,
+        other,
+        &code.secret,
+        "Pixel",
+        ReplicaId::random(),
+    )
+    .await;
     let Err(ClientError::CertificateMismatch { found }) = caught else {
         panic!("not caught: {:?}", caught.err());
     };
