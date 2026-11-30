@@ -246,3 +246,23 @@ fn a_new_package_passes_and_installs() {
         text(&theirs)
     );
 }
+
+#[test]
+fn types_prints_and_writes_heiko_d_luau() {
+    let dir = tempfile::tempdir().unwrap();
+    let stdout = heiko_plugin(&["types"], &source());
+    assert!(stdout.status.success(), "{}", text(&stdout));
+    let printed = String::from_utf8(stdout.stdout).unwrap();
+    assert_eq!(printed, heiko_luau_plugins::HEIKO_TYPES);
+
+    let out_path = dir.path().join("types/heiko.d.luau");
+    let written = heiko_plugin(
+        &["types", "--out", out_path.to_str().unwrap()],
+        &source(),
+    );
+    assert!(written.status.success(), "{}", text(&written));
+    assert_eq!(
+        fs::read_to_string(&out_path).unwrap(),
+        heiko_luau_plugins::HEIKO_TYPES
+    );
+}

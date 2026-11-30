@@ -186,7 +186,8 @@ end)
 fn readme(name: &str) -> String {
     format!(
         "# {name}\n\nWhat {name} does, and for whom.\n\n## Testing\n\n\
-         ```sh\nheiko-plugin test {name}    # its tests\n\
-         heiko-plugin check {name}   # what it declares and reaches\n```\n"
+         ```sh\nheiko-plugin test {name}             # its tests\n\
+         heiko-plugin check {name}            # what it declares and reaches\n\
+         heiko-plugin types --out heiko.d.luau  # Luau LSP type definitions\n```\n"
     )
 }

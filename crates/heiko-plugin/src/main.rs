@@ -51,6 +51,7 @@ commands:
   install  test a package, then commit it to your plugins repository
   check    load each package and say what it declares and reaches
   test     run each package's tests
+  types    print Luau type declarations (`heiko.d.luau`), or write with --out
 
 options:
   --json              print what was found as one JSON value
@@ -65,6 +66,7 @@ options:
   --jobs <n>          test: run n tests at once, else one a core
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
+  --out <file>        types: write `heiko.d.luau` to <file> instead of stdout
 
 With no folder: the folder it is run in when it holds a heiko.toml, else
 every plugin heiko comes with.";
@@ -79,6 +81,7 @@ struct Asked {
     watch: bool,
     built_in: bool,
     within: Option<PathBuf>,
+    out: Option<PathBuf>,
     filter: Option<String>,
     seed: Option<u64>,
     cases: Option<u64>,
@@ -99,6 +102,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
         watch: false,
         built_in: false,
         within: None,
+        out: None,
         filter: None,
         seed: None,
         cases: None,
@@ -116,6 +120,11 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             "--in" => {
                 asked.within = Some(PathBuf::from(
                     args.next().ok_or("--in takes a folder")?,
+                ));
+            }
+            "--out" => {
+                asked.out = Some(PathBuf::from(
+                    args.next().ok_or("--out takes a file path")?,
                 ));
             }
             "--filter" => {
@@ -182,8 +191,23 @@ fn main() -> ExitCode {
         Ok(asked) => asked,
         Err(error) => return asked_wrongly(&error),
     };
-    if !matches!(asked.command.as_str(), "new" | "install" | "check" | "test") {
+    if !matches!(
+        asked.command.as_str(),
+        "new" | "install" | "check" | "test" | "types"
+    ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
+    }
+    if asked.command == "types" {
+        if !asked.folders.is_empty() {
+            return asked_wrongly("types takes no folders; use --out <file>");
+        }
+        return match write_types(asked.out.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Some(jobs) = asked.jobs {
         heiko_luau_plugins_host::pool::set_jobs(jobs);
@@ -270,6 +294,29 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
 fn fail(error: &str) -> bool {
     eprintln!("heiko-plugin: {error}");
     false
+}
+
+/// `types`: prints `heiko.d.luau` to stdout or writes it to `out`.
+fn write_types(out: Option<&std::path::Path>) -> Result<(), String> {
+    let text = heiko_luau_plugins::HEIKO_TYPES;
+    match out {
+        Some(path) => {
+            if let Some(parent) =
+                path.parent().filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("{}: {error}", parent.display()))?;
+            }
+            std::fs::write(path, text)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            println!("wrote {}", path.display());
+            Ok(())
+        }
+        None => {
+            print!("{text}");
+            Ok(())
+        }
+    }
 }
 
 /// How `new` went wrong: asked wrongly, or failed doing it.

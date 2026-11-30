@@ -261,6 +261,62 @@ end)
     ));
 }
 
+/// Every public export of `heiko`, `heiko.cmd`, `heiko.ui`, `heiko-std`, and
+/// `heiko.test` must be declared in `heiko.d.luau` (`HEIKO_TYPES`), so editor
+/// type checking and agent inspection stay in sync with the runtime.
+#[test]
+fn every_public_heiko_export_is_declared_in_heiko_d_luau() {
+    let types_json =
+        serde_json::to_string(heiko_luau_plugins::HEIKO_TYPES).unwrap();
+    passes(&format!(
+        r#"
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("all public exports are declared in heiko.d.luau", function()
+  local defs = {types_json}
+  local missing = {{}}
+
+  local function check_key(prefix, key)
+    if string.sub(key, 1, 1) == "_" then
+      return
+    end
+    local plain = "\t" .. key .. ":"
+    local bracket = '["' .. key .. '"]:'
+    if string.find(defs, plain, 1, true) == nil
+      and string.find(defs, bracket, 1, true) == nil
+    then
+      table.insert(missing, prefix .. "." .. key)
+    end
+  end
+
+  local function check_table(prefix, tbl)
+    for k, v in pairs(tbl) do
+      if type(k) == "string" and string.sub(k, 1, 1) ~= "_" then
+        check_key(prefix, k)
+        if type(v) == "table" and (prefix == "heiko.cmd" or prefix == "heiko.ui" or prefix == "heiko.test") then
+          for sub_k in pairs(v) do
+            if type(sub_k) == "string" then
+              check_key(prefix .. "." .. k, sub_k)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  check_table("heiko", heiko)
+  for _, ns in ipairs({{ "text", "count", "values", "store", "files", "http", "time", "decide", "cmd", "ui", "test" }}) do
+    check_table("heiko." .. ns, heiko[ns])
+  end
+
+  table.sort(missing)
+  t.equal(missing, {{}}, "missing from heiko.d.luau")
+end)
+"#
+    ));
+}
+
 /// `heiko` and its parts are heiko's own names: a package's file may not
 /// take one, so nothing a plugin ships stands in for the standard.
 #[test]

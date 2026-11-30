@@ -1,0 +1,521 @@
+-- Type declarations for heiko Luau plugins and tests (`heiko-plugin types`).
+-- Load in luau-lsp via `--definitions=heiko.d.luau` or workspace settings.
+
+type JsonValue = nil | boolean | number | string | { [string]: any } | { any }
+
+type Tone = "neutral" | "good" | "warn" | "bad" | "info"
+type Ink = Tone | "teal" | "cyan" | "purple" | "yellow" | "bright"
+type Accent = "orange" | "teal" | "yellow" | "cyan" | "blue" | "sky" | "purple" | "green"
+type ToolKind = "look" | "search" | "change" | "run" | "reach" | "people"
+type ButtonKind = "primary" | "secondary" | "danger" | "hot"
+type ButtonSize = "small" | "medium" | "large"
+type GapSize = "small" | "medium" | "large"
+type MarkState = "working" | "asks" | "failing" | "met" | "limit" | "cap" | "idle"
+type SquareStyle = "quiet" | "outlined" | "filled"
+type StepState = "done" | "running" | "failed" | "waits" | "stopped"
+
+type Command = {
+	op: string,
+	args: any,
+}
+
+type AllReply = {
+	ok: boolean,
+	values: { any }?,
+	error: string?,
+}
+
+type SecretRef = {
+	["$secret"]: string,
+	prefix: string?,
+}
+
+type Now = {
+	unix: number,
+	iso: string,
+	weekday: string,
+	["local"]: string,
+	offset: number,
+	ms: number,
+}
+
+type ModelInfo = {
+	id: string,
+	family: string,
+	efforts: { string },
+}
+
+type RunEnv = {
+	id: string?,
+	kind: ("main" | "chat" | "sub_agent" | "app")?,
+	repo: string?,
+	repo_kind: string?,
+	model: string?,
+	turn: number?,
+	call: string?,
+	live: boolean?,
+	decide: boolean?,
+	picked: { { name: string, id: string, folder: string?, remote: string? } }?,
+}
+
+type Env = {
+	run: RunEnv,
+	now: Now,
+	settings: { [string]: any },
+	models: { ModelInfo },
+	drafts: { [string]: string }?,
+}
+
+type UiPiece = {
+	piece: string,
+	[string]: any,
+}
+
+type UiChild = UiPiece | string
+
+type ReceiptPart = {
+	part: string,
+	[string]: any,
+}
+
+type StepForm = {
+	form: string,
+	[string]: any,
+}
+
+type ToolStep = {
+	subject: string?,
+	receipt: { ReceiptPart }?,
+	body: StepForm?,
+	action: string?,
+}
+
+type HttpRequest = {
+	method: string?,
+	url: string,
+	headers: { [string]: string | SecretRef }?,
+	body: (string | SecretRef)?,
+	timeout: number?,
+	keep: { secret: string, from: string }?,
+}
+
+type HttpResponse = {
+	status: number,
+	headers: { [string]: string }?,
+	body: string?,
+	json: any,
+	truncated: boolean?,
+	kept: boolean?,
+}
+
+type InferRequest = {
+	task: string | { string },
+	context: any?,
+	schema: { [string]: any }?,
+	effort: string?,
+	model: string?,
+	instructions: string?,
+	messages: { { role: "user" | "assistant", text: string | { string } } }?,
+	conversation: (boolean | number)?,
+	tools: { string | { name: string, description: string?, parameters: { [string]: any }?, call: (args: any, model: any, env: Env) -> any } }?,
+	wait_for: { string }?,
+	rounds: number?,
+}
+
+type InferEnvelope = {
+	ok: boolean,
+	value: any?,
+	error: string?,
+	reason: string?,
+}
+
+type DecideRequest = {
+	state: any?,
+	state_json: string?,
+	questions: { [string]: { kind: string, question: string, [string]: any } },
+}
+
+type StoreCommitSpec = {
+	expect: { [string]: any }?,
+	put: { [string]: any }?,
+	delete: { string }?,
+}
+
+type StoreEntry = {
+	key: string,
+	value: any,
+}
+
+type StoreTx = {
+	get: (key: string) -> any,
+	list: (prefix: string?) -> { StoreEntry },
+	put: (key: string, value: any) -> (),
+	delete: (key: string) -> (),
+}
+
+type StoreHandle = {
+	get: (key: string) -> any,
+	list: (prefix: string?) -> { StoreEntry },
+	put: (key: string, value: any) -> (),
+	delete: (key: string) -> (),
+	commit: (spec: StoreCommitSpec) -> boolean,
+	transact: (fn: (tx: StoreTx) -> ...any, opts: { attempts: number? }?) -> ...any,
+	bump: (key: string?, by: number?) -> number,
+}
+
+type HeikoStore = StoreHandle & {
+	of: (repo: string) -> StoreHandle,
+}
+
+type HeikoText = {
+	is_space: (code: number) -> boolean,
+	trim: (s: string) -> string,
+	trim_start: (s: string) -> string,
+	trim_end: (s: string) -> string,
+	blank: (s: string?) -> boolean,
+	one_line: (s: string) -> string,
+	first_line: (s: string?) -> string,
+	lines: (s: string) -> { string },
+	starts_with: (s: string?, prefix: string?) -> boolean,
+	ends_with: (s: string?, suffix: string?) -> boolean,
+	prefix: (s: string, chars: number) -> (string, boolean),
+	tail: (s: string, chars: number) -> string,
+	cut: (s: string, chars: number) -> string,
+	cut_bytes: (s: string, max_bytes: number) -> (string, boolean),
+	clip: (s: string, head: number?, tail: number?) -> string,
+	codes: (s: string) -> { number },
+	escape_rich: (s: any) -> string,
+	strip_ansi: (s: string?) -> string,
+}
+
+type HeikoCount = {
+	plural: (n: number, one: string, many: string?) -> string,
+	tokens: (n: number) -> string,
+}
+
+type HeikoValues = {
+	count: (map: { [any]: any }) -> number,
+	copy: <T>(value: T) -> T,
+	shallow_copy: <T>(value: T) -> T,
+	copy_list: <T>(list: { T }?) -> { T },
+	same: (a: any, b: any) -> boolean,
+	is_array: (value: any) -> boolean,
+	contains: (list: { any }?, value: any) -> boolean,
+	opt: <T>(value: T?) -> T?,
+	strip_nulls: (value: any) -> any,
+	sorted_keys: (map: { [any]: any }?) -> { any },
+}
+
+type HeikoFiles = {
+	read: (path: string, opts: { bytes: boolean?, limit: number?, offset: number?, lossy: boolean? }?) -> string,
+	list: (path: string) -> { { name: string, dir: boolean, size: number } },
+	image: (path: string) -> { size: number, mime: string?, width: number?, height: number? },
+	frontmatter: (path: string) -> { keys: { { key: string, kind: string, text: string } }?, body: string?, error: string? },
+	roots: () -> { [string]: string },
+	remote: (path: string) -> { url: string, normalized: string }?,
+	repositories: () -> { { id: string, name: string, folder: string?, remote: string?, normalized: string? } },
+	repository: (name: string) -> string?,
+	write: (path: string, text: string) -> (),
+	remove: (path: string) -> (),
+	rename: (from: string, to: string) -> (),
+	mkdir: (path: string) -> (),
+}
+
+type HeikoHttp = {
+	request: (request: HttpRequest) -> (HttpResponse?, string?),
+}
+
+type HeikoTime = {
+	format: (at: number) -> string,
+	parse: (text: string) -> number?,
+	duration: (text: string) -> number?,
+}
+
+type HeikoDecide = {
+	ask: (request: DecideRequest) -> ({ [string]: any }?, number | string),
+	scores: (request: DecideRequest, ids: { string }) -> ({ number }?, number | string),
+	scores_all: (items: { { request: DecideRequest, ids: { string } } }) -> { { scores: { number }?, cost: number, error: string? } },
+}
+
+type CmdStore = {
+	get: (key: string) -> Command,
+	list: (prefix: string?) -> Command,
+	put: (key: string, value: any) -> Command,
+	delete: (key: string) -> Command,
+	commit: (spec: StoreCommitSpec) -> Command,
+}
+
+type HeikoCmd = {
+	store: CmdStore,
+	stores: (repo: string) -> CmdStore,
+	repos: () -> Command,
+	files: {
+		read: (path: string, opts: { bytes: boolean?, limit: number?, offset: number?, lossy: boolean? }?) -> Command,
+		list: (path: string) -> Command,
+		image: (path: string) -> Command,
+		frontmatter: (path: string) -> Command,
+		roots: () -> Command,
+		remote: (path: string) -> Command,
+		repositories: () -> Command,
+		repository: (name: string) -> Command,
+		write: (path: string, text: string) -> Command,
+		remove: (path: string) -> Command,
+		rename: (from: string, to: string) -> Command,
+		mkdir: (path: string) -> Command,
+	},
+	blobs: {
+		put_file: (path: string) -> Command,
+	},
+	time: {
+		["local"]: (at: number) -> Command,
+		format: (at: number) -> Command,
+		parse: (text: string) -> Command,
+		duration: (text: string) -> Command,
+	},
+	secrets: {
+		has: (name: string) -> Command,
+		forget: (name: string) -> Command,
+	},
+	http: {
+		request: (request: HttpRequest) -> Command,
+	},
+	decide: {
+		ask: (request: DecideRequest) -> Command,
+	},
+	transcript: () -> Command,
+	measure: (rewrite: { [string]: any }) -> Command,
+	archive: {
+		path: (kind: string?) -> Command,
+		write: (path: string, text: string) -> Command,
+	},
+	notice: (notice: { title: string, body: string? }) -> Command,
+	chats: {
+		wake: (run: string, text: string) -> Command,
+		start: (chat: { repo: string?, text: string }) -> Command,
+		steer: (chat: { run: string, text: string }) -> Command,
+	},
+	agents: {
+		overview: () -> Command,
+		notify: (args: { agent: string?, text: string }) -> Command,
+		asked: (args: { agent: string?, question: string }) -> Command,
+		ask: (args: { agent: string?, question: string, choices: { string }? }) -> Command,
+		waiting: (args: { agent: string? }?) -> Command,
+		hops_of: (input: string?) -> Command,
+		send: (args: { from: string?, to: string, text: string, hops: number? }) -> Command,
+		schedule: (args: { [string]: any }) -> Command,
+		scheduled: (args: { agent: string? }?) -> Command,
+		unschedule: (args: { agent: string?, name: string }) -> Command,
+		act: (action: any) -> Command,
+	},
+	allow: (ask: { title: string, text: string? }) -> Command,
+	ask: (form: { questions: { any } }) -> Command,
+	answer: (answer: { call: string, answers: any?, declined: boolean? }) -> Command,
+	interface: (action: string, args: { [string]: any }?) -> Command,
+	tool: (name: string, args: { [string]: any }?) -> Command,
+	infer: (request: InferRequest) -> Command,
+}
+
+type HeikoUiReceipt = {
+	count: (n: number, noun: string) -> ReceiptPart,
+	diff: (added: number, removed: number, new: boolean?) -> ReceiptPart,
+	stamp: (text: string, of: Ink?) -> ReceiptPart,
+	measure: (text: string) -> ReceiptPart,
+}
+
+type HeikoUiForm = {
+	code: (lang: string?, text: string, opts: { first_line: number? }?) -> StepForm,
+	matches: (lines: { { path: string?, number: number?, text: string?, matched: boolean?, spans: { { number } }? } }) -> StepForm,
+	diff: (text: string, path: string?) -> StepForm,
+	names: (names: { string | { text: string?, tone: Tone?, [number]: string } }, noun: string?) -> StepForm,
+	output: (lines: { string }) -> StepForm,
+	record: (pairs: { { key: string?, value: string?, [number]: string } }) -> StepForm,
+	tree: (node: UiPiece, opts: { folds: boolean? }?) -> StepForm,
+}
+
+type HeikoUi = {
+	text: (text: string) -> UiPiece,
+	rich: (text: string) -> UiPiece,
+	mono: (text: string) -> UiPiece,
+	badge: (text: string, of: Tone?) -> UiPiece,
+	rows: (rows: { { string } } | { [string]: any }) -> UiPiece,
+	list: (items: { UiChild }) -> UiPiece,
+	progress: (share: number, label: string?) -> UiPiece,
+	code: (lang: string?, text: string, opts: { first_line: number? }?) -> UiPiece,
+	toned: (text: string, of: Tone?, mono: boolean?) -> UiPiece,
+	stack: (children: { UiChild }) -> UiPiece,
+	line: (children: { UiChild }) -> UiPiece,
+	row: (children: { UiChild }) -> UiPiece,
+	button: (label: string, action: string, args: { [string]: any }?, kind: ButtonKind?, icon: string?, size: ButtonSize?, wide: boolean?, detail: string?) -> UiPiece,
+	gap: (size: GapSize?) -> UiPiece,
+	segments: (choices: { string | { label: string, value: any? } }, picked: any, action: string, args: { [string]: any }?) -> UiPiece,
+	qr: (text: string, opts: { size: number?, offset: boolean? }?) -> UiPiece,
+	switch: (label: string, detail: string?, on: boolean, action: string, args: { [string]: any }?) -> UiPiece,
+	markdown: (text: string) -> UiPiece,
+	icon: (name: string, of: Tone?) -> UiPiece,
+	pill: (text: string, of: Tone?) -> UiPiece,
+	heading: (text: string, of: Ink?) -> UiPiece,
+	title: (text: string, subtitle_or_opts: (string | { subtitle: string?, tone: Ink?, ink: Ink? })?, of: Ink?) -> UiPiece,
+	header: (title: string, opts: { meta: string?, actions: { UiChild }? }?) -> UiPiece,
+	marked: (text: string, spans: { { number } }?) -> UiPiece,
+	band: (children: { UiChild }) -> UiPiece,
+	rail: (children: { UiChild }) -> UiPiece,
+	ticks: (lit: number, total: number, of: Ink?, marked: { number }?, labels: { { at: number, text: string } }?) -> UiPiece,
+	mark: (state: MarkState, count: number?) -> UiPiece,
+	stamp: (label: string, of: Ink?) -> UiPiece,
+	square: (label: string, style: SquareStyle?, of: Ink?, action: string?, args: { [string]: any }?) -> UiPiece,
+	step: (step: { label: string?, tool: string?, kind: ToolKind?, subject: string?, receipt: string?, state: StepState? }) -> UiPiece,
+	slip: (text: string, of: Ink?, dashed: boolean?, opts: { page: string?, plugin: string?, params: { [string]: any }? }?) -> UiPiece,
+	figure: (text: string) -> UiPiece,
+	pips: (inks: { Ink }) -> UiPiece,
+	kanji: (text: string, of: Ink?) -> UiPiece,
+	table: (head: { string }, rows: { { UiChild } }, opts: { widths: { number }? }?) -> UiPiece,
+	scroll: (children: { UiChild }, height: number?) -> UiPiece,
+	section: (id: string, title: string, children: { UiChild }, opts: { open: boolean?, small: boolean?, lead: { UiChild }? }?) -> UiPiece,
+	input: (id: string, opts: { placeholder: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }?) -> UiPiece,
+	secret: (name: string, opts: { placeholder: string? }?) -> UiPiece,
+	keys: (id: string, keys: { string }, action: string, children: { UiChild }, opts: { through: { string }?, focus: number? }?) -> UiPiece,
+	card: (children: { UiChild }) -> UiPiece,
+	spacer: () -> UiPiece,
+	modal: (title: string, children: { UiChild }, opts: { dismiss: string? }?) -> UiPiece,
+	diff: (text: string, path: string?) -> UiPiece,
+	terminal: (id: string, text: string, opts: { cols: number?, rows: number?, live: boolean?, fold: boolean? }?) -> UiPiece,
+	ticker: (id: string, since: number, stopped: number?) -> UiPiece,
+	image: (blob: { id: string, [string]: any }, mime: string, repo: string, height: number?) -> UiPiece,
+	due: (id: string, at: number) -> UiPiece,
+	ago: (id: string, at: number) -> UiPiece,
+	graph: (nodes: { { id: string, label: string?, x: number?, y: number?, tone: Tone?, focus: boolean?, page: string?, params: { [string]: any }? } }, edges: { { string } }, height: number?) -> UiPiece,
+	board: (columns: { { id: string, title: string?, cards: { { id: string?, children: { UiChild }?, [number]: any } } } }, action: string) -> UiPiece,
+	tabs: (id: string, tabs: { { any } }) -> UiPiece,
+	rule: () -> UiPiece,
+	empty: (text: string) -> UiPiece,
+	link: (label: string, page: string, opts: { plugin: string?, params: { [string]: any }? }?) -> UiPiece,
+	toggle: (key: string, label: string?) -> UiPiece,
+	choice: (key: string, options: { string }, opts: { multi: boolean? }?) -> UiPiece,
+	field: (key: string, opts: { kind: ("text" | "number")?, placeholder: string? }?) -> UiPiece,
+	status: (text: string, detail: string?, of: Tone?) -> UiPiece,
+	receipt: HeikoUiReceipt,
+	form: HeikoUiForm,
+}
+
+type HeikoMachine = {
+	initial: { [string]: any },
+	tag: string,
+	strict: boolean,
+	fields: { [string]: { [string]: "required" | "optional" } },
+	on: { [string]: { [string]: (state: any, event: any) -> (any, { any }?) } },
+	shape: (self: HeikoMachine, state: any) -> (boolean, string?),
+	is: (self: HeikoMachine, state: any, tag: string) -> boolean,
+	tags: (self: HeikoMachine) -> { string },
+	events: (self: HeikoMachine) -> { string },
+	handles: (self: HeikoMachine, state: any, event: string) -> boolean,
+	step: (self: HeikoMachine, state: any, event: { event: string, [string]: any }) -> (any, { any }),
+}
+
+type HeikoMachineSpec = {
+	states: { [string]: { string } },
+	initial: { [string]: any },
+	on: { [string]: { [string]: (state: any, event: any) -> (any, { any }?) } },
+	effects: { string }?,
+	strict: boolean?,
+	tag: string?,
+}
+
+type Gen<T> = {
+	map: <U>(self: Gen<T>, f: (T) -> U) -> Gen<U>,
+	flatmap: <U>(self: Gen<T>, f: (T) -> Gen<U>) -> Gen<U>,
+	filter: (self: Gen<T>, keep: (T) -> boolean) -> Gen<T>,
+}
+
+type Draw = <T>(gen: Gen<T>) -> T
+
+type HeikoTestGen = {
+	integers: (opts: { min: number?, max: number? }?) -> Gen<number>,
+	floats: (opts: { min: number?, max: number? }?) -> Gen<number>,
+	booleans: (opts: { p: number? }?) -> Gen<boolean>,
+	text: (opts: { min: number?, max: number?, codec: string?, alphabet: string?, min_codepoint: number?, max_codepoint: number?, categories: { string }?, exclude_categories: { string }?, include_characters: string?, exclude_characters: string? }?) -> Gen<string>,
+	from_regex: (pattern: string, opts: { fullmatch: boolean? }?) -> Gen<string>,
+	just: <T>(value: T) -> Gen<T>,
+	sampled_from: <T>(values: { T }) -> Gen<T>,
+	one_of: <T>(gens: { Gen<T> }) -> Gen<T>,
+	optional: <T>(gen: Gen<T>) -> Gen<T?>,
+	lists: <T>(element: Gen<T>, opts: { min: number?, max: number?, unique: boolean? }?) -> Gen<{ T }>,
+	dicts: <K, V>(keys: Gen<K>, values: Gen<V>, opts: { min: number?, max: number? }?) -> Gen<{ [K]: V }>,
+	records: (fields: { [string]: Gen<any> }) -> Gen<{ [string]: any }>,
+	composite: <T>(build: (draw: Draw) -> T) -> Gen<T>,
+}
+
+type HeikoTestUi = {
+	walk: (tree: any, visit: (node: UiPiece) -> ()) -> (),
+	find: (tree: any, kind: string?, match: (string | (node: UiPiece) -> boolean)?) -> { UiPiece },
+	texts: (tree: any) -> { string },
+	has_text: (tree: any, needle: string) -> boolean,
+}
+
+type HeikoTest = {
+	case: (name: string, check: () -> ()) -> (),
+	fixture: (name: string, make: () -> any) -> (),
+	loop: (name: string, spec: { [string]: any }, check: (run: any) -> ()) -> (),
+	png: (width: number, height: number) -> { png: { width: number, height: number } },
+	bytes: (base64: string) -> { base64: string },
+	equal: (got: any, want: any, what: string?) -> (),
+	contains: (haystack: any, needle: string, what: string?) -> (),
+	starts_with: (text: any, prefix: string, what: string?) -> (),
+	ends_with: (text: any, suffix: string, what: string?) -> (),
+	errors: (fn: () -> ...any, pattern: string?, what: string?) -> string,
+	load: () -> { [string]: any },
+	normalize_remote: (url: string) -> string?,
+	run: (spec: { [string]: any }?) -> any,
+	agent: (spec: { [string]: any }?) -> any,
+	gen: HeikoTestGen,
+	ui: HeikoTestUi,
+	assume: (ok: boolean) -> (),
+	note: (text: string) -> (),
+	property: (name: string, check: (draw: Draw) -> (), opts: { cases: number?, reproduce: string? }?) -> (),
+	machine: (name: string, spec: { [string]: any }, opts: { cases: number?, reproduce: string? }?) -> (),
+	machine_of: (name: string, machine: HeikoMachine, spec: { [string]: any }?, opts: { cases: number?, reproduce: string? }?) -> (),
+	hooks: (name: string, spec: { [string]: any }, opts: { cases: number?, reproduce: string? }?) -> (),
+}
+
+type Heiko = {
+	plugin: (spec: { [string]: any }) -> { [string]: any },
+	agent: (spec: { [string]: any }) -> { [string]: any },
+	secret: (name: string, prefix: string?) -> SecretRef,
+	block: (reason: string) -> { decision: "block", reason: string },
+	rewrite_args: (args: { [string]: any }) -> { decision: "rewrite", args: { [string]: any } },
+	start: (plan: { context: { string }?, instructions: string?, effort: string?, input: string? }) -> { [string]: any },
+	fail: (why: string) -> { fail: string },
+	rewrite: (rewrite: { keep: { number }?, insert: { { before: number, text: string } }?, drops_conversation: boolean?, details: any?, drop_calls: { string }?, texts: { { index: number, text: string } }? }) -> { rewrite: { [string]: any } },
+	result: (text: string, options: { flag: boolean?, details: any? }?) -> { text: string, flag: boolean, details: any? },
+	effort: (level: string) -> { effort: string },
+	continue: (message: string) -> { decision: "continue", message: string },
+	reply: (text: string, data: any?) -> { heiko_reply: { text: string, data: any } },
+	machine: (spec: HeikoMachineSpec) -> HeikoMachine,
+	await: (command: Command) -> ...any,
+	try: (command: Command) -> (boolean, ...any),
+	all: (commands: { Command }) -> { AllReply },
+	give: (command: Command) -> (),
+	log: (text: any) -> (),
+	cmd: HeikoCmd,
+	ui: HeikoUi,
+	text: HeikoText,
+	count: HeikoCount,
+	values: HeikoValues,
+	store: HeikoStore,
+	files: HeikoFiles,
+	http: HeikoHttp,
+	time: HeikoTime,
+	decide: HeikoDecide,
+	infer: (request: InferRequest) -> InferEnvelope,
+	infer_all: (requests: { InferRequest }) -> { InferEnvelope },
+	now: (env: Env) -> number,
+	now_ms: (env: Env) -> number,
+	test: HeikoTest,
+}
+
+declare json: {
+	null: any,
+	encode: (value: any) -> string,
+	decode: (text: string) -> any,
+}
+
+declare function array<T>(list: { T }?): { T }

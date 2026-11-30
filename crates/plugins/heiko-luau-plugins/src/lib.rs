@@ -68,6 +68,10 @@ pub const HEIKO_TEST_MODULE: &str = include_str!("heiko_test.luau");
 /// `heiko_test` (`heiko_test_hegel`).
 pub const HEIKO_TEST_HEGEL_MODULE: &str = include_str!("heiko_test_hegel.luau");
 
+/// Luau type declarations (`heiko.d.luau`) for editor LSPs (`luau-lsp`) and
+/// plugin authors, printed or written by `heiko-plugin types`.
+pub const HEIKO_TYPES: &str = include_str!("heiko.d.luau");
+
 /// What a plugin may reach. The host refuses anything else.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Uses {
