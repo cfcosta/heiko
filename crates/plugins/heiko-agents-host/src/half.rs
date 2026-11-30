@@ -17,7 +17,7 @@ use heiko_ui_plugin::{
     RunCtx,
 };
 
-use crate::Agents;
+use crate::{Agents, agents::WeakAgents};
 
 /// heiko-agents on the host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -110,11 +110,185 @@ impl HostHalf for AgentsHost {
         host: &Agents,
         provide: &mut heiko_ui_plugin::services::Provide<'_>,
     ) {
+        // Offered weakly so sibling host halves (such as
+        // `heiko-luau-plugins-host`, which in turn provides `AGENT_POLICY`
+        // to `Agents`) never form a reference cycle past host drop.
         provide.offer(
             heiko_ui_plugin::services::names::AGENTS,
-            Arc::new(host.clone())
+            Arc::new(host.downgrade())
                 as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
         );
+    }
+}
+
+impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
+    fn overview<'a>(
+        &'a self,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
+        Box::pin(async move {
+            match self.upgrade() {
+                Some(agents) => {
+                    heiko_ui_plugin::agents::AgentsControl::overview(&agents)
+                        .await
+                }
+                None => Value::Null,
+            }
+        })
+    }
+
+    fn notify<'a>(
+        &'a self,
+        agent: &'a str,
+        text: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return Err("heiko is closing".into());
+            };
+            heiko_ui_plugin::agents::AgentsControl::notify(&agents, agent, text)
+                .await
+        })
+    }
+
+    fn asked<'a>(
+        &'a self,
+        agent: &'a str,
+        question: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let agents = self.upgrade()?;
+            heiko_ui_plugin::agents::AgentsControl::asked(
+                &agents, agent, question,
+            )
+            .await
+        })
+    }
+
+    fn ask<'a>(
+        &'a self,
+        agent: &'a str,
+        question: &'a str,
+        choices: Vec<String>,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return Err("heiko is closing".into());
+            };
+            heiko_ui_plugin::agents::AgentsControl::ask(
+                &agents, agent, question, choices,
+            )
+            .await
+        })
+    }
+
+    fn waiting<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
+        Box::pin(async move {
+            match self.upgrade() {
+                Some(agents) => {
+                    heiko_ui_plugin::agents::AgentsControl::waiting(
+                        &agents, agent,
+                    )
+                    .await
+                }
+                None => serde_json::json!([]),
+            }
+        })
+    }
+
+    fn hops_of<'a>(
+        &'a self,
+        input: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<u64, String>> {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return Err("heiko is closing".into());
+            };
+            heiko_ui_plugin::agents::AgentsControl::hops_of(&agents, input)
+                .await
+        })
+    }
+
+    fn send_message<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        text: &'a str,
+        hops: u64,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return Err("heiko is closing".into());
+            };
+            heiko_ui_plugin::agents::AgentsControl::send_message(
+                &agents, from, to, text, hops,
+            )
+            .await
+        })
+    }
+
+    fn schedule<'a>(
+        &'a self,
+        agent: &'a str,
+        plan: Value,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return Err("heiko is closing".into());
+            };
+            heiko_ui_plugin::agents::AgentsControl::schedule(
+                &agents, agent, plan,
+            )
+            .await
+        })
+    }
+
+    fn scheduled<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
+        Box::pin(async move {
+            match self.upgrade() {
+                Some(agents) => {
+                    heiko_ui_plugin::agents::AgentsControl::scheduled(
+                        &agents, agent,
+                    )
+                    .await
+                }
+                None => serde_json::json!({ "items": [] }),
+            }
+        })
+    }
+
+    fn unschedule<'a>(
+        &'a self,
+        agent: &'a str,
+        name: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, bool> {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return false;
+            };
+            heiko_ui_plugin::agents::AgentsControl::unschedule(
+                &agents, agent, name,
+            )
+            .await
+        })
+    }
+
+    fn act<'a>(
+        &'a self,
+        action: Value,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Option<Value>, String>>
+    {
+        Box::pin(async move {
+            let Some(agents) = self.upgrade() else {
+                return Err("heiko is closing".into());
+            };
+            heiko_ui_plugin::agents::AgentsControl::act(&agents, action).await
+        })
     }
 }
 

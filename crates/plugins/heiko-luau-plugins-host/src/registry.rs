@@ -236,14 +236,20 @@ impl PluginHost for Registry {
         let skills = cx.dir.join(heiko_ui_plugin::SHIPPED_SKILLS);
         tokio::task::spawn_blocking(move || crate::skill::install(&skills))
             .await??;
-        let refresher = cx.clone();
-        let reader = cx.clone();
+        let refresher = cx.refresher();
+        let saved = cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned();
         let registry = Self::at(
             cx.dir.join(ROOT),
             cx.plugin_dir(crate::NAME).join("allowed.json"),
-            move || refresher.refresh(),
+            move || refresher(),
         )
-        .with_settings(move || reader.settings(crate::NAME))
+        .with_settings(move || {
+            saved
+                .as_ref()
+                .and_then(|saved| saved.read(crate::NAME, None))
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or_default()
+        })
         .with_built_in(
             crate::built_in::loaded()
                 .await
@@ -268,10 +274,10 @@ impl PluginHost for Registry {
             None => registry,
         };
         // What draws from a store draws again once a hook wrote it.
-        let changer = cx.clone();
+        let changer = cx.refresher();
         let registry = registry.with_stores(Arc::new(
             crate::store::Stores::at(cx.plugin_dir(crate::NAME).join("stores"))
-                .with_changed(Arc::new(move || changer.refresh())),
+                .with_changed(changer),
         ));
         let registry =
             registry.with_blobs(cx.plugin_dir(crate::NAME).join("blobs"));

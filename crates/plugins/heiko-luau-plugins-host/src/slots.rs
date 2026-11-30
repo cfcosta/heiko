@@ -25,7 +25,7 @@ use heiko_ui_plugin::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    registry::Registry,
+    registry::{Registry, WeakRegistry},
     runtime::{Context, Hook},
 };
 
@@ -344,8 +344,10 @@ pub(crate) fn effort_for(
 
 /// `heiko.agent-policy` from the active plugin that fills it (ADR 0070): fails
 /// closed if no active plugin fills the slot or a hook errors, so daily token
-/// caps and hop guards are never bypassed silently.
-pub struct LuauAgentPolicy(pub Registry);
+/// caps and hop guards are never bypassed silently. Holds a [`WeakRegistry`]
+/// so services bound by sibling host halves (like `heiko-agents-host`) cannot
+/// form a reference cycle past host drop.
+pub(crate) struct LuauAgentPolicy(pub(crate) WeakRegistry);
 
 impl LuauAgentPolicy {
     async fn call_op(
@@ -353,14 +355,17 @@ impl LuauAgentPolicy {
         op: &str,
         input: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let active = self
+        let registry = self
             .0
+            .upgrade()
+            .ok_or_else(|| "heiko is closing".to_owned())?;
+        let active = registry
             .filler(heiko_ui_plugin::agent_policy::AGENT_POLICY.name())
             .await
             .ok_or_else(|| {
                 "no active plugin fills heiko.agent-policy".to_owned()
             })?;
-        let cx = context(&self.0, &active);
+        let cx = context(&registry, &active);
         let outcome = active
             .loaded
             .call(

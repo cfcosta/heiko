@@ -2142,6 +2142,20 @@ fn every_write_is_a_place_to_close() {
     }
 }
 
+/// The threads this process has, by comm name.
+fn thread_names() -> BTreeMap<String, usize> {
+    let mut out = BTreeMap::new();
+    for entry in std::fs::read_dir("/proc/self/task").unwrap() {
+        let entry = entry.unwrap();
+        let name = std::fs::read_to_string(entry.path().join("comm"))
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        *out.entry(name).or_default() += 1;
+    }
+    out
+}
+
 /// The threads this process has.
 fn threads() -> usize {
     std::fs::read_dir("/proc/self/task").unwrap().count()
@@ -2158,6 +2172,7 @@ fn closing_lets_go_of_what_heiko_opened() {
     let mut machine = Machine::new();
     machine.reopen();
     let before = threads();
+    let before_names = thread_names();
     for _ in 0..8 {
         machine.reopen();
     }
@@ -2170,5 +2185,9 @@ fn closing_lets_go_of_what_heiko_opened() {
         std::thread::sleep(std::time::Duration::from_millis(100));
         after = threads();
     }
-    assert!(after <= before + 4, "{before} threads, then {after}");
+    assert!(
+        after <= before + 4,
+        "{before} threads, then {after}\nbefore: {before_names:?}\nafter:  {:?}",
+        thread_names()
+    );
 }

@@ -1014,6 +1014,13 @@ impl HostCx {
         (self.push)(Push::Catalog);
     }
 
+    /// A lightweight callback that asks the interface to draw the catalog
+    /// again, without holding [`HostCx`] (its store or services) alive.
+    pub fn refresher(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let push = self.push.clone();
+        Arc::new(move || push(Push::Catalog))
+    }
+
     /// Opens `url` in the person's browser on the computer, as a sign-in
     /// that waits for the browser does.
     pub fn open_url(&self, url: impl Into<String>) {

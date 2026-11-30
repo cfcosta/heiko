@@ -1102,7 +1102,7 @@ impl Plugin for RunServers {
 
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
-        let refresher = cx.clone();
+        let refresher = cx.refresher();
         // Polls' tools and `mcp` triggers' resources share a host of
         // their own.
         let unattended = cx.unattended().cloned().unwrap_or_default();
@@ -1122,7 +1122,7 @@ impl PluginHost for Host {
         }
         Ok(
             Host::new(cx.runtime.clone(), cx.config_dir().map(Path::to_owned))
-                .with_refresh(Arc::new(move || refresher.refresh()))
+                .with_refresh(refresher)
                 .with_unattended(unattended),
         )
     }

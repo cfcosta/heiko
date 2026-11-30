@@ -273,7 +273,8 @@ impl HostHalf for LuauPluginsHost {
         };
         let dir = cx.plugin_dir(crate::NAME).join("jobs");
         let weak_registry = host.downgrade();
-        let host_cx = cx.clone();
+        let conversations = cx.conversations();
+        let refresh = cx.refresher();
         let task = cx.runtime.spawn(async move {
             let mut ran = std::collections::HashMap::new();
             let ticks = std::sync::Arc::new(crate::jobs::Ticks::default());
@@ -291,7 +292,7 @@ impl HostHalf for LuauPluginsHost {
                     let ticks = ticks.clone();
                     let reach = crate::runtime::JobRef {
                         stores: registry.stores(),
-                        conversations: host_cx.conversations(),
+                        conversations: conversations.clone(),
                     };
                     let id = format!("{}/{}", due.plugin, due.job);
                     if due.every < crate::jobs::TICK_UNDER {
@@ -303,7 +304,7 @@ impl HostHalf for LuauPluginsHost {
                             continue;
                         }
                         let going = going.clone();
-                        let refresh = host_cx.clone();
+                        let refresh = refresh.clone();
                         tokio::spawn(async move {
                             struct GoingGuard {
                                 going: std::sync::Arc<
@@ -336,7 +337,7 @@ impl HostHalf for LuauPluginsHost {
                                 // A tick is not one of the person's jobs,
                                 // whose end draws the interface again:
                                 // one that changed its state asks.
-                                Ok(true) => refresh.refresh(),
+                                Ok(true) => refresh(),
                                 Ok(false) => {}
                                 Err(error) => {
                                     eprintln!("{}: {error:#}", crate::NAME);
@@ -388,7 +389,9 @@ impl HostHalf for LuauPluginsHost {
         );
         services.offer(
             heiko_ui_plugin::services::names::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.clone()))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy(
+                host.downgrade(),
+            ))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
@@ -425,7 +428,9 @@ impl HostHalf for LuauPluginsHost {
         );
         fills.fill(
             &heiko_ui_plugin::agent_policy::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.clone()))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy(
+                host.downgrade(),
+            ))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,

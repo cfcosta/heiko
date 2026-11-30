@@ -123,6 +123,18 @@ impl Drop for BackgroundTasks {
 #[derive(Clone)]
 pub struct Agents(Arc<Inner>);
 
+/// A weak handle to [`Agents`] for services and registries that must not
+/// outlive the host (keeping `HostEnv`'s `HostCx` and SQLite store alive in
+/// a reference cycle).
+#[derive(Clone)]
+pub(crate) struct WeakAgents(std::sync::Weak<Inner>);
+
+impl WeakAgents {
+    pub(crate) fn upgrade(&self) -> Option<Agents> {
+        self.0.upgrade().map(Agents)
+    }
+}
+
 struct Inner {
     /// Where the agents' repositories are: one directory each.
     root: PathBuf,
@@ -175,9 +187,11 @@ impl PluginHost for Agents {
             bwrap,
         );
         // Its repositories' MCP servers connect without the person and
-        // start only in its sandbox (ADR 0037).
+        // start only in its sandbox (ADR 0037). Offered weakly so
+        // `HostCx::unattended` does not form a reference cycle with
+        // `HostEnv`'s `HostCx`.
         if let Some(unattended) = cx.unattended() {
-            unattended.offer(Arc::new(agents.clone()));
+            unattended.offer(Arc::new(agents.downgrade()));
         }
         let watcher = agents.registry().clone();
         let watcher_task = cx.runtime.spawn(async move { watcher.watch().await });
@@ -219,7 +233,20 @@ impl heiko_ui_plugin::UnattendedSource for Agents {
     }
 }
 
+impl heiko_ui_plugin::UnattendedSource for WeakAgents {
+    fn unattended(
+        &self,
+        checkout: &std::path::Path,
+    ) -> Option<heiko_ui_plugin::UnattendedRepo> {
+        self.upgrade()?.unattended(checkout)
+    }
+}
+
 impl Agents {
+    pub(crate) fn downgrade(&self) -> WeakAgents {
+        WeakAgents(Arc::downgrade(&self.0))
+    }
+
     /// Binds services provided by other plugins once `HostHalf::provide`
     /// has run (`HostHalf::resume`).
     pub(crate) fn bind(&self, cx: &HostCx) {
