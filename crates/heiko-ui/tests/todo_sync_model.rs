@@ -58,11 +58,11 @@ impl Board {
             .join("plugins")
             .join(LUAU)
             .join("stores")
-            .join(heiko_luau_plugins::names::TODO)
+            .join(heiko_luau_plugins::names::ISSUES)
             .join(format!("{REPO}.db"));
         let store =
             Arc::new(block_on_io(Kv::open(&path, Fuse::never())).unwrap());
-        let ids: Vec<String> = (1..=3).map(|n| format!("td-000{n}")).collect();
+        let ids: Vec<String> = (1..=3).map(|n| format!("is-000{n}")).collect();
         block_on_io(async {
             let mut session = store.session().await;
             for id in &ids {
@@ -100,7 +100,7 @@ impl Board {
     /// button or drag does.
     fn act(&mut self, who: Who, action: &str, args: Value) {
         let act = json!({
-            "act": "repo_action", "plugin": heiko_luau_plugins::names::TODO, "repo": REPO,
+            "act": "repo_action", "plugin": heiko_luau_plugins::names::ISSUES, "repo": REPO,
             "action": action, "args": args,
         });
         let device = self.net.device(who);
@@ -264,7 +264,7 @@ impl Board {
         device.workspace.update(&mut device.cx, |ws, cx| {
             ws.set_plugin_ui(
                 LUAU,
-                heiko_ui_plugin::tree::open_key("heiko-todo/todo-band"),
+                heiko_ui_plugin::tree::open_key("heiko-issues/issues-band"),
                 Some(json!(open)),
                 cx,
             )

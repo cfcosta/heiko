@@ -92,14 +92,14 @@ impl Step {
                 if let Some(parent) = parent {
                     args["parent"] = json!(parent);
                 }
-                tool("todo_create", args)
+                tool("issue_create", args)
             }
             Op::Priority { id, priority } => tool(
-                "todo_update",
+                "issue_update",
                 json!({ "id": id, "priority": format!("P{priority}") }),
             ),
             Op::Status { id, status } => {
-                tool("todo_update", json!({ "id": id, "status": status }))
+                tool("issue_update", json!({ "id": id, "status": status }))
             }
             Op::Link {
                 id,
@@ -107,32 +107,32 @@ impl Step {
                 on,
                 remove,
             } => tool(
-                "todo_link",
+                "issue_link",
                 json!({ "id": id, "kind": kind, "on": on, "remove": remove }),
             ),
-            Op::Claim { id } => tool("todo_claim", json!({ "id": id })),
+            Op::Claim { id } => tool("issue_claim", json!({ "id": id })),
             Op::RunEnd => (
                 Hook::RunEnd,
                 json!({ "stop": "Done", "text": "", "turns": 1, "cost": 0 }),
             ),
             Op::Check { id, at } => {
-                tool("todo_check", json!({ "id": id, "criterion": at }))
+                tool("issue_check", json!({ "id": id, "criterion": at }))
             }
             Op::Comment { id, text } => {
-                tool("todo_comment", json!({ "id": id, "text": text }))
+                tool("issue_comment", json!({ "id": id, "text": text }))
             }
             Op::Close { id, reason } => {
-                tool("todo_close", json!({ "id": id, "reason": reason }))
+                tool("issue_close", json!({ "id": id, "reason": reason }))
             }
             Op::Reopen { id } => {
-                tool("todo_close", json!({ "id": id, "reopen": true }))
+                tool("issue_close", json!({ "id": id, "reopen": true }))
             }
             Op::Defer { id, until } => {
                 let mut args = json!({ "id": id });
                 if let Some(at) = until {
                     args["until"] = json!(at);
                 }
-                tool("todo_defer", args)
+                tool("issue_defer", args)
             }
             Op::Delete { id } => {
                 (Hook::Action("undo".into()), json!({ "forget": id }))
@@ -297,7 +297,7 @@ impl Store {
                             &answer.as_ref().map_err(|_| ())?["issue"]["id"],
                         )
                         .to_owned();
-                        if !id.starts_with("td-") || self.taken(&id) {
+                        if !id.starts_with("is-") || self.taken(&id) {
                             panic!(
                                 "a new issue's id {id} is taken, or not one"
                             );
@@ -484,7 +484,7 @@ pub fn draw_step(tc: &TestCase, model: &Store, now: &mut i64) -> Step {
     let run = tc.draw(gs::sampled_from(RUNS.to_vec())).to_owned();
     let mut ids: Vec<String> = model.issues.keys().cloned().collect();
     // Now and then an id there is no issue for.
-    ids.push("td-none".into());
+    ids.push("is-none".into());
     let id = || tc.draw(gs::sampled_from(ids.clone()));
     let op = match tc.draw(gs::integers::<u8>().max_value(13)) {
         0..=2 => {

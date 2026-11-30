@@ -1,7 +1,8 @@
-//! Every `todo_*` tool's schema is one a provider takes (ADR 0048, "6.
-//! Oracles"): made strict, each object is closed and fully required, and
-//! drawn arguments the schema accepts, filled in with nulls, the strict
-//! one accepts too. So no run is refused for a schema this plugin added.
+//! Every `heiko-issues` and `heiko-todo` tool's schema is one a provider
+//! takes (ADR 0048, "6. Oracles"): made strict, each object is closed and
+//! fully required, and drawn arguments the schema accepts, filled in with
+//! nulls, the strict one accepts too. So no run is refused for a schema
+//! either plugin added.
 
 #![allow(
     clippy::disallowed_methods,
@@ -123,19 +124,27 @@ fn with_nulls(schema: &Value, value: &Value) -> Value {
 
 #[test]
 fn every_tool_is_named_for_the_plugin_and_has_a_strict_schema() {
-    let tools = Plugin::new().tools();
-    assert_eq!(tools.len(), 14, "beads' tool set and steps");
-    for tool in tools {
-        assert!(tool.name.starts_with("todo_"), "{}", tool.name);
+    let issues = Plugin::named(heiko_luau_plugins::names::ISSUES).tools();
+    assert_eq!(issues.len(), 13, "13 project issue_* tools");
+    for tool in &issues {
+        assert!(tool.name.starts_with("issue_"), "{}", tool.name);
         let strict = to_strict(&tool.parameters)
             .unwrap_or_else(|why| panic!("{}: {why:?}", tool.name));
         closed_and_required(&strict);
     }
+
+    let todo = Plugin::named(heiko_luau_plugins::names::TODO).tools();
+    assert_eq!(todo.len(), 1, "1 chat-local todo_write tool");
+    assert_eq!(todo[0].name, "todo_write");
+    let strict = to_strict(&todo[0].parameters)
+        .unwrap_or_else(|why| panic!("{}: {why:?}", todo[0].name));
+    closed_and_required(&strict);
 }
 
 #[hegel::test(test_cases = 300)]
 fn what_a_schema_takes_its_strict_form_takes(tc: TestCase) {
-    let tools = Plugin::new().tools();
+    let mut tools = Plugin::named(heiko_luau_plugins::names::ISSUES).tools();
+    tools.extend(Plugin::named(heiko_luau_plugins::names::TODO).tools());
     let at: usize = tc.draw(gs::integers().max_value(tools.len() - 1));
     let tool = &tools[at];
     let args = draw(&tc, &tool.parameters);

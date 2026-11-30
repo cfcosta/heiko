@@ -30,7 +30,7 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
     let fuse = Fuse::after(writes);
     let stores = Stores::at(dir.path().to_owned()).with_fuse(fuse.clone());
     let store =
-        block_on_io(stores.of(heiko_luau_plugins::names::TODO, "home")).unwrap();
+        block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home")).unwrap();
     let mut model = Store::default();
     for step in steps {
         let (hook, input) = step.call();
@@ -58,7 +58,7 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
     for _ in 0..2 {
         let stores = Stores::at(dir.path().to_owned());
         let store =
-            block_on_io(stores.of(heiko_luau_plugins::names::TODO, "home"))
+            block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home"))
                 .unwrap();
         let (issues, retired) = block_on_io(kept(&store));
         assert_eq!(issues, model.issues, "what heiko found as it started");
@@ -88,7 +88,7 @@ fn steps(tc: &TestCase, n: usize) -> Vec<Step> {
     let store = Arc::new(
         block_on_io(
             Stores::at(dir.path().to_owned())
-                .of(heiko_luau_plugins::names::TODO, "home"),
+                .of(heiko_luau_plugins::names::ISSUES, "home"),
         )
         .unwrap(),
     );
@@ -135,7 +135,7 @@ fn every_write_is_a_place_to_close() {
     let dir = tempfile::tempdir().unwrap();
     let store = block_on_io(
         Stores::at(dir.path().to_owned())
-            .of(heiko_luau_plugins::names::TODO, "home"),
+            .of(heiko_luau_plugins::names::ISSUES, "home"),
     )
     .unwrap();
     let create = |now: i64, title: &str, kind: &str| {

@@ -1939,7 +1939,8 @@ fn memory_calls(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
 }
 
 /// heiko-agent's main chat after it filed an issue, claimed it and wrote
-/// its steps: heiko-todo's one note, and the steps over the composer.
+/// its steps: heiko-issues' note and held issue, and heiko-todo's steps
+/// over the composer.
 fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
@@ -1947,11 +1948,11 @@ fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     // id.
     let calls = [
         (
-            "todo_create",
+            "issue_create",
             serde_json::json!({ "title": "Honor retry-after on 429 and 503" }),
         ),
-        ("todo_claim", serde_json::json!({ "id": "td-0cad" })),
-        ("todo_steps", serde_json::json!({})),
+        ("issue_claim", serde_json::json!({ "id": "is-0cad" })),
+        ("todo_write", serde_json::json!({})),
     ];
     for (n, (tool, args)) in calls.into_iter().enumerate() {
         let call = format!("call_todo_{}", n + 1);
@@ -1978,17 +1979,21 @@ fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
             cx,
         );
     }
-    let fixture = crate::luau_fixture(heiko_luau_plugins::names::TODO, "note");
-    for body in crate::luau_records_of(heiko_luau_plugins::names::TODO, &fixture)
-    {
-        workspace.apply(
-            HostUpdate::PluginFold {
-                run: run.clone(),
-                plugin: heiko_luau_plugins::NAME.into(),
-                body,
-            },
-            cx,
-        );
+    for plugin in [
+        heiko_luau_plugins::names::ISSUES,
+        heiko_luau_plugins::names::TODO,
+    ] {
+        let fixture = crate::luau_fixture(plugin, "note");
+        for body in crate::luau_records_of(plugin, &fixture) {
+            workspace.apply(
+                HostUpdate::PluginFold {
+                    run: run.clone(),
+                    plugin: heiko_luau_plugins::NAME.into(),
+                    body,
+                },
+                cx,
+            );
+        }
     }
 }
 

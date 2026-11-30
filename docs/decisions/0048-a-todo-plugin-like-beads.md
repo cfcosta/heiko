@@ -506,6 +506,25 @@ showed a better way, or where the kernel had no piece for it:
 - **Modules.** A Luau plugin's `lib/` modules may require each other,
   out of a cycle; heiko-todo's are `graph`, `issues`, `beads`, `time` and
   `steps`.
+- **Split into `heiko-issues` and `heiko-todo`.** To keep repository-wide
+  persistent issues distinct from a chat's own ephemeral checklist, the
+  original combined plugin was split cleanly into two built-in plugins:
+  - `heiko-issues`: the 13 beads-style project issue tools (`issue_ready`,
+    `issue_list`, `issue_show`, `issue_search`, `issue_create`,
+    `issue_update`, `issue_claim`, `issue_check`, `issue_link`,
+    `issue_comment`, `issue_close`, `issue_defer`, `issue_dispatch`),
+    `is-` issue identifiers, repository store & chat-dispatch permissions,
+    the **Issues** sidebar nav and board/list/graph/beads page, Home
+    "Ready to pick up" list, and the claimed-issue composer band
+    (`issues-band`).
+  - `heiko-todo`: the single `todo_write` tool for each chat's ephemeral
+    checklist, its composer band (`todo-band`), run header `doing` line,
+    and folded transcript step summary, reaching nothing past per-run
+    state (zero store/chat permissions).
+  Cross-plugin coupling (`promote` button / `issue_create.step` and
+  appending unfinished chat steps to `run_end` release comments) was
+  removed so each plugin can be toggled independently and their bands
+  stack cleanly above the composer.
 - **Tests.** Every layer above landed: the graph laws, the store and
   crash models, the claims and dispatch model in the real host
   (`crates/heiko-ui/tests/todo_model.rs`), the board sync model

@@ -4,6 +4,7 @@
 plugins = [
   "heiko-orchestrate",
   "heiko-agents-file",
+  "heiko-issues",
   "heiko-todo",
   "heiko-titles",
   "heiko-suggestions",

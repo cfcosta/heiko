@@ -1,13 +1,13 @@
-//! heiko-todo in the real host (ADR 0048, "3. Claims and runs" and "4.
-//! Dispatch"): the computer's window over the host, with every plugin's
-//! host half, a phone, and a model that answers only when the test says,
-//! so runs stay live as long as it wants. Runs claim, hold several
-//! claims, set steps, end, are stopped, ask to hand an issue on; heiko
-//! closes and starts again.
+//! heiko-issues (and heiko-todo) in the real host (ADR 0048, "3. Claims
+//! and runs" and "4. Dispatch"): the computer's window over the host,
+//! with every plugin's host half, a phone, and a model that answers only
+//! when the test says, so runs stay live as long as it wants. Runs claim,
+//! hold several claims, set steps, end, are stopped, ask to hand an issue
+//! on; heiko closes and starts again.
 //!
 //! - Every claim is held by a run going on, and an issue by one at most.
-//! - When a claim ends, its issue is open again, with a comment holding
-//!   the run's steps not done.
+//! - When a claim ends, its issue is open again, with a comment naming
+//!   the run.
 //! - Claims are linearizable: of runs claiming one issue at once, one
 //!   wins, whichever order the store took them in.
 //! - After a restart, the claims of the runs it cut off are ended.
@@ -54,8 +54,6 @@ struct Todo {
     chats: Vec<Chat>,
     /// Who holds each issue, as the model has it.
     claims: BTreeMap<String, RunId>,
-    /// The steps each chat set last.
-    steps: BTreeMap<RunId, Vec<String>>,
     next: usize,
     /// The issues handed on once: a chat started on one is told apart
     /// by its first message.
@@ -80,12 +78,12 @@ impl Todo {
             .join("plugins")
             .join(LUAU)
             .join("stores")
-            .join(heiko_luau_plugins::names::TODO)
+            .join(heiko_luau_plugins::names::ISSUES)
             .join(format!("{REPO}.db"));
         let store =
             Arc::new(block_on_io(Kv::open(&path, Fuse::never())).unwrap());
         let issues: Vec<String> =
-            (1..=3).map(|n| format!("td-000{n}")).collect();
+            (1..=3).map(|n| format!("is-000{n}")).collect();
         block_on_io(async {
             let mut session = store.session().await;
             for id in &issues {
@@ -99,7 +97,6 @@ impl Todo {
             issues,
             chats: Vec::new(),
             claims: BTreeMap::new(),
-            steps: BTreeMap::new(),
             next: 0,
             dispatched: Vec::new(),
         }
@@ -153,7 +150,7 @@ impl Todo {
         })
     }
 
-    /// The id of the `todo_dispatch` call of `run` that waits for the
+    /// The id of the `issue_dispatch` call of `run` that waits for the
     /// person, once its Allow card shows: the run's state holds the ask.
     /// The card runs before that, while the tool's hook does, and an
     /// answer then finds nothing to take.
@@ -185,7 +182,7 @@ impl Todo {
                 let asks = &view.plugin_states.get(LUAU)?.json()["asks"];
                 view.items.iter().rev().find_map(|item| match item {
                     Item::Tool(card)
-                        if card.tool == "todo_dispatch"
+                        if card.tool == "issue_dispatch"
                             && matches!(card.state, ToolState::Running)
                             && asks[&card.call_id]["outcome"] == "waiting" =>
                     {
@@ -222,7 +219,7 @@ impl Todo {
     }
 
     /// What ending `run`'s claims leaves: each issue open, not held, with
-    /// a comment naming the run and the steps it left.
+    /// a comment naming the run.
     fn ended(&mut self, run: &RunId) {
         let held: Vec<String> = self
             .claims
@@ -242,14 +239,7 @@ impl Todo {
                 .unwrap_or_default()
                 .to_owned();
             assert!(last.contains(run.0.as_ref()), "{id}: {last}");
-            for step in self.steps.get(run).into_iter().flatten() {
-                assert!(
-                    last.contains(&format!("- {step}")),
-                    "{id} keeps {step}: {last}"
-                );
-            }
         }
-        self.steps.remove(run);
     }
 
     fn check(&mut self) {
@@ -312,13 +302,13 @@ impl Todo {
         self.answer(
             &chat,
             Reply::Tool {
-                name: "todo_claim".into(),
+                name: "issue_claim".into(),
                 args: json!({ "id": id }),
             },
         );
         self.net.host_settles();
         let free = !self.claims.contains_key(&id);
-        let (_, failed) = self.last_call(&chat.run, "todo_claim").unwrap();
+        let (_, failed) = self.last_call(&chat.run, "issue_claim").unwrap();
         match self.claims.get(&id) {
             None => {
                 assert_eq!(
@@ -358,7 +348,7 @@ impl Todo {
             self.answer(
                 chat,
                 Reply::Tool {
-                    name: "todo_claim".into(),
+                    name: "issue_claim".into(),
                     args: json!({ "id": id }),
                 },
             );
@@ -369,7 +359,7 @@ impl Todo {
         let holder = kept[&id]["claim"].as_str().map(|run| RunId(run.into()));
         let mut won = Vec::new();
         for chat in &contenders {
-            let (_, failed) = self.last_call(&chat.run, "todo_claim").unwrap();
+            let (_, failed) = self.last_call(&chat.run, "issue_claim").unwrap();
             if failed.is_none() {
                 won.push(chat.run.clone());
             }
@@ -414,12 +404,13 @@ impl Todo {
         self.answer(
             &chat,
             Reply::Tool {
-                name: "todo_steps".into(),
+                name: "todo_write".into(),
                 args,
             },
         );
         self.net.host_settles();
-        self.steps.insert(chat.run.clone(), steps);
+        let (_, failed) = self.last_call(&chat.run, "todo_write").unwrap();
+        assert_eq!(failed, None, "{} could not write steps", chat.mark);
         self.check();
     }
 
@@ -459,10 +450,6 @@ impl Todo {
     fn restart(&mut self, _tc: TestCase) {
         self.net.restart();
         let cut: Vec<Chat> = std::mem::take(&mut self.chats);
-        for chat in &cut {
-            // Cut off mid-turn: heiko says so, with no steps it was told.
-            self.steps.remove(&chat.run);
-        }
         for chat in &cut {
             let held: Vec<String> = self
                 .claims
@@ -506,7 +493,7 @@ impl Todo {
         self.answer(
             &chat,
             Reply::Tool {
-                name: "todo_dispatch".into(),
+                name: "issue_dispatch".into(),
                 args: json!({ "id": id }),
             },
         );

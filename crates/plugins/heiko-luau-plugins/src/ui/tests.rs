@@ -42,7 +42,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
             window: None,
         },
         call_id: "c1".into(),
-        tool: "todo_dispatch".into(),
+        tool: "issue_dispatch".into(),
         keys: Vec::new(),
         data: Default::default(),
         summary: String::new(),

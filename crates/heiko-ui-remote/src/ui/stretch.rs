@@ -259,7 +259,7 @@ mod tests {
     /// by name.
     #[test]
     fn a_calls_kind_is_its_results_or_its_names() {
-        let Item::Tool(mut card) = done("todo_create") else {
+        let Item::Tool(mut card) = done("issue_create") else {
             unreachable!()
         };
         assert_eq!(kind(&card), None);

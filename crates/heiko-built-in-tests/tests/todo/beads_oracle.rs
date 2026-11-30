@@ -72,7 +72,7 @@ fn beads_finds_the_same_ready_and_blocked(tc: TestCase) {
     .into_iter()
     .collect();
     let dir = tempfile::tempdir().unwrap();
-    br(dir.path(), &["init", "--prefix", "td"]);
+    br(dir.path(), &["init", "--prefix", "is"]);
     let file = dir.path().join("issues.jsonl");
     std::fs::write(&file, text.as_str().unwrap()).unwrap();
     br(dir.path(), &["import", "-i", file.to_str().unwrap()]);

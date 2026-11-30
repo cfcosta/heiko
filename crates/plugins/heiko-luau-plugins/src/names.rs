@@ -12,6 +12,7 @@ pub const CONSTITUTION: &str = "heiko-constitution";
 pub const FAST_COMPACTION: &str = "heiko-fast-compaction";
 pub const GITHUB: &str = "heiko-github";
 pub const GOAL: &str = "heiko-goal";
+pub const ISSUES: &str = "heiko-issues";
 pub const MEMORY: &str = "heiko-memory";
 pub const NOTIFY: &str = "heiko-notify";
 pub const ORCHESTRATE: &str = "heiko-orchestrate";

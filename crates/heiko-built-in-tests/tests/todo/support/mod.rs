@@ -184,7 +184,7 @@ pub fn graph(tc: &TestCase, most: usize) -> Model {
     let n: usize = tc.draw(gs::integers().min_value(1).max_value(most));
     let mut model = Model::default();
     for at in 0..n {
-        let id = format!("td-{at:04x}");
+        let id = format!("is-{at:04x}");
         let kind = tc.draw(gs::sampled_from(TYPES.to_vec()));
         let status = tc.draw(gs::sampled_from(STATUSES.to_vec()));
         let deferred = status == "deferred" && tc.draw(gs::booleans());
@@ -229,7 +229,7 @@ pub struct Luau {
 impl Luau {
     pub fn new() -> Self {
         let files = heiko_luau_plugins_host::built_in::files(
-            heiko_luau_plugins::names::TODO,
+            heiko_luau_plugins::names::ISSUES,
         )
         .unwrap();
         Self {
@@ -248,7 +248,7 @@ impl Luau {
             long_string(&input.to_string())
         );
         block_on_io(evaluate(
-            heiko_luau_plugins::names::TODO,
+            heiko_luau_plugins::names::ISSUES,
             self.modules.clone(),
             script,
             Duration::from_secs(10),
@@ -282,14 +282,14 @@ pub struct Plugin {
 
 impl Plugin {
     pub fn new() -> Self {
-        let files = heiko_luau_plugins_host::built_in::files(
-            heiko_luau_plugins::names::TODO,
-        )
-        .unwrap();
+        Self::named(heiko_luau_plugins::names::ISSUES)
+    }
+
+    pub fn named(name: &str) -> Self {
+        let files = heiko_luau_plugins_host::built_in::files(name).unwrap();
         Self {
             loaded: block_on_io(heiko_luau_plugins_host::runtime::load(
-                heiko_luau_plugins::names::TODO,
-                files,
+                name, files,
             ))
             .unwrap(),
         }
