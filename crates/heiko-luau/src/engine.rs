@@ -1709,6 +1709,40 @@ const MAX_PARALLEL: usize = 64;
 /// `map(...)`'s upper concurrency bound.
 const MAX_PARALLEL_CONCURRENCY: usize = 32;
 
+/// Runs `items` as concurrent Luau threads bounded by `concurrency`, returning
+/// each thread's result in original input order.
+async fn run_threads<T>(
+    lua: &Lua,
+    state: &Arc<State>,
+    items: Vec<(usize, Function, T)>,
+    concurrency: usize,
+) -> mlua::Result<Vec<mlua::Result<MultiValue>>>
+where
+    T: mlua::IntoLuaMulti,
+{
+    let count = items.len();
+    let tasks = stream::iter(items.into_iter().map(|(index, function, args)| {
+        let lua = lua.clone();
+        let state = Arc::clone(state);
+        async move {
+            let thread = lua.create_thread(function)?;
+            state.own(&thread);
+            let result = thread.clone().into_async::<MultiValue>(args)?.await;
+            state.disown(&thread);
+            Ok::<_, mlua::Error>((index, result))
+        }
+    }))
+    .buffer_unordered(concurrency);
+    futures_util::pin_mut!(tasks);
+    let mut settled: Vec<Option<mlua::Result<MultiValue>>> =
+        (0..count).map(|_| None).collect();
+    while let Some(step) = tasks.next().await {
+        let (index, result) = step?;
+        settled[index] = Some(result);
+    }
+    Ok(settled.into_iter().flatten().collect())
+}
+
 /// Runs `functions` as threads with bounded concurrency and waits for all of
 /// them, preserving argument order. `Ok(Err(message))` when an argument is
 /// not a function or the count exceeds [`MAX_PARALLEL`].
@@ -1732,30 +1766,11 @@ async fn run_parallel(
                 type_name(&value)
             )));
         };
-        callbacks.push((i, function));
+        callbacks.push((i, function, ()));
     }
-    let mut settled: Vec<Option<mlua::Result<MultiValue>>> =
-        (0..count).map(|_| None).collect();
-    let tasks = futures_util::stream::iter(callbacks.into_iter().map(
-        |(index, function)| {
-            let lua = lua.clone();
-            let state = Arc::clone(state);
-            async move {
-                let thread = lua.create_thread(function)?;
-                state.own(&thread);
-                let result = thread.clone().into_async::<MultiValue>(())?.await;
-                state.disown(&thread);
-                Ok::<_, mlua::Error>((index, result))
-            }
-        },
+    Ok(Ok(
+        run_threads(lua, state, callbacks, MAX_PARALLEL_CONCURRENCY).await?,
     ))
-    .buffer_unordered(MAX_PARALLEL_CONCURRENCY);
-    futures_util::pin_mut!(tasks);
-    while let Some(step) = tasks.next().await {
-        let (index, result) = step?;
-        settled[index] = Some(result);
-    }
-    Ok(Ok(settled.into_iter().flatten().collect()))
 }
 
 /// Maps a dense, marked array with at most `concurrency` running callbacks.
@@ -1825,30 +1840,14 @@ async fn run_map(
         values.push(item);
     }
 
-    let callbacks =
-        stream::iter(values.into_iter().enumerate().map(|(index, item)| {
-            let callback = callback.clone();
-            let state = Arc::clone(state);
-            async move {
-                let thread = lua.create_thread(callback)?;
-                state.own(&thread);
-                let result = thread
-                    .clone()
-                    .into_async::<MultiValue>((item, index + 1))?
-                    .await;
-                state.disown(&thread);
-                Ok::<_, mlua::Error>((index, result))
-            }
-        }))
-        .buffer_unordered(concurrency);
-    futures_util::pin_mut!(callbacks);
-    let mut settled = vec![None; count];
-    while let Some(result) = callbacks.next().await {
-        let (index, result) = result?;
-        settled[index] = Some(result);
-    }
+    let items: Vec<_> = values
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| (index, callback.clone(), (item, index + 1)))
+        .collect();
+    let settled = run_threads(lua, state, items, concurrency).await?;
     let list = lua.create_table_with_capacity(count, 0)?;
-    for result in settled.into_iter().flatten() {
+    for result in settled {
         let entry = lua.create_table()?;
         match result {
             Ok(mut returned) => {

@@ -1058,10 +1058,17 @@ impl ProjectRepo {
     /// starts on that parent's parent instead, with the turn's files.
     /// Opens the workspace as it is if it exists already, its Git
     /// worktree made whole first (`Self::link_worktree`).
-    pub fn add_workspace_from_snapshot(
+    /// Shared workspace creation lifecycle: opens an existing workspace (healing
+    /// its Git worktree), or creates a new workspace directory, runs `make_wc`
+    /// inside a jj transaction to produce the working-copy commit, commits and
+    /// checks out via reflinks, and opens the new [`Vcs`].
+    fn create_workspace(
         &self,
         name: &str,
-        snapshot: &str,
+        make_wc: impl FnOnce(
+            &Arc<ReadonlyRepo>,
+            &mut jj_lib::transaction::Transaction,
+        ) -> Result<Commit, VcsError>,
     ) -> Result<Vcs, VcsError> {
         let dir = self.workspace_dir(name);
         if crate::workspace_init::is_made(&dir) {
@@ -1077,69 +1084,15 @@ impl ProjectRepo {
         let git = lock.git()?;
         let main = self.main()?;
         let repo = self.load_to_write(&git)?;
+        // Before the workspace, as `jj workspace add` makes it, so the
+        // operation that adds it points the worktree's `HEAD` at `wc`.
         crate::worktree::link(&self.git_dir(), &dir, name, None)?;
         let begun =
             crate::workspace_init::begin_workspace(&dir, main.repo_path())
                 .map_err(VcsError::AddWorkspace)?;
-        let turn = commit(&repo, snapshot)?;
-        let then = turn.parent_ids().first().ok_or(VcsError::NoParent)?;
-        let mut then = repo.store().get_commit(then)?;
-        // An undo can take the parent's change back into a run's `@`, or
-        // abandon it. The fork must not stand on another workspace's
-        // working copy, so it starts on the nearest ancestor that is not
-        // one, with the turn's files: an undone commit's description is
-        // not the fork's. An abandoned parent is stood on as it was,
-        // unless its own parent's change is a working copy: the hidden
-        // commit would bring that change back beside the working copy,
-        // and the next snapshot would leave the fork stale.
-        let working_copies: Vec<&CommitId> =
-            repo.view().wc_commit_ids().values().collect();
-        let is_wc = |commit: &Commit| -> Result<bool, VcsError> {
-            Ok(visible(repo.as_ref(), commit)?
-                .is_some_and(|now| working_copies.contains(&now.id())))
-        };
-        let now = loop {
-            let up = |then: &Commit| -> Result<Commit, VcsError> {
-                let up = then.parent_ids().first().ok_or(VcsError::NoParent)?;
-                Ok(repo.store().get_commit(up)?)
-            };
-            match visible(repo.as_ref(), &then)? {
-                Some(now) if !working_copies.contains(&now.id()) => break now,
-                Some(_) => then = up(&then)?,
-                None => {
-                    let parent = up(&then)?;
-                    if is_wc(&parent)?
-                        || unsafe_to_stand(
-                            repo.as_ref(),
-                            &then,
-                            &working_copies,
-                        )?
-                    {
-                        then = parent;
-                    } else {
-                        break then.clone();
-                    }
-                }
-            }
-        };
-        let tree = if now.id() == then.id() {
-            turn.tree()
-        } else {
-            block_on(jj_lib::merged_tree::MergedTree::merge(
-                jj_lib::merge::Merge::from_vec(vec![
-                    (now.tree(), "the parent now".to_owned()),
-                    (then.tree(), "the parent then".to_owned()),
-                    (turn.tree(), "the turn".to_owned()),
-                ]),
-            ))?
-        };
         let mut tx = repo.start_transaction();
-        let wc = block_on(
-            tx.repo_mut()
-                .new_commit(vec![now.id().clone()], tree)
-                .write(),
-        )?;
-        block_on(tx.repo_mut().edit(WorkspaceNameBuf::from(name), &wc))?;
+        let wc = make_wc(&repo, &mut tx)?;
+        // A workspace made again after a crash leaves the commit it had.
         block_on(tx.repo_mut().rebase_descendants())?;
         let repo = crate::colocate::commit_in(
             tx,
@@ -1166,6 +1119,77 @@ impl ProjectRepo {
         // does; opened again with its own.
         drop(workspace);
         Vcs::open_in_job(dir, self.inner.identity.clone())
+    }
+
+    pub fn add_workspace_from_snapshot(
+        &self,
+        name: &str,
+        snapshot: &str,
+    ) -> Result<Vcs, VcsError> {
+        self.create_workspace(name, |repo, tx| {
+            let turn = commit(repo, snapshot)?;
+            let then = turn.parent_ids().first().ok_or(VcsError::NoParent)?;
+            let mut then = repo.store().get_commit(then)?;
+            // An undo can take the parent's change back into a run's `@`, or
+            // abandon it. The fork must not stand on another workspace's
+            // working copy, so it starts on the nearest ancestor that is not
+            // one, with the turn's files: an undone commit's description is
+            // not the fork's. An abandoned parent is stood on as it was,
+            // unless its own parent's change is a working copy: the hidden
+            // commit would bring that change back beside the working copy,
+            // and the next snapshot would leave the fork stale.
+            let working_copies: Vec<&CommitId> =
+                repo.view().wc_commit_ids().values().collect();
+            let is_wc = |commit: &Commit| -> Result<bool, VcsError> {
+                Ok(visible(repo.as_ref(), commit)?
+                    .is_some_and(|now| working_copies.contains(&now.id())))
+            };
+            let now = loop {
+                let up = |then: &Commit| -> Result<Commit, VcsError> {
+                    let up =
+                        then.parent_ids().first().ok_or(VcsError::NoParent)?;
+                    Ok(repo.store().get_commit(up)?)
+                };
+                match visible(repo.as_ref(), &then)? {
+                    Some(now) if !working_copies.contains(&now.id()) => {
+                        break now;
+                    }
+                    Some(_) => then = up(&then)?,
+                    None => {
+                        let parent = up(&then)?;
+                        if is_wc(&parent)?
+                            || unsafe_to_stand(
+                                repo.as_ref(),
+                                &then,
+                                &working_copies,
+                            )?
+                        {
+                            then = parent;
+                        } else {
+                            break then.clone();
+                        }
+                    }
+                }
+            };
+            let tree = if now.id() == then.id() {
+                turn.tree()
+            } else {
+                block_on(jj_lib::merged_tree::MergedTree::merge(
+                    jj_lib::merge::Merge::from_vec(vec![
+                        (now.tree(), "the parent now".to_owned()),
+                        (then.tree(), "the parent then".to_owned()),
+                        (turn.tree(), "the turn".to_owned()),
+                    ]),
+                ))?
+            };
+            let wc = block_on(
+                tx.repo_mut()
+                    .new_commit(vec![now.id().clone()], tree)
+                    .write(),
+            )?;
+            block_on(tx.repo_mut().edit(WorkspaceNameBuf::from(name), &wc))?;
+            Ok(wc)
+        })
     }
 
     /// `links` with each `commit_id` moved to where its change is now.
@@ -1479,62 +1503,16 @@ impl ProjectRepo {
         name: &str,
         base: &str,
     ) -> Result<Vcs, VcsError> {
-        let dir = self.workspace_dir(name);
-        if crate::workspace_init::is_made(&dir) {
-            self.link_worktree(name)?;
-            return Vcs::open_in_job(dir, self.inner.identity.clone());
-        }
-        clear_unmade(&dir)?;
-        std::fs::create_dir_all(&dir).map_err(|source| VcsError::Create {
-            path: dir.clone(),
-            source,
-        })?;
-        let lock = self.lock()?;
-        let git = lock.git()?;
-        let main = self.main()?;
-        let repo = self.load_to_write(&git)?;
-        // Before the workspace, as `jj workspace add` makes it, so the
-        // operation that adds it points the worktree's `HEAD` at `base`.
-        crate::worktree::link(&self.git_dir(), &dir, name, None)?;
-        let begun =
-            crate::workspace_init::begin_workspace(&dir, main.repo_path())
-                .map_err(VcsError::AddWorkspace)?;
-        // Where `base`'s change is now: a catch-up may have rewritten it
-        // since the caller read it, and checking out the old commit would
-        // bring it back beside the new one, a divergent change.
-        let base = commit(&repo, base)?;
-        let base = visible(repo.as_ref(), &base)?.unwrap_or(base);
-        let mut tx = repo.start_transaction();
-        let wc = block_on(
-            tx.repo_mut().check_out(WorkspaceNameBuf::from(name), &base),
-        )?;
-        // A workspace made again after a crash leaves the commit it had.
-        block_on(tx.repo_mut().rebase_descendants())?;
-        let repo = crate::colocate::commit_in(
-            tx,
-            format!("add workspace {name}"),
-            &git,
-            WorkspaceName::new(name),
-            &dir,
-        )?;
-        let mut workspace = begun
-            .finish(&repo, WorkspaceNameBuf::from(name))
-            .map_err(VcsError::AddWorkspace)?;
-        let sources = self.clone_sources(&repo, name)?;
-        crate::reflink::check_out(
-            &mut workspace,
-            repo.op_id().clone(),
-            &wc,
-            &sources,
-        )?;
-        crate::colocate::ignore_jj_dir(&dir)?;
-        made(&dir)?;
-        drop(git);
-        drop(lock);
-        // Made with the main workspace's config, as `jj workspace add`
-        // does; opened again with its own.
-        drop(workspace);
-        Vcs::open_in_job(dir, self.inner.identity.clone())
+        self.create_workspace(name, |repo, tx| {
+            // Where `base`'s change is now: a catch-up may have rewritten it
+            // since the caller read it, and checking out the old commit would
+            // bring it back beside the new one, a divergent change.
+            let base = commit(repo, base)?;
+            let base = visible(repo.as_ref(), &base)?.unwrap_or(base);
+            Ok(block_on(
+                tx.repo_mut().check_out(WorkspaceNameBuf::from(name), &base),
+            )?)
+        })
     }
 
     /// Removes run `name`'s workspace, as `jj workspace remove` does: jj

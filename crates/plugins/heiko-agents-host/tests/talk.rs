@@ -339,7 +339,7 @@ fn only_an_agents_runs_have_its_tools() {
     let run_in = |checkout: &Path, agent_repo: bool| {
         let mut services = Services::default().offer(
             heiko_ui_plugin::services::names::AGENTS,
-            Arc::new(f.agents.clone())
+            Arc::new(f.agents.downgrade())
                 as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
         );
         if agent_repo {

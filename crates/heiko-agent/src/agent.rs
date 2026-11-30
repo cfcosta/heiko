@@ -508,11 +508,44 @@ impl Agent {
         T: DeserializeOwned + JsonSchema,
     {
         let input = input.into();
-        let mut launch = Launch::root(input.workflow.as_deref());
+        let launch = Launch::root(input.workflow.as_deref());
+        self.run_typed_launch(launch, input.prompt(), store).await
+    }
+
+    async fn run_typed_launch<T>(
+        &self,
+        mut launch: Launch,
+        input: Prompt,
+        store: &Store,
+    ) -> Result<Typed<T>, AgentError>
+    where
+        T: DeserializeOwned + JsonSchema,
+    {
         launch.text_format = Some(text_format::<T>()?);
-        let outcome =
-            self.launch(launch, input.prompt(), store).outcome().await?;
+        let outcome = self.launch(launch, input, store).outcome().await?;
         parse_output(outcome)
+    }
+
+    fn run_shared(
+        &self,
+        run: RunId,
+        parent: Option<RunId>,
+        store: &Store,
+        cancel: CancellationToken,
+    ) -> RunShared {
+        RunShared {
+            run,
+            parent,
+            agent: self.0.name.clone(),
+            cancel,
+            llm: self.0.llm.clone(),
+            store: store.clone(),
+            charged: Arc::default(),
+            last_seq: Arc::new(AtomicI64::new(-1)),
+            clock: self.0.clock.clone(),
+            retry: self.0.retry,
+            reports: Arc::default(),
+        }
     }
 
     /// Continues from `checkpoint` in a new run of this agent: a fork.
@@ -643,14 +676,10 @@ impl Forked {
         T: DeserializeOwned + JsonSchema,
     {
         let input = input.into();
-        let mut launch = self.launch(&input);
-        launch.text_format = Some(text_format::<T>()?);
-        let outcome = self
-            .agent
-            .launch(launch, input.prompt(), store)
-            .outcome()
-            .await?;
-        parse_output(outcome)
+        let launch = self.launch(&input);
+        self.agent
+            .run_typed_launch(launch, input.prompt(), store)
+            .await
     }
 
     fn launch(&self, input: &Input) -> Launch {
@@ -725,19 +754,7 @@ impl Resumed {
         let (mut history, last_rewrite) =
             messages(store.transcript(&id.0).await?)?;
         keep_own_reasoning(&mut history, &request.model);
-        let shared = RunShared {
-            run: id.clone(),
-            parent: None,
-            agent: agent.0.name.clone(),
-            cancel: cancel.clone(),
-            llm: agent.0.llm.clone(),
-            store: store.clone(),
-            charged: Arc::default(),
-            last_seq: Arc::new(AtomicI64::new(-1)),
-            clock: agent.0.clock.clone(),
-            retry: agent.0.retry,
-            reports: Arc::default(),
-        };
+        let shared = agent.run_shared(id.clone(), None, store, cancel.clone());
         let mut plan = RunPlan::new(
             String::new(),
             Vec::new(),
@@ -870,6 +887,36 @@ impl SubAgent {
         self
     }
 
+    fn launch_for(
+        &self,
+        ctx: &ToolCtx,
+        scope: &crate::tool::RunScope,
+        cancel: CancellationToken,
+        events: Events,
+    ) -> Launch {
+        let (fork_seq, prelude) = if self.fork {
+            let prelude = fork_prelude(&scope.turn, &scope.call, &self.name);
+            (Some(scope.stored), prelude)
+        } else {
+            (None, Vec::new())
+        };
+        Launch {
+            start: Start::New(NewStart {
+                prelude,
+                ..NewStart::of(RunKind::Subagent {
+                    parent: ctx.run.0.to_string(),
+                    fork_seq,
+                })
+            }),
+            parent: Some(ctx.run.clone()),
+            workflow: scope.workflow.clone(),
+            cancel,
+            text_format: None,
+            events,
+            call: Some(scope.call.clone()),
+        }
+    }
+
     /// Starts a sub-agent on `input` that outlives the call: it records
     /// the calling run as its parent and joins its workflow, as
     /// [`Agent::as_tool`]'s do, but it has its own events, its own cancel
@@ -883,27 +930,8 @@ impl SubAgent {
         let Some(scope) = &ctx.scope else {
             return Err(SubAgentError::NotInRun);
         };
-        let (fork_seq, prelude) = if self.fork {
-            let prelude = fork_prelude(&scope.turn, &scope.call, &self.name);
-            (Some(scope.stored), prelude)
-        } else {
-            (None, Vec::new())
-        };
-        let launch = Launch {
-            start: Start::New(NewStart {
-                prelude,
-                ..NewStart::of(RunKind::Subagent {
-                    parent: ctx.run.0.to_string(),
-                    fork_seq,
-                })
-            }),
-            parent: Some(ctx.run.clone()),
-            workflow: scope.workflow.clone(),
-            cancel: CancellationToken::new(),
-            text_format: None,
-            events: Events::Own,
-            call: Some(scope.call.clone()),
-        };
+        let launch =
+            self.launch_for(ctx, scope, CancellationToken::new(), Events::Own);
         Ok(self.agent.launch(launch, Prompt::new(input), &scope.store))
     }
 
@@ -913,31 +941,16 @@ impl SubAgent {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, SubAgentError> {
-        let Some(scope) = ctx.scope else {
+        let Some(scope) = ctx.scope.clone() else {
             return Err(SubAgentError::NotInRun);
         };
         let input = args["input"].as_str().unwrap_or_default().to_owned();
-        let (fork_seq, prelude) = if self.fork {
-            let prelude = fork_prelude(&scope.turn, &scope.call, &self.name);
-            (Some(scope.stored), prelude)
-        } else {
-            (None, Vec::new())
-        };
-        let launch = Launch {
-            start: Start::New(NewStart {
-                prelude,
-                ..NewStart::of(RunKind::Subagent {
-                    parent: ctx.run.0.to_string(),
-                    fork_seq,
-                })
-            }),
-            parent: Some(ctx.run.clone()),
-            workflow: scope.workflow.clone(),
-            cancel: ctx.cancel.child_token(),
-            text_format: None,
-            events: Events::Forward(scope.events.clone()),
-            call: Some(scope.call.clone()),
-        };
+        let launch = self.launch_for(
+            &ctx,
+            &scope,
+            ctx.cancel.child_token(),
+            Events::Forward(scope.events.clone()),
+        );
         let outcome = self
             .agent
             .launch(launch, Prompt::new(input), &scope.store)
@@ -1170,19 +1183,12 @@ async fn run_task(
     let record = RunRecord::running(store.clone(), id.clone());
     let workflow: Option<Arc<str>> = workflow.map(Into::into);
 
-    let shared = RunShared {
-        run: id.clone(),
-        parent: launch.parent.clone(),
-        agent: agent.0.name.clone(),
-        cancel: launch.cancel.clone(),
-        llm: agent.0.llm.clone(),
-        store: store.clone(),
-        charged: Arc::default(),
-        last_seq: Arc::new(AtomicI64::new(-1)),
-        clock: agent.0.clock.clone(),
-        retry: agent.0.retry,
-        reports: Arc::default(),
-    };
+    let shared = agent.run_shared(
+        id.clone(),
+        launch.parent.clone(),
+        &store,
+        launch.cancel.clone(),
+    );
     // A fork starts from its inherited transcript, a resumed run from
     // its own, and from the latest context rewrite in it, if any.
     let (mut history, last_rewrite) = if fork || resumed {

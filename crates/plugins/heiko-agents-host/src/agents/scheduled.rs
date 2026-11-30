@@ -8,11 +8,7 @@ use heiko_agents::{
     When,
     event::{Event, Kind},
 };
-use heiko_ui_plugin::agent_policy::{
-    PlanInput,
-    ScheduleEvalInput,
-    ValidatedWhen,
-};
+use heiko_ui_plugin::agent_policy::{PlanInput, ValidatedWhen};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -213,60 +209,36 @@ impl Agents {
             let next_after = match &scheduled.when {
                 When::Once { .. } => None,
                 When::Every { every } => {
-                    let (midnights, weekdays) = if scheduled.next > now {
-                        local_week(self.0.clock.as_ref(), scheduled.next)
-                    } else {
-                        (day_midnights.clone(), day_weekdays.clone())
-                    };
-                    match policy
-                        .next_due(ScheduleEvalInput {
-                            every: Some(every.clone()),
-                            at: None,
-                            days: Vec::new(),
-                            after: now,
-                            fired_due: Some(scheduled.next),
-                            day_midnights: midnights,
-                            day_weekdays: weekdays,
-                        })
-                        .await
-                    {
-                        Ok(next) => Some(next),
-                        Err(error) => {
-                            eprintln!(
-                                "{NAME}: {agent}: scheduled `{}`: {error}",
-                                scheduled.name
-                            );
-                            None
-                        }
-                    }
+                    super::eval_next_due(
+                        policy.as_ref(),
+                        agent,
+                        "scheduled",
+                        &scheduled.name,
+                        Some(every.clone()),
+                        None,
+                        Vec::new(),
+                        now,
+                        Some(scheduled.next),
+                        &day_midnights,
+                        &day_weekdays,
+                    )
+                    .await
                 }
                 When::Daily { at, days } => {
-                    let (midnights, weekdays) = if scheduled.next > now {
-                        local_week(self.0.clock.as_ref(), scheduled.next)
-                    } else {
-                        (day_midnights.clone(), day_weekdays.clone())
-                    };
-                    match policy
-                        .next_due(ScheduleEvalInput {
-                            every: None,
-                            at: Some(at.clone()),
-                            days: days.clone(),
-                            after: now,
-                            fired_due: Some(scheduled.next),
-                            day_midnights: midnights,
-                            day_weekdays: weekdays,
-                        })
-                        .await
-                    {
-                        Ok(next) => Some(next),
-                        Err(error) => {
-                            eprintln!(
-                                "{NAME}: {agent}: scheduled `{}`: {error}",
-                                scheduled.name
-                            );
-                            None
-                        }
-                    }
+                    super::eval_next_due(
+                        policy.as_ref(),
+                        agent,
+                        "scheduled",
+                        &scheduled.name,
+                        None,
+                        Some(at.clone()),
+                        days.clone(),
+                        now,
+                        Some(scheduled.next),
+                        &day_midnights,
+                        &day_weekdays,
+                    )
+                    .await
                 }
             };
             outcomes.push((scheduled, next_after));

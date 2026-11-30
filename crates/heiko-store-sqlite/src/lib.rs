@@ -739,7 +739,8 @@ impl Backend for SqliteStore {
     async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {
         let now = (self.clock.0)();
         let mut connection = self.writer().await?;
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            RunRow,
             r#"UPDATE runs SET status = 'running', result = NULL, error = NULL,
                                model = ?2,
                                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)
@@ -756,24 +757,7 @@ impl Backend for SqliteStore {
         .await
         .map_err(database)?;
         if let Some(row) = row {
-            return Ok(RunRecord {
-                kind: run_kind(&row.kind, row.parent_run_id, row.fork_seq)
-                    .ok_or_else(|| StoreError::CorruptRun(row.id.clone()))?,
-                status: parse_status(&row.status)
-                    .ok_or_else(|| StoreError::CorruptRun(row.id.clone()))?,
-                id: row.id,
-                workflow_id: row.workflow_id,
-                agent: row.agent,
-                model: row.model,
-                input_tokens: row.input_tokens,
-                output_tokens: row.output_tokens,
-                cost_usd: row.cost_usd,
-                turns: row.turns,
-                result: row.result,
-                error: row.error,
-                title: row.title,
-                created_at: row.created_at,
-            });
+            return row.into_record(StoreError::CorruptRun);
         }
         let exists =
             sqlx::query_scalar!("SELECT status FROM runs WHERE id = ?1", run)
@@ -787,7 +771,8 @@ impl Backend for SqliteStore {
     }
 
     async fn subagents(&self, parent: &str) -> Result<Vec<RunRecord>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            RunRow,
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
@@ -800,34 +785,13 @@ impl Backend for SqliteStore {
         .await
         .map_err(database)?;
         rows.into_iter()
-            .map(|row| {
-                Ok(RunRecord {
-                    kind: run_kind(&row.kind, row.parent_run_id, row.fork_seq)
-                        .ok_or_else(|| {
-                            StoreError::CorruptRun(row.id.clone())
-                        })?,
-                    status: parse_status(&row.status).ok_or_else(|| {
-                        StoreError::CorruptRun(row.id.clone())
-                    })?,
-                    id: row.id,
-                    workflow_id: row.workflow_id,
-                    agent: row.agent,
-                    model: row.model,
-                    input_tokens: row.input_tokens,
-                    output_tokens: row.output_tokens,
-                    cost_usd: row.cost_usd,
-                    turns: row.turns,
-                    result: row.result,
-                    error: row.error,
-                    title: row.title,
-                    created_at: row.created_at,
-                })
-            })
+            .map(|row| row.into_record(StoreError::CorruptRun))
             .collect()
     }
 
     async fn run(&self, run: &str) -> Result<Option<RunRecord>> {
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            RunRow,
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
@@ -838,31 +802,13 @@ impl Backend for SqliteStore {
         .fetch_optional(&self.reader)
         .await
         .map_err(database)?;
-        row.map(|row| {
-            Ok(RunRecord {
-                kind: run_kind(&row.kind, row.parent_run_id, row.fork_seq)
-                    .ok_or_else(|| StoreError::CorruptRun(row.id.clone()))?,
-                status: parse_status(&row.status)
-                    .ok_or_else(|| StoreError::CorruptRun(row.id.clone()))?,
-                id: row.id,
-                workflow_id: row.workflow_id,
-                agent: row.agent,
-                model: row.model,
-                input_tokens: row.input_tokens,
-                output_tokens: row.output_tokens,
-                cost_usd: row.cost_usd,
-                turns: row.turns,
-                result: row.result,
-                error: row.error,
-                title: row.title,
-                created_at: row.created_at,
-            })
-        })
-        .transpose()
+        row.map(|row| row.into_record(StoreError::CorruptRun))
+            .transpose()
     }
 
     async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            RunRow,
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
@@ -876,34 +822,13 @@ impl Backend for SqliteStore {
         .await
         .map_err(database)?;
         rows.into_iter()
-            .map(|row| {
-                Ok(RunRecord {
-                    kind: run_kind(&row.kind, row.parent_run_id, row.fork_seq)
-                        .ok_or_else(|| {
-                            StoreError::CorruptRun(row.id.clone())
-                        })?,
-                    status: parse_status(&row.status).ok_or_else(|| {
-                        StoreError::CorruptRun(row.id.clone())
-                    })?,
-                    id: row.id,
-                    workflow_id: row.workflow_id,
-                    agent: row.agent,
-                    model: row.model,
-                    input_tokens: row.input_tokens,
-                    output_tokens: row.output_tokens,
-                    cost_usd: row.cost_usd,
-                    turns: row.turns,
-                    result: row.result,
-                    error: row.error,
-                    title: row.title,
-                    created_at: row.created_at,
-                })
-            })
+            .map(|row| row.into_record(StoreError::CorruptRun))
             .collect()
     }
 
     async fn retained_runs(&self) -> Result<Vec<RunRecord>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            RunRow,
             r#"SELECT id AS "id!: String", workflow_id, agent, kind,
                       parent_run_id, fork_seq, model, status,
                       input_tokens, output_tokens, cost_usd, turns, result,
@@ -914,30 +839,7 @@ impl Backend for SqliteStore {
         .await
         .map_err(database)?;
         rows.into_iter()
-            .map(|row| {
-                let (Some(kind), Some(status)) = (
-                    run_kind(&row.kind, row.parent_run_id, row.fork_seq),
-                    parse_status(&row.status),
-                ) else {
-                    return Err(StoreError::CorruptHistory(row.id));
-                };
-                Ok(RunRecord {
-                    kind,
-                    id: row.id,
-                    workflow_id: row.workflow_id,
-                    agent: row.agent,
-                    model: row.model,
-                    status,
-                    input_tokens: row.input_tokens,
-                    output_tokens: row.output_tokens,
-                    cost_usd: row.cost_usd,
-                    turns: row.turns,
-                    result: row.result,
-                    error: row.error,
-                    title: row.title,
-                    created_at: row.created_at,
-                })
-            })
+            .map(|row| row.into_record(StoreError::CorruptHistory))
             .collect()
     }
 
@@ -1021,6 +923,55 @@ impl Backend for SqliteStore {
 
 /// The kind a row's `kind`, `parent_run_id` and `fork_seq` name; `None`
 /// for a shape the store never writes, such as a root with a parent.
+struct RunRow {
+    id: String,
+    workflow_id: Option<String>,
+    agent: String,
+    kind: String,
+    parent_run_id: Option<String>,
+    fork_seq: Option<i64>,
+    model: String,
+    status: String,
+    input_tokens: i64,
+    output_tokens: i64,
+    cost_usd: f64,
+    turns: i64,
+    result: Option<String>,
+    error: Option<String>,
+    title: Option<String>,
+    created_at: String,
+}
+
+impl RunRow {
+    fn into_record(
+        self,
+        corrupt: impl FnOnce(String) -> StoreError,
+    ) -> Result<RunRecord> {
+        let (Some(kind), Some(status)) = (
+            run_kind(&self.kind, self.parent_run_id, self.fork_seq),
+            parse_status(&self.status),
+        ) else {
+            return Err(corrupt(self.id));
+        };
+        Ok(RunRecord {
+            id: self.id,
+            workflow_id: self.workflow_id,
+            agent: self.agent,
+            kind,
+            model: self.model,
+            status,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cost_usd: self.cost_usd,
+            turns: self.turns,
+            result: self.result,
+            error: self.error,
+            title: self.title,
+            created_at: self.created_at,
+        })
+    }
+}
+
 fn run_kind(
     kind: &str,
     parent: Option<String>,

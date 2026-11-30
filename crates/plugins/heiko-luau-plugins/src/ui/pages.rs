@@ -48,6 +48,33 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     }
 }
 
+fn fetched_page(
+    prefix: &str,
+    plugin: &str,
+    page: &str,
+    kept: String,
+    view: &mut ViewCx<'_, LuauPluginsUi>,
+) -> Node {
+    let params = view.params.clone();
+    // Whether a decider key is saved, as the page's `ctx.run.decide`.
+    let decide = heiko_decide::keyed(view);
+    let drafts = page_drafts(plugin, view);
+    Node::Fetched {
+        key: format!(
+            "{prefix}/{plugin}/{}/{kept}/{decide}/{}",
+            json!(params),
+            json!(drafts)
+        ),
+        fetch: json!(Act::Page {
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+            params,
+            decide,
+            drafts,
+        }),
+    }
+}
+
 /// `plugin`'s page `page` of `repo`, drawn by its host half: fetched
 /// again whenever what it keeps of the repository changes.
 fn repo_page(
@@ -61,24 +88,7 @@ fn repo_page(
         .and_then(|values| values.0.get(plugin))
         .map(Value::to_string)
         .unwrap_or_default();
-    let params = view.params.clone();
-    // Whether a decider key is saved, as the page's `ctx.run.decide`.
-    let decide = heiko_decide::keyed(view);
-    let drafts = page_drafts(plugin, view);
-    Node::Fetched {
-        key: format!(
-            "luau-repo-page/{plugin}/{}/{kept}/{decide}/{}",
-            json!(params),
-            json!(drafts)
-        ),
-        fetch: json!(Act::Page {
-            plugin: plugin.to_owned(),
-            page: page.to_owned(),
-            params,
-            decide,
-            drafts,
-        }),
-    }
+    fetched_page("luau-repo-page", plugin, page, kept, view)
 }
 
 /// `plugin`'s page `page` of the app (ADR 0050, gap L), drawn by its host
@@ -96,23 +106,7 @@ fn app_page(
         .and_then(|entry| entry.app.as_ref())
         .map(|app| app.value.to_string())
         .unwrap_or_default();
-    let params = view.params.clone();
-    let decide = heiko_decide::keyed(view);
-    let drafts = page_drafts(plugin, view);
-    Node::Fetched {
-        key: format!(
-            "luau-app-page/{plugin}/{}/{kept}/{decide}/{}",
-            json!(params),
-            json!(drafts)
-        ),
-        fetch: json!(Act::Page {
-            plugin: plugin.to_owned(),
-            page: page.to_owned(),
-            params,
-            decide,
-            drafts,
-        }),
-    }
+    fetched_page("luau-app-page", plugin, page, kept, view)
 }
 
 /// What the inputs `plugin`'s `drafts` names hold, by id: its pages are

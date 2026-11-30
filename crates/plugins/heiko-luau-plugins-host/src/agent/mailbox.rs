@@ -107,29 +107,6 @@ impl Inner {
         self.reach_asking(active, ctx, transcript, None, None)
     }
 
-    /// [`Self::reach`], with `ctx.files` too when `uses.files` names
-    /// folders: for `start`, `after_tool_result`, `rewritten`, `turn_end`
-    /// and `run_end`.
-    pub(super) fn reach_with_files(
-        &self,
-        active: &Active,
-        ctx: &PluginCtx,
-    ) -> Arc<dyn Reach> {
-        self.reach_with_files_and(active, ctx, None)
-    }
-
-    /// [`Self::reach_with_files`], `ctx.transcript()` giving `transcript`
-    /// with `uses.transcript`: what a rewrite replaced, in `rewritten`,
-    /// and the run's conversation, in `run_end`.
-    pub(super) fn reach_with_files_and(
-        &self,
-        active: &Active,
-        ctx: &PluginCtx,
-        transcript: Option<&[Message]>,
-    ) -> Arc<dyn Reach> {
-        self.reach_asking(active, ctx, transcript, None, None)
-    }
-
     /// [`Self::reach`], `infer` asking in the run's own conversation
     /// through `conversation` too, and `ctx.measure` sizing rewrites of
     /// `rewriting` (`rewrite_context`, which holds them), wrapped with
@@ -714,7 +691,7 @@ impl Inner {
                 let executor = crate::runtime::Executor::new(
                     &active.loaded,
                     &context,
-                    self.reach_with_files(active, ctx),
+                    self.reach(active, ctx, None),
                 );
                 let mailbox = mailbox.clone();
                 let cancel = ctx.cancel.child_token();

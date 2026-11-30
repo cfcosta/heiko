@@ -11,6 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
+heiko-ai.workspace = true
 heiko-agents-host.workspace = true
 heiko-chatgpt.workspace = true
 heiko-codemode-host.workspace = true

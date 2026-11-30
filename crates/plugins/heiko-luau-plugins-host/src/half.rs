@@ -470,7 +470,7 @@ impl HostHalf for LuauPluginsHost {
         );
         services.offer(
             heiko_ui_plugin::services::names::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.downgrade()))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(host.downgrade()))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
@@ -511,7 +511,7 @@ impl HostHalf for LuauPluginsHost {
         );
         fills.fill(
             &heiko_ui_plugin::agent_policy::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy(host.downgrade()))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(host.downgrade()))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
@@ -679,18 +679,8 @@ impl HostHalf for LuauPluginsHost {
                         host_decide(),
                     )
                     .await?;
-                if let Some(interface) = interface {
-                    let done = heiko_luau_plugins::ActionDone {
-                        plugin,
-                        run: String::new(),
-                        state: serde_json::Value::Null,
-                        changed: false,
-                        view: None,
-                        logs: Vec::new(),
-                        error: None,
-                        interface: Some(interface),
-                    };
-                    return Ok(Some(serde_json::to_value(done)?));
+                if let Some(reply) = interface_action_done(plugin, interface)? {
+                    return Ok(Some(reply));
                 }
             }
             Act::RepoAction {
@@ -709,18 +699,8 @@ impl HostHalf for LuauPluginsHost {
                         host_decide(),
                     )
                     .await?;
-                if let Some(interface) = interface {
-                    let done = heiko_luau_plugins::ActionDone {
-                        plugin,
-                        run: String::new(),
-                        state: serde_json::Value::Null,
-                        changed: false,
-                        view: None,
-                        logs: Vec::new(),
-                        error: None,
-                        interface: Some(interface),
-                    };
-                    return Ok(Some(serde_json::to_value(done)?));
+                if let Some(reply) = interface_action_done(plugin, interface)? {
+                    return Ok(Some(reply));
                 }
             }
             Act::Answer {
@@ -818,4 +798,24 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
             .as_ref()
             .and_then(|declaration| declaration.accent),
     }
+}
+
+fn interface_action_done(
+    plugin: String,
+    interface: Option<serde_json::Value>,
+) -> anyhow::Result<Option<serde_json::Value>> {
+    let Some(interface) = interface else {
+        return Ok(None);
+    };
+    let done = heiko_luau_plugins::ActionDone {
+        plugin,
+        run: String::new(),
+        state: serde_json::Value::Null,
+        changed: false,
+        view: None,
+        logs: Vec::new(),
+        error: None,
+        interface: Some(interface),
+    };
+    Ok(Some(serde_json::to_value(done)?))
 }

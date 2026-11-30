@@ -1016,17 +1016,20 @@ fn the_person_s_messages_go_to_the_agent_s_model() {
 /// repository is none of its.
 #[test]
 fn an_agent_s_servers_start_in_its_sandbox_or_not_at_all() {
-    use heiko_ui_plugin::UnattendedSource as _;
     let f = Fixture::new();
     let checkout = f._home.path().join("agents").join("greet");
     let with = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Ok("/bin/bwrap".into()));
-    let sandbox = with.unattended(&checkout).unwrap().sandbox.unwrap();
+    let sandbox = with.unattended_repo(&checkout).unwrap().sandbox.unwrap();
     assert_eq!(sandbox.dir, checkout);
-    assert!(with.unattended(Path::new("/src/heiko-agent")).is_none());
+    assert!(with.unattended_repo(Path::new("/src/heiko-agent")).is_none());
     let without = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Err("bwrap cannot make a sandbox here".into()));
-    let why = without.unattended(&checkout).unwrap().sandbox.unwrap_err();
+    let why = without
+        .unattended_repo(&checkout)
+        .unwrap()
+        .sandbox
+        .unwrap_err();
     assert!(why.contains("bwrap"), "{why}");
 }
 
@@ -1420,7 +1423,7 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         dir.path().join("allowed"),
         || {},
     );
-    registry.bind_agents(Arc::new(f.agents.clone()));
+    registry.bind_agents(Arc::new(f.agents.downgrade()));
     let active = Active {
         loaded,
         settings: json!({}),

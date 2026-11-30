@@ -418,35 +418,33 @@ impl Registry {
         self.0.data.clone()
     }
 
+    fn record_known_repositories(
+        known: &mut Vec<(String, PathBuf)>,
+        repos: &[heiko_ui_plugin::RepoCtx],
+    ) {
+        for repo in repos {
+            match known.iter_mut().find(|(name, _)| name == &repo.name) {
+                Some(found) => found.1 = repo.dir.clone(),
+                None => known.push((repo.name.clone(), repo.dir.clone())),
+            }
+        }
+    }
+
     /// Takes heiko's directory for each of `repos`, by name: what hooks
     /// outside a run reach of them (`ctx.files.repository`), and a repo's
     /// hooks as its `repository`.
     pub fn knows_repositories(&self, repos: &[heiko_ui_plugin::RepoCtx]) {
-        let mut snapshot = self.0.repos.write().expect("not poisoned");
-        for repo in repos {
-            match snapshot.known.iter_mut().find(|(name, _)| name == &repo.name)
-            {
-                Some(found) => found.1 = repo.dir.clone(),
-                None => {
-                    snapshot.known.push((repo.name.clone(), repo.dir.clone()))
-                }
-            }
-        }
+        Self::record_known_repositories(
+            &mut self.0.repos.write().expect("not poisoned").known,
+            repos,
+        );
     }
 
     /// Takes `repos` as the repositories heiko lists, which
     /// `ctx.files.repositories` gives, and heiko's directory for each.
     pub fn lists_repositories(&self, repos: &[heiko_ui_plugin::RepoCtx]) {
         let mut snapshot = self.0.repos.write().expect("not poisoned");
-        for repo in repos {
-            match snapshot.known.iter_mut().find(|(name, _)| name == &repo.name)
-            {
-                Some(found) => found.1 = repo.dir.clone(),
-                None => {
-                    snapshot.known.push((repo.name.clone(), repo.dir.clone()))
-                }
-            }
-        }
+        Self::record_known_repositories(&mut snapshot.known, repos);
         snapshot.listed = repos.to_vec();
     }
 
@@ -955,12 +953,30 @@ impl Registry {
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
+        self.scoped_action_with_interface(
+            plugin, None, action, args, chats, decide,
+        )
+        .await
+    }
+
+    async fn scoped_action_with_interface(
+        &self,
+        plugin: &str,
+        repo: Option<&str>,
+        action: &str,
+        args: serde_json::Value,
+        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+        decide: Option<Arc<dyn heiko_decide::Decider>>,
+    ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
         let active = self
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
         let built_in = self.is_built_in(plugin);
-        let mut context = self.app_context(&active).await;
+        let mut context = match repo {
+            Some(repo) => self.repo_context(&active, repo).await,
+            None => self.app_context(&active).await,
+        };
         if let Some(run) = context.run.as_object_mut() {
             run.insert(
                 "decide".into(),
@@ -975,7 +991,7 @@ impl Registry {
         };
         let reach = self.action_reach(
             &active,
-            None,
+            repo,
             decide,
             None,
             chats,
@@ -995,7 +1011,12 @@ impl Registry {
         {
             let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
-            state.repo_data.clear();
+            match repo {
+                Some(repo) => {
+                    state.repo_data.remove(repo);
+                }
+                None => state.repo_data.clear(),
+            }
         }
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
@@ -1274,52 +1295,15 @@ impl Registry {
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
-        let active = self
-            .plugin(plugin)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let built_in = self.is_built_in(plugin);
-        let mut context = self.repo_context(&active, repo).await;
-        context.run["decide"] =
-            serde_json::json!(decide.is_some() || self.decide().is_some());
-        let recorded = Arc::new(std::sync::Mutex::new(None));
-        let sink = crate::slots::InterfaceSink {
-            declaration: active.loaded.declaration.clone(),
-            built_in,
-            recorded: recorded.clone(),
-        };
-        let reach = self.action_reach(
-            &active,
+        self.scoped_action_with_interface(
+            plugin,
             Some(repo),
-            decide,
-            None,
+            action,
+            args,
             chats,
-            None,
-            Some(sink),
-        );
-        let outcome = active
-            .loaded
-            .call(
-                &crate::runtime::Hook::Action(action.to_owned()),
-                args,
-                &context,
-                reach,
-                CancellationToken::new(),
-            )
-            .await;
-        {
-            let mut state = self.0.state.write().expect("not poisoned");
-            state.app = None;
-            state.repo_data.remove(repo);
-        }
-        match outcome.error {
-            Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
-            None => {
-                let interface =
-                    recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
-                Ok((outcome.value, interface))
-            }
-        }
+            decide,
+        )
+        .await
     }
 
     fn with_effective_settings(

@@ -99,6 +99,40 @@ pub(crate) fn local_week(
     (midnights, weekdays)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn eval_next_due(
+    policy: &dyn heiko_ui_plugin::agent_policy::AgentPolicy,
+    agent: &str,
+    label: &str,
+    name: &str,
+    every: Option<String>,
+    at: Option<String>,
+    days: Vec<String>,
+    after: i64,
+    fired_due: Option<i64>,
+    day_midnights: &[i64],
+    day_weekdays: &[usize],
+) -> Option<i64> {
+    match policy
+        .next_due(ScheduleEvalInput {
+            every,
+            at,
+            days,
+            after,
+            fired_due,
+            day_midnights: day_midnights.to_vec(),
+            day_weekdays: day_weekdays.to_vec(),
+        })
+        .await
+    {
+        Ok(next) => Some(next),
+        Err(error) => {
+            eprintln!("{NAME}: {agent}: {label} `{name}`: {error}");
+            None
+        }
+    }
+}
+
 /// Aborts tracked background tasks when the owning host drops.
 #[derive(Default)]
 struct BackgroundTasks(std::sync::OnceLock<[tokio::task::AbortHandle; 2]>);
@@ -135,7 +169,7 @@ pub struct Agents(Arc<Inner>);
 /// outlive the host (keeping `HostEnv`'s `HostCx` and SQLite store alive in
 /// a reference cycle).
 #[derive(Clone)]
-pub(crate) struct WeakAgents(std::sync::Weak<Inner>);
+pub struct WeakAgents(std::sync::Weak<Inner>);
 
 impl WeakAgents {
     pub(crate) fn upgrade(&self) -> Option<Agents> {
@@ -223,8 +257,21 @@ impl PluginHost for Agents {
 /// An agent's repository is one no person attends: its MCP servers
 /// connect without the person's approval, and its stdio servers start
 /// only in its sandbox, or not at all without one (ADR 0037).
-impl heiko_ui_plugin::UnattendedSource for Agents {
+impl heiko_ui_plugin::UnattendedSource for WeakAgents {
     fn unattended(
+        &self,
+        checkout: &std::path::Path,
+    ) -> Option<heiko_ui_plugin::UnattendedRepo> {
+        self.upgrade()?.unattended_repo(checkout)
+    }
+}
+
+impl Agents {
+    pub fn downgrade(&self) -> WeakAgents {
+        WeakAgents(Arc::downgrade(&self.0))
+    }
+
+    pub fn unattended_repo(
         &self,
         checkout: &std::path::Path,
     ) -> Option<heiko_ui_plugin::UnattendedRepo> {
@@ -239,21 +286,6 @@ impl heiko_ui_plugin::UnattendedSource for Agents {
             })),
         };
         Some(heiko_ui_plugin::UnattendedRepo { sandbox })
-    }
-}
-
-impl heiko_ui_plugin::UnattendedSource for WeakAgents {
-    fn unattended(
-        &self,
-        checkout: &std::path::Path,
-    ) -> Option<heiko_ui_plugin::UnattendedRepo> {
-        self.upgrade()?.unattended(checkout)
-    }
-}
-
-impl Agents {
-    pub(crate) fn downgrade(&self) -> WeakAgents {
-        WeakAgents(Arc::downgrade(&self.0))
     }
 
     /// Binds services provided by other plugins once `HostHalf::provide`
@@ -655,22 +687,22 @@ impl Agents {
             let TriggerKind::Schedule { every, at, days } = &kind else {
                 continue;
             };
-            match policy
-                .next_due(ScheduleEvalInput {
-                    every: every.clone(),
-                    at: at.clone(),
-                    days: days.clone(),
-                    after: now,
-                    fired_due: None,
-                    day_midnights: day_midnights.clone(),
-                    day_weekdays: day_weekdays.clone(),
-                })
-                .await
+            if let Some(next) = eval_next_due(
+                policy.as_ref(),
+                agent,
+                "schedule",
+                &name,
+                every.clone(),
+                at.clone(),
+                days.clone(),
+                now,
+                None,
+                &day_midnights,
+                &day_weekdays,
+            )
+            .await
             {
-                Ok(next) => initialized.push((name, kind, next)),
-                Err(error) => {
-                    eprintln!("{NAME}: {agent}: schedule `{name}`: {error}");
-                }
+                initialized.push((name, kind, next));
             }
         }
         let mut advanced = Vec::with_capacity(due_now.len());
@@ -678,27 +710,22 @@ impl Agents {
             let TriggerKind::Schedule { every, at, days } = &kind else {
                 continue;
             };
-            let (midnights, weekdays) = if fired > now {
-                local_week(self.0.clock.as_ref(), fired)
-            } else {
-                (day_midnights.clone(), day_weekdays.clone())
-            };
-            match policy
-                .next_due(ScheduleEvalInput {
-                    every: every.clone(),
-                    at: at.clone(),
-                    days: days.clone(),
-                    after: now,
-                    fired_due: Some(fired),
-                    day_midnights: midnights,
-                    day_weekdays: weekdays,
-                })
-                .await
+            if let Some(next) = eval_next_due(
+                policy.as_ref(),
+                agent,
+                "schedule",
+                &name,
+                every.clone(),
+                at.clone(),
+                days.clone(),
+                now,
+                Some(fired),
+                &day_midnights,
+                &day_weekdays,
+            )
+            .await
             {
-                Ok(next) => advanced.push((name, kind, fired, next)),
-                Err(error) => {
-                    eprintln!("{NAME}: {agent}: schedule `{name}`: {error}");
-                }
+                advanced.push((name, kind, fired, next));
             }
         }
         if initialized.is_empty() && advanced.is_empty() {

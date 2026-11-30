@@ -440,7 +440,7 @@ impl Plugin for LuauPlugins {
                     input,
                     &shared,
                     ctx,
-                    self.0.reach_with_files(active, ctx),
+                    self.0.reach(active, ctx, None),
                 )
                 .await
             else {
@@ -750,7 +750,7 @@ impl PluginRun for LuauRun {
                     input.clone(),
                     &self.state,
                     ctx,
-                    inner.reach_with_files_and(active, ctx, Some(replaced)),
+                    inner.reach(active, ctx, Some(replaced)),
                 )
                 .await;
         }
@@ -825,7 +825,7 @@ impl PluginRun for LuauRun {
                     input,
                     &self.state,
                     ctx,
-                    inner.reach_with_files_and(active, ctx, Some(&seen)),
+                    inner.reach(active, ctx, Some(&seen)),
                 )
                 .await
             else {
@@ -1068,7 +1068,7 @@ impl PluginRun for LuauRun {
                         input.clone(),
                         &self.state,
                         ctx,
-                        inner.reach_with_files(active, ctx),
+                        inner.reach(active, ctx, None),
                     )
                     .await;
             }
@@ -1093,7 +1093,7 @@ impl PluginRun for LuauRun {
                     input.clone(),
                     &self.state,
                     ctx,
-                    inner.reach_with_files_and(
+                    inner.reach(
                         active,
                         ctx,
                         Some(run.transcript),

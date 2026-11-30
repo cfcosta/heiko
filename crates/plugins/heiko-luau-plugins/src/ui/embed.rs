@@ -167,27 +167,14 @@ pub fn embed(piece: &Value, plugin: &str) -> Node {
     own_links(embed_as(piece, plugin, LUAU), plugin)
 }
 
-/// `node`'s links to `plugin`'s own pages, opening them: of the
-/// repository a link names, or of the app when it names none (ADR 0050,
-/// gap L).
-fn own_links(node: Node, plugin: &str) -> Node {
-    let own = |to: Link| {
-        if to.plugin.is_some() {
-            return to;
-        }
-        let mut link = match to.params.get(REPO_PARAM) {
-            Some(repo) => repo_page_link(plugin, &to.page, repo),
-            None => app_page_link(plugin, &to.page),
-        };
-        for (name, value) in to.params {
-            if name != PAGE_PARAM && name != REPO_PARAM {
-                link = link.param(name, value);
-            }
-        }
-        link
-    };
+/// Rewrites every [`Link`] inside `node` (`Link`, `Slip`, and `Graph` nodes)
+/// with `map_link`.
+fn rewrite_links(node: Node, map_link: &impl Fn(Link) -> Link) -> Node {
     rewrite(node, &mut |node| match node {
-        Node::Link { label, to } => Node::Link { label, to: own(to) },
+        Node::Link { label, to } => Node::Link {
+            label,
+            to: map_link(to),
+        },
         Node::Slip {
             text,
             tone,
@@ -197,7 +184,7 @@ fn own_links(node: Node, plugin: &str) -> Node {
             text,
             tone,
             dashed,
-            to: to.map(own),
+            to: to.map(map_link),
         },
         Node::Graph {
             height,
@@ -208,7 +195,7 @@ fn own_links(node: Node, plugin: &str) -> Node {
             nodes: nodes
                 .into_iter()
                 .map(|mut node| {
-                    node.to = node.to.map(own);
+                    node.to = node.to.map(map_link);
                     node
                 })
                 .collect(),
@@ -216,6 +203,31 @@ fn own_links(node: Node, plugin: &str) -> Node {
         },
         other => other,
     })
+}
+
+fn qualify_own_link(to: Link, plugin: &str, default_repo: Option<&str>) -> Link {
+    if to.plugin.is_some() {
+        return to;
+    }
+    let mut link = match default_repo.or_else(|| {
+        to.params.get(REPO_PARAM).map(String::as_str)
+    }) {
+        Some(repo) => repo_page_link(plugin, &to.page, repo),
+        None => app_page_link(plugin, &to.page),
+    };
+    for (name, value) in to.params {
+        if name != PAGE_PARAM && name != REPO_PARAM {
+            link = link.param(name, value);
+        }
+    }
+    link
+}
+
+/// `node`'s links to `plugin`'s own pages, opening them: of the
+/// repository a link names, or of the app when it names none (ADR 0050,
+/// gap L).
+fn own_links(node: Node, plugin: &str) -> Node {
+    rewrite_links(node, &|to| qualify_own_link(to, plugin, None))
 }
 
 /// `piece`, a Luau plugin's page of the app (ADR 0050, gap L), as a tree
@@ -230,47 +242,8 @@ pub fn embed_app(piece: &Value, plugin: &str) -> Node {
 /// carried out in that repository, and whose links to the plugin's own
 /// pages open them of that repository.
 pub fn embed_repo(piece: &Value, plugin: &str, repo: &str) -> Node {
-    let own = |to: Link| {
-        if to.plugin.is_some() {
-            return to;
-        }
-        let mut link = repo_page_link(plugin, &to.page, repo);
-        for (name, value) in to.params {
-            if name != PAGE_PARAM && name != REPO_PARAM {
-                link = link.param(name, value);
-            }
-        }
-        link
-    };
-    rewrite(embed_as(piece, plugin, LUAU_REPO), &mut |node| match node {
-        Node::Link { label, to } => Node::Link { label, to: own(to) },
-        Node::Slip {
-            text,
-            tone,
-            dashed,
-            to,
-        } => Node::Slip {
-            text,
-            tone,
-            dashed,
-            to: to.map(own),
-        },
-        Node::Graph {
-            height,
-            nodes,
-            edges,
-        } => Node::Graph {
-            height,
-            nodes: nodes
-                .into_iter()
-                .map(|mut node| {
-                    node.to = node.to.map(own);
-                    node
-                })
-                .collect(),
-            edges,
-        },
-        other => other,
+    rewrite_links(embed_as(piece, plugin, LUAU_REPO), &|to| {
+        qualify_own_link(to, plugin, Some(repo))
     })
 }
 

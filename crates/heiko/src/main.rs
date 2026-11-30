@@ -176,25 +176,13 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
     Ok(CliOutcome::Run(parsed))
 }
 
-/// Ensures `dir` exists with owner-only (`0700`) permissions on Unix.
-fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    if dir.as_os_str().is_empty() || dir.is_dir() {
-        return Ok(());
-    }
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
-}
-
 /// Installs a panic hook that appends crash details to `data_dir/crash.log`
 /// (owner-only) in addition to printing to stderr.
 fn install_panic_hook(data_dir: std::path::PathBuf) {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         use std::io::Write as _;
-        if create_private_dir(&data_dir).is_ok() {
+        if heiko_ai::files::create_private_dir(&data_dir).is_ok() {
             let log_path = data_dir.join("crash.log");
             let mut opts = std::fs::OpenOptions::new();
             opts.create(true).append(true);
@@ -237,7 +225,7 @@ fn install_panic_hook(data_dir: std::path::PathBuf) {
 fn acquire_instance_lock(
     data_dir: &std::path::Path,
 ) -> Result<std::fs::File, String> {
-    create_private_dir(data_dir).map_err(|error| {
+    heiko_ai::files::create_private_dir(data_dir).map_err(|error| {
         format!(
             "cannot create data directory {}: {error}",
             data_dir.display()
@@ -306,7 +294,7 @@ fn main() {
         }
     };
     if !args.demo {
-        let _ = create_private_dir(&credentials.dir);
+        let _ = heiko_ai::files::create_private_dir(&credentials.dir);
     }
 
     // Hold an exclusive single-instance lock in live mode (skipped for demo
