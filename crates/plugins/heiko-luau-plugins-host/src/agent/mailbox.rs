@@ -14,6 +14,7 @@ use super::{
     Active,
     Failures,
     Inner,
+    LastViews,
     MAX_FAILURES,
     RunState,
     count_failure,
@@ -396,6 +397,7 @@ impl Inner {
             ctx: ctx.clone(),
             plugin: name.clone(),
             failures: state.failures.clone(),
+            last_views: state.last_views.clone(),
             digest: active.loaded.digest.clone(),
             journal: std::sync::Mutex::new(JournalKept {
                 quiet: model.clone(),
@@ -506,6 +508,55 @@ impl Inner {
         Some(outcome.value)
     }
 
+    /// Draws `active`'s view from its state, returning a serialized record
+    /// ready to publish if the view is non-empty or changed from the last
+    /// published view; drops `shared`'s lock while the VM draws.
+    pub(super) async fn draw_record_unlocked(
+        &self,
+        active: &Active,
+        shared: &tokio::sync::Mutex<RunState>,
+        ctx: &PluginCtx,
+        place: Option<&str>,
+    ) -> Option<Value> {
+        let (ready, last_views) = {
+            let mut state = shared.lock().await;
+            let name = active.loaded.declaration.name.clone();
+            state
+                .drawn
+                .insert(name.clone(), active.loaded.digest.clone());
+            if self.off(&state, &name)
+                || !active.loaded.declaration.hooks.view
+            {
+                return None;
+            }
+            let last_views = state.last_views.clone();
+            let ready = self
+                .ready_hook(
+                    active,
+                    &Hook::View,
+                    Value::Null,
+                    &mut state,
+                    ctx,
+                    Arc::new(NoReach),
+                    None,
+                )
+                .await;
+            (ready, last_views)
+        };
+        let ready = ready?;
+        let outcome = ready.run(active, &Hook::View).await;
+        let name = active.loaded.declaration.name.clone();
+        let view = {
+            let mut state = shared.lock().await;
+            self.apply(active, &Hook::View, outcome, &mut state, ctx)
+                .await
+        }?;
+        if !should_publish_view(&last_views, &name, &view) {
+            return None;
+        }
+        Some(record_body(&Record::View { plugin: name, view }, place))
+    }
+
     /// Draws `active`'s view from its state and publishes it, at
     /// `place` in history ([`heiko_ui_plugin::PLACE`]), dropping `shared`'s
     /// lock while the VM draws.
@@ -516,40 +567,11 @@ impl Inner {
         ctx: &PluginCtx,
         place: Option<&str>,
     ) {
-        let ready = {
-            let mut state = shared.lock().await;
-            let name = active.loaded.declaration.name.clone();
-            state
-                .drawn
-                .insert(name.clone(), active.loaded.digest.clone());
-            if self.off(&state, &name)
-                || !active.loaded.declaration.hooks.view
-            {
-                return;
-            }
-            self.ready_hook(
-                active,
-                &Hook::View,
-                Value::Null,
-                &mut state,
-                ctx,
-                Arc::new(NoReach),
-                None,
-            )
+        if let Some(body) = self
+            .draw_record_unlocked(active, shared, ctx, place)
             .await
-        };
-        let Some(ready) = ready else {
-            return;
-        };
-        let outcome = ready.run(active, &Hook::View).await;
-        let name = active.loaded.declaration.name.clone();
-        let view = {
-            let mut state = shared.lock().await;
-            self.apply(active, &Hook::View, outcome, &mut state, ctx)
-                .await
-        };
-        if let Some(view) = view {
-            publish(ctx, &Record::View { plugin: name, view }, place).await;
+        {
+            ctx.publish_all(&[body]).await;
         }
     }
 }
@@ -666,6 +688,8 @@ struct RunKeep {
     /// The run's count of failed hooks: a view that fails counts, and a
     /// plugin that is off is not drawn.
     failures: Failures,
+    /// Latest published view per plugin, to skip empty/unchanged view writes.
+    last_views: LastViews,
     /// The version its actor runs, which its journal names.
     digest: String,
     journal: std::sync::Mutex<JournalKept>,
@@ -678,6 +702,41 @@ struct JournalKept {
     quiet: Value,
     open: bool,
     pending: Vec<crate::actor::Message>,
+}
+
+/// Whether `view` carries nothing to show (`null` or `{}`).
+fn is_empty_view(view: &Value) -> bool {
+    view.is_null() || view.as_object().is_some_and(|map| map.is_empty())
+}
+
+/// Returns `true` and records `view` if it differs from what was last
+/// published for `plugin` (treating an omitted view as empty).
+fn should_publish_view(
+    last_views: &LastViews,
+    plugin: &str,
+    view: &Value,
+) -> bool {
+    let mut last = last_views.lock().unwrap_or_else(|e| e.into_inner());
+    match last.get(plugin) {
+        Some(prev) if prev == view => false,
+        Some(prev) if is_empty_view(prev) && is_empty_view(view) => false,
+        None if is_empty_view(view) => false,
+        _ => {
+            last.insert(plugin.to_owned(), view.clone());
+            true
+        }
+    }
+}
+
+/// Serializes `record` as a JSON value, placed at `place` when given.
+fn record_body(record: &Record, place: Option<&str>) -> Value {
+    match place {
+        Some(place) => serde_json::to_value(heiko_ui_plugin::placed(
+            record, place,
+        ))
+        .unwrap_or_default(),
+        None => serde_json::to_value(record).unwrap_or_default(),
+    }
 }
 
 /// How long a step of a hook taken again from its journal may run.
@@ -700,23 +759,27 @@ impl Keep for RunKeep {
             journal.open = true;
             (opens, std::mem::take(&mut journal.pending))
         };
+        let mut batch = Vec::with_capacity(taken.len() + usize::from(opens.is_some()));
         if let Some(model) = opens {
-            self.ctx
-                .publish(&Record::Checkpoint {
+            batch.push(record_body(
+                &Record::Checkpoint {
                     plugin: self.plugin.clone(),
                     model,
                     digest: self.digest.clone(),
-                })
-                .await;
+                },
+                None,
+            ));
         }
         for message in taken {
-            self.ctx
-                .publish(&Record::Taken {
+            batch.push(record_body(
+                &Record::Taken {
                     plugin: self.plugin.clone(),
                     message: serde_json::to_value(&message).unwrap_or_default(),
-                })
-                .await;
+                },
+                None,
+            ));
         }
+        self.ctx.publish_all(&batch).await;
     }
 
     async fn quiet(&self, model: &Value) {
@@ -735,67 +798,120 @@ impl Keep for RunKeep {
         }
     }
 
-    async fn stepped(
+    async fn finish_step(
         &self,
         step: &crate::actor::Step,
         drawn: Option<Result<Value, String>>,
         place: Option<&str>,
+        quiet: bool,
     ) {
         let plugin = || self.plugin.clone();
+        let mut batch = Vec::new();
         if !step.logs.is_empty() {
-            self.ctx
-                .publish(&Record::Log {
+            batch.push(record_body(
+                &Record::Log {
                     plugin: plugin(),
                     lines: step.logs.clone(),
-                })
-                .await;
+                },
+                None,
+            ));
         }
-        if !step.changed {
-            return;
-        }
-        publish(
-            &self.ctx,
-            &Record::State {
-                plugin: plugin(),
-                state: step.model.clone(),
-            },
-            place,
-        )
-        .await;
-        match drawn {
-            Some(Ok(view)) => {
-                publish(
-                    &self.ctx,
-                    &Record::View {
-                        plugin: plugin(),
-                        view,
-                    },
-                    place,
-                )
-                .await;
-            }
-            Some(Err(error)) => {
-                let turned_off = count_failure(&self.failures, &self.plugin);
-                self.ctx
-                    .publish(&Record::Error {
-                        plugin: plugin(),
-                        hook: "view".into(),
-                        error,
-                    })
-                    .await;
-                if turned_off {
-                    self.ctx
-                        .publish(&Record::Off {
+        if step.changed {
+            batch.push(record_body(
+                &Record::State {
+                    plugin: plugin(),
+                    state: step.model.clone(),
+                },
+                place,
+            ));
+            match drawn {
+                Some(Ok(view)) => {
+                    if should_publish_view(&self.last_views, &self.plugin, &view)
+                    {
+                        batch.push(record_body(
+                            &Record::View {
+                                plugin: plugin(),
+                                view,
+                            },
+                            place,
+                        ));
+                    }
+                }
+                Some(Err(error)) => {
+                    let turned_off = count_failure(&self.failures, &self.plugin);
+                    batch.push(record_body(
+                        &Record::Error {
                             plugin: plugin(),
-                            why: format!(
-                                "{MAX_FAILURES} of its hooks failed in this run"
-                            ),
-                        })
-                        .await;
+                            hook: "view".into(),
+                            error,
+                        },
+                        None,
+                    ));
+                    if turned_off {
+                        batch.push(record_body(
+                            &Record::Off {
+                                plugin: plugin(),
+                                why: format!(
+                                    "{MAX_FAILURES} of its hooks failed in this run"
+                                ),
+                            },
+                            None,
+                        ));
+                    }
+                }
+                None => {}
+            }
+        }
+        if quiet {
+            let closes = {
+                let mut journal = self.journal.lock().expect("not poisoned");
+                journal.quiet = step.model.clone();
+                journal.pending.clear();
+                std::mem::replace(&mut journal.open, false)
+            };
+            if closes {
+                batch.push(record_body(
+                    &Record::Quiet { plugin: plugin() },
+                    None,
+                ));
+            }
+        } else {
+            let durable =
+                step.waits.values().any(crate::mailbox::needs_journal);
+            let flush = {
+                let mut journal = self.journal.lock().expect("not poisoned");
+                if journal.open || durable {
+                    let opens = (!journal.open).then(|| journal.quiet.clone());
+                    journal.open = true;
+                    Some((opens, std::mem::take(&mut journal.pending)))
+                } else {
+                    None
+                }
+            };
+            if let Some((opens, taken)) = flush {
+                if let Some(model) = opens {
+                    batch.push(record_body(
+                        &Record::Checkpoint {
+                            plugin: plugin(),
+                            model,
+                            digest: self.digest.clone(),
+                        },
+                        None,
+                    ));
+                }
+                for message in taken {
+                    batch.push(record_body(
+                        &Record::Taken {
+                            plugin: plugin(),
+                            message: serde_json::to_value(&message)
+                                .unwrap_or_default(),
+                        },
+                        None,
+                    ));
                 }
             }
-            None => {}
         }
+        self.ctx.publish_all(&batch).await;
     }
 
     fn draws(&self) -> bool {
@@ -810,14 +926,6 @@ impl Keep for RunKeep {
                 error: why.to_owned(),
             })
             .await;
-    }
-}
-
-/// Publishes `record`, at `place` in history when it says.
-async fn publish(ctx: &PluginCtx, record: &Record, place: Option<&str>) {
-    match place {
-        Some(place) => ctx.publish(&heiko_ui_plugin::placed(record, place)).await,
-        None => ctx.publish(record).await,
     }
 }
 

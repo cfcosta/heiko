@@ -888,6 +888,38 @@ impl PluginCtx {
         self.record(&body).await
     }
 
+    /// Reports every record in `bodies` and stores them all in one atomic
+    /// store transaction. Empty slices are a no-op.
+    pub async fn publish_all(&self, bodies: &[Value]) {
+        if let Err(error) = self.try_publish_all(bodies).await {
+            eprintln!("{}: a record could not be stored: {error}", self.plugin);
+        }
+    }
+
+    /// [`Self::publish_all`], failing when the batch is not stored.
+    pub async fn try_publish_all(
+        &self,
+        bodies: &[Value],
+    ) -> Result<(), StoreError> {
+        if bodies.is_empty() {
+            return Ok(());
+        }
+        let mut entries = Vec::with_capacity(bodies.len());
+        for body in bodies {
+            self.report(body.clone());
+            entries.push(Entry::Plugin {
+                plugin: self.plugin.to_string(),
+                body: serde_json::to_string(body)?,
+            });
+        }
+        let last = self
+            .store
+            .append_turn(&self.run.0, &entries, TurnUsage::default())
+            .await?;
+        self.last_seq.fetch_max(last, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Stores a record for this plugin with the run. The model never sees
     /// it. Forks of the run get it back in [`RunPlan::records`].
     pub async fn record(

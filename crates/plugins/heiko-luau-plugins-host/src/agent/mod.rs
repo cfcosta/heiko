@@ -147,6 +147,10 @@ fn count_failure(failures: &Failures, name: &str) -> bool {
     !was_off && *count >= MAX_FAILURES
 }
 
+/// The latest published view per plugin in a run, shared between initial
+/// draws and mailbox steps so empty or unchanged views are not re-written.
+type LastViews = Arc<std::sync::Mutex<HashMap<String, Value>>>;
+
 /// One run's state for every plugin, by name.
 #[derive(Debug, Default)]
 struct RunState {
@@ -164,6 +168,8 @@ struct RunState {
     failures: Failures,
     /// The digest of each plugin's version the run last drew.
     drawn: HashMap<String, String>,
+    /// The last view published for each plugin in this run.
+    last_views: LastViews,
     /// Times each plugin's `before_stop` kept the run going.
     continued: HashMap<String, u32>,
     turn: u32,

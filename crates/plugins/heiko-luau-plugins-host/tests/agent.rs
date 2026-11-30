@@ -2063,6 +2063,115 @@ fn a_run_keeps_a_journal_only_while_a_hook_awaits() {
     );
 }
 
+/// Fast local read-only awaits (`time_local`, `files_*`, `store_get/list`,
+/// `transcript`) defer journal flushing so read-only hooks write zero
+/// `Checkpoint`/`Taken`/`Quiet` rows; if the same hook later awaits a durable
+/// command (such as `decide`), the full pending journal flushes atomically.
+#[test]
+fn local_read_awaits_defer_journal_until_a_durable_op_suspends() {
+    let local_only = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  start = function(_, model)
+    local _ = heiko.await(heiko.cmd.time["local"](1700000000))
+    model.ran = true
+  end,
+}
+"#;
+    let mixed = r#"
+local heiko = require("heiko")
+return heiko.plugin { uses = { decide = true },
+  before_stop = function(_, model)
+    local _ = heiko.await(heiko.cmd.time["local"](1700000000))
+    local answers = heiko.await(heiko.cmd.decide.ask({ questions = { done = { kind = "predicate", question = "Is it done?" } } }))
+    model.checked = answers.done.probability
+  end,
+}
+"#;
+    let llm = ScriptedModel::new().turn(|t| t.text("done"));
+    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.5);
+    let plugins = LuauPlugins::new(
+        vec![active("local", local_only), active("mixed", mixed)],
+        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        Some(std::sync::Arc::new(decide)),
+    );
+    let agent = Agent::new(llm).plugin(plugins);
+    let outcome = block_on_io(agent.run("check", &store)).unwrap();
+    let kinds: Vec<(String, &'static str)> = records(&store, &outcome.run)
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Checkpoint { plugin, .. } => Some((plugin, "checkpoint")),
+            Record::Taken { plugin, message } => Some((
+                plugin,
+                if message["kind"] == "call" {
+                    "call"
+                } else {
+                    "answer"
+                },
+            )),
+            Record::Quiet { plugin } => Some((plugin, "quiet")),
+            _ => None,
+        })
+        .collect();
+    let mixed = |kind: &'static str| ("mixed".to_owned(), kind);
+    assert_eq!(
+        kinds,
+        [
+            mixed("checkpoint"),
+            mixed("call"),
+            mixed("answer"),
+            mixed("quiet"),
+        ],
+        "local-only hook writes no journal; mixed hook flushes both call and local answer before decide"
+    );
+}
+
+/// Empty initial views (`{}` / `nil`) and views identical to the last
+/// published view are not written to the run store.
+#[test]
+fn empty_and_unchanged_views_are_skipped() {
+    let empty_view = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  start = function(_, model) model.step = 1 end,
+  view = function() return {} end,
+}
+"#;
+    let stable_view = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  start = function(_, model) model.step = 1 end,
+  turn_end = function(_, model) model.step = 2 end,
+  view = function(model)
+    if model.step == nil then return {} end
+    return { doing = "working" }
+  end,
+}
+"#;
+    let llm = ScriptedModel::new().turn(|t| t.text("done"));
+    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let plugins = LuauPlugins::new(
+        vec![active("empty", empty_view), active("stable", stable_view)],
+        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        None,
+    );
+    let agent = Agent::new(llm).plugin(plugins);
+    let outcome = block_on_io(agent.run("go", &store)).unwrap();
+    let views: Vec<(String, Value)> = records(&store, &outcome.run)
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::View { plugin, view } => Some((plugin, view)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        views,
+        vec![("stable".to_owned(), json!({ "doing": "working" }))],
+        "empty views are omitted and identical views are published only once"
+    );
+}
+
 /// A plugin's tool calls a tool through the run's loop, which takes the
 /// call through every plugin's `before_tool`, its own among them, while
 /// the tool still runs: the run's state is not the tool's to hold

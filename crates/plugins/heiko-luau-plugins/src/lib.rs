@@ -1090,6 +1090,21 @@ pub fn last_states<'a>(
     last
 }
 
+/// Each plugin's last view as `records` leave it, oldest first.
+pub fn last_views<'a>(
+    records: impl IntoIterator<Item = &'a Value>,
+) -> std::collections::HashMap<String, Value> {
+    let mut last = std::collections::HashMap::new();
+    for record in records {
+        if let Ok(Record::View { plugin, view }) =
+            serde_json::from_value::<Record>(record.clone())
+        {
+            last.insert(plugin, view);
+        }
+    }
+    last
+}
+
 /// A plugin's journal still open where `records` end (ADR 0056): the
 /// model when no hook awaited, the version that took it, and the
 /// messages taken since, in order.

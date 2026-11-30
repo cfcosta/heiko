@@ -56,8 +56,57 @@ pub trait Keep: Send + Sync {
     /// A step ended with a hook under way: what it took is a restart's to
     /// take again.
     async fn busy(&self) {}
+    /// Records what a step produced together with its quiet/busy transition.
+    /// The default delegates to [`Self::stepped`] followed by [`Self::quiet`]
+    /// or [`Self::busy`]; implementations that persist records may override
+    /// this to commit the step atomically in one batch.
+    async fn finish_step(
+        &self,
+        step: &Step,
+        drawn: Option<Result<Value, String>>,
+        place: Option<&str>,
+        quiet: bool,
+    ) {
+        self.stepped(step, drawn, place).await;
+        if quiet {
+            self.quiet(&step.model).await;
+        } else {
+            self.busy().await;
+        }
+    }
     /// The commands a step gave could not be carried out.
     async fn not_given(&self, _why: &str) {}
+}
+
+/// Whether awaiting `command` should flush the durable replay journal
+/// (ADR 0056). Pure, fast local reads keep their taken messages in memory
+/// unless a later durable/external command suspends the hook, avoiding
+/// dozens of throwaway SQLite writes on read-only startup scans.
+pub(crate) fn needs_journal(command: &crate::actor::Command) -> bool {
+    if command.op == "all" {
+        return serde_json::from_value::<Vec<crate::actor::Command>>(
+            command.args.clone(),
+        )
+        .map_or(true, |cmds| cmds.iter().any(needs_journal));
+    }
+    !matches!(
+        command.op.as_str(),
+        "files_read"
+            | "files_list"
+            | "files_image"
+            | "files_frontmatter"
+            | "files_roots"
+            | "files_remote"
+            | "files_repository"
+            | "files_repositories"
+            | "store_get"
+            | "store_list"
+            | "transcript"
+            | "time_local"
+            | "time_duration"
+            | "time_parse"
+            | "secret_has"
+    )
 }
 
 /// Keeps nothing.
@@ -397,12 +446,9 @@ impl Mailbox {
             .unwrap_or_else(|e| e.into_inner())
             .get(message.id())
             .cloned();
-        self.keep.stepped(&step, drawn, place.as_deref()).await;
-        if quiet {
-            self.keep.quiet(&step.model).await;
-        } else {
-            self.keep.busy().await;
-        }
+        self.keep
+            .finish_step(&step, drawn, place.as_deref(), quiet)
+            .await;
         Ok(step)
     }
 

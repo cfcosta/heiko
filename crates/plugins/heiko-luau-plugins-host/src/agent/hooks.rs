@@ -397,9 +397,17 @@ impl Plugin for LuauPlugins {
             let mut state = shared.lock().await;
             inherit(plan, &mut state);
         }
+        let mut initial_views = Vec::new();
         for active in self.0.active().iter() {
-            self.0.draw_unlocked(active, &shared, ctx, None).await;
+            if let Some(body) = self
+                .0
+                .draw_record_unlocked(active, &shared, ctx, None)
+                .await
+            {
+                initial_views.push(body);
+            }
         }
+        ctx.publish_all(&initial_views).await;
         // What each plugin adds to what the run starts with; the
         // ones after it see it.
         let mut replaced = false;
@@ -482,6 +490,15 @@ impl Plugin for LuauPlugins {
 fn inherit(plan: &RunPlan, state: &mut RunState) {
     for (plugin, kept) in heiko_luau_plugins::last_states(plan.records()) {
         state.models.insert(plugin, kept);
+    }
+    {
+        let mut last = state
+            .last_views
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for (plugin, view) in heiko_luau_plugins::last_views(plan.records()) {
+            last.insert(plugin, view);
+        }
     }
     state.journals = heiko_luau_plugins::open_journals(plan.records());
 }
