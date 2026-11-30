@@ -39,117 +39,166 @@ const MAX_PICTURES: usize = 128;
 const MAX_TREES: usize = 128;
 const MAX_AREAS: usize = 128;
 
-/// One terminal's screen, and what it was fed.
-struct Screen {
-    view: Entity<TerminalView>,
-    fed: Vec<u8>,
-    size: (u16, u16),
-    used: u64,
-}
-
-/// Every tree widget's view in one window, by plugin and key.
-#[derive(Default)]
-pub struct TreeWidgets {
-    screens: HashMap<String, Screen>,
-    tickers: HashMap<String, Ticking>,
-    pictures: HashMap<String, Picture>,
-    picture_used: HashMap<String, u64>,
-    /// Each fetched tree: when it was asked for, until its answer comes.
-    trees: HashMap<String, Fetching>,
-    tree_used: HashMap<String, u64>,
-    /// Each area that takes the keys: its focus, and the focus number it
-    /// last took them for.
-    areas: HashMap<String, (gpui::FocusHandle, Option<u64>, u64)>,
+/// Bounded string-keyed map with least-recently-used eviction.
+pub(crate) struct LruMap<V> {
+    entries: HashMap<String, (V, u64)>,
     tick: u64,
-    /// While the composer's place is drawn after holding the composer: an
-    /// area drawn there takes the keys, whatever its focus number.
-    pub(crate) composer_anew: bool,
+    cap: usize,
 }
 
-impl TreeWidgets {
+impl<V> LruMap<V> {
+    pub(crate) fn new(cap: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            tick: 0,
+            cap,
+        }
+    }
+
     fn touch(&mut self) -> u64 {
         self.tick = self.tick.wrapping_add(1);
         self.tick
     }
 
-    fn evict_screens(&mut self) {
-        while self.screens.len() >= MAX_SCREENS {
+    pub(crate) fn get(&self, key: &str) -> Option<&V> {
+        self.entries.get(key).map(|(value, _)| value)
+    }
+
+    pub(crate) fn get_mut_untouched(&mut self, key: &str) -> Option<&mut V> {
+        self.entries.get_mut(key).map(|(value, _)| value)
+    }
+
+    pub(crate) fn get_touch(&mut self, key: &str) -> Option<&mut V> {
+        let now = self.touch();
+        self.entries.get_mut(key).map(|(value, used)| {
+            *used = now;
+            value
+        })
+    }
+
+    pub(crate) fn get_or_insert_with(
+        &mut self,
+        key: String,
+        make: impl FnOnce() -> V,
+    ) -> &mut V {
+        if !self.entries.contains_key(&key) {
+            self.evict_for_insert();
+        }
+        let now = self.touch();
+        let (value, used) =
+            self.entries.entry(key).or_insert_with(|| (make(), now));
+        *used = now;
+        value
+    }
+
+    pub(crate) fn insert(&mut self, key: String, value: V) {
+        if !self.entries.contains_key(&key) {
+            self.evict_for_insert();
+        }
+        let now = self.touch();
+        self.entries.insert(key, (value, now));
+    }
+
+    fn evict_for_insert(&mut self) {
+        while self.entries.len() >= self.cap {
             let Some(oldest) = self
-                .screens
+                .entries
                 .iter()
-                .min_by_key(|(_, s)| s.used)
-                .map(|(k, _)| k.clone())
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone())
             else {
                 break;
             };
-            self.screens.remove(&oldest);
+            self.entries.remove(&oldest);
         }
     }
 
-    fn evict_pictures(&mut self) {
-        while self.pictures.len() >= MAX_PICTURES {
-            let Some(oldest) = self
-                .pictures
-                .keys()
-                .min_by_key(|k| self.picture_used.get(*k).copied().unwrap_or(0))
-                .cloned()
-            else {
-                break;
-            };
-            self.pictures.remove(&oldest);
-            self.picture_used.remove(&oldest);
-        }
+    #[cfg(test)]
+    pub(crate) fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.values().map(|(value, _)| value)
     }
 
-    fn evict_trees(&mut self) {
-        while self.trees.len() >= MAX_TREES {
-            let Some(oldest) = self
-                .trees
-                .keys()
-                .min_by_key(|k| self.tree_used.get(*k).copied().unwrap_or(0))
-                .cloned()
-            else {
-                break;
-            };
-            self.trees.remove(&oldest);
-            self.tree_used.remove(&oldest);
-        }
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
     }
 
-    fn evict_areas(&mut self) {
-        while self.areas.len() >= MAX_AREAS {
-            let Some(oldest) = self
-                .areas
-                .iter()
-                .min_by_key(|(_, (_, _, used))| *used)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            self.areas.remove(&oldest);
+    #[cfg(test)]
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+/// One terminal's screen, and what it was fed.
+struct Screen {
+    view: Entity<TerminalView>,
+    fed: Vec<u8>,
+    size: (u16, u16),
+}
+
+/// Every tree widget's view in one window, by plugin and key.
+pub struct TreeWidgets {
+    screens: LruMap<Screen>,
+    tickers: HashMap<String, Ticking>,
+    pictures: LruMap<Fetched<std::sync::Arc<gpui::Image>, String>>,
+    /// Each fetched tree: when it was asked for, until its answer comes.
+    trees: LruMap<Fetched<std::sync::Arc<heiko_ui_plugin::tree::Node>>>,
+    /// Each area that takes the keys: its focus, and the focus number it
+    /// last took them for.
+    areas: LruMap<(gpui::FocusHandle, Option<u64>)>,
+    /// While the composer's place is drawn after holding the composer: an
+    /// area drawn there takes the keys, whatever its focus number.
+    pub(crate) composer_anew: bool,
+}
+
+impl Default for TreeWidgets {
+    fn default() -> Self {
+        Self {
+            screens: LruMap::new(MAX_SCREENS),
+            tickers: HashMap::new(),
+            pictures: LruMap::new(MAX_PICTURES),
+            trees: LruMap::new(MAX_TREES),
+            areas: LruMap::new(MAX_AREAS),
+            composer_anew: false,
         }
     }
 }
 
-/// A tree's image, as far as the window has it.
+/// A host-fetched asset (image or tree), as far as the window has it.
 #[derive(Clone)]
-enum Picture {
-    /// Asked for at an instant; its type, to decode it with.
-    Waiting(String, std::time::Instant),
-    Ready(std::sync::Arc<gpui::Image>),
-    Failed(String),
-}
-
-/// A fetched tree, as far as the window has it.
-#[derive(Clone)]
-enum Fetching {
-    Waiting(std::time::Instant),
-    Ready(std::sync::Arc<heiko_ui_plugin::tree::Node>),
+enum Fetched<T, M = ()> {
+    /// Asked for at an instant, carrying optional decode metadata `M`.
+    Waiting(M, std::time::Instant),
+    Ready(T),
     Failed(String),
 }
 
 /// How long an image asked for waits before it is asked for again.
 const RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Reads `id` from `cache`, touching LRU only for settled entries, or marks it
+/// `Waiting(meta, now)` and asks the host when missing or past [`RETRY`].
+fn fetch_cached<T: Clone, M: Clone>(
+    cache: &mut LruMap<Fetched<T, M>>,
+    id: String,
+    meta: M,
+) -> (Fetched<T, M>, bool) {
+    let entry = cache.get(&id).cloned();
+    match entry {
+        Some(settled @ (Fetched::Ready(_) | Fetched::Failed(_))) => {
+            cache.get_touch(&id);
+            (settled, false)
+        }
+        Some(waiting @ Fetched::Waiting(_, at)) if at.elapsed() < RETRY => {
+            (waiting, false)
+        }
+        _ => {
+            let waiting = Fetched::Waiting(meta, std::time::Instant::now());
+            cache.insert(id, waiting.clone());
+            (waiting, true)
+        }
+    }
+}
 
 impl TreeWidgets {
     /// Keeps what `plugin`'s host half answered for its picture `key`,
@@ -165,17 +214,17 @@ impl TreeWidgets {
         use base64::Engine as _;
 
         let id = format!("{plugin}\u{0}{key}");
-        if let Some(Fetching::Waiting(_)) = self.trees.get(&id) {
+        if let Some(Fetched::Waiting(..)) = self.trees.get(&id) {
             let fetched = match reply.get("error").and_then(|e| e.as_str()) {
-                Some(why) => Fetching::Failed(why.to_owned()),
-                None => Fetching::Ready(std::sync::Arc::new(
+                Some(why) => Fetched::Failed(why.to_owned()),
+                None => Fetched::Ready(std::sync::Arc::new(
                     heiko_ui_plugin::tree::Node::read(&reply["tree"]),
                 )),
             };
             self.trees.insert(id, fetched);
             return;
         }
-        let Some(Picture::Waiting(mime, _)) = self.pictures.get(&id).cloned()
+        let Some(Fetched::Waiting(mime, _)) = self.pictures.get(&id).cloned()
         else {
             return;
         };
@@ -183,14 +232,14 @@ impl TreeWidgets {
         let picture = match (data, crate::attach::format_of(&mime)) {
             (Some(data), Some(format)) => {
                 match base64::engine::general_purpose::STANDARD.decode(data) {
-                    Ok(bytes) => Picture::Ready(std::sync::Arc::new(
+                    Ok(bytes) => Fetched::Ready(std::sync::Arc::new(
                         gpui::Image::from_bytes(format, bytes),
                     )),
-                    Err(error) => Picture::Failed(error.to_string()),
+                    Err(error) => Fetched::Failed(error.to_string()),
                 }
             }
-            (Some(_), None) => Picture::Failed(format!("cannot draw {mime}")),
-            (None, _) => Picture::Failed(
+            (Some(_), None) => Fetched::Failed(format!("cannot draw {mime}")),
+            (None, _) => Fetched::Failed(
                 reply
                     .get("error")
                     .and_then(serde_json::Value::as_str)
@@ -213,31 +262,14 @@ pub fn tree(
     cx: &mut App,
 ) -> Option<Result<std::sync::Arc<heiko_ui_plugin::tree::Node>, String>> {
     let id = format!("{}\u{0}{key}", handle.plugin());
-    let kept = {
-        let mut all = widgets.borrow_mut();
-        let entry = all.trees.get(&id).cloned();
-        if matches!(&entry, Some(Fetching::Ready(_) | Fetching::Failed(_))) {
-            let used = all.touch();
-            all.tree_used.insert(id.clone(), used);
-        }
-        entry
-    };
-    match kept {
-        Some(Fetching::Ready(tree)) => Some(Ok(tree)),
-        Some(Fetching::Failed(why)) => Some(Err(why)),
-        Some(Fetching::Waiting(at)) if at.elapsed() < RETRY => None,
-        _ => {
-            let waiting = Fetching::Waiting(std::time::Instant::now());
-            {
-                let mut all = widgets.borrow_mut();
-                all.evict_trees();
-                let used = all.touch();
-                all.tree_used.insert(id.clone(), used);
-                all.trees.insert(id, waiting);
-            }
-            handle.fetch(key.to_owned(), fetch.clone(), cx);
-            None
-        }
+    let (state, ask) = fetch_cached(&mut widgets.borrow_mut().trees, id, ());
+    if ask {
+        handle.fetch(key.to_owned(), fetch.clone(), cx);
+    }
+    match state {
+        Fetched::Ready(tree) => Some(Ok(tree)),
+        Fetched::Failed(why) => Some(Err(why)),
+        Fetched::Waiting(..) => None,
     }
 }
 
@@ -256,15 +288,9 @@ fn area(
     let (focus, refocus) = {
         let mut all = widgets.borrow_mut();
         let composer_anew = all.composer_anew;
-        if !all.areas.contains_key(&id) {
-            all.evict_areas();
-        }
-        let now = all.touch();
-        let (focus, last, used) = all
+        let (focus, last) = all
             .areas
-            .entry(id)
-            .or_insert_with(|| (cx.focus_handle(), None, now));
-        *used = now;
+            .get_or_insert_with(id, || (cx.focus_handle(), None));
         let refocus =
             spec.focus.is_some() && (spec.focus != *last || composer_anew);
         *last = spec.focus;
@@ -329,32 +355,11 @@ fn picture(
     use heiko_ui_kit::theme::{Design as _, sp};
 
     let id = format!("{}\u{0}{}", handle.plugin(), spec.key);
-    let kept = {
-        let mut all = widgets.borrow_mut();
-        let entry = all.pictures.get(&id).cloned();
-        if matches!(&entry, Some(Picture::Ready(_) | Picture::Failed(_))) {
-            let used = all.touch();
-            all.picture_used.insert(id.clone(), used);
-        }
-        entry
-    };
-    let picture = match kept {
-        Some(Picture::Waiting(_, at)) if at.elapsed() >= RETRY => None,
-        kept => kept,
-    };
-    let picture = picture.unwrap_or_else(|| {
-        let waiting =
-            Picture::Waiting(spec.mime.clone(), std::time::Instant::now());
-        {
-            let mut all = widgets.borrow_mut();
-            all.evict_pictures();
-            let used = all.touch();
-            all.picture_used.insert(id.clone(), used);
-            all.pictures.insert(id, waiting.clone());
-        }
-        handle.fetch(spec.key.clone(), spec.fetch.clone(), cx);
-        waiting
-    });
+    let (picture, ask) =
+        fetch_cached(&mut widgets.borrow_mut().pictures, id, spec.mime);
+    if ask {
+        handle.fetch(spec.key, spec.fetch, cx);
+    }
     let t = theme(cx).clone();
     let frame = gpui::div()
         .w_full()
@@ -365,19 +370,19 @@ fn picture(
             frame.h(rems(height.clamp(2., 80.)))
         });
     match picture {
-        Picture::Ready(image) => frame
+        Fetched::Ready(image) => frame
             .child(
                 gpui::img(image)
                     .size_full()
                     .object_fit(gpui::ObjectFit::Contain),
             )
             .into_any_element(),
-        Picture::Waiting(..) => frame
+        Fetched::Waiting(..) => frame
             .min_h(rems(4.))
             .bg(t.card)
             .child(mono("Loading the image…", Type::CAPTION, t.dim))
             .into_any_element(),
-        Picture::Failed(error) => frame
+        Fetched::Failed(error) => frame
             .min_h(rems(4.))
             .bg(t.card)
             .p(sp(3.))
@@ -539,10 +544,8 @@ fn view(
     let size = (spec.cols, spec.rows);
     let kept = {
         let mut all = terminals.borrow_mut();
-        let now = all.touch();
-        all.screens.get_mut(&id).and_then(|screen| {
+        all.screens.get_touch(&id).and_then(|screen| {
             if screen.size == size && spec.bytes.starts_with(&screen.fed) {
-                screen.used = now;
                 Some((screen.view.clone(), screen.fed.len()))
             } else {
                 None
@@ -567,7 +570,7 @@ fn view(
             if fed_all {
                 if !more.is_empty() {
                     let mut all = terminals.borrow_mut();
-                    if let Some(screen) = all.screens.get_mut(&id) {
+                    if let Some(screen) = all.screens.get_mut_untouched(&id) {
                         screen.fed.extend_from_slice(more);
                     }
                 }
@@ -588,16 +591,12 @@ fn view(
                 options(spec.cols, spec.rows, spec.shown, &t),
                 cx,
             )?;
-            let mut all = terminals.borrow_mut();
-            all.evict_screens();
-            let used = all.touch();
-            all.screens.insert(
+            terminals.borrow_mut().screens.insert(
                 id,
                 Screen {
                     view: view.clone(),
                     fed: spec.bytes,
                     size,
-                    used,
                 },
             );
             view

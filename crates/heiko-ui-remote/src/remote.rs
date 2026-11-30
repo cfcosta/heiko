@@ -132,86 +132,98 @@ struct State {
     _news: Option<Task<()>>,
 }
 
-struct DiskSaver {
-    replica_tx: Option<watch::Sender<Option<PersistedReplica>>>,
-    outbox_tx: Option<watch::Sender<Option<Outbox>>>,
+struct CoalescedWriter<T> {
+    tx: Option<watch::Sender<Option<T>>>,
     done: Option<std::sync::mpsc::Receiver<()>>,
 }
 
-impl DiskSaver {
-    fn start(runtime: &Runtime, dir: PathBuf) -> Self {
-        let (replica_tx, mut replica_rx) =
-            watch::channel::<Option<PersistedReplica>>(None);
-        let (outbox_tx, mut outbox_rx) = watch::channel::<Option<Outbox>>(None);
+impl<T> Default for CoalescedWriter<T> {
+    fn default() -> Self {
+        Self {
+            tx: None,
+            done: None,
+        }
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> CoalescedWriter<T> {
+    fn start<F, Fut>(runtime: &Runtime, write: F) -> Self
+    where
+        F: Fn(T) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send,
+    {
+        let (tx, mut rx) = watch::channel::<Option<T>>(None);
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         runtime.spawn(async move {
-            let mut replica_open = true;
-            let mut outbox_open = true;
-            while replica_open || outbox_open {
-                tokio::select! {
-                    res = replica_rx.changed(), if replica_open => {
-                        match res {
-                            Ok(()) => {
-                                let next = replica_rx.borrow_and_update().clone();
-                                if let Some(replica) = next {
-                                    let _ = replica.store_async(&dir).await;
-                                }
-                            }
-                            Err(_) => replica_open = false,
-                        }
-                    }
-                    res = outbox_rx.changed(), if outbox_open => {
-                        match res {
-                            Ok(()) => {
-                                let next = outbox_rx.borrow_and_update().clone();
-                                if let Some(outbox) = next {
-                                    let _ = outbox.store_async(&dir).await;
-                                }
-                            }
-                            Err(_) => outbox_open = false,
-                        }
-                    }
+            while rx.changed().await.is_ok() {
+                let next = rx.borrow_and_update().clone();
+                if let Some(value) = next {
+                    write(value).await;
                 }
             }
-            if replica_rx.has_changed().unwrap_or(false) {
-                let next = replica_rx.borrow_and_update().clone();
-                if let Some(replica) = next {
-                    let _ = replica.store_async(&dir).await;
-                }
-            }
-            if outbox_rx.has_changed().unwrap_or(false) {
-                let next = outbox_rx.borrow_and_update().clone();
-                if let Some(outbox) = next {
-                    let _ = outbox.store_async(&dir).await;
+            if rx.has_changed().unwrap_or(false) {
+                let next = rx.borrow_and_update().clone();
+                if let Some(value) = next {
+                    write(value).await;
                 }
             }
             let _ = done_tx.send(());
         });
         Self {
-            replica_tx: Some(replica_tx),
-            outbox_tx: Some(outbox_tx),
+            tx: Some(tx),
             done: Some(done_rx),
         }
     }
 
-    fn save_replica(&self, replica: PersistedReplica) {
-        if let Some(tx) = &self.replica_tx {
-            let _ = tx.send(Some(replica));
-        }
-    }
-
-    fn save_outbox(&self, outbox: Outbox) {
-        if let Some(tx) = &self.outbox_tx {
-            let _ = tx.send(Some(outbox));
+    fn save(&self, value: T) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Some(value));
         }
     }
 
     fn flush(&mut self) {
-        self.replica_tx.take();
-        self.outbox_tx.take();
+        self.tx.take();
         if let Some(done) = self.done.take() {
             let _ = done.recv_timeout(Duration::from_secs(2));
         }
+    }
+}
+
+#[derive(Default)]
+struct DiskSaver {
+    replica: CoalescedWriter<PersistedReplica>,
+    outbox: CoalescedWriter<Outbox>,
+}
+
+impl DiskSaver {
+    fn start(runtime: &Runtime, dir: PathBuf) -> Self {
+        let replica_dir = dir.clone();
+        let replica = CoalescedWriter::start(runtime, move |r: PersistedReplica| {
+            let dir = replica_dir.clone();
+            async move {
+                let _ = r.store_async(&dir).await;
+            }
+        });
+        let outbox = CoalescedWriter::start(runtime, move |o: Outbox| {
+            let dir = dir.clone();
+            async move {
+                let _ = o.store_async(&dir).await;
+            }
+        });
+        Self { replica, outbox }
+    }
+
+    fn save_replica(&self, replica: PersistedReplica) {
+        self.replica.save(replica);
+    }
+
+    fn save_outbox(&self, outbox: Outbox) {
+        self.outbox.save(outbox);
+    }
+
+    fn flush(&mut self) {
+        self.replica.flush();
+        self.outbox.flush();
     }
 }
 
@@ -447,14 +459,7 @@ fn stop(state: &Rc<RefCell<State>>) {
         work.abort();
     }
     state.sender = None;
-    let mut disk = std::mem::replace(
-        &mut state.disk,
-        DiskSaver {
-            replica_tx: None,
-            outbox_tx: None,
-            done: None,
-        },
-    );
+    let mut disk = std::mem::take(&mut state.disk);
     disk.flush();
     let news = state._news.take();
     drop(state);

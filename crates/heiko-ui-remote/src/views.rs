@@ -531,8 +531,27 @@ impl Workspace {
     /// The view `key` names, built from what this window has: the same
     /// for the same state, since views are pure (ADR 0045).
     pub fn build_view(&self, key: &ViewKey) -> Built {
-        let layout = Some(key.layout);
-        match &key.view {
+        self.build_view_in(&key.view, Some(key.layout))
+    }
+
+    /// Resolves `view`: on a phone returns the computer's cached view (asking
+    /// for it if absent), and on a desktop builds it locally with this window's
+    /// live layout (`layout: None`).
+    pub(crate) fn resolve_view(&self, view: View) -> Option<Built> {
+        if let Some(remote) = self.remote_view(view.clone()) {
+            return remote;
+        }
+        Some(self.build_view_in(&view, None))
+    }
+
+    /// Builds `view` locally with `layout` (or this window's live layout when
+    /// `None`).
+    pub(crate) fn build_view_in(
+        &self,
+        view: &View,
+        layout: Option<Layout>,
+    ) -> Built {
+        match view {
             View::Point { point, at } => self.build_point(point, at, layout),
             View::Page {
                 plugin,

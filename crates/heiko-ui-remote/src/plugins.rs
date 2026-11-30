@@ -701,6 +701,60 @@ impl Workspace {
         });
     }
 
+    /// Invokes `call` against a local `plugin` within `env`. Returns whether
+    /// the call took effect (always `true` for actions and keys; the plugin's
+    /// answer for commands).
+    fn invoke_plugin_call(
+        plugin: &dyn ErasedPlugin,
+        call: &PluginCall,
+        env: Env<'_>,
+    ) -> bool {
+        match call {
+            PluginCall::Action { action, args } => {
+                plugin.on_action(action, args, env);
+                true
+            }
+            PluginCall::Command { name, args, repo } => {
+                plugin.run_command(name, args, repo.as_deref(), env)
+            }
+            PluginCall::Key { key, repo } => {
+                let at = heiko_ui_plugin::KeyAt { repo: repo.clone() };
+                plugin.press_key(key, &at, env);
+                true
+            }
+        }
+    }
+
+    /// Dispatches `call` for `plugin` at `origin`: forwarded to the computer
+    /// when drawing remote views, or run locally otherwise.
+    fn dispatch_plugin_call(
+        &mut self,
+        plugin: &str,
+        origin: Origin,
+        call: PluginCall,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.draws_remote_views() {
+            self.call_computer(plugin, origin, call, cx);
+            return true;
+        }
+        let Some(erased) = registry().get(plugin) else {
+            return false;
+        };
+        let run = origin.run.as_ref().and_then(|id| self.run(id)).cloned();
+        let ran = self
+            .with_plugin(
+                erased.as_ref(),
+                run.as_ref(),
+                &origin.params,
+                |plugin, env| Self::invoke_plugin_call(plugin, &call, env),
+            )
+            .unwrap_or(false);
+        self.drain_plugin_requests(cx);
+        cx.notify();
+        ran
+    }
+
     /// Carries out a phone's call `id` for `plugin`, as the phone drew it
     /// at `origin` in `layout` (ADR 0046).
     pub fn answer_call(
@@ -721,17 +775,8 @@ impl Workspace {
             run.as_ref(),
             &origin.params,
             Some(layout),
-            |plugin, env| match call {
-                PluginCall::Action { action, args } => {
-                    plugin.on_action(action, args, env)
-                }
-                PluginCall::Command { name, args, repo } => {
-                    plugin.run_command(name, args, repo.as_deref(), env);
-                }
-                PluginCall::Key { key, repo } => {
-                    let at = heiko_ui_plugin::KeyAt { repo: repo.clone() };
-                    plugin.press_key(key, &at, env);
-                }
+            |plugin, env| {
+                Self::invoke_plugin_call(plugin, call, env);
             },
         );
         self.carry_out_for(erased.name(), Some(id), cx);
@@ -926,30 +971,15 @@ impl Workspace {
         origin: &Origin,
         cx: &mut Context<Self>,
     ) {
-        if self.draws_remote_views() {
-            let call = PluginCall::Action {
+        self.dispatch_plugin_call(
+            plugin,
+            origin.clone(),
+            PluginCall::Action {
                 action: action.to_owned(),
                 args: args.clone(),
-            };
-            self.call_computer(plugin, origin.clone(), call, cx);
-            return;
-        }
-        let Some(erased) = registry().get(plugin) else {
-            return;
-        };
-        let run = origin
-            .run
-            .as_ref()
-            .and_then(|id| self.runs.iter().find(|run| &run.id == id))
-            .cloned();
-        self.with_plugin(
-            erased.as_ref(),
-            run.as_ref(),
-            &origin.params,
-            |plugin, env| plugin.on_action(action, args, env),
+            },
+            cx,
         );
-        self.drain_plugin_requests(cx);
-        cx.notify();
     }
 
     /// What plugins contribute at `point`, drawn: each tree in order, by
@@ -1152,22 +1182,12 @@ impl Workspace {
         let run = params.get("run").and_then(|id| {
             self.runs.iter().find(|run| &*run.id.0 == id.as_str())
         });
-        let remote = self.remote_view(View::Page {
+        let Some(Built::Page { tree, framed }) = self.resolve_view(View::Page {
             plugin: name.to_owned(),
             page: page.to_owned(),
             params: params.clone(),
-        });
-        let (tree, framed) = match remote {
-            Some(Some(Built::Page { tree, framed })) => (tree, framed),
-            Some(_) => return None,
-            None => self
-                .with_plugin(
-                    registry().get(name)?.as_ref(),
-                    run,
-                    params,
-                    |plugin, env| plugin.draw_page(page, env),
-                )
-                .flatten()?,
+        }) else {
+            return None;
         };
         let origin = Origin {
             run: run.map(|run| run.id.clone()),
@@ -1217,22 +1237,12 @@ impl Workspace {
         if let Some(entry) = entry {
             params.insert(heiko_ui_plugin::ENTRY.to_owned(), entry.to_owned());
         }
-        let remote = self.remote_view(View::Settings {
+        let Some(Built::Tree { tree }) = self.resolve_view(View::Settings {
             plugin: name.to_owned(),
             scope: scope.map(str::to_owned),
             entry: entry.map(str::to_owned),
-        });
-        let tree = match remote {
-            Some(Some(Built::Tree { tree })) => tree,
-            Some(_) => return None,
-            None => self
-                .with_plugin(
-                    registry().get(name)?.as_ref(),
-                    None,
-                    &params,
-                    |plugin, env| plugin.draw_settings(env),
-                )
-                .flatten()?,
+        }) else {
+            return None;
         };
         let id = format!(
             "{}-settings-{}-{}",
@@ -1252,27 +1262,14 @@ impl Workspace {
         params: &BTreeMap<String, String>,
     ) -> Option<String> {
         let name = self.plugin_named(plugin)?;
-        let remote = self.remote_view(View::Title {
+        match self.resolve_view(View::Title {
             plugin: name.to_owned(),
             page: page.to_owned(),
             params: params.clone(),
-        });
-        if let Some(remote) = remote {
-            return match remote {
-                Some(Built::Title { title }) => Some(title),
-                _ => None,
-            };
+        }) {
+            Some(Built::Title { title }) => Some(title),
+            _ => None,
         }
-        let run = params.get("run").and_then(|id| {
-            self.runs.iter().find(|run| &*run.id.0 == id.as_str())
-        });
-        self.with_plugin(
-            registry().get(name)?.as_ref(),
-            run,
-            params,
-            |plugin, env| plugin.page_title(page, env),
-        )
-        .flatten()
     }
 
     /// Each plugin's line in `run`'s plugin list: what a plugin with its
@@ -1388,38 +1385,16 @@ impl Workspace {
         else {
             return false;
         };
-        let run = self.shown_run().cloned();
-        let repo = self.command_repo();
-        if self.draws_remote_views() {
-            let origin = Origin {
-                run: run.map(|run| run.id),
-                params: BTreeMap::new(),
-            };
-            let call = PluginCall::Command {
-                name: name.to_owned(),
-                args: args.trim().to_owned(),
-                repo,
-            };
-            self.call_computer(plugin, origin, call, cx);
-            return true;
-        }
-        let Some(plugin) = registry().get(plugin) else {
-            return false;
+        let origin = Origin {
+            run: self.shown_run().map(|run| run.id.clone()),
+            params: BTreeMap::new(),
         };
-        let params = BTreeMap::new();
-        let ran = self
-            .with_plugin(
-                plugin.as_ref(),
-                run.as_ref(),
-                &params,
-                |plugin, env| {
-                    plugin.run_command(name, args.trim(), repo.as_deref(), env)
-                },
-            )
-            .unwrap_or(false);
-        self.drain_plugin_requests(cx);
-        cx.notify();
-        ran
+        let call = PluginCall::Command {
+            name: name.to_owned(),
+            args: args.trim().to_owned(),
+            repo: self.command_repo(),
+        };
+        self.dispatch_plugin_call(plugin, origin, call, cx)
     }
 
     /// Runs what `plugin`'s `key` does, in the repository the person is
@@ -1430,28 +1405,11 @@ impl Workspace {
         key: &str,
         cx: &mut Context<Self>,
     ) {
-        let at = heiko_ui_plugin::KeyAt {
+        let call = PluginCall::Key {
+            key: key.to_owned(),
             repo: self.selected_repo().map(str::to_owned),
         };
-        if self.draws_remote_views() {
-            let call = PluginCall::Key {
-                key: key.to_owned(),
-                repo: at.repo,
-            };
-            self.call_computer(plugin, Origin::default(), call, cx);
-            return;
-        }
-        let Some(erased) = registry().get(plugin) else {
-            return;
-        };
-        self.with_plugin(
-            erased.as_ref(),
-            None,
-            &BTreeMap::new(),
-            |plugin, env| plugin.press_key(key, &at, env),
-        );
-        self.drain_plugin_requests(cx);
-        cx.notify();
+        self.dispatch_plugin_call(plugin, Origin::default(), call, cx);
     }
 
     /// The popover of `plugin`'s command `command` while it is written,
@@ -1464,27 +1422,17 @@ impl Workspace {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let name = self.plugin_named(plugin)?;
-        let run = self.shown_run();
-        let remote = self.remote_view(View::Popover {
+        let run = self.shown_run().map(|run| run.id.clone());
+        let Some(Built::Tree { tree }) = self.resolve_view(View::Popover {
             plugin: name.to_owned(),
             command: command.to_owned(),
             args: args.to_owned(),
-            run: run.map(|run| run.id.clone()),
-        });
-        let tree = match remote {
-            Some(Some(Built::Tree { tree })) => tree,
-            Some(_) => return None,
-            None => self
-                .with_plugin(
-                    registry().get(name)?.as_ref(),
-                    run,
-                    &BTreeMap::new(),
-                    |plugin, env| plugin.command_popover(command, args, env),
-                )
-                .flatten()?,
+            run: run.clone(),
+        }) else {
+            return None;
         };
         let origin = Origin {
-            run: run.map(|run| run.id.clone()),
+            run,
             params: BTreeMap::new(),
         };
         let id = format!("{}-popover-{command}", name);

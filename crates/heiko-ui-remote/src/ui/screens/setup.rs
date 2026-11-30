@@ -528,7 +528,7 @@ fn picture(
             match &view.link {
                 // The provider's sign-in.
                 Some(link) => Some(link_picture(
-                    Some(ws.setup_motion.link.current),
+                    Some(ws.setup_motion.link),
                     (
                         link.above.clone().map(SharedString::from),
                         link.below.clone().map(SharedString::from),

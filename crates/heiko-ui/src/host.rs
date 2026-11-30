@@ -89,42 +89,13 @@ use crate::{
     workspace::{Workspace, WorkspaceEvent},
 };
 
-/// Writes `bytes` to `path` atomically via a sibling temporary file,
-/// `sync_all`, and rename, cleaning up the temp file on failure.
+/// Writes `bytes` to `path` atomically via a synced owner-only sibling
+/// temporary file and rename, cleaning up the temp file on failure.
 pub(crate) async fn write_atomic(
     path: &Path,
     bytes: &[u8],
 ) -> anyhow::Result<()> {
-    use tokio::io::AsyncWriteExt as _;
-    if let Some(dir) = path.parent() {
-        heiko_ai::files::create_private_dir_async(dir).await?;
-    }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    static SEQ: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
-    let tmp = parent.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let written: std::io::Result<()> = async {
-        let mut file = tokio::fs::File::create(&tmp).await?;
-        file.write_all(bytes).await?;
-        file.sync_all().await
-    }
-    .await;
-    if let Err(error) = written {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(error.into());
-    }
-    if let Err(error) = tokio::fs::rename(&tmp, path).await {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(error.into());
-    }
+    heiko_ai::files::write_private_async(path, bytes).await?;
     Ok(())
 }
 

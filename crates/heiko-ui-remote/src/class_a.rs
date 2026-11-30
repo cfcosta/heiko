@@ -76,9 +76,12 @@ pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
     None
 }
 
-/// Raw CBOR-deserializable representation of [`ClassAState`].
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-struct ClassARaw {
+/// Wire representation of [`ClassAState`] for zero-clone canonical CBOR
+/// serialization and deserialization without recursing into its custom
+/// human-readable JSON base64url wrapper.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ClassAState")]
+struct ClassAWire {
     ui: CausalLwwMap<(String, String), Option<Value>>,
     #[serde(default)]
     drafts: BTreeMap<(String, String), DraftSlot>,
@@ -89,17 +92,11 @@ struct ClassARaw {
     plugin_records: CausalLwwMap<(String, String, String), Value>,
 }
 
-/// Borrowing CBOR-serializable view of [`ClassAState`] (zero deep-clones).
 #[derive(Serialize)]
-struct ClassARawRef<'a> {
-    ui: &'a CausalLwwMap<(String, String), Option<Value>>,
-    drafts: &'a BTreeMap<(String, String), DraftSlot>,
-    closed: &'a CausalLwwMap<String, bool>,
-    model_defaults: &'a CausalLwwMap<String, ModelChoice>,
-    model_hidden: &'a CausalLwwMap<String, bool>,
-    hidden_repos: &'a AwSet<String>,
-    plugin_records: &'a CausalLwwMap<(String, String, String), Value>,
-}
+struct ClassAWireRef<'a>(#[serde(with = "ClassAWire")] &'a ClassAState);
+
+#[derive(Deserialize)]
+struct ClassAWireOwned(#[serde(with = "ClassAWire")] ClassAState);
 
 /// All Class A multi-writer shared state in Heiko (ADR 0072 §1).
 ///
@@ -384,30 +381,6 @@ impl ClassAState {
         self.plugin_records
             .retain_keys(|(_, plugin, _)| !is_computer_only(plugin));
     }
-
-    fn as_raw_ref(&self) -> ClassARawRef<'_> {
-        ClassARawRef {
-            ui: &self.ui,
-            drafts: &self.drafts,
-            closed: &self.closed,
-            model_defaults: &self.model_defaults,
-            model_hidden: &self.model_hidden,
-            hidden_repos: &self.hidden_repos,
-            plugin_records: &self.plugin_records,
-        }
-    }
-
-    fn from_raw(raw: ClassARaw) -> Self {
-        Self {
-            ui: raw.ui,
-            drafts: raw.drafts,
-            closed: raw.closed,
-            model_defaults: raw.model_defaults,
-            model_hidden: raw.model_hidden,
-            hidden_repos: raw.hidden_repos,
-            plugin_records: raw.plugin_records,
-        }
-    }
 }
 
 impl JoinSemilattice for ClassAState {
@@ -434,13 +407,12 @@ impl Serialize for ClassAState {
         &self,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        let raw = self.as_raw_ref();
         if serializer.is_human_readable() {
-            let bytes =
-                canonical::encode(&raw).map_err(serde::ser::Error::custom)?;
+            let bytes = canonical::encode(&ClassAWireRef(self))
+                .map_err(serde::ser::Error::custom)?;
             serializer.serialize_str(&URL_SAFE_NO_PAD.encode(bytes))
         } else {
-            raw.serialize(serializer)
+            ClassAWire::serialize(self, serializer)
         }
     }
 }
@@ -454,11 +426,11 @@ impl<'de> Deserialize<'de> for ClassAState {
             let bytes = URL_SAFE_NO_PAD
                 .decode(encoded)
                 .map_err(serde::de::Error::custom)?;
-            let raw: ClassARaw =
+            let ClassAWireOwned(state) =
                 canonical::decode(&bytes).map_err(serde::de::Error::custom)?;
-            Ok(Self::from_raw(raw))
+            Ok(state)
         } else {
-            Ok(Self::from_raw(ClassARaw::deserialize(deserializer)?))
+            ClassAWire::deserialize(deserializer)
         }
     }
 }

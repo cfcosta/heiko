@@ -102,12 +102,6 @@ pub fn entrance(delay: u64, reduce: bool) -> Animation {
     }
 }
 
-/// When the `n`th of a row starts entering: the first at `start`, each
-/// next one `step` ms after the one before.
-pub fn stagger(start: u64, step: u64, n: usize) -> u64 {
-    start + step * n as u64
-}
-
 /// A value on screen and the one before it. `epoch` counts the changes;
 /// elements that animate the change put it in their id.
 #[derive(Debug, Clone)]
@@ -134,12 +128,6 @@ impl<T: Clone + PartialEq> Tracked<T> {
         self.previous = std::mem::replace(&mut self.current, value);
         self.epoch += 1;
         true
-    }
-
-    /// Whether the last observation changed it, rather than it being the
-    /// first value seen.
-    pub fn changed(&self) -> bool {
-        self.previous != self.current
     }
 }
 
@@ -172,7 +160,7 @@ pub struct Scene {
 #[derive(Debug, Clone)]
 pub struct SetupMotion {
     pub scene: Tracked<Scene>,
-    pub link: Tracked<Link>,
+    pub link: Link,
     /// Whether motion is reduced: entrances are plain fades.
     pub reduce: bool,
 }
@@ -184,7 +172,7 @@ impl Default for SetupMotion {
                 step: SetupStep::Welcome,
                 state: 0,
             }),
-            link: Tracked::new(Link::Idle),
+            link: Link::Idle,
             reduce: false,
         }
     }
@@ -202,7 +190,7 @@ impl SetupMotion {
     /// to animate, except the scene, whose entrances always play.
     pub fn observe(&mut self, frame: Frame) {
         self.scene.observe(frame.scene);
-        self.link.observe(frame.link);
+        self.link = frame.link;
     }
 }
 
@@ -276,7 +264,6 @@ pub fn saved_zoom(path: &Path) -> Option<f32> {
 /// existing file cannot be read or parsed as a JSON object, and replaces
 /// the file atomically via a synced sibling temp file.
 pub fn save_zoom(path: &Path, zoom: f32) -> std::io::Result<()> {
-    use std::io::Write as _;
     let mut settings = match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str::<
             serde_json::Map<String, serde_json::Value>,
@@ -295,38 +282,10 @@ pub fn save_zoom(path: &Path, zoom: f32) -> std::io::Result<()> {
         Err(error) => return Err(error),
     };
     settings.insert("zoom".into(), serde_json::json!(zoom));
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     let text = serde_json::to_string_pretty(&settings)
         .map_err(std::io::Error::other)?
         + "\n";
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    static SEQ: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
-    let tmp = parent.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let written = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()
-    })();
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(error);
-    }
-    Ok(())
+    heiko_ai::files::write_private(path, text.as_bytes())
 }
 
 /// `reduce_motion` from the interface settings at `path`, when the file
@@ -450,11 +409,10 @@ mod tests {
         };
         let mut motion = SetupMotion::default();
         motion.observe(waiting.clone());
-        let epochs = |m: &SetupMotion| (m.scene.epoch, m.link.epoch);
-        let first = epochs(&motion);
+        let first = motion.scene.epoch;
         motion.observe(waiting.clone());
         motion.observe(waiting.clone());
-        assert_eq!(epochs(&motion), first, "redraws start nothing");
+        assert_eq!(motion.scene.epoch, first, "redraws start nothing");
         motion.observe(Frame {
             scene: Scene {
                 state: 2,
@@ -462,9 +420,8 @@ mod tests {
             },
             link: Link::Connected,
         });
-        assert_eq!(epochs(&motion), (first.0 + 1, first.1 + 1));
-        assert_eq!(motion.link.previous, Link::Waiting);
-        assert!(motion.link.changed());
+        assert_eq!(motion.scene.epoch, first + 1);
+        assert_eq!(motion.link, Link::Connected);
     }
 
     fn unit() -> impl hegel::generators::PrintableGenerator<f32> {
@@ -542,7 +499,6 @@ mod tests {
                 (tracked.current, tracked.previous, tracked.epoch),
                 (current, previous, epoch)
             );
-            assert_eq!(tracked.changed(), previous != current);
         }
     }
 

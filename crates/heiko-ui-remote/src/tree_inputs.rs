@@ -3,14 +3,14 @@
 //! the draft, and a draft changed on another interface replaces what
 //! the editor shows once this one's own edits have come back.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{App, AppContext as _, Entity};
 use heiko_ui_kit::input::{InputEvent, TextInput};
 use heiko_ui_tree::{InputSpec, OnSubmit};
 use serde_json::Value;
 
-use crate::plugins::Asker;
+use crate::{plugins::Asker, tree_widgets::LruMap};
 
 /// Maximum number of live plugin input editors retained per window.
 const MAX_EDITORS: usize = 128;
@@ -34,36 +34,19 @@ struct Editor {
     on_submit: Option<OnSubmit>,
     /// The focus number it last took the keys for.
     focused: Option<u64>,
-    /// Access sequence number for LRU eviction.
-    used: u64,
     /// Dropped automatically when this editor is evicted.
     _subscriptions: [gpui::Subscription; 2],
 }
 
 /// Every input's editor in one window, by plugin and key.
-#[derive(Default)]
 pub struct TreeInputs {
-    editors: HashMap<String, Editor>,
-    tick: u64,
+    editors: LruMap<Editor>,
 }
 
-impl TreeInputs {
-    fn touch(&mut self) -> u64 {
-        self.tick = self.tick.wrapping_add(1);
-        self.tick
-    }
-
-    fn evict_if_full(&mut self) {
-        while self.editors.len() >= MAX_EDITORS {
-            let Some(oldest) = self
-                .editors
-                .iter()
-                .min_by_key(|(_, editor)| editor.used)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            self.editors.remove(&oldest);
+impl Default for TreeInputs {
+    fn default() -> Self {
+        Self {
+            editors: LruMap::new(MAX_EDITORS),
         }
     }
 }
@@ -79,9 +62,7 @@ pub fn editor(
     let id = format!("{}\u{0}{}", handle.plugin(), spec.key);
     let found = {
         let mut all = inputs.borrow_mut();
-        let now = all.touch();
-        all.editors.get_mut(&id).map(|editor| {
-            editor.used = now;
+        all.editors.get_touch(&id).map(|editor| {
             editor.on_submit = spec.on_submit.clone();
             let refocus = spec.focus.is_some() && spec.focus != editor.focused;
             editor.focused = spec.focus;
@@ -175,7 +156,7 @@ fn make(
             let text = input.read(cx).text().to_owned();
             {
                 let mut all = inputs.borrow_mut();
-                let Some(editor) = all.editors.get_mut(&id) else {
+                let Some(editor) = all.editors.get_mut_untouched(&id) else {
                     return;
                 };
                 if editor.shown == text {
@@ -214,23 +195,17 @@ fn make(
             }
         })
     };
-    {
-        let mut all = inputs.borrow_mut();
-        all.evict_if_full();
-        let used = all.touch();
-        all.editors.insert(
-            id.to_owned(),
-            Editor {
-                input: input.clone(),
-                shown: draft,
-                sent: Vec::new(),
-                on_submit,
-                focused: focus,
-                used,
-                _subscriptions: [observe, subscribe],
-            },
-        );
-    }
+    inputs.borrow_mut().editors.insert(
+        id.to_owned(),
+        Editor {
+            input: input.clone(),
+            shown: draft,
+            sent: Vec::new(),
+            on_submit,
+            focused: focus,
+            _subscriptions: [observe, subscribe],
+        },
+    );
     input
 }
 

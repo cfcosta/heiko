@@ -129,63 +129,11 @@ impl Host {
                 // brings every connected peer to `after_slot`. On concurrent
                 // edits or stale epochs, include `after_slot` so peers
                 // converge immediately in one round-trip.
-                let linear_extension =
-                    match (&before_slot, delta.drafts.get(&key), after_slot) {
-                        (None, Some(d), Some(a)) if d == a => true,
-                        (
-                            Some(DraftSlot {
-                                active: Some(ab), ..
-                            }),
-                            Some(DraftSlot {
-                                cleared_at: None,
-                                active: Some(ad),
-                            }),
-                            Some(DraftSlot {
-                                active: Some(aa), ..
-                            }),
-                        ) if ab.epoch == ad.epoch
-                            && ad.epoch == aa.epoch
-                            && ad.text.roots_match(&ab.text.frontier()) =>
-                        {
-                            true
-                        }
-                        (
-                            Some(DraftSlot {
-                                cleared_at: cb,
-                                active: ab,
-                            }),
-                            Some(DraftSlot {
-                                cleared_at: Some(cd),
-                                active: None,
-                            }),
-                            Some(DraftSlot {
-                                cleared_at: Some(ca),
-                                ..
-                            }),
-                        ) if cd == ca
-                            && cb.is_none_or(|c| cd > &c)
-                            && ab
-                                .as_ref()
-                                .is_none_or(|a| cd > &a.last_edit) =>
-                        {
-                            true
-                        }
-                        (
-                            Some(DraftSlot { active: ab, .. }),
-                            Some(DraftSlot {
-                                cleared_at: None,
-                                active: Some(ad),
-                            }),
-                            Some(DraftSlot {
-                                active: Some(aa), ..
-                            }),
-                        ) if ab.as_ref().is_none_or(|a| ad.epoch > a.epoch)
-                            && ad == aa =>
-                        {
-                            true
-                        }
-                        _ => false,
-                    };
+                let linear_extension = DraftSlot::is_linear_extension(
+                    before_slot.as_ref(),
+                    delta.drafts.get(&key),
+                    after_slot,
+                );
                 if !linear_extension && let Some(slot) = after_slot {
                     let mut drafts = std::collections::BTreeMap::new();
                     drafts.insert(key.clone(), slot.clone());

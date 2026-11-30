@@ -81,7 +81,8 @@ impl Identity {
             identity.key.secret_pkcs8_der(),
         )
         .await?;
-        write_atomic_async(&cert, identity.cert.as_ref()).await?;
+        heiko_ai::files::write_private_async(&cert, identity.cert.as_ref())
+            .await?;
         Ok(identity)
     }
 
@@ -118,37 +119,6 @@ impl Identity {
 
 pub fn fingerprint_of(cert: &[u8]) -> Fingerprint {
     Fingerprint(Sha256::digest(cert).into())
-}
-
-async fn write_atomic_async(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use tokio::io::AsyncWriteExt as _;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    static SEQ: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
-    let tmp = parent.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let written: std::io::Result<()> = async {
-        let mut file = tokio::fs::File::create(&tmp).await?;
-        file.write_all(bytes).await?;
-        file.sync_all().await
-    }
-    .await;
-    if let Err(error) = written {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(error);
-    }
-    if let Err(error) = tokio::fs::rename(&tmp, path).await {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(error);
-    }
-    Ok(())
 }
 
 fn provider() -> Arc<CryptoProvider> {

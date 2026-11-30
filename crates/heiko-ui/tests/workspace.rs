@@ -887,23 +887,22 @@ fn a_landing_sign_in_animates_the_handshake_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let waited = workspace.read_with(&cx, |ws, _| {
         let motion = ws.setup_motion();
-        assert_eq!(motion.link.current, Link::Waiting);
-        motion.link.epoch
+        assert_eq!(motion.link, Link::Waiting);
+        motion.scene.epoch
     });
     workspace.update(&mut cx, |ws, cx| chatgpt_says(ws, demo::connected(), cx));
     cx.run_until_parked();
     let landed = workspace.read_with(&cx, |ws, _| {
         let motion = ws.setup_motion();
-        assert_eq!(motion.link.current, Link::Connected);
-        assert_eq!(motion.link.previous, Link::Waiting);
-        assert_eq!(motion.link.epoch, waited + 1);
-        motion.link.epoch
+        assert_eq!(motion.link, Link::Connected);
+        assert_eq!(motion.scene.epoch, waited + 1);
+        motion.scene.epoch
     });
     workspace.update(&mut cx, |_, cx| cx.notify());
     cx.run_until_parked();
     workspace.read_with(&cx, |ws, _| {
         assert_eq!(
-            ws.setup_motion().link.epoch,
+            ws.setup_motion().scene.epoch,
             landed,
             "a redraw is no change"
         )

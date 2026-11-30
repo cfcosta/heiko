@@ -341,26 +341,7 @@ impl State {
                 Command::Broadcast(body) => self.broadcast(body),
                 Command::Transient(body) => {
                     let (down, to) = self.feed.transient(body);
-                    if to.is_empty() {
-                        continue;
-                    }
-                    let Some(frame) = try_to_frame(&down) else {
-                        continue;
-                    };
-                    let mut stalled = Vec::new();
-                    for id in to {
-                        if let Some(conn) = self.conns.get(&id)
-                            && conn
-                                .out
-                                .try_send(Out::Frame(frame.clone()))
-                                .is_err()
-                        {
-                            stalled.push(id);
-                        }
-                    }
-                    for id in stalled {
-                        self.leave(id);
-                    }
+                    self.send_to(&down, to);
                 }
                 Command::TransientTo(device, body) => {
                     let (down, to) = self.feed.transient(body);
@@ -372,26 +353,7 @@ impl State {
                                 .is_some_and(|conn| conn.device == device)
                         })
                         .collect();
-                    if targets.is_empty() {
-                        continue;
-                    }
-                    let Some(frame) = try_to_frame(&down) else {
-                        continue;
-                    };
-                    let mut stalled = Vec::new();
-                    for id in targets {
-                        if let Some(conn) = self.conns.get(&id)
-                            && conn
-                                .out
-                                .try_send(Out::Frame(frame.clone()))
-                                .is_err()
-                        {
-                            stalled.push(id);
-                        }
-                    }
-                    for id in stalled {
-                        self.leave(id);
-                    }
+                    self.send_to(&down, targets);
                 }
                 Command::Snapshot(conn, bodies) => self.snapshot(conn, bodies),
                 Command::Revoked(id) => {
@@ -446,14 +408,18 @@ impl State {
 
     fn broadcast(&mut self, body: Value) {
         let (down, to) = self.feed.broadcast(body);
-        if to.is_empty() {
+        self.send_to(&down, to);
+    }
+
+    fn send_to(&mut self, down: &Down, targets: Vec<ConnId>) {
+        if targets.is_empty() {
             return;
         }
-        let Some(frame) = try_to_frame(&down) else {
+        let Some(frame) = try_to_frame(down) else {
             return;
         };
         let mut stalled = Vec::new();
-        for id in to {
+        for id in targets {
             if let Some(conn) = self.conns.get(&id)
                 && conn.out.try_send(Out::Frame(frame.clone())).is_err()
             {

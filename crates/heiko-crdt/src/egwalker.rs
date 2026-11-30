@@ -903,6 +903,69 @@ impl DraftSlot {
         }
     }
 
+    /// Returns whether `delta` is a direct linear extension from `before` to
+    /// `after` (or a brand-new newer epoch / winning clear), meaning `delta`
+    /// alone brings every connected peer holding `before` to `after` without
+    /// resending the full `after` slot.
+    pub fn is_linear_extension(
+        before: Option<&Self>,
+        delta: Option<&Self>,
+        after: Option<&Self>,
+    ) -> bool {
+        match (before, delta, after) {
+            (None, Some(d), Some(a)) if d == a => true,
+            (
+                Some(Self {
+                    active: Some(ab), ..
+                }),
+                Some(Self {
+                    cleared_at: None,
+                    active: Some(ad),
+                }),
+                Some(Self {
+                    active: Some(aa), ..
+                }),
+            ) if ab.epoch == ad.epoch
+                && ad.epoch == aa.epoch
+                && ad.text.roots_match(&ab.text.frontier()) =>
+            {
+                true
+            }
+            (
+                Some(Self {
+                    cleared_at: cb,
+                    active: ab,
+                }),
+                Some(Self {
+                    cleared_at: Some(cd),
+                    active: None,
+                }),
+                Some(Self {
+                    cleared_at: Some(ca),
+                    ..
+                }),
+            ) if cd == ca
+                && cb.is_none_or(|c| *cd > c)
+                && ab.as_ref().is_none_or(|a| cd > &a.last_edit) =>
+            {
+                true
+            }
+            (
+                Some(Self { active: ab, .. }),
+                Some(Self {
+                    cleared_at: None,
+                    active: Some(ad),
+                }),
+                Some(Self {
+                    active: Some(aa), ..
+                }),
+            ) if ab.as_ref().is_none_or(|a| ad.epoch > a.epoch) && ad == aa => {
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Current plain text, or `None` when empty or cleared more recently than
     /// the active epoch's latest edit.
     pub fn as_str(&self) -> Option<&str> {
