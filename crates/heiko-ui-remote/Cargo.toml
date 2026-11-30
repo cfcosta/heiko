@@ -24,6 +24,7 @@ heiko-agents.workspace = true
 
 [dependencies]
 base64.workspace = true
+lru.workspace = true
 statig.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
 serde.workspace = true

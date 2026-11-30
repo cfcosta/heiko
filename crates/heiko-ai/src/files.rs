@@ -27,41 +27,42 @@ pub fn private_options() -> fs::OpenOptions {
     options
 }
 
+/// Writes `bytes` to a new owner-only `NamedTempFile` beside `path`, creating
+/// the directory owner-only too, and syncs it to disk before returning.
+fn stage_private(
+    path: &Path,
+    bytes: &[u8],
+) -> io::Result<tempfile::NamedTempFile> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    create_private_dir(dir)?;
+    let prefix = path
+        .file_name()
+        .map(|name| format!(".{}.", name.to_string_lossy()))
+        .unwrap_or_else(|| ".".to_owned());
+    let mut temp = tempfile::Builder::new()
+        .prefix(&prefix)
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    temp.as_file_mut().write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
 /// Writes `bytes` to a new owner-only file beside `path`, creating the
 /// directory owner-only too, and returns where.
 pub fn write_private_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    create_private_dir(dir)?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut suffix = [0u8; 6];
-    getrandom::fill(&mut suffix).map_err(io::Error::other)?;
-    let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-    let temp = dir.join(format!(".{name}.{suffix}.tmp"));
-    let written = (|| {
-        let mut file =
-            private_options().write(true).create_new(true).open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()
-    })();
-    match written {
-        Ok(()) => Ok(temp),
-        Err(error) => {
-            let _ = fs::remove_file(&temp);
-            Err(error)
-        }
-    }
+    let (_, temp_path) =
+        stage_private(path, bytes)?.keep().map_err(|e| e.error)?;
+    Ok(temp_path)
 }
 
 /// Replaces `path` with `bytes` in one rename, owner-only: a crash never
 /// leaves half a file, and no one else ever reads it.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = write_private_temp(path, bytes)?;
-    fs::rename(&temp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    stage_private(path, bytes)?
+        .persist(path)
+        .map(|_| ())
+        .map_err(|e| e.error)
 }
 
 /// Creates `dir` and its missing parents asynchronously, each readable by
@@ -87,46 +88,22 @@ pub async fn write_private_temp_async(
     path: &Path,
     bytes: &[u8],
 ) -> io::Result<PathBuf> {
-    use tokio::io::AsyncWriteExt as _;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    create_private_dir_async(dir).await?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut suffix = [0u8; 6];
-    getrandom::fill(&mut suffix).map_err(io::Error::other)?;
-    let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-    let temp = dir.join(format!(".{name}.{suffix}.tmp"));
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let written = async {
-        let mut file = options.open(&temp).await?;
-        file.write_all(bytes).await?;
-        file.sync_all().await
-    }
-    .await;
-    match written {
-        Ok(()) => Ok(temp),
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&temp).await;
-            Err(error)
-        }
-    }
+    let path = path.to_path_buf();
+    let bytes = bytes.to_vec();
+    tokio::task::spawn_blocking(move || write_private_temp(&path, &bytes))
+        .await
+        .map_err(io::Error::other)?
 }
 
-/// [`write_private`] through tokio's files, for async code (ADR 0028):
+/// [`write_private`] on Tokio's blocking pool, for async code (ADR 0028):
 /// the new contents go to an owner-only file beside `path`, which then
 /// takes its place, so a reader sees the old contents or the new ones.
 pub async fn write_private_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = write_private_temp_async(path, bytes).await?;
-    if let Err(error) = tokio::fs::rename(&temp, path).await {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(error);
-    }
-    Ok(())
+    let path = path.to_path_buf();
+    let bytes = bytes.to_vec();
+    tokio::task::spawn_blocking(move || write_private(&path, &bytes))
+        .await
+        .map_err(io::Error::other)?
 }
 
 /// Companion backup path `<file>.corrupt` beside `path`.

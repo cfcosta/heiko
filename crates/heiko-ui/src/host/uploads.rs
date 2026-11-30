@@ -89,15 +89,12 @@ async fn keep(
     dir: &std::path::Path,
     images: &[(String, String)],
 ) -> std::io::Result<()> {
-    tokio::fs::create_dir_all(dir).await?;
     for (key, data) in images {
         let path = dir.join(key);
         if tokio::fs::try_exists(&path).await? {
             continue;
         }
-        let staged = dir.join(format!(".{key}.part"));
-        tokio::fs::write(&staged, data).await?;
-        tokio::fs::rename(&staged, &path).await?;
+        heiko_ai::files::write_private_async(&path, data.as_bytes()).await?;
     }
     Ok(())
 }

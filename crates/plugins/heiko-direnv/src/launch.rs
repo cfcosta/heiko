@@ -34,10 +34,7 @@ impl Direnv {
     /// direnv on `PATH`, keeping heiko's files under `dir`; none when it is
     /// not installed.
     pub fn find(dir: &Path) -> Option<Self> {
-        let path = std::env::var_os("PATH")?;
-        let program = std::env::split_paths(&path)
-            .map(|dir| dir.join("direnv"))
-            .find(|candidate| is_executable(candidate))?;
+        let program = which::which("direnv").ok()?;
         Some(Self::at(program, dir))
     }
 
@@ -77,13 +74,6 @@ impl Direnv {
             hash[..8].iter().map(|b| format!("{b:02x}")).collect();
         self.layouts.join(hex)
     }
-}
-
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
 }
 
 /// Where a workspace's environment stands.

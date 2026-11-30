@@ -22,11 +22,7 @@ pub struct ReplicaId(pub [u8; 16]);
 impl ReplicaId {
     /// Generates a fresh random RFC 4122 v4 replica id.
     pub fn random() -> Self {
-        let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        Self(bytes)
+        Self(*uuid::Uuid::new_v4().as_bytes())
     }
 
     pub const fn from_bytes(bytes: [u8; 16]) -> Self {
@@ -46,27 +42,7 @@ impl fmt::Debug for ReplicaId {
 
 impl fmt::Display for ReplicaId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let b = &self.0;
-        write!(
-            f,
-            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            b[0],
-            b[1],
-            b[2],
-            b[3],
-            b[4],
-            b[5],
-            b[6],
-            b[7],
-            b[8],
-            b[9],
-            b[10],
-            b[11],
-            b[12],
-            b[13],
-            b[14],
-            b[15]
-        )
+        uuid::Uuid::from_bytes(self.0).fmt(f)
     }
 }
 

@@ -127,12 +127,9 @@ pub fn words<'a>(
     words
 }
 
-/// The first `bwrap` on `PATH`, if there is one.
+/// The first executable `bwrap` on `PATH`, if there is one.
 pub fn find_bwrap() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("bwrap"))
-        .find(|candidate| candidate.is_file())
+    which::which("bwrap").ok()
 }
 
 /// Whether `bwrap` can make a sandbox here: one that runs `true`, with

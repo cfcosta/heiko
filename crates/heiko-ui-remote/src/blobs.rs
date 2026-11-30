@@ -5,12 +5,12 @@
 //! SQLite and rejecting tampered or corrupted blobs on both write and read.
 
 use std::{
-    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
 use heiko_crdt::canonical::{blake3_hash, hex_decode, hex_encode};
+use lru::LruCache;
 
 use crate::view::Picture;
 
@@ -21,15 +21,14 @@ pub const DEFAULT_MAX_BYTES: usize = 64 * 1024 * 1024;
 pub const BLOBS_DIR: &str = "blobs";
 
 struct Index {
-    /// LRU order: front = oldest accessed, back = most recently accessed.
-    order: VecDeque<String>,
-    sizes: HashMap<String, usize>,
+    /// O(1) LRU map from blob key to byte length.
+    entries: LruCache<String, usize>,
     total_bytes: usize,
 }
 
 impl Index {
     fn load(dir: &Path) -> Self {
-        let mut entries: Vec<(std::time::SystemTime, String, usize)> =
+        let mut loaded: Vec<(std::time::SystemTime, String, usize)> =
             Vec::new();
         if let Ok(read_dir) = std::fs::read_dir(dir) {
             for entry in read_dir.flatten() {
@@ -45,41 +44,35 @@ impl Index {
                 let mtime = meta
                     .modified()
                     .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                entries.push((mtime, key.to_owned(), meta.len() as usize));
+                loaded.push((mtime, key.to_owned(), meta.len() as usize));
             }
         }
-        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        let mut order = VecDeque::with_capacity(entries.len());
-        let mut sizes = HashMap::with_capacity(entries.len());
+        loaded.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut entries = LruCache::unbounded();
         let mut total_bytes = 0usize;
-        for (_, key, len) in entries {
+        for (_, key, len) in loaded {
             total_bytes = total_bytes.saturating_add(len);
-            sizes.insert(key.clone(), len);
-            order.push_back(key);
+            entries.put(key, len);
         }
         Self {
-            order,
-            sizes,
+            entries,
             total_bytes,
         }
     }
 
     fn touch(&mut self, key: &str, len: usize) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
+        if let Some(old) = self.entries.get_mut(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(*old);
+            *old = len;
+            self.total_bytes = self.total_bytes.saturating_add(len);
+        } else {
+            self.total_bytes = self.total_bytes.saturating_add(len);
+            self.entries.put(key.to_owned(), len);
         }
-        if let Some(old) = self.sizes.insert(key.to_owned(), len) {
-            self.total_bytes = self.total_bytes.saturating_sub(old);
-        }
-        self.total_bytes = self.total_bytes.saturating_add(len);
-        self.order.push_back(key.to_owned());
     }
 
     fn remove(&mut self, key: &str) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
-        }
-        if let Some(old) = self.sizes.remove(key) {
+        if let Some(old) = self.entries.pop(key) {
             self.total_bytes = self.total_bytes.saturating_sub(old);
         }
     }
@@ -208,12 +201,10 @@ impl BlobCache {
     fn drain_evictions(idx: &mut Index, max_bytes: usize) -> Vec<String> {
         let mut evicted = Vec::new();
         while idx.total_bytes > max_bytes {
-            let Some(oldest) = idx.order.pop_front() else {
+            let Some((oldest, len)) = idx.entries.pop_lru() else {
                 break;
             };
-            if let Some(len) = idx.sizes.remove(&oldest) {
-                idx.total_bytes = idx.total_bytes.saturating_sub(len);
-            }
+            idx.total_bytes = idx.total_bytes.saturating_sub(len);
             evicted.push(oldest);
         }
         evicted

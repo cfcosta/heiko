@@ -9,6 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+lru.workspace = true
 statig.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
 anyhow.workspace = true

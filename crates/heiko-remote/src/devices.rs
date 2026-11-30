@@ -43,14 +43,7 @@ fn format_version() -> u32 {
 
 /// Constant-time byte-slice equality for secrets and token digests.
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= std::hint::black_box(x ^ y);
-    }
-    std::hint::black_box(diff) == 0
+    constant_time_eq::constant_time_eq(a, b)
 }
 
 /// A paired phone, as the host lists it.

@@ -38,6 +38,7 @@ tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 # The clock and local days its schedules go by, which Luau plugins' share.
 heiko-clock.workspace = true
+which.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true

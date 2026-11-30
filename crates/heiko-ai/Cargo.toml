@@ -10,18 +10,21 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+etcetera.workspace = true
 futures-util.workspace = true
 getrandom = "0.4.3"
 httparse = "1.10.1"
 # ID-token signatures; already built for rustls.
 ring = "0.17.14"
 sha2 = "0.11.0"
-url = { version = "2.5.8", features = ["serde"] }
+tempfile.workspace = true
+url = { workspace = true, features = ["serde"] }
+uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 statig.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "net"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "rt"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 webpki-roots.workspace = true

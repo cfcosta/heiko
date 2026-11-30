@@ -121,18 +121,13 @@ pub struct Fingerprint(pub [u8; 32]);
 impl Fingerprint {
     /// Lowercase hexadecimal, as the pairing code carries it.
     pub fn to_hex(&self) -> String {
-        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+        hex::encode(self.0)
     }
 
     pub fn from_hex(text: &str) -> Result<Self, ParseError> {
-        let text = text.as_bytes();
-        if text.len() != 64 {
-            return Err(ParseError::Fingerprint);
-        }
         let mut bytes = [0; 32];
-        for (byte, pair) in bytes.iter_mut().zip(text.chunks(2)) {
-            *byte = hex_byte(pair).ok_or(ParseError::Fingerprint)?;
-        }
+        hex::decode_to_slice(text, &mut bytes)
+            .map_err(|_| ParseError::Fingerprint)?;
         Ok(Self(bytes))
     }
 
@@ -309,11 +304,9 @@ impl<'de> serde::Deserialize<'de> for Fingerprint {
 /// Two hex digits as a byte; nothing else, not even a sign, as
 /// `u8::from_str_radix` would take.
 fn hex_byte(pair: &[u8]) -> Option<u8> {
-    let digit = |d: u8| char::from(d).to_digit(16);
-    match pair {
-        [high, low] => Some((digit(*high)? * 16 + digit(*low)?) as u8),
-        _ => None,
-    }
+    let mut out = [0u8; 1];
+    hex::decode_to_slice(pair, &mut out).ok()?;
+    Some(out[0])
 }
 
 /// Percent-escapes all but unreserved characters (RFC 3986).

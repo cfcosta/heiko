@@ -640,22 +640,11 @@ pub fn choose_shell(
 
 /// The first executable named `name` on `PATH`.
 async fn which_async(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(name);
-        if is_executable_async(&candidate).await {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-async fn is_executable_async(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    tokio::fs::metadata(path)
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || which::which(name).ok())
         .await
-        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+        .ok()
+        .flatten()
 }
 
 fn exit_code_of(status: std::process::ExitStatus) -> i32 {

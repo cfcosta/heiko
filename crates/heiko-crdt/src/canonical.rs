@@ -72,36 +72,14 @@ pub fn blake3_hash(bytes: &[u8]) -> Hash {
 
 /// Formats a 32-byte BLAKE3 digest as 64 lowercase hexadecimal characters.
 pub fn hex_encode(hash: &Hash) -> String {
-    let mut out = String::with_capacity(64);
-    for byte in hash {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    out
+    hex::encode(hash)
 }
 
 /// Parses 64 lowercase or uppercase hex characters into a 32-byte BLAKE3 hash.
-pub fn hex_decode(hex: &str) -> Option<Hash> {
-    if hex.len() != 64 {
-        return None;
-    }
+pub fn hex_decode(input: &str) -> Option<Hash> {
     let mut out = [0u8; 32];
-    let (pairs, _) = hex.as_bytes().as_chunks::<2>();
-    for (slot, pair) in out.iter_mut().zip(pairs) {
-        let hi = hex_nibble(pair[0])?;
-        let lo = hex_nibble(pair[1])?;
-        *slot = (hi << 4) | lo;
-    }
+    hex::decode_to_slice(input, &mut out).ok()?;
     Some(out)
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Computes a keyed, domain-separated 32-byte BLAKE3 hash of `bytes`.

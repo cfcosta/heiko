@@ -218,13 +218,16 @@ pub fn highlight(lang: Lang, text: &str) -> Vec<(Range<usize>, Kind)> {
     })
 }
 
-/// Texts [`highlight_cached`] keeps the parts of, per thread, before it
-/// starts over.
-const CACHED: usize = 256;
+/// Texts [`highlight_cached`] keeps the parts of, per thread.
+const CACHED: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::new(256).unwrap();
+
+type HighlightKey = (Lang, u64, usize);
+type HighlightEntry = (String, Arc<Spans>);
 
 thread_local! {
-    static CACHE: RefCell<HashMap<(Lang, u64), Arc<Spans>>> =
-        RefCell::new(HashMap::new());
+    static CACHE: RefCell<lru::LruCache<HighlightKey, HighlightEntry>> =
+        RefCell::new(lru::LruCache::new(CACHED));
 }
 
 /// A text's highlighted parts.
@@ -235,16 +238,18 @@ pub type Spans = Vec<(Range<usize>, Kind)>;
 pub fn highlight_cached(lang: Lang, text: &str) -> Arc<Spans> {
     let mut hasher = std::hash::DefaultHasher::new();
     text.hash(&mut hasher);
-    let key = (lang, hasher.finish());
-    if let Some(spans) = CACHE.with_borrow(|cache| cache.get(&key).cloned()) {
+    let key = (lang, hasher.finish(), text.len());
+    if let Some(spans) = CACHE.with_borrow_mut(|cache| {
+        cache
+            .get(&key)
+            .filter(|(cached, _)| cached == text)
+            .map(|(_, spans)| spans.clone())
+    }) {
         return spans;
     }
     let spans = Arc::new(highlight(lang, text));
     CACHE.with_borrow_mut(|cache| {
-        if cache.len() >= CACHED {
-            cache.clear();
-        }
-        cache.insert(key, spans.clone());
+        cache.put(key, (text.to_owned(), spans.clone()));
     });
     spans
 }

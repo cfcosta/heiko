@@ -25,7 +25,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{ChatGptError, PLAN_USAGE_SCOPE, random_bytes};
+use super::{ChatGptError, PLAN_USAGE_SCOPE};
 use crate::files::{
     create_private_dir,
     create_private_dir_async,
@@ -42,18 +42,7 @@ pub struct HostId(String);
 impl HostId {
     /// A fresh `urn:uuid:` id from a random UUIDv4.
     pub fn new_uuid() -> Self {
-        let mut bytes: [u8; 16] = random_bytes();
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Self(format!(
-            "urn:uuid:{}-{}-{}-{}-{}",
-            &hex[..8],
-            &hex[8..12],
-            &hex[12..16],
-            &hex[16..20],
-            &hex[20..]
-        ))
+        Self(format!("urn:uuid:{}", uuid::Uuid::new_v4()))
     }
 
     /// An id in one of the forms OpenAI accepts: `urn:uuid:`, a JWK
@@ -284,12 +273,14 @@ impl Store {
     /// `$XDG_CONFIG_HOME/heiko/chatgpt`, falling back to
     /// `~/.config/heiko/chatgpt`.
     pub fn default_dir() -> Result<PathBuf, ChatGptError> {
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
+        use etcetera::BaseStrategy as _;
+        let config = etcetera::base_strategy::Xdg::new()
+            .map(|xdg| xdg.config_dir())
+            .ok()
             .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join(".config"))
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
             })
             .ok_or(ChatGptError::NoConfigDir)?;
         Ok(config.join("heiko").join("chatgpt"))

@@ -4369,6 +4369,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+ "which",
 ]
 
 [[package]]
@@ -4376,6 +4377,7 @@ name = "heiko-ai"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "etcetera",
  "futures-util",
  "getrandom 0.4.3",
  "hegeltest",
@@ -4393,6 +4395,7 @@ dependencies = [
  "tokio-tungstenite",
  "turmoil",
  "url",
+ "uuid",
  "webpki-roots",
 ]
 
@@ -4537,11 +4540,12 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "ciborium",
- "getrandom 0.4.3",
  "hegeltest",
+ "hex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -4612,6 +4616,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.1+spec-1.1.0",
+ "which",
 ]
 
 [[package]]
@@ -4776,6 +4781,7 @@ dependencies = [
 name = "heiko-net"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "hegeltest",
  "heiko-ai",
  "regex",
@@ -4893,11 +4899,13 @@ name = "heiko-remote"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "constant_time_eq",
  "futures-util",
  "getrandom 0.4.3",
  "hegeltest",
  "heiko-ai",
  "heiko-crdt",
+ "hex",
  "rcgen",
  "serde",
  "serde_json",
@@ -5074,6 +5082,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "unicode-normalization",
+ "which",
 ]
 
 [[package]]
@@ -5083,6 +5092,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.23.1",
+ "etcetera",
  "futures-util",
  "gpui-pre",
  "hegeltest",
@@ -5143,6 +5153,7 @@ dependencies = [
  "hegeltest",
  "heiko-terminal",
  "heiko-ui-data",
+ "lru",
  "pulldown-cmark",
  "qrcode",
  "serde",
@@ -5210,6 +5221,7 @@ dependencies = [
  "heiko-ui-plugin",
  "heiko-ui-tree",
  "heiko-vcs",
+ "lru",
  "serde",
  "serde_json",
  "statig",

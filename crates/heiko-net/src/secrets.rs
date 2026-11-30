@@ -160,7 +160,8 @@ impl SecretStore {
 /// longest first so one value inside another goes whole.
 #[derive(Debug, Clone, Default)]
 pub struct Scrub {
-    values: Vec<(String, String)>,
+    automaton: Option<aho_corasick::AhoCorasick>,
+    marks: Vec<String>,
 }
 
 impl Scrub {
@@ -171,45 +172,40 @@ impl Scrub {
             .filter(|(_, value)| value.len() >= SCRUBBED_FROM)
             .map(|(name, value)| (value.clone(), name.clone()))
             .collect();
+        if values.is_empty() {
+            return Self::default();
+        }
         values.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.cmp(b)));
-        Self { values }
+        let patterns: Vec<&str> =
+            values.iter().map(|(value, _)| value.as_str()).collect();
+        let marks: Vec<String> = values
+            .iter()
+            .map(|(_, name)| format!("[secret:{name}]"))
+            .collect();
+        let automaton = aho_corasick::AhoCorasick::builder()
+            .match_kind(aho_corasick::MatchKind::LeftmostLongest)
+            .build(patterns)
+            .expect("secret patterns compile into Aho-Corasick automaton");
+        Self {
+            automaton: Some(automaton),
+            marks,
+        }
     }
 
     /// `text` with no secret's value in it.
     pub fn text(&self, text: &str) -> String {
-        let mut text = text.to_owned();
-        for (value, name) in &self.values {
-            if text.contains(value.as_str()) {
-                text =
-                    text.replace(value.as_str(), &format!("[secret:{name}]"));
-            }
-        }
-        text
+        let Some(ac) = &self.automaton else {
+            return text.to_owned();
+        };
+        ac.replace_all(text, &self.marks)
     }
 
     /// `bytes` with no secret's value in them, text or not.
     pub fn bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            return self.text(text).into_bytes();
-        }
-        let mut bytes = bytes.to_vec();
-        for (value, name) in &self.values {
-            let value = value.as_bytes();
-            let mark = format!("[secret:{name}]").into_bytes();
-            let mut scrubbed = Vec::with_capacity(bytes.len());
-            let mut at = 0;
-            while at < bytes.len() {
-                if bytes[at..].starts_with(value) {
-                    scrubbed.extend_from_slice(&mark);
-                    at += value.len();
-                } else {
-                    scrubbed.push(bytes[at]);
-                    at += 1;
-                }
-            }
-            bytes = scrubbed;
-        }
-        bytes
+        let Some(ac) = &self.automaton else {
+            return bytes.to_vec();
+        };
+        ac.replace_all_bytes(bytes, &self.marks)
     }
 
     /// `value` with every string in it, keys included, scrubbed.

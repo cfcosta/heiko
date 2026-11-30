@@ -32,9 +32,10 @@ heiko-tools.workspace = true
 heiko-store.workspace = true
 heiko-ui-plugin.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "process"] }
+tokio = { workspace = true, features = ["fs", "io-util", "process", "rt"] }
 tokio-util.workspace = true
 unicode-normalization.workspace = true
+which.workspace = true
 
 [dev-dependencies]
 heiko-store-sqlite.workspace = true

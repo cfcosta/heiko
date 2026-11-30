@@ -40,12 +40,14 @@ impl HostConfig {
     /// Resolves `$XDG_DATA_HOME/heiko` or `~/.local/share/heiko`, returning an
     /// error if neither `XDG_DATA_HOME` nor `HOME` is set.
     pub fn try_data_dir() -> anyhow::Result<PathBuf> {
-        let base = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
+        use etcetera::BaseStrategy as _;
+        let base = etcetera::base_strategy::Xdg::new()
+            .map(|xdg| xdg.data_dir())
+            .ok()
             .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join(".local/share"))
+                std::env::var_os("XDG_DATA_HOME")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
             })
             .ok_or_else(|| {
                 anyhow::anyhow!(
