@@ -434,7 +434,7 @@ fn a_failed_fork_opens_a_dialog(cx: &mut TestAppContext) {
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
         repo_list: dir.join("repos.json"),
-        home: None,
+        home: Some(dir.join("home")),
         services: Default::default(),
     };
     // No repository is listed, so the demo's run cannot be forked.
@@ -3353,7 +3353,7 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
         repo_list: dir.join("repos.json"),
-        home: None,
+        home: Some(dir.join("home")),
         services: Default::default(),
     };
     let (host, events) = Host::with_agent(runtime, agent, store, config);
@@ -3485,7 +3485,7 @@ fn a_host_half_wakes_a_chat_that_is_idle(cx: &mut TestAppContext) {
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
         repo_list: dir.join("repos.json"),
-        home: None,
+        home: Some(dir.join("home")),
         services: Default::default(),
     };
     let (host, events) = Host::with_agent(runtime, agent, store, config);

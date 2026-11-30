@@ -262,7 +262,7 @@ impl Disk {
             repos: self.root.join("data/repos"),
             settings: self.root.join("models.json"),
             repo_list: self.repo_list(),
-            home: None,
+            home: Some(self.root.join("home")),
             services: heiko_ui_plugin::Services::default().offer(
                 heiko_ui_plugin::services::names::IDENTITY,
                 self.identity(),

@@ -89,7 +89,7 @@ fn host_at(
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
         repo_list: dir.join("repos.json"),
-        home: None,
+        home: Some(dir.join("home")),
         services: Default::default(),
     };
     let agent = Agent::new(llm.clone()).name("coder");

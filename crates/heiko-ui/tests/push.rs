@@ -112,7 +112,7 @@ fn host(
         repos: data.join("repos"),
         settings: data.join("models.json"),
         repo_list: data.join("repos.json"),
-        home: None,
+        home: Some(data.join("home")),
         services: Default::default(),
     };
     let agent = Agent::new(llm).name("coder");

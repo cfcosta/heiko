@@ -129,7 +129,7 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
         repos: dir.path().join("repos"),
         settings: dir.path().join("models.json"),
         repo_list: dir.path().join("repos.json"),
-        home: None,
+        home: Some(dir.path().join("home")),
         services: Default::default(),
     };
     let agent = heiko_agent::agent::Agent::new(llm.clone()).name("coder");

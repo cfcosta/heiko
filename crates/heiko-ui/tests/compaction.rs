@@ -107,7 +107,7 @@ fn host_of(
         // The test's own: a test that saves settings leaves others be.
         settings: fresh_repo_list().with_extension("models"),
         repo_list: fresh_repo_list(),
-        home: None,
+        home: Some(own.join("home")),
         services: Default::default(),
     };
     let (host, events) = Host::with_agent(runtime, agent, store, config);
@@ -443,7 +443,7 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
         repos: data.path().join("repos"),
         settings: data.path().join("models.json"),
         repo_list: data.path().join("repos.json"),
-        home: None,
+        home: Some(data.path().join("home")),
         services: Default::default(),
     };
     let (host, mut events) =

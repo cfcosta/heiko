@@ -843,7 +843,7 @@ impl Life {
             repos: root.join("repos"),
             settings: root.join("models.json"),
             repo_list: list,
-            home: None,
+            home: Some(root.join("home")),
             services: Default::default(),
         };
         let agent = Agent::new(Coder::default()).name("coder");

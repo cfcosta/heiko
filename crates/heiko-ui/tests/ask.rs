@@ -114,7 +114,7 @@ fn host_on(llm: &ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
         repo_list: dir.join("repos.json"),
-        home: None,
+        home: Some(dir.join("home")),
         services: Default::default(),
     };
     let agent = heiko_agent::agent::Agent::new(llm.clone()).name("coder");

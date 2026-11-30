@@ -443,7 +443,7 @@ impl Disk {
             repos: dir.join("repos"),
             settings: dir.join("models.json"),
             repo_list: list,
-            home: None,
+            home: Some(dir.join("home")),
             services: Default::default(),
         };
         let agent = Agent::new(gate.clone()).name("coder");

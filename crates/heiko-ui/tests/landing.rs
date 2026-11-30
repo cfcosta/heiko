@@ -147,7 +147,7 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
         repos: dir.path().join("repos"),
         settings: dir.path().join("models.json"),
         repo_list: dir.path().join("repos.json"),
-        home: None,
+        home: Some(dir.path().join("home")),
         services: Default::default(),
     };
     let agent = heiko_agent::agent::Agent::new(llm.clone()).name("coder");

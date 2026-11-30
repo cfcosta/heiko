@@ -135,7 +135,7 @@ fn host_of(
         // The test's own: a test that saves settings leaves others be.
         settings: fresh_repo_list().with_extension("models"),
         repo_list: fresh_repo_list(),
-        home: None,
+        home: Some(own.join("home")),
         services: Default::default(),
     };
     heiko::install();
@@ -1832,7 +1832,7 @@ fn config_on(data: &Path) -> HostConfig {
         repos: data.join("repos"),
         settings: data.join("models.json"),
         repo_list: data.join("repos.json"),
-        home: None,
+        home: Some(data.join("home")),
         services: Default::default(),
     }
 }
@@ -2848,7 +2848,7 @@ fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
         repos: root.path().join("repos"),
         settings: root.path().join("models.json"),
         repo_list: root.path().join("repos.json"),
-        home: None,
+        home: Some(root.path().join("home")),
         services: Default::default(),
     };
     // Agents' repositories are the kind heiko-agents keeps, one per folder
@@ -3122,7 +3122,7 @@ fn the_interfaces_state_comes_back_after_a_restart() {
             repos: repo_list.with_file_name("repos"),
             settings: fresh_repo_list().with_extension("models"),
             repo_list: repo_list.clone(),
-            home: None,
+            home: Some(repo_list.with_file_name("home")),
             services: Default::default(),
         };
         let agent = Agent::new(ScriptedModel::new()).name("coder");

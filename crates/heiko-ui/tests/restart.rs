@@ -85,7 +85,7 @@ impl Disk {
             repos: root.join("repos"),
             settings: root.join("models.json"),
             repo_list: root.join("repos.json"),
-            home: None,
+            home: Some(root.join("home")),
             services: Default::default(),
         };
         let agent = Agent::new(llm).name("coder");

@@ -103,7 +103,7 @@ fn setup(cx: &mut TestAppContext, llm: ScriptedModel) -> Setup {
         repos: dir.path().join("repos"),
         settings: dir.path().join("models.json"),
         repo_list: dir.path().join("repos.json"),
-        home: None,
+        home: Some(dir.path().join("home")),
         services: Default::default(),
     };
     let agent = heiko_agent::agent::Agent::new(llm).name("coder");

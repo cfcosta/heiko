@@ -175,7 +175,7 @@ fn host_in(
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
         repo_list: dir.join("repos.json"),
-        home: None,
+        home: Some(dir.join("home")),
         services: Default::default(),
     };
     Host::with_agent(runtime, agent, store, config)
