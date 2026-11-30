@@ -259,6 +259,10 @@ order, json }`, `json` the arguments as the model wrote them; a
     decide_delivery, format_batch, hops_of }`) governs autonomous agent
     scheduling, coalescing windows, daily token caps, event batch
     formatting, and message hop limits (fail-closed if disabled).
+  - `heiko.sub-agent-policy`: `sub_agent_policy` table (`{ max_running,
+    only_main_spawns, report_end, spawn_description_template, ... }`)
+    configures sub-agent concurrency, `spawn` tool wording, and main-chat
+    report/forwarding templates.
 - `rewritten` hears that a rewrite replaced the context, whoever made
   it: how many messages there were `before` and are `after`.
 - `heiko.effort(level)` sends the turn's request with that reasoning

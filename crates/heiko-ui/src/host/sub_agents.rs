@@ -4,6 +4,7 @@
 //! the drain reports it, for main to go on from.
 
 use heiko_sub_agents::{Ending, Taken};
+use heiko_ui_plugin::sub_agent_policy::{SUB_AGENT_POLICY, SubAgentConfig};
 use heiko_ui_remote::queue::{SubAgentEnd, Waiting};
 
 use super::{landing::Reading, lanes::DrainReport, queue::Lane, *};
@@ -18,23 +19,32 @@ pub(super) struct Forwarded {
     pub(super) steered: bool,
 }
 
-/// What heiko's turn reporting sub-agents ends with: main goes on
-/// orchestrating (ADR 0031).
-const REPORT_END: &str = "This message is from heiko, not the person: \
-    your sub-agents came back. Check what landed against what the person \
-    asked, resolve any conflicts and commit, then spawn what comes next \
-    (follow-ups, fixes, tests) and end your turn while they work. Tell \
-    the person in a line or two what landed, what failed, and what you \
-    started. When nothing is left to do, say the request is done.";
-
 impl Host {
+    /// Active sub-agent concurrency limit, `spawn` wording, and report
+    /// templates from `heiko.sub-agent-policy`.
+    pub(super) fn sub_agent_policy(&self) -> SubAgentConfig {
+        self.slots
+            .lock()
+            .expect("not poisoned")
+            .get(&SUB_AGENT_POLICY)
+            .map(|p| p.config())
+            .unwrap_or_default()
+    }
+
     /// The sub-agents of `repo`'s main chat, made the first time.
     pub(super) fn sub_agents_of(&self, repo: &str) -> SubAgents {
+        let max_running = self.sub_agent_policy().effective_max_running();
         self.sub_agents
             .lock()
             .expect("not poisoned")
             .entry(repo.to_owned())
-            .or_insert_with(|| SubAgents::new(Some(self.events.clone()), None))
+            .or_insert_with(|| {
+                SubAgents::with_max_running(
+                    Some(self.events.clone()),
+                    None,
+                    max_running,
+                )
+            })
             .clone()
     }
 
@@ -195,7 +205,7 @@ impl Host {
         unread: &[String],
     ) -> anyhow::Result<Forwarded> {
         let title = self.title_of(child).await?;
-        let text = forwarded(&title, child, unread);
+        let text = self.sub_agent_policy().forwarded(&title, &child.0, unread);
         let steered = self.steer(main, &text).await? == Delivery::Steered;
         Ok(Forwarded { text, steered })
     }
@@ -211,16 +221,18 @@ impl Host {
         if reported.is_empty() {
             return resolve;
         }
+        let policy = self.sub_agent_policy();
         let mut sections: Vec<String> = Vec::new();
         for waiting in reported {
             let run = RunId(waiting.run.as_str().into());
             let end = waiting.sub_agent.clone().unwrap_or_default();
-            let unread = unread_note(&end.unread);
+            let unread = policy.unread_note(&end.unread);
             if let Some(failed) = &end.failed {
-                sections.push(format!(
-                    "Sub-agent `{}` ({}) came back with nothing to \
-                     land: {failed}.{unread}",
-                    waiting.title, waiting.run
+                sections.push(policy.format_failed(
+                    &waiting.title,
+                    &waiting.run,
+                    failed,
+                    &unread,
                 ));
                 continue;
             }
@@ -238,9 +250,12 @@ impl Host {
                     .vcs()
                     .map(|vcs| vcs.kept_note(kept, limit))
                     .unwrap_or_default();
-                sections.push(format!(
-                    "Sub-agent `{}` ({}) finished.\n\n{answer}\n\n{note}{unread}",
-                    waiting.title, waiting.run
+                sections.push(policy.format_finished(
+                    &waiting.title,
+                    &waiting.run,
+                    &answer,
+                    &note,
+                    &unread,
                 ));
                 continue;
             }
@@ -256,13 +271,16 @@ impl Host {
                     )
                 })
                 .unwrap_or_default();
-            sections.push(format!(
-                "Sub-agent `{}` ({}) finished.\n\n{answer}\n\n{note}{unread}",
-                waiting.title, waiting.run
+            sections.push(policy.format_finished(
+                &waiting.title,
+                &waiting.run,
+                &answer,
+                &note,
+                &unread,
             ));
         }
         sections.extend(resolve);
-        sections.push(REPORT_END.to_owned());
+        sections.push(policy.report_end);
         Some(sections.join("\n\n"))
     }
 }
@@ -272,50 +290,6 @@ fn limit_of(name: &str) -> Option<heiko_agent::event::LimitKind> {
     heiko_agent::event::LimitKind::ALL
         .into_iter()
         .find(|limit| limit.name() == name)
-}
-
-/// What a report adds for the messages the person wrote to a
-/// sub-agent that it ended before reading; nothing when there are none.
-fn unread_note(unread: &[String]) -> String {
-    if unread.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n\nThe person also wrote to it after its last turn, so it never \
-         read this. Its work is yours now: take it as written to you.\n\n{}",
-        quoted(unread)
-    )
-}
-
-/// The message main gets for what the person wrote to `child` that it
-/// never read.
-pub(super) fn forwarded(
-    title: &str,
-    child: &RunId,
-    unread: &[String],
-) -> String {
-    format!(
-        "This message is from heiko, not the person: the person wrote to \
-         sub-agent `{title}` ({}) after its last turn, so it never read \
-         this. Its work is yours now: take it as written to you.\n\n{}",
-        child.0,
-        quoted(unread)
-    )
-}
-
-/// Each message as a quote, one after the other.
-fn quoted(messages: &[String]) -> String {
-    messages
-        .iter()
-        .map(|message| {
-            message
-                .lines()
-                .map(|line| format!("> {line}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
 }
 
 /// What an ending with nothing to land says, for the report.

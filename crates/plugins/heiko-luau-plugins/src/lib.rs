@@ -411,13 +411,14 @@ pub const EVENTS: [&str; 12] = [
 ];
 
 /// The slots a Luau plugin may fill (ADR 0045), as `fills` names them.
-pub const SLOTS: [&str; 6] = [
+pub const SLOTS: [&str; 7] = [
     heiko_ui_plugin::title::TITLE.name(),
     heiko_ui_plugin::compaction::COMPACTION.name(),
     heiko_ui_plugin::notify::NOTIFY.name(),
     heiko_ui_plugin::forge::FORGE.name(),
     heiko_ui_plugin::pr_draft::PR_DRAFT.name(),
     heiko_ui_plugin::agent_policy::AGENT_POLICY.name(),
+    heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY.name(),
 ];
 
 /// One of its slash commands: run on the run it is typed in, as its
@@ -550,6 +551,10 @@ pub struct Declaration {
     /// What it fills `heiko.compaction` with.
     #[serde(default)]
     pub compaction: Option<CompactionFill>,
+    /// What it fills `heiko.sub-agent-policy` with.
+    #[serde(default)]
+    pub sub_agent_policy:
+        Option<heiko_ui_plugin::sub_agent_policy::SubAgentConfig>,
     /// What it fills `heiko.forge` with.
     #[serde(default)]
     pub forge: Option<ForgeFill>,
@@ -1274,6 +1279,7 @@ mod tests {
             events: Vec::new(),
             fills: Vec::new(),
             compaction: None,
+            sub_agent_policy: None,
             forge: None,
             nav: None,
             commands: Vec::new(),

@@ -740,6 +740,20 @@ impl Compaction for LuauCompaction {
     }
 }
 
+/// `heiko.sub-agent-policy` from the active plugin that fills it.
+pub struct LuauSubAgentPolicy(pub Registry);
+
+impl heiko_ui_plugin::sub_agent_policy::SubAgentPolicy for LuauSubAgentPolicy {
+    fn config(&self) -> heiko_ui_plugin::sub_agent_policy::SubAgentConfig {
+        self.0
+            .filler_now(
+                heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY.name(),
+            )
+            .and_then(|active| active.loaded.declaration.sub_agent_policy)
+            .unwrap_or_default()
+    }
+}
+
 /// `heiko.forge` from the active plugin that fills it. What the forge is
 /// (its name, its clones' directory, the host repositories clone from)
 /// and the remote's token come from its `forge` table and its own secret

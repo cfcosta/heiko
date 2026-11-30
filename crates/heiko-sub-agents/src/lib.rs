@@ -47,7 +47,10 @@ use heiko_agent::{
 use heiko_ai::responses::request::ReasoningEffort;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
-use heiko_ui_plugin::vcs::{RunWorkspace, SPAWN, SpawnNotes};
+use heiko_ui_plugin::{
+    sub_agent_policy::SubAgentConfig,
+    vcs::{RunWorkspace, SPAWN, SpawnNotes},
+};
 
 /// What a call asks of its sub-agent's model. `None` keeps the
 /// caller's.
@@ -319,15 +322,24 @@ fn prune_taken_by<T>(items: &mut Vec<T>, is_taken: impl Fn(&T) -> bool) {
 
 impl SubAgents {
     /// Sub-agents whose events go to `events`, and whose ends `on_end`
-    /// hears.
+    /// hears, using [`MAX_RUNNING`] as the concurrency limit.
     pub fn new(
         events: Option<mpsc::UnboundedSender<RunEvent>>,
         on_end: Option<OnEnd>,
     ) -> Self {
+        Self::with_max_running(events, on_end, MAX_RUNNING)
+    }
+
+    /// Sub-agents with an explicit concurrency cap (`>= 1`).
+    pub fn with_max_running(
+        events: Option<mpsc::UnboundedSender<RunEvent>>,
+        on_end: Option<OnEnd>,
+        max_running: usize,
+    ) -> Self {
         Self(Arc::new(Inner {
             children: Mutex::default(),
             changed: watch::Sender::new(0),
-            slots: Arc::new(Semaphore::new(MAX_RUNNING)),
+            slots: Arc::new(Semaphore::new(max_running.max(1))),
             events,
             on_end,
         }))
@@ -626,8 +638,12 @@ fn failure(ending: &Ending) -> String {
 }
 
 /// The `spawn` tool's arguments, with `models` as the ones a call may
-/// pick, and `notes` the VCS's words.
-fn spawn_parameters(notes: &SpawnNotes, models: &[String]) -> Value {
+/// pick, `notes` the VCS's words, and `policy` the wording/limit config.
+fn spawn_parameters(
+    notes: &SpawnNotes,
+    models: &[String],
+    policy: &SubAgentConfig,
+) -> Value {
     let efforts: Vec<&str> = ReasoningEffort::ALL
         .iter()
         .map(|effort| effort.as_str())
@@ -637,37 +653,25 @@ fn spawn_parameters(notes: &SpawnNotes, models: &[String]) -> Value {
         "properties": {
             "task": {
                 "type": "string",
-                "description": "What the sub-agent does. It sees \
-                    this conversation, so name the task and what \
-                    sets it apart from the others you spawn; a fresh \
-                    one sees only this, so write it in full.",
+                "description": policy.task_description,
             },
             "fresh": {
                 "type": "boolean",
-                "description": "Start it without this conversation: \
-                    it sees only `task`, so it judges without your \
-                    leanings, as a reviewer or a judge should. False \
-                    if left out.",
+                "description": policy.fresh_description,
             },
             "land": {
                 "type": "boolean",
-                "description": format!(
-                    "Whether its commits land on yours. False keeps them \
-                     beside yours instead: {}. True if left out.",
-                    notes.kept
-                ),
+                "description": policy.land_description(notes),
             },
             "model": {
                 "type": "string",
                 "enum": models,
-                "description": "The model it runs on; yours if \
-                    left out.",
+                "description": policy.model_description,
             },
             "effort": {
                 "type": "string",
                 "enum": efforts,
-                "description": "Its reasoning effort; yours if \
-                    left out.",
+                "description": policy.effort_description,
             },
         },
         "required": ["task"],
@@ -675,29 +679,9 @@ fn spawn_parameters(notes: &SpawnNotes, models: &[String]) -> Value {
     })
 }
 
-/// What `spawn` says it does, with `notes` the VCS's words.
-fn spawn_description(notes: &SpawnNotes) -> String {
-    format!(
-        "Start a sub-agent on a task, and go on at once: nothing waits for \
-         it. It forks this conversation, so it knows what you know and \
-         `task` can be short; with `fresh` it starts from `task` alone. \
-         With `land` false its commits stay beside yours, for candidates \
-         you compare before taking one. It works in a chat of its own on a \
-         copy of your committed code: {}. Up to 8 run at once; give each \
-         its own part, so their changes clash little. Spawn every task \
-         that can start now, then end your turn: when one finishes, its \
-         commits land on top of yours and heiko starts a turn of yours with \
-         what it did. Changes that clash with yours land as conflicts for \
-         you to resolve. It runs on your model and effort unless `model` \
-         or `effort` say otherwise; another model cannot reuse your prompt \
-         cache, so it reads this whole conversation at full price.",
-        notes.commit_first
-    )
-}
-
-/// What a call to `spawn` below the main chat answers.
-pub const ONLY_MAIN_SPAWNS: &str = "Only the main chat starts \
-    sub-agents; do this work here or ask the person to start a chat.";
+/// What a call to `spawn` below the main chat answers by default.
+pub const ONLY_MAIN_SPAWNS: &str =
+    heiko_ui_plugin::sub_agent_policy::DEFAULT_ONLY_MAIN_SPAWNS;
 
 /// A workspace name for a sub-agent of `parent`: its caller's name and
 /// twelve random hex digits, so no process takes over a workspace an
@@ -716,11 +700,12 @@ pub struct Spawn {
     child: ChildAgent,
     description: String,
     parameters: Value,
+    max_running: usize,
 }
 
 impl Spawn {
     /// `notes` are the VCS's words for its description, and `models` the
-    /// ids a call may pick a model from.
+    /// ids a call may pick a model from, with default [`SubAgentConfig`].
     pub fn new(
         parent: Arc<dyn RunWorkspace>,
         agents: SubAgents,
@@ -731,12 +716,35 @@ impl Spawn {
         + Sync
         + 'static,
     ) -> Self {
+        Self::with_policy(
+            parent,
+            agents,
+            notes,
+            models,
+            &SubAgentConfig::default(),
+            child,
+        )
+    }
+
+    /// Build `spawn` with explicit [`SubAgentConfig`] from `heiko.sub-agent-policy`.
+    pub fn with_policy(
+        parent: Arc<dyn RunWorkspace>,
+        agents: SubAgents,
+        notes: &SpawnNotes,
+        models: &[String],
+        policy: &SubAgentConfig,
+        child: impl Fn(Arc<dyn RunWorkspace>, &ChildModel) -> ChildFuture
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
         Self {
             parent,
             agents,
             child: Arc::new(child),
-            description: spawn_description(notes),
-            parameters: spawn_parameters(notes, models),
+            description: policy.spawn_description(notes),
+            parameters: spawn_parameters(notes, models, policy),
+            max_running: policy.effective_max_running(),
         }
     }
 }
@@ -782,8 +790,9 @@ impl AgentTool for Spawn {
             .await?;
         let Some(slot) = self.agents.slot() else {
             return Err(format!(
-                "{MAX_RUNNING} sub-agents are running already, the most at \
-                 once: end your turn, and spawn again when heiko reports one."
+                "{} sub-agents are running already, the most at \
+                 once: end your turn, and spawn again when heiko reports one.",
+                self.max_running
             )
             .into());
         };
@@ -821,14 +830,26 @@ impl AgentTool for Spawn {
 pub struct RefusingSpawn {
     description: String,
     parameters: Value,
+    refusal: String,
 }
 
 impl RefusingSpawn {
     /// `notes` and `models` are those the main chat's `spawn` has.
     pub fn new(notes: &SpawnNotes, models: &[String]) -> Self {
+        Self::with_policy(notes, models, &SubAgentConfig::default())
+    }
+
+    /// Build a refusing `spawn` matching `policy` so its declaration stays
+    /// byte-identical to main's (ADR 0022).
+    pub fn with_policy(
+        notes: &SpawnNotes,
+        models: &[String],
+        policy: &SubAgentConfig,
+    ) -> Self {
         Self {
-            description: spawn_description(notes),
-            parameters: spawn_parameters(notes, models),
+            description: policy.spawn_description(notes),
+            parameters: spawn_parameters(notes, models, policy),
+            refusal: policy.only_main_spawns.clone(),
         }
     }
 }
@@ -856,7 +877,7 @@ impl AgentTool for RefusingSpawn {
         _args: Value,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        Err(ONLY_MAIN_SPAWNS.into())
+        Err(self.refusal.clone().into())
     }
 }
 

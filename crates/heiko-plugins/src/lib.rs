@@ -43,4 +43,8 @@ pub fn plugins() -> Registry {
             &heiko_ui_plugin::agent_policy::AGENT_POLICY,
             &[heiko_luau_plugins::NAME],
         )
+        .slot_order(
+            &heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY,
+            &[heiko_luau_plugins::NAME],
+        )
 }

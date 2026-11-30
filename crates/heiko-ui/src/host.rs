@@ -1086,6 +1086,7 @@ impl Host {
             .collect();
         // Main's sub-agents, and every other run's refusing `spawn`, in
         // the same place, so all declare the same tools (ADR 0022).
+        let sub_policy = self.sub_agent_policy();
         let agent = if main {
             let agents = self.sub_agents_of(&repo.name);
             let child_services = services_of.clone();
@@ -1094,11 +1095,13 @@ impl Host {
             let offered = offered.clone();
             let refused = models.clone();
             let child_notes = notes.clone();
-            let spawn = Spawn::new(
+            let child_policy = sub_policy.clone();
+            let spawn = Spawn::with_policy(
                 workspace.clone(),
                 agents,
                 &notes,
                 &models,
+                &sub_policy,
                 move |child, asked| {
                     let choice = match child_choice(&offered, &caller, asked) {
                         Ok(choice) => choice,
@@ -1106,8 +1109,13 @@ impl Host {
                             return Box::pin(std::future::ready(Err(error)));
                         }
                     };
-                    let agent = for_model(&choice, child.as_ref())
-                        .tool(RefusingSpawn::new(&child_notes, &refused));
+                    let agent = for_model(&choice, child.as_ref()).tool(
+                        RefusingSpawn::with_policy(
+                            &child_notes,
+                            &refused,
+                            &child_policy,
+                        ),
+                    );
                     // A sub-agent is not woken: it ends and lands.
                     let services = child_services(child.as_ref(), None);
                     let registered = registered.clone();
@@ -1127,7 +1135,7 @@ impl Host {
             );
             agent.tool(spawn)
         } else {
-            agent.tool(RefusingSpawn::new(&notes, &models))
+            agent.tool(RefusingSpawn::with_policy(&notes, &models, &sub_policy))
         };
         // heiko's turn resolving a landing's conflicts on main stops only
         // once they are resolved, or after one more try (ADR 0024).

@@ -1451,6 +1451,7 @@ function heiko._describe(plugin)
 			rewriters = plugin.compaction.rewriters or array({}),
 			idle = plugin.compaction.idle or nil,
 		} or json.null,
+		sub_agent_policy = plugin.sub_agent_policy or json.null,
 		forge = plugin.forge and heiko._forge(plugin.forge) or json.null,
 		nav = plugin.nav and {
 			label = plugin.nav.label and tostring(plugin.nav.label) or "",

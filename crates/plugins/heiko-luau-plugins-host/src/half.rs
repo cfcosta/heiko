@@ -404,6 +404,13 @@ impl HostHalf for LuauPluginsHost {
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
         );
+        fills.fill(
+            &heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY,
+            std::sync::Arc::new(crate::slots::LuauSubAgentPolicy(host.clone()))
+                as std::sync::Arc<
+                    dyn heiko_ui_plugin::sub_agent_policy::SubAgentPolicy,
+                >,
+        );
     }
 
     /// A chat in the plugins repository lands by itself once its

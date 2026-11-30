@@ -70,6 +70,11 @@ pub fn slot(name: &str) -> Option<Luau> {
         n if n == heiko_ui_plugin::agent_policy::AGENT_POLICY.name() => {
             return Some(Luau::Hook("agent_policy"));
         }
+        n if n
+            == heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY.name() =>
+        {
+            return Some(Luau::Hook("sub_agent_policy"));
+        }
         _ => return None,
     };
     debug_assert!(slots::ALL.contains(&name));
