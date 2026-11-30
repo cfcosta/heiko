@@ -334,6 +334,27 @@ t.case("a home with neither tool has nothing", function()
 	t.equal(#scan.failed, 0)
 end)
 
+t.case("scanning hundreds of chats batches reads within the hook step limit", function()
+	local files = {}
+	local claude_line = json.encode({ cwd = "/work/app", timestamp = "2026-04-10T12:00:00Z" }) .. "\n"
+	for i = 1, 160 do
+		files[string.format("%s/.claude/projects/-work-app/chat-%03d.jsonl", HOME, i)] = claude_line
+	end
+	for i = 1, 160 do
+		local day = string.format("2026/04/%02d", ((i - 1) % 28) + 1)
+		local meta = json.encode({
+			type = "session_meta",
+			payload = { id = "sess-" .. i, cwd = "/work/app", timestamp = "2026-04-10T12:00:00Z" },
+		}) .. "\n"
+		files[string.format("%s/.codex/sessions/%s/rollout-%03d.jsonl", HOME, day, i)] = meta
+	end
+	local scan = with(files, function()
+		return read.scan(host.files, HOME)
+	end)
+	t.equal(#scan.items, 320)
+	t.equal(#scan.failed, 0)
+end)
+
 t.property("a remote is one remote however it is written", function(draw)
 	local owner = draw(g.from_regex("[a-z0-9][a-z0-9-]{0,8}"))
 	local name = draw(g.from_regex("[a-z0-9][a-z0-9._-]{0,8}[a-z0-9]"))

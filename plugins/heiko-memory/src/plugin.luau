@@ -406,9 +406,9 @@ local CLAUDE, CODEX = "~/.claude", "~/.codex"
 -- What an import reaches, outside any run: the tools' folders, the
 -- import's own in memory's, the repositories heiko lists, the scopes'
 -- notes, and the person's model (`import`'s `env`).
-local function env_of(env)
+local function env_of(env, roots)
 	local files = host.files
-	local roots = files.roots()
+	roots = roots or files.roots()
 	local home = nil
 	if roots[CLAUDE] then
 		home = string.sub(roots[CLAUDE], 1, #roots[CLAUDE] - #"/.claude")
@@ -801,8 +801,18 @@ local plugin = heiko.plugin({
 		[import.JOB] = {
 			every = 1,
 			label = import.LABEL,
-			run = function(_, _model, env)
-				import.tick(env_of(env))
+			run = function(_, model, env)
+				local roots = host.files.roots()
+				local dir = roots[memory.DATA] .. "/import"
+				local now = heiko.now(env)
+				if type(model.scan_at) == "number" and now - model.scan_at < import.RESCAN then
+					local ok, text = pcall(host.files.read, dir .. "/checkpoint.json")
+					local checkpoint = ok and json.decode(text) or nil
+					if type(checkpoint) ~= "table" or checkpoint.running == nil or checkpoint.running == json.null then
+						return
+					end
+				end
+				import.tick(env_of(env, roots), model)
 			end,
 		},
 	},

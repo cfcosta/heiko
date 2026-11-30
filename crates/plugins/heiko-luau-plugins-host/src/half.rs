@@ -282,6 +282,18 @@ impl HostHalf for LuauPluginsHost {
             let going = std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
             ));
+            // Consecutive tick failures back off exponentially (5s..=60s)
+            // so a persistently failing 1s tick does not spin at 1 Hz.
+            let fail_backoff: std::sync::Arc<
+                std::sync::Mutex<
+                    std::collections::HashMap<
+                        String,
+                        (u32, std::time::Instant),
+                    >,
+                >,
+            > = std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            ));
             loop {
                 let Some(registry) = weak_registry.upgrade() else {
                     break;
@@ -296,6 +308,16 @@ impl HostHalf for LuauPluginsHost {
                     };
                     let id = format!("{}/{}", due.plugin, due.job);
                     if due.every < crate::jobs::TICK_UNDER {
+                        let backed_off = fail_backoff
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(&id)
+                            .is_some_and(|(_, retry_at)| {
+                                std::time::Instant::now() < *retry_at
+                            });
+                        if backed_off {
+                            continue;
+                        }
                         if !going
                             .lock()
                             .expect("not poisoned")
@@ -304,6 +326,7 @@ impl HostHalf for LuauPluginsHost {
                             continue;
                         }
                         let going = going.clone();
+                        let fail_backoff = fail_backoff.clone();
                         let refresh = refresh.clone();
                         tokio::spawn(async move {
                             struct GoingGuard {
@@ -322,7 +345,10 @@ impl HostHalf for LuauPluginsHost {
                                         .remove(&self.id);
                                 }
                             }
-                            let _guard = GoingGuard { going, id };
+                            let _guard = GoingGuard {
+                                going,
+                                id: id.clone(),
+                            };
                             match crate::jobs::run(
                                 &registry,
                                 &due.plugin,
@@ -337,9 +363,39 @@ impl HostHalf for LuauPluginsHost {
                                 // A tick is not one of the person's jobs,
                                 // whose end draws the interface again:
                                 // one that changed its state asks.
-                                Ok(true) => refresh(),
-                                Ok(false) => {}
+                                Ok(true) => {
+                                    fail_backoff
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .remove(&id);
+                                    refresh();
+                                }
+                                Ok(false) => {
+                                    fail_backoff
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .remove(&id);
+                                }
                                 Err(error) => {
+                                    let mut map = fail_backoff
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    let failures = map
+                                        .get(&id)
+                                        .map_or(0, |(n, _)| *n)
+                                        .saturating_add(1);
+                                    let shift = failures.saturating_sub(1).min(4);
+                                    let delay = std::time::Duration::from_secs(
+                                        (5u64 << shift).min(60),
+                                    );
+                                    map.insert(
+                                        id,
+                                        (
+                                            failures,
+                                            std::time::Instant::now() + delay,
+                                        ),
+                                    );
+                                    drop(map);
                                     eprintln!("{}: {error:#}", crate::NAME);
                                 }
                             }

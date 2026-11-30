@@ -1341,12 +1341,18 @@ end
 
 -- The job's run: one step of the import going on, or, with none, a fresh
 -- look at the tools when the last is older than `RESCAN`.
-function import.tick(env)
+function import.tick(env, model)
 	local checkpoint = import.checkpoint(env)
 	if checkpoint.running == nil then
+		if model ~= nil and type(model.scan_at) == "number" and env.now - model.scan_at < import.RESCAN then
+			return
+		end
 		local scan = import.scanned(env)
 		if scan == nil or env.now - (scan.at or 0) >= import.RESCAN then
-			import.rescan(env)
+			scan = import.rescan(env)
+		end
+		if model ~= nil and scan ~= nil then
+			model.scan_at = scan.at or env.now
 		end
 		return
 	end

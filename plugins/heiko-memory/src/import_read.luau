@@ -497,10 +497,47 @@ local function text_of(files, path)
 	return text
 end
 
--- The files in `dir` ending in `.ext`, `{ path, entry }` each, sorted.
-local function files_in(files, dir, ext)
+-- Lists every directory in `dirs` in order, batching when `files.list_many`
+-- is available so large home folders stay well within the hook step limit.
+local function list_many(files, dirs)
+	if #dirs == 0 then
+		return {}
+	end
+	if files.list_many ~= nil then
+		return files.list_many(dirs)
+	end
+	local out = {}
+	for i, dir in ipairs(dirs) do
+		out[i] = list(files, dir)
+	end
+	return out
+end
+
+-- Reads every `{ path, options }` in `specs` in order, batching when
+-- `files.read_many` is available.
+local function read_many(files, specs)
+	if #specs == 0 then
+		return {}
+	end
+	if files.read_many ~= nil then
+		return files.read_many(specs)
+	end
+	local out = {}
+	for i, spec in ipairs(specs) do
+		local ok, text = pcall(files.read, spec.path, spec.options)
+		if ok then
+			out[i] = { ok = true, text = text }
+		else
+			out[i] = { ok = false, error = tostring(text) }
+		end
+	end
+	return out
+end
+
+-- The files in `entries` ending in `.ext`, `{ path, entry }` each, sorted.
+local function filter_files(dir, entries, ext)
 	local found = {}
-	for _, entry in ipairs(list(files, dir)) do
+	for _, entry in ipairs(entries) do
 		if not entry.dir and extension(entry.name) == ext then
 			table.insert(found, { path = join(dir, entry.name), entry = entry })
 		end
@@ -509,6 +546,11 @@ local function files_in(files, dir, ext)
 		return read.path_less(a.path, b.path)
 	end)
 	return found
+end
+
+-- The files in `dir` ending in `.ext`, `{ path, entry }` each, sorted.
+local function files_in(files, dir, ext)
+	return filter_files(dir, list(files, dir), ext)
 end
 
 -- Each folder's place, its remote read once.
@@ -627,6 +669,45 @@ local function first_lines(files, path, size, count)
 		end
 		limit *= 4
 	end
+end
+
+-- Batched `first_lines` for many `{ path, size }` items: reads the initial
+-- `HEAD_BYTES` slice of every item in parallel, falling back to `first_lines`
+-- only for files that need a larger read or non-UTF-8 byte check.
+local function first_lines_many(files, items, count)
+	if #items == 0 then
+		return {}
+	end
+	local cap = math.min(HEAD_BYTES, read.MAX_BYTES)
+	local specs = {}
+	for i, item in ipairs(items) do
+		specs[i] = { path = item.path, options = { limit = cap, lossy = true } }
+	end
+	local results = read_many(files, specs)
+	local out = {}
+	for i, item in ipairs(items) do
+		local res = results[i]
+		if res == nil or not res.ok then
+			out[i] = {}
+		else
+			local text = res.text
+			local all = cap >= item.size or cap >= read.MAX_BYTES
+			local lines = read.lines(text)
+			if not all and string.sub(text, -1) ~= "\n" then
+				table.remove(lines)
+			end
+			if (#lines >= count or all) and not string.find(text, "\u{FFFD}", 1, true) then
+				local slice = {}
+				for j = 1, math.min(count, #lines) do
+					slice[j] = lines[j]
+				end
+				out[i] = slice
+			else
+				out[i] = first_lines(files, item.path, item.size, count)
+			end
+		end
+	end
+	return out
 end
 
 -- Claude Code -----------------------------------------------------------
@@ -810,9 +891,9 @@ function read.parse_note(text, path)
 end
 
 -- What the start of a chat says: where it ran, and when.
-local function head(files, path, size)
+local function head_from_lines(lines)
 	local found = {}
-	for _, line in ipairs(first_lines(files, path, size, HEAD_LINES)) do
+	for _, line in ipairs(lines) do
 		local event = decode(line)
 		if type(event) == "table" then
 			if found.cwd == nil then
@@ -840,12 +921,46 @@ local function scan_claude(files, root, place_of, scan)
 	table.sort(projects, function(a, b)
 		return read.path_less(a.path, b.path)
 	end)
+	if #projects == 0 then
+		return
+	end
+	-- Batch-list each project's root and `memory/` folder in one pass.
+	local dirs = {}
 	for _, project in ipairs(projects) do
-		local chats = {}
-		for _, chat in ipairs(files_in(files, project.path, "jsonl")) do
-			chat.head = head(files, chat.path, chat.entry.size)
-			table.insert(chats, chat)
+		table.insert(dirs, project.path)
+		table.insert(dirs, join(project.path, "memory"))
+	end
+	local listed = list_many(files, dirs)
+	local all_chats = {}
+	local all_notes = {}
+	for i, project in ipairs(projects) do
+		project.chats = filter_files(project.path, listed[2 * i - 1] or {}, "jsonl")
+		for _, chat in ipairs(project.chats) do
+			table.insert(all_chats, { path = chat.path, size = chat.entry.size, chat = chat })
 		end
+		project.notes = {}
+		for _, note in ipairs(filter_files(join(project.path, "memory"), listed[2 * i] or {}, "md")) do
+			if file_name(note.path) ~= read.INDEX then
+				table.insert(project.notes, note)
+				table.insert(all_notes, { path = note.path, note = note })
+			end
+		end
+	end
+	local chat_lines = first_lines_many(files, all_chats, HEAD_LINES)
+	for i, item in ipairs(all_chats) do
+		item.chat.head = head_from_lines(chat_lines[i] or {})
+	end
+	local note_specs = {}
+	for i, item in ipairs(all_notes) do
+		note_specs[i] = { path = item.path }
+	end
+	local note_reads = read_many(files, note_specs)
+	for i, item in ipairs(all_notes) do
+		local res = note_reads[i]
+		item.note.text = (res ~= nil and res.ok) and res.text or nil
+	end
+	for _, project in ipairs(projects) do
+		local chats = project.chats
 		local folder = nil
 		for _, chat in ipairs(chats) do
 			if chat.head.cwd ~= nil then
@@ -855,24 +970,21 @@ local function scan_claude(files, root, place_of, scan)
 		end
 		folder = folder or read.decode(files, project.name)
 		local place = folder and place_of(folder) or nil
-		for _, note in ipairs(files_in(files, join(project.path, "memory"), "md")) do
-			if file_name(note.path) ~= read.INDEX then
-				local text = text_of(files, note.path)
-				local parsed = text and read.parse_note(text, note.path)
-				if parsed == nil then
-					table.insert(scan.failed, note.path)
-				else
-					table.insert(scan.items, {
-						tool = read.CLAUDE,
-						material = read.SAVED,
-						key = note.path,
-						path = note.path,
-						place = place,
-						about_you = parsed.about_you,
-						fingerprint = of_file(note.entry),
-						size = note.entry.size,
-					})
-				end
+		for _, note in ipairs(project.notes) do
+			local parsed = note.text and read.parse_note(note.text, note.path)
+			if parsed == nil then
+				table.insert(scan.failed, note.path)
+			else
+				table.insert(scan.items, {
+					tool = read.CLAUDE,
+					material = read.SAVED,
+					key = note.path,
+					path = note.path,
+					place = place,
+					about_you = parsed.about_you,
+					fingerprint = of_file(note.entry),
+					size = note.entry.size,
+				})
 			end
 		end
 		for _, chat in ipairs(chats) do
@@ -1049,21 +1161,29 @@ local function imported(files, root)
 	return found
 end
 
--- Every `.jsonl` under `dir`, its listing entry with it.
+-- Every `.jsonl` under `dir`, its listing entry with it, traversed
+-- level-by-level so directory listings are batched.
 local function jsonl_under(files, dir, out)
-	for _, entry in ipairs(list(files, dir)) do
-		local path = join(dir, entry.name)
-		if entry.dir then
-			jsonl_under(files, path, out)
-		elseif extension(entry.name) == "jsonl" then
-			table.insert(out, { path = path, entry = entry })
+	local pending = { dir }
+	while #pending > 0 do
+		local results = list_many(files, pending)
+		local next_dirs = {}
+		for i, parent in ipairs(pending) do
+			for _, entry in ipairs(results[i] or {}) do
+				local path = join(parent, entry.name)
+				if entry.dir then
+					table.insert(next_dirs, path)
+				elseif extension(entry.name) == "jsonl" then
+					table.insert(out, { path = path, entry = entry })
+				end
+			end
 		end
+		pending = next_dirs
 	end
 end
 
 -- What a session's first line says, or nil.
-local function session_meta(files, path, size)
-	local first = first_lines(files, path, size, 1)[1]
+local function parse_session_meta(first)
 	local event = first and decode(first)
 	if type(event) ~= "table" or field(event, "type") ~= "session_meta" then
 		return nil
@@ -1137,8 +1257,15 @@ local function memories(files, dir, place_of, scan)
 		})
 	end
 	local threads = {}
-	for _, rollout in ipairs(files_in(files, join(dir, "rollout_summaries"), "md")) do
-		local body = text_of(files, rollout.path)
+	local rollouts = files_in(files, join(dir, "rollout_summaries"), "md")
+	local rollout_specs = {}
+	for i, rollout in ipairs(rollouts) do
+		rollout_specs[i] = { path = rollout.path }
+	end
+	local rollout_reads = read_many(files, rollout_specs)
+	for i, rollout in ipairs(rollouts) do
+		local res = rollout_reads[i]
+		local body = (res ~= nil and res.ok) and res.text or nil
 		if body == nil then
 			table.insert(scan.failed, rollout.path)
 		else
@@ -1198,8 +1325,13 @@ local function scan_codex(files, root, place_of, scan)
 	table.sort(sessions, function(a, b)
 		return read.path_less(a.path, b.path)
 	end)
-	for _, session in ipairs(sessions) do
-		local meta = session_meta(files, session.path, session.entry.size)
+	local session_specs = {}
+	for i, session in ipairs(sessions) do
+		session_specs[i] = { path = session.path, size = session.entry.size }
+	end
+	local session_lines = first_lines_many(files, session_specs, 1)
+	for i, session in ipairs(sessions) do
+		local meta = parse_session_meta((session_lines[i] or {})[1])
 		if meta == nil then
 			table.insert(scan.failed, session.path)
 		elseif not meta.subagent and not (meta.id and skip[meta.id]) then
