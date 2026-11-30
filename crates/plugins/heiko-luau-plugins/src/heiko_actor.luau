@@ -137,10 +137,13 @@ cmd.blobs = {
 	end,
 }
 
+local function time_local(at)
+	return command("time_local", { at = math.floor(tonumber(at) or 0) })
+end
+
 cmd.time = {
-	["local"] = function(at)
-		return command("time_local", { at = math.floor(tonumber(at) or 0) })
-	end,
+	["local"] = time_local,
+	format = time_local,
 	parse = function(text)
 		return command("time_parse", { text = tostring(text) })
 	end,
@@ -393,6 +396,16 @@ function heiko.await(c)
 		return unwrap(answer.values, 2)
 	end
 	return unpack_values(answer.values)
+end
+
+-- Awaits `command` under `pcall`: returns `(true, ...values)` on success,
+-- or `(false, error_message)` when the command fails.
+function heiko.try(c)
+	local results = table.pack(pcall(heiko.await, c))
+	if results[1] then
+		return table.unpack(results, 1, results.n)
+	end
+	return false, tostring(results[2])
 end
 
 -- Every command's answer, in order, as `{ ok, values, error }` each: they

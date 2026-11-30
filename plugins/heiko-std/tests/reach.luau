@@ -362,3 +362,51 @@ t.property("store.transact matches a pure table oracle across reads, in-place ed
 		end), oracle[k], "final " .. k)
 	end
 end, { cases = 60 })
+
+t.case("heiko.try, heiko.files, heiko.http, heiko.time, and heiko.now_ms work end-to-end", function()
+	local run = t.run({
+		now = "2026-11-15T10:00:00Z",
+		offset = -3 * 3600,
+		files = { ["notes.md"] = "hello" },
+		roots = { data = "d" },
+		http = function(req)
+			if req.url == "https://example.com/fail" then
+				error("network down", 0)
+			end
+			return { status = 200, json = { ok = true } }
+		end,
+	})
+	-- heiko.now_ms and heiko.time.*
+	local clock_got = run:call(function(_, env)
+		local ms = heiko.now_ms(env)
+		local formatted = heiko.time.format(heiko.now(env))
+		local parsed = heiko.time.parse(formatted)
+		local dur = heiko.time.duration("90m")
+		return { ms = ms, formatted = formatted, parsed = parsed, dur = dur }
+	end)
+	t.equal(clock_got.ms, clock_got.parsed * 1000)
+	t.equal(clock_got.formatted, "2026-11-15 07:00")
+	t.equal(clock_got.dur, 5400)
+
+	-- heiko.files and heiko.try
+	local file_got = run:call(function()
+		local content = heiko.files.read("notes.md")
+		local ok_missing, err_missing = heiko.try(heiko.cmd.files.read("missing.md"))
+		heiko.files.write("d/heiko-std/out.txt", "saved")
+		local written = heiko.files.read("d/heiko-std/out.txt")
+		return { content = content, ok_missing = ok_missing, has_err = type(err_missing) == "string", written = written }
+	end)
+	t.equal(file_got, { content = "hello", ok_missing = false, has_err = true, written = "saved" })
+
+	-- heiko.http.request returns (res, nil) or (nil, err)
+	local http_got = run:call(function()
+		local res, err1 = heiko.http.request({ url = "https://example.com/ok" })
+		local bad, err2 = heiko.http.request({ url = "https://example.com/fail" })
+		return { status = res.status, ok = res.json.ok, err1 = err1, bad = bad, err2 = err2 }
+	end)
+	t.equal(http_got.status, 200)
+	t.equal(http_got.ok, true)
+	t.equal(http_got.err1, nil)
+	t.equal(http_got.bad, nil)
+	t.equal(string.find(http_got.err2, "network down", 1, true) ~= nil, true, http_got.err2)
+end)

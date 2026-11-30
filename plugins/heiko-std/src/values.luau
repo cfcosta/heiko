@@ -109,6 +109,54 @@ function values.is_array(value)
 	return true
 end
 
+-- A shallow copy of `value` preserving `array({})` metatables; safe even when
+-- `value` carries a locked metatable from `json.decode` (unlike `table.clone`).
+function values.shallow_copy(value)
+	if type(value) ~= "table" then
+		return value
+	end
+	local out = {}
+	for key, item in pairs(value) do
+		out[key] = item
+	end
+	local meta = getmetatable(value)
+	if type(meta) == "table" then
+		return setmetatable(out, meta)
+	elseif meta ~= nil then
+		return array(out)
+	end
+	return out
+end
+
+-- Recursively converts `json.null` to `nil` (omitting null object fields and
+-- compacting null array entries) while preserving `array({})` metatables.
+function values.strip_nulls(value)
+	if value == nil or value == json.null then
+		return nil
+	end
+	if type(value) ~= "table" then
+		return value
+	end
+	if ARRAY ~= nil and getmetatable(value) == ARRAY then
+		local out = array({})
+		for i = 1, #value do
+			local item = values.strip_nulls(value[i])
+			if item ~= nil then
+				table.insert(out, item)
+			end
+		end
+		return out
+	end
+	local out = {}
+	for key, item in pairs(value) do
+		local stripped = values.strip_nulls(item)
+		if stripped ~= nil then
+			out[key] = stripped
+		end
+	end
+	return out
+end
+
 -- Whether `list` holds `value`.
 function values.contains(list, value)
 	for _, item in ipairs(list or {}) do

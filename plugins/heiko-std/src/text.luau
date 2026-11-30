@@ -224,4 +224,77 @@ function text.escape_rich(s)
 	return (string.gsub(tostring(s or ""), "([\\*_%[%]`~])", "\\%1"))
 end
 
+-- Whether `s` begins with plain `prefix`.
+function text.starts_with(s, prefix)
+	if type(s) ~= "string" or type(prefix) ~= "string" then
+		return false
+	end
+	return prefix == "" or string.sub(s, 1, #prefix) == prefix
+end
+
+-- Whether `s` ends with plain `suffix`.
+function text.ends_with(s, suffix)
+	if type(s) ~= "string" or type(suffix) ~= "string" then
+		return false
+	end
+	if suffix == "" then
+		return true
+	end
+	return #s >= #suffix and string.sub(s, -#suffix) == suffix
+end
+
+-- `s` without leading Unicode white space (falls back to ASCII on invalid UTF-8).
+function text.trim_start(s)
+	if utf8.len(s) == nil then
+		return (string.gsub(s, "^%s+", ""))
+	end
+	for at, code in utf8.codes(s) do
+		if not is_space(code) then
+			return string.sub(s, at)
+		end
+	end
+	return ""
+end
+
+-- `s` without trailing Unicode white space (falls back to ASCII on invalid UTF-8).
+function text.trim_end(s)
+	if utf8.len(s) == nil then
+		return (string.gsub(s, "%s+$", ""))
+	end
+	local last = 0
+	for at, code in utf8.codes(s) do
+		if not is_space(code) then
+			last = utf8.offset(s, 2, at) - 1
+		end
+	end
+	if last == 0 then
+		return ""
+	end
+	return string.sub(s, 1, last)
+end
+
+-- Whether `s` is nil, `json.null`, empty, or contains only Unicode white space.
+function text.blank(s)
+	if s == nil or s == json.null then
+		return true
+	end
+	return text.trim(s) == ""
+end
+
+-- The first line of `s`, with any trailing `\r` removed (`""` when empty or nil).
+function text.first_line(s)
+	if type(s) ~= "string" or s == "" then
+		return ""
+	end
+	return string.match(s, "^([^\r\n]*)") or ""
+end
+
+-- Removes ANSI CSI escape sequences (such as SGR color codes) from `s`.
+function text.strip_ansi(s)
+	if type(s) ~= "string" then
+		return ""
+	end
+	return (string.gsub(s, "\27%[[0-9;?]*[A-Za-z]", ""))
+end
+
 end

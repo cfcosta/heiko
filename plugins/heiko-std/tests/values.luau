@@ -111,3 +111,49 @@ t.case("same distinguishes empty arrays from empty objects, and opt/sorted_keys/
 	t.equal(copied, { "x", "y", "z" })
 	t.equal(values.is_array(values.copy_list(nil)), true)
 end)
+
+t.case("shallow_copy preserves locked array metatables and strip_nulls drops json.null recursively", function()
+	local decoded = json.decode('["a","b"]')
+	local shallow = values.shallow_copy(decoded)
+	t.equal(values.is_array(shallow), true)
+	table.insert(shallow, "c")
+	t.equal(decoded, { "a", "b" })
+	t.equal(shallow, { "a", "b", "c" })
+
+	local map = { a = 1, b = { nested = true } }
+	local map_copy = values.shallow_copy(map)
+	map_copy.a = 2
+	t.equal(map.a, 1)
+	t.equal(map_copy.b == map.b, true, "shallow copy shares nested reference")
+
+	local parsed = json.decode('{"keep":"ok","drop":null,"nested":{"a":null,"b":2},"list":[1,null,3],"empty":[]}')
+	local cleaned = values.strip_nulls(parsed)
+	t.equal(cleaned, { keep = "ok", nested = { b = 2 }, list = { 1, 3 }, empty = {} })
+	t.equal(values.is_array(cleaned.list), true, "list stays array")
+	t.equal(values.is_array(cleaned.empty), true, "empty list stays array")
+	t.equal(values.strip_nulls(json.null), nil)
+	t.equal(values.strip_nulls(false), false)
+end)
+
+t.property("strip_nulls is idempotent and leaves no json.null anywhere", function(draw)
+	local raw = value_of(draw, 3)
+	if type(raw) == "table" and not values.is_array(raw) then
+		raw._null_key = json.null
+	end
+	local cleaned = values.strip_nulls(raw)
+	t.equal(values.same(values.strip_nulls(cleaned), cleaned), true, "idempotent")
+	local function has_null(v)
+		if v == json.null then
+			return true
+		end
+		if type(v) == "table" then
+			for _, item in pairs(v) do
+				if has_null(item) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+	t.equal(has_null(cleaned), false, "no json.null remains")
+end)
