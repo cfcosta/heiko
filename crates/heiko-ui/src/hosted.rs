@@ -145,20 +145,7 @@ pub async fn catalog(
         let name = hosted.plugin.name().to_owned();
         let settings = settings(hosted.plugin.as_ref());
         let info = hosted.plugin.catalog(&hosted.state, cx, &settings).await;
-        plugins.push(PluginInfo {
-            name: info.name,
-            description: info.description,
-            reach: info.reach,
-            spend: info.spend,
-            page: info.page,
-            group: info.group,
-            note: info.note,
-            entries: info.entries,
-            settings: info.settings,
-            ui: true,
-            rewrites_keep_transcript: info.rewrites_keep_transcript,
-            accent: info.accent,
-        });
+        plugins.push(info);
         data.insert(name.clone(), hosted.plugin.data(&hosted.state, cx).await);
         saved.insert(name, settings);
     }

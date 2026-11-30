@@ -101,7 +101,6 @@ fn open(
                     seams: Vec::new(),
                     ..Default::default()
                 },
-                spend: 0.,
                 page: Some(Link::page("main")),
                 group: Default::default(),
                 note: None,

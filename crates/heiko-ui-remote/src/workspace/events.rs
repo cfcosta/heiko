@@ -437,28 +437,6 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            HostUpdate::PluginRestate {
-                run,
-                plugin,
-                records,
-            } => {
-                if !self.draws_remote_views() {
-                    if let Some(view) =
-                        self.runs.iter_mut().find(|view| view.id == run)
-                        && let Some((state, effects)) =
-                            view.restate_collecting(&plugin, &records)
-                        && self.mirrored
-                    {
-                        cx.emit(HostUpdate::PluginFolded {
-                            run,
-                            plugin,
-                            state,
-                            effects,
-                        });
-                    }
-                    cx.notify();
-                }
-            }
             HostUpdate::PluginFolded {
                 run,
                 plugin,
@@ -539,14 +517,6 @@ impl Workspace {
             }
             HostUpdate::BranchKept(run) => {
                 self.kept_branch = Some(run);
-                cx.notify();
-            }
-            HostUpdate::Closed(run) => {
-                if self.crdt.is_closed(&run) != Some(false)
-                    && self.closed.insert(run)
-                {
-                    self.bump_runs_shape();
-                }
                 cx.notify();
             }
             HostUpdate::MerkleReply { .. }

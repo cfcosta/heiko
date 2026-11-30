@@ -426,7 +426,6 @@ fn catalog() -> Catalog {
                     seams: Vec::new(),
                     ..Default::default()
                 },
-                spend: 0.0,
                 page: None,
                 group: Default::default(),
                 note: None,

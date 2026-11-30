@@ -25,18 +25,6 @@ pub fn tokens(count: u64) -> String {
     }
 }
 
-/// Dollars to the cent, or to a tenth of one under a dollar: `$0.042`,
-/// `$1.00`, `$12.34`. The choice is made on the rounded amount, so
-/// `0.9996` reads `$1.00`, never `$1.000`.
-pub fn usd(amount: f64) -> String {
-    let fine = format!("{amount:.3}");
-    if fine.parse::<f64>().is_ok_and(|rounded| rounded < 1.0) {
-        format!("${fine}")
-    } else {
-        format!("${amount:.2}")
-    }
-}
-
 pub fn clock(duration: Duration) -> String {
     let secs = duration.as_secs();
     format!("{}:{:02}", secs / 60, secs % 60)

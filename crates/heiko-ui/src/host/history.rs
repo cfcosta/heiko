@@ -275,14 +275,6 @@ pub async fn history(
     Ok(views)
 }
 
-/// The date `days` ago, as `YYYY-MM-DD`: a prefix the store's times
-/// (`2026-09-28T14:03:11.402Z`) compare after when they are on or after
-/// that day.
-pub(super) fn days_ago(days: u64) -> String {
-    let today = heiko_ai::time::now_seconds() / 86_400;
-    heiko_ai::time::date(today - days.min(today))
-}
-
 pub(super) fn started(created_at: &str) -> String {
     created_at.get(..16).map_or_else(
         || created_at.to_owned(),

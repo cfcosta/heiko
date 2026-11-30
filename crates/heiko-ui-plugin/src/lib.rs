@@ -365,7 +365,7 @@ pub struct CatalogEntry {
 }
 
 /// A plugin's entry on the Plugins screen. The registry sets its name,
-/// and the host its spend.
+/// reach, settings, and `ui` flag.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PluginInfo {
     pub name: String,
@@ -374,17 +374,23 @@ pub struct PluginInfo {
     /// registry sets it.
     #[serde(default)]
     pub reach: Reach,
-    /// What the plugin cost over the store's recent window; the host
-    /// fills it in.
-    pub spend: f64,
     /// The page that explains its work, if it has one.
+    #[serde(default)]
     pub page: Option<Link>,
+    #[serde(default)]
     pub group: Group,
+    #[serde(default)]
     pub note: Option<Note>,
     /// Entries of its own, listed beside it.
+    #[serde(default)]
     pub entries: Vec<CatalogEntry>,
     /// Whether it draws a settings pane; the registry sets it.
+    #[serde(default)]
     pub settings: bool,
+    /// Whether it has its UI, which a phone draws as the computer builds
+    /// it (ADR 0046); the registry sets it.
+    #[serde(default)]
+    pub ui: bool,
     /// Whether its context rewrites keep the transcript
     /// ([`UiPlugin::rewrites_keep_transcript`]); the registry sets it,
     /// for a phone that has no plugins of its own (ADR 0046).

@@ -464,7 +464,6 @@ fn a_plugin_s_page_says_what_it_reads(cx: &mut TestAppContext) {
             name: NAME.into(),
             description: "Steps.".into(),
             reach: Stepper.declaration().reach,
-            spend: 0.,
             page: None,
             group: heiko_ui_plugin::Group::Context,
             note: None,

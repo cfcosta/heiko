@@ -17,7 +17,7 @@ mod types;
 use heiko_agent::{event::LimitKind, tool::RunId};
 pub use heiko_ui_kit::{
     diff::{DiffKind, DiffLine},
-    format::{clock, grouped, tokens, usd},
+    format::{clock, grouped, tokens},
     theme::Tone,
 };
 use heiko_ui_plugin::vcs::LAND;

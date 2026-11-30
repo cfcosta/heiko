@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use hegel::generators as gs;
-use heiko_ui_kit::format::{clock, grouped, tokens, usd};
+use heiko_ui_kit::format::{clock, grouped, tokens};
 
 /// A count reads back as itself once its commas go, and the commas cut
 /// it into threes from the right: the first group holds one to three
@@ -67,46 +67,4 @@ fn token_counts_read_back_to_their_unit(tc: hegel::TestCase) {
         assert!(off <= 50_000.0 + 1.0, "{count} as {text}");
         assert!(!whole.is_empty());
     }
-}
-
-/// An amount of dollars: any up to a million, or within a few units of
-/// a change of places (a tenth of a cent, a cent, a dollar), where a
-/// rounding may cross it.
-fn dollars() -> impl hegel::PrintableGenerator<f64> {
-    use hegel::generators::Generator as _;
-    hegel::one_of!(
-        gs::floats::<f64>()
-            .min_value(0.0)
-            .max_value(1e6)
-            .allow_nan(false)
-            .allow_infinity(false),
-        gs::tuples!(
-            gs::sampled_from(vec![0.001, 0.01, 1.0]),
-            gs::integers::<i32>().min_value(-80).max_value(80),
-        )
-        .map(|(edge, off)| (edge + f64::from(off) * 1e-6).max(0.0)),
-    )
-}
-
-/// `text`, a dollar amount, read back, and the places it has.
-fn read_usd(text: &str) -> (f64, i32) {
-    let digits = text.strip_prefix('$').expect("a dollar sign");
-    let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
-    (digits.parse().unwrap(), places as i32)
-}
-
-/// Dollar amounts read back within half a unit: the amount [`usd`]
-/// writes is within half of its last place of the amount given, with
-/// three places under a dollar and two from it. A rounding error of the
-/// doubles aside.
-#[hegel::test(test_cases = 1000)]
-fn dollar_amounts_read_back_within_half_a_unit(tc: hegel::TestCase) {
-    let amount = tc.draw(dollars());
-    let text = usd(amount);
-    let (read, places) = read_usd(&text);
-    let expected = if read < 1.0 { 3 } else { 2 };
-    assert_eq!(places, expected, "{amount} as {text}");
-    let half = 0.5 * 10f64.powi(-places);
-    let slack = amount.abs().max(1.0) * 4.0 * f64::EPSILON;
-    assert!((read - amount).abs() <= half + slack, "{amount} as {text}");
 }

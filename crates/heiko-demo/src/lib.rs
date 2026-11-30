@@ -1425,10 +1425,7 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 let kept = HostUpdate::BranchKept(run.clone());
                 workspace.update(cx, |ws, cx| ws.apply(kept, cx))
             }
-            WorkspaceEvent::CloseRun { run } => workspace
-                .update(cx, |ws, cx| {
-                    ws.apply(HostUpdate::Closed(run.clone()), cx)
-                }),
+            WorkspaceEvent::CloseRun { .. } => {}
             // A message steers a run that is going; a finished one goes
             // on with one more turn.
             WorkspaceEvent::Say {

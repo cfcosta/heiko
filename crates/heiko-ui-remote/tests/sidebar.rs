@@ -494,7 +494,7 @@ fn a_run_folds_its_children_away(cx: &mut TestAppContext) {
             .collect()
     };
     workspace.update(&mut cx, |ws, cx| {
-        ws.apply(HostUpdate::Closed(id("sub")), cx);
+        ws.close_run(&id("sub"), cx);
         let open = tree(ws);
         assert_eq!(open[0], ("main".to_owned(), Some(false)));
         assert!(!open.iter().any(|(title, _)| title == "sub"), "{open:?}");
@@ -707,7 +707,7 @@ fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
             cx,
         );
         // The host takes the failed one's closing, and lands the other.
-        ws.apply(HostUpdate::Closed(id("fails")), cx);
+        ws.close_run(&id("fails"), cx);
         ws.apply(
             HostUpdate::Landed {
                 run: id("lands"),

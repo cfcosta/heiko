@@ -152,13 +152,6 @@ pub enum HostUpdate {
         plugin: String,
         body: serde_json::Value,
     },
-    /// A plugin's state in a run as `records` leave it, where what the
-    /// interface showed could not be saved.
-    PluginRestate {
-        run: RunId,
-        plugin: String,
-        records: Vec<serde_json::Value>,
-    },
     /// The folded state and structural [`crate::view::FoldEffect`]s the
     /// computer produced when folding a plugin's report/record/restate into
     /// `run`. Applied by pluginless phones so live transcript items, card
@@ -214,9 +207,6 @@ pub enum HostUpdate {
     Setup(SetupUpdate),
     /// A fork's branch was kept, and its siblings dropped.
     BranchKept(RunId),
-    /// A conversation closed: it leaves the sidebar, and History keeps
-    /// it.
-    Closed(RunId),
     /// Everything an interface shows alike, for one that just connected:
     /// what the host's interface shows.
     Snapshot(Box<crate::workspace::Synced>),
@@ -277,7 +267,6 @@ impl HostUpdate {
             Self::ResumeFailed(..) => "resume failed",
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFold { .. } => "plugin fold",
-            Self::PluginRestate { .. } => "plugin restate",
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
             Self::Called { .. } => "called",
@@ -287,7 +276,6 @@ impl HostUpdate {
             Self::Repo { .. } => "repo",
             Self::Setup(..) => "setup",
             Self::BranchKept(..) => "branch kept",
-            Self::Closed(..) => "closed",
             Self::Snapshot(..) => "snapshot",
             Self::Ui(..) => "ui",
             Self::UiState(..) => "ui state",
@@ -340,7 +328,6 @@ impl HostUpdate {
             }
             Self::PluginRecord { plugin, .. }
             | Self::PluginFold { plugin, .. }
-            | Self::PluginRestate { plugin, .. }
             | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
             | Self::Called { plugin, .. }
@@ -564,10 +551,11 @@ mod tests {
             },
             6 => HostUpdate::PluginRecord { run, plugin, body },
             7 => HostUpdate::PluginFold { run, plugin, body },
-            8 => HostUpdate::PluginRestate {
+            8 => HostUpdate::PluginFolded {
                 run,
                 plugin,
-                records: vec![body],
+                state: Some(value()),
+                effects: Vec::new(),
             },
             9 => HostUpdate::PluginReply {
                 plugin,

@@ -30,7 +30,6 @@ fn plugin(name: &str, group: Group) -> PluginInfo {
             seams: Vec::new(),
             ..Default::default()
         },
-        spend: 0.0,
         page: None,
         group,
         note: None,

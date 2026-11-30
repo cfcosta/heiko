@@ -34,10 +34,6 @@ use heiko_ui_remote::catalog::{Catalog, PluginInfo};
 use serde_json::Value;
 use tokio::{runtime::Runtime, sync::mpsc};
 
-/// What the demo's runs cost each plugin over the last 30 days, as the
-/// store would add it up.
-const SPEND: [(&str, f64); 1] = [(heiko_codemode::PLUGIN, 0.002)];
-
 /// The decider's scores as the demo scripts them: one per question, in the
 /// order they come.
 const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
@@ -175,7 +171,6 @@ impl DemoHost {
                 seams: vec![heiko_ui_plugin::Seam::Start],
                 ..Default::default()
             },
-            spend: 0.0,
             page: None,
             group: heiko_ui_plugin::Group::Environment,
             note: None,
@@ -192,10 +187,6 @@ impl DemoHost {
         );
         plugins.extend(registered);
         for plugin in &mut plugins {
-            plugin.spend = SPEND
-                .iter()
-                .find(|(name, _)| *name == plugin.name)
-                .map_or(0.0, |(_, usd)| *usd);
             if plugin.name == heiko_mcp_host::NAME {
                 let servers = heiko_mcp::demo::servers();
                 let connected = servers
@@ -496,7 +487,6 @@ fn luau_built_ins(
         group: heiko_ui_plugin::Group::Yours,
         page: Some(heiko_ui_plugin::Link::page(heiko_luau_plugins::ui::PAGE)),
         reach: Default::default(),
-        spend: 0.0,
         note: None,
         entries,
         settings: true,

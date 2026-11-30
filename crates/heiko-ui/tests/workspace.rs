@@ -1939,7 +1939,7 @@ fn a_sub_agent_is_a_chat_until_it_lands(cx: &mut TestAppContext) {
         // The host takes the closings. The sidebar still lists them
         // under their run, as ended.
         for run in [&child, &sibling] {
-            ws.apply(heiko_ui_remote::update::HostUpdate::Closed(run.clone()), cx);
+            ws.close_run(run, cx);
         }
         let view = ws.run(&parent).unwrap();
         let listed: Vec<&RunId> = ws.listed_children(view).filter(|view| matches!(view.origin, heiko_ui_remote::view::Origin::SubAgent { .. })).map(|view| &view.id).collect();
@@ -2489,11 +2489,6 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
         ws.close_run(&main, cx);
         assert!(!ws.is_closed(&main));
         ws.close_run(&RunId("chat-6".into()), cx);
-        // The host takes it.
-        ws.apply(
-            heiko_ui_remote::update::HostUpdate::Closed(RunId("chat-6".into())),
-            cx,
-        );
         assert_eq!(ws.listed_children(ws.run(&main).unwrap()).count(), 6);
     });
     let closed: Vec<RunId> = events

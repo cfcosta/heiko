@@ -507,6 +507,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             PluginInfo {
                 name: self.plugin.name().to_owned(),
                 settings: self.manifest.settings.is_some(),
+                ui: true,
                 rewrites_keep_transcript: self
                     .plugin
                     .rewrites_keep_transcript(),

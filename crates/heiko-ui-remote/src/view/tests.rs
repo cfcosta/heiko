@@ -557,29 +557,6 @@ mod cases {
         assert_eq!(card.data.marks_of("c1/1").count(), 1);
     }
 
-    /// An amount shows three decimals exactly when it reads under a
-    /// dollar, and two otherwise, and is what it rounds to.
-    #[hegel::test(test_cases = 500)]
-    fn usd_shows_cents_from_a_dollar_up(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let amount = tc.draw(hegel::one_of!(
-            gs::floats::<f64>().min_value(0.0).max_value(2.0),
-            gs::floats::<f64>().min_value(0.99).max_value(1.0),
-            gs::floats::<f64>().min_value(0.0).max_value(1e6),
-        ));
-        let text = usd(amount);
-        let number = text.strip_prefix('$').expect("a dollar sign");
-        let (_, decimals) = number.split_once('.').expect("decimals");
-        let shown: f64 = number.parse().unwrap();
-        if shown < 1.0 {
-            assert_eq!(decimals.len(), 3, "{amount} as {text}");
-            assert!((shown - amount).abs() <= 0.0005 + 1e-9, "{text}");
-        } else {
-            assert_eq!(decimals.len(), 2, "{amount} as {text}");
-            assert!((shown - amount).abs() <= 0.005 + 1e-9, "{text}");
-        }
-    }
-
     /// Text however it streams in, split anywhere, shows as the text in
     /// one delta would; and what shows is, in order, one text for each
     /// stretch of text between the tool calls, the stretch's pieces

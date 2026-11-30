@@ -987,7 +987,6 @@ impl Host {
                 seams: vec![Seam::Start],
                 ..Default::default()
             },
-            spend: 0.0,
             page: None,
             group: heiko_ui_plugin::Group::Environment,
             note: None,
@@ -1049,18 +1048,6 @@ impl Host {
         let (registered, plugin_data, plugin_settings) =
             self.registered_catalog().await;
         plugins.extend(registered);
-        // What each plugin cost over the runs of the last 30 days.
-        let spend = self
-            .store
-            .plugin_spend(&days_ago(SPEND_DAYS))
-            .await
-            .unwrap_or_default();
-        for plugin in &mut plugins {
-            plugin.spend = spend
-                .iter()
-                .find(|(name, _)| *name == plugin.name)
-                .map_or(0.0, |(_, usd)| *usd);
-        }
         Catalog {
             plugin_data,
             plugin_settings,
@@ -2076,9 +2063,6 @@ pub enum Delivery {
         steered: bool,
     },
 }
-
-/// The days of runs the Plugins screen's spend covers.
-const SPEND_DAYS: u64 = 30;
 
 /// A branch name's words from the prompt: its first four, or its
 /// goal's, lowercase and joined by dashes. The prompt is lowercased

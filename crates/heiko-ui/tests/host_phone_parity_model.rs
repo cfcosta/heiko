@@ -1006,13 +1006,13 @@ impl HostPhoneParity {
                     .update(|ws, cx| ws.apply(HostUpdate::Event(event), cx));
             }
             1 if !self.luau_records.is_empty() => {
-                let records = self.luau_records.clone();
+                let record = self.luau_records.last().unwrap().clone();
                 self.computer.update(|ws, cx| {
                     ws.apply(
-                        HostUpdate::PluginRestate {
+                        HostUpdate::PluginFold {
                             run: main_id(),
                             plugin: heiko_luau_plugins::NAME.into(),
-                            records,
+                            body: record,
                         },
                         cx,
                     );

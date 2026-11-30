@@ -233,43 +233,7 @@ pub enum ProjectStatus {
     Failed(String),
 }
 
-pub use heiko_ui_plugin::Seam;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PluginInfo {
-    pub name: String,
-    pub description: String,
-    /// What it declares it reaches (ADR 0045).
-    #[serde(default)]
-    pub reach: heiko_ui_plugin::Reach,
-    /// What the plugin cost over the store's recent window.
-    pub spend: f64,
-    /// The page that explains its work, for a plugin with its UI (ADR
-    /// 0017).
-    #[serde(default)]
-    pub page: Option<heiko_ui_plugin::Link>,
-    /// Where the Plugins screen lists it (ADR 0029).
-    #[serde(default)]
-    pub group: heiko_ui_plugin::Group,
-    #[serde(default)]
-    pub note: Option<heiko_ui_plugin::Note>,
-    /// Entries of its own, listed beside it.
-    #[serde(default)]
-    pub entries: Vec<heiko_ui_plugin::CatalogEntry>,
-    /// Whether it draws a settings pane.
-    #[serde(default)]
-    pub settings: bool,
-    /// Whether it has its UI, which a phone draws as the computer builds
-    /// it (ADR 0046).
-    #[serde(default)]
-    pub ui: bool,
-    /// Whether its context rewrites keep the transcript.
-    #[serde(default)]
-    pub rewrites_keep_transcript: bool,
-    /// Optional semantic accent token declared by the plugin (ADR 0068).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accent: Option<heiko_ui_kit::theme::Accent>,
-}
+pub use heiko_ui_plugin::{PluginInfo, Seam};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StoreInfo {
