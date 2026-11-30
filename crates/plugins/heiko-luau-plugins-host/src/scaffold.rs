@@ -95,45 +95,59 @@ fn manifest(name: &str) -> String {
 fn plugin(name: &str, tool: &str) -> String {
     format!(
         r#"-- {name}: a tool that greets, counting how many it greeted, with a
--- status line and a button that starts the count again. Every hook
+-- tool step, status line, and a button that starts the count again. Every hook
 -- takes `(input, model, env)`: `model` is the plugin's own, changed in
 -- place; `env` says the run, the time and the settings. An effect is a
--- command: `heiko.await(heiko.cmd...)` for one that answers, `heiko.give` for
--- one that needs none.
+-- command: `heiko.await(heiko.cmd...)` / `heiko.try(...)` for one that answers,
+-- `heiko.give(...)` for one that needs none.
 local heiko = require("heiko")
 local ui = heiko.ui
 
-return heiko.plugin {{
+return heiko.plugin({{
 	tools = {{
 		{tool} = {{
+			kind = "people",
+			subject = "name",
 			description = "Greets someone by name.",
 			parameters = {{
 				type = "object",
 				properties = {{ name = {{ type = "string" }} }},
 				required = {{ "name" }},
+				additionalProperties = false,
 			}},
-			call = function(args, model, env)
+			call = function(args, model)
+				local who = heiko.text.trim(args.name)
+				if who == "" then
+					error("`name` must not be blank", 0)
+				end
 				model.greeted = (model.greeted or 0) + 1
-				return "Hello, " .. args.name .. "!"
+				return "Hello, " .. who .. "!"
+			end,
+			step = function(input)
+				return {{
+					subject = heiko.text.trim(input.call.name),
+					receipt = {{ ui.receipt.stamp("greeted", "good") }},
+				}}
 			end,
 		}},
 	}},
 	actions = {{
-		reset = function(_, model, env)
+		reset = function(_, model)
 			model.greeted = 0
 		end,
 	}},
-	view = function(model, env)
+	view = function(model)
 		local greeted = model.greeted or 0
 		if greeted == 0 then
 			return {{}}
 		end
+		local label = heiko.count.plural(greeted, "greeting")
 		return {{
-			status = ui.status("greeted " .. greeted),
-			inspector = ui.row({{ ui.text(greeted .. " greeted"), ui.button("Start again", "reset") }}),
+			status = ui.status("greeted", label),
+			inspector = ui.row({{ ui.text(label), ui.button("Start again", "reset") }}),
 		}}
 	end,
-}}
+}})
 "#
     )
 }
@@ -146,18 +160,24 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 
-t.case("it greets by name and counts it", function()
+t.case("it greets by name, builds a step, and resets", function()
 	local run = t.run({{}})
-	t.equal(run:tool("{tool}", {{ name = "Ada" }}), "Hello, Ada!")
+	t.equal(run:tool("{tool}", {{ name = "  Ada  " }}), "Hello, Ada!")
 	t.equal(run.state.greeted, 1)
-	t.equal(run:view().status.text, "greeted 1")
+	t.equal(run:view().status.detail, "1 greeting")
+	t.equal(run:step("{tool}", {{ name = "Ada" }}, "Hello, Ada!").subject, "Ada")
+	t.errors(function()
+		run:tool("{tool}", {{ name = "   " }})
+	end, "blank")
 	run:action("reset", {{}})
 	t.equal(run:view(), {{}})
 end)
 
-t.property("every greeting names who it greets", function(draw)
+t.property("every non-blank greeting names who it greets", function(draw)
 	local name = draw(g.text({{ min = 1, max = 20 }}))
-	t.equal(t.run({{}}):tool("{tool}", {{ name = name }}), "Hello, " .. name .. "!")
+	local trimmed = heiko.text.trim(name)
+	t.assume(trimmed ~= "")
+	t.equal(t.run({{}}):tool("{tool}", {{ name = name }}), "Hello, " .. trimmed .. "!")
 end)
 "#
     )

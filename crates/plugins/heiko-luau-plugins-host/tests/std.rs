@@ -188,6 +188,79 @@ end)
     );
 }
 
+/// Every public function exported by `heiko-std` and every `heiko.cmd.*`
+/// namespace must be documented in `skill/SKILL.md` (and `plugins/heiko-std/README.md`
+/// for `heiko-std`), so agents and users never miss stdlib helpers.
+#[test]
+fn every_std_export_is_documented_in_skill_and_readme() {
+    let skill = include_str!("../skill/SKILL.md");
+    let readme_path = heiko_luau_plugins::packages::find()
+        .unwrap()
+        .join(heiko_luau_plugins::STD)
+        .join("README.md");
+    let readme = std::fs::read_to_string(&readme_path).unwrap();
+
+    // Introspect the live `heiko` module via Luau and verify every exported
+    // stdlib function and command namespace appears in the docs.
+    let skill_json = serde_json::to_string(skill).unwrap();
+    let readme_json = serde_json::to_string(&readme).unwrap();
+    passes(&format!(
+        r#"
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("all std exports and cmd namespaces are documented", function()
+  local skill = {skill_json}
+  local readme = {readme_json}
+  local missing_skill, missing_readme = {{}}, {{}}
+
+  local function check(doc, out, needle)
+    if string.find(doc, needle, 1, true) == nil then
+      table.insert(out, needle)
+    end
+  end
+
+  local std_namespaces = {{ "text", "count", "values", "store", "files", "http", "time", "decide" }}
+  for _, ns in ipairs(std_namespaces) do
+    for name, fn in pairs(heiko[ns]) do
+      if type(fn) == "function" and string.sub(name, 1, 1) ~= "_" then
+        -- Either full `heiko.<ns>.<name>` or backticked `<name>` in its row.
+        if string.find(skill, "heiko." .. ns .. "." .. name, 1, true) == nil
+          and string.find(skill, "`" .. name .. "`", 1, true) == nil
+          and string.find(skill, "`" .. name .. "(", 1, true) == nil
+        then
+          table.insert(missing_skill, "heiko." .. ns .. "." .. name)
+        end
+        if string.find(readme, "`" .. name .. "`", 1, true) == nil
+          and string.find(readme, "`" .. name .. "(", 1, true) == nil
+        then
+          table.insert(missing_readme, "heiko." .. ns .. "." .. name)
+        end
+      end
+    end
+  end
+
+  for _, fn in ipairs({{ "infer", "infer_all", "now", "now_ms" }}) do
+    check(skill, missing_skill, "heiko." .. fn)
+    check(readme, missing_readme, "heiko." .. fn)
+  end
+  check(skill, missing_skill, "heiko.try")
+
+  for name in pairs(heiko.cmd) do
+    if string.sub(name, 1, 1) ~= "_" then
+      check(skill, missing_skill, "cmd." .. name)
+    end
+  end
+
+  table.sort(missing_skill)
+  table.sort(missing_readme)
+  t.equal(missing_skill, {{}}, "missing from SKILL.md")
+  t.equal(missing_readme, {{}}, "missing from plugins/heiko-std/README.md")
+end)
+"#
+    ));
+}
+
 /// `heiko` and its parts are heiko's own names: a package's file may not
 /// take one, so nothing a plugin ships stands in for the standard.
 #[test]
