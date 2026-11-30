@@ -903,6 +903,115 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     assert_eq!(going, Some(serde_json::json!({ "n": 2 })));
 }
 
+/// A tick job reuses its warm VM across ticks, drops the VM on error so the
+/// next tick recovers cleanly from persisted state, and replaces the VM when
+/// the plugin reloads to a new version.
+#[test]
+fn a_tick_job_reuses_its_vm_recovers_from_errors_and_reloads() {
+    use heiko_luau_plugins_host::jobs;
+    let home = tempfile::tempdir().unwrap();
+    let registry = Registry::at(
+        home.path().join("x"),
+        home.path().join("allowed.json"),
+        || {},
+    );
+    let source_v1 = r#"
+local heiko = require("heiko")
+local loads = 0
+return heiko.plugin {
+  jobs = {
+    pulse = {
+      every = 1,
+      run = function(_, model, _env)
+        loads += 1
+        model.n = (model.n or 0) + 1
+        model.loads = loads
+        if model.n == 2 then
+          error("transient tick error", 0)
+        end
+      end,
+    },
+  },
+}
+"#;
+    let (v1, trunk) = project(home.path(), 1, source_v1, None);
+    block_on_io(registry.reload(&v1, &trunk));
+    allow(&registry).unwrap();
+    let dir = home.path().join("jobs");
+    let ticks = jobs::Ticks::default();
+    let job_ref = || heiko_luau_plugins_host::runtime::JobRef {
+        stores: registry.stores(),
+        conversations: None,
+    };
+    // First tick: creates VM (loads = 1, n = 1).
+    let changed = block_on_io(jobs::run(
+        &registry,
+        "greet",
+        "pulse",
+        &dir,
+        &ticks,
+        job_ref(),
+        Default::default(),
+    ))
+    .unwrap();
+    assert!(changed);
+    // Second tick: reuses VM (loads = 2, n = 2) and errors, rolling back
+    // `model` to n = 1 and evicting the cached VM.
+    let err = block_on_io(jobs::run(
+        &registry,
+        "greet",
+        "pulse",
+        &dir,
+        &ticks,
+        job_ref(),
+        Default::default(),
+    ))
+    .unwrap_err();
+    assert!(err.to_string().contains("transient tick error"), "{err}");
+    // Reload v2 without the error and with a version tag: must build a fresh
+    // VM on the new digest and reuse it across subsequent ticks.
+    let source_v2 = r#"
+local heiko = require("heiko")
+local loads = 0
+return heiko.plugin {
+  jobs = {
+    pulse = {
+      every = 1,
+      run = function(_, model, _env)
+        loads += 1
+        model.n = (model.n or 0) + 1
+        model.loads = loads
+        model.v = 2
+      end,
+    },
+  },
+}
+"#;
+    let (v2, trunk2) = project(home.path(), 2, source_v2, None);
+    block_on_io(registry.reload(&v2, &trunk2));
+    for _ in 0..2 {
+        assert!(block_on_io(jobs::run(
+            &registry,
+            "greet",
+            "pulse",
+            &dir,
+            &ticks,
+            job_ref(),
+            Default::default(),
+        ))
+        .unwrap());
+    }
+    let kept: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("greet.pulse.json")).unwrap(),
+    )
+    .unwrap();
+    // Two ticks on the same warm v2 VM: n advanced twice (1 -> 2 -> 3) and
+    // module-level `loads` reached 2 (confirming VM reuse across ticks).
+    assert_eq!(kept["state"]["v"], serde_json::json!(2));
+    assert_eq!(kept["state"]["n"], serde_json::json!(3));
+    assert_eq!(kept["state"]["loads"], serde_json::json!(2));
+}
+
 /// The built-in `shipped`, loaded.
 fn shipped() -> Loaded {
     let source =

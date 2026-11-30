@@ -1215,6 +1215,43 @@ impl Loaded {
         };
         let logs = Arc::new(crate::mailbox::KeepLogs::default());
         let mailbox = crate::mailbox::Mailbox::new(actor, logs.clone());
+        self.call_on_mailbox(&mailbox, &logs, hook, input, context, reach, cancel)
+            .await
+    }
+
+    /// Calls `hook` against an existing `mailbox` and its `logs` collector so
+    /// callers such as recurring tick jobs can reuse a warm VM across calls.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn call_on_mailbox(
+        &self,
+        mailbox: &crate::mailbox::Mailbox,
+        logs: &crate::mailbox::KeepLogs,
+        hook: &Hook,
+        input: Value,
+        context: &Context,
+        reach: Arc<dyn Reach>,
+        cancel: CancellationToken,
+    ) -> Outcome {
+        if !hook.declared_in(&self.declaration) {
+            return Outcome {
+                value: Value::Null,
+                state: context.state.clone(),
+                logs: Vec::new(),
+                error: None,
+                raised: false,
+                wall: Duration::ZERO,
+            };
+        }
+        let started = std::time::Instant::now();
+        let failed = |error: String| Outcome {
+            value: Value::Null,
+            state: context.state.clone(),
+            logs: Vec::new(),
+            raised: !(error.contains("it ran past its")
+                || error.contains("it was cancelled")),
+            error: Some(error),
+            wall: started.elapsed(),
+        };
         let env = json!({
             "run": context.run,
             "now": context.now,

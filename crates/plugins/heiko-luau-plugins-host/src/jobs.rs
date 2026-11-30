@@ -8,6 +8,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -121,10 +122,28 @@ pub async fn due_now(
     due_now
 }
 
+struct TickVm {
+    digest: String,
+    mailbox: Arc<crate::mailbox::Mailbox>,
+    logs: Arc<crate::mailbox::KeepLogs>,
+}
+
+struct TickEntry {
+    state: Value,
+    vm: Option<TickVm>,
+}
+
 /// What ticks left, by plugin and job, while heiko runs: a tick reads its
-/// file once, not each second.
-#[derive(Debug, Default)]
-pub struct Ticks(std::sync::Mutex<HashMap<(String, String), Value>>);
+/// file once and reuses its warm actor VM while the plugin version stays
+/// unchanged.
+#[derive(Default)]
+pub struct Ticks(std::sync::Mutex<HashMap<(String, String), TickEntry>>);
+
+impl std::fmt::Debug for Ticks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ticks").finish_non_exhaustive()
+    }
+}
 
 /// Runs `plugin`'s job `job` once, from what it kept in `dir` (a tick's
 /// from `ticks`), and keeps what it left, reaching what `reach` gives a
@@ -149,7 +168,20 @@ pub async fn run(
             declared.name == job && declared.every < TICK_UNDER
         });
     let key = (plugin.to_owned(), job.to_owned());
-    let remembered = ticks.0.lock().expect("not poisoned").get(&key).cloned();
+    let (remembered, cached_vm) = {
+        let guard = ticks.0.lock().expect("not poisoned");
+        match guard.get(&key) {
+            Some(entry) if tick => {
+                let vm = entry
+                    .vm
+                    .as_ref()
+                    .filter(|vm| vm.digest == active.loaded.digest)
+                    .map(|vm| (vm.mailbox.clone(), vm.logs.clone()));
+                (Some(entry.state.clone()), vm)
+            }
+            _ => (None, None),
+        }
+    };
     let before = match remembered {
         Some(state) if tick => Kept { state, ran_at: 0 },
         _ => kept(dir, plugin, job).await,
@@ -165,28 +197,92 @@ pub async fn run(
     };
     cx.job = Some(reach);
     let began = cx.state.clone();
-    let outcome = active
-        .loaded
-        .call(
-            &Hook::Job(job.to_owned()),
-            Value::Null,
-            &cx,
-            registry.reach(&active, None, None, None),
-            cancel,
-        )
-        .await;
+    let hook = Hook::Job(job.to_owned());
+    let (outcome, tick_vm) = if tick {
+        let vm = match cached_vm {
+            Some(vm) => Ok(vm),
+            None => {
+                let modules = active.loaded.modules.clone();
+                let entry_module = active.loaded.files.root.module;
+                let model = cx.state.clone();
+                let name = plugin.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    crate::actor::Actor::new(&modules, entry_module, &model)
+                        .map(|actor| actor.named(&name))
+                })
+                .await
+                .map_err(|error| format!("the plugin's VM stopped: {error}"))
+                .and_then(|res| res)
+                .map(|actor| {
+                    let logs = Arc::new(crate::mailbox::KeepLogs::default());
+                    let mailbox = Arc::new(crate::mailbox::Mailbox::new(
+                        actor,
+                        logs.clone(),
+                    ));
+                    (mailbox, logs)
+                })
+            }
+        };
+        match vm {
+            Ok((mailbox, logs)) => {
+                let outcome = active
+                    .loaded
+                    .call_on_mailbox(
+                        &mailbox,
+                        &logs,
+                        &hook,
+                        Value::Null,
+                        &cx,
+                        registry.reach(&active, None, None, None),
+                        cancel,
+                    )
+                    .await;
+                let keep_vm = outcome.error.is_none().then(|| TickVm {
+                    digest: active.loaded.digest.clone(),
+                    mailbox,
+                    logs,
+                });
+                (outcome, keep_vm)
+            }
+            Err(error) => (
+                crate::runtime::Outcome {
+                    value: Value::Null,
+                    state: cx.state.clone(),
+                    logs: Vec::new(),
+                    error: Some(error),
+                    raised: true,
+                    wall: Duration::ZERO,
+                },
+                None,
+            ),
+        }
+    } else {
+        let outcome = active
+            .loaded
+            .call(
+                &hook,
+                Value::Null,
+                &cx,
+                registry.reach(&active, None, None, None),
+                cancel,
+            )
+            .await;
+        (outcome, None)
+    };
     let after = Kept {
         state: outcome.state,
         ran_at: now(),
     };
-    // A tick's time and state are kept in memory: written each second,
-    // the file would only say it ran a second ago.
+    // A tick's time, state, and warm VM are kept in memory: written each
+    // second, the file would only say it ran a second ago.
     if tick {
-        ticks
-            .0
-            .lock()
-            .expect("not poisoned")
-            .insert(key, after.state.clone());
+        ticks.0.lock().expect("not poisoned").insert(
+            key,
+            TickEntry {
+                state: after.state.clone(),
+                vm: tick_vm,
+            },
+        );
     }
     let changed = after.state != began;
     if !tick || after.state != before.state {
