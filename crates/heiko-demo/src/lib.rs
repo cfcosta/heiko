@@ -2198,7 +2198,7 @@ const TRUNK_HEAD: &str = "smrmsnykuxsolrnpslpqttqtypsvkslk";
 
 /// What `vcs_log` returns at the end of the session: the run's turns
 /// and commits over trunk.
-fn change_log() -> ToolOutput {
+pub(crate) fn change_log() -> ToolOutput {
     let changes = [
         (
             "uowlmnvlqlmxxmrmxlnrlwlrlotxontp",
@@ -2452,7 +2452,7 @@ fn change_status() -> ToolOutput {
     }
 }
 
-fn change_show() -> ToolOutput {
+pub(crate) fn change_show() -> ToolOutput {
     let description = "feat(heiko-ai): honor retry-after on 429 and 503\n\n\
                        The server's hint wins over our backoff, capped at the \
                        policy's max_delay. A header that does not parse falls \
@@ -2501,7 +2501,7 @@ new file mode 100644
 
 /// The selective commit of the change that honors the header: its
 /// source goes into the change, its tests stay in `@`.
-fn change_commit() -> ToolOutput {
+pub(crate) fn change_commit() -> ToolOutput {
     let description = "feat(heiko-ai): honor retry-after on 429 and 503\n\n\
                        The server's hint wins over our backoff, capped at the \
                        policy's max_delay.\n";
@@ -2541,7 +2541,7 @@ fn change_commit() -> ToolOutput {
     output
 }
 
-fn change_diff() -> ToolOutput {
+pub(crate) fn change_diff() -> ToolOutput {
     let diff = "\
 diff --git a/crates/heiko-ai/tests/retry_after.rs b/crates/heiko-ai/tests/retry_after.rs
 new file mode 100644

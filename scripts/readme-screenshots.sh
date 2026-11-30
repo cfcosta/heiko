@@ -34,7 +34,7 @@ run                run               7
 crew               crew              7
 land               land              7
 land-queue         land-queue        7
-vcs                log               12 --finished
+vcs                log               7  --steps 0
 compare            compare           7
 pull-request       pr                7
 pushed             pushed            7  --steps 0
@@ -52,10 +52,11 @@ mcp                mcp               7
 ledger             ledger            12 --finished
 direnv             envrc-consent     7
 skill              skill             7  --steps 0
+issues             issues            7  --steps 0
 todo               todo              7  --steps 0
 goal               goal              7
-watcher            watcher           30
-reasoning          note-open         7  --steps 4
+watcher            watcher-open      7  --finished
+reasoning          note-open         7  --steps 6
 history            history           7
 search             search            7
 welcome            welcome           7

@@ -7,15 +7,15 @@
       {
         "explain": {
           "bullets": [
-            "A fork waiting in the queue counts as needing you, even though it asks for no decision.",
-            "The pill can read “2 need you” while every chat is only waiting to start.",
+            "A fork waiting in the queue counts as needing attention, even though it asks for no decision.",
+            "The repository tile can show a badge while every chat is only waiting to start.",
             "Running a queued chat, or removing it, lowers the count again.",
             "The change is in the sidebar's attention states, not in the chats themselves."
           ],
-          "title": "Queued chats now raise the pill"
+          "title": "Queued forks now raise the tile badge"
         },
         "key": "n0",
-        "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision.",
+        "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision.",
         "status": "new",
         "step": 12,
         "tag": "Heads up",
@@ -36,7 +36,7 @@
             {
               "piece": "title",
               "subtitle": null,
-              "text": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+              "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
             },
             {
               "children": [
@@ -45,7 +45,7 @@
                   "args": {
                     "answer": "knew",
                     "key": "n0",
-                    "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                   },
                   "kind": "primary",
                   "label": "knew this already",
@@ -56,7 +56,7 @@
                   "args": {
                     "answer": "learned",
                     "key": "n0",
-                    "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                   },
                   "kind": "secondary",
                   "label": "learn more",
@@ -67,7 +67,7 @@
                   "args": {
                     "answer": "chatted",
                     "key": "n0",
-                    "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                   },
                   "kind": "secondary",
                   "label": "chat about it",
@@ -78,7 +78,7 @@
                   "args": {
                     "answer": "dismissed",
                     "key": "n0",
-                    "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                   },
                   "kind": "secondary",
                   "label": "dismiss",
@@ -114,7 +114,7 @@
               {
                 "piece": "title",
                 "subtitle": null,
-                "text": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
               },
               {
                 "children": [
@@ -123,7 +123,7 @@
                     "args": {
                       "answer": "knew",
                       "key": "n0",
-                      "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                     },
                     "kind": "primary",
                     "label": "knew this already",
@@ -134,7 +134,7 @@
                     "args": {
                       "answer": "learned",
                       "key": "n0",
-                      "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                     },
                     "kind": "secondary",
                     "label": "learn more",
@@ -145,7 +145,7 @@
                     "args": {
                       "answer": "chatted",
                       "key": "n0",
-                      "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                     },
                     "kind": "secondary",
                     "label": "chat about it",
@@ -156,7 +156,7 @@
                     "args": {
                       "answer": "dismissed",
                       "key": "n0",
-                      "line": "The agent now counts queued forks in the “N need you” pill, so the pill can show a number when nothing needs a decision."
+                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
                     },
                     "kind": "secondary",
                     "label": "dismiss",

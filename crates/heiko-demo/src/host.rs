@@ -424,9 +424,10 @@ fn luau_built_ins(
             accent: entry.declaration.as_ref().and_then(|d| d.accent),
         })
         .collect();
+    let active = overview.plugins.len();
     let info = PluginInfo {
         name: heiko_luau_plugins::NAME.into(),
-        description: "Plugins written in Luau: 3 active".into(),
+        description: format!("Plugins written in Luau: {active} active"),
         group: heiko_ui_plugin::Group::Yours,
         page: Some(heiko_ui_plugin::Link::page(heiko_luau_plugins::ui::PAGE)),
         reach: Default::default(),
@@ -498,6 +499,19 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
                 params.get("demo").map_or("constitution", String::as_str);
             let repo = params.get("repo").map_or("", String::as_str);
             ui::embed_repo(&pages[screen], &luau, repo)
+        }
+        Act::Page {
+            plugin: luau,
+            params,
+            ..
+        } if luau == names::ISSUES => {
+            let demo = crate::luau_fixture(&luau, "demo");
+            let repo = params.get("repo").map_or("heiko-agent", String::as_str);
+            let tree = &demo["pages"][repo];
+            if tree.is_null() {
+                return None;
+            }
+            ui::embed_repo(tree, &luau, repo)
         }
         Act::Setup { plugin: luau, .. } if luau == names::MEMORY => {
             ui::embed_app(&memory()["setup"]["body"], &luau)

@@ -69,5 +69,9 @@ t.case("the demo's home has three issues, by priority then age", function()
 end)
 
 t.fixture("demo", function()
-	return { repo_data = { ["heiko-agent"] = demo_run():repo_data() } }
+	local run = demo_run()
+	return {
+		repo_data = { ["heiko-agent"] = run:repo_data() },
+		pages = { ["heiko-agent"] = run:page("board", { repo = "heiko-agent" }) },
+	}
 end)

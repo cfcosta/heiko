@@ -75,6 +75,21 @@ pub static SCREENS: &[(&str, Screen)] = &[
         memory_at(ws, Some("docbert"), "notes", cx)
     }),
     ("constitution", |ws, _, cx| rules_at(ws, "constitution", cx)),
+    ("issues", |ws, _, cx| {
+        let link = heiko_luau_plugins::ui::repo_page_link(
+            heiko_luau_plugins::names::ISSUES,
+            "board",
+            "heiko-agent",
+        );
+        ws.navigate(
+            Route::Plugin {
+                plugin: heiko_luau_plugins::NAME.into(),
+                page: link.page,
+                params: link.params,
+            },
+            cx,
+        );
+    }),
     ("mcp", |ws, _, cx| {
         plugin_page(ws, heiko_mcp_host::NAME, "servers", "repo", cx)
     }),
@@ -485,6 +500,58 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("log", |ws, _, cx| {
         let run = run_id();
         ws.navigate(Route::Run(run.clone()), cx);
+        // When opened on `--steps 0`, inject the VCS stretch directly so
+        // `vcs_log` and its siblings sit cleanly in the viewport instead of
+        // being scrolled off the top by later turns.
+        if ws.run(&run).is_some_and(|r| r.items.is_empty()) {
+            let calls: [(&str, &str, Value, heiko_agent::tool::ToolOutput); 4] = [
+                (LOG_CALL, "vcs_log", json!({}), crate::change_log()),
+                (
+                    SHOW_CALL,
+                    "vcs_show",
+                    json!({ "change": "onvkmqwo" }),
+                    crate::change_show(),
+                ),
+                (
+                    DIFF_CALL,
+                    "vcs_diff",
+                    json!({ "change": "szmltytw" }),
+                    crate::change_diff(),
+                ),
+                (
+                    COMMIT_CALL,
+                    "vcs_commit",
+                    json!({
+                        "message": "feat(heiko-ai): honor retry-after on 429 and 503",
+                        "paths": ["crates/heiko-ai/src"],
+                    }),
+                    crate::change_commit(),
+                ),
+            ];
+            for (call_id, tool, args, output) in calls {
+                ws.apply(
+                    HostUpdate::Event(RunEvent::ToolStart {
+                        run: run.clone(),
+                        call_id: call_id.to_owned(),
+                        tool: tool.into(),
+                        args,
+                        parent: None,
+                    }),
+                    cx,
+                );
+                ws.apply(
+                    HostUpdate::Event(RunEvent::ToolEnd {
+                        run: run.clone(),
+                        call_id: call_id.to_owned(),
+                        output: output.into(),
+                        is_error: false,
+                        parent: None,
+                    }),
+                    cx,
+                );
+            }
+            ws.toggle_stretch(&run, LOG_CALL, true, cx);
+        }
         ws.toggle_card(&run, LOG_CALL, cx);
         // The change picked is heiko-vcs's UI state (ADR 0045).
         ws.set_plugin_ui(
@@ -1005,6 +1072,26 @@ fn yours(
     };
 
     let mut catalog = ws.catalog().clone();
+    // Put the user's own plugins first so they lead the Your plugins page,
+    // while keeping built-in Luau plugins in the overview so repository
+    // sidebar navigation (constitution, memory, issues, suggestions) matches
+    // the real app.
+    let mut plugins = overview.plugins;
+    if let Some(existing) = catalog.plugin_data.get(heiko_luau_plugins::NAME) {
+        plugins.extend(
+            existing
+                .get::<Overview>()
+                .plugins
+                .iter()
+                .filter(|entry| entry.built_in)
+                .cloned(),
+        );
+    }
+    let overview = Overview {
+        commit: overview.commit,
+        plugins,
+        error: overview.error,
+    };
     let entries = overview
         .plugins
         .iter()
@@ -1012,7 +1099,11 @@ fn yours(
             name: entry.name.clone(),
             description: entry.description.clone(),
             group: Group::Yours,
-            seams: Vec::new(),
+            seams: entry
+                .declaration
+                .as_ref()
+                .map(heiko_luau_plugins::Declaration::seams)
+                .unwrap_or_default(),
             note: match entry.standing {
                 Standing::Active => None,
                 Standing::Waiting { .. } => {
@@ -1812,24 +1903,31 @@ fn watcher(
 ) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
-    // The note anchors at the end of the transcript so far, so it waits
-    // for the script to play out.
-    let played: std::time::Duration =
-        crate::script().iter().map(|(wait, _)| *wait).sum();
     let fixture = crate::luau_fixture(heiko_luau_plugins::names::WATCHER, shown);
     let record = heiko_luau_plugins::Record::View {
         plugin: heiko_luau_plugins::names::WATCHER.into(),
         view: fixture["view"].clone(),
     };
+    let update = HostUpdate::PluginFold {
+        run: run.clone(),
+        plugin: heiko_luau_plugins::NAME.into(),
+        body: serde_json::to_value(record).expect("plain JSON"),
+    };
+    if workspace
+        .run(&run)
+        .is_some_and(|r| !matches!(r.status, heiko_ui_remote::view::RunStatus::Running))
+    {
+        workspace.apply(update, cx);
+        return;
+    }
+    // The note anchors at the end of the transcript so far, so it waits
+    // for the script to play out.
+    let played: std::time::Duration =
+        crate::script().iter().map(|(wait, _)| *wait).sum();
     cx.spawn(async move |this, cx| {
         cx.background_executor()
             .timer(played + std::time::Duration::from_millis(300))
             .await;
-        let update = HostUpdate::PluginFold {
-            run: run.clone(),
-            plugin: heiko_luau_plugins::NAME.into(),
-            body: serde_json::to_value(record).expect("plain JSON"),
-        };
         let _ = this.update(cx, |ws, cx| ws.apply(update, cx));
     })
     .detach();

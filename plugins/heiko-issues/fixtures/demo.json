@@ -1,4 +1,312 @@
 {
+  "pages": {
+    "heiko-agent": {
+      "children": [
+        {
+          "children": [
+            {
+              "piece": "title",
+              "subtitle": null,
+              "text": "Issues"
+            },
+            {
+              "label": "3 ready",
+              "piece": "stamp",
+              "tone": "good"
+            },
+            {
+              "piece": "spacer"
+            },
+            {
+              "piece": "rich",
+              "text": "**Board**"
+            },
+            {
+              "label": "List",
+              "piece": "link",
+              "to": {
+                "page": "board",
+                "params": {
+                  "view": "list"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Graph",
+              "piece": "link",
+              "to": {
+                "page": "board",
+                "params": {
+                  "view": "graph"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Beads",
+              "piece": "link",
+              "to": {
+                "page": "board",
+                "params": {
+                  "view": "beads"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "piece": "text",
+              "text": "·"
+            },
+            {
+              "label": "p0",
+              "piece": "link",
+              "to": {
+                "page": "board",
+                "params": {
+                  "priority": "0"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "bugs",
+              "piece": "link",
+              "to": {
+                "page": "board",
+                "params": {
+                  "type": "bug"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "all done",
+              "piece": "link",
+              "to": {
+                "page": "board",
+                "params": {
+                  "done": "all"
+                },
+                "plugin": null
+              }
+            }
+          ],
+          "piece": "row"
+        },
+        {
+          "action": "move",
+          "columns": [
+            {
+              "cards": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "label": "P2",
+                          "piece": "square",
+                          "style": "outlined",
+                          "tone": "info"
+                        },
+                        {
+                          "label": "is-14cd",
+                          "piece": "link",
+                          "to": {
+                            "page": "board",
+                            "params": {
+                              "issue": "is-14cd"
+                            },
+                            "plugin": null
+                          }
+                        },
+                        {
+                          "mono": true,
+                          "piece": "toned",
+                          "text": "task",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "row"
+                    },
+                    {
+                      "piece": "text",
+                      "text": "Jitter on top of the hint"
+                    },
+                    {
+                      "action": "start",
+                      "args": {
+                        "issue": "is-14cd"
+                      },
+                      "kind": "secondary",
+                      "label": "start a run",
+                      "piece": "button"
+                    }
+                  ],
+                  "id": "is-14cd"
+                },
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "label": "P2",
+                          "piece": "square",
+                          "style": "outlined",
+                          "tone": "info"
+                        },
+                        {
+                          "label": "is-6414",
+                          "piece": "link",
+                          "to": {
+                            "page": "board",
+                            "params": {
+                              "issue": "is-6414"
+                            },
+                            "plugin": null
+                          }
+                        },
+                        {
+                          "mono": true,
+                          "piece": "toned",
+                          "text": "task",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "row"
+                    },
+                    {
+                      "piece": "text",
+                      "text": "Retry budget per request"
+                    },
+                    {
+                      "action": "start",
+                      "args": {
+                        "issue": "is-6414"
+                      },
+                      "kind": "secondary",
+                      "label": "start a run",
+                      "piece": "button"
+                    }
+                  ],
+                  "id": "is-6414"
+                },
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "label": "P3",
+                          "piece": "square",
+                          "style": "quiet",
+                          "tone": "neutral"
+                        },
+                        {
+                          "label": "is-ced7",
+                          "piece": "link",
+                          "to": {
+                            "page": "board",
+                            "params": {
+                              "issue": "is-ced7"
+                            },
+                            "plugin": null
+                          }
+                        },
+                        {
+                          "mono": true,
+                          "piece": "toned",
+                          "text": "task",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "row"
+                    },
+                    {
+                      "piece": "text",
+                      "text": "Log malformed headers once per run"
+                    },
+                    {
+                      "action": "start",
+                      "args": {
+                        "issue": "is-ced7"
+                      },
+                      "kind": "secondary",
+                      "label": "start a run",
+                      "piece": "button"
+                    }
+                  ],
+                  "id": "is-ced7"
+                }
+              ],
+              "id": "ready",
+              "title": "Ready"
+            },
+            {
+              "cards": [],
+              "id": "in_progress",
+              "title": "In progress"
+            },
+            {
+              "cards": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "label": "P1",
+                          "piece": "square",
+                          "style": "outlined",
+                          "tone": "warn"
+                        },
+                        {
+                          "label": "is-4e99",
+                          "piece": "link",
+                          "to": {
+                            "page": "board",
+                            "params": {
+                              "issue": "is-4e99"
+                            },
+                            "plugin": null
+                          }
+                        },
+                        {
+                          "mono": true,
+                          "piece": "toned",
+                          "text": "task",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "row"
+                    },
+                    {
+                      "piece": "text",
+                      "text": "Document the header's log line"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "waits on is-ced7",
+                      "tone": "warn"
+                    }
+                  ],
+                  "id": "is-4e99"
+                }
+              ],
+              "id": "blocked",
+              "title": "Blocked"
+            },
+            {
+              "cards": [],
+              "id": "done",
+              "title": "Done"
+            }
+          ],
+          "piece": "board"
+        }
+      ],
+      "piece": "stack"
+    }
+  },
   "repo_data": {
     "heiko-agent": {
       "home": {
