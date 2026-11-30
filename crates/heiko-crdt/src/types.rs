@@ -432,3 +432,9 @@ impl ExecutedIntents {
         self.context.replicas()
     }
 }
+
+impl JoinSemilattice for ExecutedIntents {
+    fn join(&mut self, other: Self) {
+        ExecutedIntents::join(self, &other);
+    }
+}

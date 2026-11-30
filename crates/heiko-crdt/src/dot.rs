@@ -256,6 +256,12 @@ impl DotContext {
     }
 }
 
+impl crate::store::JoinSemilattice for DotContext {
+    fn join(&mut self, other: Self) {
+        DotContext::join(self, &other);
+    }
+}
+
 fn insert_interval(ranges: &mut Vec<(u64, u64)>, new: (u64, u64)) {
     let mut merged = vec![new];
     let out = merge_intervals(ranges, &merged);
