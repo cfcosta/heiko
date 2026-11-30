@@ -569,9 +569,10 @@ pub struct Workspace {
     /// On a phone, the plugins' views the computer built (ADR 0046).
     pub(crate) remote_views:
         Option<std::cell::RefCell<crate::views::ViewCache>>,
-    /// On a phone, the calls it sent the computer and has not heard back
-    /// from (ADR 0046).
-    pub(crate) calls: HashSet<u64>,
+    /// On a phone, the recent calls it sent the computer (bounded FIFO,
+    /// ADR 0046) so multi-step sync + async `PluginReply` callbacks all
+    /// match without leaking unboundedly.
+    pub(crate) calls: std::collections::VecDeque<u64>,
     /// On the computer, the phone's call being carried out, which what
     /// it asks of a host half answers.
     pub(crate) asker: Option<u64>,
@@ -795,7 +796,7 @@ impl Workspace {
             weak: cx.weak_entity(),
             plugin_requests,
             remote_views: None,
-            calls: HashSet::new(),
+            calls: std::collections::VecDeque::new(),
             asker: None,
             phone_views: BTreeMap::new(),
             plugin_focus: None,

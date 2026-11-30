@@ -34,9 +34,27 @@ impl RunView {
     /// ignored, except a child's start and end, which update
     /// [`RunView::children`].
     pub fn apply(&mut self, event: &RunEvent) {
+        let _ = self.apply_with_plugins(event, true);
+    }
+
+    /// Like [`RunView::apply`], optionally running plugin folds and
+    /// returning the resulting `(plugin, state, effects)` for a
+    /// [`RunEvent::PluginReport`]. A phone with remote views passes
+    /// `fold_plugins = false` so it never reads the local plugin
+    /// registry and applies the host's [`HostUpdate::PluginFolded`]
+    /// instead.
+    pub(crate) fn apply_with_plugins(
+        &mut self,
+        event: &RunEvent,
+        fold_plugins: bool,
+    ) -> Option<(
+        String,
+        Option<heiko_ui_plugin::PluginValue>,
+        Vec<super::FoldEffect>,
+    )> {
         if !self.owns(event) {
             self.apply_child(event);
-            return;
+            return None;
         }
         self.log(event);
         match event {
@@ -195,7 +213,13 @@ impl RunView {
             RunEvent::Continued { plugin, .. }
                 if crate::plugins::has_ui(plugin) => {}
             RunEvent::PluginReport { plugin, body, .. } => {
-                self.report(plugin, body)
+                if fold_plugins {
+                    return self
+                        .fold_collecting(plugin, body)
+                        .map(|(state, effects)| {
+                            (plugin.to_string(), state, effects)
+                        });
+                }
             }
             RunEvent::Continued {
                 plugin, message, ..
@@ -228,6 +252,7 @@ impl RunView {
                 });
             }
         }
+        None
     }
 
     fn log(&mut self, event: &RunEvent) {

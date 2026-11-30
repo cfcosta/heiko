@@ -288,6 +288,35 @@ impl Workspace {
         }
     }
 
+    /// Whether a remote-view phone has already received an answer for
+    /// `point` at `at` in its current layout. Returns `true` on desktop
+    /// (which builds views synchronously).
+    pub(crate) fn remote_point_ready<Cx: PointCx, Out: Wired>(
+        &self,
+        point: Point<Cx, Out>,
+        at: &Cx,
+    ) -> bool {
+        let Some(cache) = &self.remote_views else {
+            return true;
+        };
+        let Some(at) = at.wire() else {
+            return true;
+        };
+        let key = ViewKey {
+            view: View::Point {
+                point: point.name.to_owned(),
+                at,
+            },
+            layout: self.view_layout(),
+        };
+        cache
+            .borrow()
+            .views
+            .get(&key)
+            .and_then(|slot| slot.state().shown())
+            .is_some()
+    }
+
     /// Keeps the views the computer sent, and draws them.
     pub(crate) fn take_views(
         &mut self,
@@ -295,7 +324,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(cache) = &self.remote_views {
+            let hint_updated = answers.iter().any(|(key, _)| {
+                matches!(
+                    &key.view,
+                    View::Point { point, .. }
+                        if point == points::COMPOSER_HINT.name
+                )
+            });
             cache.borrow_mut().take(answers);
+            if hint_updated {
+                self.sync_placeholder(cx);
+            }
             cx.notify();
         }
     }

@@ -658,13 +658,9 @@ pub fn scope_line(
                         .id("drop-own-settings")
                         .child(ui::link("use the value everywhere", t))
                         .on_click(cx.listener(move |ws, _, _, cx| {
-                            if let Some(erased) =
-                                crate::plugins::registry().get(&plugin)
-                            {
-                                ws.plugin_handle(erased.name())
-                                    .drop_settings(&repo);
-                                ws.drain_plugin_requests(cx);
-                            }
+                            let plugin = crate::plugins::intern(&plugin);
+                            ws.plugin_handle(plugin).drop_settings(&repo);
+                            ws.drain_plugin_requests(cx);
                         })),
                 )
         });

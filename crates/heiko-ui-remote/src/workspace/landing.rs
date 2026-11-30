@@ -108,7 +108,9 @@ impl Workspace {
         }
         // Every interface applies this alike; the host keeps it closed.
         self.closed.insert(run.clone());
-        cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+        if !self.draws_remote_views() {
+            cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+        }
         if asked {
             self.navigate(Route::Run(parent), cx);
         }
@@ -150,7 +152,9 @@ impl Workspace {
             });
         }
         self.closed.insert(run.clone());
-        cx.emit(WorkspaceEvent::CloseRun { run });
+        if !self.draws_remote_views() {
+            cx.emit(WorkspaceEvent::CloseRun { run });
+        }
         cx.notify();
     }
 
@@ -210,7 +214,10 @@ impl Workspace {
             cx.notify();
             return;
         }
-        self.landings.remove(run);
+        let asked = matches!(
+            self.landings.remove(run),
+            Some(LandingState::Dropping)
+        );
         let parent = self.run(run).and_then(|child| match &child.origin {
             Origin::Fork { from, .. } => Some(from.clone()),
             Origin::SubAgent { parent } => Some(parent.clone()),
@@ -228,8 +235,12 @@ impl Workspace {
         }
         // Every interface applies this alike; the host keeps it closed.
         self.closed.insert(run.clone());
-        cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
-        if let Some(parent) = parent {
+        if !self.draws_remote_views() {
+            cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+        }
+        if let Some(parent) =
+            parent.filter(|_| asked || self.route == Route::Run(run.clone()))
+        {
             self.navigate(Route::Run(parent), cx);
         }
     }

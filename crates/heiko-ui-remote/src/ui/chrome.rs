@@ -1454,7 +1454,9 @@ pub fn phone_header(
                     .child(format!("{unsent} waiting to send")),
             )
         })
-        .when(matches!(ws.route, Route::Home), |bar| {
+        .when(
+            matches!(ws.route, Route::Home) && !ws.draws_remote_views(),
+            |bar| {
             bar.child(
                 div()
                     .id("phone-add-repo")

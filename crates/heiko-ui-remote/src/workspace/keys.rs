@@ -171,6 +171,10 @@ impl Workspace {
     /// Rebuilds the live conflict-resolved plugin keybindings from the
     /// plugin registry's static keys and each plugin's current catalog data.
     pub(crate) fn rebuild_plugin_keys(&mut self) {
+        if self.draws_remote_views() {
+            self.plugin_keys.clear();
+            return;
+        }
         let unset = heiko_ui_plugin::PluginValue::default();
         let declarations: Vec<(&'static str, Vec<String>)> =
             crate::plugins::registry()

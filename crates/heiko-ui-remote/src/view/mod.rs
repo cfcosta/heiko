@@ -71,6 +71,7 @@ use heiko_agent::{
 };
 use heiko_ui_plugin::vcs::LAND;
 
+pub use self::folding::FoldEffect;
 use self::events::lists_landing;
 use self::folding::Folding;
 use self::types::{LOG_LIMIT, first_line, line_count};

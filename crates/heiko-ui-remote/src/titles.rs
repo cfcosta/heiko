@@ -13,7 +13,16 @@ pub fn task(prompt: &str) -> String {
 /// What a run shows until its title is written: the first line of
 /// what it is about, cut at [`MAX_CHARS`] with an ellipsis.
 pub fn placeholder(prompt: &str) -> String {
-    let task = task(prompt);
+    format_placeholder(&task(prompt))
+}
+
+/// [`placeholder`] without consulting the local plugin registry: what a
+/// pluginless phone computes until the computer's title arrives.
+pub(crate) fn placeholder_plain(prompt: &str) -> String {
+    format_placeholder(prompt)
+}
+
+fn format_placeholder(task: &str) -> String {
     let line = task
         .lines()
         .map(str::trim)

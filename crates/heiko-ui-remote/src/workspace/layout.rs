@@ -26,7 +26,7 @@ impl Workspace {
     /// How wide a screen beside the sidebar is drawn: the window less
     /// the sidebar, or the whole window on a phone.
     pub fn screen_width(&self) -> gpui::Pixels {
-        if self.phone_preview || self.width < PHONE_MAX {
+        if self.compact() {
             self.width
         } else {
             let rem = px(16. * self.zoom);
@@ -508,7 +508,7 @@ impl Workspace {
             }))
             // The run's details beside the transcript: its plugins,
             // limits and events.
-            .when(self.width >= NARROW_MAX, |actions| {
+            .when(self.width / self.zoom >= NARROW_MAX, |actions| {
                 actions.child(
                     div()
                         .id("details")

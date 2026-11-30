@@ -1,8 +1,25 @@
 //! Plugin state folding (`RunCx` implementation) and `RunView::{fold, restate}`.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use heiko_ui_plugin::PluginValue;
 
 use super::{CardMark, Dropped, Item, OutputCut, RunView, ToolState};
+
+/// One structural mutation a plugin's `fold` made to a [`RunView`] through
+/// [`heiko_ui_plugin::RunCx`]. Broadcast from the computer to phones inside
+/// [`crate::update::HostUpdate::PluginFolded`] so a pluginless phone keeps
+/// identical transcript items, card marks/anchors/cuts/drops, and `AtKey`
+/// indices on live updates without running plugin code locally.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum FoldEffect {
+    Transcript { key: String },
+    Attach { call_id: String, key: String },
+    Mark { call_id: String, mark: CardMark },
+    Dropped { call_id: String, dropped: Dropped },
+    Cut { call_id: String, cut: OutputCut },
+    Rewrite { key: String },
+}
 
 /// A run as a plugin's fold reaches it. With `anchors`, the plugin's
 /// anchors go in; without, the fold only restates the plugin's state:
@@ -12,6 +29,7 @@ pub(super) struct Folding<'a> {
     pub(super) view: &'a mut RunView,
     pub(super) plugin: &'a str,
     pub(super) anchors: bool,
+    pub(super) effects: Vec<FoldEffect>,
 }
 
 impl heiko_ui_plugin::RunCx for Folding<'_> {
@@ -21,6 +39,9 @@ impl heiko_ui_plugin::RunCx for Folding<'_> {
         }
         self.view.items.push(Item::Anchor {
             plugin: self.plugin.to_owned(),
+            key: key.to_owned(),
+        });
+        self.effects.push(FoldEffect::Transcript {
             key: key.to_owned(),
         });
     }
@@ -38,26 +59,56 @@ impl heiko_ui_plugin::RunCx for Folding<'_> {
         let anchor = (plugin, key.to_owned());
         if !card.anchors.contains(&anchor) {
             card.anchors.push(anchor);
+            self.effects.push(FoldEffect::Attach {
+                call_id: call_id.to_owned(),
+                key: key.to_owned(),
+            });
         }
         true
     }
 
     fn mark(&mut self, call_id: &str, mark: CardMark) -> bool {
-        mark_card(self.view, self.plugin, call_id, mark)
+        let recorded = mark.clone();
+        if mark_card(self.view, self.plugin, call_id, mark) {
+            self.effects.push(FoldEffect::Mark {
+                call_id: call_id.to_owned(),
+                mark: recorded,
+            });
+            true
+        } else {
+            false
+        }
     }
 
     fn dropped(&mut self, call_id: &str, dropped: Dropped) -> bool {
-        self.view
+        let ok = self
+            .view
             .tool_mut(call_id)
             .map(|card| card.dropped = Some(dropped))
-            .is_some()
+            .is_some();
+        if ok {
+            self.effects.push(FoldEffect::Dropped {
+                call_id: call_id.to_owned(),
+                dropped,
+            });
+        }
+        ok
     }
 
     fn cut(&mut self, call_id: &str, cut: OutputCut) -> bool {
-        self.view
+        let recorded = cut.clone();
+        let ok = self
+            .view
             .tool_mut(call_id)
             .map(|card| card.cut = Some(Box::new(cut)))
-            .is_some()
+            .is_some();
+        if ok {
+            self.effects.push(FoldEffect::Cut {
+                call_id: call_id.to_owned(),
+                cut: recorded,
+            });
+        }
+        ok
     }
 
     /// History placed the rewrite before its details were folded; live,
@@ -86,6 +137,9 @@ impl heiko_ui_plugin::RunCx for Folding<'_> {
                     .insert(plugin.to_owned(), key.to_owned());
             }
         }
+        self.effects.push(FoldEffect::Rewrite {
+            key: key.to_owned(),
+        });
     }
 
     fn cards(&self) -> Vec<heiko_ui_plugin::CardInfo> {
@@ -160,43 +214,111 @@ impl RunView {
     /// the plugin's state in the run, through the plugin's own fold. A
     /// plugin the registry does not have folds nothing.
     pub fn fold(&mut self, plugin: &str, body: &Value) {
-        let Some(erased) = crate::plugins::registry().get(plugin) else {
-            return;
-        };
+        let _ = self.fold_collecting(plugin, body);
+    }
+
+    /// Like [`Self::fold`], returning the new folded state and every
+    /// [`FoldEffect`] applied to this view so the computer can mirror
+    /// them to pluginless phones.
+    pub(crate) fn fold_collecting(
+        &mut self,
+        plugin: &str,
+        body: &Value,
+    ) -> Option<(Option<PluginValue>, Vec<FoldEffect>)> {
+        let erased = crate::plugins::registry().get(plugin)?;
         let mut state = self.plugin_states.remove(plugin).unwrap_or_default();
-        erased.apply(
-            &mut state,
-            body,
-            &mut Folding {
-                view: self,
-                plugin,
-                anchors: true,
-            },
-        );
+        let mut folding = Folding {
+            view: self,
+            plugin,
+            anchors: true,
+            effects: Vec::new(),
+        };
+        erased.apply(&mut state, body, &mut folding);
+        let effects = folding.effects;
+        let recorded = state.clone();
         self.plugin_states.insert(plugin.to_owned(), state);
+        Some((Some(recorded), effects))
     }
 
     /// `plugin`'s state in the run as `bodies` alone leave it, folded
     /// afresh without placing anchors: what a fork inherits, or what a
     /// change that could not be saved leaves.
     pub fn restate(&mut self, plugin: &str, bodies: &[Value]) {
-        let Some(erased) = crate::plugins::registry().get(plugin) else {
-            return;
-        };
-        let mut state = heiko_ui_plugin::PluginValue::default();
+        let _ = self.restate_collecting(plugin, bodies);
+    }
+
+    /// Like [`Self::restate`], returning the resulting state (`None`
+    /// when null) and every [`FoldEffect`] applied to this view.
+    pub(crate) fn restate_collecting(
+        &mut self,
+        plugin: &str,
+        bodies: &[Value],
+    ) -> Option<(Option<PluginValue>, Vec<FoldEffect>)> {
+        let erased = crate::plugins::registry().get(plugin)?;
+        let mut state = PluginValue::default();
+        let mut effects = Vec::new();
         for body in bodies {
             let mut folding = Folding {
                 view: self,
                 plugin,
                 anchors: false,
+                effects: Vec::new(),
             };
             erased.apply(&mut state, body, &mut folding);
+            effects.extend(folding.effects);
         }
         // Nothing folded: no state, as before anything was published.
-        if state.is_null() {
+        let recorded = if state.is_null() {
             self.plugin_states.remove(plugin);
+            None
         } else {
-            self.plugin_states.insert(plugin.to_owned(), state);
+            self.plugin_states.insert(plugin.to_owned(), state.clone());
+            Some(state)
+        };
+        Some((recorded, effects))
+    }
+
+    /// Applies the folded state and structural [`FoldEffect`]s produced
+    /// by the computer for `plugin`, without consulting the local plugin
+    /// registry.
+    pub(crate) fn apply_fold_effects(
+        &mut self,
+        plugin: &str,
+        state: Option<PluginValue>,
+        effects: &[FoldEffect],
+    ) {
+        use heiko_ui_plugin::RunCx as _;
+        match state {
+            Some(value) => {
+                self.plugin_states.insert(plugin.to_owned(), value);
+            }
+            None => {
+                self.plugin_states.remove(plugin);
+            }
+        }
+        let mut folding = Folding {
+            view: self,
+            plugin,
+            anchors: true,
+            effects: Vec::new(),
+        };
+        for effect in effects {
+            match effect {
+                FoldEffect::Transcript { key } => folding.transcript(key),
+                FoldEffect::Attach { call_id, key } => {
+                    folding.attach(call_id, key);
+                }
+                FoldEffect::Mark { call_id, mark } => {
+                    folding.mark(call_id, mark.clone());
+                }
+                FoldEffect::Dropped { call_id, dropped } => {
+                    folding.dropped(call_id, *dropped);
+                }
+                FoldEffect::Cut { call_id, cut } => {
+                    folding.cut(call_id, cut.clone());
+                }
+                FoldEffect::Rewrite { key } => folding.rewrite(key),
+            }
         }
     }
 }

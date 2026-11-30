@@ -315,3 +315,300 @@ fn a_phone_that_comes_back_asks_again_for_what_it_draws(
         assert!(again.contains(key), "{key:?} is not asked again: {again:?}");
     }
 }
+
+/// A pluginless phone receives live `PluginFolded` effects from the
+/// computer and applies them without running plugin code, keeping
+/// `run.items`, card marks/anchors/cuts/drops, and `AtKey` indices
+/// identical to the computer.
+#[gpui::test]
+fn phone_without_plugins_applies_host_fold_effects_and_keeps_atkey_indices(
+    cx: &mut TestAppContext,
+) {
+    use heiko_agent::event::RunEvent;
+    use heiko_ui_plugin::{CardMark, Dropped, OutputCut, PluginValue};
+    use heiko_ui_remote::view::{FoldEffect, Item, ToolState};
+
+    let (workspace, mut cx, _events) = open(cx);
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::Event(RunEvent::ToolStart {
+                run: run_id(),
+                call_id: "c1".into(),
+                tool: "exec_command".into(),
+                args: json!({ "cmd": "ls" }),
+                parent: None,
+            }),
+            cx,
+        );
+        ws.apply(
+            HostUpdate::PluginFolded {
+                run: run_id(),
+                plugin: GOAL.into(),
+                state: Some(PluginValue::from_json(json!({ "paused": true }))),
+                effects: vec![
+                    FoldEffect::Transcript {
+                        key: "anchor-1".into(),
+                    },
+                    FoldEffect::Attach {
+                        call_id: "c1".into(),
+                        key: "card-note".into(),
+                    },
+                    FoldEffect::Mark {
+                        call_id: "c1".into(),
+                        mark: CardMark::Flagged,
+                    },
+                    FoldEffect::Dropped {
+                        call_id: "c1".into(),
+                        dropped: Dropped::Result,
+                    },
+                    FoldEffect::Cut {
+                        call_id: "c1".into(),
+                        cut: OutputCut {
+                            kept: 5,
+                            lines: 40,
+                            archive: "out.txt".into(),
+                            tokens_before: 100,
+                            tokens_after: 20,
+                            cost: 0.0,
+                        },
+                    },
+                    FoldEffect::Rewrite {
+                        key: "rw-1".into(),
+                    },
+                ],
+            },
+            cx,
+        );
+        ws.apply(
+            HostUpdate::Event(RunEvent::ContextRewritten {
+                run: run_id(),
+                plugin: GOAL.into(),
+                tokens_before: 100,
+                tokens_after: 40,
+                trigger: heiko_agent::plugin::Trigger::TurnEnd,
+            }),
+            cx,
+        );
+    });
+    workspace.read_with(&cx, |ws, _| {
+        let run = ws.run(&run_id()).unwrap();
+        assert_eq!(
+            run.plugin_states.get(GOAL),
+            Some(&PluginValue::from_json(json!({ "paused": true })))
+        );
+        assert!(run.items.iter().any(|item| matches!(
+            item,
+            Item::Anchor { plugin, key } if plugin == GOAL && key == "anchor-1"
+        )));
+        assert!(run.items.iter().any(|item| matches!(
+            item,
+            Item::Rewrite { plugin, key: Some(k), .. } if plugin == GOAL && k == "rw-1"
+        )));
+        let card = run.tool("c1").unwrap();
+        assert_eq!(card.anchors, vec![(GOAL.to_owned(), "card-note".into())]);
+        assert!(matches!(card.state, ToolState::Flagged { ref plugin } if plugin == GOAL));
+        assert!(card.dropped.is_some());
+        assert!(card.cut.is_some());
+    });
+}
+
+/// Opening an existing run that already has a pane (`fresh > 0`) must
+/// not auto-open the full-screen pane on the phone when `HostUpdate::Views`
+/// arrives for the first time; only a later increase in `fresh` opens it.
+#[gpui::test]
+fn phone_does_not_auto_open_existing_pane_on_first_views_answer(
+    cx: &mut TestAppContext,
+) {
+    use heiko_ui_plugin::points::PaneView;
+
+    let (workspace, mut cx, events) = open(cx);
+    let pane_key = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::AskViews(keys) => Some(keys.clone()),
+            _ => None,
+        })
+        .flatten()
+        .find(|key| {
+            matches!(
+                &key.view,
+                View::Point { point, .. } if point == points::PANE.name
+            )
+        })
+        .expect("phone asks for PANE view");
+    assert!(
+        !workspace.read_with(&cx, |ws, _| ws.pane_is_open(&run_id())),
+        "closed before views arrive"
+    );
+
+    let send_pane = |fresh: u64| HostUpdate::Views {
+        answers: vec![(
+            pane_key.clone(),
+            Built::Outs {
+                outs: vec![Contributed {
+                    plugin: GOAL.into(),
+                    out: serde_json::to_value(PaneView {
+                        title: "Plan".into(),
+                        fresh,
+                        body: Node::text("step 1"),
+                    })
+                    .unwrap(),
+                }],
+            },
+        )],
+    };
+
+    // First answer arrives with fresh = 3: must NOT auto-open.
+    workspace.update(&mut cx, |ws, cx| ws.apply(send_pane(3), cx));
+    cx.run_until_parked();
+    assert!(
+        !workspace.read_with(&cx, |ws, _| ws.pane_is_open(&run_id())),
+        "existing pane must stay closed on first open"
+    );
+
+    // Later update raises fresh to 4: MUST auto-open now.
+    workspace.update(&mut cx, |ws, cx| ws.apply(send_pane(4), cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(&cx, |ws, _| ws.pane_is_open(&run_id())),
+        "newer pane update must open the pane"
+    );
+}
+
+/// A phone click whose `on_action` emits a sync window request AND an
+/// async `Request::Act` whose `PluginReply` later emits a second
+/// `HostUpdate::Called` must carry out BOTH callbacks.
+#[gpui::test]
+fn phone_keeps_multi_step_plugin_call_alive_for_async_reply(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, events) = open(cx);
+    let asked: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::AskViews(keys) => Some(keys.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    workspace.update(&mut cx, |ws, cx| ws.apply(answer(&asked), cx));
+    cx.run_until_parked();
+
+    events.borrow_mut().clear();
+    let pause = cx.debug_bounds("button:Pause").expect("the banner draws");
+    cx.simulate_click(pause.center(), Modifiers::none());
+    cx.run_until_parked();
+    let id = events
+        .borrow()
+        .iter()
+        .find_map(|event| match event {
+            WorkspaceEvent::PluginCall { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("call emitted");
+
+    // Step 1: sync Called from on_action.
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::Called {
+                id,
+                plugin: GOAL.into(),
+                requests: vec![Request::Composer("first".into())],
+            },
+            cx,
+        );
+    });
+    assert_eq!(
+        workspace.read_with(&cx, |ws, cx| ws.composer_text(cx).to_owned()),
+        "first"
+    );
+
+    // Step 2: async Called from PluginReply for the same call id.
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::Called {
+                id,
+                plugin: GOAL.into(),
+                requests: vec![Request::Composer("after-reply".into())],
+            },
+            cx,
+        );
+    });
+    assert_eq!(
+        workspace.read_with(&cx, |ws, cx| ws.composer_text(cx).to_owned()),
+        "after-reply"
+    );
+}
+
+/// Host broadcasts (`Dropped`, `LandingFinished`, failed sub-agent `RunEnd`)
+/// must not echo `CloseRun` back to the host from a phone, and dropping an
+/// unrelated child run must not hijack the phone's current route.
+#[gpui::test]
+fn phone_does_not_echo_close_run_or_get_hijacked_by_other_dropped_run(
+    cx: &mut TestAppContext,
+) {
+    use heiko_ui_remote::view::Origin;
+
+    let (workspace, mut cx, events) = open(cx);
+    let fork = RunId("fork-1".into());
+    workspace.update(&mut cx, |ws, cx| {
+        let child = RunView::new(fork.clone(), "fork", "coder", "gpt-5.5")
+            .in_repo(REPO)
+            .with_origin(Origin::Fork {
+                from: run_id(),
+                turn: 0,
+            });
+        ws.apply(HostUpdate::History(vec![child]), cx);
+        ws.navigate(Route::Home, cx);
+    });
+    cx.run_until_parked();
+    events.borrow_mut().clear();
+
+    // Computer drops `fork-1` while phone is on `Route::Home`.
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::Dropped {
+                run: fork.clone(),
+                result: Ok(()),
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        workspace.read_with(&cx, |ws, _| ws.route().clone()),
+        Route::Home,
+        "phone on Home must not be hijacked to parent run"
+    );
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, WorkspaceEvent::CloseRun { .. })),
+        "phone must not echo CloseRun back to host: {:?}",
+        events.borrow()
+    );
+}
+
+/// `compact()` and `screen_width()` agree with `render()` when zoomed in.
+#[gpui::test]
+fn phone_zoom_stays_consistent_across_compact_and_screen_width(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, _events) = open(cx);
+    // Width 800px at zoom 1.0 -> desktop (>= PHONE_MAX = 720px).
+    cx.simulate_resize(size(gpui::px(800.), gpui::px(900.)));
+    cx.run_until_parked();
+    assert!(!workspace.read_with(&cx, |ws, _| ws.compact()));
+
+    // Zoom in 3 steps (+0.3 -> 1.3): 800 / 1.3 < 720 -> compact!
+    workspace.update(&mut cx, |ws, cx| ws.zoom_by(3, cx));
+    cx.run_until_parked();
+    workspace.read_with(&cx, |ws, _| {
+        assert!(ws.compact(), "800 / zoom < 720 must be compact");
+        assert_eq!(ws.screen_width(), gpui::px(800.));
+    });
+}

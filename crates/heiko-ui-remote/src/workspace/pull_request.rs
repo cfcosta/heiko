@@ -69,6 +69,12 @@ impl Workspace {
         if let Some(pr) = self.pull_requests.get_mut(run) {
             pr.state = state;
             cx.notify();
+        } else if matches!(state, PrState::Failed(_))
+            && self.route == Route::PullRequest(run.clone())
+        {
+            // Preparing the draft failed: leave the loading screen only on
+            // the device that opened it.
+            self.back(cx);
         }
     }
 

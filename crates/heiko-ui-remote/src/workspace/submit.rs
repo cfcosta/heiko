@@ -353,7 +353,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
         let live = self.is_live();
         let forking = self.forking.is_some();
         let continues = self.continues_chat();

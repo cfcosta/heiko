@@ -535,6 +535,7 @@ mod cases {
                 view: &mut view,
                 plugin: heiko_luau_plugins::NAME,
                 anchors: true,
+                effects: Vec::new(),
             };
             assert!(!folding.dropped("c1/1", Dropped::Result));
         }

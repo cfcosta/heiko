@@ -159,6 +159,17 @@ pub enum HostUpdate {
         plugin: String,
         records: Vec<serde_json::Value>,
     },
+    /// The folded state and structural [`crate::view::FoldEffect`]s the
+    /// computer produced when folding a plugin's report/record/restate into
+    /// `run`. Applied by pluginless phones so live transcript items, card
+    /// marks/anchors/cuts/drops, and `AtKey` indices stay identical to the
+    /// computer without running plugin code locally.
+    PluginFolded {
+        run: RunId,
+        plugin: String,
+        state: Option<heiko_ui_plugin::PluginValue>,
+        effects: Vec<crate::view::FoldEffect>,
+    },
     /// What a plugin's host half answered its UI.
     PluginReply {
         plugin: String,
@@ -248,6 +259,7 @@ impl HostUpdate {
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFold { .. } => "plugin fold",
             Self::PluginRestate { .. } => "plugin restate",
+            Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
             Self::Called { .. } => "called",
             Self::Views { .. } => "views",
@@ -315,6 +327,7 @@ impl HostUpdate {
             Self::PluginRecord { plugin, .. }
             | Self::PluginFold { plugin, .. }
             | Self::PluginRestate { plugin, .. }
+            | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
             | Self::Called { plugin, .. }
             | Self::PluginFetched { plugin, .. }
@@ -322,6 +335,16 @@ impl HostUpdate {
                 if !kept(plugin) =>
             {
                 return None;
+            }
+            Self::Called { requests, .. } => {
+                // Computer-local filesystem paths never cross to a phone.
+                requests.retain(|request| {
+                    !matches!(
+                        request,
+                        heiko_ui_plugin::Request::Reveal(_)
+                            | heiko_ui_plugin::Request::Open(_)
+                    )
+                });
             }
             Self::Event(
                 RunEvent::PluginReport { plugin, .. }
@@ -439,7 +462,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 25;
+    const KINDS: u8 = 26;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -621,6 +644,14 @@ mod tests {
                 catalog.repos.push(repo);
                 HostUpdate::catalog(catalog)
             }
+            24 => HostUpdate::PluginFolded {
+                run,
+                plugin,
+                state: Some(value()),
+                effects: vec![crate::view::FoldEffect::Transcript {
+                    key: secret.into(),
+                }],
+            },
             _ => HostUpdate::Views {
                 answers: vec![(
                     ViewKey {
@@ -657,6 +688,26 @@ mod tests {
         let update = carrying(2, "heiko-chatgpt", "secret-0");
         assert!(computer_only("heiko-chatgpt"));
         assert!(!sent(update).contains("secret-0"));
+    }
+
+    /// Computer-local filesystem requests (`Reveal`, `Open`) never cross
+    /// inside `HostUpdate::Called` to a phone.
+    #[test]
+    fn local_file_requests_are_stripped_from_called_for_phones() {
+        let (_, open) = plugins();
+        let update = HostUpdate::Called {
+            id: 7,
+            plugin: open,
+            requests: vec![
+                Request::Reveal("/secret/local/path".into()),
+                Request::Open("/secret/local/file".into()),
+                Request::Note("kept".into()),
+            ],
+        };
+        let wire = sent(update);
+        assert!(!wire.contains("/secret/local/path"), "{wire}");
+        assert!(!wire.contains("/secret/local/file"), "{wire}");
+        assert!(wire.contains("kept"), "{wire}");
     }
 
     /// Nothing a plugin that only the computer may reach holds reaches a

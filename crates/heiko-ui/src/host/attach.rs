@@ -985,7 +985,8 @@ impl Host {
                     );
                 }
                 WorkspaceEvent::PreparePullRequest { run } => {
-                    let (job_run, run) = (run.clone(), run.clone());
+                    let (job_run, run, failed_run) =
+                        (run.clone(), run.clone(), run.clone());
                     on_host(
                         &handler,
                         &workspace,
@@ -994,8 +995,14 @@ impl Host {
                             let pr = Box::new(draft);
                             ws.apply(HostUpdate::PullRequest { run, pr }, cx)
                         },
-                        |ws, error, cx| {
-                            ws.back(cx);
+                        move |ws, error, cx| {
+                            ws.apply(
+                                HostUpdate::PullRequestState {
+                                    run: failed_run,
+                                    state: PrState::Failed(error.clone()),
+                                },
+                                cx,
+                            );
                             alert("Could not write the pull request")(ws, error, cx)
                         },
                         cx,
@@ -1124,7 +1131,7 @@ impl Host {
                     // pictures, not to the plugin's UI.
                     let (job_plugin, plugin, key, action) =
                         (plugin.clone(), plugin.clone(), key.clone(), action.clone());
-                    let failed = alert(format!("{plugin} could not fetch what it shows"));
+                    let (failed_plugin, failed_key) = (plugin.clone(), key.clone());
                     on_host(
                         &handler,
                         &workspace,
@@ -1139,7 +1146,16 @@ impl Host {
                                 cx,
                             )
                         },
-                        failed,
+                        move |ws, error, cx| {
+                            ws.apply(
+                                HostUpdate::PluginFetched {
+                                    plugin: failed_plugin,
+                                    key: failed_key,
+                                    reply: serde_json::json!({ "error": error }),
+                                },
+                                cx,
+                            )
+                        },
                         cx,
                     );
                 }

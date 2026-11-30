@@ -222,10 +222,21 @@ impl Workspace {
             HostUpdate::ResumeFailed(run) => self.resume_failed(&run, cx),
             HostUpdate::PluginRecord { run, plugin, body }
             | HostUpdate::PluginFold { run, plugin, body } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
+                // Pluginless phones apply the computer's `PluginFolded`
+                // instead of consulting the local plugin registry.
+                if !self.draws_remote_views()
+                    && let Some(view) =
+                        self.runs.iter_mut().find(|view| view.id == run)
+                    && let Some((state, effects)) =
+                        view.fold_collecting(&plugin, &body)
+                    && self.mirrored
                 {
-                    view.fold(&plugin, &body);
+                    cx.emit(HostUpdate::PluginFolded {
+                        run,
+                        plugin,
+                        state,
+                        effects,
+                    });
                 }
                 cx.notify();
             }
@@ -234,10 +245,33 @@ impl Workspace {
                 plugin,
                 records,
             } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
+                if !self.draws_remote_views()
+                    && let Some(view) =
+                        self.runs.iter_mut().find(|view| view.id == run)
+                    && let Some((state, effects)) =
+                        view.restate_collecting(&plugin, &records)
+                    && self.mirrored
                 {
-                    view.restate(&plugin, &records);
+                    cx.emit(HostUpdate::PluginFolded {
+                        run,
+                        plugin,
+                        state,
+                        effects,
+                    });
+                }
+                cx.notify();
+            }
+            HostUpdate::PluginFolded {
+                run,
+                plugin,
+                state,
+                effects,
+            } => {
+                if self.draws_remote_views()
+                    && let Some(view) =
+                        self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.apply_fold_effects(&plugin, state, &effects);
                 }
                 cx.notify();
             }
@@ -282,8 +316,14 @@ impl Workspace {
                 self.restore(*synced, cx);
                 self.ask_views_again();
             }
-            HostUpdate::Ui(event) => self.ui_state.apply(&event),
-            HostUpdate::UiState(state) => self.ui_state = state,
+            HostUpdate::Ui(event) => {
+                self.ui_state.apply(&event);
+                cx.notify();
+            }
+            HostUpdate::UiState(state) => {
+                self.ui_state = state;
+                cx.notify();
+            }
             HostUpdate::BranchKept(run) => {
                 self.kept_branch = Some(run);
                 cx.notify();
@@ -364,9 +404,15 @@ impl Workspace {
                 .and_then(|(_, args)| args.get("task")?.as_str())
                 .map(str::to_owned)
                 .unwrap_or_default();
+            let plain = crate::titles::placeholder_plain(&task);
+            let title = if self.draws_remote_views() {
+                plain.clone()
+            } else {
+                crate::titles::placeholder(&task)
+            };
             let mut child = RunView::new(
                 run.clone(),
-                crate::titles::placeholder(&task),
+                title.clone(),
                 agent.to_string(),
                 view.model.clone(),
             )
@@ -377,9 +423,31 @@ impl Workspace {
             child.update(RunUpdate::User(task));
             // Newest first, as the sidebar lists a run's children.
             self.runs.insert(0, child);
+            if self.mirrored && !self.draws_remote_views() && title != plain {
+                cx.emit(HostUpdate::Titled {
+                    run: run.clone(),
+                    title,
+                });
+            }
         }
+        let fold_plugins = !self.draws_remote_views();
+        let mut folded = Vec::new();
         for run in &mut self.runs {
-            run.apply(event);
+            if let Some((plugin, state, effects)) =
+                run.apply_with_plugins(event, fold_plugins)
+            {
+                folded.push((run.id.clone(), plugin, state, effects));
+            }
+        }
+        if self.mirrored {
+            for (run, plugin, state, effects) in folded {
+                cx.emit(HostUpdate::PluginFolded {
+                    run,
+                    plugin,
+                    state,
+                    effects,
+                });
+            }
         }
         // A main chat's new run puts away the card of its last push.
         if let RunEvent::RunStart { run, .. } = event
@@ -414,7 +482,9 @@ impl Workspace {
                 view.ending = Some(Ending::Dropped);
             }
             self.closed.insert(run.clone());
-            cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+            if !self.draws_remote_views() {
+                cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+            }
         }
         // What it did not read, the host sends again if the run stopped
         // on its own, as a message that resumes it.
@@ -453,7 +523,9 @@ impl Workspace {
             // again or lands nothing. The proposal is removed first, so
             // it goes whichever way the run ended.
             RunEvent::RunEnd { run, stop, .. }
-                if self.proposed.remove(run) && *stop == StopReason::Stop =>
+                if self.proposed.remove(run)
+                    && *stop == StopReason::Stop
+                    && !self.draws_remote_views() =>
             {
                 self.preview_landing(run, cx);
             }
@@ -561,6 +633,6 @@ impl Workspace {
 
     /// Whether the window has the phone's layout.
     pub fn compact(&self) -> bool {
-        self.phone_preview || self.width < PHONE_MAX
+        self.phone_preview || self.width / self.zoom < PHONE_MAX
     }
 }

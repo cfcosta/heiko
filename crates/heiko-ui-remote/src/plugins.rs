@@ -618,7 +618,15 @@ impl Workspace {
         let mut windows = Vec::new();
         self.asker = Some(id);
         for (by, request) in requests {
-            if by == plugin && request.for_window() {
+            if matches!(request, Request::Reveal(_) | Request::Open(_)) {
+                // Computer-local paths never cross to a phone and should not
+                // open Finder/xdg-open on an unattended computer.
+                if by == plugin {
+                    windows.push(Request::Note(
+                        "Open this on your computer".into(),
+                    ));
+                }
+            } else if by == plugin && request.for_window() {
                 windows.push(request);
             } else {
                 self.plugin_request(by, request, cx);
@@ -647,8 +655,12 @@ impl Workspace {
         call: PluginCall,
         cx: &mut Context<Self>,
     ) {
+        const MAX_TRACKED_CALLS: usize = 256;
         let id = call_id();
-        self.calls.insert(id);
+        if self.calls.len() >= MAX_TRACKED_CALLS {
+            self.calls.pop_front();
+        }
+        self.calls.push_back(id);
         cx.emit(WorkspaceEvent::PluginCall {
             id,
             plugin: plugin.to_owned(),
@@ -696,7 +708,9 @@ impl Workspace {
     }
 
     /// Carries out what the computer sent back for this phone's call
-    /// `id`; another phone's is not this window's.
+    /// `id`; another phone's is not this window's. Keeps `id` tracked
+    /// (bounded FIFO) so an async `PluginReply` arriving after a sync
+    /// `Called` for the same click is still delivered.
     pub(crate) fn called_back(
         &mut self,
         id: u64,
@@ -704,7 +718,7 @@ impl Workspace {
         requests: Vec<Request>,
         cx: &mut Context<Self>,
     ) {
-        if !self.calls.remove(&id) {
+        if !self.calls.contains(&id) {
             return;
         }
         let plugin = intern(plugin);

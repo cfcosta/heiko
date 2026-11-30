@@ -244,6 +244,13 @@ impl Workspace {
             .contributions_by(heiko_ui_plugin::points::PANE, &at)
             .into_iter()
             .next();
+        // On a phone, the first frame before `HostUpdate::Views` arrives
+        // misses `ViewCache`; do not record `pane_seen = 0` on that miss,
+        // or the arriving pane would look newer (`fresh > 0`) and pop
+        // open on first open of an existing run.
+        if !self.remote_point_ready(heiko_ui_plugin::points::PANE, &at) {
+            return None;
+        }
         let fresh = pane.as_ref().map_or(0, |(_, pane)| pane.fresh);
         if self
             .pane_seen
