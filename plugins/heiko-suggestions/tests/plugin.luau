@@ -168,5 +168,9 @@ t.case("the demo's composer says the newest suggestion", function()
 end)
 
 t.fixture("demo", function()
-	return { repo_data = { ["heiko-agent"] = demo_run():repo_data() } }
+	local r = demo_run()
+	return {
+		repo_data = { ["heiko-agent"] = r:repo_data() },
+		pages = { ["heiko-agent"] = r:page("suggested", { repo = "heiko-agent" }) },
+	}
 end)

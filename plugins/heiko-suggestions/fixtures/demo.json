@@ -1,4 +1,136 @@
 {
+  "pages": {
+    "heiko-agent": {
+      "children": [
+        {
+          "piece": "title",
+          "subtitle": "What the person may ask next, after the last run here",
+          "text": "Suggestions"
+        },
+        {
+          "children": [
+            {
+              "piece": "heading",
+              "text": "Add jitter on top of the Retry-After hint"
+            },
+            {
+              "piece": "text",
+              "text": "every client now waits exactly the server's hint"
+            },
+            {
+              "piece": "markdown",
+              "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
+            },
+            {
+              "piece": "mono",
+              "text": "gpt-6-luna · 1 min ago"
+            },
+            {
+              "children": [
+                {
+                  "action": "heiko.composer",
+                  "args": {
+                    "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
+                  },
+                  "kind": "primary",
+                  "label": "Put in composer",
+                  "piece": "button"
+                },
+                {
+                  "action": "heiko.start",
+                  "args": {
+                    "repo": "heiko-agent",
+                    "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
+                  },
+                  "kind": "secondary",
+                  "label": "Start",
+                  "piece": "button"
+                },
+                {
+                  "action": "dismiss",
+                  "args": {
+                    "id": "1767603600-2"
+                  },
+                  "kind": "secondary",
+                  "label": "Dismiss",
+                  "piece": "button"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "children": [
+            {
+              "piece": "heading",
+              "text": "Log malformed Retry-After headers once"
+            },
+            {
+              "piece": "text",
+              "text": "the run parses the header and drops what it cannot read"
+            },
+            {
+              "piece": "markdown",
+              "text": "Log a malformed Retry-After header once per run instead of on every retry."
+            },
+            {
+              "piece": "mono",
+              "text": "gpt-6-luna · 1 min ago"
+            },
+            {
+              "children": [
+                {
+                  "action": "heiko.composer",
+                  "args": {
+                    "text": "Log a malformed Retry-After header once per run instead of on every retry."
+                  },
+                  "kind": "primary",
+                  "label": "Put in composer",
+                  "piece": "button"
+                },
+                {
+                  "action": "heiko.start",
+                  "args": {
+                    "repo": "heiko-agent",
+                    "text": "Log a malformed Retry-After header once per run instead of on every retry."
+                  },
+                  "kind": "secondary",
+                  "label": "Start",
+                  "piece": "button"
+                },
+                {
+                  "action": "dismiss",
+                  "args": {
+                    "id": "1767603600-1"
+                  },
+                  "kind": "secondary",
+                  "label": "Dismiss",
+                  "piece": "button"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "children": [
+            {
+              "action": "again",
+              "args": {},
+              "kind": "secondary",
+              "label": "Suggest again",
+              "piece": "button"
+            }
+          ],
+          "piece": "row"
+        }
+      ],
+      "piece": "stack"
+    }
+  },
   "repo_data": {
     "heiko-agent": {
       "composer": {
