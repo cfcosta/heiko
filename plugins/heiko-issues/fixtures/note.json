@@ -1,0 +1,78 @@
+{
+  "state": {
+    "held": {
+      "criteria": [],
+      "found": [],
+      "id": "is-0cad",
+      "next": [],
+      "title": "Honor retry-after on 429 and 503"
+    },
+    "issue": "is-0cad",
+    "notes": [
+      {
+        "calls": [
+          "call_todo_1",
+          "call_todo_2"
+        ],
+        "claimed": true,
+        "id": "is-0cad",
+        "said": [
+          "filed",
+          "claimed by this run"
+        ],
+        "title": "Honor retry-after on 429 and 503",
+        "undo": {
+          "forget": "is-0cad"
+        }
+      }
+    ]
+  },
+  "view": {
+    "band": {
+      "children": [
+        {
+          "mono": true,
+          "piece": "toned",
+          "text": "is-0cad",
+          "tone": "good"
+        },
+        {
+          "piece": "text",
+          "text": "Honor retry-after on 429 and 503"
+        }
+      ],
+      "piece": "row"
+    },
+    "calls": {
+      "call_todo_1": {
+        "action": false,
+        "receipt": [
+          {
+            "part": "measure",
+            "text": "is-0cad"
+          }
+        ]
+      },
+      "call_todo_2": {
+        "action": {
+          "action": "undo",
+          "args": {
+            "forget": "is-0cad"
+          },
+          "kind": "secondary",
+          "label": "undo",
+          "piece": "button"
+        },
+        "receipt": [
+          {
+            "part": "measure",
+            "text": "is-0cad"
+          }
+        ]
+      }
+    },
+    "row": {
+      "line": "is-0cad"
+    }
+  }
+}
