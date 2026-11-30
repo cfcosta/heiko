@@ -1,0 +1,250 @@
+//! Host-side Class A causal delta-CRDT state (`crdt.cbor`), merging edits from
+//! both the desktop window and phones by [`Hlc`] timestamp rather than arrival
+//! order (ADR 0072 Phase 3).
+
+use heiko_crdt::{
+    canonical,
+    dot::{Hlc, ReplicaId},
+    store::JoinSemilattice as _,
+    types::CausalLwwMap,
+};
+use heiko_ui_plugin::UiEvent;
+use heiko_ui_remote::{
+    WorkspaceEvent,
+    class_a::{ClassAState, PersistedClassA, now_nanos},
+};
+use serde_json::Value;
+
+use super::*;
+
+/// Joins an incoming causal delta into `persisted`, or mints a local CRDT
+/// delta via `fallback` when no causal delta accompanied the event.
+fn merge_incoming(
+    persisted: &mut PersistedClassA,
+    incoming: Option<(Hlc, Option<ClassAState>)>,
+    fallback: impl FnOnce(&mut ClassAState, ReplicaId, Hlc) -> ClassAState,
+) -> ClassAState {
+    match incoming {
+        Some((stamp, Some(delta))) => {
+            persisted.hlc.receive(stamp, now_nanos());
+            persisted.state.join(delta.clone());
+            delta
+        }
+        Some((stamp, None)) => {
+            persisted.hlc.receive(stamp, now_nanos());
+            let replica = persisted.hlc.replica();
+            fallback(&mut persisted.state, replica, stamp)
+        }
+        None => {
+            let stamp = persisted.hlc.tick(now_nanos());
+            let replica = persisted.hlc.replica();
+            fallback(&mut persisted.state, replica, stamp)
+        }
+    }
+}
+
+impl Host {
+    /// Where the host's Class A CRDT state is persisted: `crdt.cbor` beside
+    /// `repos.json`.
+    fn crdt_path(config: &HostConfig) -> PathBuf {
+        config.repo_list.with_file_name("crdt.cbor")
+    }
+
+    /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable.
+    pub(super) async fn load_crdt(config: &HostConfig) -> PersistedClassA {
+        let path = Self::crdt_path(config);
+        tokio::fs::read(&path)
+            .await
+            .ok()
+            .and_then(|bytes| canonical::decode::<PersistedClassA>(&bytes).ok())
+            .unwrap_or_else(|| PersistedClassA::new(ReplicaId::random()))
+    }
+
+    /// This host's stable Class A replica id.
+    pub fn replica_id(&self) -> ReplicaId {
+        self.crdt.lock().expect("not poisoned").hlc.replica()
+    }
+
+    /// Snapshot of the host's Class A CRDT state.
+    pub fn crdt_state(&self) -> ClassAState {
+        self.crdt.lock().expect("not poisoned").state.clone()
+    }
+
+    /// Persists `crdt.cbor` atomically in save order (ADR 0028).
+    pub async fn save_crdt(&self) -> anyhow::Result<()> {
+        let path = Self::crdt_path(&self.config);
+        self.crdt_saving
+            .save(
+                || self.crdt.lock().expect("not poisoned").clone(),
+                async move |persisted| {
+                    let bytes = canonical::encode(&persisted)?;
+                    super::write_atomic(&path, &bytes).await
+                },
+            )
+            .await
+    }
+
+    /// Merges a UI state edit into `Host.crdt`, projects the winning value
+    /// into `Host.ui_state` (and `slots` for slot picks), and returns the
+    /// minimal [`ClassAState`] delta to broadcast to every device.
+    pub fn apply_ui_crdt(
+        &self,
+        event: &UiEvent,
+        incoming: Option<(Hlc, Option<ClassAState>)>,
+    ) -> ClassAState {
+        let key = (event.plugin.clone(), event.key.clone());
+        let (changed, winning_value, broadcast) = {
+            let mut guard = self.crdt.lock().expect("not poisoned");
+            let before = guard.state.ui.get(&key).cloned();
+            let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
+                s.set_ui(&event.plugin, &event.key, event.value.clone(), r, t)
+            });
+            let after = guard.state.ui.get(&key).cloned();
+            // Ensure broadcast carries the winning entry for `key` too so
+            // any peer holding a stale edit converges immediately.
+            let winner = ClassAState {
+                ui: CausalLwwMap::from_delta(guard.state.ui.entry_delta(&key)),
+                ..ClassAState::default()
+            };
+            delta.join(winner);
+            let value = after.clone().flatten();
+            (after != before, value, delta)
+        };
+        let projected = UiEvent {
+            plugin: event.plugin.clone(),
+            key: event.key.clone(),
+            value: winning_value.clone(),
+        };
+        self.ui_state.lock().expect("not poisoned").apply(&projected);
+        if changed && event.plugin == heiko_ui_plugin::slots::PICKS {
+            self.slots.lock().expect("not poisoned").pick(
+                &event.key,
+                winning_value.as_ref().and_then(Value::as_str),
+            );
+            self.catalog_changed();
+        }
+        broadcast
+    }
+
+    /// Merges a `CloseRun` (`closed = true`) or `Say` (`closed = false`)
+    /// toggle into `Host.crdt`, updates `Host.list.closed` with the winning
+    /// boolean, and returns `(winning_closed, broadcast_delta)`.
+    pub fn mark_closed_crdt(
+        &self,
+        run: &RunId,
+        closed: bool,
+        incoming: Option<(Hlc, Option<ClassAState>)>,
+    ) -> anyhow::Result<(bool, ClassAState)> {
+        if closed && self.is_main(run) {
+            anyhow::bail!("A repository's main chat stays open");
+        }
+        let key = run.0.to_string();
+        let (winning_closed, broadcast) = {
+            let mut guard = self.crdt.lock().expect("not poisoned");
+            let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
+                s.set_closed(run, closed, r, t)
+            });
+            let winner = ClassAState {
+                closed: CausalLwwMap::from_delta(
+                    guard.state.closed.entry_delta(&key),
+                ),
+                ..ClassAState::default()
+            };
+            delta.join(winner);
+            let now_closed = guard.state.is_closed(run).unwrap_or(closed);
+            (now_closed, delta)
+        };
+        self.mark_closed(run, winning_closed)?;
+        Ok((winning_closed, broadcast))
+    }
+
+    /// Merges a `SetDefaultModel` or `HideModel` edit into `Host.crdt`,
+    /// projects winning model settings into `Host.settings`, and returns the
+    /// minimal [`ClassAState`] delta to broadcast.
+    pub fn apply_model_crdt(
+        &self,
+        event: &WorkspaceEvent,
+        incoming: Option<(Hlc, Option<ClassAState>)>,
+    ) -> ClassAState {
+        let mut guard = self.crdt.lock().expect("not poisoned");
+        let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
+            match event {
+                WorkspaceEvent::SetDefaultModel { agent, choice } => {
+                    s.set_model_default(agent, choice.clone(), r, t)
+                }
+                WorkspaceEvent::HideModel { id, hidden } => {
+                    s.set_model_hidden(id, *hidden, r, t)
+                }
+                _ => ClassAState::default(),
+            }
+        });
+        let winner = match event {
+            WorkspaceEvent::SetDefaultModel { agent, .. } => ClassAState {
+                model_defaults: CausalLwwMap::from_delta(
+                    guard.state.model_defaults.entry_delta(agent),
+                ),
+                ..ClassAState::default()
+            },
+            WorkspaceEvent::HideModel { id, .. } => ClassAState {
+                model_hidden: CausalLwwMap::from_delta(
+                    guard.state.model_hidden.entry_delta(id),
+                ),
+                ..ClassAState::default()
+            },
+            _ => ClassAState::default(),
+        };
+        delta.join(winner);
+        let mut settings = self.settings.lock().expect("not poisoned");
+        guard.state.project_model_settings(&mut settings);
+        delta
+    }
+
+    /// Merges a keyed plugin run-state record into `Host.crdt`. Returns
+    /// `(won, broadcast_delta)` where `won` is `true` iff this record is the
+    /// new HLC winner and should be stored and folded; stale offline records
+    /// return `won = false` so they never overwrite newer state.
+    pub fn apply_plugin_record_crdt(
+        &self,
+        run: &RunId,
+        plugin: &str,
+        subkey: &str,
+        body: &Value,
+        incoming: Option<(Hlc, Option<ClassAState>)>,
+    ) -> (bool, ClassAState) {
+        let key = (run.0.to_string(), plugin.to_owned(), subkey.to_owned());
+        let mut guard = self.crdt.lock().expect("not poisoned");
+        let prev_stamp = guard
+            .state
+            .plugin_records
+            .get_with_stamp(&key)
+            .map(|(stamp, _)| stamp);
+        let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
+            s.set_plugin_record(run, plugin, subkey, body.clone(), r, t)
+        });
+        let new_stamp = guard
+            .state
+            .plugin_records
+            .get_with_stamp(&key)
+            .map(|(stamp, _)| stamp);
+        let winner = ClassAState {
+            plugin_records: CausalLwwMap::from_delta(
+                guard.state.plugin_records.entry_delta(&key),
+            ),
+            ..ClassAState::default()
+        };
+        delta.join(winner);
+        let won = prev_stamp.is_none() || new_stamp != prev_stamp;
+        (won, delta)
+    }
+
+    /// Merges a `HideRepo` edit into `Host.crdt` and returns the delta to
+    /// broadcast.
+    pub fn hide_repo_crdt(
+        &self,
+        repo: &str,
+        incoming: Option<(Hlc, Option<ClassAState>)>,
+    ) -> ClassAState {
+        let mut guard = self.crdt.lock().expect("not poisoned");
+        merge_incoming(&mut guard, incoming, |s, r, _| s.hide_repo(repo, r))
+    }
+}

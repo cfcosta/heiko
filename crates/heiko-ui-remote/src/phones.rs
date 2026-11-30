@@ -2,15 +2,24 @@
 //! phone may ask. The computer's side of phones is the heiko-phones
 //! plugin's.
 
+use heiko_crdt::dot::Hlc;
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::WorkspaceEvent;
+use crate::{class_a::ClassAState, workspace::WorkspaceEvent};
 
 /// What a phone sends up, inside the wire's frames.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PhoneUp {
     /// Something the person did on the phone, for the host.
     Event(WorkspaceEvent),
+    /// A Class A edit with its originating [`Hlc`] timestamp and causal
+    /// [`ClassAState`] delta (ADR 0072 Phase 3).
+    StampedEvent {
+        event: WorkspaceEvent,
+        stamp: Hlc,
+        #[serde(default)]
+        delta: Option<Box<ClassAState>>,
+    },
     /// The phone's name, as the computer lists it.
     Name(String),
 }

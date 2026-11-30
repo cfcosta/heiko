@@ -511,6 +511,11 @@ impl Host {
         self.store
             .append_turn(&run.0, &[entry], heiko_store::TurnUsage::default())
             .await?;
+        if let Some(hosted) =
+            self.hosted.iter().find(|h| h.plugin.name() == plugin)
+        {
+            hosted.plugin.record_stored(&hosted.state, run, body).await;
+        }
         Ok(())
     }
 

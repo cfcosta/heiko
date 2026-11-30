@@ -172,6 +172,39 @@ impl<K: Ord + Clone, V: Clone + PartialEq> CausalLwwMap<K, V> {
         self.inner.delta_since(remote_ctx)
     }
 
+    /// Returns a minimal delta carrying only the live dots for `key` (empty
+    /// if `key` is absent).
+    pub fn entry_delta(&self, key: &K) -> CausalLwwMapDelta<K, V> {
+        let mut store = DotMap::default();
+        let mut context = DotContext::new();
+        if let Some(fun) = self.inner.store.0.get(key) {
+            fun.collect_dots(&mut context);
+            store.0.insert(key.clone(), fun.clone());
+        }
+        Causal { store, context }
+    }
+
+    /// Wraps a delta into a standalone [`CausalLwwMap`] value.
+    pub fn from_delta(delta: CausalLwwMapDelta<K, V>) -> Self {
+        Self { inner: delta }
+    }
+
+    /// Returns the maximum [`Hlc`] timestamp across all live entries, if any.
+    pub fn max_hlc(&self) -> Option<Hlc> {
+        self.inner
+            .store
+            .0
+            .values()
+            .flat_map(|fun| fun.values().map(|(stamp, _)| *stamp))
+            .max()
+    }
+
+    /// Retains only entries whose key satisfies `keep` (used for stripping
+    /// computer-only plugin entries before crossing to phones).
+    pub fn retain_keys(&mut self, keep: impl Fn(&K) -> bool) {
+        self.inner.store.0.retain(|k, _| keep(k));
+    }
+
     /// Joins an incoming delta (or full state) into `self`.
     pub fn join_delta(&mut self, delta: CausalLwwMapDelta<K, V>) {
         self.inner.join(delta);
@@ -266,6 +299,11 @@ impl<T: Ord + Clone> AwSet<T> {
             store: DotMap::default(),
             context: delta_ctx,
         }
+    }
+
+    /// Wraps a delta into a standalone [`AwSet`] value.
+    pub fn from_delta(delta: AwSetDelta<T>) -> Self {
+        Self { inner: delta }
     }
 
     pub fn delta_since(&self, remote_ctx: &DotContext) -> AwSetDelta<T> {

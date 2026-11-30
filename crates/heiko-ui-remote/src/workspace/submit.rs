@@ -168,6 +168,19 @@ impl Workspace {
         };
         let model = self.run_models.remove(run).unwrap_or(on);
         self.follow = true;
+        // Opening a run via `Say` is a Class A CRDT edit (symmetric with
+        // `CloseRun`), except on main chats which are never closed.
+        if !self.is_main(run) {
+            let stamp = self.tick_hlc();
+            let replica = self.hlc.replica();
+            let delta = self.crdt.set_closed(run, false, replica, stamp);
+            self.project_class_a();
+            self.stage_class_a(
+                crate::workspace::events::ClassAKind::Say(run.clone()),
+                stamp,
+                Some(delta),
+            );
+        }
         cx.emit(WorkspaceEvent::Say {
             run: run.clone(),
             text,
@@ -192,7 +205,9 @@ impl Workspace {
         };
         let mut view = self.runs.remove(at);
         view.switch_model(&model.model, model.effort.label());
-        self.closed.remove(run);
+        if self.crdt.is_closed(run) != Some(true) {
+            self.closed.remove(run);
+        }
         self.resuming.insert(run.clone(), view.status.clone());
         view.push_user(prompt);
         view.push_pictures(pictures);
@@ -307,7 +322,7 @@ impl Workspace {
         // It leaves the sidebar once the host takes it
         // (`HostUpdate::Closed`), on every interface alike.
         self.hovered_run = None;
-        cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+        self.emit_close_run(run.clone(), cx);
         if self.route.run() == Some(run) || self.current.as_ref() == Some(run) {
             // Show the next open conversation, or a new one.
             let next = self

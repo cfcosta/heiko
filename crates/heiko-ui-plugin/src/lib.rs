@@ -513,6 +513,18 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(())
     }
 
+    /// A plugin record (`body`) was stored for `run` from an interface
+    /// (`WorkspaceEvent::PluginRecord`): update any live in-memory run state
+    /// so subsequent hooks see the new state rather than clobbering it.
+    fn record_stored(
+        &self,
+        _host: &Self::Host,
+        _run: &heiko_agent::tool::RunId,
+        _body: &Value,
+    ) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     /// What the plugin adds to a run's prompt of `kind`: the host joins
     /// every plugin's instructions in the registry's order, between its
     /// own first and last sentences.

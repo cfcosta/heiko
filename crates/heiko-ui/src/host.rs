@@ -288,6 +288,10 @@ pub struct Host {
     /// Every plugin's UI state, and its saves (ADR 0045).
     ui_state: Mutex<heiko_ui_plugin::UiState>,
     ui_saving: Saving,
+    /// Class A causal delta-CRDT state and HLC clock, persisted in `crdt.cbor`
+    /// (ADR 0072 Phase 3).
+    crdt: Mutex<heiko_ui_remote::class_a::PersistedClassA>,
+    crdt_saving: Saving,
     /// Each repository's own locks, by name (ADR 0028).
     repo_states: Mutex<HashMap<String, Arc<RepoState>>>,
     /// Asks the catalog's builder for a new one ([`Host::catalog_changed`]).
@@ -346,6 +350,7 @@ mod attach;
 mod compare;
 mod config;
 mod conversations;
+mod crdt;
 mod forecast;
 mod going;
 mod history;
@@ -544,13 +549,27 @@ impl Host {
                 Vec::new()
             }
         };
-        let (settings, list, ui_state) = runtime.block_on(async {
-            (
-                load_settings(&config.settings, &config.default_model()).await,
-                RepoList::load(&config.repo_list).await,
-                Self::load_ui_state(&config).await,
-            )
-        });
+        let (mut settings, mut list, mut ui_state, crdt) =
+            runtime.block_on(async {
+                (
+                    load_settings(&config.settings, &config.default_model())
+                        .await,
+                    RepoList::load(&config.repo_list).await,
+                    Self::load_ui_state(&config).await,
+                    Self::load_crdt(&config).await,
+                )
+            });
+        // Project winning Class A CRDT state over legacy JSON files on boot.
+        crdt.state.project_ui(&mut ui_state);
+        crdt.state.project_model_settings(&mut settings);
+        let mut closed_set: HashSet<RunId> = list
+            .closed
+            .iter()
+            .map(|id| RunId(id.as_str().into()))
+            .collect();
+        crdt.state.project_closed(&mut closed_set);
+        list.closed = closed_set.into_iter().map(|id| id.0.to_string()).collect();
+        list.closed.sort();
         let repos = Arc::default();
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &repos, &pushes);
         let host = Self {
@@ -589,6 +608,8 @@ impl Host {
             settings_saving: Saving::default(),
             ui_state: Mutex::new(ui_state),
             ui_saving: Saving::default(),
+            crdt: Mutex::new(crdt),
+            crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
             catalog_wanted: Arc::default(),
             catalog_feed: tokio::sync::watch::Sender::new(None),

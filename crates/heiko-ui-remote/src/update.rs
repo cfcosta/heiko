@@ -224,6 +224,8 @@ pub enum HostUpdate {
     Ui(heiko_ui_plugin::UiEvent),
     /// Every plugin's UI state, as the host kept it.
     UiState(heiko_ui_plugin::UiState),
+    /// Causal delta-state CRDT update for Class A shared state (ADR 0072).
+    ClassADelta(Box<crate::class_a::ClassAState>),
 }
 
 impl HostUpdate {
@@ -272,6 +274,7 @@ impl HostUpdate {
             Self::Snapshot(..) => "snapshot",
             Self::Ui(..) => "ui",
             Self::UiState(..) => "ui state",
+            Self::ClassADelta(..) => "class a delta",
         }
     }
 
@@ -309,6 +312,7 @@ impl HostUpdate {
                 }
             }
             Self::UiState(state) => strip_ui_state(state),
+            Self::ClassADelta(delta) => delta.strip_for_phones(computer_only),
             Self::Views { answers } => {
                 for (key, built) in answers.iter_mut() {
                     if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
@@ -381,6 +385,7 @@ impl crate::workspace::Synced {
         self.catalog.strip_for_phones();
         self.runs.iter_mut().for_each(RunView::strip_for_phones);
         strip_ui_state(&mut self.ui_state);
+        self.crdt.strip_for_phones(computer_only);
     }
 }
 

@@ -35,6 +35,11 @@ enum Ask {
     Mirrored(bool),
     Snapshot(Reply),
     Event(WorkspaceEvent),
+    StampedEvent {
+        event: WorkspaceEvent,
+        stamp: heiko_crdt::dot::Hlc,
+        delta: Option<Box<heiko_ui_remote::class_a::ClassAState>>,
+    },
     Views { device: String, keys: Vec<ViewKey> },
     DropViews { device: String, keys: Vec<ViewKey> },
     Left(String),
@@ -87,6 +92,15 @@ impl App for Mirror {
                 self.ask(Ask::DropViews { device, keys })
             }
             Some(PhoneUp::Event(event)) => self.ask(Ask::Event(event)),
+            Some(PhoneUp::StampedEvent {
+                event,
+                stamp,
+                delta,
+            }) => self.ask(Ask::StampedEvent {
+                event,
+                stamp,
+                delta,
+            }),
             Some(PhoneUp::Name(name)) => return Up::Renamed(name),
             None => {}
         }
@@ -187,6 +201,14 @@ fn answer(
         }),
         Ask::Snapshot(reply) => reply(snapshot(workspace.read(cx))),
         Ask::Event(event) => workspace.update(cx, |_, cx| cx.emit(event)),
+        Ask::StampedEvent {
+            event,
+            stamp,
+            delta,
+        } => workspace.update(cx, |ws, cx| {
+            ws.set_incoming_class_a(&event, stamp, delta.map(|d| *d));
+            cx.emit(event);
+        }),
         Ask::Views { device, keys } => {
             let answers =
                 workspace.update(cx, |ws, _| ws.ask_views(&device, keys));
@@ -271,18 +293,22 @@ pub fn snapshot(workspace: &Workspace) -> Vec<Value> {
 
 /// What a phone sent, if it is something a phone may ask.
 pub fn from_phone(body: Value) -> Option<PhoneUp> {
+    let blocked = |event: &WorkspaceEvent| {
+        !event.from_phone()
+            || matches!(
+                event,
+                WorkspaceEvent::PluginAct { plugin, .. }
+                    | WorkspaceEvent::PluginCall { plugin, .. }
+                    if heiko_ui_remote::plugins::registry()
+                        .get(plugin)
+                        .is_some_and(|erased| {
+                            erased.declaration().reach.computer_only
+                        })
+            )
+    };
     match serde_json::from_value::<PhoneUp>(body) {
-        Ok(PhoneUp::Event(event)) if !event.from_phone() => None,
-        // A plugin that only the computer may ask (`computer_only`).
-        Ok(PhoneUp::Event(
-            WorkspaceEvent::PluginAct { plugin, .. }
-            | WorkspaceEvent::PluginCall { plugin, .. },
-        )) if heiko_ui_remote::plugins::registry()
-            .get(&plugin)
-            .is_some_and(|erased| erased.declaration().reach.computer_only) =>
-        {
-            None
-        }
+        Ok(PhoneUp::Event(ref event)) if blocked(event) => None,
+        Ok(PhoneUp::StampedEvent { ref event, .. }) if blocked(event) => None,
         Ok(up) => Some(up),
         Err(error) => {
             eprintln!("heiko-ui: a phone sent what heiko cannot read: {error}");

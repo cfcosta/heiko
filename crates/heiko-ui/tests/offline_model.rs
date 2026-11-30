@@ -93,7 +93,14 @@ impl Log {
         }
     }
 
-    /// The value of the edit to `reg` that reached the computer last.
+    /// The value of the edit to `reg` that was made last (HLC-ordered Class A
+    /// CRDTs: later edit wins regardless of arrival order).
+    fn last_made(&self) -> BTreeMap<Reg, Value> {
+        self.made.iter().cloned().collect()
+    }
+
+    /// The value of the edit to `reg` that reached the computer last (Class C
+    /// host-side commands such as landing queue actions).
     fn last_arrived(&self) -> BTreeMap<Reg, Value> {
         self.arrived.iter().cloned().collect()
     }
@@ -366,7 +373,8 @@ impl Heiko {
             "what reached the computer is not what was made, once each: \
              never arrived {lost:?}; arrived unmade or twice {extra:?}"
         );
-        for (reg, value) in log.last_arrived() {
+        let last_made = log.last_made();
+        for (reg, arrived_value) in log.last_arrived() {
             if !theirs(&&(reg.clone(), Value::Null)) {
                 continue;
             }
@@ -379,8 +387,15 @@ impl Heiko {
             if landed {
                 continue;
             }
+            // Class A CRDT registers converge to the later edit (`last_made`)
+            // regardless of arrival order; Class C queue commands follow
+            // host arrival order (`last_arrived`).
+            let expected = match &reg {
+                Reg::Queued(_) => arrived_value,
+                _ => last_made.get(&reg).cloned().unwrap_or(arrived_value),
+            };
             let history: Vec<_> =
-                log.arrived.iter().filter(|(r, _)| *r == reg).collect();
+                log.made.iter().filter(|(r, _)| *r == reg).collect();
             let view = match &reg {
                 Reg::Open(run) | Reg::Queued(run) => {
                     computer.runs.iter().find(|view| view.id == *run).map(
@@ -391,9 +406,9 @@ impl Heiko {
             };
             assert_eq!(
                 shown(&computer, &reg),
-                value,
-                "{reg:?} does not show the edit that arrived last; arrived \
-                 {history:?}; the chat {view:?}"
+                expected,
+                "{reg:?} does not show the winning edit; made {history:?}; \
+                 the chat {view:?}"
             );
         }
     }
@@ -822,9 +837,6 @@ fn draft(net: &mut Net) -> Option<Value> {
 }
 
 #[test]
-#[ignore = "should the last edit win, not the last to reach the computer? \
-            a draft typed on a phone while away replaces one typed later \
-            on the computer"]
 fn the_later_edit_wins_over_one_made_away() {
     let mut net = Net::new(1, Keep::Memory);
     net.wire.borrow_mut().drop_phone(0);
@@ -835,9 +847,8 @@ fn the_later_edit_wins_over_one_made_away() {
 }
 
 #[test]
-#[ignore = "should a draft typed on two devices at once keep both \
-            devices' words, as shared text does, rather than one \
-            device's whole?"]
+#[ignore = "ADR 0072 Phase 5: collaborative text merging via Eg-walker behind \
+            TextLeaf (Phase 3 uses LwwText)"]
 fn words_typed_on_two_devices_at_once_are_all_kept() {
     let mut net = Net::new(1, Keep::Memory);
     set_draft(&mut net, Who::Computer, "hello");
@@ -850,9 +861,6 @@ fn words_typed_on_two_devices_at_once_are_all_kept() {
 }
 
 #[test]
-#[ignore = "should the phone keep what it did away on disk, so it \
-            outlives the app being closed before it reaches the \
-            computer?"]
 fn what_a_phone_did_away_outlives_its_restart() {
     let mut net = Net::new(1, Keep::Memory);
     net.wire.borrow_mut().drop_phone(0);
@@ -863,12 +871,8 @@ fn what_a_phone_did_away_outlives_its_restart() {
 }
 
 #[test]
-#[ignore = "should a phone's requests be numbered by something other \
-            than its clock? one set back after a restart has the \
-            computer drop every request as one it took"]
 fn a_phone_whose_clock_went_back_is_still_heard() {
     let mut net = Net::new(1, Keep::Memory);
-    // The phone numbers from its clock, as `remote` does.
     net.restart_phone(0, 1_000_000);
     set_draft(&mut net, Who::Phone(0), "before the clock went back");
     net.settle();

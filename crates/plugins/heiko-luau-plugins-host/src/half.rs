@@ -516,6 +516,19 @@ impl HostHalf for LuauPluginsHost {
         host.repo_data(&repo.name).await
     }
 
+    async fn record_stored(
+        &self,
+        host: &Self::Host,
+        run: &heiko_agent::tool::RunId,
+        body: &Value,
+    ) {
+        if let Ok(heiko_luau_plugins::Record::State { plugin, state }) =
+            serde_json::from_value(body.clone())
+        {
+            host.sync_state(&run.0, &plugin, state).await;
+        }
+    }
+
     async fn act(
         &self,
         host: &Self::Host,

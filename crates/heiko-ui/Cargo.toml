@@ -51,6 +51,7 @@ serde_json.workspace = true
 statig.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
+heiko-crdt.workspace = true
 heiko-store.workspace = true
 heiko-sub-agents.workspace = true
 heiko-ui-kit.workspace = true

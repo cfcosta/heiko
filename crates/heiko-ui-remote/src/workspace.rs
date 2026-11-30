@@ -103,7 +103,7 @@ actions!(
 
 mod cards;
 mod composer;
-mod events;
+pub(crate) mod events;
 mod fork;
 mod keys;
 mod landing;
@@ -384,6 +384,23 @@ pub struct Workspace {
     pub(crate) query_result: Option<Result<heiko_store::Table, String>>,
     /// Every plugin's UI state, alike on every interface (ADR 0045).
     pub(crate) ui_state: heiko_ui_plugin::UiState,
+    /// Class A causal delta-CRDT replica state (ADR 0072 Phase 3).
+    pub(crate) crdt: crate::class_a::ClassAState,
+    /// Monotonic HLC generator for this device's replica.
+    pub(crate) hlc: heiko_crdt::dot::HlcClock,
+    /// Optional wall-clock override (nanoseconds since UNIX epoch) used by
+    /// tests simulating backwards clock jumps; defaults to [`crate::class_a::now_nanos`].
+    pub(crate) clock: Option<std::rc::Rc<dyn Fn() -> u64>>,
+    /// FIFO queue of `(kind, stamp, delta)` minted for emitted local Class A
+    /// events (or incoming remote `PhoneUp::StampedEvent`), matched by event
+    /// kind when GPUI flushes subscribers to `WorkspaceEvent`.
+    pub(crate) pending_class_a: std::cell::RefCell<
+        std::collections::VecDeque<(
+            events::ClassAKind,
+            heiko_crdt::dot::Hlc,
+            Option<crate::class_a::ClassAState>,
+        )>,
+    >,
     /// The editors of plugins' tree inputs in this window.
     pub(crate) tree_inputs:
         std::rc::Rc<std::cell::RefCell<crate::tree_inputs::TreeInputs>>,
@@ -732,6 +749,14 @@ impl Workspace {
             query,
             query_result: None,
             ui_state: heiko_ui_plugin::UiState::default(),
+            crdt: crate::class_a::ClassAState::new(),
+            hlc: heiko_crdt::dot::HlcClock::new(
+                heiko_crdt::dot::ReplicaId::random(),
+            ),
+            clock: None,
+            pending_class_a: std::cell::RefCell::new(
+                std::collections::VecDeque::new(),
+            ),
             tree_inputs: Default::default(),
             tree_widgets: Default::default(),
             searching: false,

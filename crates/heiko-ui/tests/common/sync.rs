@@ -53,9 +53,11 @@ use heiko_ui::{
 use heiko_ui_remote::{
     Workspace,
     WorkspaceEvent,
+    class_a::PersistedClassA,
     phones::PhoneUp,
     remote,
     route::Route,
+    update::HostUpdate,
     view::RunView,
     workspace::Synced,
 };
@@ -249,6 +251,13 @@ impl LlmSession for GatedSession {
 
 /// A phone's end of the network.
 pub struct Link {
+    /// App-private directory persisting this phone's durable `Outbox` and
+    /// Class A CRDT state (`outbox.cbor`, `class_a.cbor`), matching
+    /// `heiko-ui-remote::remote`.
+    pub dir: tempfile::TempDir,
+    /// Optional simulated wall clock (nanoseconds) set by `restart_phone` to
+    /// test HLC monotonicity across backwards clock jumps.
+    pub clock: Option<u64>,
     /// Its connection, while it has one.
     pub conn: Option<u32>,
     /// What the computer sent that has not arrived, answers included.
@@ -273,11 +282,15 @@ pub struct Link {
 
 impl Link {
     fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::load(dir.path());
         Self {
+            dir,
+            clock: None,
             conn: None,
             down: VecDeque::new(),
             up: VecDeque::new(),
-            outbox: Outbox::new(0),
+            outbox,
             taken: None,
             last_taken: None,
             last: None,
@@ -621,17 +634,35 @@ impl Net {
             let next = self.wire.borrow_mut().links[phone].down.pop_front();
             let Some(next) = next else { return false };
             if let Down::Ack { up } = next {
-                self.wire.borrow_mut().links[phone].outbox.taken(up);
+                let mut wire = self.wire.borrow_mut();
+                let link = &mut wire.links[phone];
+                link.outbox.taken(up);
+                link.outbox.store(link.dir.path()).unwrap();
                 return true;
             }
             let seq = next.seq();
             let device = &mut self.phones[phone];
+            let mut persist_class_a = false;
             for update in remote::updates(next) {
+                if matches!(
+                    update,
+                    HostUpdate::Snapshot(_) | HostUpdate::ClassADelta(_)
+                ) {
+                    persist_class_a = true;
+                }
                 device
                     .workspace
                     .update(&mut device.cx, |ws, cx| ws.apply(update, cx));
             }
             device.cx.run_until_parked();
+            if persist_class_a {
+                let persisted = device
+                    .workspace
+                    .read_with(&device.cx, |ws, _| ws.persisted_class_a());
+                persisted
+                    .store(self.wire.borrow().links[phone].dir.path())
+                    .unwrap();
+            }
             let mut wire = self.wire.borrow_mut();
             let cursor = seq.map(|seq| wire.feed.cursor(seq));
             wire.links[phone].last = cursor;
@@ -668,6 +699,17 @@ impl Net {
                 computer
                     .workspace
                     .update(&mut computer.cx, |_, cx| cx.emit(event));
+            }
+            Some(PhoneUp::StampedEvent {
+                event,
+                stamp,
+                delta,
+            }) => {
+                let computer = &mut self.computer;
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.set_incoming_class_a(&event, stamp, delta.map(|d| *d));
+                    cx.emit(event);
+                });
             }
             Some(PhoneUp::Name(_)) | None => {}
         }
@@ -771,16 +813,16 @@ impl Net {
 }
 
 impl Net {
-    /// Phone `phone`'s app closes and opens again, numbering its
-    /// requests after `after`, as its clock says: what it showed and
-    /// what waited in its outbox are gone, as `remote` keeps them only
-    /// in memory. It connects again at once.
+    /// Phone `phone`'s app closes and opens again: its durable `Outbox`
+    /// (`outbox.cbor`) and Class A CRDT + monotonic HLC (`class_a.cbor`)
+    /// reload from disk, while its simulated wall clock moves to `after`.
     pub fn restart_phone(&mut self, phone: usize, after: u64) {
         self.wire.borrow_mut().drop_phone(phone);
         {
             let mut wire = self.wire.borrow_mut();
             let link = &mut wire.links[phone];
-            link.outbox = Outbox::new(after);
+            link.outbox = Outbox::load(link.dir.path());
+            link.clock = Some(after);
             link.last = None;
             link.last_taken = None;
         }
@@ -839,18 +881,43 @@ fn phone(
     let workspace = window.root(&mut cx).unwrap();
     let mut phone_cx = VisualTestContext::from_window(window.into(), &cx);
     let up = wire.clone();
+    let (persisted, clock) = {
+        let wire = wire.borrow();
+        let link = &wire.links[phone];
+        let replica = link.outbox.replica();
+        (PersistedClassA::load(link.dir.path(), replica), link.clock)
+    };
     phone_cx.update(|_, cx| {
-        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+        workspace.update(cx, |ws, cx| {
+            ws.restore_class_a(persisted, cx);
+            ws.set_clock(clock.map(|ts| Rc::new(move || ts) as Rc<dyn Fn() -> u64>));
+        });
+        cx.subscribe(&workspace, move |ws, event: &WorkspaceEvent, cx| {
             if !event.from_phone() {
                 return;
             }
-            let up_event = PhoneUp::Event(event.clone());
+            let (up_event, persisted) =
+                match ws.read(cx).take_class_a_stamp(event) {
+                    Some((stamp, delta)) => (
+                        PhoneUp::StampedEvent {
+                            event: event.clone(),
+                            stamp,
+                            delta: delta.map(Box::new),
+                        },
+                        Some(ws.read(cx).persisted_class_a()),
+                    ),
+                    None => (PhoneUp::Event(event.clone()), None),
+                };
             let Some(body) = remote::to_computer(&up_event) else {
                 return;
             };
             let mut wire = up.borrow_mut();
             let link = &mut wire.links[phone];
+            if let Some(persisted) = persisted {
+                persisted.store(link.dir.path()).unwrap();
+            }
             let request = link.outbox.push(body);
+            link.outbox.store(link.dir.path()).unwrap();
             if link.conn.is_some() {
                 link.up.push_back(request);
             }
@@ -908,7 +975,8 @@ pub fn assert_synced(who: &str, ours: &Synced, theirs: &Synced) {
         pull_requests,
         branch_code,
         query_result,
-        ui_state
+        ui_state,
+        crdt
     );
     unreachable!("Synced compared unequal with every field equal");
 }

@@ -1621,6 +1621,26 @@ impl Registry {
             .and_then(std::sync::Weak::upgrade)
     }
 
+    /// Synchronizes an externally stored `Record::State` (such as an offline
+    /// or UI goal edit arriving while a run is live) into any live mailbox
+    /// for `(run, plugin)` and invalidates any cached idle mailbox.
+    pub async fn sync_state(
+        &self,
+        run: &str,
+        plugin: &str,
+        state: serde_json::Value,
+    ) {
+        let key = (run.to_owned(), plugin.to_owned());
+        self.0
+            .idle
+            .lock()
+            .expect("not poisoned")
+            .retain(|(held, _)| *held != key);
+        if let Some(mailbox) = self.live(run, plugin) {
+            let _ = mailbox.replace_model(state).await;
+        }
+    }
+
     /// `plugin`'s mailbox in the run `run`, not going on: the one an action
     /// under way holds, or one made from `model`, which an interface
     /// folded from the run's records. Rebuilt off the Tokio runtime when the

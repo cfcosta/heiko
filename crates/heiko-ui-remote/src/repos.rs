@@ -651,6 +651,14 @@ impl Workspace {
             self.back_stack.clear();
             self.route = Route::Home;
         }
+        let stamp = self.tick_hlc();
+        let replica = self.hlc.replica();
+        let delta = self.crdt.hide_repo(name, replica);
+        self.stage_class_a(
+            crate::workspace::events::ClassAKind::HideRepo,
+            stamp,
+            Some(delta),
+        );
         cx.emit(WorkspaceEvent::HideRepo {
             repo: name.to_owned(),
         });

@@ -109,7 +109,7 @@ impl Workspace {
         // Every interface applies this alike; the host keeps it closed.
         self.closed.insert(run.clone());
         if !self.draws_remote_views() {
-            cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+            self.emit_close_run(run.clone(), cx);
         }
         if asked {
             self.navigate(Route::Run(parent), cx);
@@ -153,7 +153,7 @@ impl Workspace {
         }
         self.closed.insert(run.clone());
         if !self.draws_remote_views() {
-            cx.emit(WorkspaceEvent::CloseRun { run });
+            self.emit_close_run(run, cx);
         }
         cx.notify();
     }
@@ -236,7 +236,7 @@ impl Workspace {
         // Every interface applies this alike; the host keeps it closed.
         self.closed.insert(run.clone());
         if !self.draws_remote_views() {
-            cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+            self.emit_close_run(run.clone(), cx);
         }
         if let Some(parent) =
             parent.filter(|_| asked || self.route == Route::Run(run.clone()))

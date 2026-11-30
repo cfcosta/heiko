@@ -429,6 +429,17 @@ impl Mailbox {
         on_vm(actor, |actor| actor.model()).await?.1
     }
 
+    /// Replaces the actor's in-memory model with `model` (e.g. when a new
+    /// `Record::State` is stored externally while a run is live) so
+    /// subsequent hooks operate on the latest state rather than clobbering it.
+    pub async fn replace_model(&self, model: Value) -> Result<(), String> {
+        let actor = self.actor.clone().lock_owned().await;
+        let restored = model.clone();
+        on_vm(actor, move |actor| actor.restore(&restored)).await?.1?;
+        self.keep.quiet(&model).await;
+        Ok(())
+    }
+
     /// The mailbox of `actor`, made from the model it kept when no hook
     /// was under way, after taking again each of `log`, the messages taken
     /// since, in order: the same steps, so the hooks under way then are

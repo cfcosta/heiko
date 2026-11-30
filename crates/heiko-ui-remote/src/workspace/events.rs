@@ -7,6 +7,10 @@ use heiko_agent::{
     event::{RunEvent, StopReason},
     tool::RunId,
 };
+use heiko_crdt::{
+    dot::{Hlc, HlcClock, ReplicaId},
+    store::JoinSemilattice as _,
+};
 
 use super::{
     SystemBars,
@@ -16,6 +20,7 @@ use super::{
 };
 use crate::{
     catalog::Catalog,
+    class_a::{ClassAState, PersistedClassA, now_nanos},
     push::PushState,
     route::Route,
     setup::SetupStep,
@@ -30,6 +35,45 @@ use crate::{
         RunView,
     },
 };
+
+/// Tag matching a staged `(Hlc, Option<ClassAState>)` in
+/// `Workspace::pending_class_a` to its emitted [`WorkspaceEvent`] in FIFO
+/// order, even when many events are emitted inside a single `update()` batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClassAKind {
+    Ui,
+    PluginRecord,
+    CloseRun(RunId),
+    Say(RunId),
+    SetDefaultModel,
+    HideModel,
+    HideRepo,
+}
+
+impl ClassAKind {
+    pub(crate) fn of(event: &WorkspaceEvent) -> Option<Self> {
+        match event {
+            WorkspaceEvent::Ui(e)
+                if !crate::update::computer_only(&e.plugin) =>
+            {
+                Some(Self::Ui)
+            }
+            WorkspaceEvent::PluginRecord { plugin, body, .. }
+                if !crate::update::computer_only(plugin)
+                    && crate::class_a::plugin_record_key(plugin, body)
+                        .is_some() =>
+            {
+                Some(Self::PluginRecord)
+            }
+            WorkspaceEvent::CloseRun { run } => Some(Self::CloseRun(run.clone())),
+            WorkspaceEvent::Say { run, .. } => Some(Self::Say(run.clone())),
+            WorkspaceEvent::SetDefaultModel { .. } => Some(Self::SetDefaultModel),
+            WorkspaceEvent::HideModel { .. } => Some(Self::HideModel),
+            WorkspaceEvent::HideRepo { .. } => Some(Self::HideRepo),
+            _ => None,
+        }
+    }
+}
 
 impl Workspace {
     pub fn runs(&self) -> &[RunView] {
@@ -68,6 +112,127 @@ impl Workspace {
         &self.catalog
     }
 
+    /// Sets this device's stable CRDT replica identity (from persisted phone
+    /// `Outbox` or host `crdt.cbor`), preserving any already-advanced HLC time.
+    pub fn set_replica(&mut self, replica: ReplicaId) {
+        let last = self.hlc.last();
+        self.hlc = HlcClock::from_last(Hlc::new(last.millis, last.logical, replica));
+    }
+
+    /// Restores persisted Class A CRDT state and monotonic [`HlcClock`] (e.g.
+    /// phone cold-start from `class_a.cbor`), projecting visible UI fields.
+    pub fn restore_class_a(
+        &mut self,
+        persisted: PersistedClassA,
+        cx: &mut Context<Self>,
+    ) {
+        self.crdt = persisted.state;
+        self.hlc = persisted.hlc;
+        self.project_class_a();
+        cx.notify();
+    }
+
+    /// Snapshot of this workspace's Class A CRDT state and monotonic
+    /// [`HlcClock`] for durable persistence (`class_a.cbor`).
+    pub fn persisted_class_a(&self) -> PersistedClassA {
+        PersistedClassA {
+            state: self.crdt.clone(),
+            hlc: self.hlc,
+        }
+    }
+
+    /// Overrides the wall-clock source (in nanoseconds since UNIX epoch) used
+    /// for HLC ticking/receiving, allowing tests to simulate backwards clocks.
+    pub fn set_clock(&mut self, clock: Option<std::rc::Rc<dyn Fn() -> u64>>) {
+        self.clock = clock;
+    }
+
+    pub(crate) fn now(&self) -> u64 {
+        self.clock.as_ref().map_or_else(now_nanos, |f| f())
+    }
+
+    /// Clears local Class A CRDT state when switching a phone to a different
+    /// computer so the previous computer's state never merges into the new one.
+    pub fn reset_crdt(&mut self) {
+        self.crdt = ClassAState::new();
+    }
+
+    pub fn crdt(&self) -> &ClassAState {
+        &self.crdt
+    }
+
+    pub(crate) fn tick_hlc(&mut self) -> Hlc {
+        let now = self.now();
+        self.hlc.tick(now)
+    }
+
+    pub(crate) fn stage_class_a(
+        &self,
+        kind: ClassAKind,
+        stamp: Hlc,
+        delta: Option<ClassAState>,
+    ) {
+        self.pending_class_a
+            .borrow_mut()
+            .push_back((kind, stamp, delta));
+    }
+
+    /// Consumes the FIFO-matched `(stamp, delta)` attached to `event`, if any.
+    pub fn take_class_a_stamp(
+        &self,
+        event: &WorkspaceEvent,
+    ) -> Option<(Hlc, Option<ClassAState>)> {
+        let kind = ClassAKind::of(event)?;
+        let mut queue = self.pending_class_a.borrow_mut();
+        let pos = queue.iter().position(|(k, _, _)| *k == kind)?;
+        let (_, stamp, delta) = queue.remove(pos)?;
+        Some((stamp, delta))
+    }
+
+    /// Stages `(stamp, delta)` from an incoming remote [`PhoneUp::StampedEvent`]
+    /// immediately before re-emitting `event` on the host.
+    pub fn set_incoming_class_a(
+        &self,
+        event: &WorkspaceEvent,
+        stamp: Hlc,
+        delta: Option<ClassAState>,
+    ) {
+        if let Some(kind) = ClassAKind::of(event) {
+            self.stage_class_a(kind, stamp, delta);
+        }
+    }
+
+    /// Projects the winning Class A CRDT values into the workspace's visible
+    /// `ui_state`, `closed`, and `catalog.models.settings`.
+    pub(crate) fn project_class_a(&mut self) {
+        self.crdt.project_ui(&mut self.ui_state);
+        self.crdt.project_closed(&mut self.closed);
+        self.crdt
+            .project_model_settings(&mut self.catalog.models.settings);
+        if !self.next_model_picked {
+            self.next_model = self.catalog.models.default_for("coder");
+        }
+    }
+
+    /// Stamps `run` as closed in the local Class A CRDT and emits
+    /// [`WorkspaceEvent::CloseRun`].
+    pub(crate) fn emit_close_run(
+        &mut self,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
+        let stamp = self.tick_hlc();
+        let replica = self.hlc.replica();
+        let delta = self.crdt.set_closed(&run, true, replica, stamp);
+        self.project_class_a();
+        self.stage_class_a(
+            ClassAKind::CloseRun(run.clone()),
+            stamp,
+            Some(delta),
+        );
+        cx.emit(WorkspaceEvent::CloseRun { run });
+    }
+
     pub fn set_catalog(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
         // The query box starts from the store's sample, until typed in.
         let typed = self.query.read(cx).text().to_owned();
@@ -80,6 +245,9 @@ impl Workspace {
         crate::plugins::know(&catalog.plugins);
         let signed_in = !self.catalog.pull_requests && catalog.pull_requests;
         self.catalog = catalog;
+        // Re-project winning Class A CRDT state so a stale Catalog broadcast
+        // never overwrites a newer local edit to `closed` or `models.settings`.
+        self.project_class_a();
         self.restore_repos();
         self.rebuild_plugin_keys();
         if signed_in {
@@ -189,9 +357,11 @@ impl Workspace {
                 self.set_branch_code(&main, &fork, code, cx)
             }
             HostUpdate::Steered { run, text } => {
-                // A message opens a closed conversation again, going on
-                // or not.
-                self.closed.remove(&run);
+                // A message opens a closed conversation again unless a newer
+                // `CloseRun` already won in the Class A CRDT.
+                if self.crdt.is_closed(&run) != Some(true) {
+                    self.closed.remove(&run);
+                }
                 self.queued.entry(run).or_default().push(text);
                 cx.notify();
             }
@@ -322,6 +492,16 @@ impl Workspace {
             }
             HostUpdate::UiState(state) => {
                 self.ui_state = state;
+                self.project_class_a();
+                cx.notify();
+            }
+            HostUpdate::ClassADelta(delta) => {
+                if let Some(max) = delta.max_hlc() {
+                    let now = self.now();
+                    self.hlc.receive(max, now);
+                }
+                self.crdt.join(*delta);
+                self.project_class_a();
                 cx.notify();
             }
             HostUpdate::BranchKept(run) => {
@@ -329,7 +509,9 @@ impl Workspace {
                 cx.notify();
             }
             HostUpdate::Closed(run) => {
-                self.closed.insert(run);
+                if self.crdt.is_closed(&run) != Some(false) {
+                    self.closed.insert(run);
+                }
                 cx.notify();
             }
         }
@@ -484,7 +666,7 @@ impl Workspace {
             }
             self.closed.insert(run.clone());
             if !self.draws_remote_views() {
-                cx.emit(WorkspaceEvent::CloseRun { run: run.clone() });
+                self.emit_close_run(run.clone(), cx);
             }
         }
         // What it did not read, the host sends again if the run stopped

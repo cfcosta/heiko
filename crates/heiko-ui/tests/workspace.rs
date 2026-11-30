@@ -3579,9 +3579,12 @@ fn a_plugins_ui_state_set_on_a_phone_reaches_the_computer(
     let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let up = sent.clone();
     phone_cx.update(|_, cx| {
-        cx.subscribe(&phone, move |_, event: &WorkspaceEvent, _| {
-            if let WorkspaceEvent::Ui(event) = event {
-                up.borrow_mut().push(event.clone())
+        cx.subscribe(&phone, move |ws, event: &WorkspaceEvent, cx| {
+            if let WorkspaceEvent::Ui(_) = event
+                && let Some((_, Some(delta))) =
+                    ws.read(cx).take_class_a_stamp(event)
+            {
+                up.borrow_mut().push(delta)
             }
         })
         .detach()
@@ -3607,12 +3610,12 @@ fn a_plugins_ui_state_set_on_a_phone_reaches_the_computer(
         Some(serde_json::json!(true))
     );
 
-    // The host applies what the phone sent on the computer, which echoes
-    // it to the phones.
-    let events: Vec<_> = sent.borrow_mut().drain(..).collect();
-    assert_eq!(events.len(), 1);
+    // The host merges what the phone sent on the computer as a Class A
+    // delta, which echoes it to the phones (ADR 0072 Phase 3).
+    let deltas: Vec<_> = sent.borrow_mut().drain(..).collect();
+    assert_eq!(deltas.len(), 1);
     computer.update(&mut computer_cx, |ws, cx| {
-        ws.apply(HostUpdate::Ui(events[0].clone()), cx)
+        ws.apply(HostUpdate::ClassADelta(Box::new(deltas[0].clone())), cx)
     });
     computer_cx.run_until_parked();
     phone.update(&mut phone_cx, |ws, cx| {

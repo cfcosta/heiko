@@ -5,12 +5,14 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::Context;
-use serde::{Deserialize, Serialize};
 use heiko_agent::tool::RunId;
+use heiko_crdt::store::JoinSemilattice as _;
+use serde::{Deserialize, Serialize};
 
 use super::Workspace;
 use crate::{
     catalog::Catalog,
+    class_a::ClassAState,
     pull_request::PullRequest,
     push::PushState,
     view::{CodeState, RunStatus, RunView},
@@ -33,12 +35,16 @@ pub struct Synced {
     pub branch_code: HashMap<(RunId, RunId), CodeState>,
     pub query_result: Option<Result<heiko_store::Table, String>>,
     pub ui_state: heiko_ui_plugin::UiState,
+    /// Class A causal delta-CRDT state (ADR 0072 Phase 3).
+    #[serde(default)]
+    pub crdt: ClassAState,
 }
 
 impl Workspace {
     /// Shows what another interface shows alike: `synced`, from the host,
-    /// in place of what this one had. The screen stays if its run is
-    /// still there.
+    /// in place of what this one had. Class A CRDT state is joined rather
+    /// than blindly overwritten so newer local offline edits survive
+    /// snapshots. The screen stays if its run is still there.
     pub(crate) fn restore(&mut self, synced: Synced, cx: &mut Context<Self>) {
         let Synced {
             runs,
@@ -53,6 +59,7 @@ impl Workspace {
             branch_code,
             query_result,
             ui_state,
+            crdt,
         } = synced;
         self.set_catalog(catalog, cx);
         self.queued = queued;
@@ -65,6 +72,12 @@ impl Workspace {
         self.branch_code = branch_code;
         self.query_result = query_result;
         self.ui_state = ui_state;
+        if let Some(max) = crdt.max_hlc() {
+            let now = self.now();
+            self.hlc.receive(max, now);
+        }
+        self.crdt.join(crdt);
+        self.project_class_a();
         self.replace_runs(runs, cx);
     }
 
@@ -85,7 +98,11 @@ impl Workspace {
             branch_code,
             query_result,
             ui_state,
+            crdt,
             // The device's own.
+            hlc: _,
+            clock: _,
+            pending_class_a: _,
             name: _,
             route: _,
             back_stack: _,
@@ -204,6 +221,7 @@ impl Workspace {
             branch_code: branch_code.clone(),
             query_result: query_result.clone(),
             ui_state: ui_state.clone(),
+            crdt: crdt.clone(),
         }
     }
 }

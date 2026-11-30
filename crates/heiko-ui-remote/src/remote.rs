@@ -38,6 +38,7 @@ use tokio::{
 };
 
 use crate::{
+    class_a::PersistedClassA,
     pairing::{Computer, PairRequest, PairStep, PairingUpdate, Progress},
     phones::PhoneUp,
     update::HostUpdate,
@@ -257,6 +258,9 @@ pub fn connect(
     if let Some(creds) = &credentials {
         outbox.bind_host(creds.host_id);
     }
+    let replica = outbox.replica();
+    let persisted = PersistedClassA::load(&platform.dir, replica);
+    workspace.update(cx, |ws, cx| ws.restore_class_a(persisted, cx));
     let unsent = outbox.len();
     let name = platform.name.clone();
     let state = Rc::new(RefCell::new(State {
@@ -356,7 +360,15 @@ fn arrive(
             workspace.update(cx, |ws, cx| ws.update_pairing(update, cx))
         }
         News::Apply(update) => {
-            workspace.update(cx, |ws, cx| ws.apply(update, cx))
+            let persist = matches!(
+                update,
+                HostUpdate::Snapshot(_) | HostUpdate::ClassADelta(_)
+            );
+            workspace.update(cx, |ws, cx| ws.apply(update, cx));
+            if persist {
+                let dir = state.borrow().platform.dir.clone();
+                let _ = workspace.read(cx).persisted_class_a().store(&dir);
+            }
         }
         News::ScanCancelled => workspace.update(cx, |ws, cx| {
             ws.update_pairing(PairingUpdate::Progress(Progress::Idle), cx);
@@ -364,19 +376,24 @@ fn arrive(
         }),
         News::Paired(credentials, connection, stored) => {
             let computer = computer(&credentials);
-            let unsent = {
+            let (switched, unsent) = {
                 let mut state = state.borrow_mut();
                 state.credentials = Some(credentials.clone());
                 // Re-pairing with the same computer preserves pending
                 // requests (pruning any already executed); switching to a
                 // different computer drops the old computer's requests.
-                state.outbox.bind_host(credentials.host_id);
+                let switched = state.outbox.bind_host(credentials.host_id);
                 state.outbox.acknowledge(connection.executed());
                 let _ = state.outbox.store(&state.platform.dir);
                 // A new one: the session going on may still write its own.
                 state.last_seq = Arc::default();
-                state.outbox.len()
+                (switched, state.outbox.len())
             };
+            if switched {
+                workspace.update(cx, |ws, _| ws.reset_crdt());
+                let dir = state.borrow().platform.dir.clone();
+                let _ = workspace.read(cx).persisted_class_a().store(&dir);
+            }
             start_session(state, credentials, Some(connection));
             workspace.update(cx, |ws, cx| {
                 ws.update_pairing(PairingUpdate::Paired(computer), cx);
@@ -513,7 +530,19 @@ fn act(
             return;
         }
         // Sent now, or once the phone reaches the computer again.
-        send(state, PhoneUp::Event(event.clone()));
+        let up = match workspace.read(cx).take_class_a_stamp(event) {
+            Some((stamp, delta)) => {
+                let dir = state.borrow().platform.dir.clone();
+                let _ = workspace.read(cx).persisted_class_a().store(&dir);
+                PhoneUp::StampedEvent {
+                    event: event.clone(),
+                    stamp,
+                    delta: delta.map(Box::new),
+                }
+            }
+            None => PhoneUp::Event(event.clone()),
+        };
+        send(state, up);
         show_unsent(state, workspace, cx);
         return;
     };

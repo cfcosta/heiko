@@ -183,16 +183,21 @@ impl Workspace {
         choice: ModelChoice,
         cx: &mut Context<Self>,
     ) {
-        self.catalog
-            .models
-            .settings
-            .set_default(agent, choice.clone());
+        let stamp = self.tick_hlc();
+        let replica = self.hlc.replica();
+        let delta =
+            self.crdt
+                .set_model_default(agent, choice.clone(), replica, stamp);
+        self.project_class_a();
         if agent == "coder" && !self.next_model_picked {
             self.next_model = choice.clone();
         }
-        // Shown here at once; the host saves the change, not this
-        // interface's settings, which another may have changed since,
-        // and sends every interface what it saved.
+        self.stage_class_a(
+            crate::workspace::events::ClassAKind::SetDefaultModel,
+            stamp,
+            Some(delta),
+        );
+        // Shown here at once; the host merges the CRDT delta and saves it.
         cx.emit(WorkspaceEvent::SetDefaultModel {
             agent: agent.to_owned(),
             choice,
@@ -202,11 +207,19 @@ impl Workspace {
 
     /// Shows or hides a model in the picker, and saves it.
     pub fn toggle_model_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
-        let settings = &mut self.catalog.models.settings;
-        settings.toggle_hidden(id);
+        let hidden = !self.catalog.models.settings.is_hidden(id);
+        let stamp = self.tick_hlc();
+        let replica = self.hlc.replica();
+        let delta = self.crdt.set_model_hidden(id, hidden, replica, stamp);
+        self.project_class_a();
+        self.stage_class_a(
+            crate::workspace::events::ClassAKind::HideModel,
+            stamp,
+            Some(delta),
+        );
         cx.emit(WorkspaceEvent::HideModel {
             id: id.to_owned(),
-            hidden: settings.is_hidden(id),
+            hidden,
         });
         cx.notify();
     }

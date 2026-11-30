@@ -504,8 +504,30 @@ impl Workspace {
                 });
             }
             // It folds once the host stores it (`HostUpdate::PluginRecord`),
-            // on every interface alike.
+            // on every interface alike. Keyed plugin state records carry an
+            // HLC + causal CRDT delta so stale offline edits never overwrite
+            // newer ones (ADR 0072 Phase 3).
             Request::Record { run, body } => {
+                if !crate::update::computer_only(plugin)
+                    && let Some(subkey) =
+                        crate::class_a::plugin_record_key(plugin, &body)
+                {
+                    let stamp = self.tick_hlc();
+                    let replica = self.hlc.replica();
+                    let delta = self.crdt.set_plugin_record(
+                        &run,
+                        plugin,
+                        subkey,
+                        body.clone(),
+                        replica,
+                        stamp,
+                    );
+                    self.stage_class_a(
+                        crate::workspace::events::ClassAKind::PluginRecord,
+                        stamp,
+                        Some(delta),
+                    );
+                }
                 cx.emit(WorkspaceEvent::PluginRecord {
                     run,
                     plugin: plugin.to_owned(),
@@ -567,14 +589,27 @@ impl Workspace {
                 })
             }
             Request::Ui { key, value } => {
-                // Shown here at once; the host keeps it, and tells the
-                // other interfaces.
+                // Shown here at once; the host merges the causal delta and
+                // tells the other interfaces (ADR 0045, ADR 0072).
                 let event = heiko_ui_plugin::UiEvent {
                     plugin: plugin.to_owned(),
-                    key,
-                    value,
+                    key: key.clone(),
+                    value: value.clone(),
                 };
-                self.ui_state.apply(&event);
+                if crate::update::computer_only(plugin) {
+                    self.ui_state.apply(&event);
+                } else {
+                    let stamp = self.tick_hlc();
+                    let replica = self.hlc.replica();
+                    let delta =
+                        self.crdt.set_ui(plugin, key, value, replica, stamp);
+                    self.project_class_a();
+                    self.stage_class_a(
+                        crate::workspace::events::ClassAKind::Ui,
+                        stamp,
+                        Some(delta),
+                    );
+                }
                 cx.emit(WorkspaceEvent::Ui(event));
             }
         }
