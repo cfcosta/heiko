@@ -298,6 +298,21 @@ impl Project {
         .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
     }
 
+    /// Runs a read-only `job` on the repository on tokio's blocking pool
+    /// without waiting for [`Self::run`]'s write turn. Reads load the
+    /// repository at its newest operation and need no lock.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&ProjectRepo) -> T + Send + 'static,
+    ) -> T {
+        let repo = self.repo.clone();
+        tokio::task::spawn_blocking(move || job(&repo))
+            .await
+            .unwrap_or_else(|error| {
+                std::panic::resume_unwind(error.into_panic())
+            })
+    }
+
     /// The repository, to call synchronously, without waiting for the
     /// jobs on it: for tests, which are synchronous, and disallowed
     /// elsewhere by `clippy.toml`.

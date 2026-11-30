@@ -218,7 +218,7 @@ impl JjRepository {
     async fn head(&self, onto: Onto) -> anyhow::Result<Head> {
         Ok(match onto {
             Onto::Trunk => Head::Branch(
-                self.project.run(|project| project.trunk_name()).await?,
+                self.project.read(|project| project.trunk_name()).await?,
             ),
             Onto::Run(run) => Head::Run(run),
         })
@@ -240,13 +240,13 @@ impl vcs::Repository for JjRepository {
 
     fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>> {
         Box::pin(async move {
-            Ok(self.project.run(|project| project.trunk_name()).await?)
+            Ok(self.project.read(|project| project.trunk_name()).await?)
         })
     }
 
     fn unpushed(&self) -> HostFuture<'_, anyhow::Result<Vec<StackChange>>> {
         Box::pin(async move {
-            Ok(self.project.run(|project| project.unpushed()).await?)
+            Ok(self.project.read(|project| project.unpushed()).await?)
         })
     }
 
@@ -256,7 +256,7 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         Box::pin(async move {
             let head = Head::Run(run.clone());
-            Ok(self.project.run(move |project| project.head(&head)).await?)
+            Ok(self.project.read(move |project| project.head(&head)).await?)
         })
     }
 
@@ -267,7 +267,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             Ok(self
                 .project
-                .run(move |project| project.current(links))
+                .read(move |project| project.current(links))
                 .await?)
         })
     }
@@ -280,7 +280,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let (from, to) = (from.to_owned(), to.to_owned());
             let diff =
-                self.project.run(move |project| project.diff(&from, &to));
+                self.project.read(move |project| project.diff(&from, &to));
             Ok(diff.await?)
         })
     }
@@ -349,7 +349,7 @@ impl vcs::Repository for JjRepository {
 
     fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
         Box::pin(async move {
-            Ok(self.project.run(|project| project.workspaces()).await?)
+            Ok(self.project.read(|project| project.workspaces()).await?)
         })
     }
 
@@ -398,7 +398,7 @@ impl vcs::Repository for JjRepository {
             )?;
             let workspace = match kind {
                 RunKind::Main => workspace.commits_to(
-                    self.project.run(|project| project.trunk_name()).await?,
+                    self.project.read(|project| project.trunk_name()).await?,
                 ),
                 RunKind::Chat | RunKind::SubAgent => workspace,
             };
@@ -431,7 +431,7 @@ impl vcs::Repository for JjRepository {
             let head = Head::Run(run.clone());
             let newest = self
                 .project
-                .run(move |project| project.head(&head))
+                .read(move |project| project.head(&head))
                 .await?
                 .unwrap_or(copy.head);
             Ok(Newest::Commit(newest))
@@ -468,7 +468,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let child = child.to_owned();
             let landed =
-                self.project.run(move |project| project.landed(&child));
+                self.project.read(move |project| project.landed(&child));
             Ok(landed.await?)
         })
     }
@@ -549,7 +549,7 @@ impl vcs::Repository for JjRepository {
     fn held(&self) -> HostFuture<'_, anyhow::Result<Held>> {
         Box::pin(async move {
             self.project
-                .run(|project| {
+                .read(|project| {
                     anyhow::Ok(Held {
                         workspaces: project.workspaces()?,
                         heads: project.run_heads()?,
@@ -577,7 +577,7 @@ impl vcs::Repository for JjRepository {
 
     fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>> {
         Box::pin(async move {
-            Ok(self.project.run(|project| project.trunk()).await?)
+            Ok(self.project.read(|project| project.trunk()).await?)
         })
     }
 
@@ -590,7 +590,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             Ok(self
                 .project
-                .run(move |project| project.files_under(&commit, &prefix))
+                .read(move |project| project.files_under(&commit, &prefix))
                 .await?)
         })
     }
@@ -603,7 +603,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             Ok(self
                 .project
-                .run(move |project| project.description_of(&commit))
+                .read(move |project| project.description_of(&commit))
                 .await?)
         })
     }
