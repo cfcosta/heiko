@@ -202,9 +202,7 @@ async fn run(steps: Vec<Step>) {
                 !world
                     .outbox
                     .pending()
-                    .any(|heiko_remote::wire::Up::Up { id: pending, .. }| {
-                        pending == *id
-                    })
+                    .any(|up| up.id() == Some(*id))
             })
             .collect();
         for id in told {

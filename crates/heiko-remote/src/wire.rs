@@ -140,11 +140,36 @@ impl Down {
     }
 }
 
-/// Phone to host: a request, numbered by the phone's
-/// [`Outbox`](crate::outbox::Outbox).
+/// Phone to host: either a durable numbered intent from the phone's
+/// [`Outbox`](crate::outbox::Outbox) (executed at-most-once and persisted in
+/// `phones.cbor`), or an ephemeral read-only RPC (`AskViews`, `DropViews`,
+/// `Picture`, `PluginFetch`, `MerkleProbe`, `MerkleFetch`) that bypasses
+/// `Outbox` and `phones.cbor` `fsync`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Up {
     Up { id: u64, body: Value },
+    Ephemeral { body: Value },
+}
+
+impl Up {
+    pub fn id(&self) -> Option<u64> {
+        match self {
+            Self::Up { id, .. } => Some(*id),
+            Self::Ephemeral { .. } => None,
+        }
+    }
+
+    pub fn body(&self) -> &Value {
+        match self {
+            Self::Up { body, .. } | Self::Ephemeral { body } => body,
+        }
+    }
+
+    pub fn into_body(self) -> Value {
+        match self {
+            Self::Up { body, .. } | Self::Ephemeral { body } => body,
+        }
+    }
 }
 
 /// Encodes a wire frame into canonical binary CBOR (RFC 8949 §4.2.1).

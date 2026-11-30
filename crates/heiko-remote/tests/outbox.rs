@@ -23,7 +23,7 @@ hegel::pretty_print_as_debug!(Step);
 
 /// The ids an outbox would send again.
 fn ids(outbox: &Outbox) -> Vec<u64> {
-    outbox.pending().map(|Up::Up { id, .. }| id).collect()
+    outbox.pending().filter_map(|up| up.id()).collect()
 }
 
 /// Steps whose acknowledgements fall on the last request, on one
@@ -71,7 +71,10 @@ fn pending_is_what_came_after_the_largest_ack(tc: TestCase) {
         assert_eq!(ids(&outbox), pending);
         assert_eq!(outbox.len(), pending.len());
         assert_eq!(outbox.is_empty(), pending.is_empty());
-        for Up::Up { id, body } in outbox.pending() {
+        for up in outbox.pending() {
+            let Up::Up { id, body } = up else {
+                unreachable!("outbox only emits Up::Up");
+            };
             assert_eq!(body, json!(id - 1));
         }
     }

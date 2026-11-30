@@ -613,8 +613,8 @@ impl Machine {
                 let acked: Vec<(u64, u64)> = self.phones[i]
                     .outbox
                     .pending()
-                    .map(|heiko_remote::Up::Up { id, body }| {
-                        (id, body.as_u64().unwrap())
+                    .filter_map(|up| {
+                        Some((up.id()?, up.body().as_u64().unwrap()))
                     })
                     .take_while(|(id, _)| *id <= up)
                     .collect();
@@ -796,8 +796,9 @@ impl Machine {
         self.present.insert(device.clone());
         let phone = &mut self.phones[i];
         let replica = phone.outbox.replica();
-        for heiko_remote::Up::Up { id, body } in phone.outbox.pending() {
-            let request = body.as_u64().unwrap();
+        for up in phone.outbox.pending() {
+            let Some(id) = up.id() else { continue };
+            let request = up.body().as_u64().unwrap();
             if executed.contains(Dot::new(replica, id)) {
                 assert!(
                     self.taken.contains_key(&request),
@@ -1007,8 +1008,8 @@ impl Machine {
         let phone = &mut self.phones[i];
         let up = phone.outbox.push(json!(request));
         phone.outbox.store(phone.dir.path()).unwrap();
-        let heiko_remote::Up::Up { id, .. } = &up;
-        self.made.insert(request, (i, *id));
+        let id = up.id().expect("outbox emits numbered Up");
+        self.made.insert(request, (i, id));
         let Some(live) = &phone.live else { return };
         if half {
             live.link.set(|faults| faults.half_up = true);
@@ -1686,7 +1687,7 @@ fn a_request_after_its_phone_is_revoked_is_kept_untaken() {
     let kept: Vec<Value> = machine.phones[0]
         .outbox
         .pending()
-        .map(|heiko_remote::Up::Up { body, .. }| body)
+        .map(heiko_remote::Up::into_body)
         .collect();
     assert_eq!(kept, [json!(request)], "the phone keeps the request");
 }

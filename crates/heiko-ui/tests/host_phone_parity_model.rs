@@ -1159,7 +1159,7 @@ impl HostPhoneParity {
         let call_id = {
             let w = self.wire.borrow();
             w.phones[idx].up.iter().skip(before_up).find_map(|up| {
-                let Up::Up { body, .. } = up;
+                let body = up.body();
                 let Some(PhoneUp::Event(WorkspaceEvent::PluginCall {
                     id, ..
                 })) = mirror::from_phone(body.clone())

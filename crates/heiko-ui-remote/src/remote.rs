@@ -674,12 +674,22 @@ fn persist_replica(
     state.borrow().disk.save_replica(replica);
 }
 
-/// Sends `up` once connected, and again on each connection until the
-/// computer takes it. Persisted to disk asynchronously so requests made while
-/// offline survive an app restart without blocking the UI thread (ADR 0072).
+/// Sends `up` to the computer.
+///
+/// Ephemeral read-only queries (`AskViews`, `DropViews`, `Picture`,
+/// `PluginFetch`, `MerkleProbe`, `MerkleFetch`) go directly over the active
+/// connection without touching `Outbox` or host `phones.cbor`. Durable intents
+/// and Class A deltas are queued in `Outbox` and persisted asynchronously so
+/// edits made while offline survive restarts (ADR 0072).
 fn send(state: &Rc<RefCell<State>>, up: PhoneUp) {
     let Some(body) = to_computer(&up) else { return };
     let mut state = state.borrow_mut();
+    if up.is_ephemeral() {
+        if let Some(sender) = &state.sender {
+            let _ = sender.send(heiko_remote::Up::Ephemeral { body });
+        }
+        return;
+    }
     let up = state.outbox.push(body);
     state.disk.save_outbox(state.outbox.clone());
     if let Some(sender) = &state.sender {

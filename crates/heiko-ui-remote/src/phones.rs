@@ -38,6 +38,25 @@ pub enum PhoneUp {
     Name(String),
 }
 
+impl PhoneUp {
+    /// Whether this request is a read-only / idempotent query that does not
+    /// need durable `Outbox` queuing or host `phones.cbor` `fsync`
+    /// deduplication (the phone re-asks naturally on render/heartbeat if lost).
+    pub fn is_ephemeral(&self) -> bool {
+        matches!(
+            self,
+            Self::MerkleProbe { .. }
+                | Self::MerkleFetch { .. }
+                | Self::Event(
+                    WorkspaceEvent::AskViews(_)
+                        | WorkspaceEvent::DropViews(_)
+                        | WorkspaceEvent::Picture { .. }
+                        | WorkspaceEvent::PluginFetch { .. }
+                )
+        )
+    }
+}
+
 impl WorkspaceEvent {
     /// Whether a phone may ask for this. Pairing and paths on the
     /// computer stay with the computer. Every event is named here, so a

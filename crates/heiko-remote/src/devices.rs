@@ -162,15 +162,16 @@ impl DevicesFile {
 
     /// Writes the state as it is now; the caller holds the turn.
     async fn write(&self) -> Result<(), DevicesError> {
-        let (path, bytes) = {
+        let (path, data) = {
             let devices = self.lock();
             let data = DevicesData {
                 host_id: devices.host_id,
                 devices: devices.list.clone(),
                 executed: devices.executed.clone(),
             };
-            (devices.path.clone(), canonical::encode(&data)?)
+            (devices.path.clone(), data)
         };
+        let bytes = canonical::encode(&data)?;
         heiko_ai::files::write_private_async(&path, &bytes).await?;
         Ok(())
     }
@@ -329,6 +330,14 @@ impl Devices {
         let before = self.list.len();
         self.list.retain(|stored| stored.device.id != id);
         self.list.len() != before
+    }
+
+    /// Returns the paired [`Device`] for `id`, or `None` if revoked/unknown.
+    pub(crate) fn device(&self, id: &str) -> Option<Device> {
+        self.list
+            .iter()
+            .find(|stored| stored.device.id == id)
+            .map(|stored| stored.device.clone())
     }
 
     /// Whether request `dot` from currently-paired device `id` is new and

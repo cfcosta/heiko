@@ -280,6 +280,10 @@ enum Command {
         id: u64,
         body: Value,
     },
+    Ephemeral {
+        conn: ConnId,
+        body: Value,
+    },
     Closed(ConnId),
 }
 
@@ -391,6 +395,9 @@ impl State {
                     self.hello(conn, hello, out).await
                 }
                 Command::Up { conn, id, body } => self.up(conn, id, body).await,
+                Command::Ephemeral { conn, body } => {
+                    self.ephemeral(conn, body)
+                }
                 Command::Closed(conn) => self.leave(conn),
             }
         }
@@ -592,6 +599,18 @@ impl State {
             self.leave(conn);
         }
     }
+
+    /// An ephemeral read-only phone RPC: forwarded immediately to the app
+    /// without mutating `ExecutedIntents` or `fsync`ing `phones.cbor`.
+    fn ephemeral(&mut self, conn: ConnId, body: Value) {
+        let Some(Conn { device: id, .. }) = self.conns.get(&conn) else {
+            return;
+        };
+        let Some(device) = self.devices.lock().device(id) else {
+            return;
+        };
+        let _ = self.events.send(ServerEvent::Up { conn, device, body });
+    }
 }
 
 fn close(out: &mpsc::Sender<Out>) {
@@ -690,8 +709,16 @@ async fn serve(
             frame = stream.next() => match frame {
                 Some(Ok(Message::Binary(bytes))) => {
                     heard = Instant::now();
-                    if let Ok(Up::Up { id, body }) = wire::decode::<Up>(&bytes) {
-                        let _ = commands.send(Command::Up { conn, id, body });
+                    match wire::decode::<Up>(&bytes) {
+                        Ok(Up::Up { id, body }) => {
+                            let _ =
+                                commands.send(Command::Up { conn, id, body });
+                        }
+                        Ok(Up::Ephemeral { body }) => {
+                            let _ =
+                                commands.send(Command::Ephemeral { conn, body });
+                        }
+                        Err(_) => {}
                     }
                 }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
