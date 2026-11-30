@@ -23,6 +23,12 @@ pub struct Meter {
 }
 
 impl Meter {
+    /// Snapshot of recorded request latencies for median computation outside
+    /// the meter lock.
+    pub fn latencies_snapshot(&self) -> Vec<u32> {
+        self.latencies_ms.clone()
+    }
+
     /// The median latency of the answered requests, in milliseconds.
     pub fn latency_p50_ms(&self) -> u32 {
         let mut sorted = self.latencies_ms.clone();

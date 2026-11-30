@@ -3,11 +3,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
 use heiko_agent::plugin::Plugin;
@@ -54,11 +50,16 @@ pub struct ChatGptHost;
 pub struct Host {
     provider: Arc<Plan>,
     cx: HostCx,
-    sign_in: Arc<Mutex<SignIn>>,
+    state: Arc<Mutex<SignInState>>,
+}
+
+#[derive(Default)]
+struct SignInState {
+    sign_in: SignIn,
     /// The sign-in waiting for the browser; dropping it cancels it.
-    pending: Arc<Mutex<Option<Pending>>>,
+    pending: Option<Pending>,
     /// Sign-ins started, to number the next.
-    attempts: AtomicU64,
+    attempts: u64,
 }
 
 /// A sign-in waiting for the browser.
@@ -97,9 +98,7 @@ impl PluginHost for Host {
                 client: Mutex::new(None),
             }),
             cx: cx.clone(),
-            sign_in: Arc::default(),
-            pending: Arc::default(),
-            attempts: AtomicU64::new(0),
+            state: Arc::default(),
         })
     }
 }
@@ -158,7 +157,7 @@ impl Host {
     }
 
     fn set(&self, sign_in: SignIn) {
-        *self.sign_in.lock().expect("not poisoned") = sign_in;
+        self.state.lock().expect("not poisoned").sign_in = sign_in;
         self.cx.refresh();
     }
 
@@ -180,22 +179,24 @@ impl Host {
             .map_err(|e| e.to_string())?;
         let (paste, pasted) = oneshot::channel::<String>();
         let (cancel, cancelled) = oneshot::channel::<()>();
-        // A new sign-in replaces one still waiting.
-        let number = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
-        *self.pending.lock().expect("not poisoned") = Some(Pending {
-            attempt: number,
-            paste: Some(paste),
-            _cancel: cancel,
-        });
         let url = attempt.url().to_owned();
-        self.cx.open_url(url.clone());
-        self.set(SignIn::Waiting { url });
-        let (sign_in, pending, cx, provider) = (
-            self.sign_in.clone(),
-            self.pending.clone(),
-            self.cx.clone(),
-            self.provider.clone(),
-        );
+        // A new sign-in replaces one still waiting.
+        let number = {
+            let mut state = self.state.lock().expect("not poisoned");
+            state.attempts += 1;
+            let number = state.attempts;
+            state.pending = Some(Pending {
+                attempt: number,
+                paste: Some(paste),
+                _cancel: cancel,
+            });
+            state.sign_in = SignIn::Waiting { url: url.clone() };
+            number
+        };
+        self.cx.open_url(url);
+        self.cx.refresh();
+        let (state_lock, cx, provider) =
+            (self.state.clone(), self.cx.clone(), self.provider.clone());
         self.cx.runtime.spawn(async move {
             let done: Result<SignedIn, String> = async {
                 let callback = tokio::select! {
@@ -210,7 +211,7 @@ impl Host {
                     .map_err(|e| e.to_string())
             }
             .await;
-            let state = match done {
+            let next = match done {
                 // A cancelled attempt, or one a newer sign-in replaced,
                 // has nothing to say.
                 Err(error) if error == CANCELLED => return,
@@ -236,10 +237,13 @@ impl Host {
             provider.client.lock().expect("not poisoned").take();
             // Replaced or cancelled while it finished: what it did is
             // kept, but the sign-in going on says how things stand.
-            if !finished(&mut pending.lock().expect("not poisoned"), number) {
-                return;
+            {
+                let mut state = state_lock.lock().expect("not poisoned");
+                if !finished(&mut state.pending, number) {
+                    return;
+                }
+                state.sign_in = next;
             }
-            *sign_in.lock().expect("not poisoned") = state;
             cx.refresh();
         });
         Ok(())
@@ -334,7 +338,8 @@ impl HostHalf for ChatGptHost {
     }
 
     async fn data(&self, host: &Host, _: &HostCx) -> Data {
-        let mut sign_in = host.sign_in.lock().expect("not poisoned").clone();
+        let mut sign_in =
+            host.state.lock().expect("not poisoned").sign_in.clone();
         let accounts = host.accounts().await;
         // As the host starts, or after a switch: what the store says.
         if matches!(sign_in, SignIn::None)
@@ -367,9 +372,10 @@ impl HostHalf for ChatGptHost {
             }
             Act::Callback { url } => {
                 let paste = host
-                    .pending
+                    .state
                     .lock()
                     .expect("not poisoned")
+                    .pending
                     .as_mut()
                     .and_then(|pending| pending.paste.take());
                 if let Some(paste) = paste {
@@ -378,8 +384,11 @@ impl HostHalf for ChatGptHost {
             }
             Act::Cancel => {
                 // Dropping it stops its listener.
-                host.pending.lock().expect("not poisoned").take();
-                host.set(SignIn::None);
+                let mut state = host.state.lock().expect("not poisoned");
+                let dropped = state.pending.take();
+                state.sign_in = SignIn::None;
+                drop(state);
+                drop(dropped);
             }
             Act::Switch { account } => {
                 let id = AccountId::parse(&account).ok_or_else(|| {

@@ -274,7 +274,12 @@ impl Host {
             *workspace.status.borrow() != Status::Unknown
         };
         // Looked at the first time, the run heard as it changed.
-        let status = self.0.look_async(&self.0, repo, dir).await;
+        let status = self
+            .0
+            .look_async(&self.0, repo, dir)
+            .await
+            .borrow()
+            .clone();
         if known
             && !matches!(
                 status,
@@ -385,7 +390,7 @@ impl Inner {
         me: &Arc<Self>,
         repo: &str,
         dir: &Path,
-    ) -> Status {
+    ) -> watch::Receiver<Status> {
         let first = {
             let mut workspaces = self.workspaces.lock().expect("not poisoned");
             let workspace = self.entry(&mut workspaces, repo, dir);
@@ -412,7 +417,7 @@ impl Inner {
                 }
             }
         }
-        self.watch(dir).borrow().clone()
+        self.watch(dir)
     }
 
     async fn set_asking(&self, dir: &Path) {
@@ -465,7 +470,7 @@ impl Inner {
         if self.direnv.is_none() {
             return;
         }
-        {
+        let (generation, repo, runs) = {
             let mut workspaces = self.workspaces.lock().expect("not poisoned");
             let Some(workspace) = workspaces.get_mut(dir) else {
                 return;
@@ -474,29 +479,34 @@ impl Inner {
                 workspace.again = true;
                 return;
             }
+            workspace.generation += 1;
+            workspace.again = false;
+            workspace.status.send_replace(Status::Loading);
+            (
+                workspace.generation,
+                workspace.repo.clone(),
+                workspace.runs.clone(),
+            )
+        };
+        if let Some(record) = record_of(&Status::Loading, &repo, dir) {
+            for run in runs {
+                let _ = self.records.send((run, record.clone()));
+            }
         }
-        self.set(dir, Status::Loading);
-        self.spawn_load(me, dir);
+        self.spawn_load(me, dir, generation);
     }
 
     /// Runs one load of `dir`, which is loading: its result stands,
     /// unless where `dir` stands changed meanwhile (the person said no,
     /// say), or another load was asked for, which runs now instead.
-    fn spawn_load(&self, me: &Arc<Self>, dir: &Path) {
+    fn spawn_load(&self, me: &Arc<Self>, dir: &Path, generation: u64) {
         let Some(direnv) = self.direnv.clone() else {
             return;
-        };
-        let generation = {
-            let workspaces = self.workspaces.lock().expect("not poisoned");
-            let Some(workspace) = workspaces.get(dir) else {
-                return;
-            };
-            workspace.generation
         };
         let (me, dir) = (me.clone(), dir.to_owned());
         self.cx.runtime.spawn(async move {
             let status = load(&direnv, &dir).await;
-            let again = {
+            let next = {
                 let mut workspaces =
                     me.workspaces.lock().expect("not poisoned");
                 let Some(workspace) = workspaces.get_mut(&dir) else {
@@ -505,12 +515,23 @@ impl Inner {
                 if workspace.generation != generation {
                     return;
                 }
-                std::mem::take(&mut workspace.again)
+                if std::mem::take(&mut workspace.again) {
+                    None
+                } else {
+                    workspace.generation += 1;
+                    workspace.status.send_replace(status.clone());
+                    Some((workspace.repo.clone(), workspace.runs.clone()))
+                }
             };
-            if again {
-                me.spawn_load(&me, &dir);
-            } else {
-                me.set(&dir, status);
+            match next {
+                None => me.spawn_load(&me, &dir, generation),
+                Some((repo, runs)) => {
+                    if let Some(record) = record_of(&status, &repo, &dir) {
+                        for run in runs {
+                            let _ = me.records.send((run, record.clone()));
+                        }
+                    }
+                }
             }
         });
     }
@@ -676,8 +697,7 @@ impl Launcher for RepoEnvironment {
         if !has_envrc {
             return Launch::default();
         }
-        inner.look_async(inner, &self.repo, dir).await;
-        let mut watch = inner.watch(dir);
+        let mut watch = inner.look_async(inner, &self.repo, dir).await;
         let status = match watch.wait_for(|status| !status.waits()).await {
             Ok(status) => status.clone(),
             Err(_) => return Launch::default(),

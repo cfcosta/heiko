@@ -113,6 +113,7 @@ struct Inner {
     dir: PathBuf,
     /// This computer's name, as phones show it.
     host: String,
+    addresses: Vec<LocalAddress>,
     window: Arc<dyn App>,
     /// Tells the page that what it shows changed.
     changed: Arc<dyn Fn() + Send + Sync>,
@@ -123,7 +124,6 @@ struct Inner {
 #[derive(Default)]
 struct State {
     settings: Settings,
-    addresses: Vec<LocalAddress>,
     server: Option<ServerHandle>,
     listening: Option<Address>,
     fingerprint: Option<Fingerprint>,
@@ -155,12 +155,12 @@ impl Phones {
                 runtime: Handle::current(),
                 dir,
                 host: host_name(),
+                addresses: local_addresses(),
                 window,
                 changed,
                 keeper: Keeper::default(),
                 state: Mutex::new(State {
                     settings,
-                    addresses: local_addresses(),
                     ..State::default()
                 }),
             }),
@@ -179,7 +179,7 @@ impl Phones {
         let state = self.state();
         PhonesData {
             allowed: state.settings.allow,
-            addresses: state.addresses.clone(),
+            addresses: self.inner.addresses.clone(),
             listening: state.listening.as_ref().map(ToString::to_string),
             code: state.code.as_ref().map(|(code, expires)| ShownCode {
                 text: code.to_string(),
@@ -292,7 +292,7 @@ impl Phones {
 
     fn start(&self) {
         let mut state = self.state();
-        let Some(ip) = listen_ip(&state) else {
+        let Some(ip) = listen_ip(&state, &self.inner.addresses) else {
             state.error = Some(
                 "This computer has no address a phone could reach.".into(),
             );
@@ -335,6 +335,7 @@ impl Phones {
     ) {
         let mut state = self.state();
         if state.generation != generation {
+            drop(state);
             if let Ok((server, _)) = started {
                 server.stop();
             }
@@ -356,9 +357,19 @@ impl Phones {
         state.fingerprint = Some(server.fingerprint());
         state.paired = server.paired();
         state.server = Some(server.clone());
+        let sink = server.clone();
+        let weak = Arc::downgrade(&self.inner);
+        state.events = Some(self.inner.runtime.spawn(async move {
+            while let Some(event) = events.recv().await {
+                let Some(inner) = weak.upgrade() else {
+                    break;
+                };
+                Phones { inner }.on_event(&server, event);
+            }
+        }));
+        drop(state);
         // What the window applies goes to every phone; an answer to a
         // request goes to the phones there now, unnumbered and not kept.
-        let sink = server.clone();
         self.inner.window.mirror(Some(Arc::new(move |feed: Feed| {
             if feed.transient {
                 match feed.target {
@@ -369,15 +380,6 @@ impl Phones {
                 sink.broadcast(feed.body);
             }
         })));
-        let weak = Arc::downgrade(&self.inner);
-        state.events = Some(self.inner.runtime.spawn(async move {
-            while let Some(event) = events.recv().await {
-                let Some(inner) = weak.upgrade() else {
-                    break;
-                };
-                Phones { inner }.on_event(&server, event);
-            }
-        }));
     }
 
     pub(crate) fn stop(&self) {
@@ -483,8 +485,7 @@ fn millis(at: SystemTime) -> i64 {
 
 /// The IP to listen on: the one picked if the computer still has it,
 /// else Tailscale's, else the first on the network.
-fn listen_ip(state: &State) -> Option<String> {
-    let addresses = &state.addresses;
+fn listen_ip(state: &State, addresses: &[LocalAddress]) -> Option<String> {
     // Loopback is never offered, but kept if picked by hand: for a
     // tunnel, or a test.
     let loopback =

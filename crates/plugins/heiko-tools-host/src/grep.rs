@@ -282,8 +282,25 @@ fn files_under(
         .overrides(overrides);
     let files = Mutex::new(Vec::new());
     let skipped = AtomicUsize::new(0);
+    struct Flush<'a> {
+        local: Vec<PathBuf>,
+        all: &'a Mutex<Vec<PathBuf>>,
+    }
+    impl Drop for Flush<'_> {
+        fn drop(&mut self) {
+            if !self.local.is_empty() {
+                self.all
+                    .lock()
+                    .expect("not poisoned")
+                    .append(&mut self.local);
+            }
+        }
+    }
     walk.build_parallel().run(|| {
-        let files = &files;
+        let mut flush = Flush {
+            local: Vec::new(),
+            all: &files,
+        };
         let skipped = &skipped;
         Box::new(move |result| {
             if cancel.is_cancelled() {
@@ -292,10 +309,7 @@ fn files_under(
             match result {
                 Ok(entry) => match entry.file_type() {
                     Some(file_type) if file_type.is_file() => {
-                        files
-                            .lock()
-                            .expect("not poisoned")
-                            .push(entry.into_path());
+                        flush.local.push(entry.into_path());
                     }
                     Some(_) => {}
                     None => {

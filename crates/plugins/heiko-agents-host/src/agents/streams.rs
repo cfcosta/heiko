@@ -223,7 +223,7 @@ impl Agents {
             .map_err(|error| format!("heiko's secret store: {error}"))?;
         let scrub = heiko_net::secrets::Scrub::new(&secrets);
         let last_id = self
-            .with_kept(agent, |kept| {
+            .read_kept(agent, |kept| {
                 kept.streams
                     .get(trigger)
                     .and_then(|streamed| streamed.last_id.clone())
@@ -280,7 +280,7 @@ impl Agents {
         frame: Frame,
     ) {
         let state = self
-            .with_kept(agent, |kept| {
+            .read_kept(agent, |kept| {
                 kept.streams
                     .get(trigger)
                     .map(|streamed| streamed.state.clone())

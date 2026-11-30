@@ -51,7 +51,7 @@ pub struct Shared {
     changed: watch::Sender<u64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct State {
     cleaner: Cleaner,
     /// The raw bytes not handed to a call yet.
@@ -61,6 +61,20 @@ struct State {
     exit: Option<Exit>,
     /// Every byte it wrote, counted.
     output_bytes: u64,
+    last_used: Instant,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            cleaner: Cleaner::default(),
+            raw: Vec::new(),
+            raw_lost: false,
+            exit: None,
+            output_bytes: 0,
+            last_used: Instant::now(),
+        }
+    }
 }
 
 impl Shared {
@@ -94,7 +108,6 @@ pub struct Process {
     shared: Arc<Shared>,
     killer: Killer,
     input: Option<Input>,
-    last_used: Mutex<Instant>,
     /// Whether its end was handed over: to a call that reported it, or
     /// to the notice that wakes the model.
     end_taken: AtomicBool,
@@ -190,8 +203,22 @@ impl Process {
 
     /// Everything unread, handed over.
     pub fn read(&self) -> Read {
-        *self.last_used.lock().expect("not poisoned") = Instant::now();
         let mut state = self.shared.state();
+        Self::take_read(&mut state)
+    }
+
+    /// Everything unread if anything waits or the process ended, under a
+    /// single state lock.
+    pub fn try_read(&self) -> Option<Read> {
+        let mut state = self.shared.state();
+        let ready = state.exit.is_some()
+            || !state.raw.is_empty()
+            || state.cleaner.has_unread();
+        ready.then(|| Self::take_read(&mut state))
+    }
+
+    fn take_read(state: &mut State) -> Read {
+        state.last_used = Instant::now();
         Read {
             text: state.cleaner.take(),
             raw: std::mem::take(&mut state.raw),
@@ -262,12 +289,17 @@ impl Processes {
 
     /// Drops `id`, and kills it if it still runs.
     pub fn remove(&self, id: i32) {
-        self.0.processes.lock().expect("not poisoned").remove(&id);
+        let removed =
+            self.0.processes.lock().expect("not poisoned").remove(&id);
+        drop(removed);
     }
 
     /// Kills every process and forgets them.
     pub fn terminate_all(&self) {
-        self.0.processes.lock().expect("not poisoned").clear();
+        let old = std::mem::take(
+            &mut *self.0.processes.lock().expect("not poisoned"),
+        );
+        drop(old);
     }
 
     /// Starts `command` and keeps it under a new id.
@@ -290,7 +322,6 @@ impl Processes {
             shared: shared.clone(),
             killer: run.killer(),
             input: run.input(),
-            last_used: Mutex::new(Instant::now()),
             end_taken: AtomicBool::new(false),
             turn: tokio::sync::Mutex::new(()),
         });
@@ -349,11 +380,8 @@ fn prune(processes: &mut HashMap<i32, Arc<Process>>) -> Option<Arc<Process>> {
     let mut by_use: Vec<(i32, Instant, bool)> = processes
         .values()
         .map(|p| {
-            (
-                p.id,
-                *p.last_used.lock().expect("not poisoned"),
-                p.has_exited(),
-            )
+            let state = p.shared.state();
+            (p.id, state.last_used, state.exit.is_some())
         })
         .collect();
     by_use.sort_by_key(|(_, used, _)| *used);

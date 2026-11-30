@@ -81,7 +81,7 @@ impl Agents {
             })
             .unwrap_or_default();
         let (current_count, replacing) = self
-            .with_kept(agent, |kept| {
+            .read_kept(agent, |kept| {
                 (
                     kept.scheduled.len(),
                     kept.scheduled.contains_key(&trimmed_name),
@@ -164,7 +164,7 @@ impl Agents {
     /// What `agent` has scheduled, soonest first.
     pub async fn scheduled(&self, agent: &str) -> Vec<Scheduled> {
         let mut scheduled: Vec<Scheduled> = self
-            .with_kept(agent, |kept| kept.scheduled.values().cloned().collect())
+            .read_kept(agent, |kept| kept.scheduled.values().cloned().collect())
             .await;
         scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
         scheduled
@@ -185,7 +185,7 @@ impl Agents {
     /// goes, one that repeats moves past now. Whether anything did.
     pub(super) async fn fire_scheduled(&self, agent: &str, now: i64) -> bool {
         let due: Vec<Scheduled> = self
-            .with_kept(agent, |kept| {
+            .read_kept(agent, |kept| {
                 kept.scheduled
                     .values()
                     .filter(|scheduled| scheduled.next <= now)

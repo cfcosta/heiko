@@ -36,7 +36,7 @@
 //! parse, approving an entry other than the one the page showed.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -234,6 +234,7 @@ impl Host {
             return;
         }
         watched.push(Arc::downgrade(connection));
+        drop(watched);
         let mut changes = connection.watch();
         self.runtime.spawn(async move {
             while changes.changed().await.is_ok() {
@@ -320,13 +321,27 @@ impl Host {
         self.load_async(scope, settings).await.sources
     }
 
+    /// Snapshots the shared pool's connections once so callers inspecting
+    /// multiple servers do not re-lock the shared pool per server.
+    fn shared_snapshot(&self) -> HashMap<String, Arc<Connection>> {
+        self.shared
+            .connections()
+            .into_iter()
+            .map(|connection| (connection.name().to_owned(), connection))
+            .collect()
+    }
+
     /// Whether the scope's server runs in the shared pool: it is the
     /// user's, does not run per repository, and is the same as the
     /// shared pool's.
-    fn shares(&self, origin: Origin, server: &ServerConfig) -> bool {
+    fn shares_in(
+        shared: &HashMap<String, Arc<Connection>>,
+        origin: Origin,
+        server: &ServerConfig,
+    ) -> bool {
         origin != Origin::Repo
             && !server.per_repo()
-            && self.shared.get(&server.name).is_some_and(|shared| {
+            && shared.get(&server.name).is_some_and(|shared| {
                 shared.origin() == origin && shared.config() == server
             })
     }
@@ -421,8 +436,9 @@ impl Host {
                 }
             }
         }
+        let shared_connections = self.shared_snapshot();
         let shared = |origin: Origin, server: &ServerConfig| {
-            !isolated && self.shares(origin, server)
+            !isolated && Self::shares_in(&shared_connections, origin, server)
         };
         let servers = &loaded.sources.servers;
         let own: Vec<(Origin, ServerConfig)> = servers
@@ -437,7 +453,7 @@ impl Host {
         let connections: Vec<Arc<Connection>> = servers
             .iter()
             .filter_map(|(origin, server)| match shared(*origin, server) {
-                true => self.shared.get(&server.name),
+                true => shared_connections.get(&server.name).cloned(),
                 false => pool.get(&server.name),
             })
             .collect();
@@ -446,10 +462,6 @@ impl Host {
             loaded.sources.errors.clone(),
             loaded.sources.pending.clone(),
         );
-        for connection in plugin.connections() {
-            self.watch(connection);
-            connection.start();
-        }
         scopes.insert(
             scope,
             Built {
@@ -458,6 +470,11 @@ impl Host {
                 pool,
             },
         );
+        drop(scopes);
+        for connection in plugin.connections() {
+            self.watch(connection);
+            connection.start();
+        }
         Some(plugin)
     }
 
@@ -521,10 +538,13 @@ impl Host {
         let built = self.fresh(scope, &loaded, false, None);
         let started = built.is_some();
         let sources = &loaded.sources;
+        let shared_connections = self.shared_snapshot();
         let shared: BTreeSet<String> = sources
             .servers
             .iter()
-            .filter(|(origin, server)| self.shares(*origin, server))
+            .filter(|(origin, server)| {
+                Self::shares_in(&shared_connections, *origin, server)
+            })
             .map(|(_, server)| server.name.clone())
             .collect();
         // Before the scope is built, the shared servers that started for
@@ -533,7 +553,7 @@ impl Host {
             McpPlugin::from_connections(
                 shared
                     .iter()
-                    .filter_map(|name| self.shared.get(name))
+                    .filter_map(|name| shared_connections.get(name).cloned())
                     .filter(|connection| connection.started())
                     .collect(),
                 Vec::new(),

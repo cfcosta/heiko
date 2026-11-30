@@ -72,7 +72,7 @@ impl Agents {
     /// questions waiting for an answer, and its notes not dismissed,
     /// oldest first.
     pub async fn waiting(&self, agent: &str) -> Vec<Notice> {
-        self.with_kept(agent, |kept| kept.notices.clone()).await
+        self.read_kept(agent, |kept| kept.notices.clone()).await
     }
 
     /// The id of `agent`'s question `question`, if the same one waits

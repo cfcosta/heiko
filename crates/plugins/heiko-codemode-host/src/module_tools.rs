@@ -445,6 +445,19 @@ impl AgentTool for ModuleTool {
                 )?;
                 let name = field(&args, "name")?;
                 let version = field(&args, "version")?;
+                let preview_records =
+                    plugin.records().await.map_err(ToolError::other)?;
+                let preview_scratch = modules::fold(&preview_records);
+                let preview_root =
+                    definition(&preview_scratch, name, Some(version))?.clone();
+                let compile_name = preview_root.name().to_owned();
+                let compile_version = preview_root.version().to_owned();
+                let compile_source = preview_root.source().to_owned();
+                tokio::task::spawn_blocking(move || {
+                    compile(&compile_name, &compile_version, &compile_source)
+                })
+                .await
+                .map_err(|error| ToolError::from(error.to_string()))??;
                 let _guard = self.writes.lock().await;
                 let records =
                     plugin.records().await.map_err(ToolError::other)?;
@@ -457,7 +470,6 @@ impl AgentTool for ModuleTool {
                 let pin = modules::pin_for_run(&records, &plugin.run.0)
                     .map_err(ToolError::from)?
                     .ok_or("repository pin is missing for this run")?;
-                compile(root.name(), root.version(), root.source())?;
                 let request = promotion::Request::capture(
                     &plugin.run.0,
                     scope,

@@ -422,8 +422,7 @@ async fn report(
     let mut seq = 0u64;
     let mut cancelled = false;
     loop {
-        if process.ready() {
-            let read = process.read();
+        if let Some(read) = process.try_read() {
             let fresh_raw = read.raw.clone();
             seen.merge(read);
             if !fresh_raw.is_empty() {

@@ -108,21 +108,31 @@ impl HostHalf for DecideHost {
 
     async fn data(&self, host: &Host, cx: &HostCx) -> Data {
         let keyed = cx.services.get::<Upstream>().is_some() || host.keyed();
-        let meter = host.meter.lock().expect("not poisoned").clone();
-        Data {
-            keyed,
-            stats: keyed.then(|| Stats {
-                model: meter
-                    .model
-                    .clone()
-                    .unwrap_or_else(|| DEFAULT_MODEL.into()),
-                requests: meter.requests,
-                input_tokens: meter.input_tokens,
-                spent: meter.spent,
-                latency_p50_ms: meter.latency_p50_ms(),
-                failed: meter.failed,
-            }),
-        }
+        let stats = keyed.then(|| {
+            let (model, requests, input_tokens, spent, failed, mut latencies) = {
+                let meter = host.meter.lock().expect("not poisoned");
+                (
+                    meter.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into()),
+                    meter.requests,
+                    meter.input_tokens,
+                    meter.spent,
+                    meter.failed,
+                    meter.latencies_snapshot(),
+                )
+            };
+            latencies.sort_unstable();
+            let latency_p50_ms =
+                latencies.get(latencies.len() / 2).copied().unwrap_or_default();
+            Stats {
+                model,
+                requests,
+                input_tokens,
+                spent,
+                latency_p50_ms,
+                failed,
+            }
+        });
+        Data { keyed, stats }
     }
 
     fn provide(&self, host: &Host, services: &mut Provide<'_>) {

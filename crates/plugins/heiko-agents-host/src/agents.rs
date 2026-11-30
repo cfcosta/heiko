@@ -101,26 +101,31 @@ pub(crate) fn local_week(
 
 /// Aborts tracked background tasks when the owning host drops.
 #[derive(Default)]
-struct BackgroundTasks(std::sync::Mutex<Vec<tokio::task::AbortHandle>>);
+struct BackgroundTasks(std::sync::OnceLock<[tokio::task::AbortHandle; 2]>);
 
 impl BackgroundTasks {
-    fn push(&self, handle: tokio::task::AbortHandle) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(handle);
+    fn set(&self, handles: [tokio::task::AbortHandle; 2]) {
+        let _ = self.0.set(handles);
     }
 }
 
 impl Drop for BackgroundTasks {
     fn drop(&mut self) {
-        for handle in std::mem::take(
-            &mut *self.0.lock().unwrap_or_else(|e| e.into_inner()),
-        ) {
-            handle.abort();
+        if let Some(handles) = self.0.get_mut() {
+            for handle in handles {
+                handle.abort();
+            }
         }
     }
 }
+
+struct AgentKept {
+    kept: Kept,
+    /// Whether changes wait to be written ([`Agents::with_kept_soon`]).
+    unsaved: bool,
+}
+
+type KeptSlot = Arc<Mutex<Option<AgentKept>>>;
 
 /// heiko-agents on the host. Clones share it.
 #[derive(Clone)]
@@ -145,11 +150,9 @@ struct Inner {
     env: Arc<dyn Env>,
     clock: Arc<dyn Clock>,
     store: Store,
-    /// What is kept of each agent, read from its file the first time.
-    kept: Mutex<BTreeMap<String, Kept>>,
-    /// The agents whose kept changes wait to be written
-    /// ([`Agents::with_kept_soon`]).
-    unsaved: std::sync::Mutex<BTreeSet<String>>,
+    /// What is kept of each agent, sharded per agent so one agent's disk I/O
+    /// never blocks another agent's ticks, streams, or overview reads.
+    kept: std::sync::Mutex<BTreeMap<String, KeptSlot>>,
     /// The tokens each agent used today, as last counted, and when.
     used: std::sync::Mutex<BTreeMap<String, (u64, i64)>>,
     /// What the registry tells agents: their versions that failed.
@@ -209,8 +212,10 @@ impl PluginHost for Agents {
                 tokio::time::sleep(TICK).await;
             }
         });
-        agents.0.background.push(watcher_task.abort_handle());
-        agents.0.background.push(ticker_task.abort_handle());
+        agents
+            .0
+            .background
+            .set([watcher_task.abort_handle(), ticker_task.abort_handle()]);
         Ok(agents)
     }
 }
@@ -320,8 +325,7 @@ impl Agents {
             env,
             clock,
             store: Store::at(dir.join("agents")),
-            kept: Mutex::default(),
-            unsaved: std::sync::Mutex::default(),
+            kept: std::sync::Mutex::default(),
             used: std::sync::Mutex::default(),
             told: std::sync::Mutex::new(told),
             polling: std::sync::Mutex::default(),
@@ -391,7 +395,10 @@ impl Agents {
             changed = true;
         }
         // Let go of the polls that ended.
-        while self.0.tasks.lock().await.try_join_next().is_some() {}
+        {
+            let mut tasks = self.0.tasks.lock().await;
+            while tasks.try_join_next().is_some() {}
+        }
         let (mut streams, mut watches) = (Vec::new(), Vec::new());
         for (name, read) in self.0.registry.agents().await {
             streams.push((name.clone(), streams::declared(&read)));
@@ -419,6 +426,38 @@ impl Agents {
         }
     }
 
+    fn kept_slot(&self, agent: &str) -> KeptSlot {
+        self.0
+            .kept
+            .lock()
+            .expect("not poisoned")
+            .entry(agent.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Reads what is kept of `agent` without cloning for change detection or
+    /// writing to disk.
+    pub(crate) async fn read_kept<T>(
+        &self,
+        agent: &str,
+        read: impl FnOnce(&Kept) -> T,
+    ) -> T {
+        let slot = self.kept_slot(agent);
+        let mut guard = slot.lock().await;
+        let state = match &*guard {
+            Some(state) => state,
+            None => {
+                let kept = self.0.store.load(agent).await;
+                guard.insert(AgentKept {
+                    kept,
+                    unsaved: false,
+                })
+            }
+        };
+        read(&state.kept)
+    }
+
     /// Runs `change` on what is kept of `agent`, read the first time,
     /// and keeps what it leaves.
     async fn with_kept<T>(
@@ -426,18 +465,24 @@ impl Agents {
         agent: &str,
         change: impl FnOnce(&mut Kept) -> T,
     ) -> T {
-        let mut all = self.0.kept.lock().await;
-        if !all.contains_key(agent) {
-            let kept = self.0.store.load(agent).await;
-            all.insert(agent.to_owned(), kept);
-        }
-        let kept = all.get_mut(agent).expect("just read");
-        let before = kept.clone();
-        let answer = change(kept);
-        if *kept != before {
+        let slot = self.kept_slot(agent);
+        let mut guard = slot.lock().await;
+        let state = match &mut *guard {
+            Some(state) => state,
+            None => {
+                let kept = self.0.store.load(agent).await;
+                guard.insert(AgentKept {
+                    kept,
+                    unsaved: false,
+                })
+            }
+        };
+        let before = state.kept.clone();
+        let answer = change(&mut state.kept);
+        if state.kept != before {
             // Written whole: what waited to be written goes with it.
-            self.0.unsaved.lock().expect("not poisoned").remove(agent);
-            if let Err(error) = self.0.store.save(agent, kept).await {
+            state.unsaved = false;
+            if let Err(error) = self.0.store.save(agent, &state.kept).await {
                 eprintln!("{NAME}: cannot keep {agent}'s events: {error:#}");
             }
         }
@@ -454,22 +499,26 @@ impl Agents {
         agent: &str,
         change: impl FnOnce(&mut Kept) -> T,
     ) -> T {
-        let mut all = self.0.kept.lock().await;
-        if !all.contains_key(agent) {
-            let kept = self.0.store.load(agent).await;
-            all.insert(agent.to_owned(), kept);
+        let slot = self.kept_slot(agent);
+        let mut guard = slot.lock().await;
+        let state = match &mut *guard {
+            Some(state) => state,
+            None => {
+                let kept = self.0.store.load(agent).await;
+                guard.insert(AgentKept {
+                    kept,
+                    unsaved: false,
+                })
+            }
+        };
+        let before = state.kept.clone();
+        let answer = change(&mut state.kept);
+        let schedule = state.kept != before && !state.unsaved;
+        if schedule {
+            state.unsaved = true;
         }
-        let kept = all.get_mut(agent).expect("just read");
-        let before = kept.clone();
-        let answer = change(kept);
-        if *kept != before
-            && self
-                .0
-                .unsaved
-                .lock()
-                .expect("not poisoned")
-                .insert(agent.to_owned())
-        {
+        drop(guard);
+        if schedule {
             let (agents, agent) = (self.clone(), agent.to_owned());
             tokio::spawn(async move {
                 tokio::time::sleep(SAVE_SOON).await;
@@ -481,28 +530,35 @@ impl Agents {
 
     /// Writes what is kept of `agent`, if changes wait to be written.
     async fn save_unsaved(&self, agent: &str) {
-        let all = self.0.kept.lock().await;
-        let waiting =
-            self.0.unsaved.lock().expect("not poisoned").remove(agent);
-        if waiting
-            && let Some(kept) = all.get(agent)
-            && let Err(error) = self.0.store.save(agent, kept).await
+        let slot = {
+            let kept = self.0.kept.lock().expect("not poisoned");
+            let Some(slot) = kept.get(agent).cloned() else {
+                return;
+            };
+            slot
+        };
+        let mut guard = slot.lock().await;
+        if let Some(state) = guard.as_mut()
+            && state.unsaved
         {
-            eprintln!("{NAME}: cannot keep {agent}'s events: {error:#}");
+            state.unsaved = false;
+            if let Err(error) = self.0.store.save(agent, &state.kept).await {
+                eprintln!("{NAME}: cannot keep {agent}'s events: {error:#}");
+            }
         }
     }
 
     /// Writes every change that waits to be written, now.
     pub async fn flush(&self) {
-        let waiting: Vec<String> = self
+        let names: Vec<String> = self
             .0
-            .unsaved
+            .kept
             .lock()
             .expect("not poisoned")
-            .iter()
+            .keys()
             .cloned()
             .collect();
-        for agent in waiting {
+        for agent in names {
             self.save_unsaved(&agent).await;
         }
     }
@@ -747,15 +803,24 @@ impl Agents {
                 (kept.polls != before, due)
             })
             .await;
-        for (trigger, kind, every) in due {
-            let key = (agent.to_owned(), trigger.clone());
-            if !self.0.polling.lock().expect("not poisoned").insert(key) {
-                continue;
+        if !due.is_empty() {
+            let to_spawn: Vec<_> = {
+                let mut polling = self.0.polling.lock().expect("not poisoned");
+                due.into_iter()
+                    .filter(|(trigger, ..)| {
+                        polling.insert((agent.to_owned(), trigger.clone()))
+                    })
+                    .collect()
+            };
+            if !to_spawn.is_empty() {
+                let mut tasks = self.0.tasks.lock().await;
+                for (trigger, kind, every) in to_spawn {
+                    let (agents, agent) = (self.clone(), agent.to_owned());
+                    tasks.spawn(async move {
+                        agents.run_poll(&agent, &trigger, &kind, every).await;
+                    });
+                }
             }
-            let (agents, agent) = (self.clone(), agent.to_owned());
-            self.0.tasks.lock().await.spawn(async move {
-                agents.run_poll(&agent, &trigger, &kind, every).await;
-            });
         }
         changed
     }
@@ -927,7 +992,7 @@ impl Agents {
     /// if it may take one now. Whether anything changed.
     async fn deliver(&self, agent: &str, now: i64) -> bool {
         let queued = self
-            .with_kept(agent, |kept| {
+            .read_kept(agent, |kept| {
                 (!kept.queue.is_empty()).then(|| {
                     (
                         kept.paused,
@@ -983,7 +1048,7 @@ impl Agents {
         if !decision.deliver {
             return false;
         }
-        let batch = self.with_kept(agent, |kept| kept.queue.clone()).await;
+        let batch = self.read_kept(agent, |kept| kept.queue.clone()).await;
         let events = self
             .keep_large(agent, batch.clone(), conversations.as_ref())
             .await;
@@ -1058,7 +1123,7 @@ impl Agents {
         let mut agents = Vec::new();
         for (name, read) in self.0.registry.agents().await {
             let settings = self.0.env.settings(&name);
-            let kept = self.with_kept(&name, |kept| kept.clone()).await;
+            let kept = self.read_kept(&name, |kept| kept.clone()).await;
             // Names only: the values stay in its store.
             let stored =
                 self.0.env.secrets(&name).names().await.unwrap_or_else(

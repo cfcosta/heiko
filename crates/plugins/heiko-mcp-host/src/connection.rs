@@ -383,6 +383,10 @@ struct Inner {
     /// The protocol version of the last session.
     protocol: Option<String>,
     phase: phase::Phase,
+    /// Why it waits for a sign-in, and the sign-in it last connected
+    /// under ([`TokenStore::fingerprint`]).
+    auth_need: Option<AuthNeed>,
+    auth_fingerprint: Option<String>,
 }
 
 /// What a connect lists: tools always, resources, templates and prompts
@@ -427,9 +431,6 @@ pub struct Connection {
     generation: AtomicU64,
     /// Whether it ever started connecting.
     started: AtomicBool,
-    /// Why it waits for a sign-in, and the sign-in it last connected
-    /// under ([`TokenStore::fingerprint`]).
-    auth: Mutex<(Option<AuthNeed>, Option<String>)>,
     /// Bumped whenever anything [`Self::watch`] reports changes.
     revision: watch::Sender<u64>,
     /// The resources watched, by URI: one subscription each, however
@@ -509,7 +510,6 @@ impl Connection {
             }),
             generation: AtomicU64::new(0),
             started: AtomicBool::new(false),
-            auth: Mutex::default(),
             revision: watch::channel(0).0,
             watched: Mutex::default(),
             subscribing: tokio::sync::Mutex::default(),
@@ -526,7 +526,13 @@ impl Connection {
     /// Why it waits for a sign-in, while it does.
     pub fn auth_need(&self) -> Option<AuthNeed> {
         (self.status().state == State::NeedsAuth)
-            .then(|| self.auth.lock().expect("auth lock").0.clone())
+            .then(|| {
+                self.inner
+                    .lock()
+                    .expect("connection lock")
+                    .auth_need
+                    .clone()
+            })
             .flatten()
     }
 
@@ -568,7 +574,7 @@ impl Connection {
             return false;
         };
         let now = store.fingerprint_async(&key).await;
-        self.auth.lock().expect("auth lock").1 != now
+        self.inner.lock().expect("connection lock").auth_fingerprint != now
     }
 
     /// Drops the session, if any, and connects again: after a sign-in
@@ -737,7 +743,7 @@ impl Connection {
         }
         self.started.store(true, Ordering::SeqCst);
         self.set_status(inner, State::Connecting, None);
-        self.auth.lock().expect("auth lock").0 = None;
+        inner.auth_need = None;
         true
     }
 
@@ -749,7 +755,7 @@ impl Connection {
                 Some((store, key)) => store.fingerprint_async(&key).await,
                 None => None,
             };
-            self.auth.lock().expect("auth lock").1 = seen;
+            self.inner.lock().expect("connection lock").auth_fingerprint = seen;
             let outcome = tokio::time::timeout(CONNECT_TIMEOUT, self.open())
                 .await
                 .unwrap_or_else(|_| {
@@ -804,7 +810,7 @@ impl Connection {
             }
             Err((_, Some(need))) => {
                 let message = need.message();
-                self.auth.lock().expect("auth lock").0 = Some(need);
+                inner.auth_need = Some(need);
                 self.set_status(&inner, State::NeedsAuth, Some(message));
             }
         }
@@ -1169,7 +1175,7 @@ impl Connection {
                     "MCP server {server} closed the connection"
                 )));
             }
-            self.watched.lock().expect("watch lock").insert(
+            let replaced = self.watched.lock().expect("watch lock").insert(
                 uri.to_owned(),
                 Watched {
                     session,
@@ -1177,6 +1183,7 @@ impl Connection {
                     watchers: BTreeMap::from([(id, sender)]),
                 },
             );
+            drop(replaced);
         }
         Ok(ResourceWatch::new(
             updates,
@@ -1207,13 +1214,20 @@ impl Connection {
 
     /// Ends the watch `id` of `uri`; the last one unsubscribes.
     fn unwatch(&self, uri: &str, id: u64) {
-        let mut watched = self.watched.lock().expect("watch lock");
-        if let Some(entry) = watched.get_mut(uri) {
-            entry.watchers.remove(&id);
-            if entry.watchers.is_empty() {
-                watched.remove(uri);
+        let removed = {
+            let mut watched = self.watched.lock().expect("watch lock");
+            if let Some(entry) = watched.get_mut(uri) {
+                entry.watchers.remove(&id);
+                if entry.watchers.is_empty() {
+                    watched.remove(uri)
+                } else {
+                    None
+                }
+            } else {
+                None
             }
-        }
+        };
+        drop(removed);
     }
 
     /// Waits until the connection is not connecting, or `cancel`.
@@ -1229,11 +1243,21 @@ impl Connection {
     /// connects again.
     pub(crate) fn lost(&self, session: &Arc<Session>) {
         // Its subscriptions went with it: their watches end, and watch
-        // again on a new one.
-        self.watched
-            .lock()
-            .expect("watch lock")
-            .retain(|_, watched| !Arc::ptr_eq(&watched.session, session));
+        // again on a new one. Drop them outside `watched` so
+        // `ResourceSub::drop` does not run while holding the map lock.
+        let dropped: Vec<Watched> = {
+            let mut watched = self.watched.lock().expect("watch lock");
+            let stale: Vec<String> = watched
+                .iter()
+                .filter(|(_, w)| Arc::ptr_eq(&w.session, session))
+                .map(|(uri, _)| uri.clone())
+                .collect();
+            stale
+                .into_iter()
+                .filter_map(|uri| watched.remove(&uri))
+                .collect()
+        };
+        drop(dropped);
         let mut inner = self.inner.lock().expect("connection lock");
         if inner
             .session
@@ -1253,7 +1277,9 @@ impl Connection {
 
     /// Closes the connection for good.
     pub async fn shutdown(&self) {
-        self.watched.lock().expect("watch lock").clear();
+        let dropped =
+            std::mem::take(&mut *self.watched.lock().expect("watch lock"));
+        drop(dropped);
         let session = {
             let mut inner = self.inner.lock().expect("connection lock");
             inner.phase.take(phase::Input::Close);

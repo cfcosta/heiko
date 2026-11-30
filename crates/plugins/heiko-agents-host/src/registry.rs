@@ -27,7 +27,6 @@ use heiko_ui_plugin::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::{AGENT, clock::Clock};
@@ -127,7 +126,7 @@ struct Shared {
     policy: std::sync::OnceLock<Arc<dyn AgentPolicy>>,
     clock: Arc<dyn Clock>,
     agents: std::sync::RwLock<BTreeMap<String, Read>>,
-    repos: Mutex<BTreeMap<String, Arc<dyn Repository>>>,
+    repos: std::sync::Mutex<BTreeMap<String, Arc<dyn Repository>>>,
     /// Asks the interface to draw the catalog again.
     refresh: Box<dyn Fn() + Send + Sync>,
     /// Tells an agent a version of it failed: an event for its queue.
@@ -168,7 +167,7 @@ impl Registry {
             policy: std::sync::OnceLock::new(),
             clock,
             agents: std::sync::RwLock::default(),
-            repos: Mutex::default(),
+            repos: std::sync::Mutex::default(),
             refresh: Box::new(refresh),
             failed: Box::new(failed),
         }))
@@ -235,7 +234,7 @@ impl Registry {
         self.0
             .repos
             .lock()
-            .await
+            .expect("not poisoned")
             .retain(|name, _| names.contains(name));
         let mut changed = !gone.is_empty();
         for name in names {
@@ -264,17 +263,23 @@ impl Registry {
 
     /// `name`'s repository, opened once it exists.
     async fn repo(&self, name: &str) -> Option<Arc<dyn Repository>> {
-        let mut repos = self.0.repos.lock().await;
-        if let Some(repo) = repos.get(name) {
-            return Some(repo.clone());
+        if let Some(repo) =
+            self.0.repos.lock().expect("not poisoned").get(name).cloned()
+        {
+            return Some(repo);
         }
         let vcs = self.0.vcs.get()?;
         let repo = vcs
             .open(&self.0.root.join(name), Open::Existing)
             .await
             .ok()?;
-        repos.insert(name.to_owned(), repo.clone());
-        Some(repo)
+        let mut repos = self.0.repos.lock().expect("not poisoned");
+        Some(
+            repos
+                .entry(name.to_owned())
+                .or_insert_with(|| repo)
+                .clone(),
+        )
     }
 
     /// Loads and tests `name` at `trunk`, makes it live if it passes,
