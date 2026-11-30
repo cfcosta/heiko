@@ -264,24 +264,27 @@ return heiko.plugin({
 	continues = 20,
 
 	-- As a message comes in: a `/goal` sets or clears the goal, and the
-	-- model is told.
+	-- model is told. When no goal is active and no `/goal` was sent, avoid
+	-- dirtying the model so idle runs write no goal records.
 	start = function(plan, model, env)
+		local checks = env.run.decide == true and env.run.kind ~= "sub_agent"
+		local raw_input = heiko.values.opt(plan.input)
+		local command = (checks and type(raw_input) == "string") and goal.parse(raw_input) or nil
+		if model.goal == nil and command == nil then
+			local kept_checks = checks and true or nil
+			if model.checks ~= kept_checks then
+				model.checks = kept_checks
+			end
+			return nil
+		end
 		local state = goal.state(model)
-		state.checks = env.run.decide == true and env.run.kind ~= "sub_agent"
+		state.checks = checks
 		state.live = env.run.id
 		state.evidence = array({})
 		-- The tokens runs used that no check counted yet go on counting:
 		-- a run whose stop went unchecked still spent them.
 		state.unchecked = state.unchecked or 0
 		state.turn = 0
-		if not state.checks then
-			return nil
-		end
-		local raw_input = heiko.values.opt(plan.input)
-		if type(raw_input) ~= "string" then
-			return nil
-		end
-		local command = goal.parse(raw_input)
 		if command == nil then
 			return nil
 		end
@@ -298,6 +301,9 @@ return heiko.plugin({
 
 	-- The latest tool results, for the decider.
 	after_tool_result = function(result, model)
+		if model.goal == nil then
+			return nil
+		end
 		local state = goal.state(model)
 		state.evidence = state.evidence or array({})
 		table.insert(state.evidence, {
@@ -312,6 +318,9 @@ return heiko.plugin({
 
 	-- The tokens each turn used count toward the goal.
 	turn_end = function(turn, model)
+		if model.goal == nil then
+			return nil
+		end
 		local state = goal.state(model)
 		state.turn = turn.turn
 		state.unchecked = (state.unchecked or 0) + (turn.tokens or 0)
@@ -382,6 +391,9 @@ return heiko.plugin({
 	end,
 
 	run_end = function(_, model)
+		if model.goal == nil and model.live == nil and model.evidence == nil then
+			return nil
+		end
 		local state = goal.state(model)
 		state.live = nil
 		state.evidence = nil
@@ -468,6 +480,10 @@ return heiko.plugin({
 				if env.run.live then
 					-- A run going on takes it at its next stop, and the model
 					-- is told.
+					state.live = env.run.id
+					state.evidence = state.evidence or array({})
+					state.unchecked = state.unchecked or 0
+					state.turn = state.turn or 0
 					goal.set(state, condition, continuations, budget)
 					local input = goal.set_input(condition)
 					say(state, input, { goal = condition })
@@ -499,6 +515,9 @@ return heiko.plugin({
 		end
 		local g = state.goal
 		if g == nil then
+			if next(notes) == nil and next(messages) == nil then
+				return {}
+			end
 			return { notes = notes, messages = messages }
 		end
 		local line = "goal · " .. g.condition
