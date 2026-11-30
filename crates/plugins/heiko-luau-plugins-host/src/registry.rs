@@ -109,6 +109,9 @@ struct Shared {
     /// The person's skills folder, as the host has it (`uses.files`'
     /// `skills`, ADR 0050 gap K).
     skills: Option<PathBuf>,
+    /// Override for the person's home folder (`~/` paths in `uses.files`),
+    /// when configured on the host (e.g. `HostConfig.home`).
+    home: Option<PathBuf>,
     /// heiko's directory for each repository, by name, as the host last
     /// listed them (`uses.files`' `repository`, ADR 0050, gap L).
     repositories: std::sync::RwLock<Vec<(String, PathBuf)>>,
@@ -286,6 +289,8 @@ impl PluginHost for Registry {
                 .get::<heiko_ui_plugin::SkillsDir>()
                 .map(|dir| dir.0.clone()),
         );
+        let registry =
+            registry.with_home(cx.home().map(std::path::Path::to_path_buf));
         let registry = match cx.services.get::<Arc<dyn Vcs>>().cloned() {
             Some(vcs) => registry.with_vcs(vcs),
             None => registry,
@@ -330,6 +335,7 @@ impl Registry {
             stores: Arc::new(crate::store::Stores::memory()),
             blobs: std::env::temp_dir().join("heiko-luau-blobs"),
             skills: None,
+            home: None,
             repositories: Default::default(),
             listed: Default::default(),
             allows: crate::chats::Allows::default(),
@@ -404,6 +410,7 @@ impl Registry {
                 .writing(&declaration.uses.writes)
                 .with_package(crate::runtime::package_dir(&declaration.name))
                 .with_skills(self.0.skills.clone())
+                .with_home(self.0.home.clone())
                 .with_repository(repository)
                 .with_repositories(known)
                 .with_listed(&self.0.listed.read().expect("not poisoned")),
@@ -453,6 +460,19 @@ impl Registry {
             skills: dir,
             ..shared
         }))
+    }
+
+    pub fn with_home(self, dir: Option<PathBuf>) -> Self {
+        let shared = Arc::into_inner(self.0)
+            .expect("the home folder is given before the registry is shared");
+        Self(Arc::new(Shared {
+            home: dir,
+            ..shared
+        }))
+    }
+
+    pub fn home(&self) -> Option<PathBuf> {
+        self.0.home.clone()
     }
 
     pub fn with_blobs(self, dir: PathBuf) -> Self {
@@ -781,6 +801,7 @@ impl Registry {
         let declaration = &active.loaded.declaration;
         let files = self.files_for(declaration, None).unwrap_or_else(|| {
             crate::files::Files::new(&declaration.uses.files, None, None)
+                .with_home(self.0.home.clone())
         });
         let context = self.app_context(active).await;
         let reach = self.reach(active, None, None, None);

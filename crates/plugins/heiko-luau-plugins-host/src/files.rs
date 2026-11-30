@@ -91,6 +91,15 @@ impl Files {
         self
     }
 
+    /// With the person's home folder at `dir` (overriding `$HOME` for `~/`
+    /// paths in `uses.files` when `Some`).
+    pub fn with_home(mut self, dir: Option<PathBuf>) -> Self {
+        if let Some(dir) = dir {
+            self.home = Some(dir);
+        }
+        self
+    }
+
     /// With the plugin's own package at `dir` (`uses.files`' `package`).
     pub fn with_package(mut self, dir: Option<PathBuf>) -> Self {
         self.package = dir;

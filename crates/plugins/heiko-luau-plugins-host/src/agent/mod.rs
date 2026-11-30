@@ -111,6 +111,8 @@ struct Inner {
     /// The person's skills folder, as the host has it (`uses.files`'
     /// `skills`).
     skills: Option<std::path::PathBuf>,
+    /// Override for the person's home folder (`~/` paths in `uses.files`).
+    home: Option<std::path::PathBuf>,
     /// heiko's directory for the run's repository, and heiko's data folder
     /// when it is not the app's (`uses.files`' `repository` and `data`,
     /// ADR 0050, gap L).
@@ -212,6 +214,7 @@ impl LuauPlugins {
             workspace: None,
             blobs: None,
             skills: None,
+            home: None,
             repository: None,
             data: None,
             commit: Default::default(),
@@ -256,6 +259,14 @@ impl LuauPlugins {
         Arc::get_mut(&mut self.0)
             .expect("the skills folder is given before the plugins are shared")
             .skills = dir;
+        self
+    }
+
+    /// Override for the person's home folder (`~/` paths in `uses.files`).
+    pub fn with_home(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("the home folder is given before the plugins are shared")
+            .home = dir;
         self
     }
 
@@ -318,6 +329,7 @@ impl LuauPlugins {
             workspace: None,
             blobs: None,
             skills: None,
+            home: None,
             repository: None,
             data: None,
             commit: Default::default(),

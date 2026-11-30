@@ -218,11 +218,19 @@ impl HostHalf for LuauPluginsHost {
             .services
             .get::<heiko_ui_plugin::WorkspaceDir>()
             .map_or_else(|| run.repo.checkout.clone(), |dir| dir.0.clone());
-        let luau = luau.with_files(Some(workspace), host.blobs()).with_skills(
-            run.services
-                .get::<heiko_ui_plugin::SkillsDir>()
-                .map(|dir| dir.0.clone()),
-        );
+        let luau = luau
+            .with_files(Some(workspace), host.blobs())
+            .with_skills(
+                run.services
+                    .get::<heiko_ui_plugin::SkillsDir>()
+                    .map(|dir| dir.0.clone()),
+            )
+            .with_home(
+                run.services
+                    .get::<heiko_ui_plugin::HomeDir>()
+                    .map(|dir| dir.0.clone())
+                    .or_else(|| host.home()),
+            );
         // What their tools ask the person, carried out once allowed.
         let luau = luau.with_dispatch(crate::agent::Dispatch {
             allows: host.allows(),
@@ -276,6 +284,14 @@ impl HostHalf for LuauPluginsHost {
         let conversations = cx.conversations();
         let refresh = cx.refresher();
         let task = cx.runtime.spawn(async move {
+            struct CancelOnDrop(tokio_util::sync::CancellationToken);
+            impl Drop for CancelOnDrop {
+                fn drop(&mut self) {
+                    self.0.cancel();
+                }
+            }
+            let shutdown = tokio_util::sync::CancellationToken::new();
+            let _cancel_on_drop = CancelOnDrop(shutdown.clone());
             let mut ran = std::collections::HashMap::new();
             let ticks = std::sync::Arc::new(crate::jobs::Ticks::default());
             // The ticks going: one still going waits for its next turn.
@@ -328,6 +344,7 @@ impl HostHalf for LuauPluginsHost {
                         let going = going.clone();
                         let fail_backoff = fail_backoff.clone();
                         let refresh = refresh.clone();
+                        let cancel = shutdown.child_token();
                         tokio::spawn(async move {
                             struct GoingGuard {
                                 going: std::sync::Arc<
@@ -356,7 +373,7 @@ impl HostHalf for LuauPluginsHost {
                                 &dir,
                                 &ticks,
                                 reach,
-                                tokio_util::sync::CancellationToken::new(),
+                                cancel,
                             )
                             .await
                             {

@@ -87,6 +87,7 @@ impl Inner {
         .writing(&uses.writes)
         .with_package(crate::runtime::package_dir(name))
         .with_skills(self.skills.clone())
+        .with_home(self.home.clone())
         .with_repository(self.repository.clone());
         Some(Arc::new(match &self.data {
             Some(data) => files.with_data(data.clone()),
