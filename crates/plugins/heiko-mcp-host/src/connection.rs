@@ -573,7 +573,7 @@ impl Connection {
         let Some((store, key)) = self.oauth() else {
             return false;
         };
-        let now = store.fingerprint_async(&key).await;
+        let now = store.fingerprint(&key).await;
         self.inner.lock().expect("connection lock").auth_fingerprint != now
     }
 
@@ -752,7 +752,7 @@ impl Connection {
     async fn run_connect(self: Arc<Self>) {
         loop {
             let seen = match self.oauth() {
-                Some((store, key)) => store.fingerprint_async(&key).await,
+                Some((store, key)) => store.fingerprint(&key).await,
                 None => None,
             };
             self.inner.lock().expect("connection lock").auth_fingerprint = seen;

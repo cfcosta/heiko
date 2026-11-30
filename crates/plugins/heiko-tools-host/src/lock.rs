@@ -29,13 +29,9 @@ pub struct PathGuard {
     _guard: OwnedMutexGuard<()>,
 }
 
-/// The lock key for `path`: its canonical form, or `path` itself when it
-/// cannot be resolved (it does not exist yet).
-pub fn key(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-}
-
-async fn key_async(path: &Path) -> PathBuf {
+/// The key for `path`: its canonical path, or `path` itself when it does
+/// not exist yet.
+pub async fn key(path: &Path) -> PathBuf {
     tokio::fs::canonicalize(path)
         .await
         .unwrap_or_else(|_| path.to_owned())
@@ -44,7 +40,7 @@ async fn key_async(path: &Path) -> PathBuf {
 /// Waits for the lock of `path`, in the order callers reach the lock
 /// (tokio's mutex is fair).
 pub async fn lock(path: &Path) -> PathGuard {
-    lock_key(key_async(path).await).await
+    lock_key(key(path).await).await
 }
 
 /// Waits for the lock of an already-canonicalized `key`, in the order

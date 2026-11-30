@@ -97,7 +97,7 @@ pub async fn begin(
     let address =
         callback_address(oauth.callback_url.as_deref(), oauth.callback_port)?;
     let key = request.key();
-    let previous = store.get_async(&key).await.map_err(|error| {
+    let previous = store.get(&key).await.map_err(|error| {
         format!("cannot read {}: {error}", store.path().display())
     })?;
     let loopback = bind(&address, previous.as_ref(), oauth).await?;
@@ -277,6 +277,7 @@ impl SignIn {
             .map_err(auth)?;
         self.store
             .get(&self.key)
+            .await
             .map_err(|error| error.to_string())?
             .filter(Grant::is_signed_in)
             .ok_or_else(|| "the tokens were not saved".to_owned())
@@ -296,6 +297,7 @@ pub(crate) async fn authorization(
 ) -> Result<Option<AuthorizationManager>, String> {
     let Some(grant) = store
         .get(key)
+        .await
         .map_err(|error| {
             format!("cannot read {}: {error}", store.path().display())
         })?

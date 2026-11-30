@@ -83,12 +83,6 @@ impl Root {
             .unwrap_or_else(|_| normalize(&self.dir))
     }
 
-    async fn canonical_root_async(&self) -> PathBuf {
-        tokio::fs::canonicalize(&self.dir)
-            .await
-            .unwrap_or_else(|_| normalize(&self.dir))
-    }
-
     /// Whether `path` lies inside this root (checking symlinks on the
     /// deepest existing ancestor). Always `true` when unconfined.
     pub fn contains(&self, path: &Path) -> bool {
@@ -197,8 +191,8 @@ impl Root {
             .map_err(|()| format!("path is outside the workspace: {input}"))
     }
 
-    /// Async counterpart to [`Self::resolve_checked`], canonicalizing
-    /// through tokio's files without blocking a Tokio worker.
+    /// Async counterpart to [`Self::resolve_checked`], offloading symlink
+    /// canonicalization to `spawn_blocking` so it never blocks a Tokio worker.
     pub async fn resolve_checked_async(
         &self,
         input: &str,
@@ -206,82 +200,11 @@ impl Root {
         if !self.confined {
             return Ok(self.resolve(input));
         }
-        let cleaned = clean_input(input);
-        if cleaned == "~" || cleaned.starts_with("~/") {
-            return Err(format!("path is outside the workspace: {input}"));
-        }
-        let candidate = self.resolve(input);
-        self.check_confined_async(&candidate)
+        let root = self.clone();
+        let input = input.to_owned();
+        tokio::task::spawn_blocking(move || root.resolve_checked(&input))
             .await
-            .map_err(|()| format!("path is outside the workspace: {input}"))
-    }
-
-    async fn check_confined_async(
-        &self,
-        candidate: &Path,
-    ) -> Result<PathBuf, ()> {
-        let canon_root = self.canonical_root_async().await;
-        let lexical_root = normalize(&self.dir);
-        let mut current = candidate.to_owned();
-        for _ in 0..=MAX_SYMLINK_HOPS {
-            let lexical = normalize(&current);
-            if !lexical.starts_with(&lexical_root)
-                && !lexical.starts_with(&canon_root)
-            {
-                return Err(());
-            }
-            let mut probe = lexical.as_path();
-            let mut tail = Vec::new();
-            current = loop {
-                match tokio::fs::canonicalize(probe).await {
-                    Ok(canon) => {
-                        if !canon.starts_with(&canon_root) {
-                            return Err(());
-                        }
-                        let mut out = canon;
-                        for part in tail.into_iter().rev() {
-                            out.push(part);
-                        }
-                        return Ok(out);
-                    }
-                    Err(_) => {
-                        if let Ok(meta) =
-                            tokio::fs::symlink_metadata(probe).await
-                            && meta.file_type().is_symlink()
-                        {
-                            let parent = probe.parent().ok_or(())?;
-                            let canon_parent = tokio::fs::canonicalize(parent)
-                                .await
-                                .map_err(|_| ())?;
-                            if !canon_parent.starts_with(&canon_root) {
-                                return Err(());
-                            }
-                            let target = tokio::fs::read_link(probe)
-                                .await
-                                .map_err(|_| ())?;
-                            let mut next = if target.is_absolute() {
-                                target
-                            } else {
-                                canon_parent.join(target)
-                            };
-                            for part in tail.into_iter().rev() {
-                                next.push(part);
-                            }
-                            break next;
-                        }
-                        let Some(name) = probe.file_name() else {
-                            return Err(());
-                        };
-                        tail.push(name.to_os_string());
-                        let Some(parent) = probe.parent() else {
-                            return Err(());
-                        };
-                        probe = parent;
-                    }
-                }
-            };
-        }
-        Err(())
+            .map_err(|error| format!("path check failed: {error}"))?
     }
 
     /// [`Self::resolve_read`], rejecting any escape outside `self.dir`
@@ -294,18 +217,8 @@ impl Root {
         if resolved.exists() {
             return Ok(resolved);
         }
-        let text = resolved.to_string_lossy().into_owned();
-        let nfd: String = text.nfd().collect();
-        let candidates = [
-            am_pm_variant(&text),
-            nfd.clone(),
-            curly_variant(&text),
-            curly_variant(&nfd),
-        ];
-        Ok(candidates
+        Ok(screenshot_variants(&resolved)
             .into_iter()
-            .filter(|candidate| *candidate != text)
-            .map(PathBuf::from)
             .find_map(|candidate| {
                 let checked = self.check_confined(&candidate).ok()?;
                 checked.exists().then_some(checked)
@@ -335,21 +248,28 @@ impl Root {
         if resolved.exists() {
             return resolved;
         }
-        let text = resolved.to_string_lossy().into_owned();
-        let nfd: String = text.nfd().collect();
-        let candidates = [
-            am_pm_variant(&text),
-            nfd.clone(),
-            curly_variant(&text),
-            curly_variant(&nfd),
-        ];
-        candidates
+        screenshot_variants(&resolved)
             .into_iter()
-            .filter(|candidate| *candidate != text)
-            .map(PathBuf::from)
             .find(|candidate| candidate.exists())
             .unwrap_or(resolved)
     }
+}
+
+/// Alternate macOS screenshot filename variants for `resolved`, excluding
+/// candidates identical to `resolved`.
+fn screenshot_variants(resolved: &Path) -> Vec<PathBuf> {
+    let text = resolved.to_string_lossy().into_owned();
+    let nfd: String = text.nfd().collect();
+    [
+        am_pm_variant(&text),
+        nfd.clone(),
+        curly_variant(&text),
+        curly_variant(&nfd),
+    ]
+    .into_iter()
+    .filter(|candidate| *candidate != text)
+    .map(PathBuf::from)
+    .collect()
 }
 
 /// Normalizes unicode space variants and strips a leading `@` mention.

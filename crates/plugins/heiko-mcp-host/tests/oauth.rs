@@ -837,6 +837,7 @@ async fn a_token_about_to_expire_is_refreshed_first() {
                 grant
             })
         })
+        .await
         .unwrap();
     connection.connect();
     settle(&connection).await;
@@ -845,7 +846,7 @@ async fn a_token_about_to_expire_is_refreshed_first() {
     echo(&connection).await.unwrap();
     // The refresh saved new tokens under the same sign-in.
     let store = TokenStore::in_dir(dir.path());
-    let now = store.get(&first.key()).unwrap().unwrap();
+    let now = store.get(&first.key()).await.unwrap().unwrap();
     assert_ne!(now.tokens, first.tokens);
     assert_eq!(now.signed_in, first.signed_in);
     assert!(now.can_refresh(), "the refresh token is kept");
@@ -866,12 +867,12 @@ async fn signing_out_waits_for_a_sign_in_again() {
     // Another process signs out: the next use connects again, and the
     // server asks for a sign-in.
     let store = TokenStore::in_dir(dir.path());
-    assert!(store.sign_out(&grant.key()).unwrap());
+    assert!(store.sign_out(&grant.key()).await.unwrap());
     fake.revoke_access();
     let error = echo(&connection).await.unwrap_err();
     assert!(error.to_string().contains("sign in"), "{error}");
     assert_eq!(connection.status().state, State::NeedsAuth);
-    let kept = store.get(&grant.key()).unwrap().unwrap();
+    let kept = store.get(&grant.key()).await.unwrap().unwrap();
     assert!(!kept.is_signed_in());
     assert_eq!(kept.client_id, grant.client_id, "the client is kept");
 
@@ -1003,14 +1004,14 @@ async fn the_host_signs_in_and_out() {
         Some(dir.path().to_owned()),
     ));
     let settings = heiko_mcp::config::Settings::default();
-    let plugin = host.plugin(None, &settings);
+    let plugin = host.plugin(None, &settings).await;
     let connection = plugin.connections()[0].clone();
     settle(&connection).await;
-    let row = host.servers(None, &settings).servers[0].clone();
+    let row = host.servers(None, &settings).await.servers[0].clone();
     assert_eq!(row.state.as_deref(), Some(NEEDS_AUTH));
     assert!(!row.auth.as_ref().unwrap().signed_in);
     assert_eq!(
-        host.servers(None, &settings).summary(),
+        host.servers(None, &settings).await.summary(),
         "1 server · 0 connected · 1 needs sign-in"
     );
 
@@ -1034,7 +1035,7 @@ async fn the_host_signs_in_and_out() {
     assert_eq!(done.unwrap(), "client-1");
     settle(&connection).await;
     assert_eq!(connection.status().state, State::Connected);
-    let row = host.servers(None, &settings).servers[0].clone();
+    let row = host.servers(None, &settings).await.servers[0].clone();
     let auth = row.auth.unwrap();
     assert!(auth.signed_in);
     assert_eq!(auth.scopes, vec!["read".to_owned()]);
@@ -1056,7 +1057,7 @@ async fn the_host_signs_in_and_out() {
     .await
     .expect("signed out, the server waits for a sign-in again");
     assert!(
-        !host.servers(None, &settings).servers[0]
+        !host.servers(None, &settings).await.servers[0]
             .auth
             .as_ref()
             .unwrap()

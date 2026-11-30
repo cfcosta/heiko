@@ -707,8 +707,14 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     let checkout = fixture.repo.checkout.clone();
     assert!(!fixture.repo_data().started);
     let settings = fixture.settings();
-    let first = fixture.host().plugin(Some(&checkout), &settings);
-    let again = fixture.host().plugin(Some(&checkout), &settings);
+    let first = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+    let again = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(Some(&checkout), &settings));
     assert!(Arc::ptr_eq(
         &first.connections()[0],
         &again.connections()[0]
@@ -716,7 +722,10 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     assert!(fixture.repo_data().started);
     // The user's servers alone share `a`; `here` runs only in a
     // repository.
-    let user = fixture.host().plugin(None, &settings);
+    let user = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(None, &settings));
     assert!(Arc::ptr_eq(&first.connections()[0], &user.connections()[0]));
     assert_eq!(user.connections().len(), 1);
     let shown = fixture.repo_data();
@@ -733,7 +742,10 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         })
         .unwrap();
     let settings = fixture.settings();
-    let rebuilt = fixture.host().plugin(Some(&checkout), &settings);
+    let rebuilt = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(Some(&checkout), &settings));
     assert_eq!(rebuilt.connections().len(), 3);
     assert!(Arc::ptr_eq(
         &first.connections()[0],
@@ -753,7 +765,10 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         .to_string(),
     )
     .unwrap();
-    let edited = fixture.host().plugin(Some(&checkout), &settings);
+    let edited = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(Some(&checkout), &settings));
     assert!(!Arc::ptr_eq(
         &rebuilt.connections()[0],
         &edited.connections()[0]
@@ -854,8 +869,14 @@ fn the_page_turns_any_server_off() {
     let key = checkout.display().to_string();
     assert!(fixture.settings().disabled.is_off(Some(&key), "a"));
     let settings = fixture.settings();
-    let here = fixture.host().plugin(Some(&checkout), &settings);
-    let user = fixture.host().plugin(None, &settings);
+    let here = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+    let user = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(None, &settings));
     assert!(!here.connections()[0].config().enabled);
     assert!(user.connections()[0].config().enabled);
     let shown = fixture.repo_data();
@@ -1917,7 +1938,10 @@ fn a_tool_called_outside_a_run_answers_its_structured_value() {
         "srv",
         Transport::Stream(server.dial()),
     )]);
-    let plugin = fixture.host().plugin(None, &Settings::default());
+    let plugin = fixture
+        .cx
+        .runtime
+        .block_on(fixture.host().plugin(None, &Settings::default()));
     let cancel = tokio_util::sync::CancellationToken::new();
     fixture.cx.runtime.block_on(async {
         for connection in plugin.connections() {

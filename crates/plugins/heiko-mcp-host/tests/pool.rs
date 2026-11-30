@@ -233,9 +233,9 @@ fn repositories_share_a_user_server() {
     let host = Host::new(runtime.handle().clone(), None);
     host.set_servers(vec![stream("srv", &fixture)]);
     let settings = Settings::default();
-    let first = host.plugin(Some(one.path()), &settings);
-    let second = host.plugin(Some(two.path()), &settings);
-    let user = host.plugin(None, &settings);
+    let first = runtime.block_on(host.plugin(Some(one.path()), &settings));
+    let second = runtime.block_on(host.plugin(Some(two.path()), &settings));
+    let user = runtime.block_on(host.plugin(None, &settings));
     assert!(Arc::ptr_eq(
         &first.connections()[0],
         &second.connections()[0]
@@ -244,7 +244,7 @@ fn repositories_share_a_user_server() {
     runtime.block_on(settle(first.connections()));
     runtime.block_on(eventually(|| second.tools().len() == 5));
     assert_eq!(fixture.dials(), 1);
-    let shown = host.servers(Some(two.path()), &settings);
+    let shown = runtime.block_on(host.servers(Some(two.path()), &settings));
     assert!(shown.servers[0].shared);
     assert_eq!(shown.servers[0].state.as_deref(), Some("connected"));
 
@@ -276,18 +276,26 @@ fn a_repository_server_wins_over_a_shared_one() {
         &json!({ "mcpServers": { "srv": { "command": "/nonexistent/repo" } } }),
     );
     let host = Host::new(runtime.handle().clone(), Some(user.path().into()));
-    let pending = host.servers(Some(two.path()), &Settings::default()).pending;
+    let pending = runtime
+        .block_on(host.servers(Some(two.path()), &Settings::default()))
+        .pending;
     let settings = Settings {
         approved: BTreeSet::from([pending[0].hash.clone()]),
         ..Settings::default()
     };
-    let first = host.plugin(Some(one.path()), &settings);
-    let own = host.plugin(Some(two.path()), &settings);
+    let first = runtime.block_on(host.plugin(Some(one.path()), &settings));
+    let own = runtime.block_on(host.plugin(Some(two.path()), &settings));
     assert_eq!(first.connections()[0].origin(), Origin::User);
     assert_eq!(own.connections()[0].origin(), Origin::Repo);
     assert!(!Arc::ptr_eq(&own.connections()[0], &first.connections()[0]));
-    assert!(host.servers(Some(one.path()), &settings).servers[0].shared);
-    assert!(!host.servers(Some(two.path()), &settings).servers[0].shared);
+    assert!(
+        runtime.block_on(host.servers(Some(one.path()), &settings)).servers[0]
+            .shared
+    );
+    assert!(
+        !runtime.block_on(host.servers(Some(two.path()), &settings)).servers[0]
+            .shared
+    );
     runtime.block_on(async move {
         drop(host);
         drop((first, own));
@@ -353,17 +361,21 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
     let settings = Settings::default();
     // The person's repository still asks; the agent's does not.
     assert_eq!(
-        host.servers(Some(person.path()), &settings).pending.len(),
+        host.servers(Some(person.path()), &settings)
+            .await
+            .pending
+            .len(),
         1
     );
     assert!(
         host.servers(Some(agent.path()), &settings)
+            .await
             .pending
             .is_empty()
     );
     // Building the plugin started its server: calling `connect` again
     // would start a second attempt whenever the first had already failed.
-    let plugin = host.plugin(Some(agent.path()), &settings);
+    let plugin = host.plugin(Some(agent.path()), &settings).await;
     let own = plugin.connections()[0].clone();
     assert_eq!(own.origin(), Origin::Repo);
     own.settled(&CancellationToken::new()).await;
@@ -385,7 +397,7 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
     }));
     let host = Host::new(tokio::runtime::Handle::current(), None)
         .with_unattended(unattended);
-    let plugin = host.plugin(Some(sandboxed.path()), &settings);
+    let plugin = host.plugin(Some(sandboxed.path()), &settings).await;
     let own = plugin.connections()[0].clone();
     own.settled(&CancellationToken::new()).await;
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -424,7 +436,7 @@ async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
     )
     .with_unattended(unattended);
     let settings = Settings::default();
-    let plugin = host.plugin(Some(agent.path()), &settings);
+    let plugin = host.plugin(Some(agent.path()), &settings).await;
     let conn = plugin
         .connections()
         .iter()
@@ -453,7 +465,7 @@ async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
         Some(user_dir.path().to_owned()),
     )
     .with_unattended(unattended);
-    let plugin = host.plugin(Some(agent.path()), &settings);
+    let plugin = host.plugin(Some(agent.path()), &settings).await;
     let conn = plugin
         .connections()
         .iter()
@@ -527,7 +539,7 @@ fn unattended_repos_never_use_unsandboxed_shared_stdio_servers(
             Some(user_dir.path().to_owned()),
         )
         .with_unattended(unattended);
-        let plugin = host.plugin(Some(agent.path()), &Settings::default());
+        let plugin = host.plugin(Some(agent.path()), &Settings::default()).await;
         let expected = usize::from(has_user) + usize::from(has_repo);
         assert_eq!(plugin.connections().len(), expected);
         for conn in plugin.connections() {

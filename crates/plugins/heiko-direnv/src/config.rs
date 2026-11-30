@@ -32,14 +32,6 @@ pub fn user_dir() -> Option<PathBuf> {
     var("HOME").map(|home| PathBuf::from(home).join(".config/direnv"))
 }
 
-/// The text of the person's configuration file in `dir`:
-/// `direnv.toml`, else `config.toml`; none when there is neither.
-pub fn user_toml(dir: &Path) -> Option<String> {
-    ["direnv.toml", "config.toml"]
-        .iter()
-        .find_map(|name| std::fs::read_to_string(dir.join(name)).ok())
-}
-
 /// `user`'s configuration with `roots` added to `[whitelist] prefix`,
 /// after the prefixes it has: every other key as it was, and each root
 /// once. Fails when `user` is not TOML, or its whitelist is not a table
@@ -70,8 +62,9 @@ pub fn merged(user: Option<&str>, roots: &[PathBuf]) -> Result<String, String> {
     toml::to_string(&table).map_err(|error| error.to_string())
 }
 
-/// Async counterpart to [`user_toml`].
-pub async fn user_toml_async(dir: &Path) -> Option<String> {
+/// The text of the person's configuration file in `dir`:
+/// `direnv.toml`, else `config.toml`; none when there is neither.
+pub async fn user_toml(dir: &Path) -> Option<String> {
     for name in ["direnv.toml", "config.toml"] {
         if let Ok(text) = tokio::fs::read_to_string(dir.join(name)).await {
             return Some(text);
@@ -83,46 +76,20 @@ pub async fn user_toml_async(dir: &Path) -> Option<String> {
 /// Writes heiko's configuration into `dir` from the person's in `user`
 /// (none when they have no directory), allowing `roots`: the merged
 /// `direnv.toml`, and links to their `lib` and `direnvrc`.
-pub fn write(
-    dir: &Path,
-    user: Option<&Path>,
-    roots: &[PathBuf],
-) -> Result<(), String> {
-    let text = merged(user.and_then(user_toml).as_deref(), roots)?;
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    // Written whole, then moved, so a direnv reading it never sees half.
-    let staged = dir.join("direnv.toml.new");
-    std::fs::write(&staged, text).map_err(|error| error.to_string())?;
-    std::fs::rename(&staged, dir.join("direnv.toml"))
-        .map_err(|error| error.to_string())?;
-    for name in ["lib", "direnvrc"] {
-        let link = dir.join(name);
-        let _ = std::fs::remove_file(&link);
-        if let Some(target) = user
-            .map(|user| user.join(name))
-            .filter(|target| target.exists())
-        {
-            std::os::unix::fs::symlink(&target, &link)
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-/// Async counterpart to [`write`], performing filesystem I/O via tokio.
-pub async fn write_async(
+pub async fn write(
     dir: &Path,
     user: Option<&Path>,
     roots: &[PathBuf],
 ) -> Result<(), String> {
     let user_text = match user {
-        Some(dir) => user_toml_async(dir).await,
+        Some(dir) => user_toml(dir).await,
         None => None,
     };
     let text = merged(user_text.as_deref(), roots)?;
     tokio::fs::create_dir_all(dir)
         .await
         .map_err(|error| error.to_string())?;
+    // Written whole, then moved, so a direnv reading it never sees half.
     let staged = dir.join("direnv.toml.new");
     tokio::fs::write(&staged, text)
         .await

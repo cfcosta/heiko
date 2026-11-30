@@ -194,8 +194,8 @@ pub fn usable_bwrap() -> Result<PathBuf, String> {
     result
 }
 
-/// Async counterpart to [`usable_bwrap`], probing `PATH` with `tokio::fs`
-/// and running `bwrap` with `tokio::process::Command`.
+/// Async counterpart to [`usable_bwrap`], returning immediately on a cache hit
+/// and offloading cold `bwrap` probing to `spawn_blocking`.
 pub async fn usable_bwrap_async() -> Result<PathBuf, String> {
     let key = std::env::var_os("PATH");
     if let Some(cached) = usable_bwrap_cache()
@@ -206,51 +206,9 @@ pub async fn usable_bwrap_async() -> Result<PathBuf, String> {
     {
         return cached;
     }
-    let result = match find_bwrap_async().await {
-        Some(bwrap) => check_async(&bwrap).await.map(|()| bwrap),
-        None => Err("bwrap (bubblewrap) is not installed".to_owned()),
-    };
-    usable_bwrap_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, result.clone());
-    result
-}
-
-async fn find_bwrap_async() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join("bwrap");
-        if tokio::fs::metadata(&candidate)
-            .await
-            .is_ok_and(|meta| meta.is_file())
-        {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-async fn check_async(bwrap: &Path) -> Result<(), String> {
-    let out = tokio::process::Command::new(bwrap)
-        .args(["--unshare-all", "--share-net", "--die-with-parent"])
-        .args(["--ro-bind", "/", "/", "--", "true"])
-        .stdin(std::process::Stdio::null())
-        .output()
+    tokio::task::spawn_blocking(usable_bwrap)
         .await
-        .map_err(|error| {
-            format!("{} does not start: {error}", bwrap.display())
-        })?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let said = String::from_utf8_lossy(&out.stderr);
-    let said = said.trim();
-    Err(if said.is_empty() {
-        format!("bwrap cannot make a sandbox here ({})", out.status)
-    } else {
-        format!("bwrap cannot make a sandbox here ({said})")
-    })
+        .map_err(|error| format!("bwrap probe failed: {error}"))?
 }
 
 /// What an agent's commands start through: `bwrap`, with the agent's

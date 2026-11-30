@@ -18,9 +18,9 @@ fn one_path_at_a_time_in_order() {
     std::fs::write(&target, "x").unwrap();
     let link = dir.path().join("link.txt");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    assert_eq!(key(&link), key(&target));
-
     block_on(async {
+        assert_eq!(key(&link).await, key(&target).await);
+
         // Verify async `lock(&link)` shares the mutex with `lock(&target)`.
         let held = lock(&target).await;
         let waiter = tokio::spawn({
@@ -41,7 +41,7 @@ fn one_path_at_a_time_in_order() {
         let mut tasks = Vec::new();
         for (i, path) in [&target, &link, &target].into_iter().enumerate() {
             let log = log.clone();
-            let k = key(path);
+            let k = key(path).await;
             tasks.push(tokio::spawn(async move {
                 let _guard = lock_key(k).await;
                 log.lock().unwrap().push(format!("start {i}"));
@@ -52,7 +52,7 @@ fn one_path_at_a_time_in_order() {
             tokio::task::yield_now().await;
         }
         // Another file is not held up.
-        let other = key(&dir.path().join("other.txt"));
+        let other = key(&dir.path().join("other.txt")).await;
         let started = tokio::time::Instant::now();
         drop(lock_key(other).await);
         assert_eq!(started.elapsed(), Duration::ZERO);
@@ -72,8 +72,8 @@ fn one_path_at_a_time_in_order() {
 fn missing_files_lock_by_path() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("new.txt");
-    assert_eq!(key(&missing), missing);
     block_on(async {
+        assert_eq!(key(&missing).await, missing);
         drop(lock(&missing).await);
         drop(lock(&missing).await);
     });

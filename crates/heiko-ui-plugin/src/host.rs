@@ -638,7 +638,7 @@ pub trait ResourceSource: Send + Sync {
         checkout: &'a Path,
         server: &'a str,
         uri: &'a str,
-    ) -> Option<crate::registry::HostFuture<'a, Result<Value, String>>>;
+    ) -> crate::registry::HostFuture<'a, Option<Result<Value, String>>>;
 
     /// Watches `uri` of `server` for the repository at `checkout`.
     /// `None` when `server` is not one of this source's there.
@@ -647,20 +647,21 @@ pub trait ResourceSource: Send + Sync {
         checkout: &'a Path,
         server: &'a str,
         uri: &'a str,
-    ) -> Option<
-        crate::registry::HostFuture<'a, Result<ResourceWatch, WatchError>>,
+    ) -> crate::registry::HostFuture<
+        'a,
+        Option<Result<ResourceWatch, WatchError>>,
     >;
 
     /// Waits until `server`'s connection for the repository at
     /// `checkout` changes: it connects again, or what it offers changes,
-    /// so a watch it could not take may be tried again. `None` when
-    /// `server` is not one of this source's there.
+    /// so a watch it could not take may be tried again. Returns `false`
+    /// when `server` is not one of this source's there.
     fn changed<'a>(
         &'a self,
         _checkout: &'a Path,
         _server: &'a str,
-    ) -> Option<crate::registry::HostFuture<'a, ()>> {
-        None
+    ) -> crate::registry::HostFuture<'a, bool> {
+        Box::pin(std::future::ready(false))
     }
 }
 
@@ -691,8 +692,8 @@ impl OutsideResources {
         uri: &str,
     ) -> Result<Value, String> {
         for source in &self.sources() {
-            if let Some(read) = source.read(checkout, server, uri) {
-                return read.await;
+            if let Some(result) = source.read(checkout, server, uri).await {
+                return result;
             }
         }
         Err(no_server(server))
@@ -707,8 +708,8 @@ impl OutsideResources {
         uri: &str,
     ) -> Result<ResourceWatch, WatchError> {
         for source in &self.sources() {
-            if let Some(watch) = source.watch(checkout, server, uri) {
-                return watch.await;
+            if let Some(result) = source.watch(checkout, server, uri).await {
+                return result;
             }
         }
         Err(WatchError::Failed(no_server(server)))
@@ -719,8 +720,8 @@ impl OutsideResources {
     /// server; with none, it never does.
     pub async fn changed(&self, checkout: &Path, server: &str) {
         for source in &self.sources() {
-            if let Some(changed) = source.changed(checkout, server) {
-                return changed.await;
+            if source.changed(checkout, server).await {
+                return;
             }
         }
         std::future::pending().await

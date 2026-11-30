@@ -74,9 +74,9 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
         Arc::new(|_| {}),
     )
     .scoped(heiko_direnv::NAME, &[]);
-    let host = Host::with_direnv(&cx, Some(direnv.clone()));
+    let host = runtime.block_on(Host::with_direnv(&cx, Some(direnv.clone())));
     runtime.block_on(host.decide("repo", true)).unwrap();
-    let launcher = host.launcher(&repo).unwrap();
+    let launcher = runtime.block_on(host.launcher(&repo)).unwrap();
     let launch = runtime.block_on(launcher.launch(&workspace));
     assert_eq!(host.status(&workspace), Status::Ready);
     assert_eq!(run(&launch, &workspace, "echo $HEIKO_PROBE"), "1");

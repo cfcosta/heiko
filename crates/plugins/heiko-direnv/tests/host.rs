@@ -101,7 +101,7 @@ impl Fixture {
             Arc::new(|_| {}),
         )
         .scoped(heiko_direnv::NAME, &[]);
-        Host::with_direnv(&cx, direnv)
+        self.runtime.block_on(Host::with_direnv(&cx, direnv))
     }
 
     /// A workspace of the repository, with `envrc` as its `.envrc`.
@@ -157,7 +157,10 @@ fn wait_for(host: &Host, dir: &Path, status: &Status) {
 fn the_person_is_asked_once_then_commands_run_in_the_environment() {
     let fixture = Fixture::new();
     let host = fixture.host(Some(fixture.direnv(&[])));
-    let launcher = host.launcher(&fixture.repo).expect("direnv is installed");
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .expect("direnv is installed");
     let first = fixture.workspace("first", Some(PROBE));
 
     let waiting = {
@@ -192,8 +195,13 @@ fn the_person_is_asked_once_then_commands_run_in_the_environment() {
     // A host made again keeps the answer.
     let again = fixture.host(Some(fixture.direnv(&[])));
     let third = fixture.workspace("third", Some(PROBE));
-    let launch =
-        fixture.launch(&again.launcher(&fixture.repo).unwrap(), &third);
+    let launch = fixture.launch(
+        &fixture
+            .runtime
+            .block_on(again.launcher(&fixture.repo))
+            .unwrap(),
+        &third,
+    );
     assert_eq!(run(&launch, &third, "echo $HEIKO_PROBE"), "1");
 }
 
@@ -206,7 +214,10 @@ fn without_the_persons_leave_commands_run_as_they_are() {
     let host = fixture.host(Some(
         fixture.direnv(&[("FAKE_DIRENV_LOG", log.to_str().unwrap())]),
     ));
-    let launcher = host.launcher(&fixture.repo).unwrap();
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
     let dir = fixture.workspace("a", Some(PROBE));
     fixture
         .runtime
@@ -235,7 +246,10 @@ fn a_command_waits_while_the_environment_loads() {
         fixture.direnv(&[("FAKE_DIRENV_GATE", gate.to_str().unwrap())]),
     ));
     fixture.runtime.block_on(host.decide("repo", true)).unwrap();
-    let launcher = host.launcher(&fixture.repo).unwrap();
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
     let dir = fixture.workspace("slow", Some(PROBE));
     let waiting = {
         let (launcher, dir) = (launcher.clone(), dir.clone());
@@ -264,7 +278,10 @@ fn a_load_asked_for_while_one_runs_runs_after_it() {
         ("FAKE_DIRENV_LOG", log.to_str().unwrap()),
     ])));
     fixture.runtime.block_on(host.decide("repo", true)).unwrap();
-    let launcher = host.launcher(&fixture.repo).unwrap();
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
     let dir = fixture.workspace("edited", Some(PROBE));
     let waiting = {
         let (launcher, dir) = (launcher.clone(), dir.clone());
@@ -294,7 +311,10 @@ fn a_failed_load_runs_commands_without_it() {
     let fixture = Fixture::new();
     let host = fixture.host(Some(fixture.direnv(&[])));
     fixture.runtime.block_on(host.decide("repo", true)).unwrap();
-    let launcher = host.launcher(&fixture.repo).unwrap();
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
     let dir =
         fixture.workspace("broken", Some("echo 'no flake here' >&2\nexit 3\n"));
     let launch = fixture.launch(&launcher, &dir);
@@ -313,15 +333,21 @@ fn a_failed_load_runs_commands_without_it() {
 fn nothing_to_load_changes_nothing() {
     let fixture = Fixture::new();
     let host = fixture.host(None);
-    assert!(host.launcher(&fixture.repo).is_none());
-    assert!(!host.repo_data(&fixture.repo).direnv);
+    assert!(fixture.runtime.block_on(host.launcher(&fixture.repo)).is_none());
+    assert!(!fixture.runtime.block_on(host.repo_data(&fixture.repo)).direnv);
 
     let host = fixture.host(Some(fixture.direnv(&[])));
     let dir = fixture.workspace("plain", None);
-    let launch = fixture.launch(&host.launcher(&fixture.repo).unwrap(), &dir);
+    let launch = fixture.launch(
+        &fixture
+            .runtime
+            .block_on(host.launcher(&fixture.repo))
+            .unwrap(),
+        &dir,
+    );
     assert_eq!(launch, Launch::default());
-    assert!(host.repo_data(&fixture.repo).direnv);
-    assert!(!host.repo_data(&fixture.repo).envrc);
+    assert!(fixture.runtime.block_on(host.repo_data(&fixture.repo)).direnv);
+    assert!(!fixture.runtime.block_on(host.repo_data(&fixture.repo)).envrc);
 }
 
 /// heiko's configuration is the person's with the allowed repositories
@@ -337,7 +363,10 @@ fn the_configuration_mirrors_the_persons_and_allows_the_repositories() {
     direnv.user_config = Some(user.clone());
     let config = direnv.config.join("direnv.toml");
     let host = fixture.host(Some(direnv.clone()));
-    host.launcher(&fixture.repo).unwrap();
+    fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
     let read = || -> toml::Table {
         std::fs::read_to_string(&config).unwrap().parse().unwrap()
     };

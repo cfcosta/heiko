@@ -57,15 +57,15 @@ impl ResourceSource for Server {
         checkout: &'a Path,
         server: &'a str,
         uri: &'a str,
-    ) -> Option<HostFuture<'a, Result<Value, String>>> {
-        (server == self.server).then(|| {
-            let answer = json!({
+    ) -> HostFuture<'a, Option<Result<Value, String>>> {
+        let matched = (server == self.server).then(|| {
+            Ok(json!({
                 "server": server,
                 "checkout": checkout.display().to_string(),
                 "uri": uri,
-            });
-            Box::pin(async move { Ok(answer) }) as HostFuture<'a, _>
-        })
+            }))
+        });
+        Box::pin(std::future::ready(matched))
     }
 
     fn watch<'a>(
@@ -73,13 +73,13 @@ impl ResourceSource for Server {
         _checkout: &'a Path,
         server: &'a str,
         _uri: &'a str,
-    ) -> Option<HostFuture<'a, Result<ResourceWatch, WatchError>>> {
-        (server == self.server).then(|| {
+    ) -> HostFuture<'a, Option<Result<ResourceWatch, WatchError>>> {
+        let matched = (server == self.server).then(|| {
             let (sender, updates) = mpsc::unbounded_channel();
             self.senders.lock().unwrap().push(sender);
-            Box::pin(async move { Ok(ResourceWatch::new(updates, ())) })
-                as HostFuture<'a, _>
-        })
+            Ok(ResourceWatch::new(updates, ()))
+        });
+        Box::pin(std::future::ready(matched))
     }
 }
 

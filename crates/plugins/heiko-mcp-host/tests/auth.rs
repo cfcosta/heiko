@@ -216,58 +216,61 @@ fn the_grants_file_keeps_what_it_is_given(tc: TestCase) {
     );
     let dir = tempfile::tempdir().unwrap();
     let store = TokenStore::in_dir(dir.path());
-    let mut model: BTreeMap<GrantKey, Grant> = BTreeMap::new();
-    for step in steps {
-        match step {
-            Step::Put(at, secret) => {
-                let grant = grant(&keys[at], &secret);
-                store.put(grant.clone()).unwrap();
-                model.insert(keys[at].clone(), grant);
+    heiko_testing::block_on_io(async {
+        let mut model: BTreeMap<GrantKey, Grant> = BTreeMap::new();
+        for step in steps {
+            match step {
+                Step::Put(at, secret) => {
+                    let grant = grant(&keys[at], &secret);
+                    store.put(grant.clone()).await.unwrap();
+                    model.insert(keys[at].clone(), grant);
+                }
+                Step::SignOut(at) => {
+                    let was = store.sign_out(&keys[at]).await.unwrap();
+                    let expected = model.get_mut(&keys[at]).map(|grant| {
+                        let was = grant.is_signed_in();
+                        grant.sign_out();
+                        was
+                    });
+                    assert_eq!(was, expected.unwrap_or(false));
+                    assert_eq!(store.fingerprint(&keys[at]).await, None);
+                }
+                Step::Remove(at) => {
+                    store.update(&keys[at], |_| None).await.unwrap();
+                    model.remove(&keys[at]);
+                }
             }
-            Step::SignOut(at) => {
-                let was = store.sign_out(&keys[at]).unwrap();
-                let expected = model.get_mut(&keys[at]).map(|grant| {
-                    let was = grant.is_signed_in();
-                    grant.sign_out();
-                    was
-                });
-                assert_eq!(was, expected.unwrap_or(false));
-                assert_eq!(store.fingerprint(&keys[at]), None);
-            }
-            Step::Remove(at) => {
-                store.update(&keys[at], |_| None).unwrap();
-                model.remove(&keys[at]);
-            }
-        }
-        // A new store reads the same file.
-        let read = TokenStore::in_dir(dir.path());
-        let got: BTreeMap<GrantKey, Grant> = read
-            .grants()
-            .unwrap()
-            .into_iter()
-            .map(|grant| (grant.key(), grant))
-            .collect();
-        assert_eq!(got, model);
-        for (key, grant) in &model {
-            assert_eq!(
-                read.fingerprint(key),
-                grant.signed_in.clone().filter(|_| grant.is_signed_in())
-            );
-            let shown = format!("{grant:?}");
-            assert!(
-                !shown.contains("at-")
-                    && !shown.contains("rt-")
-                    && !shown.contains("cs-")
-            );
-        }
-        if store.path().exists() {
-            let mode = std::fs::metadata(store.path())
+            // A new store reads the same file.
+            let read = TokenStore::in_dir(dir.path());
+            let got: BTreeMap<GrantKey, Grant> = read
+                .grants()
+                .await
                 .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
+                .into_iter()
+                .map(|grant| (grant.key(), grant))
+                .collect();
+            assert_eq!(got, model);
+            for (key, grant) in &model {
+                assert_eq!(
+                    read.fingerprint(key).await,
+                    grant.signed_in.clone().filter(|_| grant.is_signed_in())
+                );
+                let shown = format!("{grant:?}");
+                assert!(
+                    !shown.contains("at-")
+                        && !shown.contains("rt-")
+                        && !shown.contains("cs-")
+                );
+            }
+            if store.path().exists() {
+                let mode = std::fs::metadata(store.path())
+                    .unwrap()
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
         }
-    }
+    });
 }
 
 /// Boundary inventory: None, 1, 80, and 65535 configured ports. The law is

@@ -86,9 +86,7 @@ impl PluginHost for Host {
         let direnv = tokio::task::spawn_blocking(move || Direnv::find(&dir))
             .await
             .map_err(anyhow::Error::from)?;
-        let host = Self::with_direnv_unwritten(cx, direnv);
-        host.0.write_config_async().await;
-        Ok(host)
+        Ok(Self::with_direnv(cx, direnv).await)
     }
 }
 
@@ -105,13 +103,7 @@ impl Host {
 
     /// A host running `direnv` (none: the plugin is off), for tests and
     /// for [`PluginHost::new`].
-    pub fn with_direnv(cx: &HostCx, direnv: Option<Direnv>) -> Self {
-        let host = Self::with_direnv_unwritten(cx, direnv);
-        host.0.write_config();
-        host
-    }
-
-    fn with_direnv_unwritten(cx: &HostCx, direnv: Option<Direnv>) -> Self {
+    pub async fn with_direnv(cx: &HostCx, direnv: Option<Direnv>) -> Self {
         let settings: Settings = cx.settings(NAME);
         let (records, mut receive) =
             tokio::sync::mpsc::unbounded_channel::<(RunId, Record)>();
@@ -138,7 +130,9 @@ impl Host {
             workspaces: Mutex::default(),
             records,
         };
-        Self(Arc::new(inner))
+        let host = Self(Arc::new(inner));
+        host.0.write_config().await;
+        host
     }
 
     /// Whether direnv is installed.
@@ -147,22 +141,9 @@ impl Host {
     }
 
     /// What commands in `repo` start through; none without direnv.
-    pub fn launcher(&self, repo: &RepoCtx) -> Option<Arc<dyn Launcher>> {
+    pub async fn launcher(&self, repo: &RepoCtx) -> Option<Arc<dyn Launcher>> {
         self.0.direnv.as_ref()?;
-        self.0.know(repo);
-        Some(Arc::new(RepoEnvironment {
-            host: self.clone(),
-            repo: repo.name.clone(),
-        }))
-    }
-
-    /// Async counterpart to [`Self::launcher`].
-    pub async fn launcher_async(
-        &self,
-        repo: &RepoCtx,
-    ) -> Option<Arc<dyn Launcher>> {
-        self.0.direnv.as_ref()?;
-        self.0.know_async(repo).await;
+        self.0.know(repo).await;
         Some(Arc::new(RepoEnvironment {
             host: self.clone(),
             repo: repo.name.clone(),
@@ -179,15 +160,7 @@ impl Host {
     }
 
     /// What the repository's menu shows.
-    pub fn repo_data(&self, repo: &RepoCtx) -> RepoData {
-        RepoData {
-            envrc: repo.checkout.join(ENVRC).is_file(),
-            direnv: self.installed(),
-        }
-    }
-
-    /// Async counterpart to [`Self::repo_data`].
-    pub async fn repo_data_async(&self, repo: &RepoCtx) -> RepoData {
+    pub async fn repo_data(&self, repo: &RepoCtx) -> RepoData {
         let envrc = tokio::fs::metadata(repo.checkout.join(ENVRC))
             .await
             .is_ok_and(|meta| meta.is_file());
@@ -218,7 +191,7 @@ impl Host {
             allowed.clone()
         };
         self.0.cx.save_settings(NAME, &Settings { repos }).await?;
-        self.0.write_config_async().await;
+        self.0.write_config().await;
         let dirs: Vec<PathBuf> = self
             .0
             .workspaces
@@ -295,7 +268,7 @@ impl Host {
 impl Inner {
     /// Knows `repo`'s directory, writing heiko's configuration again when
     /// it is new and allowed.
-    fn know(&self, repo: &RepoCtx) {
+    async fn know(&self, repo: &RepoCtx) {
         let changed = self
             .roots
             .lock()
@@ -303,19 +276,7 @@ impl Inner {
             .insert(repo.name.clone(), repo.workspaces.clone())
             .is_none_or(|before| before != repo.workspaces);
         if changed {
-            self.write_config();
-        }
-    }
-
-    async fn know_async(&self, repo: &RepoCtx) {
-        let changed = self
-            .roots
-            .lock()
-            .expect("not poisoned")
-            .insert(repo.name.clone(), repo.workspaces.clone())
-            .is_none_or(|before| before != repo.workspaces);
-        if changed {
-            self.write_config_async().await;
+            self.write_config().await;
         }
     }
 
@@ -332,28 +293,12 @@ impl Inner {
 
     /// Writes heiko's direnv configuration, allowing the repositories the
     /// person allowed.
-    fn write_config(&self) {
+    async fn write_config(&self) {
         let Some(direnv) = &self.direnv else {
             return;
         };
         let roots = self.allowed_roots();
         if let Err(error) = crate::config::write(
-            &direnv.config,
-            direnv.user_config.as_deref(),
-            &roots,
-        ) {
-            eprintln!(
-                "{NAME}: cannot write heiko's direnv configuration: {error}"
-            );
-        }
-    }
-
-    async fn write_config_async(&self) {
-        let Some(direnv) = &self.direnv else {
-            return;
-        };
-        let roots = self.allowed_roots();
-        if let Err(error) = crate::config::write_async(
             &direnv.config,
             direnv.user_config.as_deref(),
             &roots,
