@@ -382,6 +382,8 @@ function Machine:handles(state, event)
 	return arms ~= nil and type(state) == "table" and arms[state[self.tag]] ~= nil
 end
 
+local ARRAY_META = getmetatable(array({}))
+
 local function copy(value)
 	if type(value) ~= "table" then
 		return value
@@ -389,6 +391,12 @@ local function copy(value)
 	local out = {}
 	for key, item in pairs(value) do
 		out[key] = copy(item)
+	end
+	local meta = getmetatable(value)
+	if type(meta) == "table" then
+		return setmetatable(out, meta)
+	elseif meta ~= nil and meta == ARRAY_META then
+		return array(out)
 	end
 	return out
 end

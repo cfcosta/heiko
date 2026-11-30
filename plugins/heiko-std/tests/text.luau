@@ -151,4 +151,11 @@ t.case("tail, clip, lines, and escape_rich handle edge cases cleanly", function(
 	t.equal(text.lines("a\r\nb\r\nc"), { "a", "b", "c" })
 	t.equal(text.lines("\n"), { "" })
 	t.equal(text.escape_rich("**a_b** `c` [d] ~e~"), "\\*\\*a\\_b\\*\\* \\`c\\` \\[d\\] \\~e\\~")
+	-- codes returns an array-marked table even for empty strings.
+	t.equal(heiko.values.is_array(text.codes("")), true)
+	-- Invalid UTF-8 bytes do not crash trim, one_line, prefix, or cut.
+	t.equal(text.trim("  " .. bad .. "\n"), bad)
+	t.equal(text.one_line("  " .. bad .. "\t  x "), bad .. " x")
+	t.equal({ text.prefix(bad, 2) }, { "\xff\xfe", true })
+	t.equal(text.cut(bad, 3), "\xff\xfe…")
 end)

@@ -28,11 +28,15 @@ function heiko.infer(request)
 	return envelope
 end
 
--- Batches a list of `requests` in parallel via `heiko.all`, returning an array
--- of `{ ok, value, error, reason }` envelopes in the same order.
+-- Batches a list of single-shot `requests` in parallel via `heiko.all`,
+-- returning an array of `{ ok, value, error, reason }` envelopes in the same
+-- order. Does not support `tools` requests (call `heiko.infer` directly).
 function heiko.infer_all(requests)
 	local cmds = array({})
-	for _, req in ipairs(requests or {}) do
+	for i, req in ipairs(requests or {}) do
+		if type(req) == "table" and req.tools ~= nil then
+			error("heiko.infer_all: request " .. tostring(i) .. " uses `tools`; call `heiko.infer` directly", 2)
+		end
 		table.insert(cmds, heiko.cmd.infer(req))
 	end
 	if #cmds == 0 then

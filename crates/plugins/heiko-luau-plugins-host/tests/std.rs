@@ -82,6 +82,36 @@ end)
     );
 }
 
+/// `heiko.machine:step(nil, event)` preserves `array({})` metatables in `initial`
+/// so empty arrays survive JSON round-tripping in state machines.
+#[test]
+fn machine_initial_preserves_array_metatables() {
+    passes(
+        r#"
+local heiko = require("heiko")
+local t = heiko.test
+t.case("machine initial preserves array({})", function()
+  local m = heiko.machine({
+    states = { idle = { "items" }, active = { "items" } },
+    initial = { state = "idle", items = array({}) },
+    on = {
+      go = {
+        idle = function(s)
+          return { state = "active", items = s.items }
+        end,
+      },
+    },
+  })
+  local s = m:step(nil, { event = "noop" })
+  t.equal(heiko.values.is_array(s.items), true, "noop preserves array")
+  t.equal(json.encode(s), '{"items":[],"state":"idle"}')
+  local s2 = m:step(nil, { event = "go" })
+  t.equal(heiko.values.is_array(s2.items), true, "transition preserves array")
+end)
+"#,
+    );
+}
+
 /// `heiko` and its parts are heiko's own names: a package's file may not
 /// take one, so nothing a plugin ships stands in for the standard.
 #[test]

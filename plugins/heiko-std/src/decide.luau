@@ -21,17 +21,20 @@ end
 
 -- [`decide.ask`] for questions answered with a probability: the
 -- probability of each of `ids`, in their order, and what it cost; or nil
--- and why, when the decider failed or left one out.
+-- and why, when the decider failed, left one out, or answered out of range.
 function decide.scores(request, ids)
 	local answers, cost = decide.ask(request)
 	if answers == nil then
 		return nil, cost
 	end
-	local scores = {}
+	local scores = array({})
 	for at, id in ipairs(ids) do
 		local answer = answers[id]
 		if type(answer) ~= "table" or type(answer.probability) ~= "number" then
 			return nil, "The decider gave no answer to " .. tostring(id)
+		end
+		if answer.probability < 0 or answer.probability > 1 or answer.probability ~= answer.probability then
+			return nil, "The decider gave an out-of-range answer to " .. tostring(id)
 		end
 		scores[at] = answer.probability
 	end
@@ -40,6 +43,7 @@ end
 
 -- Batches a list of `{ request, ids }` entries in parallel via `heiko.all`,
 -- returning an array of `{ scores, cost, error }` in the same order.
+-- Preserves `cost` even when an answer is missing or out of range.
 function decide.scores_all(items)
 	local cmds = array({})
 	for _, item in ipairs(items or {}) do
@@ -55,9 +59,10 @@ function decide.scores_all(items)
 			out[i] = { scores = nil, cost = 0, error = tostring(reply.error) }
 		else
 			local vals = reply.values or {}
-			local answers, cost = vals[1], vals[2]
+			local answers, raw_cost = vals[1], vals[2]
+			local cost = type(raw_cost) == "number" and raw_cost or 0
 			if type(answers) ~= "table" then
-				out[i] = { scores = nil, cost = 0, error = "The decider gave no answer" }
+				out[i] = { scores = nil, cost = cost, error = "The decider gave no answer" }
 			else
 				local scores = array({})
 				local err = nil
@@ -67,14 +72,18 @@ function decide.scores_all(items)
 						err = "The decider gave no answer to " .. tostring(id)
 						break
 					end
+					if ans.probability < 0 or ans.probability > 1 or ans.probability ~= ans.probability then
+						err = "The decider gave an out-of-range answer to " .. tostring(id)
+						break
+					end
 					scores[at] = ans.probability
 				end
 				if err ~= nil then
-					out[i] = { scores = nil, cost = 0, error = err }
+					out[i] = { scores = nil, cost = cost, error = err }
 				else
 					out[i] = {
 						scores = scores,
-						cost = type(cost) == "number" and cost or 0,
+						cost = cost,
 						error = nil,
 					}
 				end

@@ -35,36 +35,75 @@ local function awaited(commands)
 	end
 
 	-- Optimistic compare-and-swap transaction over pure store mutations.
-	-- `fn(tx)` receives `{ get, list, put, delete }`; every `tx.get(key)` is
-	-- recorded in `expect` so concurrent writes retry `fn` cleanly (up to
-	-- `opts.attempts`, default 8). Never run external side effects (`cmd.allow`,
-	-- `cmd.chats.*`, `cmd.http`, etc.) inside `fn`.
+	-- `fn(tx)` receives `{ get, list, put, delete }`; every read key is
+	-- recorded in `expect` (by deep copy, so in-place edits never corrupt
+	-- expectations) and `tx.list(prefix)` merges buffered writes/deletes.
+	-- Concurrent writes retry `fn` cleanly (up to `opts.attempts`, default 8).
+	-- Never run external side effects (`cmd.allow`, `cmd.chats.*`, `cmd.http`,
+	-- etc.) inside `fn`.
 	function store.transact(fn, opts)
 		local attempts = (opts and opts.attempts) or 8
+		local copy = heiko.values.copy
 		for _ = 1, attempts do
 			local expect, pending, deleted = {}, {}, {}
 			local tx = {}
 			function tx.get(key)
+				key = tostring(key)
 				if deleted[key] then
 					return nil
 				end
 				if pending[key] ~= nil then
-					return pending[key]
+					return copy(pending[key])
+				end
+				if expect[key] ~= nil then
+					if expect[key] == json.null then
+						return nil
+					end
+					return copy(expect[key])
 				end
 				local value = store.get(key)
-				if expect[key] == nil then
-					expect[key] = value == nil and json.null or value
+				if value == nil then
+					expect[key] = json.null
+					return nil
 				end
+				expect[key] = copy(value)
 				return value
 			end
 			function tx.list(prefix)
-				return store.list(prefix)
+				prefix = tostring(prefix or "")
+				local listed = store.list(prefix) or {}
+				local out, seen = array({}), {}
+				for _, entry in ipairs(listed) do
+					local key = entry.key
+					seen[key] = true
+					if expect[key] == nil then
+						expect[key] = copy(entry.value)
+					end
+					if not deleted[key] then
+						if pending[key] ~= nil then
+							table.insert(out, { key = key, value = copy(pending[key]) })
+						else
+							table.insert(out, { key = key, value = entry.value })
+						end
+					end
+				end
+				for key, value in pairs(pending) do
+					if not seen[key] and not deleted[key] and string.sub(key, 1, #prefix) == prefix then
+						table.insert(out, { key = key, value = copy(value) })
+					end
+				end
+				table.sort(out, function(a, b)
+					return a.key < b.key
+				end)
+				return out
 			end
 			function tx.put(key, value)
+				key = tostring(key)
 				deleted[key] = nil
-				pending[key] = value
+				pending[key] = copy(value)
 			end
 			function tx.delete(key)
+				key = tostring(key)
 				pending[key] = nil
 				deleted[key] = true
 			end
@@ -77,6 +116,7 @@ local function awaited(commands)
 			for key in pairs(deleted) do
 				table.insert(del, key)
 			end
+			table.sort(del)
 			if store.commit({ expect = expect, put = pending, delete = del }) then
 				return table.unpack(results, 1, results.n)
 			end

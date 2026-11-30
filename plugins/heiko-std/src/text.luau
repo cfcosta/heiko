@@ -28,8 +28,12 @@ end
 
 local is_space = text.is_space
 
--- `s` without the white space it starts and ends with.
+-- `s` without the white space it starts and ends with (invalid-UTF-8 safe:
+-- falls back to ASCII white space if `s` is not valid UTF-8).
 function text.trim(s)
+	if utf8.len(s) == nil then
+		return (string.match(s, "^%s*(.-)%s*$"))
+	end
 	local first, last = nil, 0
 	for at, code in utf8.codes(s) do
 		if not is_space(code) then
@@ -43,8 +47,12 @@ function text.trim(s)
 	return string.sub(s, first, last)
 end
 
--- `s` on one line: each run of white space one space, none at its ends.
+-- `s` on one line: each run of white space one space, none at its ends
+-- (invalid-UTF-8 safe: falls back to ASCII white space if `s` is not valid UTF-8).
 function text.one_line(s)
+	if utf8.len(s) == nil then
+		return (string.gsub(string.match(s, "^%s*(.-)%s*$"), "%s+", " "))
+	end
 	local words, from = {}, nil
 	for at, code in utf8.codes(s) do
 		if is_space(code) then
@@ -62,10 +70,17 @@ function text.one_line(s)
 	return table.concat(words, " ")
 end
 
--- The first `chars` characters of `s`, and whether it has more.
+-- The first `chars` characters of `s`, and whether it has more
+-- (invalid-UTF-8 safe: falls back to byte slicing if `s` is not valid UTF-8).
 function text.prefix(s, chars)
 	if chars < 1 then
 		return "", s ~= ""
+	end
+	if utf8.len(s) == nil then
+		if #s <= chars then
+			return s, false
+		end
+		return string.sub(s, 1, chars), true
 	end
 	local after = utf8.offset(s, chars + 1)
 	if after == nil or after > #s then
@@ -89,7 +104,7 @@ end
 
 -- The characters of `s`, as code points, in order.
 function text.codes(s)
-	local out = {}
+	local out = array({})
 	for _, code in utf8.codes(s) do
 		table.insert(out, code)
 	end

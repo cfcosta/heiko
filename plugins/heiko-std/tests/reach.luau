@@ -202,3 +202,163 @@ t.case("infer_all and decide.scores_all batch requests in parallel", function()
 		{ scores = { 0.8 }, cost = 0.01 },
 	})
 end)
+
+t.case("store.transact handles in-place mutation, cached nil reads, and read-your-writes list", function()
+	local run = t.run({ store = { ["item/1"] = { done = false, tags = array({}) }, ["item/2"] = { done = false } } })
+	local listed = run:call(function()
+		return heiko.store.transact(function(tx)
+			-- Mutating the table returned by tx.get in place must not corrupt CAS expect.
+			local first = tx.get("item/1")
+			first.done = true
+			table.insert(first.tags, "urgent")
+			tx.put("item/1", first)
+			-- Repeated absent read stays nil without corrupting expect.
+			t.equal(tx.get("item/missing"), nil)
+			t.equal(tx.get("item/missing"), nil)
+			-- Buffered puts and deletes appear in tx.list in sorted key order.
+			tx.put("item/3", { done = true })
+			tx.delete("item/2")
+			local entries = tx.list("item/")
+			t.equal(heiko.values.is_array(entries), true)
+			return entries
+		end)
+	end)
+	t.equal(listed, {
+		{ key = "item/1", value = { done = true, tags = array({ "urgent" }) } },
+		{ key = "item/3", value = { done = true } },
+	})
+	t.equal(run:call(function()
+		return heiko.store.get("item/1")
+	end), { done = true, tags = array({ "urgent" }) })
+	t.equal(run:call(function()
+		return heiko.store.get("item/2")
+	end), nil)
+	t.equal(run:call(function()
+		return heiko.store.get("item/3")
+	end), { done = true })
+end)
+
+t.case("store.transact retries cleanly on concurrent writes and rejects infer_all with tools", function()
+	local shared = { counter = { n = 1 } }
+	local r1 = t.run({ store = shared })
+	local attempts = 0
+	local got = r1:call(function()
+		return heiko.store.transact(function(tx)
+			attempts += 1
+			local cur = tx.get("counter")
+			if attempts == 1 then
+				-- Simulate a concurrent commit updating the key before ours.
+				shared.counter = { n = 10 }
+			end
+			cur.n += 1
+			tx.put("counter", cur)
+			return cur.n
+		end)
+	end)
+	t.equal(attempts, 2)
+	t.equal(got, 11)
+	t.equal(shared.counter, { n = 11 })
+
+	-- infer_all must fail loudly when given a `tools` request instead of silently
+	-- bypassing the multi-round tool loop.
+	local ok, err = pcall(function()
+		r1:call(function()
+			return heiko.infer_all({ { task = "x", tools = { "foo" } } })
+		end)
+	end)
+	t.equal(ok, false)
+	t.equal(string.find(tostring(err), "tools", 1, true) ~= nil, true, tostring(err))
+end)
+
+t.case("decide.scores and scores_all reject out-of-range probabilities and preserve array/cost", function()
+	local run = t.run({
+		decide = {
+			ask = function(req)
+				if req.state and req.state.bad then
+					return { q = { probability = 1.5 } }, 0.02
+				end
+				return {}, 0.01
+			end,
+		},
+	})
+	-- Empty ids list still returns an array-marked table.
+	local empty_scores = run:call(function()
+		local s = heiko.decide.scores({ state = {}, questions = {} }, {})
+		return heiko.values.is_array(s)
+	end)
+	t.equal(empty_scores, true)
+	-- Out-of-range probability fails scores() and preserves cost in scores_all().
+	local bad = run:call(function()
+		local s, why = heiko.decide.scores({ state = { bad = true }, questions = {} }, { "q" })
+		return { s == nil, why }
+	end)
+	t.equal(bad[1], true)
+	t.equal(string.find(bad[2], "out-of-range", 1, true) ~= nil, true, bad[2])
+	local batch = run:call(function()
+		return heiko.decide.scores_all({
+			{ request = { state = { bad = true }, questions = {} }, ids = { "q" } },
+		})
+	end)
+	t.equal(batch[1].scores, nil)
+	t.equal(batch[1].cost, 0.02)
+	t.equal(string.find(batch[1].error, "out-of-range", 1, true) ~= nil, true, batch[1].error)
+end)
+
+t.property("store.transact matches a pure table oracle across reads, in-place edits, deletes, and prefix lists", function(draw)
+	local run = t.run({})
+	local oracle = {}
+	local keys = { "a/1", "a/2", "b/1", "b/2" }
+	local ops = draw(g.lists(g.records({
+		kind = g.sampled_from({ "get_mut", "put", "delete", "list" }),
+		key = g.sampled_from(keys),
+		prefix = g.sampled_from({ "", "a/", "b/" }),
+		val = g.integers({ min = 0, max = 9 }),
+	}), { min = 1, max = 10 }))
+
+	local tx_lists = run:call(function()
+		return heiko.store.transact(function(tx)
+			local seen_lists = {}
+			for i, op in ipairs(ops) do
+				if op.kind == "get_mut" then
+					local cur = tx.get(op.key)
+					if cur ~= nil then
+						cur.n = op.val
+						tx.put(op.key, cur)
+					end
+				elseif op.kind == "put" then
+					tx.put(op.key, { n = op.val })
+				elseif op.kind == "delete" then
+					tx.delete(op.key)
+				elseif op.kind == "list" then
+					seen_lists[i] = tx.list(op.prefix)
+				end
+			end
+			return seen_lists
+		end)
+	end)
+
+	for i, op in ipairs(ops) do
+		if op.kind == "get_mut" then
+			if oracle[op.key] ~= nil then
+				oracle[op.key] = { n = op.val }
+			end
+		elseif op.kind == "put" then
+			oracle[op.key] = { n = op.val }
+		elseif op.kind == "delete" then
+			oracle[op.key] = nil
+		elseif op.kind == "list" then
+			local want = array({})
+			for _, k in ipairs(keys) do
+				if oracle[k] ~= nil and string.sub(k, 1, #op.prefix) == op.prefix then
+					table.insert(want, { key = k, value = oracle[k] })
+				end
+			end
+			t.equal(tx_lists[i], want, "list at op " .. i)
+		end
+	end
+	for _, k in ipairs(keys) do
+		t.equal(run:call(function()
+			return heiko.store.get(k)
+		end), oracle[k], "final " .. k)
+	end
+end, { cases = 60 })
