@@ -207,18 +207,13 @@ impl<K: Ord + Clone, V: DotStore> DotStore for DotMap<K, V> {
         mut other: Self,
         other_ctx: &DotContext,
     ) {
-        // Keys present in `self`: join with matching entry in `other` (or
-        // empty store if absent, which drops dots superseded by `other_ctx`).
-        let keys: Vec<K> = self.0.keys().cloned().collect();
-        for key in keys {
-            let other_val = other.0.remove(&key).unwrap_or_default();
-            if let Some(val) = self.0.get_mut(&key) {
-                val.join_with_context(self_ctx, other_val, other_ctx);
-                if val.is_empty() {
-                    self.0.remove(&key);
-                }
-            }
-        }
+        // Keys present in `self`: join in place with matching entry in `other`
+        // (or empty store if absent, dropping dots superseded by `other_ctx`).
+        self.0.retain(|key, val| {
+            let other_val = other.0.remove(key).unwrap_or_default();
+            val.join_with_context(self_ctx, other_val, other_ctx);
+            !val.is_empty()
+        });
         // Remaining keys only in `other`: join against empty local store.
         for (key, other_val) in other.0 {
             let mut val = V::default();
@@ -268,7 +263,14 @@ impl<S: DotStore> Causal<S> {
     ///
     /// Satisfies `B ⊔ Δ(A, C_B) == B ⊔ A` for all causal states `A, B`.
     pub fn delta_since(&self, remote_ctx: &DotContext) -> Self {
-        let store = self.store.delta_since(remote_ctx);
+        if remote_ctx.is_empty() {
+            return self.clone();
+        }
+        let store = if self.context.is_subset_of(remote_ctx) {
+            S::default()
+        } else {
+            self.store.delta_since(remote_ctx)
+        };
         let mut live = BTreeSet::new();
         self.store.collect_live_dots(&mut live);
         let mut context = self.context.clone();

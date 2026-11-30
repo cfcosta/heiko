@@ -274,10 +274,28 @@ impl crate::store::JoinSemilattice for DotContext {
 }
 
 fn insert_interval(ranges: &mut Vec<(u64, u64)>, new: (u64, u64)) {
-    let mut merged = vec![new];
-    let out = merge_intervals(ranges, &merged);
-    merged.clear();
-    *ranges = out;
+    if new.0 == 0 || new.0 > new.1 {
+        return;
+    }
+    // O(1) fast path for monotonic inserts (`next_dot` and sequential append).
+    match ranges.last_mut() {
+        None => {
+            ranges.push(new);
+            return;
+        }
+        Some(last) if new.0 > last.1.saturating_add(1) => {
+            ranges.push(new);
+            return;
+        }
+        Some(last) if new.0 >= last.0 => {
+            if new.1 > last.1 {
+                last.1 = new.1;
+            }
+            return;
+        }
+        _ => {}
+    }
+    *ranges = merge_intervals(ranges, &[new]);
 }
 
 fn merge_intervals(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {

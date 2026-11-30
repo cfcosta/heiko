@@ -85,8 +85,8 @@ pub struct ClassAContext {
     pub plugin_records: DotContext,
 }
 
-/// Raw CBOR-serializable representation of [`ClassAState`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Raw CBOR-deserializable representation of [`ClassAState`].
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 struct ClassARaw {
     ui: CausalLwwMap<(String, String), Option<Value>>,
     #[serde(default)]
@@ -96,6 +96,18 @@ struct ClassARaw {
     model_hidden: CausalLwwMap<String, bool>,
     hidden_repos: AwSet<String>,
     plugin_records: CausalLwwMap<(String, String, String), Value>,
+}
+
+/// Borrowing CBOR-serializable view of [`ClassAState`] (zero deep-clones).
+#[derive(Serialize)]
+struct ClassARawRef<'a> {
+    ui: &'a CausalLwwMap<(String, String), Option<Value>>,
+    drafts: &'a BTreeMap<(String, String), DraftSlot>,
+    closed: &'a CausalLwwMap<String, bool>,
+    model_defaults: &'a CausalLwwMap<String, ModelChoice>,
+    model_hidden: &'a CausalLwwMap<String, bool>,
+    hidden_repos: &'a AwSet<String>,
+    plugin_records: &'a CausalLwwMap<(String, String, String), Value>,
 }
 
 /// All Class A multi-writer shared state in Heiko (ADR 0072 §1).
@@ -422,15 +434,15 @@ impl ClassAState {
             .retain_keys(|(_, plugin, _)| !is_computer_only(plugin));
     }
 
-    fn as_raw(&self) -> ClassARaw {
-        ClassARaw {
-            ui: self.ui.clone(),
-            drafts: self.drafts.clone(),
-            closed: self.closed.clone(),
-            model_defaults: self.model_defaults.clone(),
-            model_hidden: self.model_hidden.clone(),
-            hidden_repos: self.hidden_repos.clone(),
-            plugin_records: self.plugin_records.clone(),
+    fn as_raw_ref(&self) -> ClassARawRef<'_> {
+        ClassARawRef {
+            ui: &self.ui,
+            drafts: &self.drafts,
+            closed: &self.closed,
+            model_defaults: &self.model_defaults,
+            model_hidden: &self.model_hidden,
+            hidden_repos: &self.hidden_repos,
+            plugin_records: &self.plugin_records,
         }
     }
 
@@ -468,7 +480,7 @@ impl JoinSemilattice for ClassAState {
 
 impl Serialize for ClassAState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let raw = self.as_raw();
+        let raw = self.as_raw_ref();
         if serializer.is_human_readable() {
             let bytes = canonical::encode(&raw)
                 .map_err(serde::ser::Error::custom)?;

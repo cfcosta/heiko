@@ -664,6 +664,12 @@ impl MerkleMap {
         value_hash: Hash,
         value_bytes: Vec<u8>,
     ) {
+        if let Some((existing_hash, existing_bytes)) = self.entries.get(&key)
+            && *existing_hash == value_hash
+            && *existing_bytes == value_bytes
+        {
+            return;
+        }
         let path = hash_domain(&DOMAIN_KEY, &key);
         self.root.insert(0, path, key.clone(), value_hash);
         self.entries.insert(key, (value_hash, value_bytes));

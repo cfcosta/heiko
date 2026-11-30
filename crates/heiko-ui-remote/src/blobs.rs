@@ -1,9 +1,8 @@
 //! Content-addressed BLAKE3 disk blob cache (`blobs/<blake3_hex>`, ADR 0072 §5).
 //!
 //! Stores verified images and binary payloads keyed by their exact BLAKE3
-//! [`BlobTree`] root digest under an LRU byte budget, enabling airplane-mode
-//! rendering without SQLite and rejecting tampered or corrupted blobs on both
-//! write and read.
+//! digest under an LRU byte budget, enabling airplane-mode rendering without
+//! SQLite and rejecting tampered or corrupted blobs on both write and read.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -11,10 +10,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_crdt::{
-    canonical::{hex_decode, hex_encode},
-    merkle::BlobTree,
-};
+use heiko_crdt::canonical::{blake3_hash, hex_decode, hex_encode};
 
 use crate::view::Picture;
 
@@ -125,16 +121,16 @@ impl BlobCache {
         self.index.lock().expect("not poisoned").total_bytes
     }
 
-    /// Stores `bytes` under its exact BLAKE3 [`BlobTree`] root hex digest.
+    /// Stores `bytes` under its exact BLAKE3 hex digest.
     pub fn put(&self, bytes: &[u8]) -> std::io::Result<String> {
-        let root = BlobTree::from_bytes(bytes).root();
+        let root = blake3_hash(bytes);
         let key = hex_encode(&root);
         self.write_blob(&key, bytes)?;
         Ok(key)
     }
 
-    /// Verifies that `bytes` hashes to `expected_key` via BLAKE3 [`BlobTree`]
-    /// before persisting; returns `Ok(false)` without writing if mismatched.
+    /// Verifies that `bytes` hashes to `expected_key` via BLAKE3 before
+    /// persisting; returns `Ok(false)` without writing if mismatched.
     pub fn put_verified(
         &self,
         expected_key: &str,
@@ -146,7 +142,7 @@ impl BlobCache {
         if !Picture::is_key(expected_key) {
             return Ok(false);
         }
-        let actual = BlobTree::from_bytes(bytes).root();
+        let actual = blake3_hash(bytes);
         if actual != expected {
             return Ok(false);
         }
@@ -163,7 +159,7 @@ impl BlobCache {
         let expected = hex_decode(key)?;
         let path = self.dir.join(key);
         let bytes = std::fs::read(&path).ok()?;
-        let actual = BlobTree::from_bytes(&bytes).root();
+        let actual = blake3_hash(&bytes);
         if actual != expected {
             let _ = std::fs::remove_file(&path);
             self.index.lock().expect("not poisoned").remove(key);

@@ -60,10 +60,16 @@ pub struct TextEvent {
     pub op: TextOpKind,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct EgTextWire {
     events: BTreeMap<Dot, TextEvent>,
     context: DotContext,
+}
+
+#[derive(Serialize)]
+struct EgTextWireRef<'a> {
+    events: &'a BTreeMap<Dot, TextEvent>,
+    context: &'a DotContext,
 }
 
 /// Collaborative plain-text CRDT backed by the Eg-walker event-graph walker.
@@ -91,9 +97,9 @@ impl Eq for EgText {}
 
 impl Serialize for EgText {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        EgTextWire {
-            events: self.events.clone(),
-            context: self.context.clone(),
+        EgTextWireRef {
+            events: &self.events,
+            context: &self.context,
         }
         .serialize(serializer)
     }
@@ -286,6 +292,12 @@ impl EgText {
     /// Extracts the optimal delta containing only events unseen by
     /// `remote_ctx`.
     pub fn delta_since(&self, remote_ctx: &DotContext) -> EgText {
+        if remote_ctx.is_empty() {
+            return self.clone();
+        }
+        if self.context.is_subset_of(remote_ctx) {
+            return EgText::new();
+        }
         let mut events = BTreeMap::new();
         let mut context = DotContext::new();
         for (&dot, ev) in &self.events {
@@ -509,14 +521,6 @@ fn set_bit(bits: &mut [u64], idx: usize) {
     bits[idx / 64] |= 1u64 << (idx % 64);
 }
 
-fn clear_bit(bits: &mut [u64], idx: usize) {
-    bits[idx / 64] &= !(1u64 << (idx % 64));
-}
-
-fn has_bit(bits: &[u64], idx: usize) -> bool {
-    (bits[idx / 64] & (1u64 << (idx % 64))) != 0
-}
-
 fn or_bits(dst: &mut [u64], src: &[u64]) {
     for (d, &s) in dst.iter_mut().zip(src.iter()) {
         *d |= s;
@@ -544,22 +548,45 @@ fn replay_events(
         return String::new();
     }
 
+    // Zero-CRDT fast path: when there is no concurrency (every event's parents
+    // are strictly the immediately preceding event in `topo`), splice directly
+    // onto a plain `String` without allocating any CRDT items or bitsets.
+    if custom_order.is_none() {
+        let is_linear = events[&topo[0]].parents.is_empty()
+            && topo
+                .windows(2)
+                .all(|w| events[&w[1]].parents.as_slice() == [w[0]]);
+        if is_linear {
+            let mut text = String::new();
+            for dot in topo {
+                apply_op_linear(&mut text, &events[dot].op);
+            }
+            return text;
+        }
+    }
+
     let mut idx_of: HashMap<Dot, usize> = HashMap::with_capacity(n);
     for (i, &dot) in topo.iter().enumerate() {
         idx_of.insert(dot, i);
     }
 
-    // Precompute exact transitive ancestor bitset `anc[i]` for each event.
+    // Precompute exact transitive ancestor bitset `anc[i * words..(i+1)*words]`
+    // in one flat contiguous allocation.
     let words = n.div_ceil(64);
-    let mut anc: Vec<Vec<u64>> = vec![vec![0u64; words]; n];
+    let mut anc = vec![0u64; n * words];
     for (i, &dot) in topo.iter().enumerate() {
         let ev = &events[&dot];
+        let row_start = i * words;
         for &p in &ev.parents {
             if let Some(&p_idx) = idx_of.get(&p) {
-                set_bit(&mut anc[i], p_idx);
-                let (head, tail) = anc.split_at_mut(i);
+                set_bit(&mut anc[row_start..row_start + words], p_idx);
                 if p_idx < i {
-                    or_bits(&mut tail[0], &head[p_idx]);
+                    let (head, tail) = anc.split_at_mut(row_start);
+                    let p_start = p_idx * words;
+                    or_bits(
+                        &mut tail[..words],
+                        &head[p_start..p_start + words],
+                    );
                 }
             }
         }
@@ -571,34 +598,43 @@ fn replay_events(
     let mut current_version = vec![0u64; words];
 
     for (i, &dot) in topo.iter().enumerate() {
-        let target = &anc[i];
+        let target = &anc[i * words..(i + 1) * words];
 
-        // 1. Retreat active events outside `Anc(i)` in REVERSE topological
-        //    order (so deletes always retreat before the inserts they target).
-        for e in (0..i).rev() {
-            if has_bit(&current_version, e) && !has_bit(target, e) {
-                retreat_event(
-                    &events[&topo[e]].op,
-                    &event_items[e],
-                    &mut items,
-                    &item_pos,
-                );
-                clear_bit(&mut current_version, e);
+        if current_version.as_slice() != target {
+            // 1. Retreat active events outside `Anc(i)` in REVERSE topological
+            //    order (so deletes always retreat before their inserts).
+            for w in (0..words).rev() {
+                let mut diff = current_version[w] & !target[w];
+                while diff != 0 {
+                    let bit = 63 - (diff.leading_zeros() as usize);
+                    let e = w * 64 + bit;
+                    retreat_event(
+                        &events[&topo[e]].op,
+                        &event_items[e],
+                        &mut items,
+                        &item_pos,
+                    );
+                    diff &= !(1u64 << bit);
+                }
+                current_version[w] &= target[w];
             }
-        }
 
-        // 2. Advance inactive events inside `Anc(i)` in FORWARD topological
-        //    order (so inserts always advance before the deletes targeting
-        //    them).
-        for e in 0..i {
-            if !has_bit(&current_version, e) && has_bit(target, e) {
-                advance_event(
-                    &events[&topo[e]].op,
-                    &event_items[e],
-                    &mut items,
-                    &item_pos,
-                );
-                set_bit(&mut current_version, e);
+            // 2. Advance inactive events inside `Anc(i)` in FORWARD topological
+            //    order (so inserts always advance before their deletes).
+            for w in 0..words {
+                let mut diff = target[w] & !current_version[w];
+                while diff != 0 {
+                    let bit = diff.trailing_zeros() as usize;
+                    let e = w * 64 + bit;
+                    advance_event(
+                        &events[&topo[e]].op,
+                        &event_items[e],
+                        &mut items,
+                        &item_pos,
+                    );
+                    diff &= diff - 1;
+                }
+                current_version[w] = target[w];
             }
         }
 
