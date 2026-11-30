@@ -82,6 +82,191 @@ function test.equal(got, want, what)
 	end
 end
 
+-- Fails the case unless `haystack` is a string containing plain `needle`.
+function test.contains(haystack, needle, what)
+	needle = tostring(needle)
+	if type(haystack) ~= "string" or string.find(haystack, needle, 1, true) == nil then
+		error(
+			(what and (what .. ": ") or "") .. "expected " .. shown(haystack) .. " to contain " .. shown(needle),
+			2
+		)
+	end
+end
+
+-- Fails the case unless `text` starts with plain `prefix`.
+function test.starts_with(text, prefix, what)
+	prefix = tostring(prefix)
+	if type(text) ~= "string" or not heiko.text.starts_with(text, prefix) then
+		error(
+			(what and (what .. ": ") or "") .. "expected " .. shown(text) .. " to start with " .. shown(prefix),
+			2
+		)
+	end
+end
+
+-- Fails the case unless `text` ends with plain `suffix`.
+function test.ends_with(text, suffix, what)
+	suffix = tostring(suffix)
+	if type(text) ~= "string" or not heiko.text.ends_with(text, suffix) then
+		error(
+			(what and (what .. ": ") or "") .. "expected " .. shown(text) .. " to end with " .. shown(suffix),
+			2
+		)
+	end
+end
+
+-- Fails the case unless `fn()` raises an error (optionally containing plain
+-- substring `pattern`), returning the error message.
+function test.errors(fn, pattern, what)
+	local ok, err = pcall(fn)
+	if ok then
+		error((what and (what .. ": ") or "") .. "expected an error, but succeeded", 2)
+	end
+	local msg = tostring(err)
+	if pattern ~= nil and string.find(msg, tostring(pattern), 1, true) == nil then
+		error(
+			(what and (what .. ": ") or "")
+				.. "expected error containing "
+				.. shown(tostring(pattern))
+				.. ", got "
+				.. shown(msg),
+			2
+		)
+	end
+	return msg
+end
+
+-- View-tree inspection helpers for testing `view()`, `pages`, and `step`.
+local test_ui = {}
+test.ui = test_ui
+
+local function walk_ui(node, visit)
+	if type(node) ~= "table" then
+		return
+	end
+	if type(node.piece) == "string" then
+		visit(node)
+	end
+	for _, list_key in ipairs({ "children", "items", "actions", "lead" }) do
+		if type(node[list_key]) == "table" then
+			for _, child in ipairs(node[list_key]) do
+				walk_ui(child, visit)
+			end
+		end
+	end
+	if type(node.tabs) == "table" then
+		for _, tab in ipairs(node.tabs) do
+			if type(tab) == "table" and type(tab.children) == "table" then
+				for _, child in ipairs(tab.children) do
+					walk_ui(child, visit)
+				end
+			end
+		end
+	end
+	if type(node.columns) == "table" then
+		for _, col in ipairs(node.columns) do
+			if type(col) == "table" and type(col.cards) == "table" then
+				for _, card in ipairs(col.cards) do
+					if type(card) == "table" and type(card.children) == "table" then
+						for _, child in ipairs(card.children) do
+							walk_ui(child, visit)
+						end
+					end
+				end
+			end
+		end
+	end
+	if node.piece == "table" and type(node.rows) == "table" then
+		for _, row in ipairs(node.rows) do
+			if type(row) == "table" then
+				for _, cell in ipairs(row) do
+					walk_ui(cell, visit)
+				end
+			end
+		end
+	end
+end
+
+-- Walks every UI piece in `tree` in pre-order, calling `visit(node)`.
+function test_ui.walk(tree, visit)
+	walk_ui(tree, visit)
+end
+
+-- Returns an array of UI pieces in `tree` whose `piece` matches `kind`
+-- (or every piece when `kind == nil`), optionally filtered by `match`
+-- (a string matched against `label`/`text`/`title`, or a predicate function).
+function test_ui.find(tree, kind, match)
+	local out = array({})
+	walk_ui(tree, function(node)
+		if kind ~= nil and node.piece ~= kind then
+			return
+		end
+		if match ~= nil then
+			if type(match) == "function" then
+				if not match(node) then
+					return
+				end
+			else
+				local needle = tostring(match)
+				if node.label ~= needle and node.text ~= needle and node.title ~= needle then
+					return
+				end
+			end
+		end
+		table.insert(out, node)
+	end)
+	return out
+end
+
+-- Returns an array of all non-empty visible strings in `tree`.
+function test_ui.texts(tree)
+	local out = array({})
+	local function add(v)
+		if type(v) == "string" and v ~= "" then
+			table.insert(out, v)
+		end
+	end
+	walk_ui(tree, function(node)
+		add(node.text)
+		add(node.label)
+		add(node.title)
+		add(node.subtitle)
+		add(node.detail)
+		add(node.meta)
+		add(node.placeholder)
+		if node.piece == "rows" and type(node.rows) == "table" then
+			for _, row in ipairs(node.rows) do
+				if type(row) == "table" then
+					add(row.key)
+					add(row.value)
+				end
+			end
+		elseif node.piece == "table" and type(node.head) == "table" then
+			for _, h in ipairs(node.head) do
+				add(h)
+			end
+		elseif node.piece == "tabs" and type(node.tabs) == "table" then
+			for _, tab in ipairs(node.tabs) do
+				if type(tab) == "table" then
+					add(tab.label)
+				end
+			end
+		end
+	end)
+	return out
+end
+
+-- Returns true if any visible string in `tree` contains plain `needle`.
+function test_ui.has_text(tree, needle)
+	needle = tostring(needle)
+	for _, s in ipairs(test_ui.texts(tree)) do
+		if string.find(s, needle, 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
 -- The plugin the tests are of: the test script hands it over, since a
 -- module may only require what it declares.
 function test.load()

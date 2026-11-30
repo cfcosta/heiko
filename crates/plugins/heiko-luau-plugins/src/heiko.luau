@@ -303,15 +303,45 @@ function heiko.machine(spec)
 		if type(arms) ~= "table" then
 			error("heiko.machine: the event `" .. tostring(event) .. "` needs its arms, by state", 2)
 		end
+		local expanded = {}
+		local wildcard = nil
 		for tag, arm in pairs(arms) do
-			if machine.fields[tag] == nil then
-				error("heiko.machine: `" .. event .. "` leaves `" .. tostring(tag) .. "`, which is no state", 2)
-			end
 			if type(arm) ~= "function" then
-				error("heiko.machine: `" .. event .. "` from `" .. tag .. "` is no function", 2)
+				error("heiko.machine: `" .. event .. "` from `" .. tostring(tag) .. "` is no function", 2)
+			end
+			if tag == "*" then
+				wildcard = arm
+			elseif type(tag) == "string" and string.find(tag, "|", 1, true) ~= nil then
+				if string.sub(tag, 1, 1) == "|" or string.sub(tag, -1) == "|" or string.find(tag, "||", 1, true) ~= nil then
+					error("heiko.machine: `" .. event .. "` has an empty state name in `" .. tag .. "`", 2)
+				end
+				for part in string.gmatch(tag, "[^|]+") do
+					if machine.fields[part] == nil then
+						error("heiko.machine: `" .. event .. "` leaves `" .. tostring(part) .. "`, which is no state", 2)
+					end
+					if expanded[part] ~= nil then
+						error("heiko.machine: `" .. event .. "` lists `" .. part .. "` twice", 2)
+					end
+					expanded[part] = arm
+				end
+			else
+				if machine.fields[tag] == nil then
+					error("heiko.machine: `" .. event .. "` leaves `" .. tostring(tag) .. "`, which is no state", 2)
+				end
+				if expanded[tag] ~= nil then
+					error("heiko.machine: `" .. event .. "` lists `" .. tostring(tag) .. "` twice", 2)
+				end
+				expanded[tag] = arm
 			end
 		end
-		machine.on[tostring(event)] = arms
+		if wildcard ~= nil then
+			for tag in pairs(machine.fields) do
+				if expanded[tag] == nil then
+					expanded[tag] = wildcard
+				end
+			end
+		end
+		machine.on[tostring(event)] = expanded
 	end
 	if spec.effects ~= nil then
 		machine.effects = {}
@@ -690,8 +720,13 @@ function ui.heading(text, of)
 	return { piece = "heading", text = tostring(text), tone = of ~= nil and ink(of) or nil }
 end
 
--- A title, in an ink when `of` names one.
+-- A title, in an ink when `of` names one. Accepts either positional
+-- `(text, subtitle?, ink?)` or options `(text, { subtitle?, tone? })`.
 function ui.title(text, subtitle, of)
+	if type(subtitle) == "table" then
+		of = subtitle.tone or subtitle.ink
+		subtitle = subtitle.subtitle
+	end
 	return {
 		piece = "title",
 		text = tostring(text),

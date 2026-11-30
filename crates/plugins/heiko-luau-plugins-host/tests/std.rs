@@ -115,6 +115,79 @@ end)
     );
 }
 
+/// `heiko.machine` supports `["*"]` wildcard and `"a|b"` multi-state arms,
+/// `ui.title` accepts an options table, and `heiko.test` provides string/error/UI
+/// helpers.
+#[test]
+fn machine_wildcards_title_opts_and_test_helpers() {
+    passes(
+        r#"
+local heiko = require("heiko")
+local ui = heiko.ui
+local t = heiko.test
+
+t.case("machine wildcards and multi-state arms", function()
+  local m = heiko.machine({
+    states = { idle = {}, working = {}, paused = {}, done = {} },
+    initial = { state = "idle" },
+    on = {
+      start = {
+        ["idle|paused"] = function()
+          return { state = "working" }
+        end,
+      },
+      reset = {
+        done = function()
+          return { state = "done" }
+        end,
+        ["*"] = function()
+          return { state = "idle" }
+        end,
+      },
+    },
+  })
+  t.equal(m:handles({ state = "idle" }, "start"), true)
+  t.equal(m:handles({ state = "paused" }, "start"), true)
+  t.equal(m:handles({ state = "working" }, "start"), false)
+  t.equal(m:step({ state = "paused" }, { event = "start" }), { state = "working" })
+  t.equal(m:step({ state = "working" }, { event = "reset" }), { state = "idle" })
+  -- Explicit `done` arm overrides `["*"]`.
+  t.equal(m:step({ state = "done" }, { event = "reset" }), { state = "done" })
+
+  -- Invalid multi-state key fails loudly.
+  t.errors(function()
+    heiko.machine({
+      states = { a = {}, b = {} },
+      initial = { state = "a" },
+      on = { go = { ["a|missing"] = function(s) return s end } },
+    })
+  end, "which is no state")
+
+  -- ui.title options table matches positional form.
+  t.equal(ui.title("Hello", { tone = "teal" }), ui.title("Hello", nil, "teal"))
+  t.equal(ui.title("Hello", { subtitle = "Sub", tone = "good" }), ui.title("Hello", "Sub", "good"))
+
+  -- t.contains / starts_with / ends_with / errors / t.ui
+  t.contains("heiko-std", "std")
+  t.starts_with("heiko-std", "heiko")
+  t.ends_with("heiko-std", "std")
+  local err = t.errors(function() error("boom 42", 0) end, "42")
+  t.equal(err, "boom 42")
+
+  local tree = ui.stack({
+    ui.title("Board", { tone = "teal" }),
+    ui.row({ ui.button("Save", "save"), ui.button("Cancel", "cancel") }),
+    ui.tabs("t", { { "Main", { ui.text("Inside tab") } } }),
+  })
+  t.equal(#t.ui.find(tree, "button"), 2)
+  t.equal(#t.ui.find(tree, "button", "Save"), 1)
+  t.equal(t.ui.has_text(tree, "Inside tab"), true)
+  t.equal(t.ui.has_text(tree, "Missing"), false)
+end)
+"#,
+    );
+}
+
 /// `heiko` and its parts are heiko's own names: a package's file may not
 /// take one, so nothing a plugin ships stands in for the standard.
 #[test]
