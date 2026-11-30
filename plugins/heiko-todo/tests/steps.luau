@@ -2,10 +2,16 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 
+-- What a call folded away draws: no line, and no body.
+local function away(call)
+	t.equal(call.line, false)
+	t.equal(call.body, nil)
+end
+
 t.case("keeps the steps it is given, replaced whole", function()
 	local run = t.run({})
-	run:tool("todo_steps", { steps = { { text = "read", status = "done" }, { text = "fix", status = "in_progress" } } })
-	run:tool("todo_steps", { steps = { { text = "test", status = "pending" } } })
+	run:tool("todo_write", { steps = { { text = "read", status = "done" }, { text = "fix", status = "in_progress" } } })
+	run:tool("todo_write", { steps = { { text = "test", status = "pending" } } })
 	t.equal(run.state.steps, { { text = "test", status = "pending" } })
 end)
 
@@ -16,7 +22,6 @@ local BEFORE = { { text = "earlier", status = "done" } }
 local right = g.records({
 	text = g.sampled_from({ "read", "fix it" }),
 	status = g.sampled_from({ "in_progress", "pending", "done", "in_progress" }),
-	issue = g.optional(g.just("T-1")),
 })
 local unstated = g.records({ text = g.just("test") })
 
@@ -34,8 +39,8 @@ local step = g.one_of({
 })
 
 -- What a list of steps comes to: the steps kept, each with its status
--- (pending when it has none) and its issue, or the words that say why
--- the first thing wrong is.
+-- (pending when it has none), or the words that say why the first thing
+-- wrong is.
 local function expected(list)
 	if type(list) ~= "table" then
 		return nil, "steps are a list of { text, status }"
@@ -52,7 +57,7 @@ local function expected(list)
 		if status == "in_progress" then
 			going += 1
 		end
-		kept[at] = { text = given.text, status = status, issue = given.issue }
+		kept[at] = { text = given.text, status = status }
 	end
 	if going > 1 then
 		return nil, "at most one step is in progress; " .. going .. " are"
@@ -68,7 +73,7 @@ t.property("takes a list of steps iff it is one, and says why not", function(dra
 	local want, why = expected(list)
 	local run = t.run({ state = { steps = table.clone(BEFORE) } })
 	local ok, err = pcall(function()
-		run:tool("todo_steps", { steps = list })
+		run:tool("todo_write", { steps = list })
 	end)
 	t.equal(ok, want ~= nil, "taken")
 	if ok then
@@ -81,7 +86,7 @@ end, { cases = 300 })
 
 t.case("refuses two steps in progress, and says how many are", function()
 	local ok, err = pcall(function()
-		t.run({}):tool("todo_steps", { steps = { { text = "a", status = "in_progress" }, { text = "b", status = "in_progress" } } })
+		t.run({}):tool("todo_write", { steps = { { text = "a", status = "in_progress" }, { text = "b", status = "in_progress" } } })
 	end)
 	t.equal(ok, false)
 	t.equal(string.find(err, "at most one step is in progress; 2 are", 1, true) ~= nil, true, err)
@@ -102,8 +107,63 @@ end)
 
 t.case("a message keeps a list with steps left", function()
 	local run = t.run({ state = { steps = { { text = "read", status = "done" }, { text = "fix", status = "pending" } } } })
-	run:start({ input = "go on" })
+	local started = run:start({ input = "go on" })
+	t.equal(string.find(started.instructions, "todo_write", 1, true) ~= nil, true, started.instructions)
 	t.equal(#run:view().band.children, 2)
+end)
+
+t.case("steps are open over the composer while any is left", function()
+	local run = t.run({ id = "r1" })
+	run:tool("todo_write", {
+		steps = {
+			{ text = "Profile startup", status = "done" },
+			{ text = "Check launch overhead", status = "in_progress" },
+			{ text = "Rank options", status = "pending" },
+		},
+	}, "c1")
+	local view = run:view()
+	away(view.calls.c1)
+	local band = view.band
+	t.equal({ band.piece, band.small, band.open, band.title }, { "section", true, true, "" })
+	t.equal(band.lead[1], heiko.ui.pips({ "good", "warn", "neutral" }))
+	t.equal({ band.lead[2].text, band.lead[3].text }, { "2 of 3", "Check launch overhead" })
+	t.equal(#band.children, 3)
+end)
+
+t.case("steps all done stay over the composer until the next message, and leave one line where the last call is", function()
+	local run = t.run({ id = "r1" })
+	local done = { { text = "read", status = "done" }, { text = "patch", status = "done" } }
+	run:tool("todo_write", { steps = { { text = "read", status = "done" }, { text = "patch", status = "in_progress" } } }, "c1")
+	run:tool("todo_write", { steps = done }, "c2")
+	local view = run:view()
+	t.equal({ view.band.lead[2].text, view.band.lead[3].text }, { "2 of 2", "all done" })
+	t.equal(view.band.lead[1], heiko.ui.pips({ "good", "good" }))
+	t.equal(view.doing, nil)
+	away(view.calls.c1)
+	local line = view.calls.c2.body
+	t.equal(view.calls.c2.line, false)
+	t.equal({ line.piece, line.small, line.open }, { "section", true, false })
+	t.equal(line.lead[1].text, "2 steps")
+	t.equal(line.lead[2], heiko.ui.pips({ "good", "good" }))
+	t.equal(#line.children, 2)
+	-- Sent again, the line moves to the later call.
+	run:tool("todo_write", { steps = done }, "c3")
+	view = run:view()
+	away(view.calls.c2)
+	t.equal(view.calls.c3.body.lead[1].text, "2 steps")
+	-- The next message clears the band; the line in the transcript stays.
+	run:start({ input = "thanks" })
+	view = run:view()
+	t.equal(view.band, nil)
+	t.equal(view.calls.c3.body.lead[1].text, "2 steps")
+end)
+
+-- The steps' call says how far the list is, should a view leave it a line.
+t.case("a steps call's step says how far its list is", function()
+	local run = t.run({ id = "r1" })
+	local args = { steps = { { text = "Read", status = "done" }, { text = "Fix", status = "in_progress" } } }
+	local counted = run:tool("todo_write", args, "c1")
+	t.equal(run:step("todo_write", args, counted), { receipt = { heiko.ui.receipt.measure("1 of 2 done") } })
 end)
 
 -- The band's lines that are steps, and the counts of those cut above
@@ -153,3 +213,17 @@ t.property("the band shows at most five steps, the current one among them", func
 	local current = on == 0 and 1 or on
 	t.equal(current > above and current <= above + #shown, true, "current shown")
 end, { cases = 200 })
+
+-- The demo's chat checklist over the composer.
+t.fixture("note", function()
+	local run = t.run({ id = "demo" })
+	run:tool("todo_write", {
+		steps = {
+			{ text = "Find where the loop reads the header", status = "done" },
+			{ text = "Pass the parsed header to the retry policy", status = "in_progress" },
+			{ text = "Cap the wait at the policy's longest delay", status = "pending" },
+			{ text = "Add tests against the fake server", status = "pending" },
+		},
+	}, "call_todo_3")
+	return { state = run.state, view = run:view() }
+end)

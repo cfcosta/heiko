@@ -1,31 +1,5 @@
 {
   "state": {
-    "held": {
-      "criteria": [],
-      "found": [],
-      "id": "td-0cad",
-      "next": [],
-      "title": "Honor retry-after on 429 and 503"
-    },
-    "issue": "td-0cad",
-    "notes": [
-      {
-        "calls": [
-          "call_todo_1",
-          "call_todo_2"
-        ],
-        "claimed": true,
-        "id": "td-0cad",
-        "said": [
-          "filed",
-          "claimed by this run"
-        ],
-        "title": "Honor retry-after on 429 and 503",
-        "undo": {
-          "forget": "td-0cad"
-        }
-      }
-    ],
     "step_calls": [
       "call_todo_3"
     ],
@@ -54,21 +28,6 @@
         {
           "children": [
             {
-              "mono": true,
-              "piece": "toned",
-              "text": "td-0cad",
-              "tone": "good"
-            },
-            {
-              "piece": "text",
-              "text": "Honor retry-after on 429 and 503"
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "children": [
-            {
               "label": "✓",
               "piece": "square",
               "style": "filled",
@@ -94,18 +53,6 @@
             {
               "piece": "text",
               "text": "Pass the parsed header to the retry policy"
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "action": "promote",
-              "args": {
-                "at": 2
-              },
-              "kind": "secondary",
-              "label": "make an issue",
-              "piece": "button"
             }
           ],
           "piece": "row"
@@ -123,18 +70,6 @@
               "piece": "toned",
               "text": "Cap the wait at the policy's longest delay",
               "tone": "neutral"
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "action": "promote",
-              "args": {
-                "at": 3
-              },
-              "kind": "secondary",
-              "label": "make an issue",
-              "piece": "button"
             }
           ],
           "piece": "row"
@@ -152,18 +87,6 @@
               "piece": "toned",
               "text": "Add tests against the fake server",
               "tone": "neutral"
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "action": "promote",
-              "args": {
-                "at": 4
-              },
-              "kind": "secondary",
-              "label": "make an issue",
-              "piece": "button"
             }
           ],
           "piece": "row"
@@ -197,39 +120,10 @@
       "title": ""
     },
     "calls": {
-      "call_todo_1": {
-        "action": false,
-        "receipt": [
-          {
-            "part": "measure",
-            "text": "td-0cad"
-          }
-        ]
-      },
-      "call_todo_2": {
-        "action": {
-          "action": "undo",
-          "args": {
-            "forget": "td-0cad"
-          },
-          "kind": "secondary",
-          "label": "undo",
-          "piece": "button"
-        },
-        "receipt": [
-          {
-            "part": "measure",
-            "text": "td-0cad"
-          }
-        ]
-      },
       "call_todo_3": {
         "line": false
       }
     },
-    "doing": "Pass the parsed header to the retry policy",
-    "row": {
-      "line": "td-0cad"
-    }
+    "doing": "Pass the parsed header to the retry policy"
   }
 }

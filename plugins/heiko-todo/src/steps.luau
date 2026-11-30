@@ -1,8 +1,8 @@
--- A run's steps (ADR 0048): the model's own checklist of how it means to
--- do what it is doing. A step is a line and a status, `pending`,
--- `in_progress` or `done`, with at most one in progress. The list is
--- replaced whole; it lives in the run's state, so a fork goes on with
--- its parent's.
+-- A run's steps (ADR 0048): the model's own ephemeral checklist of how
+-- it means to do what it is doing in this chat. A step is a line and a
+-- status, `pending`, `in_progress` or `done`, with at most one in
+-- progress. The list is replaced whole; it lives in the run's state, so
+-- a fork goes on with its parent's.
 
 local steps = {}
 
@@ -28,11 +28,7 @@ function steps.check(list)
 		if status == "in_progress" then
 			going += 1
 		end
-		local kept = { text = step.text, status = status }
-		if step.issue ~= nil then
-			kept.issue = step.issue
-		end
-		table.insert(checked, kept)
+		table.insert(checked, { text = step.text, status = status })
 	end
 	if going > 1 then
 		return nil, "at most one step is in progress; " .. going .. " are"
