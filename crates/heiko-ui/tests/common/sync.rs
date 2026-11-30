@@ -767,17 +767,6 @@ impl Net {
                     .workspace
                     .update(&mut computer.cx, |_, cx| cx.emit(event));
             }
-            Some(PhoneUp::StampedEvent {
-                event,
-                stamp,
-                delta,
-            }) => {
-                let computer = &mut self.computer;
-                computer.workspace.update(&mut computer.cx, |ws, cx| {
-                    ws.set_incoming_class_a(&event, stamp, delta.map(|d| *d));
-                    cx.emit(event);
-                });
-            }
             Some(PhoneUp::Name(_))
             | Some(PhoneUp::MerkleProbe { .. })
             | Some(PhoneUp::MerkleFetch { .. })
@@ -969,19 +958,11 @@ fn phone(
             if !event.from_phone() {
                 return;
             }
-            let (up_event, persisted) =
-                match ws.read(cx).take_class_a_stamp(event) {
-                    Some((stamp, delta)) => (
-                        PhoneUp::StampedEvent {
-                            event: event.clone(),
-                            stamp,
-                            delta: delta.map(Box::new),
-                        },
-                        Some(ws.read(cx).persisted_class_a()),
-                    ),
-                    None => (PhoneUp::Event(event.clone()), None),
-                };
-            let Some(body) = remote::to_computer(&up_event) else {
+            let persisted = event
+                .class_a_stamp()
+                .map(|_| ws.read(cx).persisted_class_a());
+            let Some(body) = remote::to_computer(&PhoneUp::Event(event.clone()))
+            else {
                 return;
             };
             let mut wire = up.borrow_mut();

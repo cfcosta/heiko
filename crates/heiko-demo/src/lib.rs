@@ -1413,7 +1413,9 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
             }
             // A finished run goes on with one more turn.
             // The demo keeps what plugins store, and every branch.
-            WorkspaceEvent::PluginRecord { run, plugin, body } => {
+            WorkspaceEvent::PluginRecord {
+                run, plugin, body, ..
+            } => {
                 let record = HostUpdate::PluginRecord {
                     run: run.clone(),
                     plugin: plugin.clone(),
@@ -1433,6 +1435,7 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 text,
                 model,
                 images,
+                ..
             } => {
                 workspace.update(cx, |ws, cx| {
                     let Some(view) = ws.run(run).cloned() else {

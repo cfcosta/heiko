@@ -755,18 +755,10 @@ fn act(
             return;
         }
         // Sent now, or once the phone reaches the computer again.
-        let up = match workspace.read(cx).take_class_a_stamp(event) {
-            Some((stamp, delta)) => {
-                persist_replica(state, workspace, cx);
-                PhoneUp::StampedEvent {
-                    event: event.clone(),
-                    stamp,
-                    delta: delta.map(Box::new),
-                }
-            }
-            None => PhoneUp::Event(event.clone()),
-        };
-        send(state, up);
+        if event.class_a_stamp().is_some() {
+            persist_replica(state, workspace, cx);
+        }
+        send(state, PhoneUp::Event(event.clone()));
         show_unsent(state, workspace, cx);
         return;
     };

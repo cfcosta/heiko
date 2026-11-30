@@ -997,7 +997,7 @@ impl Host {
         cx.subscribe(
             workspace,
             move |workspace, event: &WorkspaceEvent, cx| {
-                let incoming = workspace.read(cx).take_class_a_stamp(event);
+                let incoming = event.class_a_stamp();
                 match event {
                 WorkspaceEvent::UpdateRepo { repo } => {
                     update_in_background(&handler, repo, &workspace, true, cx)
@@ -1265,7 +1265,9 @@ impl Host {
                         cx,
                     );
                 }
-                WorkspaceEvent::PluginRecord { run, plugin, body } => {
+                WorkspaceEvent::PluginRecord {
+                    run, plugin, body, ..
+                } => {
                     if !heiko_ui_remote::update::computer_only(plugin)
                         && let Some(subkey) =
                             heiko_ui_remote::class_a::plugin_record_key(plugin, body)
@@ -1299,7 +1301,7 @@ impl Host {
                         cx,
                     );
                 }
-                WorkspaceEvent::CloseRun { run } => {
+                WorkspaceEvent::CloseRun { run, .. } => {
                     // Merged by HLC timestamp in Class A CRDT, persisted to
                     // `crdt.cbor` and `repos.json`, and broadcast as a delta.
                     if let Ok((_, delta)) =
@@ -1309,7 +1311,13 @@ impl Host {
                         defer_class_a(&workspace, delta, cx);
                     }
                 }
-                WorkspaceEvent::Say { run, text, model, images } => {
+                WorkspaceEvent::Say {
+                    run,
+                    text,
+                    model,
+                    images,
+                    ..
+                } => {
                     // A message opens a closed conversation again unless a
                     // newer `CloseRun` won in the Class A CRDT. Always merge
                     // an incoming phone stamp even if the host still sees
@@ -1545,7 +1553,7 @@ impl Host {
                         cx,
                     );
                 }
-                WorkspaceEvent::HideRepo { repo } => {
+                WorkspaceEvent::HideRepo { repo, .. } => {
                     let delta = handler.hide_repo_crdt(repo, incoming);
                     defer_class_a(&workspace, delta, cx);
                     // The list without it, for every interface; the one
@@ -1577,7 +1585,7 @@ impl Host {
                         }
                     });
                 }
-                WorkspaceEvent::Ui(event) => {
+                WorkspaceEvent::Ui { event, .. } => {
                     if heiko_ui_remote::update::computer_only(&event.plugin) {
                         handler.apply_ui(event);
                         let (counted, shown) = (handler.job(), event.clone());

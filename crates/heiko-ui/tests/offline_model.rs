@@ -107,25 +107,25 @@ impl Log {
 /// The register `event` sets, and to what.
 fn edit_of(event: &WorkspaceEvent) -> Option<(Reg, Value)> {
     Some(match event {
-        WorkspaceEvent::Ui(event) => (
+        WorkspaceEvent::Ui { event, .. } => (
             Reg::Ui(event.plugin.clone(), event.key.clone()),
             event.value.clone().unwrap_or(Value::Null),
         ),
-        WorkspaceEvent::PluginRecord { run, plugin, body }
-            if plugin == heiko_luau_plugins::NAME =>
-        {
+        WorkspaceEvent::PluginRecord {
+            run, plugin, body, ..
+        } if plugin == heiko_luau_plugins::NAME => {
             let goal = goal_set(body)?;
             (Reg::Goal(run.clone()), json!(goal))
         }
-        WorkspaceEvent::SetDefaultModel { agent, choice }
+        WorkspaceEvent::SetDefaultModel { agent, choice, .. }
             if agent == "coder" =>
         {
             (Reg::Default, json!(choice.model))
         }
-        WorkspaceEvent::HideModel { id, hidden } => {
+        WorkspaceEvent::HideModel { id, hidden, .. } => {
             (Reg::Hidden(id.clone()), json!(hidden))
         }
-        WorkspaceEvent::CloseRun { run } => {
+        WorkspaceEvent::CloseRun { run, .. } => {
             (Reg::Open(run.clone()), json!(false))
         }
         WorkspaceEvent::Say { run, .. } => {

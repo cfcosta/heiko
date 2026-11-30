@@ -791,7 +791,7 @@ impl Heiko {
                 phone_cx.update(|_, cx| {
                     cx.subscribe(
                         &workspace,
-                        move |ws, event: &WorkspaceEvent, cx| {
+                        move |_, event: &WorkspaceEvent, _| {
                             if let WorkspaceEvent::PluginCall {
                                 plugin, ..
                             } = event
@@ -801,19 +801,9 @@ impl Heiko {
                             if !event.from_phone() {
                                 return;
                             }
-                            let up_event = match ws
-                                .read(cx)
-                                .take_class_a_stamp(event)
-                            {
-                                Some((stamp, delta)) => PhoneUp::StampedEvent {
-                                    event: event.clone(),
-                                    stamp,
-                                    delta: delta.map(Box::new),
-                                },
-                                None => PhoneUp::Event(event.clone()),
-                            };
-                            let Some(body) = remote::to_computer(&up_event)
-                            else {
+                            let Some(body) = remote::to_computer(
+                                &PhoneUp::Event(event.clone()),
+                            ) else {
                                 return;
                             };
                             let mut wire = up.borrow_mut();
@@ -900,7 +890,7 @@ impl Heiko {
                 });
             }
             match event {
-                WorkspaceEvent::Ui(event) => {
+                WorkspaceEvent::Ui { event, .. } => {
                     self.host.ui.apply(&event);
                     // A pick holds from now on, as `Host::set_ui` does.
                     if event.plugin == PICKS {
@@ -915,7 +905,9 @@ impl Heiko {
                         ws.apply(HostUpdate::Ui(event), cx)
                     });
                 }
-                WorkspaceEvent::PluginRecord { run, plugin, body } => {
+                WorkspaceEvent::PluginRecord {
+                    run, plugin, body, ..
+                } => {
                     self.host.records.push((
                         run.clone(),
                         plugin.clone(),
@@ -1012,22 +1004,9 @@ impl Heiko {
             if !taken {
                 return true;
             }
-            match mirror::from_phone(body) {
-                Some(PhoneUp::Event(event)) => {
-                    self.inbox.borrow_mut().push_back((
-                        Some(phone),
-                        event,
-                        None,
-                    ));
-                }
-                Some(PhoneUp::StampedEvent { event, delta, .. }) => {
-                    self.inbox.borrow_mut().push_back((
-                        Some(phone),
-                        event,
-                        delta.map(|d| *d),
-                    ));
-                }
-                _ => {}
+            if let Some(PhoneUp::Event(event)) = mirror::from_phone(body) {
+                let delta = event.class_a_stamp().and_then(|(_, d)| d);
+                self.inbox.borrow_mut().push_back((Some(phone), event, delta));
             }
             self.host_settles();
         }
@@ -1280,9 +1259,8 @@ fn computer(
             }
         })
         .detach();
-        cx.subscribe(&workspace, move |ws, event: &WorkspaceEvent, cx| {
-            let delta =
-                ws.read(cx).take_class_a_stamp(event).and_then(|(_, d)| d);
+        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+            let delta = event.class_a_stamp().and_then(|(_, d)| d);
             mine.borrow_mut().push_back((None, event.clone(), delta));
         })
         .detach();
@@ -1410,7 +1388,7 @@ impl Heiko {
                     | WorkspaceEvent::PluginAct { plugin, .. }
                     | WorkspaceEvent::PluginSettings { plugin, .. }
                     | WorkspaceEvent::PluginFetch { plugin, .. } => plugin,
-                    WorkspaceEvent::Ui(event) => &event.plugin,
+                    WorkspaceEvent::Ui { event, .. } => &event.plugin,
                     _ => continue,
                 };
                 assert_eq!(*named, plugin, "{label} asked as another plugin");
@@ -1499,6 +1477,7 @@ impl Heiko {
                     run: main_run(),
                     plugin: heiko_luau_plugins::NAME.into(),
                     body,
+                    class_a: None,
                 },
                 None,
             ));

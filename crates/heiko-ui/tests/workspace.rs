@@ -595,12 +595,11 @@ fn settings_changes_are_saved_and_defaults_follow(cx: &mut TestAppContext) {
     // Each change is sent as itself, not as the settings this window has.
     let events = events.borrow();
     assert!(events.iter().any(|event| matches!(event,
-        WorkspaceEvent::SetDefaultModel { agent, choice }
+        WorkspaceEvent::SetDefaultModel { agent, choice, .. }
             if agent == "coder" && choice.model == "gpt-6-luna")));
-    assert!(events.contains(&WorkspaceEvent::HideModel {
-        id: "gpt-6-astra".into(),
-        hidden: true,
-    }));
+    assert!(events.iter().any(|event| matches!(event,
+        WorkspaceEvent::HideModel { id, hidden, .. }
+            if id == "gpt-6-astra" && *hidden)));
 }
 
 /// heiko-reasoning draws itself, as a Luau plugin (ADR 0050): its note
@@ -771,9 +770,10 @@ fn repositories_are_added_and_removed(cx: &mut TestAppContext) {
                 .all(|rows| rows.repo.name != "docbert")
         );
     });
-    assert!(events.borrow().contains(&WorkspaceEvent::HideRepo {
-        repo: "docbert".into()
-    }));
+    assert!(events.borrow().iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::HideRepo { repo, .. } if repo == "docbert"
+    )));
 }
 
 /// The Models screen's accounts are heiko-chatgpt's: switching and signing
@@ -969,7 +969,7 @@ fn host_resumes(
         run,
         text,
         model,
-        images: _,
+        ..
     }) = events.borrow().last().cloned()
     else {
         panic!("no message was sent");
@@ -1010,15 +1010,19 @@ fn a_message_to_a_finished_run_goes_on_with_it(cx: &mut TestAppContext) {
         );
         ws.submit_prompt("now add a test for it".into(), cx);
     });
-    assert_eq!(
+    assert!(matches!(
         events.borrow().last(),
-        Some(&WorkspaceEvent::Say {
-            run: run.clone(),
-            text: "now add a test for it".into(),
-            model: ModelChoice::new(demo::MODEL, Effort::Auto),
-            images: Vec::new(),
-        })
-    );
+        Some(WorkspaceEvent::Say {
+            run: r,
+            text,
+            model,
+            images,
+            ..
+        }) if *r == run
+            && text == "now add a test for it"
+            && *model == ModelChoice::new(demo::MODEL, Effort::Auto)
+            && images.is_empty()
+    ));
     // The host took it: no new chat, the same run back to work, at the
     // top.
     workspace.update(&mut cx, |ws, _| {
@@ -1106,7 +1110,10 @@ fn closing_a_conversation_takes_it_off_the_sidebar(cx: &mut TestAppContext) {
         ws.close_run(&live, cx);
     });
     let events = events.borrow();
-    assert!(events.contains(&WorkspaceEvent::CloseRun { run: done.clone() }));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::CloseRun { run, .. } if *run == done
+    )));
     // Closing one that works stops it.
     assert!(events.contains(&WorkspaceEvent::Cancel { run: live.clone() }));
     drop(events);
@@ -1132,11 +1139,10 @@ fn a_phone_closes_the_conversation_it_shows(cx: &mut TestAppContext) {
         assert_eq!(ws.route(), &Route::Home);
         assert!(!ws.can_go_back());
     });
-    assert!(
-        events
-            .borrow()
-            .contains(&WorkspaceEvent::CloseRun { run: done.clone() })
-    );
+    assert!(events.borrow().iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::CloseRun { run, .. } if *run == done
+    )));
 }
 
 /// The TypeSafe key typed in heiko-decide's field goes to its host half, and
@@ -1495,7 +1501,10 @@ fn a_slash_lists_the_commands_that_work_here(cx: &mut TestAppContext) {
         assert_eq!(ws.composer_text(cx), "/goal ");
     });
     let events = events.borrow();
-    assert!(events.contains(&WorkspaceEvent::CloseRun { run: done }));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::CloseRun { run, .. } if *run == done
+    )));
     assert!(
         !events.iter().any(|event| matches!(
             event,
@@ -1949,7 +1958,7 @@ fn a_sub_agent_is_a_chat_until_it_lands(cx: &mut TestAppContext) {
         }
     });
     assert!(events.borrow().iter().any(|event| matches!(event,
-        WorkspaceEvent::CloseRun { run } if *run == child)));
+        WorkspaceEvent::CloseRun { run, .. } if *run == child)));
 }
 
 /// A landing the host refuses shows why, in place of the preview.
@@ -2039,15 +2048,19 @@ fn a_chat_goes_on_on_another_model(cx: &mut TestAppContext) {
         // chooses again for the new model.
         assert_eq!(reasoning.value, "auto");
     });
-    assert_eq!(
+    assert!(matches!(
         events.borrow().last(),
-        Some(&WorkspaceEvent::Say {
-            run: run.clone(),
-            text: "go on".into(),
-            model: ModelChoice::new("gpt-6-luna", Effort::Auto),
-            images: Vec::new(),
-        })
-    );
+        Some(WorkspaceEvent::Say {
+            run: r,
+            text,
+            model,
+            images,
+            ..
+        }) if *r == run
+            && text == "go on"
+            && *model == ModelChoice::new("gpt-6-luna", Effort::Auto)
+            && images.is_empty()
+    ));
     // The pick was spent: the next message stays on gpt-6-luna from the
     // run itself.
     workspace.update(&mut cx, |ws, _| {
@@ -2495,7 +2508,7 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
         .borrow()
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::CloseRun { run } => Some(run.clone()),
+            WorkspaceEvent::CloseRun { run, .. } => Some(run.clone()),
             _ => None,
         })
         .collect();
@@ -2978,7 +2991,7 @@ fn a_nested_spawn_opens_its_chat(cx: &mut TestAppContext) {
         assert!(!ws.is_closed(&child), "open until it lands");
     });
     assert!(!events.borrow().iter().any(|event| matches!(event,
-        WorkspaceEvent::CloseRun { run } if *run == child)));
+        WorkspaceEvent::CloseRun { run, .. } if *run == child)));
 }
 
 /// Every screen the demo opens by name opens on the demo, with its host
@@ -3580,10 +3593,9 @@ fn a_plugins_ui_state_set_on_a_phone_reaches_the_computer(
     let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let up = sent.clone();
     phone_cx.update(|_, cx| {
-        cx.subscribe(&phone, move |ws, event: &WorkspaceEvent, cx| {
-            if let WorkspaceEvent::Ui(_) = event
-                && let Some((_, Some(delta))) =
-                    ws.read(cx).take_class_a_stamp(event)
+        cx.subscribe(&phone, move |_, event: &WorkspaceEvent, _| {
+            if let WorkspaceEvent::Ui { .. } = event
+                && let Some((_, Some(delta))) = event.class_a_stamp()
             {
                 up.borrow_mut().push(delta)
             }

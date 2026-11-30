@@ -125,12 +125,36 @@ pub use keys::{
 };
 pub use synced::Synced;
 
+/// Causal Class A metadata carried directly on a Class A [`WorkspaceEvent`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ClassAStamp {
+    pub stamp: heiko_crdt::dot::Hlc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta: Option<Box<crate::class_a::ClassAState>>,
+}
+
+impl ClassAStamp {
+    pub fn new(
+        stamp: heiko_crdt::dot::Hlc,
+        delta: Option<crate::class_a::ClassAState>,
+    ) -> Self {
+        Self {
+            stamp,
+            delta: delta.map(Box::new),
+        }
+    }
+}
+
 /// What the user asked for. The host subscribes and acts on these.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WorkspaceEvent {
     /// A plugin's UI state changed here: the host keeps it, and every
     /// interface shows it (ADR 0045).
-    Ui(heiko_ui_plugin::UiEvent),
+    Ui {
+        event: heiko_ui_plugin::UiEvent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
+    },
     /// Start a new run with this prompt, on this model, in this
     /// repository.
     NewRun {
@@ -147,6 +171,8 @@ pub enum WorkspaceEvent {
     /// Stop listing the repository. Its runs and project stay.
     HideRepo {
         repo: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
     },
     /// Bring new commits into the repository from its source.
     UpdateRepo {
@@ -193,11 +219,15 @@ pub enum WorkspaceEvent {
         run: RunId,
         plugin: String,
         body: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
     },
     /// Close the conversation: it leaves the sidebar (History keeps it),
     /// and stops if it is going. A message to it opens it again.
     CloseRun {
         run: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
     },
     /// The person's message to a run. The host decides what it does,
     /// as the run is when it arrives: a run that is going reads it
@@ -210,6 +240,8 @@ pub enum WorkspaceEvent {
         /// Images that go with the text.
         #[serde(default)]
         images: Vec<heiko_ai::message::ImageContent>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
     },
     /// The bytes of an image the person sent `run`, which an interface
     /// draws ([`crate::pictures`]). The host answers with
@@ -236,11 +268,15 @@ pub enum WorkspaceEvent {
     SetDefaultModel {
         agent: String,
         choice: ModelChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
     },
     /// Leave the model out of the picker, or show it again.
     HideModel {
         id: String,
         hidden: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class_a: Option<ClassAStamp>,
     },
     /// Keep this branch of a fork and drop the others.
     KeepBranch {
@@ -390,16 +426,6 @@ pub struct Workspace {
     /// Optional wall-clock override (nanoseconds since UNIX epoch) used by
     /// tests simulating backwards clock jumps; defaults to [`crate::class_a::now_nanos`].
     pub(crate) clock: Option<std::rc::Rc<dyn Fn() -> u64>>,
-    /// FIFO queue of `(kind, stamp, delta)` minted for emitted local Class A
-    /// events (or incoming remote `PhoneUp::StampedEvent`), matched by event
-    /// kind when GPUI flushes subscribers to `WorkspaceEvent`.
-    pub(crate) pending_class_a: std::cell::RefCell<
-        std::collections::VecDeque<(
-            events::ClassAKind,
-            heiko_crdt::dot::Hlc,
-            Option<crate::class_a::ClassAState>,
-        )>,
-    >,
     /// The editors of plugins' tree inputs in this window.
     pub(crate) tree_inputs:
         std::rc::Rc<std::cell::RefCell<crate::tree_inputs::TreeInputs>>,
@@ -762,9 +788,6 @@ impl Workspace {
                 heiko_crdt::dot::ReplicaId::random(),
             ),
             clock: None,
-            pending_class_a: std::cell::RefCell::new(
-                std::collections::VecDeque::new(),
-            ),
             tree_inputs: Default::default(),
             tree_widgets: Default::default(),
             searching: false,

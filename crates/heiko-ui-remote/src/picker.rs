@@ -192,15 +192,14 @@ impl Workspace {
         if agent == "coder" && !self.next_model_picked {
             self.next_model = choice.clone();
         }
-        self.stage_class_a(
-            crate::workspace::events::ClassAKind::SetDefaultModel,
-            stamp,
-            Some(delta),
-        );
         // Shown here at once; the host merges the CRDT delta and saves it.
         cx.emit(WorkspaceEvent::SetDefaultModel {
             agent: agent.to_owned(),
             choice,
+            class_a: Some(crate::workspace::ClassAStamp::new(
+                stamp,
+                Some(delta),
+            )),
         });
         cx.notify();
     }
@@ -212,14 +211,13 @@ impl Workspace {
         let replica = self.hlc.replica();
         let delta = self.crdt.set_model_hidden(id, hidden, replica, stamp);
         self.project_class_a();
-        self.stage_class_a(
-            crate::workspace::events::ClassAKind::HideModel,
-            stamp,
-            Some(delta),
-        );
         cx.emit(WorkspaceEvent::HideModel {
             id: id.to_owned(),
             hidden,
+            class_a: Some(crate::workspace::ClassAStamp::new(
+                stamp,
+                Some(delta),
+            )),
         });
         cx.notify();
     }

@@ -311,8 +311,8 @@ impl HostPhoneParity {
                 }
             })
             .detach();
-            cx.subscribe_self(move |ws, event: &WorkspaceEvent, _| {
-                if let Some((_, Some(delta))) = ws.take_class_a_stamp(event) {
+            cx.subscribe_self(move |_, event: &WorkspaceEvent, _| {
+                if let Some((_, Some(delta))) = event.class_a_stamp() {
                     crdt_wire.borrow_mut().broadcast_update(
                         &HostUpdate::ClassADelta(Box::new(delta)),
                     );
@@ -498,7 +498,7 @@ impl HostPhoneParity {
                 });
                 self.computer.cx.run_until_parked();
             }
-            WorkspaceEvent::Ui(event) => {
+            WorkspaceEvent::Ui { event, .. } => {
                 self.computer
                     .update(|ws, cx| ws.apply(HostUpdate::Ui(event), cx));
                 self.refresh_computer_views();

@@ -286,10 +286,10 @@ impl Host {
         let mut guard = self.crdt.lock().expect("not poisoned");
         let mut delta =
             merge_incoming(&mut guard, incoming, |s, r, t| match event {
-                WorkspaceEvent::SetDefaultModel { agent, choice } => {
+                WorkspaceEvent::SetDefaultModel { agent, choice, .. } => {
                     s.set_model_default(agent, choice.clone(), r, t)
                 }
-                WorkspaceEvent::HideModel { id, hidden } => {
+                WorkspaceEvent::HideModel { id, hidden, .. } => {
                     s.set_model_hidden(id, *hidden, r, t)
                 }
                 _ => ClassAState::default(),

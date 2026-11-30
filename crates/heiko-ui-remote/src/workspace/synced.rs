@@ -110,7 +110,6 @@ impl Workspace {
             // The device's own.
             hlc: _,
             clock: _,
-            pending_class_a: _,
             blob_cache: _,
             name: _,
             route: _,

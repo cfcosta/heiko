@@ -508,7 +508,7 @@ impl Workspace {
             // HLC + causal CRDT delta so stale offline edits never overwrite
             // newer ones (ADR 0072 Phase 3).
             Request::Record { run, body } => {
-                if !crate::update::computer_only(plugin)
+                let class_a = if !crate::update::computer_only(plugin)
                     && let Some(subkey) =
                         crate::class_a::plugin_record_key(plugin, &body)
                 {
@@ -522,16 +522,15 @@ impl Workspace {
                         replica,
                         stamp,
                     );
-                    self.stage_class_a(
-                        crate::workspace::events::ClassAKind::PluginRecord,
-                        stamp,
-                        Some(delta),
-                    );
-                }
+                    Some(crate::workspace::ClassAStamp::new(stamp, Some(delta)))
+                } else {
+                    None
+                };
                 cx.emit(WorkspaceEvent::PluginRecord {
                     run,
                     plugin: plugin.to_owned(),
                     body,
+                    class_a,
                 });
             }
             Request::Steer { run, text } => {
@@ -596,21 +595,18 @@ impl Workspace {
                     key: key.clone(),
                     value: value.clone(),
                 };
-                if crate::update::computer_only(plugin) {
+                let class_a = if crate::update::computer_only(plugin) {
                     self.ui_state.apply(&event);
+                    None
                 } else {
                     let stamp = self.tick_hlc();
                     let replica = self.hlc.replica();
                     let delta =
                         self.crdt.set_ui(plugin, key, value, replica, stamp);
                     self.project_class_a();
-                    self.stage_class_a(
-                        crate::workspace::events::ClassAKind::Ui,
-                        stamp,
-                        Some(delta),
-                    );
-                }
-                cx.emit(WorkspaceEvent::Ui(event));
+                    Some(crate::workspace::ClassAStamp::new(stamp, Some(delta)))
+                };
+                cx.emit(WorkspaceEvent::Ui { event, class_a });
             }
         }
         cx.notify();

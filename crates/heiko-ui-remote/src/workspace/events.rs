@@ -13,6 +13,7 @@ use heiko_crdt::{
 };
 
 use super::{
+    ClassAStamp,
     SystemBars,
     Workspace,
     WorkspaceEvent,
@@ -29,46 +30,21 @@ use crate::{
     view::{ChildKind, ChildRun, Ending, Origin, RunUpdate, RunView},
 };
 
-/// Tag matching a staged `(Hlc, Option<ClassAState>)` in
-/// `Workspace::pending_class_a` to its emitted [`WorkspaceEvent`] in FIFO
-/// order, even when many events are emitted inside a single `update()` batch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClassAKind {
-    Ui,
-    PluginRecord,
-    CloseRun(RunId),
-    Say(RunId),
-    SetDefaultModel,
-    HideModel,
-    HideRepo,
-}
-
-impl ClassAKind {
-    pub(crate) fn of(event: &WorkspaceEvent) -> Option<Self> {
-        match event {
-            WorkspaceEvent::Ui(e)
-                if !crate::update::computer_only(&e.plugin) =>
-            {
-                Some(Self::Ui)
-            }
-            WorkspaceEvent::PluginRecord { plugin, body, .. }
-                if !crate::update::computer_only(plugin)
-                    && crate::class_a::plugin_record_key(plugin, body)
-                        .is_some() =>
-            {
-                Some(Self::PluginRecord)
-            }
-            WorkspaceEvent::CloseRun { run } => {
-                Some(Self::CloseRun(run.clone()))
-            }
-            WorkspaceEvent::Say { run, .. } => Some(Self::Say(run.clone())),
-            WorkspaceEvent::SetDefaultModel { .. } => {
-                Some(Self::SetDefaultModel)
-            }
-            WorkspaceEvent::HideModel { .. } => Some(Self::HideModel),
-            WorkspaceEvent::HideRepo { .. } => Some(Self::HideRepo),
-            _ => None,
-        }
+impl WorkspaceEvent {
+    /// Returns the causal Class A `(stamp, delta)` carried on this event, if
+    /// any.
+    pub fn class_a_stamp(&self) -> Option<(Hlc, Option<ClassAState>)> {
+        let stamp = match self {
+            Self::Ui { class_a, .. }
+            | Self::PluginRecord { class_a, .. }
+            | Self::CloseRun { class_a, .. }
+            | Self::Say { class_a, .. }
+            | Self::SetDefaultModel { class_a, .. }
+            | Self::HideModel { class_a, .. }
+            | Self::HideRepo { class_a, .. } => class_a.as_ref()?,
+            _ => return None,
+        };
+        Some((stamp.stamp, stamp.delta.as_deref().cloned()))
     }
 }
 
@@ -165,45 +141,6 @@ impl Workspace {
         self.hlc.tick(now)
     }
 
-    pub(crate) fn stage_class_a(
-        &self,
-        kind: ClassAKind,
-        stamp: Hlc,
-        delta: Option<ClassAState>,
-    ) {
-        const MAX_PENDING_CLASS_A: usize = 256;
-        let mut queue = self.pending_class_a.borrow_mut();
-        while queue.len() >= MAX_PENDING_CLASS_A {
-            queue.pop_front();
-        }
-        queue.push_back((kind, stamp, delta));
-    }
-
-    /// Consumes the FIFO-matched `(stamp, delta)` attached to `event`, if any.
-    pub fn take_class_a_stamp(
-        &self,
-        event: &WorkspaceEvent,
-    ) -> Option<(Hlc, Option<ClassAState>)> {
-        let kind = ClassAKind::of(event)?;
-        let mut queue = self.pending_class_a.borrow_mut();
-        let pos = queue.iter().position(|(k, _, _)| *k == kind)?;
-        let (_, stamp, delta) = queue.remove(pos)?;
-        Some((stamp, delta))
-    }
-
-    /// Stages `(stamp, delta)` from an incoming remote [`PhoneUp::StampedEvent`]
-    /// immediately before re-emitting `event` on the host.
-    pub fn set_incoming_class_a(
-        &self,
-        event: &WorkspaceEvent,
-        stamp: Hlc,
-        delta: Option<ClassAState>,
-    ) {
-        if let Some(kind) = ClassAKind::of(event) {
-            self.stage_class_a(kind, stamp, delta);
-        }
-    }
-
     /// Projects the winning Class A CRDT values into the workspace's visible
     /// `ui_state`, `closed`, and `catalog.models.settings`.
     pub(crate) fn project_class_a(&mut self) {
@@ -228,12 +165,10 @@ impl Workspace {
         let delta = self.crdt.set_closed(&run, true, replica, stamp);
         self.project_class_a();
         self.bump_runs_shape();
-        self.stage_class_a(
-            ClassAKind::CloseRun(run.clone()),
-            stamp,
-            Some(delta),
-        );
-        cx.emit(WorkspaceEvent::CloseRun { run });
+        cx.emit(WorkspaceEvent::CloseRun {
+            run,
+            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+        });
     }
 
     pub fn set_catalog(&mut self, catalog: Catalog, cx: &mut Context<Self>) {

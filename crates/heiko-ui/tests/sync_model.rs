@@ -101,7 +101,7 @@ impl Asked {
                 self.asked_to_end.insert(run.clone());
             }
             WorkspaceEvent::KeepBranch { run } => self.kept = Some(run.clone()),
-            WorkspaceEvent::HideRepo { repo } => {
+            WorkspaceEvent::HideRepo { repo, .. } => {
                 self.hidden_repos.insert(repo.clone());
             }
             WorkspaceEvent::Say { run, text, .. } => {

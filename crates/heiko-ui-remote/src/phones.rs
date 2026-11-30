@@ -2,24 +2,16 @@
 //! phone may ask. The computer's side of phones is the heiko-phones
 //! plugin's.
 
-use heiko_crdt::{dot::Hlc, merkle::NibblePrefix, sync::Domain};
+use heiko_crdt::{merkle::NibblePrefix, sync::Domain};
 use serde::{Deserialize, Serialize};
 
-use crate::{class_a::ClassAState, workspace::WorkspaceEvent};
+use crate::workspace::WorkspaceEvent;
 
 /// What a phone sends up, inside the wire's frames.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PhoneUp {
     /// Something the person did on the phone, for the host.
     Event(WorkspaceEvent),
-    /// A Class A edit with its originating [`Hlc`] timestamp and causal
-    /// [`ClassAState`] delta (ADR 0072 Phase 3).
-    StampedEvent {
-        event: WorkspaceEvent,
-        stamp: Hlc,
-        #[serde(default)]
-        delta: Option<Box<ClassAState>>,
-    },
     /// Interactive BLAKE3 Merkle probe over one Class B domain (ADR 0072 §6).
     MerkleProbe {
         domain: Domain,
@@ -57,7 +49,7 @@ impl WorkspaceEvent {
     pub fn from_phone(&self) -> bool {
         match self {
             Self::Pair(_) | Self::OpenRepos(_) => false,
-            Self::Ui(_)
+            Self::Ui { .. }
             | Self::NewRun { .. }
             | Self::HideRepo { .. }
             | Self::UpdateRepo { .. }
@@ -104,7 +96,7 @@ mod tests {
     fn variant(event: &WorkspaceEvent) -> usize {
         use WorkspaceEvent as E;
         match event {
-            E::Ui(_) => 0,
+            E::Ui { .. } => 0,
             E::NewRun { .. } => 1,
             E::OpenRepos(_) => 2,
             E::HideRepo { .. } => 3,
@@ -149,11 +141,14 @@ mod tests {
         let run = || heiko_agent::tool::RunId("r".into());
         vec![
             (
-                E::Ui(heiko_ui_plugin::UiEvent {
-                    plugin: "todo".into(),
-                    key: "open".into(),
-                    value: Some(json!(true)),
-                }),
+                E::Ui {
+                    event: heiko_ui_plugin::UiEvent {
+                        plugin: "todo".into(),
+                        key: "open".into(),
+                        value: Some(json!(true)),
+                    },
+                    class_a: None,
+                },
                 true,
             ),
             (
@@ -169,6 +164,7 @@ mod tests {
             (
                 E::HideRepo {
                     repo: "heiko".into(),
+                    class_a: None,
                 },
                 true,
             ),
@@ -222,16 +218,24 @@ mod tests {
                     run: run(),
                     plugin: "todo".into(),
                     body: json!({}),
+                    class_a: None,
                 },
                 true,
             ),
-            (E::CloseRun { run: run() }, true),
+            (
+                E::CloseRun {
+                    run: run(),
+                    class_a: None,
+                },
+                true,
+            ),
             (
                 E::Say {
                     run: run(),
                     text: "go".into(),
                     model: Default::default(),
                     images: Vec::new(),
+                    class_a: None,
                 },
                 true,
             ),
@@ -260,6 +264,7 @@ mod tests {
                 E::SetDefaultModel {
                     agent: "heiko".into(),
                     choice: Default::default(),
+                    class_a: None,
                 },
                 true,
             ),
@@ -267,6 +272,7 @@ mod tests {
                 E::HideModel {
                     id: "m".into(),
                     hidden: true,
+                    class_a: None,
                 },
                 true,
             ),
