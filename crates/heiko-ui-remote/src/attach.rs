@@ -212,6 +212,7 @@ impl Workspace {
     pub(crate) fn take_attachments(
         &mut self,
         text: String,
+        cx: &gpui::App,
     ) -> (String, Vec<ImageContent>) {
         let mut images = Vec::new();
         let mut text = text;
@@ -225,7 +226,7 @@ impl Workspace {
                     );
                 }
                 Attached::Image { image, shown } => {
-                    self.keep_picture(&image, shown);
+                    self.keep_picture(&image, shown, cx);
                     images.push(image);
                 }
             }

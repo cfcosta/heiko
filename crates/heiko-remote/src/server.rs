@@ -29,7 +29,10 @@ use tokio::{
     time::timeout,
 };
 use tokio_rustls::TlsAcceptor;
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{
+    accept_async,
+    tungstenite::{Bytes, Message},
+};
 
 pub use crate::feed::REPLAY;
 use crate::{
@@ -282,11 +285,11 @@ enum Command {
 
 /// What a connection's task writes.
 enum Out {
-    Frame(Vec<u8>),
+    Frame(Bytes),
     /// Missed frames replayed on reconnect: queued as one slot so a
     /// replay longer than [`CONN_QUEUE`] does not evict the resuming
     /// phone before its writer task drains them.
-    Frames(Vec<Vec<u8>>),
+    Frames(Vec<Bytes>),
     Close,
 }
 
@@ -323,6 +326,9 @@ impl State {
                 Command::Broadcast(body) => self.broadcast(body),
                 Command::Transient(body) => {
                     let (down, to) = self.feed.transient(body);
+                    if to.is_empty() {
+                        continue;
+                    }
                     let frame = to_frame(&down);
                     let mut stalled = Vec::new();
                     for id in to {
@@ -338,11 +344,21 @@ impl State {
                 }
                 Command::TransientTo(device, body) => {
                     let (down, to) = self.feed.transient(body);
+                    let targets: Vec<ConnId> = to
+                        .into_iter()
+                        .filter(|id| {
+                            self.conns
+                                .get(id)
+                                .is_some_and(|conn| conn.device == device)
+                        })
+                        .collect();
+                    if targets.is_empty() {
+                        continue;
+                    }
                     let frame = to_frame(&down);
                     let mut stalled = Vec::new();
-                    for id in to {
+                    for id in targets {
                         if let Some(conn) = self.conns.get(&id)
-                            && conn.device == device
                             && conn.out.try_send(Out::Frame(frame.clone())).is_err()
                         {
                             stalled.push(id);
@@ -404,6 +420,9 @@ impl State {
 
     fn broadcast(&mut self, body: Value) {
         let (down, to) = self.feed.broadcast(body);
+        if to.is_empty() {
+            return;
+        }
         let frame = to_frame(&down);
         let mut stalled = Vec::new();
         for id in to {
@@ -584,8 +603,8 @@ fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
     close(out);
 }
 
-fn to_frame(frame: &impl serde::Serialize) -> Vec<u8> {
-    wire::encode(frame).expect("wire frames are canonical CBOR")
+fn to_frame(frame: &impl serde::Serialize) -> Bytes {
+    Bytes::from(wire::encode(frame).expect("wire frames are canonical CBOR"))
 }
 
 async fn listen(
@@ -642,7 +661,7 @@ async fn serve(
             out = outgoing.recv() => match out {
                 Some(Out::Frame(bytes)) => {
                     if !matches!(
-                        timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes.into()))).await,
+                        timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
                         Ok(Ok(()))
                     ) {
                         break;
@@ -652,7 +671,7 @@ async fn serve(
                     let mut failed = false;
                     for bytes in frames {
                         if !matches!(
-                            timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes.into()))).await,
+                            timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
                             Ok(Ok(()))
                         ) {
                             failed = true;

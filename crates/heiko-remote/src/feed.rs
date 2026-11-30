@@ -26,6 +26,10 @@ use crate::wire::{Down, FeedCursor};
 /// How many messages the host keeps for phones that come back.
 pub const REPLAY: usize = 4096;
 
+/// Approximate RAM cap on buffered replay messages (32 MiB) so large
+/// `History`/`Catalog` payloads cannot grow host memory unboundedly.
+pub const MAX_REPLAY_BYTES: usize = 32 * 1024 * 1024;
+
 /// What a phone that joins gets.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Joined {
@@ -43,15 +47,17 @@ pub struct Feed<C> {
     id: ReplicaId,
     /// The last message's number.
     seq: u64,
-    /// The last messages, oldest first.
-    buffer: VecDeque<(u64, Value)>,
+    /// The last messages, oldest first: `(seq, body, approx_bytes)`.
+    buffer: VecDeque<(u64, Value, usize)>,
+    buffered_bytes: usize,
     conns: HashMap<C, Phone>,
     keep: usize,
+    max_bytes: usize,
 }
 
 impl<C: Copy + Eq + Hash> Feed<C> {
     /// A feed whose first message is numbered `after + 1`, keeping
-    /// [`REPLAY`] messages.
+    /// [`REPLAY`] messages up to [`MAX_REPLAY_BYTES`].
     pub fn new(after: u64) -> Self {
         Self::keeping(after, REPLAY)
     }
@@ -62,8 +68,10 @@ impl<C: Copy + Eq + Hash> Feed<C> {
             id: ReplicaId::random(),
             seq: after,
             buffer: VecDeque::new(),
+            buffered_bytes: 0,
             conns: HashMap::new(),
             keep,
+            max_bytes: MAX_REPLAY_BYTES,
         }
     }
 
@@ -88,9 +96,16 @@ impl<C: Copy + Eq + Hash> Feed<C> {
     /// Numbers `body`; returns it, and the connections to send it to.
     pub fn broadcast(&mut self, body: Value) -> (Down, Vec<C>) {
         self.seq += 1;
-        self.buffer.push_back((self.seq, body.clone()));
-        if self.buffer.len() > self.keep {
-            self.buffer.pop_front();
+        let approx = approx_value_bytes(&body);
+        self.buffer.push_back((self.seq, body.clone(), approx));
+        self.buffered_bytes = self.buffered_bytes.saturating_add(approx);
+        while self.buffer.len() > self.keep
+            || (self.buffer.len() > 1 && self.buffered_bytes > self.max_bytes)
+        {
+            if let Some((_, _, dropped)) = self.buffer.pop_front() {
+                self.buffered_bytes =
+                    self.buffered_bytes.saturating_sub(dropped);
+            }
         }
         let to = self
             .conns
@@ -157,12 +172,31 @@ impl<C: Copy + Eq + Hash> Feed<C> {
         (last < self.seq && oldest <= last + 1).then(|| {
             self.buffer
                 .iter()
-                .filter(|(seq, _)| *seq > last)
-                .map(|(seq, body)| Down::Message {
+                .filter(|(seq, _, _)| *seq > last)
+                .map(|(seq, body, _)| Down::Message {
                     seq: *seq,
                     body: body.clone(),
                 })
                 .collect()
         })
+    }
+}
+
+/// Fast allocation-free byte-size estimate of a JSON [`Value`] for enforcing
+/// [`MAX_REPLAY_BYTES`] on [`Feed::buffer`].
+fn approx_value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(_) => 8,
+        Value::Number(_) => 16,
+        Value::String(s) => 24 + s.len(),
+        Value::Array(items) => {
+            24 + items.iter().map(approx_value_bytes).sum::<usize>()
+        }
+        Value::Object(map) => {
+            32 + map
+                .iter()
+                .map(|(k, v)| 24 + k.len() + approx_value_bytes(v))
+                .sum::<usize>()
+        }
     }
 }

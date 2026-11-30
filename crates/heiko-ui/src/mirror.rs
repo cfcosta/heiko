@@ -4,7 +4,7 @@
 //! through the [`App`] service this offers (heiko-phones).
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -190,18 +190,27 @@ impl Mirrored {
         })
         .detach();
 
+        // Periodic BLAKE3 Merkle root heartbeat while mirrored so any subtle
+        // host/phone drift self-heals via `MerkleProbe`/`MerkleFetch`.
+        let heartbeat: Rc<RefCell<Option<gpui::Task<()>>>> = Rc::default();
         let workspace = workspace.downgrade();
         cx.spawn(async move |cx| {
             while let Some(ask) = asked.recv().await {
                 let Some(workspace) = workspace.upgrade() else {
                     return;
                 };
-                cx.update(|cx| answer(ask, &send, &workspace, cx));
+                cx.update(|cx| {
+                    answer(ask, &send, &heartbeat, &workspace, cx)
+                });
             }
         })
         .detach();
     }
 }
+
+/// Interval between periodic BLAKE3 root heartbeats while mirrored.
+const HEARTBEAT_INTERVAL: std::time::Duration =
+    std::time::Duration::from_secs(30);
 
 /// A mirror of `workspace`, for a window with no host of its own.
 pub fn app(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> Arc<dyn App> {
@@ -212,17 +221,47 @@ pub fn app(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> Arc<dyn App> {
 
 fn answer(
     ask: Ask,
-    send: &impl Fn(Feed),
+    send: &(impl Fn(Feed) + Clone + 'static),
+    heartbeat: &Rc<RefCell<Option<gpui::Task<()>>>>,
     workspace: &Entity<Workspace>,
     cx: &mut gpui::App,
 ) {
     match ask {
-        Ask::Mirrored(on) => workspace.update(cx, |ws, _| {
-            ws.set_mirrored(on);
-            if !on {
-                ws.forget_views();
+        Ask::Mirrored(on) => {
+            workspace.update(cx, |ws, _| {
+                ws.set_mirrored(on);
+                if !on {
+                    ws.forget_views();
+                }
+            });
+            if on {
+                let weak = workspace.downgrade();
+                let send = send.clone();
+                let task = cx.spawn(async move |cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(HEARTBEAT_INTERVAL)
+                            .await;
+                        let Some(ws) = weak.upgrade() else { return };
+                        let root = ws.read_with(cx, |ws, _| {
+                            ws.root_digest(&heiko_crdt::DotContext::new())
+                        });
+                        if let Some(body) =
+                            to_phones_owned(HostUpdate::RootHeartbeat(root))
+                        {
+                            send(Feed {
+                                body,
+                                transient: true,
+                                target: None,
+                            });
+                        }
+                    }
+                });
+                *heartbeat.borrow_mut() = Some(task);
+            } else {
+                heartbeat.borrow_mut().take();
             }
-        }),
+        }
         Ask::Snapshot(reply) => reply(snapshot(workspace.read(cx))),
         Ask::Event(event) => workspace.update(cx, |_, cx| cx.emit(event)),
         Ask::StampedEvent {
@@ -329,7 +368,16 @@ pub fn to_phones(update: &HostUpdate) -> Option<Value> {
     if matches!(update, HostUpdate::Setup(_)) {
         return None;
     }
-    serde_json::to_value(update.clone().for_phones()?)
+    to_phones_owned(update.clone())
+}
+
+/// Owned counterpart to [`to_phones`], avoiding an extra clone when the caller
+/// already holds an owned [`HostUpdate`] (such as `snapshot`).
+pub fn to_phones_owned(update: HostUpdate) -> Option<Value> {
+    if matches!(update, HostUpdate::Setup(_)) {
+        return None;
+    }
+    serde_json::to_value(update.for_phones()?)
         .inspect_err(|error| {
             eprintln!("heiko-ui: cannot send an update: {error}")
         })
@@ -355,7 +403,7 @@ pub fn transient(update: &HostUpdate) -> bool {
 
 /// What a phone that needs everything is sent: what `workspace` shows.
 pub fn snapshot(workspace: &Workspace) -> Vec<Value> {
-    to_phones(&workspace.snapshot()).into_iter().collect()
+    to_phones_owned(workspace.snapshot()).into_iter().collect()
 }
 
 /// What a phone sent, if it is something a phone may ask.

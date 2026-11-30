@@ -84,6 +84,15 @@ impl Outbox {
         heiko_ai::files::write_private(&dir.join(OUTBOX_FILE), &bytes)
     }
 
+    /// Async counterpart to [`Self::store`] that performs encoding and
+    /// `fsync` off the UI / async runtime thread (ADR 0028).
+    pub async fn store_async(&self, dir: &Path) -> io::Result<()> {
+        let bytes = canonical::encode(self)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        heiko_ai::files::write_private_async(&dir.join(OUTBOX_FILE), &bytes)
+            .await
+    }
+
     /// This phone's stable replica identity.
     pub fn replica(&self) -> ReplicaId {
         self.replica

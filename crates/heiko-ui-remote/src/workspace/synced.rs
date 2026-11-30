@@ -237,8 +237,8 @@ impl Workspace {
     /// Builds this workspace's phone-visible Class B BLAKE3 [`ClassBMerkle`]
     /// spanning `catalog`, `runs`, and `views` (ADR 0072 Phase 4).
     pub fn class_b_merkle(&self) -> crate::class_b::ClassBMerkle {
-        crate::class_b::ClassBMerkle::from_synced(
-            &self.synced(),
+        crate::class_b::ClassBMerkle::from_synced_owned(
+            self.synced(),
             &self.cached_views(),
         )
     }
@@ -249,8 +249,8 @@ impl Workspace {
         &self,
         device: &str,
     ) -> crate::class_b::ClassBMerkle {
-        crate::class_b::ClassBMerkle::from_synced(
-            &self.synced(),
+        crate::class_b::ClassBMerkle::from_synced_owned(
+            self.synced(),
             &self.phone_views_for(device),
         )
     }

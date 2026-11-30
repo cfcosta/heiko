@@ -33,7 +33,7 @@ use heiko_remote::{
 };
 use tokio::{
     runtime::Runtime,
-    sync::{Notify, mpsc},
+    sync::{Notify, mpsc, watch},
     task::AbortHandle,
 };
 
@@ -129,7 +129,93 @@ struct State {
     session: Option<AbortHandle>,
     /// Wakes a session waiting to try again.
     retry: Arc<Notify>,
+    /// Coalesced background disk writer for `replica.cbor` and `outbox.cbor`
+    /// so the GPUI UI thread never blocks on `fsync` (ADR 0028).
+    disk: DiskSaver,
     _news: Option<Task<()>>,
+}
+
+struct DiskSaver {
+    replica_tx: Option<watch::Sender<Option<PersistedReplica>>>,
+    outbox_tx: Option<watch::Sender<Option<Outbox>>>,
+    done: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl DiskSaver {
+    fn start(runtime: &Runtime, dir: PathBuf) -> Self {
+        let (replica_tx, mut replica_rx) =
+            watch::channel::<Option<PersistedReplica>>(None);
+        let (outbox_tx, mut outbox_rx) = watch::channel::<Option<Outbox>>(None);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        runtime.spawn(async move {
+            let mut replica_open = true;
+            let mut outbox_open = true;
+            while replica_open || outbox_open {
+                tokio::select! {
+                    res = replica_rx.changed(), if replica_open => {
+                        match res {
+                            Ok(()) => {
+                                let next = replica_rx.borrow_and_update().clone();
+                                if let Some(replica) = next {
+                                    let _ = replica.store_async(&dir).await;
+                                }
+                            }
+                            Err(_) => replica_open = false,
+                        }
+                    }
+                    res = outbox_rx.changed(), if outbox_open => {
+                        match res {
+                            Ok(()) => {
+                                let next = outbox_rx.borrow_and_update().clone();
+                                if let Some(outbox) = next {
+                                    let _ = outbox.store_async(&dir).await;
+                                }
+                            }
+                            Err(_) => outbox_open = false,
+                        }
+                    }
+                }
+            }
+            if replica_rx.has_changed().unwrap_or(false) {
+                let next = replica_rx.borrow_and_update().clone();
+                if let Some(replica) = next {
+                    let _ = replica.store_async(&dir).await;
+                }
+            }
+            if outbox_rx.has_changed().unwrap_or(false) {
+                let next = outbox_rx.borrow_and_update().clone();
+                if let Some(outbox) = next {
+                    let _ = outbox.store_async(&dir).await;
+                }
+            }
+            let _ = done_tx.send(());
+        });
+        Self {
+            replica_tx: Some(replica_tx),
+            outbox_tx: Some(outbox_tx),
+            done: Some(done_rx),
+        }
+    }
+
+    fn save_replica(&self, replica: PersistedReplica) {
+        if let Some(tx) = &self.replica_tx {
+            let _ = tx.send(Some(replica));
+        }
+    }
+
+    fn save_outbox(&self, outbox: Outbox) {
+        if let Some(tx) = &self.outbox_tx {
+            let _ = tx.send(Some(outbox));
+        }
+    }
+
+    fn flush(&mut self) {
+        self.replica_tx.take();
+        self.outbox_tx.take();
+        if let Some(done) = self.done.take() {
+            let _ = done.recv_timeout(Duration::from_secs(2));
+        }
+    }
 }
 
 /// The numbers of the session and the pairing attempt going on.
@@ -279,6 +365,7 @@ pub fn connect(
     });
     let unsent = outbox.len();
     let name = platform.name.clone();
+    let disk = DiskSaver::start(&runtime, platform.dir.clone());
     let state = Rc::new(RefCell::new(State {
         runtime,
         platform,
@@ -293,6 +380,7 @@ pub fn connect(
         pairing: None,
         session: None,
         retry: Arc::default(),
+        disk,
         _news: None,
     }));
 
@@ -359,6 +447,15 @@ fn stop(state: &Rc<RefCell<State>>) {
         work.abort();
     }
     state.sender = None;
+    let mut disk = std::mem::replace(
+        &mut state.disk,
+        DiskSaver {
+            replica_tx: None,
+            outbox_tx: None,
+            done: None,
+        },
+    );
+    disk.flush();
     let news = state._news.take();
     drop(state);
     drop(news);
@@ -377,8 +474,12 @@ fn arrive(
             workspace.update(cx, |ws, cx| ws.update_pairing(update, cx))
         }
         News::Apply(HostUpdate::RootHeartbeat(host_root)) => {
-            let local = workspace.read(cx).class_b_merkle();
-            let local_root = workspace.read(cx).root_digest(&DotContext::new());
+            let (local, local_root) = {
+                let ws = workspace.read(cx);
+                let local = ws.class_b_merkle();
+                let root = local.root_digest(ws.crdt(), &DotContext::new());
+                (local, root)
+            };
             let mut probes = Vec::new();
             if local_root.catalog != host_root.catalog {
                 probes.push(heiko_crdt::sync::Domain::Catalog);
@@ -488,7 +589,7 @@ fn arrive(
                 // different computer drops the old computer's requests.
                 let switched = state.outbox.bind_host(credentials.host_id);
                 state.outbox.acknowledge(connection.executed());
-                let _ = state.outbox.store(&state.platform.dir);
+                state.disk.save_outbox(state.outbox.clone());
                 // A new one: the session going on may still write its own.
                 state.last_seq = Arc::default();
                 (switched, state.outbox.len())
@@ -516,7 +617,7 @@ fn arrive(
                 let mut state = state.borrow_mut();
                 state.sender = Some(sender.clone());
                 state.outbox.acknowledge(&executed);
-                let _ = state.outbox.store(&state.platform.dir);
+                state.disk.save_outbox(state.outbox.clone());
                 // What the computer did not take yet, again, in order.
                 for up in state.outbox.pending() {
                     let _ = sender.send(up);
@@ -532,7 +633,7 @@ fn arrive(
             {
                 let mut state = state.borrow_mut();
                 state.outbox.taken(up);
-                let _ = state.outbox.store(&state.platform.dir);
+                state.disk.save_outbox(state.outbox.clone());
             }
             show_unsent(state, &workspace, cx);
         }
@@ -562,27 +663,25 @@ fn arrive(
     Some(())
 }
 
-/// Persists the phone's full offline replica (`replica.cbor`, plus
-/// `class_a.cbor` for compatibility) atomically to its app-private directory.
+/// Schedules coalesced async persistence of the phone's offline replica
+/// (`replica.cbor`) off the GPUI UI thread (ADR 0028).
 fn persist_replica(
     state: &Rc<RefCell<State>>,
     workspace: &Entity<Workspace>,
     cx: &App,
 ) {
-    let dir = state.borrow().platform.dir.clone();
     let replica = workspace.read(cx).persisted_replica();
-    let _ = replica.class_a.store(&dir);
-    let _ = replica.store(&dir);
+    state.borrow().disk.save_replica(replica);
 }
 
 /// Sends `up` once connected, and again on each connection until the
-/// computer takes it. Persisted to disk immediately so requests made while
-/// offline survive an app restart (ADR 0072).
+/// computer takes it. Persisted to disk asynchronously so requests made while
+/// offline survive an app restart without blocking the UI thread (ADR 0072).
 fn send(state: &Rc<RefCell<State>>, up: PhoneUp) {
     let Some(body) = to_computer(&up) else { return };
     let mut state = state.borrow_mut();
     let up = state.outbox.push(body);
-    let _ = state.outbox.store(&state.platform.dir);
+    state.disk.save_outbox(state.outbox.clone());
     if let Some(sender) = &state.sender {
         // A closed connection comes back through the session, which
         // sends it again.

@@ -83,12 +83,18 @@ impl Workspace {
         &self,
         image: &ImageContent,
         shown: Arc<gpui::Image>,
+        cx: &gpui::App,
     ) {
         let key = Picture::of(image).key;
-        if let Some(cache) = &self.blob_cache
+        if let Some(cache) = self.blob_cache.clone()
             && let Ok(bytes) = STANDARD.decode(&image.data)
         {
-            let _ = cache.put_verified(&key, &bytes);
+            let key_bg = key.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = cache.put_verified(&key_bg, &bytes);
+                })
+                .detach();
         }
         insert_bounded(
             &mut self.pictures.borrow_mut(),
@@ -158,8 +164,14 @@ impl Workspace {
         let shown = match (data, format_of(&picture.mime)) {
             (Some(data), Some(format)) => match STANDARD.decode(data) {
                 Ok(bytes) => {
-                    if let Some(cache) = &self.blob_cache {
-                        let _ = cache.put_verified(&picture.key, &bytes);
+                    if let Some(cache) = self.blob_cache.clone() {
+                        let key = picture.key.clone();
+                        let to_store = bytes.clone();
+                        cx.background_executor()
+                            .spawn(async move {
+                                let _ = cache.put_verified(&key, &to_store);
+                            })
+                            .detach();
                     }
                     Shown::Ready(Arc::new(gpui::Image::from_bytes(
                         format, bytes,

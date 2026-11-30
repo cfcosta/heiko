@@ -80,7 +80,7 @@ impl Workspace {
     }
 
     pub(crate) fn send(&mut self, text: String, cx: &mut Context<Self>) {
-        let (text, images) = self.take_attachments(text);
+        let (text, images) = self.take_attachments(text, cx);
         if let Some((run, turn)) = self.forking.take() {
             cx.emit(WorkspaceEvent::Fork {
                 run,

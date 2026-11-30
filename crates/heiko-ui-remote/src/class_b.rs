@@ -70,39 +70,45 @@ pub fn run_items_root(run: &RunView) -> Hash {
     run_items_tree(run).root()
 }
 
+/// Strips computer-only plugin contributions from one `(key, built)` pair,
+/// matching [`crate::update::HostUpdate::for_phones`].
+pub(crate) fn strip_built_for_phones(key: &ViewKey, built: &Built) -> Built {
+    let kept = |plugin: &str| !crate::update::computer_only(plugin);
+    if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
+        return Built::Nothing;
+    }
+    let mut built = built.clone();
+    if let Built::Outs { outs } = &mut built {
+        outs.retain(|out| kept(&out.plugin));
+    }
+    if let Built::Commands { commands } = &mut built {
+        commands.retain(|(plugin, _)| kept(plugin));
+    }
+    built
+}
+
 /// Strips computer-only plugin contributions from a `ViewKey -> Built` map so
 /// host and phone compute identical `views` Merkle roots, matching
 /// [`crate::update::HostUpdate::for_phones`].
 pub fn strip_views_for_phones(
     views: &BTreeMap<ViewKey, Built>,
 ) -> BTreeMap<ViewKey, Built> {
-    let kept = |plugin: &str| !crate::update::computer_only(plugin);
     views
         .iter()
-        .map(|(key, built)| {
-            let mut built = built.clone();
-            if key.view.plugin().is_some_and(|plugin| !kept(plugin)) {
-                built = Built::Nothing;
-            }
-            if let Built::Outs { outs } = &mut built {
-                outs.retain(|out| kept(&out.plugin));
-            }
-            if let Built::Commands { commands } = &mut built {
-                commands.retain(|(plugin, _)| kept(plugin));
-            }
-            (key.clone(), built)
-        })
+        .map(|(key, built)| (key.clone(), strip_built_for_phones(key, built)))
         .collect()
 }
 
-/// Builds a canonical BLAKE3 [`MerkleMap`] over `ViewKey -> Built` entries.
+/// Builds a canonical BLAKE3 [`MerkleMap`] over `ViewKey -> Built` entries,
+/// stripping computer-only contributions on the fly without allocating an
+/// intermediate map.
 pub fn views_merkle_map(views: &BTreeMap<ViewKey, Built>) -> MerkleMap {
-    let stripped = strip_views_for_phones(views);
     let mut map = MerkleMap::new();
-    for (key, built) in stripped {
-        let k = canonical::encode(&key)
+    for (key, built) in views {
+        let stripped = strip_built_for_phones(key, built);
+        let k = canonical::encode(key)
             .expect("ViewKey encodes to canonical CBOR");
-        let v = canonical::encode(&built)
+        let v = canonical::encode(&stripped)
             .expect("Built view encodes to canonical CBOR");
         map.insert(k, v);
     }
@@ -133,7 +139,15 @@ impl ClassBMerkle {
         synced: &Synced,
         views: &BTreeMap<ViewKey, Built>,
     ) -> Self {
-        let mut phone_synced = synced.clone();
+        Self::from_synced_owned(synced.clone(), views)
+    }
+
+    /// Owned counterpart to [`Self::from_synced`], avoiding an extra clone of
+    /// `Synced` when the caller already built an owned snapshot.
+    pub fn from_synced_owned(
+        mut phone_synced: Synced,
+        views: &BTreeMap<ViewKey, Built>,
+    ) -> Self {
         phone_synced.strip_for_phones();
 
         let mut catalog = MerkleMap::new();
@@ -390,6 +404,15 @@ impl PersistedReplica {
         let bytes = canonical::encode(self)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         heiko_ai::files::write_private(&dir.join(REPLICA_FILE), &bytes)
+    }
+
+    /// Async counterpart to [`Self::store`] that performs encoding and `fsync`
+    /// off the UI thread (ADR 0028).
+    pub async fn store_async(&self, dir: &Path) -> std::io::Result<()> {
+        let bytes = canonical::encode(self)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        heiko_ai::files::write_private_async(&dir.join(REPLICA_FILE), &bytes)
+            .await
     }
 
     /// Computes the 5-domain BLAKE3 [`RootDigest`] of this persisted replica.
