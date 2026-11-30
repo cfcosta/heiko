@@ -63,8 +63,14 @@ pub(super) fn follow(
     cx: &mut App,
 ) {
     let shapes: Rc<RefCell<HashMap<String, Shape>>> = Rc::default();
+    let last_version = Rc::new(std::cell::Cell::new(u64::MAX));
     let host = host.clone();
     cx.observe(workspace, move |workspace, cx| {
+        let version = workspace.read(cx).runs_shape_version();
+        if last_version.get() == version {
+            return;
+        }
+        last_version.set(version);
         let changed: Vec<(String, Vec<RunId>)> = {
             let ws = workspace.read(cx);
             let mut shapes = shapes.borrow_mut();

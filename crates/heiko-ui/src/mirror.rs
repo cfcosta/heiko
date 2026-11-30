@@ -166,7 +166,13 @@ impl Mirrored {
                     target: None,
                 });
             }
-            if !matches!(update, HostUpdate::Views { .. }) {
+            if !matches!(update, HostUpdate::Views { .. })
+                && !matches!(
+                    update,
+                    HostUpdate::Event(ev)
+                        if Workspace::is_streaming_delta(ev)
+                )
+            {
                 refresh_views(&refreshing, &echo, &workspace, cx);
             }
         })

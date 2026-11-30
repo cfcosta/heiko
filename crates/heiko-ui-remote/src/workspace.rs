@@ -476,6 +476,11 @@ pub struct Workspace {
     pub(crate) runs_filter: crate::ui::screens::repo::RunsFilter,
     /// The repository History shows the runs of; none shows all.
     pub(crate) history_repo: Option<String>,
+    /// Monotonic counter bumped whenever the structural shape of `runs` or
+    /// `closed` changes (run added/removed/started/ended/closed/turn-changed),
+    /// letting observers like `forecast::follow` skip work on streaming tokens
+    /// and unrelated UI repaints.
+    runs_shape_version: u64,
     /// Plugin notes opened to show their detail, as `(run, item index)`.
     /// Notes start closed.
     pub(crate) open_notes: HashSet<(RunId, usize)>,
@@ -790,6 +795,7 @@ impl Workspace {
             interface_settings: None,
             runs_filter: Default::default(),
             history_repo: None,
+            runs_shape_version: 0,
             open_notes: HashSet::new(),
             open_cards: HashMap::new(),
             whole_cards: HashMap::new(),

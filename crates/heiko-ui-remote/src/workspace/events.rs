@@ -225,6 +225,7 @@ impl Workspace {
         let replica = self.hlc.replica();
         let delta = self.crdt.set_closed(&run, true, replica, stamp);
         self.project_class_a();
+        self.bump_runs_shape();
         self.stage_class_a(
             ClassAKind::CloseRun(run.clone()),
             stamp,
@@ -253,12 +254,32 @@ impl Workspace {
         if signed_in {
             self.forge_signed_in(cx);
         }
-        if !self.next_model_picked {
-            self.next_model = self.catalog.models.default_for("coder");
-        }
         // A plugin's suggestion for the composer may have come with it.
         self.sync_placeholder(cx);
+        self.bump_runs_shape();
         cx.notify();
+    }
+
+    /// Current structural run-shape version for observers (like landing
+    /// forecasts) that only care about run lifecycle / repo / closed changes.
+    pub fn runs_shape_version(&self) -> u64 {
+        self.runs_shape_version
+    }
+
+    pub(crate) fn bump_runs_shape(&mut self) {
+        self.runs_shape_version = self.runs_shape_version.wrapping_add(1);
+    }
+
+    /// Whether `event` is a pure streaming token delta (`TextDelta`,
+    /// `ThinkingDelta`, or `ToolCallDelta`) that does not alter run lifecycle,
+    /// composer placeholder, reply counts, or remote plugin views.
+    pub fn is_streaming_delta(event: &RunEvent) -> bool {
+        matches!(
+            event,
+            RunEvent::TextDelta { .. }
+                | RunEvent::ThinkingDelta { .. }
+                | RunEvent::ToolCallDelta { .. }
+        )
     }
 
     /// Adds a run at the top of the list and opens it. A fork is listed
@@ -282,6 +303,7 @@ impl Workspace {
                 .push(ChildRun::of(&run, ChildKind::Fork, None));
         }
         self.runs.insert(0, run);
+        self.bump_runs_shape();
         self.navigate(Route::Run(id), cx);
     }
 
@@ -359,8 +381,10 @@ impl Workspace {
             HostUpdate::Steered { run, text } => {
                 // A message opens a closed conversation again unless a newer
                 // `CloseRun` already won in the Class A CRDT.
-                if self.crdt.is_closed(&run) != Some(true) {
-                    self.closed.remove(&run);
+                if self.crdt.is_closed(&run) != Some(true)
+                    && self.closed.remove(&run)
+                {
+                    self.bump_runs_shape();
                 }
                 self.queued.entry(run).or_default().push(text);
                 cx.notify();
@@ -394,42 +418,44 @@ impl Workspace {
             | HostUpdate::PluginFold { run, plugin, body } => {
                 // Pluginless phones apply the computer's `PluginFolded`
                 // instead of consulting the local plugin registry.
-                if !self.draws_remote_views()
-                    && let Some(view) =
+                if !self.draws_remote_views() {
+                    if let Some(view) =
                         self.runs.iter_mut().find(|view| view.id == run)
-                    && let Some((state, effects)) =
-                        view.fold_collecting(&plugin, &body)
-                    && self.mirrored
-                {
-                    cx.emit(HostUpdate::PluginFolded {
-                        run,
-                        plugin,
-                        state,
-                        effects,
-                    });
+                        && let Some((state, effects)) =
+                            view.fold_collecting(&plugin, &body)
+                        && self.mirrored
+                    {
+                        cx.emit(HostUpdate::PluginFolded {
+                            run,
+                            plugin,
+                            state,
+                            effects,
+                        });
+                    }
+                    cx.notify();
                 }
-                cx.notify();
             }
             HostUpdate::PluginRestate {
                 run,
                 plugin,
                 records,
             } => {
-                if !self.draws_remote_views()
-                    && let Some(view) =
+                if !self.draws_remote_views() {
+                    if let Some(view) =
                         self.runs.iter_mut().find(|view| view.id == run)
-                    && let Some((state, effects)) =
-                        view.restate_collecting(&plugin, &records)
-                    && self.mirrored
-                {
-                    cx.emit(HostUpdate::PluginFolded {
-                        run,
-                        plugin,
-                        state,
-                        effects,
-                    });
+                        && let Some((state, effects)) =
+                            view.restate_collecting(&plugin, &records)
+                        && self.mirrored
+                    {
+                        cx.emit(HostUpdate::PluginFolded {
+                            run,
+                            plugin,
+                            state,
+                            effects,
+                        });
+                    }
+                    cx.notify();
                 }
-                cx.notify();
             }
             HostUpdate::PluginFolded {
                 run,
@@ -437,13 +463,14 @@ impl Workspace {
                 state,
                 effects,
             } => {
-                if self.draws_remote_views()
-                    && let Some(view) =
+                if self.draws_remote_views() {
+                    if let Some(view) =
                         self.runs.iter_mut().find(|view| view.id == run)
-                {
-                    view.apply_fold_effects(&plugin, state, &effects);
+                    {
+                        view.apply_fold_effects(&plugin, state, &effects);
+                    }
+                    cx.notify();
                 }
-                cx.notify();
             }
             HostUpdate::Views { answers } => self.take_views(answers, cx),
             HostUpdate::Called {
@@ -500,8 +527,12 @@ impl Workspace {
                     let now = self.now();
                     self.hlc.receive(max, now);
                 }
+                let closed_changed = !delta.closed.is_empty();
                 self.crdt.join(*delta);
                 self.project_class_a();
+                if closed_changed {
+                    self.bump_runs_shape();
+                }
                 cx.notify();
             }
             HostUpdate::BranchKept(run) => {
@@ -509,8 +540,10 @@ impl Workspace {
                 cx.notify();
             }
             HostUpdate::Closed(run) => {
-                if self.crdt.is_closed(&run) != Some(false) {
-                    self.closed.insert(run);
+                if self.crdt.is_closed(&run) != Some(false)
+                    && self.closed.insert(run)
+                {
+                    self.bump_runs_shape();
                 }
                 cx.notify();
             }
@@ -550,6 +583,7 @@ impl Workspace {
             self.entered(cx);
         }
         self.listed = None;
+        self.bump_runs_shape();
         cx.notify();
     }
 
@@ -565,6 +599,7 @@ impl Workspace {
         if self.current.is_none() {
             self.current = self.runs.first().map(|run| run.id.clone());
         }
+        self.bump_runs_shape();
         cx.notify();
     }
 
@@ -572,6 +607,37 @@ impl Workspace {
     /// the parent that lists it as a child.
     pub fn apply_event(&mut self, event: &RunEvent, cx: &mut Context<Self>) {
         self.watch_reasoning(event, cx);
+        if Self::is_streaming_delta(event) {
+            let fold_plugins = !self.draws_remote_views();
+            let mut folded = Vec::new();
+            for run in &mut self.runs {
+                if let Some((plugin, state, effects)) =
+                    run.apply_with_plugins(event, fold_plugins)
+                {
+                    folded.push((run.id.clone(), plugin, state, effects));
+                }
+            }
+            if self.mirrored {
+                for (run, plugin, state, effects) in folded {
+                    cx.emit(HostUpdate::PluginFolded {
+                        run,
+                        plugin,
+                        state,
+                        effects,
+                    });
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if matches!(
+            event,
+            RunEvent::RunStart { .. }
+                | RunEvent::RunEnd { .. }
+                | RunEvent::TurnStart { .. }
+        ) {
+            self.bump_runs_shape();
+        }
         let mut child_title: Option<(RunId, String)> = None;
         // A sub-agent is a chat of its own (ADR 0009), started on the
         // task its parent's call handed it.

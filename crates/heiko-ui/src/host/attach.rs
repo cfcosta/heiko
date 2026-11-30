@@ -1687,7 +1687,50 @@ impl Host {
         }
         let workspace = workspace.downgrade();
         cx.spawn(async move |cx| {
-            while let Some(event) = events.recv().await {
+            let mut next_event: Option<RunEvent> = None;
+            loop {
+                let event = match next_event.take() {
+                    Some(event) => event,
+                    None => match events.recv().await {
+                        Some(event) => event,
+                        None => break,
+                    },
+                };
+                // Batch consecutive already-buffered pure streaming deltas
+                // (`TextDelta`, `ThinkingDelta`, `ToolCallDelta`) into one
+                // `workspace.update` pass to eliminate per-token UI fan-out.
+                if Workspace::is_streaming_delta(&event) {
+                    let mut batch = Vec::with_capacity(8);
+                    if !host.hold_unshown(&event) {
+                        batch.push(event);
+                    }
+                    while batch.len() < 32 {
+                        match events.try_recv() {
+                            Ok(more) if Workspace::is_streaming_delta(&more) => {
+                                if !host.hold_unshown(&more) {
+                                    batch.push(more);
+                                }
+                            }
+                            Ok(other) => {
+                                next_event = Some(other);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    if !batch.is_empty()
+                        && workspace
+                            .update(cx, |ws, cx| {
+                                for ev in batch {
+                                    ws.apply_streamed(ev, cx);
+                                }
+                            })
+                            .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
                 // The run may have asked the decider: the Plugins screen's count
                 // follows.
                 if matches!(event, RunEvent::RunEnd { .. }) {

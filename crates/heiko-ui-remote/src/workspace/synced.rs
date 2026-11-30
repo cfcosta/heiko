@@ -152,6 +152,7 @@ impl Workspace {
             interface_settings: _,
             runs_filter: _,
             history_repo: _,
+            runs_shape_version: _,
             open_notes: _,
             open_cards: _,
             whole_cards: _,
