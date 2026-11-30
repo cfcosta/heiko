@@ -233,6 +233,37 @@ async fn unicast_transient_reaches_only_target_device() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_phone_away_for_hundreds_of_messages_replays_all_of_them() {
+    let mut host = host().await;
+    let (mut phone, credentials) = host.pair().await;
+    let last = recv(&mut phone).await.seq().unwrap();
+    drop(phone);
+    // Exceeds the server's per-connection outbound queue (256), while
+    // still well inside `REPLAY` (4096): the phone must resume without
+    // being evicted mid-replay and receive every missed message in order.
+    let missed = 320usize;
+    for n in 0..missed {
+        host.handle.broadcast(json!(n));
+    }
+    let mut phone = client::resume(&credentials, Some(last)).await.unwrap();
+    assert!(phone.resumed(), "missed {missed} <= REPLAY must replay");
+    for n in 0..missed {
+        let Down::Message { seq, body } = recv(&mut phone).await else {
+            panic!("expected replayed message {n}");
+        };
+        assert_eq!(seq, last + 1 + n as u64);
+        assert_eq!(body, json!(n));
+    }
+    // Live messages after the replay keep arriving on the same link.
+    host.handle.broadcast(json!("live"));
+    let Down::Message { seq, body } = recv(&mut phone).await else {
+        panic!("expected live message after replay");
+    };
+    assert_eq!(seq, last + 1 + missed as u64);
+    assert_eq!(body, json!("live"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_phone_away_too_long_gets_a_snapshot() {
     let mut host = host().await;
     let (mut phone, credentials) = host.pair().await;

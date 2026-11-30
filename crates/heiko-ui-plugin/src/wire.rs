@@ -300,7 +300,7 @@ mod tests {
     }
 
     fn view(tc: &TestCase) -> View {
-        match tc.draw(gs::integers::<u8>().max_value(4)) {
+        match tc.draw(gs::integers::<u8>().max_value(5)) {
             0 => View::Point {
                 point: word(tc),
                 at: at(tc),
@@ -323,12 +323,61 @@ mod tests {
                 args: word(tc),
                 run: tc.draw(gs::booleans()).then(|| run(tc)),
             },
-            _ => View::Commands { repo: maybe(tc) },
+            4 => View::Commands { repo: maybe(tc) },
+            _ => View::Title {
+                plugin: word(tc),
+                page: word(tc),
+                params: (0..tc.draw(gs::integers::<usize>().max_value(3)))
+                    .map(|_| (word(tc), word(tc)))
+                    .collect(),
+            },
         }
     }
 
-    /// Every key reads back from JSON as it was written, so the phone
-    /// and the computer name the same view by it.
+    fn icon(tc: &TestCase) -> heiko_ui_data::assets::Icon {
+        use heiko_ui_data::assets::Icon;
+        let icons = [Icon::Memory, Icon::SubAgent, Icon::Plug];
+        icons[tc.draw(gs::integers::<usize>().max_value(icons.len() - 1))]
+    }
+
+    fn built(tc: &TestCase) -> Built {
+        match tc.draw(gs::integers::<u8>().max_value(5)) {
+            0 => Built::Outs {
+                outs: (0..tc.draw(gs::integers::<usize>().max_value(3)))
+                    .map(|_| Contributed {
+                        plugin: word(tc),
+                        out: serde_json::json!({ "v": word(tc) }),
+                    })
+                    .collect(),
+            },
+            1 => Built::Page {
+                tree: node(tc),
+                framed: tc.draw(gs::booleans()),
+            },
+            2 => Built::Tree { tree: node(tc) },
+            3 => Built::Commands {
+                commands: (0..tc.draw(gs::integers::<usize>().max_value(3)))
+                    .map(|_| {
+                        (
+                            word(tc),
+                            crate::registry::CommandInfo {
+                                name: word(tc),
+                                hint: word(tc),
+                                args: word(tc),
+                                icon: icon(tc),
+                                popover: tc.draw(gs::booleans()),
+                            },
+                        )
+                    })
+                    .collect(),
+            },
+            4 => Built::Title { title: word(tc) },
+            _ => Built::Nothing,
+        }
+    }
+
+    /// Every key and built view reads back from JSON as it was written, so
+    /// the phone and the computer name and decode the same view.
     #[hegel::test(test_cases = 300)]
     fn a_view_key_reads_back_what_it_wrote(tc: TestCase) {
         let key = ViewKey {
@@ -340,6 +389,10 @@ mod tests {
         };
         let json = serde_json::to_value(&key).unwrap();
         assert_eq!(serde_json::from_value::<ViewKey>(json).unwrap(), key);
+
+        let value = built(&tc);
+        let built_json = serde_json::to_value(&value).unwrap();
+        assert_eq!(serde_json::from_value::<Built>(built_json).unwrap(), value);
     }
 
     fn tone(tc: &TestCase) -> heiko_ui_data::theme::Tone {
@@ -392,17 +445,29 @@ mod tests {
     }
 
     /// What a view gives and what an action asks read back from JSON as
-    /// they were written: the typed outputs, with their icons and tones,
-    /// and the requests a phone's window carries out.
+    /// they were written: every [`Wired`] output type (and that
+    /// [`SetupView`] stays on the computer), and every [`Request`] variant.
     #[hegel::test(test_cases = 200)]
     fn outputs_and_requests_read_back_what_they_wrote(tc: TestCase) {
-        use heiko_ui_data::assets::Icon;
-
         use crate::{
+            KindPlace,
             NavEntry,
+            PlanField,
+            PluginStatus,
+            RepoKind,
             Request,
             RowNote,
-            points::PaneView,
+            WaitGroup,
+            WaitItem,
+            Waiting,
+            points::{
+                ComposerHint,
+                HomeAction,
+                HomeList,
+                HomeRow,
+                PaneView,
+                SetupView,
+            },
             step::{Body, Receipt, Step},
             view::Link,
         };
@@ -415,21 +480,73 @@ mod tests {
                 .unwrap()
         }
 
-        let icons = [Icon::Memory, Icon::SubAgent, Icon::Plug];
-        let icon =
-            icons[tc.draw(gs::integers::<usize>().max_value(icons.len() - 1))];
-        let entry = NavEntry::new(word(&tc), icon, Link::page(word(&tc)))
+        fn wired_back<T: Wired + PartialEq + std::fmt::Debug>(value: &T) {
+            let wire = value.to_wire().expect("wired output serializes");
+            assert_eq!(T::from_wire(wire).as_ref(), Some(value));
+        }
+
+        let ic = icon(&tc);
+        let entry = NavEntry::new(word(&tc), ic, Link::page(word(&tc)))
             .detail(word(&tc))
             .badge(tc.draw(gs::booleans()).then(|| (word(&tc), tone(&tc))));
-        assert_eq!(back(&entry), entry);
+        wired_back(&entry);
+
+        let kind = RepoKind {
+            kind: word(&tc),
+            title: word(&tc),
+            page: Link::page(word(&tc)),
+            new: tc.draw(gs::booleans()).then(|| Link::page(word(&tc))),
+            empty: word(&tc),
+            place: if tc.draw(gs::booleans()) {
+                KindPlace::Section
+            } else {
+                KindPlace::Plugins
+            },
+        };
+        wired_back(&kind);
+
+        let wait_item = |tc: &TestCase| WaitItem {
+            id: word(tc),
+            title: word(tc),
+            body: word(tc),
+        };
+        let waiting = Waiting {
+            groups: (0..tc.draw(gs::integers::<usize>().max_value(2)))
+                .map(|_| WaitGroup {
+                    name: word(&tc),
+                    run: tc.draw(gs::booleans()).then(|| run(&tc)),
+                    items: (0..tc.draw(gs::integers::<usize>().max_value(2)))
+                        .map(|_| wait_item(&tc))
+                        .collect(),
+                    away: tc.draw(gs::booleans()).then(|| wait_item(&tc)),
+                })
+                .collect(),
+        };
+        wired_back(&waiting);
+
+        let status = PluginStatus {
+            name: word(&tc),
+            state: word(&tc),
+            tone: tone(&tc),
+        };
+        wired_back(&status);
+
+        let field = PlanField {
+            name: word(&tc),
+            value: word(&tc),
+            set_by: maybe(&tc),
+        };
+        wired_back(&field);
+
         let note = RowNote {
             line: maybe(&tc),
             phone_line: maybe(&tc),
             count: maybe(&tc),
-            icon,
+            icon: ic,
             tone: tone(&tc),
         };
-        assert_eq!(back(&note), note);
+        wired_back(&note);
+
         let receipt =
             |tc: &TestCase| match tc.draw(gs::integers::<u8>().max_value(3)) {
                 0 => Receipt::count(tc.draw(gs::integers::<usize>()), word(tc)),
@@ -460,27 +577,102 @@ mod tests {
             waits: tc.draw(gs::booleans()),
             lineless: tc.draw(gs::booleans()),
         };
-        assert_eq!(back(&card), card);
+        wired_back(&card);
+
         let pane = PaneView {
             title: word(&tc),
             fresh: tc.draw(gs::integers::<u64>()),
             body: node(&tc),
         };
-        assert_eq!(back(&pane), pane);
-        let request = match tc.draw(gs::integers::<u8>().max_value(5)) {
-            0 => Request::Composer(word(&tc)),
+        wired_back(&pane);
+
+        let hint = ComposerHint {
+            placeholder: word(&tc),
+            prompt: word(&tc),
+        };
+        wired_back(&hint);
+
+        let home = HomeList {
+            title: word(&tc),
+            meta: maybe(&tc),
+            rows: (0..tc.draw(gs::integers::<usize>().max_value(2)))
+                .map(|_| HomeRow {
+                    id: word(&tc),
+                    title: word(&tc),
+                    detail: word(&tc),
+                    action: if tc.draw(gs::booleans()) {
+                        HomeAction::Write(word(&tc))
+                    } else {
+                        HomeAction::Act {
+                            action: word(&tc),
+                            args: serde_json::json!({ "a": word(&tc) }),
+                        }
+                    },
+                })
+                .collect(),
+        };
+        wired_back(&home);
+
+        wired_back(&node(&tc));
+        wired_back(&word(&tc));
+        let number = tc.draw(gs::integers::<i16>()) as f32 / 4.0;
+        wired_back(&number);
+        assert!(SetupView::from_wire(serde_json::json!({})).is_none());
+
+        let request = match tc.draw(gs::integers::<u8>().max_value(22)) {
+            0 => Request::Act(serde_json::json!([word(&tc)])),
             1 => Request::Navigate(
                 Link::page(word(&tc)).param("repo", word(&tc)),
             ),
-            2 => Request::Act(serde_json::json!([word(&tc)])),
-            3 => Request::OpenRun(run(&tc)),
-            4 => Request::Ui {
+            2 => Request::Alert {
+                title: word(&tc),
+                message: word(&tc),
+            },
+            3 => Request::Settings {
+                repo: maybe(&tc),
+                value: tc
+                    .draw(gs::booleans())
+                    .then(|| serde_json::json!({ "v": word(&tc) })),
+            },
+            4 => Request::Record {
+                run: run(&tc),
+                body: serde_json::json!({ "r": word(&tc) }),
+            },
+            5 => Request::Steer {
+                run: run(&tc),
+                text: word(&tc),
+            },
+            6 => Request::Send {
+                run: tc.draw(gs::booleans()).then(|| run(&tc)),
+                text: word(&tc),
+            },
+            7 => Request::Start {
+                repo: word(&tc),
+                text: word(&tc),
+            },
+            8 => Request::Composer(word(&tc)),
+            9 => Request::RunDetails,
+            10 => Request::OpenPane,
+            11 => Request::Submit,
+            12 => Request::Refresh,
+            13 => Request::OpenRun(run(&tc)),
+            14 => Request::OpenUrl(word(&tc)),
+            15 => Request::Reveal(word(&tc).into()),
+            16 => Request::Open(word(&tc).into()),
+            17 => Request::Copy(word(&tc)),
+            18 => Request::Cancel(run(&tc)),
+            19 => Request::Note(word(&tc)),
+            20 => Request::SetupDone,
+            21 => Request::Ui {
                 key: word(&tc),
                 value: tc
                     .draw(gs::booleans())
                     .then(|| serde_json::json!(word(&tc))),
             },
-            _ => Request::Reveal(word(&tc).into()),
+            _ => Request::Fetch {
+                key: word(&tc),
+                action: serde_json::json!({ "k": word(&tc) }),
+            },
         };
         assert_eq!(back(&request), request);
     }

@@ -277,6 +277,10 @@ enum Command {
 /// What a connection's task writes.
 enum Out {
     Frame(String),
+    /// Missed frames replayed on reconnect: queued as one slot so a
+    /// replay longer than [`CONN_QUEUE`] does not evict the resuming
+    /// phone before its writer task drains them.
+    Frames(Vec<String>),
     Close,
 }
 
@@ -441,12 +445,13 @@ impl State {
             self.feed.leave(id);
             return;
         }
-        if let Joined::Replay(missed) = &joined {
-            for down in missed {
-                if out.try_send(Out::Frame(to_frame(down))).is_err() {
-                    self.feed.leave(id);
-                    return;
-                }
+        if let Joined::Replay(missed) = &joined
+            && !missed.is_empty()
+        {
+            let frames = missed.iter().map(to_frame).collect();
+            if out.try_send(Out::Frames(frames)).is_err() {
+                self.feed.leave(id);
+                return;
             }
         }
         self.conns.insert(
@@ -615,6 +620,21 @@ async fn serve(
                         break;
                     }
                 }
+                Some(Out::Frames(frames)) => {
+                    let mut failed = false;
+                    for text in frames {
+                        if !matches!(
+                            timeout(WRITE_TIMEOUT, sink.send(Message::text(text))).await,
+                            Ok(Ok(()))
+                        ) {
+                            failed = true;
+                            break;
+                        }
+                    }
+                    if failed {
+                        break;
+                    }
+                }
                 Some(Out::Close) | None => {
                     let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
                     break;
@@ -724,5 +744,89 @@ mod tests {
             events_rx.try_recv(),
             Ok(ServerEvent::Left { device }) if device == "phone-1"
         ));
+    }
+
+    #[tokio::test]
+    async fn resuming_phone_with_more_than_conn_queue_missed_is_not_evicted() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = Arc::new(
+            DevicesFile::load(dir.path(), Arc::new(crate::SystemClock))
+                .await
+                .unwrap(),
+        );
+        let secret = devices.lock().open_secret().as_str().to_owned();
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let mut state = State {
+            feed: Feed::new(0),
+            conns: HashMap::new(),
+            devices,
+            host: "host".into(),
+            events: events_tx,
+        };
+        let (pair_tx, mut pair_rx) = mpsc::channel(CONN_QUEUE);
+        state
+            .hello(
+                ConnId(1),
+                Hello::Pair {
+                    version: VERSION,
+                    secret,
+                    name: "phone".into(),
+                },
+                pair_tx,
+            )
+            .await;
+        let Some(Out::Frame(welcome)) = pair_rx.recv().await else {
+            panic!("expected Welcome frame");
+        };
+        let Answer::Welcome {
+            token: Some(token), ..
+        } = serde_json::from_str(&welcome).unwrap()
+        else {
+            panic!("expected Welcome with token");
+        };
+        state.snapshot(ConnId(1), Vec::new());
+        state.leave(ConnId(1));
+
+        let missed_count = CONN_QUEUE + 64;
+        for i in 0..missed_count {
+            state.broadcast(serde_json::json!({ "n": i }));
+        }
+
+        let (resume_tx, mut resume_rx) = mpsc::channel(CONN_QUEUE);
+        state
+            .hello(
+                ConnId(2),
+                Hello::Resume {
+                    version: VERSION,
+                    token,
+                    last_seq: Some(0),
+                },
+                resume_tx,
+            )
+            .await;
+        assert!(
+            state.conns.contains_key(&ConnId(2)),
+            "resuming phone with {missed_count} missed messages must stay connected"
+        );
+        let Some(Out::Frame(welcome)) = resume_rx.recv().await else {
+            panic!("expected Welcome frame");
+        };
+        assert!(matches!(
+            serde_json::from_str(&welcome).unwrap(),
+            Answer::Welcome { resumed: true, .. }
+        ));
+        let Some(Out::Frames(frames)) = resume_rx.recv().await else {
+            panic!("expected Out::Frames replay batch");
+        };
+        assert_eq!(frames.len(), missed_count);
+        for (i, frame) in frames.iter().enumerate() {
+            let Down::Message { seq, body } =
+                serde_json::from_str(frame).unwrap()
+            else {
+                panic!("expected Down::Message at {i}");
+            };
+            assert_eq!(seq, (i + 1) as u64);
+            assert_eq!(body, serde_json::json!({ "n": i }));
+        }
     }
 }

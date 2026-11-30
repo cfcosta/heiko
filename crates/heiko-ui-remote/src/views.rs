@@ -59,10 +59,12 @@ impl std::fmt::Debug for ViewCache {
     }
 }
 
-/// One view the phone drew: when it last did, and where it is with the
-/// computer.
+/// One view the phone drew: when it last did, whether an ask for it was
+/// ever emitted (even if still queued in the outbox across a reconnect),
+/// and where it is with the computer.
 struct Slot {
     drawn: std::time::Instant,
+    asked: bool,
 }
 
 /// What happens to a view the phone drew.
@@ -82,9 +84,16 @@ impl Slot {
     /// Drawn and not asked for: shows what it `had`, if anything, until
     /// it is asked for and comes.
     #[state(superstate = "drawn")]
-    fn missing(had: &mut Option<Built>, event: &Input) -> Outcome<State> {
+    fn missing(
+        &mut self,
+        had: &mut Option<Built>,
+        event: &Input,
+    ) -> Outcome<State> {
         match event {
-            Input::Asked => Transition(State::asked(had.take())),
+            Input::Asked => {
+                self.asked = true;
+                Transition(State::asked(had.take()))
+            }
             _ => Super,
         }
     }
@@ -149,7 +158,13 @@ impl ViewCache {
         let slot = self
             .views
             .entry(key.clone())
-            .or_insert_with(|| Slot { drawn: now }.state_machine());
+            .or_insert_with(|| {
+                Slot {
+                    drawn: now,
+                    asked: false,
+                }
+                .state_machine()
+            });
         slot.handle(&Input::Drawn(now));
         slot.state().shown()
     }
@@ -171,8 +186,7 @@ impl ViewCache {
         let mut stale = Vec::new();
         self.views.retain(|key, slot| {
             let kept = now.saturating_duration_since(slot.drawn) < KEEP;
-            let known = !matches!(slot.state(), State::Missing { had: None });
-            if !kept && known {
+            if !kept && slot.asked {
                 stale.push(key.clone());
             }
             kept
@@ -834,25 +848,96 @@ mod tests {
 #[cfg(test)]
 mod model {
     use std::{
-        collections::{BTreeMap, BTreeSet},
+        collections::{BTreeMap, BTreeSet, VecDeque},
         time::{Duration, Instant},
     };
 
     use hegel::{TestCase, generators as gs};
+    use heiko_agent::tool::RunId;
     use heiko_ui_plugin::wire::{AtKey, Built, Layout, View, ViewKey};
 
     use super::{KEEP, ViewCache};
 
-    const KEYS: [&str; 3] = ["a", "b", "c"];
     const PHONES: usize = 2;
 
-    fn key(point: &str) -> ViewKey {
-        ViewKey {
-            view: View::Point {
-                point: point.to_owned(),
+    fn sample_view(tc: &TestCase) -> View {
+        let r1 = RunId("r1".into());
+        let r2 = RunId("r2".into());
+        let run = if tc.draw(gs::booleans()) { r1 } else { r2 };
+        match tc.draw(gs::integers::<u8>().max_value(12)) {
+            0 => View::Point {
+                point: "heiko.app.status".into(),
                 at: AtKey::App,
             },
-            layout: Layout::default(),
+            1 => View::Point {
+                point: "heiko.home.list".into(),
+                at: AtKey::Repo { repo: "app".into() },
+            },
+            2 => View::Point {
+                point: "heiko.run.banner".into(),
+                at: AtKey::Run { run },
+            },
+            3 => View::Point {
+                point: "heiko.run.message".into(),
+                at: AtKey::Message {
+                    run,
+                    index: tc.draw(gs::integers::<usize>().max_value(2)),
+                },
+            },
+            4 => View::Point {
+                point: "heiko.run.transcript".into(),
+                at: AtKey::Anchor {
+                    run,
+                    key: "a".into(),
+                    index: tc.draw(gs::integers::<usize>().max_value(2)),
+                },
+            },
+            5 => View::Point {
+                point: "heiko.run.rewrite".into(),
+                at: AtKey::Rewrite {
+                    run,
+                    key: "k".into(),
+                    index: tc.draw(gs::integers::<usize>().max_value(2)),
+                },
+            },
+            6 => View::Point {
+                point: "heiko.run.card".into(),
+                at: AtKey::Card {
+                    run,
+                    call: "c1".into(),
+                },
+            },
+            7 => View::Point {
+                point: "heiko.run.changes".into(),
+                at: AtKey::Changes {
+                    run,
+                    changes: Vec::new(),
+                },
+            },
+            8 => View::Page {
+                plugin: "p".into(),
+                page: "main".into(),
+                params: BTreeMap::new(),
+            },
+            9 => View::Settings {
+                plugin: "p".into(),
+                scope: tc.draw(gs::booleans()).then(|| "app".into()),
+                entry: None,
+            },
+            10 => View::Popover {
+                plugin: "p".into(),
+                command: "cmd".into(),
+                args: String::new(),
+                run: Some(run),
+            },
+            11 => View::Commands {
+                repo: tc.draw(gs::booleans()).then(|| "app".into()),
+            },
+            _ => View::Title {
+                plugin: "p".into(),
+                page: "main".into(),
+                params: BTreeMap::new(),
+            },
         }
     }
 
@@ -863,16 +948,46 @@ mod model {
         }
     }
 
+    #[derive(Debug, Clone)]
+    enum UpMsg {
+        Ask(Vec<ViewKey>),
+        Drop(Vec<ViewKey>),
+    }
+
+    struct PhoneLink {
+        cache: ViewCache,
+        connected: bool,
+        layout: Layout,
+        /// Reliable ordered up-channel (models `heiko_remote::Outbox`).
+        up: VecDeque<UpMsg>,
+        /// Transient down-channel (lost on disconnect, like `Down::Transient`).
+        down: VecDeque<Vec<(ViewKey, Built)>>,
+    }
+
+    impl PhoneLink {
+        fn new() -> Self {
+            Self {
+                cache: ViewCache::default(),
+                connected: true,
+                layout: Layout::of(true, 390.),
+                up: VecDeque::new(),
+                down: VecDeque::new(),
+            }
+        }
+    }
+
     /// Phones drawing plugins' views from a computer that builds them
     /// (`Workspace::ask_views`, `drop_views`, `forget_phone`,
-    /// `refresh_views`), over a link that carries each message at once,
-    /// its answers going to every phone as the mirror sends them. Time
-    /// passes, phones draw views and finish frames, reconnect, and the
-    /// computer's state changes.
+    /// `refresh_views`), over an asynchronous link: `AskViews`/`DropViews`
+    /// wait in each phone's reliable outbox, while `HostUpdate::Views`
+    /// answers cross as transient broadcasts that are lost when a phone
+    /// disconnects before receiving them. Time passes, phones draw views
+    /// across layout/zoom changes and finish frames, disconnect/reconnect,
+    /// and the computer's state changes.
     struct Phones {
         start: Instant,
         now: Duration,
-        phones: Vec<ViewCache>,
+        phones: Vec<PhoneLink>,
         /// The phones the computer builds each view for.
         asked: BTreeMap<ViewKey, BTreeSet<usize>>,
         /// The computer's state, as each view would show it.
@@ -884,49 +999,191 @@ mod model {
             self.start + self.now
         }
 
-        /// The computer's answers, to every phone.
-        fn answer(&mut self, answers: Vec<(ViewKey, Built)>) {
+        /// The computer's transient answers, to every connected phone.
+        fn broadcast_views(&mut self, answers: Vec<(ViewKey, Built)>) {
+            if answers.is_empty() {
+                return;
+            }
             for phone in &mut self.phones {
-                phone.take(answers.clone());
+                if phone.connected {
+                    phone.down.push_back(answers.clone());
+                }
+            }
+        }
+
+        fn process_up(&mut self, phone: usize) {
+            if !self.phones[phone].connected {
+                return;
+            }
+            let Some(msg) = self.phones[phone].up.pop_front() else {
+                return;
+            };
+            match msg {
+                UpMsg::Ask(keys) => {
+                    let answers: Vec<(ViewKey, Built)> = keys
+                        .into_iter()
+                        .map(|key| {
+                            self.asked
+                                .entry(key.clone())
+                                .or_default()
+                                .insert(phone);
+                            let built = built(&key, self.version);
+                            (key, built)
+                        })
+                        .collect();
+                    self.broadcast_views(answers);
+                }
+                UpMsg::Drop(keys) => {
+                    for key in keys {
+                        if let Some(by) = self.asked.get_mut(&key) {
+                            by.remove(&phone);
+                            if by.is_empty() {
+                                self.asked.remove(&key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fn flush_frame(&mut self, phone: usize) {
+            let now = self.now();
+            let (asks, drops) = self.phones[phone].cache.drawn_frame(now);
+            if !asks.is_empty() {
+                self.phones[phone].up.push_back(UpMsg::Ask(asks));
+            }
+            if !drops.is_empty() {
+                self.phones[phone].up.push_back(UpMsg::Drop(drops));
+            }
+        }
+
+        fn quiesce(&mut self) {
+            for phone in 0..self.phones.len() {
+                if !self.phones[phone].connected {
+                    self.phones[phone].connected = true;
+                    self.phones[phone].cache.ask_again();
+                }
+            }
+            // Drain frames -> up -> down until idle.
+            for _ in 0..8 {
+                let mut moved = false;
+                for phone in 0..self.phones.len() {
+                    let before_up = self.phones[phone].up.len();
+                    self.flush_frame(phone);
+                    if self.phones[phone].up.len() != before_up {
+                        moved = true;
+                    }
+                    while !self.phones[phone].up.is_empty() {
+                        self.process_up(phone);
+                        moved = true;
+                    }
+                }
+                for phone in 0..self.phones.len() {
+                    while let Some(batch) = self.phones[phone].down.pop_front() {
+                        self.phones[phone].cache.take(batch);
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    break;
+                }
+            }
+        }
+
+        fn assert_converged(&self) {
+            let now = self.now();
+            for (index, phone) in self.phones.iter().enumerate() {
+                assert!(phone.up.is_empty(), "phone {index} still has up msgs");
+                assert!(
+                    phone.down.is_empty(),
+                    "phone {index} still has down msgs"
+                );
+                for (key, slot) in &phone.cache.views {
+                    assert!(
+                        now.saturating_duration_since(slot.drawn) < KEEP,
+                        "phone {index} kept stale view {key:?}"
+                    );
+                    let super::State::Built { built: have } = slot.state()
+                    else {
+                        panic!(
+                            "phone {index} still lacks {key:?} after quiesce: {:?}",
+                            slot.state()
+                        );
+                    };
+                    assert!(
+                        self.asked
+                            .get(key)
+                            .is_some_and(|by| by.contains(&index)),
+                        "phone {index} draws {key:?}, which is not built for it"
+                    );
+                    assert_eq!(
+                        have,
+                        &built(key, self.version),
+                        "phone {index} view {key:?} stale"
+                    );
+                }
+            }
+            for (key, by) in &self.asked {
+                assert!(!by.is_empty(), "empty asked entry for {key:?}");
+                for &phone in by {
+                    assert!(
+                        self.phones[phone].cache.views.contains_key(key),
+                        "computer still builds dropped view {key:?} for phone {phone}"
+                    );
+                }
             }
         }
     }
 
     #[hegel::state_machine]
     impl Phones {
-        /// A phone draws a view.
+        /// A phone draws a view in its current layout.
         #[rule(weight = 4)]
         fn draw(&mut self, tc: TestCase) {
             let phone = tc.draw(gs::integers().max_value(PHONES - 1));
-            let key = key(tc.draw(gs::sampled_from(KEYS.to_vec())));
+            let key = ViewKey {
+                view: sample_view(&tc),
+                layout: self.phones[phone].layout,
+            };
             let now = self.now();
-            self.phones[phone].get(&key, now);
+            self.phones[phone].cache.get(&key, now);
         }
 
-        /// A phone's frame ends: it asks for what it lacks and drops what
-        /// it stopped drawing, and the computer answers.
+        /// A phone changes width / zoom / compact layout.
+        #[rule(weight = 2)]
+        fn resize(&mut self, tc: TestCase) {
+            let phone = tc.draw(gs::integers().max_value(PHONES - 1));
+            let width = tc.draw(gs::sampled_from(vec![360., 390., 760., 1100.]));
+            let zoom = tc.draw(gs::sampled_from(vec![0.85, 1.0, 1.25]));
+            let logical = width / zoom;
+            let compact = logical < 600.;
+            self.phones[phone].layout = Layout::of(compact, logical);
+        }
+
+        /// A phone's frame ends: it queues asks and drops into its outbox.
         #[rule(weight = 4)]
         fn frame(&mut self, tc: TestCase) {
             let phone = tc.draw(gs::integers().max_value(PHONES - 1));
-            let now = self.now();
-            let (asks, drops) = self.phones[phone].drawn_frame(now);
-            let answers: Vec<(ViewKey, Built)> = asks
-                .into_iter()
-                .map(|key| {
-                    self.asked.entry(key.clone()).or_default().insert(phone);
-                    let built = built(&key, self.version);
-                    (key, built)
-                })
-                .collect();
-            for key in drops {
-                if let Some(by) = self.asked.get_mut(&key) {
-                    by.remove(&phone);
-                    if by.is_empty() {
-                        self.asked.remove(&key);
-                    }
-                }
+            self.flush_frame(phone);
+        }
+
+        /// The computer receives the next queued up-message from a connected
+        /// phone.
+        #[rule(weight = 4)]
+        fn deliver_up(&mut self, tc: TestCase) {
+            let phone = tc.draw(gs::integers().max_value(PHONES - 1));
+            self.process_up(phone);
+        }
+
+        /// A connected phone receives the next transient `Views` broadcast.
+        #[rule(weight = 4)]
+        fn deliver_down(&mut self, tc: TestCase) {
+            let phone = tc.draw(gs::integers().max_value(PHONES - 1));
+            if self.phones[phone].connected
+                && let Some(batch) = self.phones[phone].down.pop_front()
+            {
+                self.phones[phone].cache.take(batch);
             }
-            self.answer(answers);
         }
 
         #[rule(weight = 2)]
@@ -935,20 +1192,35 @@ mod model {
             self.now += Duration::from_secs(seconds);
         }
 
-        /// A phone's link drops and comes back: the computer forgets it,
-        /// and it asks again for what it has.
-        #[rule]
-        fn reconnect(&mut self, tc: TestCase) {
+        /// A phone's link drops: in-flight transient `Views` are lost, and
+        /// the computer forgets the phone.
+        #[rule(weight = 2)]
+        fn disconnect(&mut self, tc: TestCase) {
             let phone = tc.draw(gs::integers().max_value(PHONES - 1));
+            if !self.phones[phone].connected {
+                return;
+            }
+            self.phones[phone].connected = false;
+            self.phones[phone].down.clear();
             self.asked.retain(|_, by| {
                 by.remove(&phone);
                 !by.is_empty()
             });
-            self.phones[phone].ask_again();
+        }
+
+        /// A disconnected phone reconnects and asks again for what it has.
+        #[rule(weight = 2)]
+        fn reconnect(&mut self, tc: TestCase) {
+            let phone = tc.draw(gs::integers().max_value(PHONES - 1));
+            if self.phones[phone].connected {
+                return;
+            }
+            self.phones[phone].connected = true;
+            self.phones[phone].cache.ask_again();
         }
 
         /// The computer's state changes: it builds again what phones
-        /// asked for, and sends what changed.
+        /// asked for, and broadcasts what changed to connected phones.
         #[rule(weight = 2)]
         fn change(&mut self, _tc: TestCase) {
             self.version += 1;
@@ -957,17 +1229,32 @@ mod model {
                 .keys()
                 .map(|key| (key.clone(), built(key, self.version)))
                 .collect();
-            self.answer(answers);
+            self.broadcast_views(answers);
         }
 
-        /// A view a phone drew within [`KEEP`] and has shows the
-        /// computer's state as it is now: the computer builds it for that
-        /// phone, so no change passes it by.
+        /// All phones reconnect, flush their frames and queues, and must
+        /// converge to the computer's current views with zero stale server
+        /// subscriptions left behind.
+        #[rule(weight = 2)]
+        fn quiesce_and_verify(&mut self, _tc: TestCase) {
+            self.quiesce();
+            self.assert_converged();
+        }
+
+        /// Every connected phone with no in-flight traffic whose frame has
+        /// flushed matches the computer's current version for every view
+        /// drawn within [`KEEP`].
         #[invariant(always_run)]
-        fn a_view_drawn_lately_is_up_to_date(&self, _tc: TestCase) {
+        fn connected_quiescent_phone_is_up_to_date(&self, _tc: TestCase) {
             let now = self.now();
             for (index, phone) in self.phones.iter().enumerate() {
-                for (key, slot) in &phone.views {
+                if !phone.connected
+                    || !phone.up.is_empty()
+                    || !phone.down.is_empty()
+                {
+                    continue;
+                }
+                for (key, slot) in &phone.cache.views {
                     let super::State::Built { built: have } = slot.state()
                     else {
                         continue;
@@ -991,15 +1278,15 @@ mod model {
         }
     }
 
-    #[hegel::test(test_cases = 1000)]
+    #[hegel::test(test_cases = 500)]
     fn views_drawn_lately_keep_up_with_the_computer(tc: TestCase) {
         let machine = Phones {
             start: Instant::now(),
             now: Duration::ZERO,
-            phones: (0..PHONES).map(|_| ViewCache::default()).collect(),
+            phones: (0..PHONES).map(|_| PhoneLink::new()).collect(),
             asked: BTreeMap::new(),
             version: 0,
         };
-        hegel::stateful::machine(machine).steps(40).run(tc);
+        hegel::stateful::machine(machine).steps(50).run(tc);
     }
 }

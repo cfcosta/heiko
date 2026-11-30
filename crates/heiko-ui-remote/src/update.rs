@@ -289,10 +289,13 @@ impl HostUpdate {
             Self::History(runs) => {
                 runs.iter_mut().for_each(RunView::strip_for_phones);
             }
-            Self::Run(run)
-            | Self::Repo {
-                main: Some(run), ..
-            } => run.strip_for_phones(),
+            Self::Run(run) => run.strip_for_phones(),
+            Self::Repo { repo, main } => {
+                repo.plugins.retain(|plugin, _| kept(plugin));
+                if let Some(run) = main {
+                    run.strip_for_phones();
+                }
+            }
             Self::UiState(state) => strip_ui_state(state),
             Self::Views { answers } => {
                 for (key, built) in answers.iter_mut() {
@@ -363,6 +366,7 @@ impl RunView {
     /// the run ([`HostUpdate::for_phones`]).
     pub fn strip_for_phones(&mut self) {
         self.plugin_states.retain(|plugin, _| !computer_only(plugin));
+        self.strip_pending_rewrites(computer_only);
     }
 }
 
@@ -386,6 +390,7 @@ impl Catalog {
         for repo in &mut self.repos {
             repo.plugins.retain(kept);
         }
+        self.jobs.retain(|job| !computer_only(&job.plugin));
     }
 
     /// The catalog as phones are sent it.
@@ -434,7 +439,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 19;
+    const KINDS: u8 = 25;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -565,7 +570,7 @@ mod tests {
                     HostUpdate::History(vec![view])
                 }
             }
-            _ => {
+            18 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
                 HostUpdate::Repo {
@@ -573,6 +578,69 @@ mod tests {
                     main: Some(Box::new(view)),
                 }
             }
+            19 => {
+                let mut repo = Repo::default();
+                repo.plugins.insert(plugin, value());
+                HostUpdate::Repo { repo, main: None }
+            }
+            20 => {
+                let mut repo = Repo::default();
+                repo.plugins.insert(plugin, value());
+                HostUpdate::Repo {
+                    repo,
+                    main: Some(Box::new(RunView::new(run, "t", "a", "m"))),
+                }
+            }
+            21 => {
+                let mut catalog = Catalog::default();
+                catalog.jobs.push(heiko_ui_plugin::JobInfo {
+                    plugin,
+                    name: "job".into(),
+                    label: secret.into(),
+                    fraction: 0.5,
+                    line: secret.into(),
+                    page: None,
+                    stopping: false,
+                });
+                HostUpdate::catalog(catalog)
+            }
+            22 => {
+                let mut catalog = Catalog::default();
+                catalog.plugin_settings.insert(plugin.clone(), value());
+                catalog
+                    .repo_plugin_settings
+                    .entry("r".into())
+                    .or_default()
+                    .insert(plugin, value());
+                HostUpdate::catalog(catalog)
+            }
+            23 => {
+                let mut catalog = Catalog::default();
+                let mut repo = Repo::default();
+                repo.plugins.insert(plugin, value());
+                catalog.repos.push(repo);
+                HostUpdate::catalog(catalog)
+            }
+            _ => HostUpdate::Views {
+                answers: vec![(
+                    ViewKey {
+                        view: View::Commands { repo: None },
+                        layout: Layout::default(),
+                    },
+                    Built::Commands {
+                        commands: vec![(
+                            plugin,
+                            heiko_ui_plugin::registry::CommandInfo {
+                                name: secret.into(),
+                                hint: secret.into(),
+                                args: String::new(),
+                                icon: heiko_ui_kit::assets::Icon::Plug,
+                                popover: false,
+                            },
+                        )],
+                    },
+                )],
+            },
         }
     }
 

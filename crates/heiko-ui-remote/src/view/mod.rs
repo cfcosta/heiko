@@ -135,6 +135,11 @@ pub struct RunView {
 }
 
 impl RunView {
+    /// Removes pending context-rewrite keys for plugins matching `drop`.
+    pub(crate) fn strip_pending_rewrites(&mut self, drop: impl Fn(&str) -> bool) {
+        self.pending_rewrites.retain(|plugin, _| !drop(plugin));
+    }
+
     /// The run's tool calls, as a plugin sees them.
     pub fn cards(&self) -> Vec<heiko_ui_plugin::CardInfo> {
         Folding::cards_of(self)
