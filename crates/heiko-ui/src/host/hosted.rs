@@ -74,15 +74,14 @@ impl Host {
             (Arc::downgrade(&self.slots), self.provider_override.clone());
         heiko_ui_plugin::Model::new(
             move || {
-                let over = over.lock().expect("not poisoned").clone();
-                over.or_else(|| {
+                let provider = over.get().cloned().or_else(|| {
                     slots
                         .upgrade()?
                         .lock()
                         .expect("not poisoned")
                         .get(&heiko_ui_plugin::provider::PROVIDER)
-                })?
-                .llm()
+                })?;
+                provider.llm()
             },
             self.store.clone(),
         )
@@ -333,20 +332,24 @@ impl Host {
             .config
             .kind_of(&repo.path)
             .map_or(&[][..], |(_, kind)| kind.without);
-        let hosted: Vec<(Hosted, PluginValue)> = self
-            .hosted
-            .iter()
-            .filter(|hosted| !without.contains(&hosted.plugin.name()))
-            .map(|hosted| {
-                (
-                    hosted.clone(),
-                    self.plugin_settings(
-                        hosted.plugin.as_ref(),
-                        Some(&repo.name),
-                    ),
-                )
-            })
-            .collect();
+        let hosted: Vec<(Hosted, PluginValue)> = {
+            let settings = self.settings.lock().expect("not poisoned");
+            let repo_plugins = settings.repo_plugins.get(&repo.name);
+            self.hosted
+                .iter()
+                .filter(|hosted| !without.contains(&hosted.plugin.name()))
+                .map(|hosted| {
+                    let name = hosted.plugin.name();
+                    let value = repo_plugins
+                        .and_then(|map| map.get(name))
+                        .or_else(|| settings.plugins.get(name))
+                        .cloned()
+                        .map(PluginValue::from_json)
+                        .unwrap_or_else(|| hosted.plugin.default_settings());
+                    (hosted.clone(), value)
+                })
+                .collect()
+        };
         // The repository's own commands (its MCP servers) start through
         // what the plugins give it, in its main workspace.
         let repo_launcher = self.launcher_of(repo).await.and_then(|launcher| {

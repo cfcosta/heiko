@@ -287,13 +287,20 @@ impl Host {
                 .into_iter()
                 .collect()
         };
+        let main_ids: HashSet<String> = self
+            .list
+            .lock()
+            .expect("not poisoned")
+            .repos
+            .iter()
+            .filter_map(|listed| listed.main.clone())
+            .collect();
         let mut owners = Vec::new();
         for record in &runs.records {
             let Some(tag) = runs.tags.get(&record.id) else {
                 continue;
             };
-            let id = RunId(record.id.as_str().into());
-            if tag.repo != repo || self.is_main(&id) {
+            if tag.repo != repo || main_ids.contains(&record.id) {
                 continue;
             }
             let parent = match &record.kind {
@@ -305,9 +312,7 @@ impl Host {
             let live = live.contains(&record.id)
                 || parent.as_ref().is_some_and(|parent| live.contains(parent));
             let keep = match &parent {
-                Some(parent)
-                    if !self.is_main(&RunId(parent.as_str().into())) =>
-                {
+                Some(parent) if !main_ids.contains(parent) => {
                     Keep::Run(RunId(parent.as_str().into()))
                 }
                 _ => Keep::Workspace(main.to_owned()),

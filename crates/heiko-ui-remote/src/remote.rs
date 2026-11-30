@@ -9,7 +9,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -115,9 +115,6 @@ struct State {
     /// What the person asked here that the computer has not taken: sent
     /// again on each connection, until it is.
     outbox: Outbox,
-    /// The last message applied (with the host run's feed id), to resume
-    /// from: each session's own, so one aborted cannot write the next one's.
-    last_seq: Arc<Mutex<Option<FeedCursor>>>,
     /// Active interactive BLAKE3 Merkle reconciliation replica (populated
     /// whenever drift is detected via `RootHeartbeat`, ADR 0072 §6).
     merkle: Option<ClassBMerkle>,
@@ -378,7 +375,6 @@ pub fn connect(
         credentials: credentials.clone(),
         sender: None,
         outbox,
-        last_seq: Arc::default(),
         merkle: None,
         typed: None,
         pairing: None,
@@ -596,8 +592,6 @@ fn arrive(
                 let switched = state.outbox.bind_host(credentials.host_id);
                 state.outbox.acknowledge(connection.executed());
                 state.disk.save_outbox(state.outbox.clone());
-                // A new one: the session going on may still write its own.
-                state.last_seq = Arc::default();
                 (switched, state.outbox.len())
             };
             if switched {
@@ -652,7 +646,6 @@ fn arrive(
             let mut state = state.borrow_mut();
             state.credentials = None;
             state.sender = None;
-            state.last_seq = Arc::default();
             drop(state);
             workspace.update(cx, |ws, cx| {
                 ws.update_pairing(PairingUpdate::Unsent(0), cx);
@@ -985,11 +978,7 @@ fn start_session(
         news: state.news.clone(),
         from: state.numbers.session(),
     };
-    // Its own, from where the last one left off.
-    let from = *state.last_seq.lock().expect("not poisoned");
-    state.last_seq = Arc::new(Mutex::new(from));
-    let (last_seq, retry, dir, replica) = (
-        state.last_seq.clone(),
+    let (retry, dir, replica) = (
         state.retry.clone(),
         state.platform.dir.clone(),
         state.outbox.replica(),
@@ -997,13 +986,13 @@ fn start_session(
     let work = async move {
         let computer = computer(&credentials);
         let mut first = first;
+        let mut last_seq: Option<FeedCursor> = None;
         let mut failures = 0u32;
         loop {
             let connected = match first.take() {
                 Some(connection) => Ok(connection),
                 None => {
-                    let from = *last_seq.lock().expect("not poisoned");
-                    client::resume(&credentials, replica, from).await
+                    client::resume(&credentials, replica, last_seq).await
                 }
             };
             match connected {
@@ -1025,8 +1014,7 @@ fn start_session(
                             news.send(News::Apply(update));
                         }
                         if let Some(cursor) = cursor {
-                            *last_seq.lock().expect("not poisoned") =
-                                Some(cursor);
+                            last_seq = Some(cursor);
                         }
                     }
                     news.send(News::Disconnected);

@@ -942,11 +942,15 @@ impl Host {
     /// Wires the host to a workspace: its events drive the host, and the
     /// runs' events drive the workspace. Loads history first.
     pub fn attach(
-        self,
+        mut self,
         workspace: &Entity<Workspace>,
         mut events: mpsc::UnboundedReceiver<RunEvent>,
         cx: &mut App,
     ) -> Arc<Host> {
+        let mirrored = self.mirrored.take();
+        let asked = self.asked.take();
+        let woken = self.woken.take();
+        let pushed = self.pushed.take();
         let host = Arc::new(self);
         let attached = host.clone();
         // Where plugins' UIs and Class A CRDT state were left, as the host
@@ -982,9 +986,7 @@ impl Host {
         // Finished forks say whether they would land cleanly.
         super::forecast::follow(&host, workspace, cx);
         // The window as phones mirror it (heiko-phones carries it).
-        if let Some(mirrored) =
-            host.mirrored.lock().expect("not poisoned").take()
-        {
+        if let Some(mirrored) = mirrored {
             mirrored.attach(workspace, cx);
         }
         // Once a repository is imported, the plugins and the status bar
@@ -1616,8 +1618,7 @@ impl Host {
                 .detach();
         }
         // What plugins' host halves ask of the conversations (ADR 0037).
-        if let Some(mut asked) = host.asked.lock().expect("not poisoned").take()
-        {
+        if let Some(mut asked) = asked {
             let (host, workspace, closed) =
                 (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
@@ -1636,8 +1637,7 @@ impl Host {
         }
         // A command a run left running ended, and the run asked to be
         // told: its next turn reads it, or the one running reads it.
-        if let Some(mut woken) = host.woken.lock().expect("not poisoned").take()
-        {
+        if let Some(mut woken) = woken {
             let (host, workspace, closed) =
                 (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
@@ -1658,9 +1658,7 @@ impl Host {
             .detach();
         }
         // What plugins' host halves tell the interface.
-        if let Some(mut pushed) =
-            host.pushed.lock().expect("not poisoned").take()
-        {
+        if let Some(mut pushed) = pushed {
             let (host, workspace, closed) =
                 (Arc::downgrade(&host), workspace.downgrade(), closed.clone());
             cx.spawn(async move |cx| {
@@ -1777,8 +1775,16 @@ impl Host {
                 // was stopped on purpose.
                 // A sub-agent does not go on: it lands, or is dropped, and
                 // what it did not read goes to main (ADR 0026).
+                let (is_sub_agent, is_main) = match &event {
+                    RunEvent::RunEnd { run, .. } => {
+                        let sub = host.is_sub_agent(run);
+                        let main = !sub && host.is_main(run);
+                        (sub, main)
+                    }
+                    _ => (false, false),
+                };
                 let sub_agent_ended = match &event {
-                    RunEvent::RunEnd { run, .. } if host.is_sub_agent(run) => {
+                    RunEvent::RunEnd { run, .. } if is_sub_agent => {
                         let unread = host.take_unread(run);
                         Some((
                             run.clone(),
@@ -1791,9 +1797,7 @@ impl Host {
                     _ => None,
                 };
                 let unread = match &event {
-                    RunEvent::RunEnd { run, .. } if host.is_sub_agent(run) => {
-                        None
-                    }
+                    RunEvent::RunEnd { .. } if is_sub_agent => None,
                     RunEvent::RunEnd { run, stop, .. } => {
                         let unread = host.take_unread(run);
                         (*stop != StopReason::Cancelled && !unread.is_empty())
@@ -1806,7 +1810,7 @@ impl Host {
                 // Stopped by the person, nothing lands on it yet, and heiko
                 // starts no turn on it: Stop means stop (ADR 0026).
                 let main_ended = match &event {
-                    RunEvent::RunEnd { run, stop, .. } if host.is_main(run) => {
+                    RunEvent::RunEnd { run, stop, .. } if is_main => {
                         Some((run.clone(), *stop == StopReason::Cancelled))
                     }
                     _ => None,
@@ -1814,7 +1818,7 @@ impl Host {
                 // A chat idle from now on is compacted before its prompt
                 // cache lapses, if it is worth it and nothing comes first.
                 if let RunEvent::RunEnd { run, .. } = &event
-                    && !host.is_sub_agent(run)
+                    && !is_sub_agent
                 {
                     host.watch_idle(run);
                 }
@@ -1825,9 +1829,7 @@ impl Host {
                         run,
                         stop: StopReason::Stop,
                         ..
-                    } if !host.is_main(run) && !host.is_sub_agent(run) => {
-                        Some(run.clone())
-                    }
+                    } if !is_main && !is_sub_agent => Some(run.clone()),
                     _ => None,
                 };
                 // A new chat's event before its view waits for the view.

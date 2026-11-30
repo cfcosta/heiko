@@ -204,14 +204,14 @@ fn child_choice(
 
 pub struct Host {
     /// The agent every run starts from; each run adds its own tools.
-    base: Mutex<Agent>,
+    base: Agent,
     /// Whether `base` was given ([`Host::with_agent`], as in tests): its
     /// client is its own, so runs start whatever fills `heiko.provider`.
     given_llm: bool,
     /// A provider in place of the slot's: for tests. Shared, so what
     /// plugins were given before it was set reads it too.
     provider_override:
-        Arc<Mutex<Option<Arc<dyn heiko_ui_plugin::provider::Provider>>>>,
+        Arc<std::sync::OnceLock<Arc<dyn heiko_ui_plugin::provider::Provider>>>,
     /// Values a test gives every plugin, beside the host's own
     /// ([`Host::with_service`]).
     given: Services,
@@ -257,6 +257,10 @@ pub struct Host {
     /// that came before it: [`Host::start`] answers once a chat's message
     /// is stored, and the chat may have said more by then.
     unshown: Mutex<HashMap<RunId, Vec<RunEvent>>>,
+    /// Exact count of entries in `unshown`, updated under `unshown`'s lock
+    /// so [`Host::hold_unshown`] skips the mutex on the hot streaming path
+    /// whenever no new chat is awaiting its initial view.
+    unshown_count: std::sync::atomic::AtomicUsize,
     /// How long a forecast waits for more changes before it starts.
     forecast_wait: std::time::Duration,
     /// Jobs the host is doing off the interface's thread, until what
@@ -300,6 +304,8 @@ pub struct Host {
     /// Class A causal delta-CRDT state and HLC clock, persisted in `crdt.cbor`
     /// (ADR 0072 Phase 3).
     crdt: Mutex<heiko_ui_remote::class_a::PersistedClassA>,
+    /// Immutable replica identity for this host (mirrors `crdt.hlc.replica()`).
+    replica_id: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
     /// Each repository's own locks, by name (ADR 0028).
     repo_states: Mutex<HashMap<String, Arc<RepoState>>>,
@@ -312,8 +318,8 @@ pub struct Host {
     /// The latest catalog the builder made, for the interface to show.
     catalog_feed: tokio::sync::watch::Sender<Option<Catalog>>,
     /// The step after which landings stop, as if heiko closed there: for
-    /// tests ([`Host::cut_landing_after`]).
-    cut_landing: Mutex<Option<LandingStep>>,
+    /// tests ([`Host::cut_landing_after`]). Encoded via `LandingStep::to_u8`.
+    cut_landing: std::sync::atomic::AtomicU8,
     /// Each main chat's landing queue, restored from the store the
     /// first time it is asked for (ADR 0024).
     lanes: Mutex<HashMap<RunId, queue::Lane>>,
@@ -328,22 +334,22 @@ pub struct Host {
     /// What plugins' host halves tell the interface, and its receiving
     /// end until [`Self::attach`] takes it.
     pushes: mpsc::UnboundedSender<heiko_ui_plugin::Push>,
-    pushed: Mutex<Option<mpsc::UnboundedReceiver<heiko_ui_plugin::Push>>>,
+    pushed: Option<mpsc::UnboundedReceiver<heiko_ui_plugin::Push>>,
     /// What woke a run ([`heiko_ui_plugin::RunWake`]), with the name of
     /// its workspace, such as a background command's end, and the
     /// receiving end until [`Self::attach`] takes it.
     wakes: mpsc::UnboundedSender<(String, String)>,
-    woken: Mutex<Option<mpsc::UnboundedReceiver<(String, String)>>>,
+    woken: Option<mpsc::UnboundedReceiver<(String, String)>>,
     /// What plugins' host halves ask of the host's conversations (ADR
     /// 0037), and its receiving end until [`Self::attach`] takes it.
     asks: mpsc::UnboundedSender<conversations::Ask>,
-    asked: Mutex<Option<mpsc::UnboundedReceiver<conversations::Ask>>>,
+    asked: Option<mpsc::UnboundedReceiver<conversations::Ask>>,
     /// The window as phones mirror it, which plugins are given
     /// ([`crate::mirror`]), and its window's half until attached.
     mirror: Arc<crate::mirror::Mirror>,
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
-    mirrored: Mutex<Option<crate::mirror::Mirrored>>,
+    mirrored: Option<crate::mirror::Mirrored>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
     /// before shutting down the Tokio runtime (field drop order is
     /// declaration order).
@@ -641,11 +647,12 @@ impl Host {
         list.closed =
             closed_set.into_iter().map(|id| id.0.to_string()).collect();
         list.closed.sort();
+        let replica_id = crdt.hlc.replica();
         let repos = Arc::default();
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &repos, &pushes);
         let host = Self {
             runtime,
-            base: Mutex::new(agent),
+            base: agent,
             given_llm: true,
             provider_override: Arc::default(),
             given: Services::default(),
@@ -664,6 +671,7 @@ impl Host {
             drafts: Mutex::default(),
             prs: Arc::default(),
             unshown: Mutex::default(),
+            unshown_count: std::sync::atomic::AtomicUsize::new(0),
             forecast_wait: forecast::SETTLE,
             jobs: Arc::default(),
             plugin_jobs,
@@ -682,25 +690,26 @@ impl Host {
             ui_state: Mutex::new(ui_state),
             ui_saving: Saving::default(),
             crdt: Mutex::new(crdt),
+            replica_id,
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
             catalog_wanted: Arc::default(),
             catalog_seq: std::sync::atomic::AtomicU64::new(0),
             catalog_done: std::sync::atomic::AtomicU64::new(0),
             catalog_feed: tokio::sync::watch::Sender::new(None),
-            cut_landing: Mutex::new(None),
+            cut_landing: std::sync::atomic::AtomicU8::new(0),
             lanes: Mutex::default(),
             previews: Mutex::default(),
             conflicts_hook: None,
             idle: Arc::default(),
             pushes,
-            pushed: Mutex::new(Some(pushed)),
+            pushed: Some(pushed),
             wakes,
-            woken: Mutex::new(Some(woken)),
+            woken: Some(woken),
             asks,
-            asked: Mutex::new(Some(asked)),
+            asked: Some(asked),
             mirror,
-            mirrored: Mutex::new(Some(mirrored)),
+            mirrored: Some(mirrored),
             interrupted,
         };
         (host, receiver)
@@ -743,7 +752,7 @@ impl Host {
         self,
         provider: Arc<dyn heiko_ui_plugin::provider::Provider>,
     ) -> Self {
-        *self.provider_override.lock().expect("not poisoned") = Some(provider);
+        let _ = self.provider_override.set(provider);
         self
     }
 
@@ -751,8 +760,7 @@ impl Host {
     pub(crate) fn provider(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::provider::Provider>> {
-        let over = self.provider_override.lock().expect("not poisoned").clone();
-        over.or_else(|| {
+        self.provider_override.get().cloned().or_else(|| {
             self.slots
                 .lock()
                 .expect("not poisoned")
@@ -868,7 +876,7 @@ impl Host {
             self.sessions.lock().expect("not poisoned").remove(run);
             self.prs.lock().expect("not poisoned").remove(run);
             self.unread.lock().expect("not poisoned").remove(run);
-            self.unshown.lock().expect("not poisoned").remove(run);
+            self.take_unshown(run);
             self.lanes.lock().expect("not poisoned").remove(run);
         }
         Ok(())
@@ -1119,12 +1127,8 @@ impl Host {
         // What hangs on the model: its effort. A sub-agent can run on
         // another model than its caller.
         let for_model = {
-            let base = self
-                .base
-                .lock()
-                .expect("not poisoned")
-                .clone()
-                .instructions(registered.instructions(kind));
+            let base =
+                self.base.clone().instructions(registered.instructions(kind));
             let start = HostRecord {
                 repo: repo.name.clone(),
                 access: Some(self.access_label().to_owned()),
@@ -1367,17 +1371,19 @@ impl Host {
             );
         // The interface holds its events until it has its view, which
         // comes once the message is stored ([`Host::take_unshown`]).
-        self.unshown
-            .lock()
-            .expect("not poisoned")
-            .insert(forked.id(), Vec::new());
+        {
+            let mut unshown = self.unshown.lock().expect("not poisoned");
+            unshown.insert(forked.id(), Vec::new());
+            self.unshown_count
+                .store(unshown.len(), std::sync::atomic::Ordering::Release);
+        }
         let (id, mut started) =
             self.track(forked, workspace, choice, &repo.name);
         // It started: a landing may go on while its first turn stores
         // what it was asked.
         drop(starting);
         if let Err(error) = started.stored().await {
-            self.unshown.lock().expect("not poisoned").remove(&id);
+            self.take_unshown(&id);
             return Err(error);
         }
         // What each plugin's state is as the fork inherits it: a goal set
@@ -1993,6 +1999,9 @@ impl Host {
     /// Keeps `event` for the interface until it has the view of the new
     /// chat it is about ([`Host::take_unshown`]): whether it kept it.
     pub fn hold_unshown(&self, event: &RunEvent) -> bool {
+        if self.unshown_count.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            return false;
+        }
         let mut unshown = self.unshown.lock().expect("not poisoned");
         match unshown.get_mut(event.run()) {
             Some(held) => {
@@ -2006,11 +2015,11 @@ impl Host {
     /// The interface has the view of the new chat `run`: what it said
     /// before, in order, and nothing is held for it any more.
     pub fn take_unshown(&self, run: &RunId) -> Vec<RunEvent> {
-        self.unshown
-            .lock()
-            .expect("not poisoned")
-            .remove(run)
-            .unwrap_or_default()
+        let mut unshown = self.unshown.lock().expect("not poisoned");
+        let events = unshown.remove(run).unwrap_or_default();
+        self.unshown_count
+            .store(unshown.len(), std::sync::atomic::Ordering::Release);
+        events
     }
 
     /// Stops `run`: one of the host's, or a sub-agent going on.

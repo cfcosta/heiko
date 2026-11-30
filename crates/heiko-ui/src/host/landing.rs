@@ -44,6 +44,16 @@ pub enum LandingStep {
 impl LandingStep {
     pub const ALL: [Self; 4] =
         [Self::Intent, Self::Restack, Self::Record, Self::Workspace];
+
+    pub(super) const fn to_u8(step: Option<Self>) -> u8 {
+        match step {
+            None => 0,
+            Some(Self::Intent) => 1,
+            Some(Self::Restack) => 2,
+            Some(Self::Record) => 3,
+            Some(Self::Workspace) => 4,
+        }
+    }
 }
 
 /// How [`Host::landing`] reads the parent.
@@ -393,7 +403,9 @@ impl Host {
     /// Stops a landing after `step`, as heiko closing there would, when a
     /// test asked for it ([`Host::cut_landing_after`]).
     fn cut(&self, step: LandingStep) -> anyhow::Result<()> {
-        if *self.cut_landing.lock().expect("not poisoned") == Some(step) {
+        if self.cut_landing.load(std::sync::atomic::Ordering::Relaxed)
+            == LandingStep::to_u8(Some(step))
+        {
             anyhow::bail!("heiko closed after the landing's {step:?} step");
         }
         Ok(())
@@ -403,7 +415,10 @@ impl Host {
     /// for tests of what the next start finishes. `None` lets landings
     /// run whole.
     pub fn cut_landing_after(&self, step: Option<LandingStep>) {
-        *self.cut_landing.lock().expect("not poisoned") = step;
+        self.cut_landing.store(
+            LandingStep::to_u8(step),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// Finishes the landings heiko was in the middle of when it closed:

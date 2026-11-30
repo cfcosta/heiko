@@ -135,11 +135,13 @@ impl Server {
         };
         tokio::spawn(state.run(receiver));
         tokio::spawn(listen(listener, acceptor, commands.clone()));
+        let host_id = devices.lock().host_id();
         let handle = ServerHandle {
             inner: Arc::new(Inner {
                 commands,
                 events,
                 devices,
+                host_id,
                 fingerprint: identity.fingerprint(),
                 host: config.host,
                 local_addr,
@@ -159,6 +161,7 @@ struct Inner {
     commands: UnboundedSender<Command>,
     events: UnboundedSender<ServerEvent>,
     devices: Arc<DevicesFile>,
+    host_id: ReplicaId,
     fingerprint: Fingerprint,
     host: String,
     local_addr: SocketAddr,
@@ -216,7 +219,7 @@ impl ServerHandle {
 
     /// This computer's stable replica identity.
     pub fn host_id(&self) -> ReplicaId {
-        self.devices().host_id()
+        self.inner.host_id
     }
 
     /// Forgets a phone: its token is refused, and its connections close.

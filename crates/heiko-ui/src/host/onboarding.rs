@@ -22,6 +22,13 @@ impl Host {
     /// the user's choices.
     pub fn models(&self) -> Models {
         let provider = self.provider();
+        let label = provider
+            .as_ref()
+            .and_then(|provider| provider.label())
+            .unwrap_or_else(|| "signed out".to_owned());
+        let signed_in = provider
+            .as_ref()
+            .is_some_and(|provider| provider.llm().is_some());
         Models {
             // The provider's models, while there is one to run on.
             options: provider
@@ -29,10 +36,7 @@ impl Host {
                 .map(|provider| provider.models())
                 .unwrap_or_default(),
             settings: self.settings.lock().expect("not poisoned").clone(),
-            access: AccessInfo {
-                label: self.access_label(),
-                signed_in: self.signed_in(),
-            },
+            access: AccessInfo { label, signed_in },
             agents: vec![(
                 "coder".into(),
                 "Runs you start from the composer.".into(),

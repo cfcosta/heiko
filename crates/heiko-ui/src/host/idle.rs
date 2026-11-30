@@ -25,9 +25,9 @@ pub(super) struct Idle {
     request: Option<Settings>,
     /// The context its last request held, with what it answered.
     tokens: u64,
-    /// The compaction going on: how to stop it, and what it holds until
-    /// it stopped.
-    compacting: Option<(CancellationToken, Arc<tokio::sync::Mutex<()>>)>,
+    /// The compaction going on: how to stop it, and a token cancelled when
+    /// it finishes.
+    compacting: Option<(CancellationToken, CancellationToken)>,
 }
 
 /// When to compact an idle chat whose cache lapses as `lapse` says,
@@ -149,12 +149,8 @@ impl Host {
     /// Idle compaction timing and size policy from the active
     /// `heiko.compaction` slot, falling back to [`IdlePolicy::default`].
     fn idle_policy(&self) -> IdlePolicy {
-        self.slots
-            .lock()
-            .expect("not poisoned")
-            .get(&COMPACTION)
-            .map(|c| c.idle())
-            .unwrap_or_default()
+        let filler = self.slots.lock().expect("not poisoned").get(&COMPACTION);
+        filler.map(|c| c.idle()).unwrap_or_default()
     }
 
     /// When `run`'s cache lapses, while the watch set at `generation` is
@@ -202,21 +198,16 @@ impl Host {
         run: &RunId,
         generation: Option<u64>,
     ) -> anyhow::Result<Option<Compacted>> {
-        let Some(request) = self
-            .idle
-            .lock()
-            .expect("not poisoned")
-            .get(run)
-            .and_then(|idle| idle.request.clone())
-        else {
-            return Ok(None);
-        };
         let cancel = CancellationToken::new();
-        let held = Arc::new(tokio::sync::Mutex::new(()));
-        let _held = held.clone().lock_owned().await;
-        {
+        let done = CancellationToken::new();
+        let request = {
             let mut idle = self.idle.lock().expect("not poisoned");
-            let entry = idle.entry(run.clone()).or_default();
+            let Some(entry) = idle.get_mut(run) else {
+                return Ok(None);
+            };
+            let Some(request) = entry.request.clone() else {
+                return Ok(None);
+            };
             // A message that came since stops it before it starts: it
             // moved the generation on under this lock.
             if entry.compacting.is_some()
@@ -224,8 +215,10 @@ impl Host {
             {
                 return Ok(None);
             }
-            entry.compacting = Some((cancel.clone(), held));
-        }
+            entry.compacting = Some((cancel.clone(), done.clone()));
+            request
+        };
+        let _done = done.drop_guard();
         let compacted = self.compact_with(run, request, cancel).await;
         if let Some(idle) = self.idle.lock().expect("not poisoned").get_mut(run)
         {
@@ -251,12 +244,8 @@ impl Host {
         let registered = self.registered(&repo).await;
         // The run's own instructions, so it reads the run's prompt cache.
         let agent = {
-            let base = self
-                .base
-                .lock()
-                .expect("not poisoned")
-                .clone()
-                .instructions(registered.instructions(kind));
+            let base =
+                self.base.clone().instructions(registered.instructions(kind));
             for_model(
                 base,
                 &choice,
@@ -304,9 +293,9 @@ impl Host {
             entry.generation += 1;
             entry.compacting.clone()
         };
-        if let Some((cancel, held)) = compacting {
+        if let Some((cancel, done)) = compacting {
             cancel.cancel();
-            let _ = held.lock().await;
+            done.cancelled().await;
         }
     }
 }

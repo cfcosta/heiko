@@ -139,24 +139,25 @@ impl Host {
         main: &RunId,
         f: impl FnOnce(&mut Lane) -> R,
     ) -> anyhow::Result<R> {
-        let known = self.lanes.lock().expect("not poisoned").contains_key(main);
-        if !known {
-            let records: Vec<Record> = self
-                .store
-                .plugin_entries(&main.0, QUEUE_PLUGIN)
-                .await?
-                .iter()
-                .filter_map(|(_, body)| serde_json::from_str(body).ok())
-                .collect();
-            // Restored once: another call may have restored it meanwhile.
-            self.lanes
-                .lock()
-                .expect("not poisoned")
-                .entry(main.clone())
-                .or_insert_with(|| Lane::restore(&records));
+        let mut f = Some(f);
+        if let Some(lane) =
+            self.lanes.lock().expect("not poisoned").get_mut(main)
+        {
+            return Ok(f.take().expect("once")(lane));
         }
+        let records: Vec<Record> = self
+            .store
+            .plugin_entries(&main.0, QUEUE_PLUGIN)
+            .await?
+            .iter()
+            .filter_map(|(_, body)| serde_json::from_str(body).ok())
+            .collect();
+        // Restored once: another call may have restored it meanwhile.
         let mut lanes = self.lanes.lock().expect("not poisoned");
-        Ok(f(lanes.get_mut(main).expect("restored above")))
+        let lane = lanes
+            .entry(main.clone())
+            .or_insert_with(|| Lane::restore(&records));
+        Ok(f.take().expect("once")(lane))
     }
 
     async fn store_queue_record(

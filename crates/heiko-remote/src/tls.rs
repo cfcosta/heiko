@@ -4,7 +4,7 @@
 use std::{
     io,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, OnceLock},
 };
 
 use sha2::{Digest, Sha256};
@@ -161,7 +161,7 @@ fn provider() -> Arc<CryptoProvider> {
 pub(crate) struct Pinned {
     expect: Option<Fingerprint>,
     /// The fingerprint the server showed, once it has.
-    seen: Mutex<Option<Fingerprint>>,
+    seen: OnceLock<Fingerprint>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -178,7 +178,7 @@ impl Pinned {
     fn new(expect: Option<Fingerprint>) -> Arc<Self> {
         Arc::new(Self {
             expect,
-            seen: Mutex::new(None),
+            seen: OnceLock::new(),
             provider: provider(),
         })
     }
@@ -188,7 +188,7 @@ impl Pinned {
     }
 
     pub(crate) fn seen(&self) -> Option<Fingerprint> {
-        *self.seen.lock().expect("not poisoned")
+        self.seen.get().copied()
     }
 
     pub(crate) fn client_config(self: &Arc<Self>) -> Arc<ClientConfig> {
@@ -212,7 +212,7 @@ impl ServerCertVerifier for Pinned {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         let found = fingerprint_of(end_entity);
-        *self.seen.lock().expect("not poisoned") = Some(found);
+        let _ = self.seen.set(found);
         match self.expect {
             Some(expected) if expected != found => {
                 Err(rustls::Error::InvalidCertificate(

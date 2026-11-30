@@ -184,31 +184,39 @@ impl BlobCache {
         if !path.is_file() {
             heiko_ai::files::write_private(&path, bytes)?;
         }
-        self.index
-            .lock()
-            .expect("not poisoned")
-            .touch(key, bytes.len());
-        self.evict_over_limit();
+        let evicted = {
+            let mut idx = self.index.lock().expect("not poisoned");
+            idx.touch(key, bytes.len());
+            Self::drain_evictions(&mut idx, self.max_bytes)
+        };
+        for key in evicted {
+            let _ = std::fs::remove_file(self.dir.join(key));
+        }
         Ok(())
     }
 
     fn evict_over_limit(&self) {
-        let mut evicted = Vec::new();
-        {
+        let evicted = {
             let mut idx = self.index.lock().expect("not poisoned");
-            while idx.total_bytes > self.max_bytes {
-                let Some(oldest) = idx.order.pop_front() else {
-                    break;
-                };
-                if let Some(len) = idx.sizes.remove(&oldest) {
-                    idx.total_bytes = idx.total_bytes.saturating_sub(len);
-                }
-                evicted.push(oldest);
-            }
-        }
+            Self::drain_evictions(&mut idx, self.max_bytes)
+        };
         for key in evicted {
             let _ = std::fs::remove_file(self.dir.join(key));
         }
+    }
+
+    fn drain_evictions(idx: &mut Index, max_bytes: usize) -> Vec<String> {
+        let mut evicted = Vec::new();
+        while idx.total_bytes > max_bytes {
+            let Some(oldest) = idx.order.pop_front() else {
+                break;
+            };
+            if let Some(len) = idx.sizes.remove(&oldest) {
+                idx.total_bytes = idx.total_bytes.saturating_sub(len);
+            }
+            evicted.push(oldest);
+        }
+        evicted
     }
 }
 

@@ -116,11 +116,8 @@ impl ProviderLlm {
     }
 
     fn now(&self) -> Option<Arc<dyn Llm>> {
-        self.slots
-            .lock()
-            .expect("not poisoned")
-            .get(&PROVIDER)?
-            .llm()
+        let provider = self.slots.lock().expect("not poisoned").get(&PROVIDER)?;
+        provider.llm()
     }
 }
 

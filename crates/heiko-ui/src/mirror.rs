@@ -6,7 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use gpui::Entity;
@@ -26,13 +26,12 @@ use crate::{
 /// [`App`] on this computer: what plugins are given. What it is asked
 /// waits for the window ([`Mirrored::attach`]).
 pub struct Mirror {
-    sink: Arc<Mutex<Option<Sink>>>,
     asks: mpsc::UnboundedSender<Ask>,
 }
 
 /// What the window is asked, on its own thread.
 enum Ask {
-    Mirrored(bool),
+    Mirrored(Option<Sink>),
     Snapshot(Reply),
     Event(WorkspaceEvent),
     StampedEvent {
@@ -64,19 +63,13 @@ enum Ask {
 /// The window's half of a [`Mirror`]: what it was asked, and where what
 /// it applies goes.
 pub struct Mirrored {
-    sink: Arc<Mutex<Option<Sink>>>,
     asked: mpsc::UnboundedReceiver<Ask>,
 }
 
 impl Mirror {
     pub fn new() -> (Arc<Self>, Mirrored) {
-        let sink = Arc::default();
         let (asks, asked) = mpsc::unbounded_channel();
-        let mirror = Self {
-            sink: Arc::clone(&sink),
-            asks,
-        };
-        (Arc::new(mirror), Mirrored { sink, asked })
+        (Arc::new(Self { asks }), Mirrored { asked })
     }
 
     fn ask(&self, ask: Ask) {
@@ -87,9 +80,7 @@ impl Mirror {
 
 impl App for Mirror {
     fn mirror(&self, sink: Option<Sink>) {
-        let on = sink.is_some();
-        *self.sink.lock().expect("not poisoned") = sink;
-        self.ask(Ask::Mirrored(on));
+        self.ask(Ask::Mirrored(sink));
     }
 
     fn snapshot(&self, reply: Reply) {
@@ -146,13 +137,14 @@ impl Mirrored {
     /// Answers what the mirror is asked from `workspace`, and sends what
     /// it applies to the mirror's sink while it has one.
     pub fn attach(self, workspace: &Entity<Workspace>, cx: &mut gpui::App) {
-        let Self { sink, mut asked } = self;
+        let Self { mut asked } = self;
+        let sink: Rc<RefCell<Option<Sink>>> = Rc::default();
         let send = {
-            let sink = Arc::clone(&sink);
+            let sink = Rc::clone(&sink);
             move |feed: Feed| {
-                let sink = sink.lock().expect("not poisoned").clone();
-                if let Some(sink) = sink {
-                    sink(feed);
+                let target = sink.borrow().clone();
+                if let Some(target) = target {
+                    target(feed);
                 }
             }
         };
@@ -164,8 +156,11 @@ impl Mirrored {
         // request goes to the phones there now, unnumbered and not kept.
         // After it, the views phones asked for are built again.
         let echo = send.clone();
+        let echo_sink = Rc::clone(&sink);
         cx.subscribe(workspace, move |workspace, update: &HostUpdate, cx| {
-            if let Some(body) = to_phones(update) {
+            if echo_sink.borrow().is_some()
+                && let Some(body) = to_phones(update)
+            {
                 echo(Feed {
                     body,
                     transient: transient(update),
@@ -211,7 +206,9 @@ impl Mirrored {
                 let Some(workspace) = workspace.upgrade() else {
                     return;
                 };
-                cx.update(|cx| answer(ask, &send, &heartbeat, &workspace, cx));
+                cx.update(|cx| {
+                    answer(ask, &sink, &send, &heartbeat, &workspace, cx)
+                });
             }
         })
         .detach();
@@ -231,13 +228,16 @@ pub fn app(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> Arc<dyn App> {
 
 fn answer(
     ask: Ask,
+    sink: &Rc<RefCell<Option<Sink>>>,
     send: &(impl Fn(Feed) + Clone + 'static),
     heartbeat: &Rc<RefCell<Option<gpui::Task<()>>>>,
     workspace: &Entity<Workspace>,
     cx: &mut gpui::App,
 ) {
     match ask {
-        Ask::Mirrored(on) => {
+        Ask::Mirrored(next) => {
+            let on = next.is_some();
+            *sink.borrow_mut() = next;
             workspace.update(cx, |ws, _| {
                 ws.set_mirrored(on);
                 if !on {

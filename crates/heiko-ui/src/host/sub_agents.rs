@@ -23,12 +23,12 @@ impl Host {
     /// Active sub-agent concurrency limit, `spawn` wording, and report
     /// templates from `heiko.sub-agent-policy`.
     pub(super) fn sub_agent_policy(&self) -> SubAgentConfig {
-        self.slots
+        let filler = self
+            .slots
             .lock()
             .expect("not poisoned")
-            .get(&SUB_AGENT_POLICY)
-            .map(|p| p.config())
-            .unwrap_or_default()
+            .get(&SUB_AGENT_POLICY);
+        filler.map(|p| p.config()).unwrap_or_default()
     }
 
     /// The sub-agents of `repo`'s main chat, made the first time.

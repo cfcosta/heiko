@@ -69,7 +69,7 @@ impl Host {
 
     /// This host's stable Class A replica id.
     pub fn replica_id(&self) -> ReplicaId {
-        self.crdt.lock().expect("not poisoned").hlc.replica()
+        self.replica_id
     }
 
     /// Snapshot of the host's Class A CRDT state.
