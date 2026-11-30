@@ -113,8 +113,8 @@ impl GitHub {
     ) -> heiko_luau_plugins::Entry {
         heiko_luau_plugins::Entry {
             name: NAME.into(),
-            description: String::new(),
-            version: String::new(),
+            description: self.active.loaded.declaration.description.clone(),
+            version: self.active.loaded.files.manifest.version.clone(),
             standing: heiko_luau_plugins::Standing::Active,
             declaration: Some(self.active.loaded.declaration.clone()),
             tests: Vec::new(),

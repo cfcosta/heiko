@@ -77,9 +77,13 @@ pub fn run_id() -> RunId {
     RunId(Arc::from("retry-after"))
 }
 
+/// The default model for the demo's scripted runs, matching the live app's
+/// default ChatGPT plan model.
+pub const MODEL: &str = "gpt-6.2-sol";
+
 /// The run as it looks before its first event.
 pub fn retry_after() -> RunView {
-    let mut view = RunView::new(run_id(), "retry-after", "coder", "gpt-5.5")
+    let mut view = RunView::new(run_id(), "retry-after", "coder", MODEL)
         .in_repo("heiko-agent")
         .started("today 04:31");
     view.limits = Limits {
@@ -226,14 +230,47 @@ pub fn history() -> Vec<RunView> {
             };
             let id = if title == "main" { main } else { title };
             let mut view =
-                RunView::new(RunId(Arc::from(id)), title, "coder", "gpt-5.5")
+                RunView::new(RunId(Arc::from(id)), title, "coder", MODEL)
                     .in_repo(repo)
                     .started(started)
                     .with_origin(origin);
             view.turn = turns;
             view.usage.tokens = tokens;
             view.usage.cost = cost;
-            view.push_user(format!("(stored transcript of {title})"));
+            let prompt = match id {
+                "docbert-main" => {
+                    "Set up the hybrid BM25 + ColBERT search pipeline and index fixtures."
+                }
+                "homelab-main" => {
+                    "Audit NixOS host modules for deprecated options before the 25.05 bump."
+                }
+                "plugin-docs" => {
+                    "Document the Luau plugin hooks and manifest schema in docs/reference/."
+                }
+                "mutants-triage" => {
+                    "Run cargo-mutants on heiko-ai and add tests for every surviving mutant."
+                }
+                "lane-audit" => {
+                    "Audit every WebSocket lane state transition for leaked continuations."
+                }
+                "grep-all-cores" => {
+                    "Parallelize grep across worker threads without breaking line order."
+                }
+                "pdf-ingest" => {
+                    "Stream PDF page extraction so large papers do not spike memory."
+                }
+                "rerank-latency" => {
+                    "Profile the ColBERT reranker and cut p99 latency under 40 ms."
+                }
+                "bm25-tokenizer" => {
+                    "Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer."
+                }
+                "backup-timer" => {
+                    "Add randomized delay and failure alerts to the restic systemd timer."
+                }
+                _ => "Continue work on this repository.",
+            };
+            view.push_user(prompt);
             // Goals, as history has them.
             match title {
                 "mutants-triage" => view.restate(
@@ -340,6 +377,7 @@ fn rotation_jitter() -> RunView {
             None,
         ),
     );
+    s.test_stats("j4", 52, 52);
     s.end_turn(102_000, 800, 0.05);
     s.turn();
     s.say(
@@ -358,7 +396,7 @@ fn rotation_jitter() -> RunView {
         },
     );
     let mut view = play(
-        RunView::new(id, "rotation-jitter", "coder", "gpt-5.5")
+        RunView::new(id, "rotation-jitter", "coder", MODEL)
             .in_repo("heiko-agent")
             .started("today 02:10")
             .with_origin(Origin::Fork {
@@ -467,6 +505,7 @@ fn backoff_fork() -> RunView {
             None,
         ),
     );
+    s.test_stats("f2", 50, 52);
     s.end_turn(70_000, 700, 0.03);
     s.turn();
     s.say(
@@ -485,7 +524,7 @@ fn backoff_fork() -> RunView {
         },
     );
     play(
-        RunView::new(id, "fork · backoff", "coder", "gpt-5.5")
+        RunView::new(id, "fork · backoff", "coder", MODEL)
             .in_repo("heiko-agent")
             .started("today 02:36")
             .with_origin(Origin::Fork {
@@ -806,6 +845,8 @@ pub fn chatgpt_data(
     data: heiko_chatgpt::ui::Data,
     cx: &mut gpui::Context<Workspace>,
 ) {
+    let connected =
+        matches!(data.sign_in, heiko_chatgpt::ui::SignIn::Connected { .. });
     let mut catalog = ws.catalog().clone();
     let value = heiko_ui_plugin::PluginValue::typed(data);
     catalog
@@ -813,11 +854,16 @@ pub fn chatgpt_data(
         .insert(heiko_chatgpt::NAME.into(), value.clone());
     if let Some(info) = catalog
         .plugins
-        .iter()
+        .iter_mut()
         .find(|plugin| plugin.name == heiko_chatgpt::NAME)
-        .cloned()
     {
-        host.pin(info, value);
+        info.description = if connected {
+            "Runs agents on your ChatGPT plan"
+        } else {
+            "Runs agents on your ChatGPT plan: sign in on the Models screen"
+        }
+        .into();
+        host.pin(info.clone(), value);
     }
     ws.set_catalog(catalog, cx);
 }
@@ -914,21 +960,17 @@ pub fn pushed() -> heiko_ui_remote::push::Pushed {
 pub fn pull_request() -> PullRequest {
     PullRequest {
         repo: "cfcosta/heiko-agent".into(),
-        head: "heiko/retry-after".into(),
+        head: "heiko/retry-after-3f2a91".into(),
         base: "main".into(),
         mergeable: true,
-        summary:
-            "From run retry-after, which finished after 14 turns with its \
-                  tests passing. heiko pushes a branch and opens the pull \
-                  request as you."
-                .into(),
+        summary: "retry-after changed 3 files over 6 turns.".into(),
         tests: Some("14 tests passed".into()),
         title: "Honor retry-after on 429 and 503".into(),
         body: "The retry loop ignored `retry-after`. It now overrides the \
                backoff on\n429 and 503, as seconds or an HTTP date, capped at \
                `max_delay`. A\nheader that does not parse falls back to the \
                normal backoff.\n\nTests: cargo nextest run -p heiko-ai retry:: \
-               (14 passed, 4 new).\n\nMade with heiko from run retry-after."
+               (14 passed, 4 new).\n\n---\nMade with heiko from run `retry-after`."
             .into(),
         commits: vec![
             PrCommit {
@@ -953,7 +995,7 @@ pub fn pull_request() -> PullRequest {
 pub fn opened() -> PrState {
     PrState::Opened {
         number: 142,
-        url: "https://github.com/cfcosta/tau-agent/pull/142".into(),
+        url: "https://github.com/cfcosta/heiko-agent/pull/142".into(),
         checks: Checks::Running,
     }
 }
@@ -1458,17 +1500,17 @@ pub fn branch_code() -> BranchCode {
     };
     BranchCode {
         main: vec![
+            stat("crates/heiko-ai/src/retry.rs", FileKind::Modified, 18, 3),
             stat(
-                "crates/heiko-ai/src/transport/pool.rs",
-                FileKind::Modified,
-                14,
-                3,
+                "crates/heiko-ai/tests/retry_after.rs",
+                FileKind::Added,
+                42,
+                0,
             ),
-            stat("crates/heiko-ai/tests/rotation.rs", FileKind::Added, 38, 0),
         ],
         fork: vec![
             stat(
-                "crates/heiko-ai/src/transport/pool.rs",
+                "crates/heiko-ai/src/ws/io/driver.rs",
                 FileKind::Modified,
                 9,
                 3,
@@ -1477,38 +1519,41 @@ pub fn branch_code() -> BranchCode {
         ],
         between: vec![
             change(
+                stat("crates/heiko-ai/src/retry.rs", FileKind::Modified, 6, 12),
+                "@@ -27,4 +27,5 @@\n\
+                 \x20pub fn delay(&self, attempt: u32, hint: Option<Duration>) -> Duration {\n\
+                 -    hint.map(|wait| wait.min(self.max_delay))\n\
+                 -        .unwrap_or_else(|| self.base * attempt)\n\
+                 +    // Exponential backoff instead of honoring the server hint.\n\
+                 +    let _ = hint;\n\
+                 +    (self.base * 2u32.pow(attempt.min(6))).min(self.max_delay)\n\
+                 \x20}\n",
+            ),
+            change(
                 stat(
-                    "crates/heiko-ai/src/transport/pool.rs",
+                    "crates/heiko-ai/src/ws/io/driver.rs",
                     FileKind::Modified,
+                    9,
                     3,
-                    6,
                 ),
-                "@@ -88,4 +88,5 @@\n\
-                 \x20fn next_rotation(&self, now: Instant) -> Instant {\n\
-                 -    let jitter = self.rng.gen_range(0..=self.max_jitter);\n\
-                 -    now + self.period + jitter\n\
-                 +    // Back off instead of jittering: the pool waits longer\n\
-                 +    // after each failed rotation.\n\
-                 +    now + self.period * 2u32.pow(self.failures.min(4))\n\
-                 \x20}\n",
-            ),
-            change(
-                stat("crates/heiko-ai/src/retry.rs", FileKind::Modified, 6, 1),
-                "@@ -27,3 +27,3 @@\n\
-                 \x20pub fn delay(&self, attempt: u32) -> Duration {\n\
-                 -    self.base * attempt\n\
-                 +    self.base * 2u32.pow(attempt.min(6))\n\
-                 \x20}\n",
+                "@@ -129,3 +129,6 @@\n\
+                 \x20    async fn reconnect_loop(&mut self) {\n\
+                 -        self.rotate_at(deadline);\n\
+                 +        let mut backoff = Backoff::exponential(BASE, MAX);\n\
+                 +        while let Err(_) = self.reconnect().await {\n\
+                 +            sleep(backoff.next()).await;\n\
+                 +        }\n\
+                 \x20    }\n",
             ),
             change(
                 stat(
-                    "crates/heiko-ai/tests/rotation.rs",
+                    "crates/heiko-ai/tests/retry_after.rs",
                     FileKind::Removed,
                     0,
-                    38,
+                    42,
                 ),
                 "@@ -1,4 +0,0 @@\n\
-                 -#[test]\n-fn rotation_is_jittered() {\n-    // ...\n-}\n",
+                 -#[test]\n-fn honors_seconds() {\n-    // ...\n-}\n",
             ),
         ],
     }
@@ -1524,7 +1569,7 @@ pub fn catalog() -> Catalog {
         jobs: Vec::new(),
         plugins: Vec::new(),
         agent: "coder".into(),
-        agent_source: Some("src/agents.rs:14".into()),
+        agent_source: Some("ChatGPT plan".into()),
         repos: vec![
             // Its main chat has changes GitHub does not have yet.
             Repo {
@@ -1550,7 +1595,9 @@ pub fn catalog() -> Catalog {
         store: StoreInfo {
             path: "runs.db".into(),
             size: "18.4 MB".into(),
-            sample_query: "select agent, sum(input_tokens + output_tokens) from runs where created_at > date('now', '-7 days') group by agent".into(),
+            sample_query: "select agent, sum(input_tokens + output_tokens) \
+                           from runs group by agent"
+                .into(),
         },
         pull_requests: true,
         forge: Some("GitHub".into()),
@@ -1601,43 +1648,21 @@ pub fn chatgpt_accounts() -> Vec<heiko_chatgpt::ui::Account> {
     ]
 }
 
-/// The models the demo offers: the plan's, from the model table, with
-/// defaults for each of the demo's agents.
+/// The models the demo offers: the plan's, from the model table, matching
+/// [`heiko_ui::host::Host::models`].
 pub fn models() -> heiko_ui_remote::models::Models {
-    use heiko_ui_remote::models::{
-        AccessInfo,
-        Effort,
-        ModelChoice,
-        ModelSettings,
-        Models,
-    };
-    let mut settings = ModelSettings::default();
-    settings.set_default(
-        "reviewer",
-        ModelChoice::new("gpt-6-luna", Effort::Medium),
-    );
-    settings.set_default(
-        "heiko-memory",
-        ModelChoice::new("gpt-6-luna", Effort::Low),
-    );
+    use heiko_ui_remote::models::{AccessInfo, ModelSettings, Models};
     Models {
         options: heiko_chatgpt::plan_models(),
-        settings,
+        settings: ModelSettings::default(),
         access: AccessInfo {
             label: "ChatGPT plan".into(),
             signed_in: true,
         },
-        agents: vec![
-            ("coder".into(), "Runs you start from the composer.".into()),
-            (
-                "reviewer".into(),
-                "The sub-agent coder asks to review its changes.".into(),
-            ),
-            (
-                "heiko-memory".into(),
-                "Distills notes at the end of a run.".into(),
-            ),
-        ],
+        agents: vec![(
+            "coder".into(),
+            "Runs you start from the composer.".into(),
+        )],
     }
 }
 
@@ -1808,12 +1833,42 @@ impl Script {
 
     fn think(&mut self, text: &str) {
         self.event(
-            400,
+            1_200,
             RunEvent::ThinkingDelta {
                 run: self.run.clone(),
                 delta: text.into(),
             },
         );
+    }
+
+    /// What `heiko-test-stats` records after an `exec_command` test run, so
+    /// the compare screen shows test counts and failure state.
+    fn test_stats(&mut self, call_id: &str, passed: u64, total: u64) {
+        let tone = if passed == total { "neutral" } else { "bad" };
+        let fixture = json!({
+            "state": {
+                "order": [call_id],
+                "stats": {
+                    call_id: { "passed": passed, "total": total }
+                }
+            },
+            "view": {
+                "calls": {
+                    call_id: {
+                        "stat": {
+                            "name": "tests",
+                            "state": format!("{passed} / {total}"),
+                            "tone": tone,
+                        }
+                    }
+                }
+            }
+        });
+        for body in
+            luau_records(heiko_luau_plugins::names::TEST_STATS, &fixture)
+        {
+            self.report(heiko_luau_plugins::NAME, body);
+        }
     }
 
     /// What heiko-constitution, a Luau plugin (ADR 0050), left at its
@@ -2142,13 +2197,6 @@ fn listing() -> ToolOutput {
             "truncated": false,
         })),
         ..ToolOutput::text(text)
-    }
-}
-
-fn summarized(output: ToolOutput, summary: &str) -> ToolOutput {
-    ToolOutput {
-        details: Some(json!({ "summary": summary })),
-        ..output
     }
 }
 
@@ -2643,7 +2691,7 @@ pub fn stress_calls(round: usize) -> [String; 3] {
 /// A run for [`stress_for`] to play in, or to have played: `id` in the
 /// demo's repository.
 pub fn stress_run(id: &str) -> RunView {
-    RunView::new(RunId(id.into()), id, "coder", "gpt-5.5")
+    RunView::new(RunId(id.into()), id, "coder", MODEL)
         .in_repo("heiko-agent")
         .started("today 04:31")
 }
@@ -2780,23 +2828,23 @@ pub fn script() -> Vec<Step> {
         0,
         RunUpdate::Plan(vec![
             PlanField {
+                name: "model".into(),
+                value: MODEL.into(),
+                set_by: None,
+            },
+            PlanField {
                 name: "reasoning".into(),
                 value: "high".into(),
                 set_by: Some("heiko-reasoning".into()),
             },
             PlanField {
-                name: "context".into(),
-                value: "3 notes".into(),
-                set_by: Some("heiko-memory".into()),
-            },
-            PlanField {
-                name: "instructions".into(),
-                value: "agent default".into(),
+                name: "access".into(),
+                value: "ChatGPT plan".into(),
                 set_by: None,
             },
             PlanField {
-                name: "model".into(),
-                value: "gpt-5.5".into(),
+                name: "workspace".into(),
+                value: "retry-after".into(),
                 set_by: None,
             },
         ]),
@@ -2813,25 +2861,40 @@ pub fn script() -> Vec<Step> {
 
     s.turn();
     s.think("The user wants retry-after honored. Memory has a note on this.");
-    s.start_tool(
-        "c1",
-        "memory_read",
-        json!({ "id": "n-0388", "title": "Retry policy honors server hints" }),
-    );
-    s.at(
-        0,
-        RunUpdate::ToolPlugin {
-            call_id: "c1".into(),
-            plugin: "heiko-memory".into(),
-        },
-    );
+    let note_body = "<note id=\"n-0388\" type=\"decision\">\n\
+                     # Retry policy honors server hints\n\
+                     When the server sends retry-after, it wins over our backoff, capped at max_delay.\n\n\
+                     The header can be a delay in seconds or an HTTP-date (RFC 9110 §10.2.3).\n\
+                     A header that fails to parse falls back to the policy's own backoff.\n\
+                     </note>";
+    s.start_tool("c1", "memory_read", json!({ "id": "n-0388" }));
     s.end_tool(
         300,
         "c1",
-        summarized(
-            ToolOutput::text("Retry policy honors server hints\n\n412 words"),
-            "412 words",
-        ),
+        ToolOutput {
+            details: Some(json!({
+                "plugin": heiko_luau_plugins::names::MEMORY,
+                "kind": "look",
+                "value": {
+                    "id": "n-0388",
+                    "title": "Retry policy honors server hints",
+                    "type": "decision",
+                },
+                "step": {
+                    "subject": "Retry policy honors server hints",
+                    "receipt": [
+                        { "part": "count", "n": 7, "noun": "line" }
+                    ],
+                    "body": {
+                        "form": "code",
+                        "lang": "markdown",
+                        "first_line": null,
+                        "text": note_body,
+                    }
+                }
+            })),
+            ..ToolOutput::text(note_body)
+        },
     );
     s.say(
         "The note says we already decided `retry-after` should win over \
@@ -2850,15 +2913,12 @@ pub fn script() -> Vec<Step> {
         "c2",
         "grep",
         json!({ "pattern": "retry_after|RetryPolicy", "path": "crates/heiko-ai/src" }),
-        summarized(
-            ToolOutput::text(
-                "crates/heiko-ai/src/retry.rs:5: pub struct RetryPolicy {\n\
-                 crates/heiko-ai/src/retry.rs:12: impl RetryPolicy {\n\
-                 crates/heiko-ai/src/client.rs:88:     let hint = retry_after(&response);\n\
-                 crates/heiko-ai/src/client.rs:91:     policy: &RetryPolicy,\n\
-                 crates/heiko-ai/src/client.rs:104:     retry_after: hint,",
-            ),
-            "5 matches · 9 ms",
+        ToolOutput::text(
+            "crates/heiko-ai/src/retry.rs:5: pub struct RetryPolicy {\n\
+             crates/heiko-ai/src/retry.rs:12: impl RetryPolicy {\n\
+             crates/heiko-ai/src/client.rs:88:     let hint = retry_after(&response);\n\
+             crates/heiko-ai/src/client.rs:91:     policy: &RetryPolicy,\n\
+             crates/heiko-ai/src/client.rs:104:     retry_after: hint,",
         ),
     );
     s.end_turn(9_800, 420, 0.012);
@@ -2939,18 +2999,6 @@ pub fn script() -> Vec<Step> {
     );
     s.end_turn(58_000, 1_900, 0.071);
 
-    // A reviewer sub-agent looks at the parser while the run goes on.
-    let reviewer = RunId(Arc::from("retry-after/reviewer"));
-    s.event(
-        300,
-        RunEvent::RunStart {
-            run: reviewer.clone(),
-            parent: Some(run.clone()),
-            agent: Arc::from("reviewer"),
-            call: None,
-        },
-    );
-
     s.turn();
     // Output pruning trims the test run's log before the model sees it.
     s.start_tool(
@@ -2993,15 +3041,6 @@ pub fn script() -> Vec<Step> {
         json!({ "path": "crates/heiko-testing/src/fake_openai.rs" }),
         lines(402),
     );
-    s.event(
-        400,
-        RunEvent::RunEnd {
-            run: reviewer,
-            parent: Some(run.clone()),
-            stop: StopReason::Stop,
-            cost: 0.019,
-        },
-    );
     s.end_turn(96_000, 2_400, 0.063);
 
     // fast-compaction prunes at the turn boundary: its ledger, then the
@@ -3029,6 +3068,31 @@ pub fn script() -> Vec<Step> {
     );
 
     s.turn();
+    // A reviewer sub-agent looks at the parser through `spawn`, so it gets a
+    // real title in the sidebar instead of `Untitled`.
+    let reviewer = RunId(Arc::from("retry-after/reviewer"));
+    s.start_tool(
+        "c_review",
+        "spawn",
+        json!({ "task": "Review the retry-after parser" }),
+    );
+    s.event(
+        100,
+        RunEvent::RunStart {
+            run: reviewer.clone(),
+            parent: Some(run.clone()),
+            agent: Arc::from("reviewer"),
+            call: Some(Arc::from("c_review")),
+        },
+    );
+    s.end_tool(
+        100,
+        "c_review",
+        ToolOutput {
+            details: Some(json!({ "run": "retry-after/reviewer" })),
+            ..ToolOutput::text("started")
+        },
+    );
     s.say(
         "Both parsers are in. Now the loop itself: when `server_hint` \
          returns a value, it replaces the backoff for that attempt, capped \
@@ -3084,6 +3148,16 @@ pub fn script() -> Vec<Step> {
     let so_far = log.clone();
     s.term_chunk(300, "c11", 5, &summary, &so_far);
     s.end_tool(300, "c11", term_output(&raw, 0, 6, Some(plain(&log))));
+    s.test_stats("c11", 14, 14);
+    s.event(
+        100,
+        RunEvent::RunEnd {
+            run: reviewer,
+            parent: Some(run.clone()),
+            stop: StopReason::Stop,
+            cost: 0.019,
+        },
+    );
     s.tool(200, LOG_CALL, "vcs_log", json!({}), change_log());
     s.tool(
         200,

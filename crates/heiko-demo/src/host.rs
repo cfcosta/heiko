@@ -36,14 +36,7 @@ use tokio::{runtime::Runtime, sync::mpsc};
 
 /// What the demo's runs cost each plugin over the last 30 days, as the
 /// store would add it up.
-const SPEND: [(&str, f64); 6] = [
-    (heiko_luau_plugins::names::REASONING, 0.004),
-    (heiko_luau_plugins::names::CONSTITUTION, 0.031),
-    (heiko_luau_plugins::names::FAST_COMPACTION, 0.046),
-    (heiko_luau_plugins::names::COMPACTION, 0.061),
-    (heiko_luau_plugins::names::GOAL, 0.009),
-    (heiko_codemode::PLUGIN, 0.002),
-];
+const SPEND: [(&str, f64); 1] = [(heiko_codemode::PLUGIN, 0.002)];
 
 /// The decider's scores as the demo scripts them: one per question, in the
 /// order they come.
@@ -53,6 +46,7 @@ const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
 pub struct DemoHost {
     cx: HostCx,
     hosted: Vec<Hosted>,
+    built_in: Vec<heiko_luau_plugins_host::runtime::Loaded>,
     settings: Arc<Mutex<BTreeMap<String, Value>>>,
     /// The repositories' own copies, by repository, then plugin.
     repo_settings: Mutex<BTreeMap<String, BTreeMap<String, Value>>>,
@@ -142,10 +136,14 @@ impl DemoHost {
                 let _ = pushes.send(push);
             }),
         );
+        let built_in = runtime
+            .block_on(heiko_luau_plugins_host::built_in::loaded())
+            .map_err(anyhow::Error::msg)?;
         let hosted = runtime.block_on(hosted::host_all(&cx));
         Ok(Self {
             cx,
             hosted,
+            built_in,
             settings,
             repo_settings: Mutex::default(),
             pushed: Mutex::new(Some(pushed)),
@@ -168,24 +166,81 @@ impl DemoHost {
     /// `catalog` with what the plugins have now: their entries, data and
     /// settings, and each repository's plugin data.
     pub fn catalog(&self, mut catalog: Catalog) -> Catalog {
-        let (mut plugins, data, settings) = self.runtime.block_on(
+        let mut plugins = vec![PluginInfo {
+            name: "workspace".into(),
+            description: "A jj workspace per run, and a commit per turn to \
+                          fork from"
+                .into(),
+            reach: heiko_ui_plugin::Reach {
+                seams: vec![heiko_ui_plugin::Seam::Start],
+                ..Default::default()
+            },
+            spend: 0.0,
+            page: None,
+            group: heiko_ui_plugin::Group::Environment,
+            note: None,
+            entries: Vec::new(),
+            settings: false,
+            ui: false,
+            rewrites_keep_transcript: false,
+            accent: None,
+        }];
+        let (registered, data, settings) = self.runtime.block_on(
             hosted::catalog(&self.hosted, &self.cx, |plugin| {
                 self.settings_of(plugin)
             }),
         );
+        plugins.extend(registered);
         for plugin in &mut plugins {
             plugin.spend = SPEND
                 .iter()
                 .find(|(name, _)| *name == plugin.name)
                 .map_or(0.0, |(_, usd)| *usd);
+            if plugin.name == heiko_mcp_host::NAME {
+                let servers = heiko_mcp::demo::servers();
+                let connected = servers
+                    .servers
+                    .iter()
+                    .filter(|s| s.state.as_deref() == Some("connected"))
+                    .count();
+                let sign_in = servers
+                    .servers
+                    .iter()
+                    .filter(|s| s.state.as_deref() == Some("needs_auth"))
+                    .count();
+                plugin.description = format!(
+                    "MCP servers: {}",
+                    heiko_mcp::ui::summary_with_sign_in(
+                        servers.servers.len(),
+                        servers.started.then_some(connected),
+                        sign_in,
+                        servers.pending.len(),
+                    )
+                );
+            }
         }
         catalog.plugins = plugins;
         catalog.plugin_data = data;
-        // heiko's Luau plugins, which the demo cannot run: what they
-        // declare, from their fixtures (ADR 0050).
+        let slots = hosted::fills(&self.hosted);
+        catalog.slots = slots
+            .slots()
+            .into_iter()
+            .map(|slot| heiko_ui_remote::catalog::SlotInfo {
+                name: slot.to_owned(),
+                candidates: slots.candidates(slot),
+            })
+            .collect();
+        // heiko's Luau plugins, loaded in canonical `built-in.toml` order
+        // with their real descriptions, versions and declarations (ADR 0050).
         let github = &self.github_now.lock().expect("not poisoned").1;
-        let (info, data) =
-            luau_built_ins(&self.skills_app, self.github.entry(github.clone()));
+        let (info, data) = luau_built_ins(
+            &self.built_in,
+            &self.skills_app,
+            self.github.entry(github.clone()),
+        );
+        catalog
+            .plugins
+            .retain(|plugin| plugin.name != heiko_luau_plugins::NAME);
         catalog.plugins.push(info);
         catalog
             .plugin_data
@@ -221,7 +276,7 @@ impl DemoHost {
             }
             // heiko-memory's, heiko-issues' and heiko-suggestions', Luau
             // plugins': what their fixtures keep of the repository.
-            let values: std::collections::BTreeMap<String, Value> = [
+            let mut values: std::collections::BTreeMap<String, Value> = [
                 heiko_luau_plugins::names::MEMORY,
                 heiko_luau_plugins::names::ISSUES,
                 heiko_luau_plugins::names::SUGGESTIONS,
@@ -233,6 +288,23 @@ impl DemoHost {
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept.clone()))
             })
             .collect();
+            if repo.name == "heiko-agent" {
+                // heiko-constitution's repo_data for heiko-agent: 6 rules, 1
+                // waiting in review (matching plugins/heiko-constitution/fixtures/pages.json).
+                values.insert(
+                    heiko_luau_plugins::names::CONSTITUTION.to_owned(),
+                    serde_json::json!({
+                        "rev": 0,
+                        "rules": 6,
+                        "waiting": 1,
+                        "nav": {
+                            "detail": "6 rules",
+                            "badge": "1",
+                            "tone": "warn",
+                        },
+                    }),
+                );
+            }
             if !values.is_empty() {
                 repo.plugins.insert(
                     heiko_luau_plugins::NAME.to_owned(),
@@ -362,50 +434,43 @@ fn scripted_decide() -> FakeDecider {
     })
 }
 
-/// heiko-luau-plugins' entry, with the Luau plugins heiko comes with that the
-/// demo draws: each as it declares itself, from its fixture.
+/// heiko-luau-plugins' entry, with every built-in Luau plugin heiko ships,
+/// in `built-in.toml` order, with its real declaration, description and
+/// version (ADR 0050, ADR 0051).
 fn luau_built_ins(
+    loaded: &[heiko_luau_plugins_host::runtime::Loaded],
     skills: &heiko_luau_plugins::AppView,
     github: heiko_luau_plugins::Entry,
 ) -> (PluginInfo, PluginValue) {
     use heiko_luau_plugins::{Entry, Overview, Standing};
-    let built_in = |name: &str| Entry {
-        name: name.into(),
-        description: String::new(),
-        version: String::new(),
-        standing: Standing::Active,
-        declaration: Some(
-            serde_json::from_value(crate::luau_fixture(name, "declaration"))
-                .expect("a declaration's fixture is one"),
-        ),
-        tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: true,
-        overrides_built_in: false,
-        app: match name {
-            heiko_luau_plugins::names::SKILLS => Some(skills.clone()),
-            heiko_luau_plugins::names::MEMORY => Some(memory_app()),
-            _ => None,
-        },
-    };
+    let plugins: Vec<Entry> = loaded
+        .iter()
+        .map(|plugin| {
+            let declaration = &plugin.declaration;
+            if declaration.name == heiko_luau_plugins::names::GITHUB {
+                return github.clone();
+            }
+            Entry {
+                name: declaration.name.clone(),
+                description: declaration.description.clone(),
+                version: plugin.files.manifest.version.clone(),
+                standing: Standing::Active,
+                declaration: Some(declaration.clone()),
+                tests: Vec::new(),
+                keeps_earlier: false,
+                built_in: true,
+                overrides_built_in: false,
+                app: match declaration.name.as_str() {
+                    heiko_luau_plugins::names::SKILLS => Some(skills.clone()),
+                    heiko_luau_plugins::names::MEMORY => Some(memory_app()),
+                    _ => None,
+                },
+            }
+        })
+        .collect();
     let overview = Overview {
         commit: None,
-        plugins: vec![
-            built_in(heiko_luau_plugins::names::CONSTITUTION),
-            built_in(heiko_luau_plugins::names::GOAL),
-            built_in(heiko_luau_plugins::names::ASK),
-            built_in(heiko_luau_plugins::names::SCHEDULE),
-            built_in(heiko_luau_plugins::names::FAST_COMPACTION),
-            built_in(heiko_luau_plugins::names::COMPACTION),
-            built_in(heiko_luau_plugins::names::TREE_COMPACTION),
-            built_in(heiko_luau_plugins::names::REASONING),
-            built_in(heiko_luau_plugins::names::SKILLS),
-            built_in(heiko_luau_plugins::names::MEMORY),
-            built_in(heiko_luau_plugins::names::ISSUES),
-            built_in(heiko_luau_plugins::names::TODO),
-            built_in(heiko_luau_plugins::names::SUGGESTIONS),
-            github,
-        ],
+        plugins,
         error: None,
     };
     let entries = overview
@@ -504,7 +569,7 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             plugin: luau,
             params,
             ..
-        } if luau == names::ISSUES => {
+        } if luau == names::ISSUES || luau == names::SUGGESTIONS => {
             let demo = crate::luau_fixture(&luau, "demo");
             let repo = params.get("repo").map_or("heiko-agent", String::as_str);
             let tree = &demo["pages"][repo];

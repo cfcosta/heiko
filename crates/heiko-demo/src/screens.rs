@@ -90,6 +90,21 @@ pub static SCREENS: &[(&str, Screen)] = &[
             cx,
         );
     }),
+    ("suggestions", |ws, _, cx| {
+        let link = heiko_luau_plugins::ui::repo_page_link(
+            heiko_luau_plugins::names::SUGGESTIONS,
+            "suggested",
+            "heiko-agent",
+        );
+        ws.navigate(
+            Route::Plugin {
+                plugin: heiko_luau_plugins::NAME.into(),
+                page: link.page,
+                params: link.params,
+            },
+            cx,
+        );
+    }),
     ("mcp", |ws, _, cx| {
         plugin_page(ws, heiko_mcp_host::NAME, "servers", "repo", cx)
     }),
@@ -262,7 +277,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
     // row; the card of a push that went; GitHub's main moved.
     ("push", |ws, _, cx| ws.navigate(Route::Run(run_id()), cx)),
     ("pushed", |ws, _, cx| {
-        ws.navigate(Route::Run(run_id()), cx);
+        let run = run_id();
+        ws.navigate(Route::Run(run.clone()), cx);
+        if ws.run(&run).is_some_and(|r| r.turn == 0) {
+            seed_turn(ws, &run, 6, 82_600, true, cx);
+        }
         let result = Ok(pushed());
         ws.apply(
             HostUpdate::Pushed {
@@ -502,56 +521,31 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("log", |ws, _, cx| {
         let run = run_id();
         ws.navigate(Route::Run(run.clone()), cx);
-        // When opened on `--steps 0`, inject the VCS stretch directly so
-        // `vcs_log` and its siblings sit cleanly in the viewport instead of
-        // being scrolled off the top by later turns.
+        // When opened on `--steps 0`, inject `vcs_log` directly so its header,
+        // jj change graph, and picked change details fit cleanly in the
+        // viewport without scrolling off the top.
         if ws.run(&run).is_some_and(|r| r.items.is_empty()) {
-            let calls: [(&str, &str, Value, heiko_agent::tool::ToolOutput); 4] = [
-                (LOG_CALL, "vcs_log", json!({}), crate::change_log()),
-                (
-                    SHOW_CALL,
-                    "vcs_show",
-                    json!({ "change": "onvkmqwo" }),
-                    crate::change_show(),
-                ),
-                (
-                    DIFF_CALL,
-                    "vcs_diff",
-                    json!({ "change": "szmltytw" }),
-                    crate::change_diff(),
-                ),
-                (
-                    COMMIT_CALL,
-                    "vcs_commit",
-                    json!({
-                        "message": "feat(heiko-ai): honor retry-after on 429 and 503",
-                        "paths": ["crates/heiko-ai/src"],
-                    }),
-                    crate::change_commit(),
-                ),
-            ];
-            for (call_id, tool, args, output) in calls {
-                ws.apply(
-                    HostUpdate::Event(RunEvent::ToolStart {
-                        run: run.clone(),
-                        call_id: call_id.to_owned(),
-                        tool: tool.into(),
-                        args,
-                        parent: None,
-                    }),
-                    cx,
-                );
-                ws.apply(
-                    HostUpdate::Event(RunEvent::ToolEnd {
-                        run: run.clone(),
-                        call_id: call_id.to_owned(),
-                        output: output.into(),
-                        is_error: false,
-                        parent: None,
-                    }),
-                    cx,
-                );
-            }
+            seed_turn(ws, &run, 5, 81_000, false, cx);
+            ws.apply(
+                HostUpdate::Event(RunEvent::ToolStart {
+                    run: run.clone(),
+                    call_id: LOG_CALL.to_owned(),
+                    tool: "vcs_log".into(),
+                    args: json!({}),
+                    parent: None,
+                }),
+                cx,
+            );
+            ws.apply(
+                HostUpdate::Event(RunEvent::ToolEnd {
+                    run: run.clone(),
+                    call_id: LOG_CALL.to_owned(),
+                    output: crate::change_log().into(),
+                    is_error: false,
+                    parent: None,
+                }),
+                cx,
+            );
             ws.toggle_stretch(&run, LOG_CALL, true, cx);
         }
         ws.toggle_card(&run, LOG_CALL, cx);
@@ -980,7 +974,7 @@ fn yours(
                   tests: Vec<TestResult>| Entry {
         name: name.into(),
         description: description.into(),
-        version: String::new(),
+        version: "0.1.0".into(),
         keeps_earlier: !matches!(standing, Standing::Active),
         standing,
         declaration: Some(Declaration {
@@ -1149,13 +1143,9 @@ fn yours(
         });
     }
     ws.set_catalog(catalog, cx);
-    let mut run = RunView::new(
-        chat.clone(),
-        "Teach commit-style scopes",
-        "coder",
-        "gpt-6.1-sol",
-    )
-    .in_repo(heiko_luau_plugins::REPO);
+    let mut run =
+        RunView::new(chat.clone(), "Teach commit-style scopes", "coder", MODEL)
+            .in_repo(heiko_luau_plugins::REPO);
     run.turn = 3;
     ws.apply(HostUpdate::Run(Box::new(run)), cx);
     let mut params = std::collections::BTreeMap::new();
@@ -1455,15 +1445,30 @@ fn agents(
         ],
     };
     let mut catalog = ws.catalog().clone();
+    let agent_entries: Vec<heiko_ui_plugin::CatalogEntry> = overview
+        .agents
+        .iter()
+        .map(|agent| heiko_ui_plugin::CatalogEntry {
+            name: agent.name.clone(),
+            description: agent.purpose.clone(),
+            group: Group::Tools,
+            seams: Vec::new(),
+            note: None,
+            accent: None,
+        })
+        .collect();
     let info = heiko_ui_remote::catalog::PluginInfo {
         name: heiko_agents::NAME.into(),
-        description: "Agents that keep going on their own".into(),
+        description: format!(
+            "Agents, each a conversation of its own: {}",
+            overview.agents.len()
+        ),
         group: Group::Tools,
         page: Some(heiko_ui_plugin::Link::page(heiko_agents::ui::OVERVIEW)),
         reach: Default::default(),
         spend: 0.0,
         note: None,
-        entries: Vec::new(),
+        entries: agent_entries,
         settings: true,
         ui: true,
         rewrites_keep_transcript: false,
@@ -1492,10 +1497,22 @@ fn agents(
     }
     for agent in &overview.agents {
         if catalog.repo(&agent.name).is_none() {
+            let mut plugins = std::collections::BTreeMap::new();
+            if agent.name == "pr-triage" {
+                plugins.insert(
+                    heiko_mcp_host::NAME.to_owned(),
+                    PluginValue::typed(heiko_mcp::demo::servers()),
+                );
+            }
             catalog.repos.push(heiko_ui_remote::catalog::Repo {
                 name: agent.name.clone(),
                 main: Some(main(&agent.name)),
                 kind: Some(heiko_agents::KIND.to_owned()),
+                model: Some(heiko_ui_remote::models::ModelChoice::new(
+                    heiko_agents::default_model(),
+                    heiko_ui_remote::models::Effort::Low,
+                )),
+                plugins,
                 ..Default::default()
             });
         }
@@ -1584,7 +1601,7 @@ fn agents(
               looks like a duplicate of #377: same stack trace and failing test.",
         ),
     ];
-    let conversation = RunView::from_messages(
+    let mut conversation = RunView::from_messages(
         main("pr-triage"),
         "pr-triage",
         "coder",
@@ -1592,8 +1609,14 @@ fn agents(
         &messages,
     )
     .in_repo("pr-triage");
+    conversation.status = RunStatus::Running;
+    conversation.context = ContextWindow {
+        used: 34_200,
+        window: Some(272_000),
+        before: None,
+    };
     ws.apply(HostUpdate::Run(Box::new(conversation)), cx);
-    let review = RunView::new(
+    let mut review = RunView::new(
         RunId("agent-pr-triage-review".into()),
         "Review #409's token rotation",
         "coder",
@@ -1603,6 +1626,8 @@ fn agents(
     .with_origin(heiko_ui_remote::view::Origin::SubAgent {
         parent: main("pr-triage"),
     });
+    review.status = RunStatus::Running;
+    review.turn = 2;
     ws.apply(HostUpdate::Run(Box::new(review)), cx);
     for name in ["morning-digest", "release-notes"] {
         let mut run = RunView::new(
@@ -1786,12 +1811,14 @@ fn rules_at(
         "rules-review" => ("constitution", 1),
         other => (other, 0),
     };
-    let link = heiko_luau_plugins::ui::repo_page_link(
+    let mut link = heiko_luau_plugins::ui::repo_page_link(
         heiko_luau_plugins::names::CONSTITUTION,
         "rules",
         "heiko-agent",
-    )
-    .param("demo", shown);
+    );
+    if shown != "constitution" {
+        link = link.param("demo", shown);
+    }
     workspace.navigate(
         Route::Plugin {
             plugin: heiko_luau_plugins::NAME.into(),
@@ -1856,6 +1883,9 @@ fn uploads(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     use heiko_agent::event::RunEvent;
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
+    if workspace.run(&run).is_some_and(|r| r.turn == 0) {
+        seed_turn(workspace, &run, 1, 12_400, false, cx);
+    }
     workspace.apply_event(
         &RunEvent::Steered {
             run: run.clone(),
@@ -1955,6 +1985,18 @@ fn skill(workspace: &mut Workspace, found: bool, cx: &mut Context<Workspace>) {
         "deploy-prod"
     };
     workspace.navigate(Route::Run(run.clone()), cx);
+    if workspace.run(&run).is_some_and(|r| r.items.is_empty()) {
+        workspace.apply(
+            HostUpdate::Event(RunEvent::Steered {
+                run: run.clone(),
+                text:
+                    "Draft the v0.4 release notes from the commits since v0.3."
+                        .into(),
+            }),
+            cx,
+        );
+        seed_turn(workspace, &run, 1, 14_200, false, cx);
+    }
     workspace.apply(
         HostUpdate::Event(RunEvent::ToolStart {
             run: run.clone(),
@@ -1997,6 +2039,9 @@ fn skill(workspace: &mut Workspace, found: bool, cx: &mut Context<Workspace>) {
         }),
         cx,
     );
+    if found {
+        workspace.toggle_card(&run, &call, cx);
+    }
 }
 
 /// heiko-agent's main chat after the model used each of heiko-memory's
@@ -2055,17 +2100,46 @@ fn memory_calls(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
 fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
+    if workspace.run(&run).is_some_and(|r| r.items.is_empty()) {
+        workspace.apply(
+            HostUpdate::Event(RunEvent::Steered {
+                run: run.clone(),
+                text:
+                    "The retry loop ignores `retry-after` on 429s. Honor it, \
+                       cap it at the policy's max delay, and add tests."
+                        .into(),
+            }),
+            cx,
+        );
+        seed_turn(workspace, &run, 1, 18_400, false, cx);
+    }
     // As the model sent them: the line shows the issue's title, then its
     // id.
     let calls = [
         (
             "issue_create",
             serde_json::json!({ "title": "Honor retry-after on 429 and 503" }),
+            "Created is-0cad: Honor retry-after on 429 and 503",
         ),
-        ("issue_claim", serde_json::json!({ "id": "is-0cad" })),
-        ("todo_write", serde_json::json!({})),
+        (
+            "issue_claim",
+            serde_json::json!({ "id": "is-0cad" }),
+            "Claimed is-0cad",
+        ),
+        (
+            "todo_write",
+            serde_json::json!({
+                "items": [
+                    { "text": "Find where the loop reads the header", "status": "done" },
+                    { "text": "Pass the parsed header to the retry policy", "status": "doing" },
+                    { "text": "Cap the wait at the policy's longest delay", "status": "todo" },
+                    { "text": "Add tests against the fake server", "status": "todo" },
+                ]
+            }),
+            "4 items (1 done, 1 in progress)",
+        ),
     ];
-    for (n, (tool, args)) in calls.into_iter().enumerate() {
+    for (n, (tool, args, text)) in calls.into_iter().enumerate() {
         let call = format!("call_todo_{}", n + 1);
         workspace.apply(
             HostUpdate::Event(RunEvent::ToolStart {
@@ -2082,7 +2156,7 @@ fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
                 run: run.clone(),
                 call_id: call,
                 output: std::sync::Arc::new(
-                    heiko_agent::tool::ToolOutput::text("ok".to_owned()),
+                    heiko_agent::tool::ToolOutput::text(text.to_owned()),
                 ),
                 is_error: false,
                 parent: None,
@@ -2116,19 +2190,32 @@ fn codemode(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let reads = [
         (
             "README.md",
-            "# Ascend\n\nThe public product home page is at `/`; \
-                       `/app` opens the dashboard.\n\n## Development\n\n\
-                       Run `bun run dev`.\n",
+            "# heiko-agent\n\nCoding agent over the OpenAI Responses API \
+             with per-chat jj workspaces.\n\n## Tests\n\n\
+             Run `cargo nextest run --release`.\n",
         ),
         (
-            "package.json",
-            "{\n  \"name\": \"ascend\",\n  \"private\": true\n}\n",
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/heiko-ai\", \
+             \"crates/heiko-agent\"]\nresolver = \"3\"\n",
         ),
     ];
     let code = "text(tools.read({path='README.md'})); \
-                text(tools.read({path='package.json'})); \
+                text(tools.read({path='Cargo.toml'})); \
                 text(tools.ls({path='docs'})); text(tools.vcs_status({}))";
     workspace.navigate(Route::Run(run.clone()), cx);
+    if workspace.run(&run).is_some_and(|r| r.items.is_empty()) {
+        workspace.apply(
+            HostUpdate::Event(RunEvent::Steered {
+                run: run.clone(),
+                text: "Check the workspace layout, README, and current jj \
+                       status before touching the retry policy."
+                    .into(),
+            }),
+            cx,
+        );
+        seed_turn(workspace, &run, 1, 16_800, false, cx);
+    }
     workspace.apply(
         HostUpdate::Event(RunEvent::ToolStart {
             run: run.clone(),
@@ -2154,9 +2241,9 @@ fn codemode(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     output.push(serde_json::json!({
         "kind": "json",
         "value": { "entries": [
-            { "kind": "file", "name": "authentication.md" },
-            { "kind": "file", "name": "deployment.md" },
-            { "kind": "file", "name": "metrics.md" },
+            { "kind": "file", "name": "architecture.md" },
+            { "kind": "dir", "name": "decisions" },
+            { "kind": "dir", "name": "reference" },
         ], "path": "docs" },
     }));
     output.push(serde_json::json!({
@@ -2170,12 +2257,14 @@ fn codemode(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
         })
     };
     let mut result = heiko_agent::tool::ToolOutput::text(
-        "Script completed\nWall time 0.0 seconds\nOutput:\n",
+        "Script completed\nWall time 0.04 seconds\nOutput:\n\
+         README.md (7 lines)\nCargo.toml (3 lines)\n\
+         docs/ (3 entries)\nvcs_status: qystttnm (clean, parent main)\n",
     );
     result.details = Some(serde_json::json!({
         "calls": [
             row("call_codemode/1", "read", r#"{"path":"README.md"}"#),
-            row("call_codemode/2", "read", r#"{"path":"package.json"}"#),
+            row("call_codemode/2", "read", r#"{"path":"Cargo.toml"}"#),
             row("call_codemode/3", "ls", r#"{"path":"docs"}"#),
             row("call_codemode/4", "vcs_status", "{}"),
         ],
@@ -2295,14 +2384,13 @@ fn sidebar_states(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     use heiko_ui_remote::attention::Forecast;
     let main = run_id();
     let chat = |name: &str, title: &str, stop: Option<StopReason>| {
-        let mut view =
-            RunView::new(RunId(name.into()), title, "coder", "gpt-5.5")
-                .in_repo("heiko-agent")
-                .started("today 09:12")
-                .with_origin(Origin::Fork {
-                    from: main.clone(),
-                    turn: 0,
-                });
+        let mut view = RunView::new(RunId(name.into()), title, "coder", MODEL)
+            .in_repo("heiko-agent")
+            .started("today 09:12")
+            .with_origin(Origin::Fork {
+                from: main.clone(),
+                turn: 0,
+            });
         view.turn = 7;
         if let Some(stop) = stop {
             view.finish_stored(stop, 0.12, 0.0);
@@ -2451,7 +2539,7 @@ fn scheduled(ws: &mut Workspace, cx: &mut Context<Workspace>) {
                 text: text.into(),
                 text_signature: None,
             })],
-            model: "gpt-6-sol".into(),
+            model: MODEL.into(),
             response_id: None,
             usage: Usage::default(),
             stop_reason: StopReason::Stop,
@@ -2483,14 +2571,29 @@ fn scheduled(ws: &mut Workspace, cx: &mut Context<Workspace>) {
              two hours.",
         ),
     ];
-    let view = RunView::from_messages(
+    let mut view = RunView::from_messages(
         run.clone(),
         "Retry jitter fix",
         "coder",
-        "gpt-6-sol",
+        MODEL,
         &messages,
     )
-    .in_repo("heiko-agent");
+    .in_repo("heiko-agent")
+    .with_origin(Origin::Fork {
+        from: run_id(),
+        turn: 2,
+    });
+    view.status = RunStatus::Running;
+    view.context = ContextWindow {
+        used: 28_400,
+        window: Some(272_000),
+        before: None,
+    };
+    view.plugins = vec![PluginStatus {
+        name: "workspace".into(),
+        state: "a commit per turn".into(),
+        tone: Tone::Quiet,
+    }];
     ws.apply(HostUpdate::Run(Box::new(view)), cx);
     let [state, view] = [
         heiko_luau_plugins::Record::State {
@@ -2514,6 +2617,49 @@ fn scheduled(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     }
     ws.navigate(Route::Run(run), cx);
     ws.toggle_details(cx);
+}
+
+/// Seeds a realistic turn number and context window usage on `--steps 0`
+/// screens so the header never displays `working, turn 0 · 0 of 272k`.
+fn seed_turn(
+    ws: &mut Workspace,
+    run: &RunId,
+    turn: u32,
+    used: u64,
+    finished: bool,
+    cx: &mut Context<Workspace>,
+) {
+    ws.apply(
+        HostUpdate::Event(RunEvent::TurnStart {
+            run: run.clone(),
+            turn,
+        }),
+        cx,
+    );
+    ws.apply(
+        HostUpdate::Event(RunEvent::TurnEnd {
+            run: run.clone(),
+            turn,
+            usage: Usage {
+                input: used,
+                output: 420,
+                total_tokens: used + 420,
+                ..Usage::default()
+            },
+        }),
+        cx,
+    );
+    if finished {
+        ws.apply(
+            HostUpdate::Event(RunEvent::RunEnd {
+                run: run.clone(),
+                parent: None,
+                stop: StopReason::Stop,
+                cost: 0.0,
+            }),
+            cx,
+        );
+    }
 }
 
 /// Every countdown in the view tree `node` moved `shift` milliseconds on.

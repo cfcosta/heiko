@@ -244,7 +244,7 @@ fn each_way_into_a_fork_sends_its_turn_and_model(cx: &mut TestAppContext) {
         Button(u32),
         OtherModel(u32),
     }
-    let own = ModelChoice::new("gpt-5.5", Effort::Auto);
+    let own = ModelChoice::new(demo::MODEL, Effort::Auto);
     for way in [Way::Mode, Way::Button(2), Way::OtherModel(3)] {
         let (workspace, mut cx, events) = open_with_models(cx);
         let run = demo::run_id();
@@ -1015,7 +1015,7 @@ fn a_message_to_a_finished_run_goes_on_with_it(cx: &mut TestAppContext) {
         Some(&WorkspaceEvent::Say {
             run: run.clone(),
             text: "now add a test for it".into(),
-            model: ModelChoice::new("gpt-5.5", Effort::Auto),
+            model: ModelChoice::new(demo::MODEL, Effort::Auto),
             images: Vec::new(),
         })
     );
@@ -1036,7 +1036,7 @@ fn a_message_to_a_finished_run_goes_on_with_it(cx: &mut TestAppContext) {
             heiko_ui_remote::update::HostUpdate::Resumed {
                 run: run.clone(),
                 prompt: "and the docs".into(),
-                model: ModelChoice::new("gpt-5.5", Effort::Auto),
+                model: ModelChoice::new(demo::MODEL, Effort::Auto),
                 pictures: Vec::new(),
             },
             cx,
@@ -2017,7 +2017,7 @@ fn a_chat_goes_on_on_another_model(cx: &mut TestAppContext) {
         // Live: the pick waits for the next message.
         ws.show_picker(PickerTarget::Run(run.clone()), cx);
         ws.pick_model("gpt-6-luna", cx);
-        assert_eq!(ws.run(&run).unwrap().model, "gpt-5.5");
+        assert_eq!(ws.run(&run).unwrap().model, demo::MODEL);
         assert_eq!(
             ws.choice_for(&PickerTarget::Run(run.clone())).model,
             "gpt-6-luna"
