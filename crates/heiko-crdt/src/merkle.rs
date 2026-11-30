@@ -329,6 +329,15 @@ impl SequenceTree {
         self.subtree_non_root(range.start, range.end)
     }
 
+    /// Returns the non-root subtree chaining value for `start..end`, matching
+    /// the child hashes emitted inside [`SeqSummary::Split`].
+    pub fn non_root_hash(&self, range: SeqRange) -> Hash {
+        if range.start >= range.end || range.end > self.leaf_cvs.len() {
+            return ZERO_HASH;
+        }
+        self.subtree_non_root(range.start, range.end)
+    }
+
     fn leaf_cv(index: usize, item: &[u8]) -> ChainingValue {
         let mut hasher = blake3::Hasher::new_keyed(&DOMAIN_ITEM);
         hasher.update(&(index as u64).to_be_bytes());

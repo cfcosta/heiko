@@ -751,3 +751,82 @@ fn offline_first_host_and_phones_converge_by_blake3_root(tc: TestCase) {
         .steps(45)
         .run(tc);
 }
+
+#[hegel::test(test_cases = 200)]
+fn sequence_tree_reconciliation_fetches_strictly_changed_items(tc: TestCase) {
+    use heiko_crdt::{
+        merkle::{SeqRange, SequenceTree},
+        sync::reconcile_seq_summary,
+    };
+
+    let base_len = tc.draw(gs::integers::<usize>().max_value(40));
+    let mut host = SequenceTree::new();
+    let mut phone = SequenceTree::new();
+    for i in 0..base_len {
+        let item = format!("item-{i}").into_bytes();
+        host.push(item.clone());
+        phone.push(item);
+    }
+
+    // Mutate some existing indices in place, append new items, or truncate.
+    let mut expected_fetches = BTreeSet::new();
+    let edits = tc.draw(gs::integers::<usize>().max_value(6));
+    for e in 0..edits {
+        if host.is_empty() {
+            break;
+        }
+        let idx = tc.draw(gs::integers::<usize>().max_value(host.len() - 1));
+        host.set(idx, format!("edited-{idx}-{e}").into_bytes());
+        expected_fetches.insert(idx);
+    }
+    let appends = tc.draw(gs::integers::<usize>().max_value(16));
+    for a in 0..appends {
+        let idx = host.push(format!("appended-{a}").into_bytes());
+        expected_fetches.insert(idx);
+    }
+    if !host.is_empty() && tc.draw(gs::weighted_booleans(0.2)) {
+        let new_len = tc.draw(gs::integers::<usize>().max_value(host.len()));
+        host.truncate(new_len);
+        expected_fetches.retain(|&idx| idx < new_len);
+    }
+
+    let mut fetched = BTreeSet::new();
+    if host.is_empty() {
+        phone.truncate(0);
+    } else {
+        let mut ranges = vec![SeqRange {
+            start: 0,
+            end: host.len(),
+        }];
+        while !ranges.is_empty() {
+            let summaries: Vec<_> =
+                ranges.iter().map(|&r| host.summarize(r)).collect();
+            let step = reconcile_seq_summary(&phone, host.len(), &summaries);
+            if let Some(len) = step.truncate_to {
+                phone.truncate(len);
+            }
+            for idx in step.fetch_indices {
+                assert!(
+                    fetched.insert(idx),
+                    "index {idx} fetched more than once"
+                );
+            }
+            ranges = step.next_ranges;
+        }
+        if phone.len() > host.len() {
+            phone.truncate(host.len());
+        }
+        // Apply fetched items in ascending order (preserving push order).
+        for &idx in &fetched {
+            let payload = host.get(idx).unwrap().to_vec();
+            phone.set(idx, payload);
+        }
+    }
+
+    assert_eq!(phone.root(), host.root(), "SequenceTree roots must converge");
+    assert_eq!(phone, host, "SequenceTree contents must be identical");
+    assert_eq!(
+        fetched, expected_fetches,
+        "must fetch strictly the changed/appended indices"
+    );
+}

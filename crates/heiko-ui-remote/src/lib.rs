@@ -36,8 +36,10 @@
 
 pub mod attach;
 pub mod attention;
+pub mod blobs;
 pub mod catalog;
 pub mod class_a;
+pub mod class_b;
 pub mod crew;
 pub mod models;
 pub mod motion;

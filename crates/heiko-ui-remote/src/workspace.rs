@@ -455,6 +455,9 @@ pub struct Workspace {
     /// by key ([`crate::pictures`]).
     pub(crate) pictures:
         std::cell::RefCell<HashMap<String, crate::pictures::Shown>>,
+    /// Content-addressed BLAKE3 disk blob cache for verified offline images
+    /// (`blobs/<blake3_hex>`, ADR 0072 §5).
+    pub(crate) blob_cache: Option<crate::blobs::BlobCache>,
     /// Runs whose pane ([`heiko_ui_plugin::points::PANE`]) is open.
     pane_open: HashSet<RunId>,
     /// How fresh each run's pane was when last drawn: it opens once it
@@ -780,6 +783,7 @@ impl Workspace {
             inspector_shown: false,
             details_open: false,
             pictures: std::cell::RefCell::new(HashMap::new()),
+            blob_cache: None,
             pane_open: HashSet::new(),
             pane_seen: HashMap::new(),
             pane_title: None,

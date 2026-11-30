@@ -79,6 +79,14 @@ impl Workspace {
         self.crdt.join(crdt);
         self.project_class_a();
         self.replace_runs(runs, cx);
+        if let crate::route::Route::PullRequest(run) = &self.route
+            && !self.pull_requests.contains_key(run)
+        {
+            // A draft preparation failed while this device was away (before
+            // Snapshot/Merkle resync): leave the loading screen instead of
+            // sticking on a spinner forever.
+            self.back(cx);
+        }
     }
 
     /// What this interface shows that every other must show too.
@@ -103,6 +111,7 @@ impl Workspace {
             hlc: _,
             clock: _,
             pending_class_a: _,
+            blob_cache: _,
             name: _,
             route: _,
             back_stack: _,
@@ -223,6 +232,105 @@ impl Workspace {
             ui_state: ui_state.clone(),
             crdt: crdt.clone(),
         }
+    }
+
+    /// Builds this workspace's phone-visible Class B BLAKE3 [`ClassBMerkle`]
+    /// spanning `catalog`, `runs`, and `views` (ADR 0072 Phase 4).
+    pub fn class_b_merkle(&self) -> crate::class_b::ClassBMerkle {
+        crate::class_b::ClassBMerkle::from_synced(
+            &self.synced(),
+            &self.cached_views(),
+        )
+    }
+
+    /// Builds the computer's Class B BLAKE3 [`ClassBMerkle`] scoped to the
+    /// ADR 0046 views currently built for `device`.
+    pub fn class_b_merkle_for(
+        &self,
+        device: &str,
+    ) -> crate::class_b::ClassBMerkle {
+        crate::class_b::ClassBMerkle::from_synced(
+            &self.synced(),
+            &self.phone_views_for(device),
+        )
+    }
+
+    /// Unified 5-domain BLAKE3 [`heiko_crdt::merkle::RootDigest`] over this
+    /// workspace's Class A CRDT state, executed Class C intents, and Class B
+    /// Merkle trees.
+    pub fn root_digest(
+        &self,
+        executed_intents: &heiko_crdt::dot::DotContext,
+    ) -> heiko_crdt::merkle::RootDigest {
+        self.class_b_merkle()
+            .root_digest(&self.crdt, executed_intents)
+    }
+
+    /// 32-byte BLAKE3 root commitment of this workspace (empty `DotContext`).
+    pub fn root_hash(&self) -> heiko_crdt::canonical::Hash {
+        self.root_digest(&heiko_crdt::dot::DotContext::new())
+            .root_hash()
+    }
+
+    /// Unified 5-domain BLAKE3 [`heiko_crdt::merkle::RootDigest`] on the
+    /// computer scoped to `device`'s requested views.
+    pub fn root_digest_for(
+        &self,
+        device: &str,
+        executed_intents: &heiko_crdt::dot::DotContext,
+    ) -> heiko_crdt::merkle::RootDigest {
+        self.class_b_merkle_for(device)
+            .root_digest(&self.crdt, executed_intents)
+    }
+
+    /// 32-byte BLAKE3 root commitment on the computer scoped to `device`'s
+    /// requested views (empty `DotContext`).
+    pub fn root_hash_for(&self, device: &str) -> heiko_crdt::canonical::Hash {
+        self.root_digest_for(device, &heiko_crdt::dot::DotContext::new())
+            .root_hash()
+    }
+
+    /// Snapshot of this workspace's complete offline phone replica for atomic
+    /// persistence in `replica.cbor` (ADR 0072 §5).
+    pub fn persisted_replica(&self) -> crate::class_b::PersistedReplica {
+        let mut synced = self.synced();
+        synced.strip_for_phones();
+        crate::class_b::PersistedReplica {
+            class_a: self.persisted_class_a(),
+            synced,
+            views: self.cached_views(),
+        }
+    }
+
+    /// Restores a persisted offline phone replica (`replica.cbor`) on cold
+    /// start, populating cached runs, catalog, Class A CRDT + HLC, and ADR
+    /// 0046 `ViewCache` entries immediately before any network traffic.
+    pub fn restore_replica(
+        &mut self,
+        replica: crate::class_b::PersistedReplica,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore_class_a(replica.class_a, cx);
+        self.restore(replica.synced, cx);
+        if !replica.views.is_empty() {
+            self.seed_remote_views(replica.views, cx);
+        }
+    }
+
+    /// Applies reconciled Class B BLAKE3 Merkle state directly into this
+    /// workspace while preserving any newer local Class A CRDT edits.
+    pub fn apply_merkle_state(
+        &mut self,
+        merkle: &crate::class_b::ClassBMerkle,
+        cx: &mut Context<Self>,
+    ) -> Result<(), heiko_crdt::canonical::CanonicalError> {
+        let synced = merkle.to_synced(self.crdt.clone())?;
+        self.restore(synced, cx);
+        let views = merkle.views_map()?;
+        if !views.is_empty() {
+            self.seed_remote_views(views, cx);
+        }
+        Ok(())
     }
 }
 

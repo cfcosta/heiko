@@ -38,7 +38,9 @@ use tokio::{
 };
 
 use crate::{
+    blobs::{BLOBS_DIR, BlobCache},
     class_a::PersistedClassA,
+    class_b::{ClassBMerkle, PersistedReplica},
     pairing::{Computer, PairRequest, PairStep, PairingUpdate, Progress},
     phones::PhoneUp,
     update::HostUpdate,
@@ -116,6 +118,9 @@ struct State {
     /// The last message applied (with the host run's feed id), to resume
     /// from: each session's own, so one aborted cannot write the next one's.
     last_seq: Arc<Mutex<Option<FeedCursor>>>,
+    /// Active interactive BLAKE3 Merkle reconciliation replica (populated
+    /// whenever drift is detected via `RootHeartbeat`, ADR 0072 §6).
+    merkle: Option<ClassBMerkle>,
     /// A typed address and code, until the certificate is compared.
     typed: Option<(Address, PairingSecret)>,
     /// A pairing under way, to stop on Cancel.
@@ -259,8 +264,19 @@ pub fn connect(
         outbox.bind_host(creds.host_id);
     }
     let replica = outbox.replica();
-    let persisted = PersistedClassA::load(&platform.dir, replica);
-    workspace.update(cx, |ws, cx| ws.restore_class_a(persisted, cx));
+    let blobs = BlobCache::open(platform.dir.join(BLOBS_DIR));
+    let persisted_replica = PersistedReplica::load(&platform.dir, replica);
+    let persisted_class_a = persisted_replica
+        .is_none()
+        .then(|| PersistedClassA::load(&platform.dir, replica));
+    workspace.update(cx, |ws, cx| {
+        ws.set_blob_cache(blobs);
+        if let Some(replica) = persisted_replica {
+            ws.restore_replica(replica, cx);
+        } else if let Some(class_a) = persisted_class_a {
+            ws.restore_class_a(class_a, cx);
+        }
+    });
     let unsent = outbox.len();
     let name = platform.name.clone();
     let state = Rc::new(RefCell::new(State {
@@ -272,6 +288,7 @@ pub fn connect(
         sender: None,
         outbox,
         last_seq: Arc::default(),
+        merkle: None,
         typed: None,
         pairing: None,
         session: None,
@@ -359,15 +376,102 @@ fn arrive(
         News::Pairing(update) => {
             workspace.update(cx, |ws, cx| ws.update_pairing(update, cx))
         }
+        News::Apply(HostUpdate::RootHeartbeat(host_root)) => {
+            let local = workspace.read(cx).class_b_merkle();
+            let local_root = workspace.read(cx).root_digest(&DotContext::new());
+            let mut probes = Vec::new();
+            if local_root.catalog != host_root.catalog {
+                probes.push(heiko_crdt::sync::Domain::Catalog);
+            }
+            if local_root.runs != host_root.runs {
+                probes.push(heiko_crdt::sync::Domain::Runs);
+            }
+            if local_root.views != host_root.views {
+                probes.push(heiko_crdt::sync::Domain::Views);
+            }
+            if !probes.is_empty() {
+                state.borrow_mut().merkle = Some(local);
+                for domain in probes {
+                    send(
+                        state,
+                        PhoneUp::MerkleProbe {
+                            domain,
+                            prefixes: vec![heiko_crdt::merkle::NibblePrefix::root()],
+                        },
+                    );
+                }
+            }
+        }
+        News::Apply(HostUpdate::MerkleReply { domain, answers }) => {
+            let step = {
+                let mut st = state.borrow_mut();
+                let merkle = st
+                    .merkle
+                    .get_or_insert_with(|| workspace.read(cx).class_b_merkle());
+                heiko_crdt::sync::reconcile_merkle_reply(
+                    merkle.map_mut(domain),
+                    &answers,
+                )
+            };
+            if !step.next_probes.is_empty() {
+                send(
+                    state,
+                    PhoneUp::MerkleProbe {
+                        domain,
+                        prefixes: step.next_probes,
+                    },
+                );
+            }
+            if !step.fetch_keys.is_empty() {
+                send(
+                    state,
+                    PhoneUp::MerkleFetch {
+                        domain,
+                        keys: step.fetch_keys,
+                    },
+                );
+            } else if !step.deleted_keys.is_empty()
+                && let Some(merkle) = state.borrow().merkle.clone()
+            {
+                workspace.update(cx, |ws, cx| {
+                    let _ = ws.apply_merkle_state(&merkle, cx);
+                });
+                persist_replica(state, &workspace, cx);
+            }
+        }
+        News::Apply(HostUpdate::MerklePut {
+            domain,
+            entries,
+            deleted,
+        }) => {
+            let updated = {
+                let mut st = state.borrow_mut();
+                let merkle = st
+                    .merkle
+                    .get_or_insert_with(|| workspace.read(cx).class_b_merkle());
+                merkle.apply_put(domain, entries, &deleted);
+                merkle.clone()
+            };
+            workspace.update(cx, |ws, cx| {
+                let _ = ws.apply_merkle_state(&updated, cx);
+            });
+            persist_replica(state, &workspace, cx);
+        }
         News::Apply(update) => {
             let persist = matches!(
                 update,
-                HostUpdate::Snapshot(_) | HostUpdate::ClassADelta(_)
+                HostUpdate::Snapshot(_)
+                    | HostUpdate::ClassADelta(_)
+                    | HostUpdate::Views { .. }
+                    | HostUpdate::Catalog(_)
+                    | HostUpdate::History(_)
+                    | HostUpdate::Run(_)
+                    | HostUpdate::PluginRecord { .. }
+                    | HostUpdate::PluginFolded { .. }
             );
             workspace.update(cx, |ws, cx| ws.apply(update, cx));
             if persist {
-                let dir = state.borrow().platform.dir.clone();
-                let _ = workspace.read(cx).persisted_class_a().store(&dir);
+                persist_replica(state, &workspace, cx);
             }
         }
         News::ScanCancelled => workspace.update(cx, |ws, cx| {
@@ -390,9 +494,9 @@ fn arrive(
                 (switched, state.outbox.len())
             };
             if switched {
+                state.borrow_mut().merkle = None;
                 workspace.update(cx, |ws, _| ws.reset_crdt());
-                let dir = state.borrow().platform.dir.clone();
-                let _ = workspace.read(cx).persisted_class_a().store(&dir);
+                persist_replica(state, &workspace, cx);
             }
             start_session(state, credentials, Some(connection));
             workspace.update(cx, |ws, cx| {
@@ -456,6 +560,19 @@ fn arrive(
         }
     }
     Some(())
+}
+
+/// Persists the phone's full offline replica (`replica.cbor`, plus
+/// `class_a.cbor` for compatibility) atomically to its app-private directory.
+fn persist_replica(
+    state: &Rc<RefCell<State>>,
+    workspace: &Entity<Workspace>,
+    cx: &App,
+) {
+    let dir = state.borrow().platform.dir.clone();
+    let replica = workspace.read(cx).persisted_replica();
+    let _ = replica.class_a.store(&dir);
+    let _ = replica.store(&dir);
 }
 
 /// Sends `up` once connected, and again on each connection until the
@@ -532,8 +649,7 @@ fn act(
         // Sent now, or once the phone reaches the computer again.
         let up = match workspace.read(cx).take_class_a_stamp(event) {
             Some((stamp, delta)) => {
-                let dir = state.borrow().platform.dir.clone();
-                let _ = workspace.read(cx).persisted_class_a().store(&dir);
+                persist_replica(state, workspace, cx);
                 PhoneUp::StampedEvent {
                     event: event.clone(),
                     stamp,

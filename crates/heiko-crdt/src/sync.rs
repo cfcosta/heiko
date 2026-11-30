@@ -12,7 +12,15 @@ use serde::{Deserialize, Serialize};
 use crate::{
     canonical::{Hash, hash_value},
     dot::{DotContext, ReplicaId},
-    merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest},
+    merkle::{
+        MerkleMap,
+        NibblePrefix,
+        NodeSummary,
+        RootDigest,
+        SeqRange,
+        SeqSummary,
+        SequenceTree,
+    },
     types::{ExecutedIntents, IntentEntry, IntentLog},
 };
 
@@ -241,6 +249,84 @@ pub fn reconcile_merkle_reply(
         }
     }
 
+    step
+}
+
+/// Output of one phone-side step handling a batch of [`SeqSummary`] answers
+/// from a host [`SequenceTree`] (e.g. `RunView.items`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SeqReconcileStep {
+    /// Deeper binary sub-ranges to probe on the host.
+    pub next_ranges: Vec<SeqRange>,
+    /// Specific item indices whose canonical payloads must be fetched.
+    pub fetch_indices: Vec<usize>,
+    /// If the host's sequence is shorter than local, truncate local to this len.
+    pub truncate_to: Option<usize>,
+}
+
+/// Compares a phone's local [`SequenceTree`] against host [`SeqSummary`]
+/// responses, emitting only mismatched sub-ranges and differing leaf indices
+/// in $O(k \log N)$ work.
+pub fn reconcile_seq_summary(
+    local: &SequenceTree,
+    host_len: usize,
+    summaries: &[SeqSummary],
+) -> SeqReconcileStep {
+    let mut step = SeqReconcileStep::default();
+    if local.len() > host_len {
+        step.truncate_to = Some(host_len);
+    }
+    let mut seen_ranges = BTreeSet::new();
+    let mut seen_indices = BTreeSet::new();
+    for summary in summaries {
+        match summary {
+            SeqSummary::Empty => {}
+            SeqSummary::Leaf { index, hash } => {
+                let matches = *index < local.len()
+                    && local.non_root_hash(SeqRange {
+                        start: *index,
+                        end: index + 1,
+                    }) == *hash;
+                if !matches && seen_indices.insert(*index) {
+                    step.fetch_indices.push(*index);
+                }
+            }
+            SeqSummary::Split {
+                range,
+                hash,
+                left: (left_range, left_hash),
+                right: (right_range, right_hash),
+            } => {
+                let full_match = if range.start == 0 && range.end == host_len {
+                    local.len() == host_len && local.root() == *hash
+                } else {
+                    range.end <= local.len()
+                        && local.non_root_hash(*range) == *hash
+                };
+                if full_match {
+                    continue;
+                }
+                for &(sub_range, sub_hash) in
+                    &[(*left_range, *left_hash), (*right_range, *right_hash)]
+                {
+                    let sub_matches = sub_range.end <= local.len()
+                        && local.non_root_hash(sub_range) == sub_hash;
+                    if sub_matches {
+                        continue;
+                    }
+                    if sub_range.end - sub_range.start == 1 {
+                        if seen_indices.insert(sub_range.start) {
+                            step.fetch_indices.push(sub_range.start);
+                        }
+                    } else if seen_ranges
+                        .insert((sub_range.start, sub_range.end))
+                    {
+                        step.next_ranges.push(sub_range);
+                    }
+                }
+            }
+        }
+    }
     step
 }
 

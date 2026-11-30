@@ -229,6 +229,40 @@ impl ViewCache {
             slot.handle(&Input::Reconnected);
         }
     }
+
+    /// Snapshot of every cached `Built` view currently available for offline
+    /// rendering (`replica.cbor` / Class B Merkle `views` domain, ADR 0072).
+    pub fn snapshot_built(&self) -> BTreeMap<ViewKey, Built> {
+        self.views
+            .iter()
+            .filter_map(|(key, slot)| {
+                slot.state()
+                    .shown()
+                    .map(|built| (key.clone(), built.clone()))
+            })
+            .collect()
+    }
+
+    /// Seeds `cached` views loaded from `replica.cbor` into the cache so they
+    /// render immediately in airplane mode while remaining marked for refresh
+    /// once the phone reconnects.
+    pub fn seed_cached(
+        &mut self,
+        cached: BTreeMap<ViewKey, Built>,
+        now: std::time::Instant,
+    ) {
+        for (key, built) in cached {
+            let mut sm = Slot {
+                drawn: now,
+                asked: false,
+            }
+            .state_machine();
+            sm.handle(&Input::Asked);
+            sm.handle(&Input::Answered(built));
+            sm.handle(&Input::Reconnected);
+            self.views.insert(key, sm);
+        }
+    }
 }
 
 /// A view phones asked for, on the computer: as last built, and the
@@ -249,6 +283,72 @@ impl Workspace {
     /// Whether this window draws plugins' views from the computer.
     pub fn draws_remote_views(&self) -> bool {
         self.remote_views.is_some()
+    }
+
+    /// Cached phone-visible views currently held by this workspace:
+    /// - on a phone: every `Built` entry in [`ViewCache`];
+    /// - on a computer: every `phone_views` entry stripped of computer-only
+    ///   plugins.
+    pub fn cached_views(&self) -> BTreeMap<ViewKey, Built> {
+        if let Some(cache) = &self.remote_views {
+            return crate::class_b::strip_views_for_phones(
+                &cache.borrow().snapshot_built(),
+            );
+        }
+        let raw: BTreeMap<ViewKey, Built> = self
+            .phone_views
+            .iter()
+            .map(|(k, asked)| (k.clone(), asked.built.clone()))
+            .collect();
+        crate::class_b::strip_views_for_phones(&raw)
+    }
+
+    /// Computer-side views currently built for `device`, stripped of
+    /// computer-only plugins (matching `device`'s `ViewCache` Merkle domain).
+    pub fn phone_views_for(&self, device: &str) -> BTreeMap<ViewKey, Built> {
+        let raw: BTreeMap<ViewKey, Built> = self
+            .phone_views
+            .iter()
+            .filter(|(_, asked)| asked.by.contains(device))
+            .map(|(k, asked)| (k.clone(), asked.built.clone()))
+            .collect();
+        crate::class_b::strip_views_for_phones(&raw)
+    }
+
+    /// Computer-side views matching `keys`, built on demand if not yet in
+    /// `phone_views` and stripped of computer-only plugins.
+    pub fn phone_views_matching(
+        &self,
+        keys: &BTreeSet<ViewKey>,
+    ) -> BTreeMap<ViewKey, Built> {
+        let raw: BTreeMap<ViewKey, Built> = keys
+            .iter()
+            .map(|key| {
+                let built = self
+                    .phone_views
+                    .get(key)
+                    .map(|asked| asked.built.clone())
+                    .unwrap_or_else(|| self.build_view(key));
+                (key.clone(), built)
+            })
+            .collect();
+        crate::class_b::strip_views_for_phones(&raw)
+    }
+
+    /// Seeds persisted `ViewCache` entries onto a remote-view phone window for
+    /// immediate offline rendering (ADR 0072 §5).
+    pub fn seed_remote_views(
+        &mut self,
+        views: BTreeMap<ViewKey, Built>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cache) = &self.remote_views else {
+            return;
+        };
+        cache
+            .borrow_mut()
+            .seed_cached(views, std::time::Instant::now());
+        cx.notify();
     }
 
     /// This window's layout, as a view built for it reads it.

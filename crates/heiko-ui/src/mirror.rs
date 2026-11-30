@@ -42,6 +42,16 @@ enum Ask {
     },
     Views { device: String, keys: Vec<ViewKey> },
     DropViews { device: String, keys: Vec<ViewKey> },
+    MerkleProbe {
+        device: String,
+        domain: heiko_crdt::sync::Domain,
+        prefixes: Vec<heiko_crdt::merkle::NibblePrefix>,
+    },
+    MerkleFetch {
+        device: String,
+        domain: heiko_crdt::sync::Domain,
+        keys: Vec<Vec<u8>>,
+    },
     Left(String),
 }
 
@@ -101,6 +111,20 @@ impl App for Mirror {
                 stamp,
                 delta,
             }),
+            Some(PhoneUp::MerkleProbe { domain, prefixes }) => {
+                self.ask(Ask::MerkleProbe {
+                    device,
+                    domain,
+                    prefixes,
+                })
+            }
+            Some(PhoneUp::MerkleFetch { domain, keys }) => {
+                self.ask(Ask::MerkleFetch {
+                    device,
+                    domain,
+                    keys,
+                })
+            }
             Some(PhoneUp::Name(name)) => return Up::Renamed(name),
             None => {}
         }
@@ -223,6 +247,46 @@ fn answer(
         Ask::DropViews { device, keys } => {
             workspace.update(cx, |ws, _| ws.drop_views(&device, &keys))
         }
+        Ask::MerkleProbe {
+            device,
+            domain,
+            prefixes,
+        } => {
+            let answers = workspace
+                .read(cx)
+                .class_b_merkle_for(&device)
+                .answer_probe(domain, &prefixes);
+            if let Some(body) =
+                to_phones(&HostUpdate::MerkleReply { domain, answers })
+            {
+                send(Feed {
+                    body,
+                    transient: true,
+                    target: Some(device),
+                });
+            }
+        }
+        Ask::MerkleFetch {
+            device,
+            domain,
+            keys,
+        } => {
+            let (entries, deleted) = workspace
+                .read(cx)
+                .class_b_merkle_for(&device)
+                .answer_fetch(domain, &keys);
+            if let Some(body) = to_phones(&HostUpdate::MerklePut {
+                domain,
+                entries,
+                deleted,
+            }) {
+                send(Feed {
+                    body,
+                    transient: true,
+                    target: Some(device),
+                });
+            }
+        }
         Ask::Left(device) => {
             workspace.update(cx, |ws, _| ws.forget_phone(&device))
         }
@@ -283,6 +347,9 @@ pub fn transient(update: &HostUpdate) -> bool {
             | HostUpdate::PluginFetched { .. }
             | HostUpdate::Views { .. }
             | HostUpdate::Called { .. }
+            | HostUpdate::MerkleReply { .. }
+            | HostUpdate::MerklePut { .. }
+            | HostUpdate::RootHeartbeat(..)
     )
 }
 

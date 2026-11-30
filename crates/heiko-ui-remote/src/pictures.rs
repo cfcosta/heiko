@@ -72,21 +72,34 @@ pub enum Shown {
 }
 
 impl Workspace {
+    /// Attaches a content-addressed BLAKE3 disk [`crate::blobs::BlobCache`] so
+    /// verified images persist across restarts and render offline (ADR 0072).
+    pub fn set_blob_cache(&mut self, cache: crate::blobs::BlobCache) {
+        self.blob_cache = Some(cache);
+    }
+
     /// Keeps `image`, drawn as `shown`, for the message it goes with.
     pub(crate) fn keep_picture(
         &self,
         image: &ImageContent,
         shown: Arc<gpui::Image>,
     ) {
+        let key = Picture::of(image).key;
+        if let Some(cache) = &self.blob_cache
+            && let Ok(bytes) = STANDARD.decode(&image.data)
+        {
+            let _ = cache.put_verified(&key, &bytes);
+        }
         insert_bounded(
             &mut self.pictures.borrow_mut(),
-            Picture::of(image).key,
+            key,
             Shown::Ready(shown),
         );
     }
 
     /// `picture` of `run`, as far as the window has it; asks the host
-    /// for it the first time, and again once [`RETRY`] went by.
+    /// for it the first time, and again once [`RETRY`] went by. Checks the
+    /// BLAKE3 disk blob cache first so cached images render offline.
     pub(crate) fn picture(
         &self,
         run: &RunId,
@@ -101,6 +114,15 @@ impl Workspace {
             Some(Shown::Waiting(_)) | None => {}
             Some(shown) => return shown.clone(),
         }
+        if let (Some(cache), Some(format)) =
+            (&self.blob_cache, format_of(&picture.mime))
+            && let Some(bytes) = cache.get(&picture.key)
+        {
+            let ready =
+                Shown::Ready(Arc::new(gpui::Image::from_bytes(format, bytes)));
+            insert_bounded(&mut pictures, picture.key.clone(), ready.clone());
+            return ready;
+        }
         let now = Instant::now();
         insert_bounded(
             &mut pictures,
@@ -114,9 +136,14 @@ impl Workspace {
         Shown::Waiting(now)
     }
 
-    /// Whether the window has the bytes of the picture `key`.
+    /// Whether the window has the bytes of the picture `key` (in memory or in
+    /// its verified BLAKE3 disk blob cache).
     pub fn has_picture(&self, key: &str) -> bool {
         matches!(self.pictures.borrow().get(key), Some(Shown::Ready(_)))
+            || self
+                .blob_cache
+                .as_ref()
+                .is_some_and(|cache| cache.contains(key))
     }
 
     /// The host answered for `picture`: its bytes in base64, or why it
@@ -130,9 +157,14 @@ impl Workspace {
     ) {
         let shown = match (data, format_of(&picture.mime)) {
             (Some(data), Some(format)) => match STANDARD.decode(data) {
-                Ok(bytes) => Shown::Ready(Arc::new(gpui::Image::from_bytes(
-                    format, bytes,
-                ))),
+                Ok(bytes) => {
+                    if let Some(cache) = &self.blob_cache {
+                        let _ = cache.put_verified(&picture.key, &bytes);
+                    }
+                    Shown::Ready(Arc::new(gpui::Image::from_bytes(
+                        format, bytes,
+                    )))
+                }
                 Err(error) => Shown::Failed(error.to_string()),
             },
             (Some(_), None) => {

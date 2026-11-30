@@ -711,7 +711,10 @@ impl Net {
                     cx.emit(event);
                 });
             }
-            Some(PhoneUp::Name(_)) | None => {}
+            Some(PhoneUp::Name(_))
+            | Some(PhoneUp::MerkleProbe { .. })
+            | Some(PhoneUp::MerkleFetch { .. })
+            | None => {}
         }
         self.host_settles();
     }

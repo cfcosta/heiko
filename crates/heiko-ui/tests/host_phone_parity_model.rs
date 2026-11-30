@@ -299,6 +299,7 @@ impl HostPhoneParity {
         comp_cx.simulate_resize(size(px(1280.), px(900.)));
 
         let mirror_wire = wire.clone();
+        let crdt_wire = wire.clone();
         comp_ws.update(&mut comp_cx, |ws, cx| {
             ws.set_mirrored(true);
             ws.navigate(Route::Run(main_id()), cx);
@@ -307,6 +308,14 @@ impl HostPhoneParity {
                     mirror_wire.borrow_mut().broadcast_views(update.clone());
                 } else {
                     mirror_wire.borrow_mut().broadcast_update(update);
+                }
+            })
+            .detach();
+            cx.subscribe_self(move |ws, event: &WorkspaceEvent, _| {
+                if let Some((_, Some(delta))) = ws.take_class_a_stamp(event) {
+                    crdt_wire
+                        .borrow_mut()
+                        .broadcast_update(&HostUpdate::ClassADelta(Box::new(delta)));
                 }
             })
             .detach();
@@ -598,6 +607,60 @@ impl HostPhoneParity {
                 actual.closed, expected.closed,
                 "phone {idx} closed set diverged from host"
             );
+
+            // 1b. Full BLAKE3 Merkle commitment parity (ADR 0072 Phase 4):
+            //     Class A CRDT, Class B catalog/runs MerkleMaps, active
+            //     device ViewCache MerkleMap, unified 5-domain RootDigest,
+            //     and native BLAKE3 SequenceTree over every run's items.
+            let device = format!("phone-{idx}");
+            let host_merkle =
+                self.computer.read(|ws| ws.class_b_merkle_for(&device));
+            let phone_merkle = self.phones[idx].read(Workspace::class_b_merkle);
+            assert_eq!(
+                phone_merkle.runs.root(),
+                host_merkle.runs.root(),
+                "phone {idx} Class B runs BLAKE3 Merkle root diverged from host"
+            );
+            assert_eq!(
+                phone_merkle.catalog.root(),
+                host_merkle.catalog.root(),
+                "phone {idx} Class B catalog BLAKE3 Merkle root diverged from host"
+            );
+            let host_device_views =
+                self.computer.read(|ws| ws.phone_views_for(&device));
+            let phone_views = self.phones[idx].read(Workspace::cached_views);
+            let active_phone_views: BTreeMap<ViewKey, Built> = phone_views
+                .iter()
+                .filter(|(k, _)| host_device_views.contains_key(*k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let empty_ctx = heiko_crdt::dot::DotContext::new();
+            let phone_scoped = heiko_ui_remote::class_b::ClassBMerkle::from_synced(
+                &actual,
+                &active_phone_views,
+            );
+            assert_eq!(
+                phone_scoped
+                    .root_digest(&actual.crdt, &empty_ctx)
+                    .root_hash(),
+                self.computer.read(|ws| ws.root_hash_for(&device)),
+                "phone {idx} unified 5-domain BLAKE3 root_hash diverged from host"
+            );
+            if phone_views.len() == host_device_views.len() {
+                assert_eq!(
+                    self.phones[idx].read(Workspace::root_hash),
+                    self.computer.read(|ws| ws.root_hash_for(&device)),
+                    "phone {idx} direct root_hash() diverged from host"
+                );
+            }
+            for (p_run, h_run) in actual.runs.iter().zip(&expected.runs) {
+                assert_eq!(
+                    heiko_ui_remote::class_b::run_items_root(p_run),
+                    heiko_ui_remote::class_b::run_items_root(h_run),
+                    "phone {idx} RunView.items BLAKE3 SequenceTree root diverged for {}",
+                    p_run.id.0
+                );
+            }
 
             // 2. Zero computer-only secret leak in serialized synced state.
             let dumped = serde_json::to_string(&actual).unwrap();
@@ -1257,4 +1320,213 @@ fn host_and_pluginless_phones_stay_in_parity_deep(tc: TestCase) {
     hegel::stateful::machine(HostPhoneParity::new())
         .steps(60)
         .run(tc);
+}
+
+/// Interactive BLAKE3 Merkle reconciliation (`MerkleProbe` / `MerkleReply` /
+/// `MerkleFetch` / `MerklePut`) converges a phone after an offline gap without
+/// sending a full `Snapshot`, fetching strictly the changed runs and matching
+/// `phone.root_hash() == host.root_hash_for("phone-0")` bit-for-bit.
+#[test]
+fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
+    use heiko_crdt::{
+        merkle::NibblePrefix,
+        sync::{Domain, reconcile_merkle_reply},
+    };
+    use heiko_ui_remote::class_b::run_items_root;
+
+    let mut parity = HostPhoneParity::new();
+    // Add several extra runs so we can prove unchanged runs are NOT fetched.
+    for n in 0..8 {
+        let id = RunId(format!("stable-run-{n}").into());
+        let mut run = RunView::new(id, format!("Run {n}"), "coder", "gpt-6");
+        run.repo = REPO.into();
+        run.items.push(Item::Text(format!("initial-{n}")));
+        parity.computer.update(|ws, cx| {
+            ws.apply(HostUpdate::Run(Box::new(run)), cx);
+        });
+    }
+    parity.quiesce();
+    parity.assert_full_parity();
+
+    // Disconnect phone 0 so it misses all subsequent host updates.
+    parity.wire.borrow_mut().disconnect(0);
+    // Mutate only `stable-run-3` on the host (leaving the other 7 untouched).
+    let edited_id = RunId("stable-run-3".into());
+    parity.computer.update(|ws, cx| {
+        ws.apply(
+            HostUpdate::Event(RunEvent::TextDelta {
+                run: edited_id.clone(),
+                parent: None,
+                delta: " updated-while-away".into(),
+            }),
+            cx,
+        );
+    });
+    parity.computer.cx.run_until_parked();
+
+    // Reconcile phone 0 purely via interactive BLAKE3 Merkle sync (no Snapshot).
+    let host_merkle =
+        parity.computer.read(|ws| ws.class_b_merkle_for("phone-0"));
+    let mut phone_merkle = parity.phones[0].read(Workspace::class_b_merkle);
+    let mut fetched_run_keys = std::collections::BTreeSet::new();
+
+    for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+        let mut probes = vec![NibblePrefix::root()];
+        while !probes.is_empty() {
+            // Round-trip probe & reply through the real PhoneUp / HostUpdate wire.
+            let probe_wire =
+                remote::to_computer(&PhoneUp::MerkleProbe { domain, prefixes: probes })
+                    .unwrap();
+            let Some(PhoneUp::MerkleProbe {
+                domain: d,
+                prefixes,
+            }) = mirror::from_phone(probe_wire)
+            else {
+                panic!("MerkleProbe failed wire round-trip");
+            };
+            let answers = host_merkle.answer_probe(d, &prefixes);
+            let reply_wire =
+                mirror::to_phones(&HostUpdate::MerkleReply { domain: d, answers })
+                    .unwrap();
+            let HostUpdate::MerkleReply { domain: d, answers } =
+                serde_json::from_value(reply_wire).unwrap()
+            else {
+                panic!("MerkleReply failed wire round-trip");
+            };
+
+            let step = reconcile_merkle_reply(phone_merkle.map_mut(d), &answers);
+            if !step.fetch_keys.is_empty() {
+                if d == Domain::Runs {
+                    fetched_run_keys.extend(step.fetch_keys.iter().cloned());
+                }
+                let fetch_wire = remote::to_computer(&PhoneUp::MerkleFetch {
+                    domain: d,
+                    keys: step.fetch_keys,
+                })
+                .unwrap();
+                let Some(PhoneUp::MerkleFetch { domain: d, keys }) =
+                    mirror::from_phone(fetch_wire)
+                else {
+                    panic!("MerkleFetch failed wire round-trip");
+                };
+                let (entries, deleted) = host_merkle.answer_fetch(d, &keys);
+                let put_wire = mirror::to_phones(&HostUpdate::MerklePut {
+                    domain: d,
+                    entries,
+                    deleted,
+                })
+                .unwrap();
+                let HostUpdate::MerklePut {
+                    domain: d,
+                    entries,
+                    deleted,
+                } = serde_json::from_value(put_wire).unwrap()
+                else {
+                    panic!("MerklePut failed wire round-trip");
+                };
+                phone_merkle.apply_put(d, entries, &deleted);
+            }
+            probes = step.next_probes;
+        }
+    }
+
+    parity.phones[0].update(|ws, cx| {
+        ws.apply_merkle_state(&phone_merkle, cx).unwrap();
+    });
+    parity.phones[0].cx.run_until_parked();
+
+    // Only the single edited run was transferred over the wire!
+    assert_eq!(
+        fetched_run_keys,
+        [edited_id.0.as_bytes().to_vec()].into_iter().collect(),
+        "Merkle sync fetched unchanged runs"
+    );
+    // Exact 5-domain BLAKE3 root hash & SequenceTree convergence!
+    assert_eq!(
+        parity.phones[0].read(Workspace::root_hash),
+        parity.computer.read(|ws| ws.root_hash_for("phone-0")),
+        "phone root_hash must equal host root_hash_for after Merkle sync"
+    );
+    let phone_run =
+        parity.phones[0].read(|ws| ws.run(&edited_id).unwrap().clone());
+    let host_run =
+        parity.computer.read(|ws| ws.run(&edited_id).unwrap().clone());
+    assert_eq!(run_items_root(&phone_run), run_items_root(&host_run));
+}
+
+/// Offline phone cold-start from `replica.cbor` + persisted `ViewCache` +
+/// content-addressed BLAKE3 `BlobCache` renders runs, views, and verified
+/// pictures in airplane mode with zero network requests and identical root hash.
+#[test]
+fn offline_phone_cold_start_restores_replica_views_and_blake3_blobs() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use heiko_ai::message::ImageContent;
+    use heiko_ui_remote::{
+        blobs::{BLOBS_DIR, BlobCache},
+        class_b::PersistedReplica,
+        view::Picture,
+    };
+
+    let mut parity = HostPhoneParity::new();
+    // Navigate phone 0 to MAIN so its ViewCache populates ADR 0046 views.
+    parity.phones[0].update(|ws, cx| ws.navigate(Route::Run(main_id()), cx));
+    parity.quiesce();
+    parity.assert_full_parity();
+
+    // Persist phone 0's offline replica (`replica.cbor`) and a BLAKE3 image blob.
+    let dir = tempfile::tempdir().unwrap();
+    let blob_dir = dir.path().join(BLOBS_DIR);
+    let cache = BlobCache::open(&blob_dir);
+    let raw_png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    let img = ImageContent {
+        mime_type: "image/png".into(),
+        data: STANDARD.encode(&raw_png),
+    };
+    let pic = Picture::of(&img);
+    assert!(cache.put_verified(&pic.key, &raw_png).unwrap());
+    let replica_id = parity.phones[0].read(|ws| ws.persisted_class_a().hlc.replica());
+    let persisted = parity.phones[0].read(Workspace::persisted_replica);
+    persisted.store(dir.path()).unwrap();
+    let expected_views = persisted.views.clone();
+    let expected_root = parity.computer.read(|ws| ws.root_hash_for("phone-0"));
+
+    // Cold-start a brand-new phone Workspace in a fresh app context completely
+    // offline (airplane mode).
+    let mut app_cx = TestAppContext::single();
+    app_cx.update(heiko_ui_remote::init);
+    let window = app_cx.add_window(|window, cx| {
+        Workspace::new("cold-phone", Vec::new(), Catalog::default(), window, cx)
+    });
+    let cold_ws = window.root(&mut app_cx).unwrap();
+    let mut cold_cx = VisualTestContext::from_window(window.into(), &app_cx);
+    let pic_requests = Rc::new(RefCell::new(0usize));
+    let pic_counter = pic_requests.clone();
+    let loaded = PersistedReplica::load(dir.path(), replica_id).unwrap();
+    let reopened_blobs = BlobCache::open(&blob_dir);
+    cold_cx.update(|_, cx| {
+        cx.subscribe(&cold_ws, move |_, event: &WorkspaceEvent, _| {
+            if matches!(event, WorkspaceEvent::Picture { .. }) {
+                *pic_counter.borrow_mut() += 1;
+            }
+        })
+        .detach();
+        cold_ws.update(cx, |ws, cx| {
+            ws.draw_remote_views();
+            ws.set_blob_cache(reopened_blobs);
+            ws.restore_replica(loaded, cx);
+        });
+    });
+    cold_cx.run_until_parked();
+
+    // Immediately offline: identical BLAKE3 root hash, runs, views, and blob hit!
+    cold_ws.read_with(&cold_cx, |ws, _| {
+        assert_eq!(ws.cached_views(), expected_views);
+        assert_eq!(ws.root_hash(), expected_root);
+        assert!(ws.has_picture(&pic.key));
+    });
+    assert_eq!(
+        *pic_requests.borrow(),
+        0,
+        "cached BLAKE3 blob must render offline with zero network requests"
+    );
 }

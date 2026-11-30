@@ -2,7 +2,11 @@
 //! phone may ask. The computer's side of phones is the heiko-phones
 //! plugin's.
 
-use heiko_crdt::dot::Hlc;
+use heiko_crdt::{
+    dot::Hlc,
+    merkle::NibblePrefix,
+    sync::Domain,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{class_a::ClassAState, workspace::WorkspaceEvent};
@@ -19,6 +23,16 @@ pub enum PhoneUp {
         stamp: Hlc,
         #[serde(default)]
         delta: Option<Box<ClassAState>>,
+    },
+    /// Interactive BLAKE3 Merkle probe over one Class B domain (ADR 0072 §6).
+    MerkleProbe {
+        domain: Domain,
+        prefixes: Vec<NibblePrefix>,
+    },
+    /// Fetch specific canonical leaf entries identified by Merkle diffing.
+    MerkleFetch {
+        domain: Domain,
+        keys: Vec<Vec<u8>>,
     },
     /// The phone's name, as the computer lists it.
     Name(String),

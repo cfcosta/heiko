@@ -514,6 +514,12 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            HostUpdate::MerkleReply { .. }
+            | HostUpdate::MerklePut { .. }
+            | HostUpdate::RootHeartbeat(..) => {
+                // Handled by the phone's `remote` sync engine; no direct UI
+                // mutation on desktop.
+            }
         }
     }
 

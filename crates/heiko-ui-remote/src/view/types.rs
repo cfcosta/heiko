@@ -81,8 +81,10 @@ impl RunStatus {
 }
 
 /// An image the person sent, as a transcript refers to it: by `key`,
-/// the SHA-256 of its base64, which the host keeps it under. An
-/// interface fetches the bytes once (`WorkspaceEvent::Picture`).
+/// the 256-bit BLAKE3 digest of its raw bytes (matching `BlobTree::root`,
+/// ADR 0072), which the host and phone blob caches keep it under. An
+/// interface fetches the bytes once (`WorkspaceEvent::Picture`) and caches
+/// them content-addressed on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Picture {
     pub key: String,
@@ -91,11 +93,21 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// Content-addressed BLAKE3 key (64 lowercase hex digits) for raw `bytes`.
+    pub fn key_for_bytes(bytes: &[u8]) -> String {
+        heiko_crdt::canonical::hex_encode(&heiko_crdt::canonical::blake3_hash(
+            bytes,
+        ))
+    }
+
     pub fn of(image: &heiko_ai::message::ImageContent) -> Self {
-        use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(image.data.as_bytes());
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let key = match STANDARD.decode(&image.data) {
+            Ok(bytes) => Self::key_for_bytes(&bytes),
+            Err(_) => Self::key_for_bytes(image.data.as_bytes()),
+        };
         Self {
-            key: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+            key,
             mime: image.mime_type.clone(),
         }
     }

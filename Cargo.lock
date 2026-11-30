@@ -5216,7 +5216,6 @@ dependencies = [
  "heiko-vcs",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "statig",
  "tempfile",
  "tokio",

@@ -226,6 +226,23 @@ pub enum HostUpdate {
     UiState(heiko_ui_plugin::UiState),
     /// Causal delta-state CRDT update for Class A shared state (ADR 0072).
     ClassADelta(Box<crate::class_a::ClassAState>),
+    /// Host answer to a phone's interactive BLAKE3 `MerkleProbe` (ADR 0072 §6).
+    MerkleReply {
+        domain: heiko_crdt::sync::Domain,
+        answers: Vec<(
+            heiko_crdt::merkle::NibblePrefix,
+            heiko_crdt::merkle::NodeSummary,
+        )>,
+    },
+    /// Host authoritative leaf entries answering a phone's `MerkleFetch`.
+    MerklePut {
+        domain: heiko_crdt::sync::Domain,
+        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        #[serde(default)]
+        deleted: Vec<Vec<u8>>,
+    },
+    /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection.
+    RootHeartbeat(heiko_crdt::merkle::RootDigest),
 }
 
 impl HostUpdate {
@@ -275,6 +292,9 @@ impl HostUpdate {
             Self::Ui(..) => "ui",
             Self::UiState(..) => "ui state",
             Self::ClassADelta(..) => "class a delta",
+            Self::MerkleReply { .. } => "merkle reply",
+            Self::MerklePut { .. } => "merkle put",
+            Self::RootHeartbeat(..) => "root heartbeat",
         }
     }
 
