@@ -1,0 +1,24 @@
+[package]
+autotests = false
+name = "heiko-crdt"
+description = "Causal delta-state CRDTs, dual-mode BLAKE3 Merkle trees, and canonical CBOR sync for offline-first heiko replicas (ADR 0072)."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"
+
+[dependencies]
+blake3.workspace = true
+ciborium.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+hegeltest.workspace = true
+serde_json.workspace = true

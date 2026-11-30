@@ -1,0 +1,407 @@
+//! Replica identity, causal dots, interval-compressed causal contexts, and
+//! hybrid logical clocks (HLC).
+//!
+//! Causality and deduplication depend strictly on `(ReplicaId, counter)` dots
+//! persisted on disk — never on wall clocks. `Hlc` is used only for human-intent
+//! tie-breaking ("later edit wins").
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+use serde::{Deserialize, Serialize};
+
+/// Stable 128-bit identity of one device/replica, persisted separately from
+/// pairing authentication tokens so re-pairing preserves causal history.
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct ReplicaId(pub [u8; 16]);
+
+impl ReplicaId {
+    /// Generates a fresh random RFC 4122 v4 replica id.
+    pub fn random() -> Self {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Self(bytes)
+    }
+
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ReplicaId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ReplicaId({self})")
+    }
+}
+
+impl fmt::Display for ReplicaId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let b = &self.0;
+        write!(
+            f,
+            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            b[0],
+            b[1],
+            b[2],
+            b[3],
+            b[4],
+            b[5],
+            b[6],
+            b[7],
+            b[8],
+            b[9],
+            b[10],
+            b[11],
+            b[12],
+            b[13],
+            b[14],
+            b[15]
+        )
+    }
+}
+
+/// One causal event produced by `replica` at strictly monotonic `counter >= 1`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+pub struct Dot {
+    pub replica: ReplicaId,
+    pub counter: u64,
+}
+
+impl Dot {
+    pub const fn new(replica: ReplicaId, counter: u64) -> Self {
+        Self { replica, counter }
+    }
+}
+
+/// Interval-compressed causal context: maps each [`ReplicaId`] to sorted,
+/// disjoint, non-adjacent inclusive counter intervals `(start, end)` with
+/// `1 <= start <= end`.
+///
+/// Why intervals instead of `(version_vector, cloud)`:
+/// - Contiguous `1..=1_000_000` takes 16 bytes (one interval `(1, 1_000_000)`).
+/// - Punching out a live-in-both dot `(r, 5)` during optimal join-decomposition
+///   delta extraction (`Causal::delta_since`) splits into just two intervals
+///   `[(1, 4), (6, 1_000_000)]` (32 bytes) instead of expanding 999,995 cloud
+///   dots!
+/// - Always canonical: two contexts representing the same set of dots are
+///   structurally equal (`==`) and produce identical canonical CBOR & BLAKE3
+///   hashes.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub struct DotContext {
+    pub intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
+}
+
+impl DotContext {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.intervals.is_empty()
+    }
+
+    /// Returns whether `dot` is contained in this causal context (`O(log I)`).
+    pub fn contains(&self, dot: Dot) -> bool {
+        if dot.counter == 0 {
+            return false;
+        }
+        let Some(ranges) = self.intervals.get(&dot.replica) else {
+            return false;
+        };
+        let pos = ranges.partition_point(|&(_, end)| end < dot.counter);
+        ranges
+            .get(pos)
+            .is_some_and(|&(start, end)| start <= dot.counter && dot.counter <= end)
+    }
+
+    /// Returns the contiguous frontier starting at `1` for `replica` (`0` if
+    /// unseen or if counter `1` is missing).
+    pub fn contiguous(&self, replica: ReplicaId) -> u64 {
+        self.intervals
+            .get(&replica)
+            .and_then(|ranges| ranges.first())
+            .filter(|&&(start, _)| start == 1)
+            .map_or(0, |&(_, end)| end)
+    }
+
+    /// Returns the highest counter present for `replica` (`0` if unseen).
+    pub fn max_counter(&self, replica: ReplicaId) -> u64 {
+        self.intervals
+            .get(&replica)
+            .and_then(|ranges| ranges.last())
+            .map_or(0, |&(_, end)| end)
+    }
+
+    /// Allocates and records the next monotonic dot for `replica`.
+    pub fn next_dot(&mut self, replica: ReplicaId) -> Dot {
+        let counter = self
+            .max_counter(replica)
+            .checked_add(1)
+            .expect("replica dot counter overflow");
+        let dot = Dot::new(replica, counter);
+        self.insert(dot);
+        dot
+    }
+
+    /// Records `dot` and coalesces adjacent intervals.
+    pub fn insert(&mut self, dot: Dot) {
+        if dot.counter == 0 {
+            return;
+        }
+        let ranges = self.intervals.entry(dot.replica).or_default();
+        insert_interval(ranges, (dot.counter, dot.counter));
+    }
+
+    /// Removes `dot` from this context by splitting its containing interval
+    /// (`O(log I)`), keeping all other counters compressed.
+    pub fn remove(&mut self, dot: Dot) {
+        if dot.counter == 0 {
+            return;
+        }
+        let Some(ranges) = self.intervals.get_mut(&dot.replica) else {
+            return;
+        };
+        let pos = ranges.partition_point(|&(_, end)| end < dot.counter);
+        let Some(&(start, end)) = ranges.get(pos) else {
+            return;
+        };
+        if dot.counter < start || dot.counter > end {
+            return;
+        }
+        match (start == dot.counter, end == dot.counter) {
+            (true, true) => {
+                ranges.remove(pos);
+            }
+            (true, false) => {
+                ranges[pos] = (start + 1, end);
+            }
+            (false, true) => {
+                ranges[pos] = (start, end - 1);
+            }
+            (false, false) => {
+                ranges[pos] = (start, dot.counter - 1);
+                ranges.insert(pos + 1, (dot.counter + 1, end));
+            }
+        }
+        if ranges.is_empty() {
+            self.intervals.remove(&dot.replica);
+        }
+    }
+
+    /// Joins `other` into `self` (canonical interval union).
+    pub fn join(&mut self, other: &DotContext) {
+        for (&replica, other_ranges) in &other.intervals {
+            if other_ranges.is_empty() {
+                continue;
+            }
+            match self.intervals.get_mut(&replica) {
+                Some(self_ranges) => {
+                    *self_ranges = merge_intervals(self_ranges, other_ranges);
+                }
+                None => {
+                    self.intervals.insert(replica, other_ranges.clone());
+                }
+            }
+        }
+    }
+
+    /// Returns whether every dot in `self` is also contained in `other`.
+    pub fn is_subset_of(&self, other: &DotContext) -> bool {
+        for (&replica, self_ranges) in &self.intervals {
+            let Some(other_ranges) = other.intervals.get(&replica) else {
+                return false;
+            };
+            let mut j = 0;
+            for &(s_start, s_end) in self_ranges {
+                while j < other_ranges.len() && other_ranges[j].1 < s_start {
+                    j += 1;
+                }
+                if j >= other_ranges.len()
+                    || other_ranges[j].0 > s_start
+                    || other_ranges[j].1 < s_end
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Returns all distinct replicas present in this context.
+    pub fn replicas(&self) -> BTreeSet<ReplicaId> {
+        self.intervals.keys().copied().collect()
+    }
+}
+
+fn insert_interval(ranges: &mut Vec<(u64, u64)>, new: (u64, u64)) {
+    let mut merged = vec![new];
+    let out = merge_intervals(ranges, &merged);
+    merged.clear();
+    *ranges = out;
+}
+
+fn merge_intervals(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let next = match (a.get(i), b.get(j)) {
+            (Some(&x), Some(&y)) => {
+                if x.0 <= y.0 {
+                    i += 1;
+                    x
+                } else {
+                    j += 1;
+                    y
+                }
+            }
+            (Some(&x), None) => {
+                i += 1;
+                x
+            }
+            (None, Some(&y)) => {
+                j += 1;
+                y
+            }
+            (None, None) => break,
+        };
+        if next.0 == 0 || next.0 > next.1 {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && next.0 <= last.1.saturating_add(1)
+        {
+            if next.1 > last.1 {
+                last.1 = next.1;
+            }
+        } else {
+            out.push(next);
+        }
+    }
+    out
+}
+
+/// Hybrid Logical Clock timestamp: `(millis, logical, replica)`.
+///
+/// Field ordering matches total order: larger wall milliseconds win; ties break
+/// by logical counter, then deterministically by `ReplicaId`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+pub struct Hlc {
+    pub millis: u64,
+    pub logical: u32,
+    pub replica: ReplicaId,
+}
+
+impl Hlc {
+    pub const fn new(millis: u64, logical: u32, replica: ReplicaId) -> Self {
+        Self {
+            millis,
+            logical,
+            replica,
+        }
+    }
+}
+
+/// Monotonic HLC generator for one replica.
+///
+/// Even if the host OS wall clock jumps backwards arbitrarily, every `tick`
+/// and `receive` produces a stamp strictly greater than both its previous
+/// stamp and any remote stamp received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HlcClock {
+    last: Hlc,
+}
+
+impl HlcClock {
+    pub const fn new(replica: ReplicaId) -> Self {
+        Self {
+            last: Hlc::new(0, 0, replica),
+        }
+    }
+
+    pub const fn from_last(last: Hlc) -> Self {
+        Self { last }
+    }
+
+    pub const fn last(&self) -> Hlc {
+        self.last
+    }
+
+    pub const fn replica(&self) -> ReplicaId {
+        self.last.replica
+    }
+
+    /// Generates a fresh local stamp strictly greater than `self.last()`.
+    pub fn tick(&mut self, wall_millis: u64) -> Hlc {
+        let replica = self.last.replica;
+        let next = if wall_millis > self.last.millis {
+            Hlc::new(wall_millis, 0, replica)
+        } else if let Some(logical) = self.last.logical.checked_add(1) {
+            Hlc::new(self.last.millis, logical, replica)
+        } else {
+            Hlc::new(self.last.millis.saturating_add(1), 0, replica)
+        };
+        self.last = next;
+        next
+    }
+
+    /// Advances the local clock past both `self.last()` and `remote`.
+    pub fn receive(&mut self, remote: Hlc, wall_millis: u64) -> Hlc {
+        let replica = self.last.replica;
+        let max_millis = wall_millis.max(self.last.millis).max(remote.millis);
+        let next =
+            if max_millis > self.last.millis && max_millis > remote.millis {
+                Hlc::new(max_millis, 0, replica)
+            } else {
+                let max_logical = match (
+                    max_millis == self.last.millis,
+                    max_millis == remote.millis,
+                ) {
+                    (true, true) => self.last.logical.max(remote.logical),
+                    (true, false) => self.last.logical,
+                    (false, true) => remote.logical,
+                    (false, false) => 0,
+                };
+                if let Some(logical) = max_logical.checked_add(1) {
+                    Hlc::new(max_millis, logical, replica)
+                } else {
+                    Hlc::new(max_millis.saturating_add(1), 0, replica)
+                }
+            };
+        self.last = next;
+        next
+    }
+}

@@ -126,6 +126,10 @@ unicode-normalization = "0.1.25"
 turmoil = "0.7.2"
 uuid = { version = "1.26.1", features = ["v7"] }
 webpki-roots = "1.0.9"
+# heiko-crdt: BLAKE3 Merkle trees (with hazmat subtree CVs) and RFC 8949
+# deterministic binary CBOR for wire and persisted phone replica state.
+blake3 = "1.8.8"
+ciborium = "0.2.2"
 # heiko-remote: the host's self-signed certificate, its fingerprint, and
 # the random pairing secrets and device tokens.
 rcgen = { version = "0.14", default-features = false, features = [
