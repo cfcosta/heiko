@@ -21,8 +21,10 @@
 //! sets for itself (its terminal's) passes. A command dies with heiko.
 
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 use async_trait::async_trait;
@@ -159,23 +161,60 @@ pub fn check(bwrap: &Path) -> Result<(), String> {
     })
 }
 
+type BwrapCache = Mutex<HashMap<Option<OsString>, Result<PathBuf, String>>>;
+
+fn usable_bwrap_cache() -> &'static BwrapCache {
+    static CACHE: OnceLock<BwrapCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// The `bwrap` an agent's commands run in: the first on `PATH`, if it
 /// can make a sandbox here ([`check`]). If not, why.
+///
+/// The probe result is cached process-wide per `PATH` so repeated host
+/// starts do not fork/exec `bwrap ... true` each time.
 pub fn usable_bwrap() -> Result<PathBuf, String> {
-    let bwrap = find_bwrap()
-        .ok_or_else(|| "bwrap (bubblewrap) is not installed".to_owned())?;
-    check(&bwrap)?;
-    Ok(bwrap)
+    let key = std::env::var_os("PATH");
+    if let Some(cached) = usable_bwrap_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return cached;
+    }
+    let result = match find_bwrap() {
+        Some(bwrap) => check(&bwrap).map(|()| bwrap),
+        None => Err("bwrap (bubblewrap) is not installed".to_owned()),
+    };
+    usable_bwrap_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, result.clone());
+    result
 }
 
 /// Async counterpart to [`usable_bwrap`], probing `PATH` with `tokio::fs`
 /// and running `bwrap` with `tokio::process::Command`.
 pub async fn usable_bwrap_async() -> Result<PathBuf, String> {
-    let bwrap = find_bwrap_async()
-        .await
-        .ok_or_else(|| "bwrap (bubblewrap) is not installed".to_owned())?;
-    check_async(&bwrap).await?;
-    Ok(bwrap)
+    let key = std::env::var_os("PATH");
+    if let Some(cached) = usable_bwrap_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return cached;
+    }
+    let result = match find_bwrap_async().await {
+        Some(bwrap) => check_async(&bwrap).await.map(|()| bwrap),
+        None => Err("bwrap (bubblewrap) is not installed".to_owned()),
+    };
+    usable_bwrap_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, result.clone());
+    result
 }
 
 async fn find_bwrap_async() -> Option<PathBuf> {
