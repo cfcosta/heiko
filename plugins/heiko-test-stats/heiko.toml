@@ -1,0 +1,4 @@
+name = "heiko-test-stats"
+version = "0.1.0"
+description = "Extracts pass/total test counts from command output for branch compare cards"
+entry = "src/plugin.luau"

@@ -97,6 +97,7 @@ pub fn point(name: &str) -> Option<Luau> {
         (PICKER_AUTO.name, "picker_auto"),
         (USER_MESSAGE.name, "messages"),
         (CARD_BODY.name, "calls"),
+        (CARD_STAT.name, "calls.stat"),
         (COMPOSER.name, "composer"),
         (PANE.name, "pane"),
         (COMPOSER_HINT.name, "repo_data.composer"),
@@ -107,7 +108,6 @@ pub fn point(name: &str) -> Option<Luau> {
     let outside = "drawn outside any run, where a Luau plugin has no view; \
                    its place there is its sidebar entry (`nav`)";
     let excluded = [
-        (CARD_STAT.name, "a tool's `step` gives its whole line"),
         (
             REPO_KIND.name,
             "heiko-luau-plugins' own: the plugins repository",

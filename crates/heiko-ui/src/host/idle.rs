@@ -5,23 +5,13 @@
 //! the chat from cache, and the person's next message starts from it
 //! instead of resending everything uncached.
 
-use std::time::Duration;
-
 use heiko_agent::agent::Compacted;
 use heiko_ai::{responses::request::Settings, ws::io::driver::CacheLapse};
+use heiko_ui_plugin::compaction::{COMPACTION, IdlePolicy};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-
-/// When, between the last request and the lapse, an idle chat is
-/// compacted: Claude Code's default.
-const FIRE_AT: f64 = 0.9;
-
-/// How late a timer may fire and still compact: past it, the cache may
-/// have lapsed, and compacting would resend the chat uncached (Claude
-/// Code's).
-const LATE: Duration = Duration::from_secs(60);
 
 /// What the host knows of a chat between its turns, to compact it while
 /// it is idle.
@@ -40,22 +30,26 @@ pub(super) struct Idle {
     compacting: Option<(CancellationToken, Arc<tokio::sync::Mutex<()>>)>,
 }
 
-/// When to compact an idle chat whose cache lapses as `lapse` says:
-/// [`FIRE_AT`] of the way from its last request to the lapse.
-pub fn fire_at(lapse: &CacheLapse) -> Instant {
+/// When to compact an idle chat whose cache lapses as `lapse` says,
+/// under `policy`.
+pub fn fire_at_with(lapse: &CacheLapse, policy: IdlePolicy) -> Instant {
     lapse.last_used
         + lapse
             .at
             .saturating_duration_since(lapse.last_used)
-            .mul_f64(FIRE_AT)
+            .mul_f64(policy.fire_fraction())
+}
+
+/// When to compact an idle chat whose cache lapses as `lapse` says,
+/// under the default [`IdlePolicy`].
+pub fn fire_at(lapse: &CacheLapse) -> Instant {
+    fire_at_with(lapse, IdlePolicy::default())
 }
 
 /// Whether a chat whose last request held `tokens`, on a model with
-/// `window`, is worth compacting while idle: half the window. A smaller
-/// one costs little to resend, and would soon lose to a summary what
-/// the person comes back for.
+/// `window`, is worth compacting while idle under the default [`IdlePolicy`].
 pub fn worth_compacting(tokens: u64, window: u64) -> bool {
-    tokens >= window / 2
+    IdlePolicy::default().worth_compacting(tokens, window)
 }
 
 /// Maximum idle-compaction tracking entries retained in memory at once.
@@ -116,13 +110,14 @@ impl Host {
         };
         let (host, run) = (Arc::downgrade(self), run.clone());
         self.runtime.spawn(async move {
-            let fire = {
+            let (fire, policy) = {
                 let Some(host) = host.upgrade() else {
                     return;
                 };
                 host.settle(&run).await;
-                match host.idle_lapse(&run, generation).await {
-                    Some(lapse) => fire_at(&lapse),
+                let policy = host.idle_policy();
+                match host.idle_lapse(&run, generation, policy).await {
+                    Some(lapse) => (fire_at_with(&lapse, policy), policy),
                     None => return,
                 }
             };
@@ -132,10 +127,13 @@ impl Host {
                 return;
             };
             // Its cache must still be there, the chat idle since.
-            let Some(lapse) = host.idle_lapse(&run, generation).await else {
+            let Some(lapse) = host.idle_lapse(&run, generation, policy).await
+            else {
                 return;
             };
-            if Instant::now() > fire + LATE || Instant::now() >= lapse.at {
+            if Instant::now() > fire + policy.late()
+                || Instant::now() >= lapse.at
+            {
                 return;
             }
             if let Err(error) =
@@ -148,6 +146,17 @@ impl Host {
         });
     }
 
+    /// Idle compaction timing and size policy from the active
+    /// `heiko.compaction` slot, falling back to [`IdlePolicy::default`].
+    fn idle_policy(&self) -> IdlePolicy {
+        self.slots
+            .lock()
+            .expect("not poisoned")
+            .get(&COMPACTION)
+            .map(|c| c.idle())
+            .unwrap_or_default()
+    }
+
     /// When `run`'s cache lapses, while the watch set at `generation` is
     /// the latest, the chat is idle, still takes messages, and is worth
     /// compacting. `None` otherwise.
@@ -155,13 +164,14 @@ impl Host {
         &self,
         run: &RunId,
         generation: u64,
+        policy: IdlePolicy,
     ) -> Option<CacheLapse> {
         let worth = {
             let idle = self.idle.lock().expect("not poisoned");
             let entry = idle.get(run)?;
             let window = find(&entry.request.as_ref()?.model)?.context_window;
             entry.generation == generation
-                && worth_compacting(entry.tokens, window)
+                && policy.worth_compacting(entry.tokens, window)
         };
         if !worth
             || self.is_running(run)

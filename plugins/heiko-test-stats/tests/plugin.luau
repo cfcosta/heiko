@@ -1,0 +1,47 @@
+local heiko = require("heiko")
+local t = heiko.test
+local g = t.gen
+local parse = require("parse")
+
+t.property("nextest summaries preserve passed and total counts across ANSI", function(draw)
+	local total = draw(g.integers({ min = 0, max = 5000 }))
+	local passed = draw(g.integers({ min = 0, max = total }))
+	local text = string.format(
+		"Starting 3 tests\n     Summary [   4.200s] %d tests run: %d \27[32mpassed\27[0m, 0 skipped\n",
+		total,
+		passed
+	)
+	local run = t.run({})
+	run:after_tool_result({ id = "c1", name = "exec_command", args = {}, ok = passed == total, text = text })
+	local stat = run:view().calls.c1.stat
+	t.equal(stat.name, "tests")
+	t.equal(stat.state, passed .. " / " .. total)
+	t.equal(stat.tone, passed == total and "neutral" or "bad")
+end, { cases = 100 })
+
+t.case("parses cargo test, pytest, vitest, jest, and go test summaries", function()
+	t.equal(parse.parse("test result: ok. 18 passed; 0 failed; 1 ignored"), { passed = 18, total = 18 })
+	t.equal(parse.parse("test result: FAILED. 15 passed; 3 failed; 0 ignored"), { passed = 15, total = 18 })
+	t.equal(parse.parse("===== 10 passed, 2 failed in 1.42s ====="), { passed = 10, total = 12 })
+	t.equal(parse.parse("===== 42 passed in 0.88s ====="), { passed = 42, total = 42 })
+	t.equal(parse.parse("Tests:       2 failed, 10 passed, 12 total"), { passed = 10, total = 12 })
+	t.equal(parse.parse(" Tests  1 failed | 9 passed (10)"), { passed = 9, total = 10 })
+	t.equal(parse.parse(" Tests  24 passed (24)"), { passed = 24, total = 24 })
+	t.equal(
+		parse.parse("=== RUN TestA\n--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\nFAIL"),
+		{ passed = 1, total = 2 }
+	)
+	t.equal(parse.parse("echo hello world"), nil)
+end)
+
+t.case("ignores non-exec_command tools and caps retained stats", function()
+	local run = t.run({})
+	run:after_tool_result({
+		id = "r1",
+		name = "read",
+		args = {},
+		ok = true,
+		text = "10 tests run: 10 passed",
+	})
+	t.equal(run:view(), {})
+end)

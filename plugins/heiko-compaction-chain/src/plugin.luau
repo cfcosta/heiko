@@ -7,5 +7,10 @@ return heiko.plugin({
 	fills = { "heiko.compaction" },
 	compaction = {
 		rewriters = { "heiko-fast-compaction", "heiko-tree-compaction", "heiko-compaction" },
+		idle = {
+			fire_at = 0.9,
+			late_secs = 60,
+			min_window_fraction = 0.5,
+		},
 	},
 })

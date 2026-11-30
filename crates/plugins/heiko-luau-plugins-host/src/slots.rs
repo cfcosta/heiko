@@ -730,6 +730,14 @@ impl Compaction for LuauCompaction {
         }
         rewriters
     }
+
+    fn idle(&self) -> heiko_ui_plugin::compaction::IdlePolicy {
+        self.0
+            .filler_now(heiko_ui_plugin::compaction::COMPACTION.name())
+            .and_then(|active| active.loaded.declaration.compaction)
+            .map(|fill| fill.idle)
+            .unwrap_or_default()
+    }
 }
 
 /// `heiko.forge` from the active plugin that fills it. What the forge is

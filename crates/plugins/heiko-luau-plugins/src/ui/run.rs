@@ -185,6 +185,36 @@ pub(super) fn on_card(state: &State, call_id: &str, place: &str) -> Option<Node>
     }
 }
 
+/// What the first plugin by name whose view gives `calls[call_id].stat`
+/// says of a card (`CARD_STAT`): `{ name, state, tone }`.
+pub(super) fn card_stat(
+    state: &State,
+    call_id: &str,
+) -> Option<heiko_ui_plugin::PluginStatus> {
+    state
+        .plugins
+        .values()
+        .filter(|plugin| plugin.off.is_none())
+        .find_map(|plugin| {
+            let stat = plugin
+                .view
+                .get("calls")?
+                .get(call_id)?
+                .get("stat")
+                .filter(|v| !v.is_null())?;
+            let name = stat.get("name")?.as_str()?.to_owned();
+            let state = stat.get("state")?.as_str()?.to_owned();
+            let tone = match stat.get("tone").and_then(Value::as_str) {
+                Some("good") => heiko_ui_data::theme::Tone::Good,
+                Some("warn") => heiko_ui_data::theme::Tone::Warn,
+                Some("bad" | "danger") => heiko_ui_data::theme::Tone::Danger,
+                Some("info") => heiko_ui_data::theme::Tone::Info,
+                _ => heiko_ui_data::theme::Tone::Quiet,
+            };
+            Some(heiko_ui_plugin::PluginStatus { name, state, tone })
+        })
+}
+
 /// How a person's message `text` draws, from the first plugin whose
 /// view has it among its `messages`: the piece it gave, which an empty
 /// stack makes nothing at all.

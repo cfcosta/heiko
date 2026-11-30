@@ -522,6 +522,9 @@ impl UiPlugin for LuauPluginsUi {
             .contribute(points::CARD_BODY, |at: &AtCard, view| {
                 on_card(view.state?, &at.call_id, "body")
             })
+            .contribute(points::CARD_STAT, |at: &AtCard, view| {
+                run::card_stat(view.state?, &at.call_id)
+            })
             // A built-in's step of first-run setup and its section of the
             // Models screen, drawn of what its `app` keeps (gap E).
             .contribute(points::MODELS, |_: &AtApp, view| {

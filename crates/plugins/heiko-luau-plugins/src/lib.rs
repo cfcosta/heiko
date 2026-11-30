@@ -513,11 +513,13 @@ pub struct ForgeFill {
 }
 
 /// What a plugin that fills `heiko.compaction` says: the plugins whose
-/// rewrites run, besides the Luau plugins' own.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// rewrites run, besides the Luau plugins' own, plus idle compaction policy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CompactionFill {
     #[serde(default)]
     pub rewriters: Vec<String>,
+    #[serde(default)]
+    pub idle: heiko_ui_plugin::compaction::IdlePolicy,
 }
 
 /// What a plugin declares, read without running its hooks.

@@ -7,7 +7,6 @@
 )]
 
 use hegel::generators as gs;
-use heiko_agent::tool::RunId;
 use heiko_tools::{
     artifact_grant::ArtifactRecord,
     ui::{
@@ -18,19 +17,13 @@ use heiko_tools::{
         diff_of,
         output_lines,
         term::TermOutput,
-        tests_stat,
     },
 };
-use heiko_ui_data::{
-    diff::{DiffKind, DiffLine},
-    theme::Tone,
-};
+use heiko_ui_data::diff::{DiffKind, DiffLine};
 use heiko_ui_plugin::{
     CallData,
     CallResult,
     Fold,
-    RunInfo,
-    points::AtCard,
     testing::FakeRun,
 };
 use serde_json::json;
@@ -69,50 +62,6 @@ fn only_a_successful_result_with_a_diff_reads_one() {
         None
     );
     assert_eq!(diff_of(&CallData::default()), None);
-}
-
-/// A test run's summary in an ended command's output gives the compare
-/// screen its tests: the counts, failing when fewer passed than ran.
-/// Another tool's card, or a command still going, gives none.
-#[hegel::test(test_cases = 200)]
-fn a_test_summary_gives_the_branch_its_counts(tc: hegel::TestCase) {
-    let total = tc.draw(gs::integers::<u32>().max_value(5_000));
-    let passed = tc.draw(gs::integers::<u32>().max_value(total));
-    let text = format!(
-        "Starting 3 tests\n     Summary [   4.200s] {total} tests run: \
-         {passed} \u{1b}[32mpassed\u{1b}[0m, 0 skipped\n"
-    );
-    let at = |tool: &str, ended: bool| AtCard {
-        run: RunInfo {
-            id: RunId("r".into()),
-            repo: "heiko".into(),
-            live: false,
-            title: "t".into(),
-            answer: None,
-            context: 0,
-            window: None,
-        },
-        call_id: "c1".into(),
-        tool: tool.into(),
-        keys: Vec::new(),
-        data: std::sync::Arc::new(CallData {
-            result: ended.then(|| CallResult {
-                text: text.clone(),
-                details: None,
-                error: false,
-            }),
-            partial: Some(text.clone()),
-            ..CallData::default()
-        }),
-        summary: String::new(),
-        cut: None,
-    };
-    let stat = tests_stat(&at("exec_command", true)).expect("a stat");
-    assert_eq!(stat.name, "tests");
-    assert_eq!(stat.state, format!("{passed} / {total}"));
-    assert_eq!(stat.tone == Tone::Danger, passed != total);
-    assert_eq!(tests_stat(&at("exec_command", false)), None);
-    assert_eq!(tests_stat(&at("read", true)), None);
 }
 
 /// A command's lines are its result's once it ends, else what it has

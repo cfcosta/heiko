@@ -20,6 +20,7 @@ plugins = [
   "heiko-agents-policy",
   "heiko-memory",
   "heiko-notify",
+  "heiko-test-stats",
   "heiko-fast-compaction",
   "heiko-tree-compaction",
   "heiko-compaction",

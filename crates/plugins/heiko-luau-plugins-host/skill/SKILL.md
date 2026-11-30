@@ -245,9 +245,11 @@ order, json }`, `json` the arguments as the model wrote them; a
     (`{ repo, title, body, head, base, draft, reviewers }`, answering
     `{ number, url }`) and `checks` (`{ repo, head }`, answering
     `"running"`, `"passed"`, `"failed"` or `"none"`).
-  - `heiko.compaction`: which plugins' rewrites run. The Luau plugins'
-    own always do; the `compaction` table's `rewriters` names the
-    others, plugins of heiko's own.
+  - `heiko.compaction`: which plugins' rewrites run and idle compaction
+    policy. The Luau plugins' own always do; the `compaction` table's
+    `rewriters` names the others, plugins of heiko's own, and `idle`
+    sets `{ fire_at, late_secs, min_window_fraction }` for idle
+    cache-save compaction.
   - `heiko.pr-draft`: `pr_draft` composes a pull request draft (`{ head,
     title, body, summary, tests, draft, keep_pushing }`) from `{ repo,
     base, run_id, run_title, slug, prompt, answer, turns, changed,
@@ -732,12 +734,13 @@ await. What it returns goes in these places:
   under its title in the sidebar; `tone` is `"good"`, `"warn"` or
   `"bad"`, `icon` one of the interface's icons, and `phone_line` the
   line on a phone, when it differs.
-- `calls`: `{ [call_id] = { subject?, receipt?, action?, waits?, line?, badge?, body?, mark?, reason?, dropped?, cut? } }`,
+- `calls`: `{ [call_id] = { subject?, receipt?, action?, waits?, line?, badge?, body?, stat?, mark?, reason?, dropped?, cut? } }`,
   what a view says of a call, live. On its own tool's call, `subject`,
   `receipt` and `action` replace its step's (`action = false` takes the
   step's away), and `line = false` leaves the call no line. On any
-  call, `badge` sits beside its line and `body` under it, such as why a
-  check flagged or blocked the call. `mark =
+  call, `badge` sits beside its line, `body` under it, and `calls.stat`
+  (`{ name, state, tone? }`) supplies a summary stat for the branch
+  compare screen (such as test pass/total counts). `mark =
 "blocked"` (with the `reason` the model got) or `"flagged"` marks the
   card so, as the phone and the run's review list show it. `dropped =
 "result"` or `"call"` shows that a rewrite cut its result or dropped

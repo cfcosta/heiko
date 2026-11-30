@@ -1449,6 +1449,7 @@ function heiko._describe(plugin)
 		fills = plugin.fills or array({}),
 		compaction = plugin.compaction and {
 			rewriters = plugin.compaction.rewriters or array({}),
+			idle = plugin.compaction.idle or nil,
 		} or json.null,
 		forge = plugin.forge and heiko._forge(plugin.forge) or json.null,
 		nav = plugin.nav and {
