@@ -36,8 +36,33 @@ pub(crate) const NAMES: [&str; 6] = [
     "module_promote",
 ];
 
+#[derive(Clone, Copy)]
+enum Kind {
+    Define,
+    List,
+    Inspect,
+    Select,
+    Test,
+    Promote,
+}
+
+impl Kind {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "module_define" => Self::Define,
+            "module_list" => Self::List,
+            "module_inspect" => Self::Inspect,
+            "module_select" => Self::Select,
+            "module_test" => Self::Test,
+            "module_promote" => Self::Promote,
+            _ => unreachable!("only reserved module tool names are constructed"),
+        }
+    }
+}
+
 pub(crate) struct ModuleTool {
     name: &'static str,
+    kind: Kind,
     description: &'static str,
     parameters: Value,
     output_schema: Value,
@@ -53,8 +78,9 @@ impl ModuleTool {
         test_slots: Arc<tokio::sync::Semaphore>,
         repository: Option<(String, String)>,
     ) -> Self {
-        let (description, parameters, output_schema) = match name {
-            "module_define" => (
+        let kind = Kind::from_name(name);
+        let (description, parameters, output_schema) = match kind {
+            Kind::Define => (
                 "Compile and register a Luau module definition, then select its content version. Does not execute source or run tests.",
                 json!({"type":"object","properties":{
                     "name":{"type":"string","description":"ASCII module identifier."},
@@ -64,12 +90,12 @@ impl ModuleTool {
                 },"required":["name","source"],"additionalProperties":false}),
                 metadata_schema(),
             ),
-            "module_list" => (
+            Kind::List => (
                 "List selected module versions and metadata, without source.",
                 empty_schema(),
                 json!({"type":"array","items":metadata_schema()}),
             ),
-            "module_inspect" => (
+            Kind::Inspect => (
                 "Inspect a module definition and its source by selected or exact version.",
                 json!({"type":"object","properties":{
                     "name":{"type":"string"},"version":{"type":"string"}
@@ -81,14 +107,14 @@ impl ModuleTool {
                     "tests":{"type":"array","items":{"type":"object"}}
                 },"required":["name","version","source","signatures","dependencies","tests"],"additionalProperties":false}),
             ),
-            "module_select" => (
+            Kind::Select => (
                 "Select a registered version of a module; older versions remain available for rollback.",
                 json!({"type":"object","properties":{
                     "name":{"type":"string"},"version":{"type":"string"}
                 },"required":["name","version"],"additionalProperties":false}),
                 metadata_schema(),
             ),
-            "module_test" => (
+            Kind::Test => (
                 "Run assertions against a registered scratch module version in a fresh isolated VM. Exact repository dependencies are available; only supplied ordered fake calls are available. The report is saved on the scratch version.",
                 json!({"type":"object","properties":{
                     "name":{"type":"string"},"version":{"type":"string"},
@@ -104,17 +130,15 @@ impl ModuleTool {
                     "error_truncated":{"type":"boolean"}
                 },"required":["name","version","passed","output","output_truncated","calls","error","error_truncated"],"additionalProperties":false}),
             ),
-            "module_promote" => (
+            Kind::Promote => (
                 "Request trusted approval of one exact scratch version and its dependency closure. Creates a durable pending request; it does not activate a repository alias.",
                 json!({"type":"object","properties":{"name":{"type":"string"},"version":{"type":"string"}},"required":["name","version"],"additionalProperties":false}),
                 json!({"type":"object","properties":{"request_id":{"type":"string"},"name":{"type":"string"},"version":{"type":"string"},"status":{"type":"string","enum":["pending"]}},"required":["request_id","name","version","status"],"additionalProperties":false}),
             ),
-            _ => {
-                unreachable!("only reserved module tool names are constructed")
-            }
         };
         Self {
             name,
+            kind,
             description,
             parameters,
             output_schema,
@@ -123,6 +147,44 @@ impl ModuleTool {
             repository,
         }
     }
+
+    async fn commit_module_record(
+        &self,
+        plugin: &PluginCtx,
+        cancel: &tokio_util::sync::CancellationToken,
+        cancel_msg: &'static str,
+        module_record: Record,
+    ) -> Result<Library, ToolError> {
+        let _guard = self.writes.lock().await;
+        let mut library = current(plugin).await?;
+        library.apply(&module_record).map_err(ToolError::from)?;
+        if cancel.is_cancelled() {
+            return Err(cancel_msg.into());
+        }
+        let record = store::Record::Module(module_record);
+        plugin.record(&record).await.map_err(ToolError::other)?;
+        plugin.report(serde_json::to_value(&record)?);
+        Ok(library)
+    }
+}
+
+fn optional_version(args: &Value) -> Result<Option<&str>, ToolError> {
+    args.get("version")
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| ToolError::from("module version must be a string"))
+        })
+        .transpose()
+}
+
+async fn compile_async(definition: &Definition) -> Result<(), ToolError> {
+    let name = definition.name().to_owned();
+    let version = definition.version().to_owned();
+    let source = definition.source().to_owned();
+    tokio::task::spawn_blocking(move || compile(&name, &version, &source))
+        .await
+        .map_err(|error| ToolError::from(error.to_string()))?
 }
 
 fn empty_schema() -> Value {
@@ -246,8 +308,8 @@ impl AgentTool for ModuleTool {
         if ctx.cancel.is_cancelled() {
             return Err("module call cancelled".into());
         }
-        match self.name {
-            "module_define" => {
+        match self.kind {
+            Kind::Define => {
                 let name = field(&args, "name")?.to_owned();
                 let source = field(&args, "source")?.to_owned();
                 let signatures = args
@@ -264,32 +326,19 @@ impl AgentTool for ModuleTool {
                 let definition =
                     Definition::new(name, source, signatures, dependencies)
                         .map_err(ToolError::from)?;
-                let compile_name = definition.name().to_owned();
-                let compile_version = definition.version().to_owned();
-                let compile_source = definition.source().to_owned();
-                tokio::task::spawn_blocking(move || {
-                    compile(&compile_name, &compile_version, &compile_source)
-                })
-                .await
-                .map_err(|error| ToolError::from(error.to_string()))??;
-                let record = store::Record::Module(Record::Define {
-                    definition: definition.clone(),
-                });
-                let _guard = self.writes.lock().await;
-                let mut library = current(plugin).await?;
-                library
-                    .apply(&Record::Define {
+                compile_async(&definition).await?;
+                self.commit_module_record(
+                    plugin,
+                    &ctx.cancel,
+                    "module call cancelled",
+                    Record::Define {
                         definition: definition.clone(),
-                    })
-                    .map_err(ToolError::from)?;
-                if ctx.cancel.is_cancelled() {
-                    return Err("module call cancelled".into());
-                }
-                plugin.record(&record).await.map_err(ToolError::other)?;
-                plugin.report(serde_json::to_value(&record)?);
+                    },
+                )
+                .await?;
                 Ok(output(metadata(&definition)))
             }
-            "module_list" => {
+            Kind::List => {
                 let (library, pin) = visible_modules(plugin).await?;
                 let mut selected = pin
                     .as_ref()
@@ -312,16 +361,11 @@ impl AgentTool for ModuleTool {
                     .collect::<Vec<_>>();
                 Ok(output(Value::Array(values)))
             }
-            "module_inspect" => {
+            Kind::Inspect => {
                 let (library, pin) = visible_modules(plugin).await?;
                 let name = field(&args, "name")?;
                 modules::validate_name(name).map_err(ToolError::from)?;
-                let version = args
-                    .get("version")
-                    .map(|value| {
-                        value.as_str().ok_or("module version must be a string")
-                    })
-                    .transpose()?;
+                let version = optional_version(&args)?;
                 let definition = modules::resolve_visible(
                     &library,
                     pin.as_ref(),
@@ -340,16 +384,10 @@ impl AgentTool for ModuleTool {
                     serde_json::to_value(library.tests(definition.version()))?;
                 Ok(output(value))
             }
-            "module_test" => {
+            Kind::Test => {
                 let name = field(&args, "name")?.to_owned();
                 let code = field(&args, "code")?.to_owned();
-                let version = args
-                    .get("version")
-                    .map(|value| {
-                        value.as_str().ok_or("module version must be a string")
-                    })
-                    .transpose()?
-                    .map(str::to_owned);
+                let version = optional_version(&args)?.map(str::to_owned);
                 let fixtures: Vec<ExpectedCall> = serde_json::from_value(
                     args.get("tools").cloned().unwrap_or_else(|| json!([])),
                 )
@@ -400,46 +438,36 @@ impl AgentTool for ModuleTool {
                     report.clone(),
                 )
                 .map_err(ToolError::from)?;
-                let record = store::Record::Module(Record::Test { test });
-                let _guard = self.writes.lock().await;
-                let mut latest = current(plugin).await?;
-                if let store::Record::Module(module_record) = &record {
-                    latest.apply(module_record).map_err(ToolError::from)?;
-                }
-                if ctx.cancel.is_cancelled() {
-                    return Err("module test cancelled".into());
-                }
-                plugin.record(&record).await.map_err(ToolError::other)?;
-                plugin.report(serde_json::to_value(&record)?);
+                self.commit_module_record(
+                    plugin,
+                    &ctx.cancel,
+                    "module test cancelled",
+                    Record::Test { test },
+                )
+                .await?;
                 Ok(output(serde_json::to_value(report)?))
             }
-            "module_select" => {
+            Kind::Select => {
                 let name = field(&args, "name")?.to_owned();
                 let version = field(&args, "version")?.to_owned();
-                let record = store::Record::Module(Record::Select {
-                    name: name.clone(),
-                    version: version.clone(),
-                });
-                let _guard = self.writes.lock().await;
-                let mut library = current(plugin).await?;
-                library
-                    .apply(&Record::Select {
-                        name: name.clone(),
-                        version: version.clone(),
-                    })
-                    .map_err(ToolError::from)?;
-                if ctx.cancel.is_cancelled() {
-                    return Err("module call cancelled".into());
-                }
-                plugin.record(&record).await.map_err(ToolError::other)?;
-                plugin.report(serde_json::to_value(&record)?);
+                let library = self
+                    .commit_module_record(
+                        plugin,
+                        &ctx.cancel,
+                        "module call cancelled",
+                        Record::Select {
+                            name: name.clone(),
+                            version: version.clone(),
+                        },
+                    )
+                    .await?;
                 Ok(output(metadata(definition(
                     &library,
                     &name,
                     Some(&version),
                 )?)))
             }
-            "module_promote" => {
+            Kind::Promote => {
                 let (scope, key) = self.repository.as_ref().ok_or(
                     "module promotion requires a configured repository",
                 )?;
@@ -450,14 +478,7 @@ impl AgentTool for ModuleTool {
                 let preview_scratch = modules::fold(&preview_records);
                 let preview_root =
                     definition(&preview_scratch, name, Some(version))?.clone();
-                let compile_name = preview_root.name().to_owned();
-                let compile_version = preview_root.version().to_owned();
-                let compile_source = preview_root.source().to_owned();
-                tokio::task::spawn_blocking(move || {
-                    compile(&compile_name, &compile_version, &compile_source)
-                })
-                .await
-                .map_err(|error| ToolError::from(error.to_string()))??;
+                compile_async(&preview_root).await?;
                 let _guard = self.writes.lock().await;
                 let records =
                     plugin.records().await.map_err(ToolError::other)?;
@@ -496,7 +517,6 @@ impl AgentTool for ModuleTool {
                 plugin.report(serde_json::to_value(&record)?);
                 Ok(output(result))
             }
-            _ => unreachable!(),
         }
     }
 }

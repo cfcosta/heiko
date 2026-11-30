@@ -92,6 +92,12 @@ impl HostHalf for CodemodeHost {
     }
 }
 
+fn is_promotion_request(body: &Value, request_id: &str) -> bool {
+    body.get("kind").and_then(Value::as_str) == Some("promotion")
+        && body.get("op").and_then(Value::as_str) == Some("requested")
+        && body.get("id").and_then(Value::as_str) == Some(request_id)
+}
+
 /// Decides a promotion request, under the repository's manifest lock.
 /// Acquires and mutates the file lock in `spawn_blocking`, while holding
 /// the `Send` lock file across async store reads and writes.
@@ -103,19 +109,15 @@ async fn approve_or_decline(
 ) -> Result<(), String> {
     use heiko_ui_plugin::{HOST_RECORD, HostRecord};
 
-    let host_records = cx
+    let own_hosts = cx
         .store
-        .plugin_entries_everywhere(HOST_RECORD)
+        .records(&run.0, HOST_RECORD)
         .await
         .map_err(|error| error.to_string())?;
-    let own_hosts: Vec<_> = host_records
-        .iter()
-        .filter(|(owner, _)| owner.as_str() == run.0.as_ref())
-        .collect();
     if own_hosts.len() != 1 {
         return Err("run has no unique persisted host record".into());
     }
-    let host: HostRecord = serde_json::from_str(&own_hosts[0].1)
+    let host: HostRecord = serde_json::from_str(&own_hosts[0])
         .map_err(|_| "run host record is malformed".to_owned())?;
     let repo = cx
         .repo(&host.repo)
@@ -158,11 +160,7 @@ async fn approve_or_decline(
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .filter(|(_, body)| {
-            body.get("kind").and_then(Value::as_str) == Some("promotion")
-                && body.get("op").and_then(Value::as_str) == Some("requested")
-                && body.get("id").and_then(Value::as_str) == Some(request_id)
-        })
+        .filter(|(_, body)| is_promotion_request(body, request_id))
         .collect::<Vec<_>>();
     if matching_requests.len() != 1
         || matching_requests[0].0.as_str() != run.0.as_ref()
@@ -173,11 +171,7 @@ async fn approve_or_decline(
     }
     let request_index = records
         .iter()
-        .position(|body| {
-            body.get("kind").and_then(Value::as_str) == Some("promotion")
-                && body.get("op").and_then(Value::as_str) == Some("requested")
-                && body.get("id").and_then(Value::as_str) == Some(request_id)
-        })
+        .position(|body| is_promotion_request(body, request_id))
         .ok_or("promotion request is missing from persisted run records")?;
     let at_request = &records[..=request_index];
     let pin = modules::pin_for_run(at_request, &run.0)?

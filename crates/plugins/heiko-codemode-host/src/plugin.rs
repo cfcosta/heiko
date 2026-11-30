@@ -369,84 +369,28 @@ impl AgentTool for InferTool {
             );
         };
         // A script asks the run's model: it cannot pick another.
-        let request = match InferRequest::parse(args).and_then(|request| {
+        let parsed = InferRequest::parse(args).and_then(|request| {
             match request.model {
                 Some(_) => Err("infer here asks the run's model; `model` \
                                 is not taken"
                     .to_owned()),
                 None => Ok(request),
             }
-        }) {
-            Ok(request) => request,
-            Err(error) => {
-                let started = inference_trace::Record::Started {
-                    trace_id: trace_id.clone(),
-                    owner: plugin.run.clone(),
-                    task: String::new(),
-                    context: Value::Null,
-                    schema: None,
-                    model: self.model.clone(),
-                    effort: self
-                        .reasoning
-                        .map(|effort| format!("{effort:?}").to_lowercase()),
-                };
-                if let Err(publish_error) =
-                    publish_inference(&plugin, started).await
-                {
-                    return self.output(
-                        Value::Null,
-                        &trace_id,
-                        Usage::default(),
-                        Some(format!(
-                            "inference trace {trace_id} could not start: {publish_error}; no provider attempt was made"
-                        )),
-                        false,
-                        true,
-                    );
-                }
-                let finished = inference_trace::Record::Finished {
-                    trace_id: trace_id.clone(),
-                    owner: plugin.run.clone(),
-                    complete: true,
-                    selected: None,
-                    raw_output: None,
-                    raw_output_truncated: false,
-                    error: Some(error.clone()),
-                    attempts: Vec::new(),
-                    total_usage: Usage::default(),
-                };
-                if let Err(publish_error) =
-                    publish_inference(&plugin, finished).await
-                {
-                    self.budget.block_incomplete();
-                    return self.output(
-                        Value::Null,
-                        &trace_id,
-                        Usage::default(),
-                        Some(format!(
-                            "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
-                        )),
-                        false,
-                        false,
-                    );
-                }
-                return self.output(
-                    Value::Null,
-                    &trace_id,
-                    Usage::default(),
-                    Some(error),
-                    false,
-                    true,
-                );
+        });
+        let output_limit =
+            parsed.is_ok() && plugin.supports_output_token_limit();
+        let (task, context, schema) = match &parsed {
+            Ok(req) => {
+                (req.task.clone(), req.context.clone(), req.schema.clone())
             }
+            Err(_) => (String::new(), Value::Null, None),
         };
-        let output_limit = plugin.supports_output_token_limit();
         let started = inference_trace::Record::Started {
             trace_id: trace_id.clone(),
             owner: plugin.run.clone(),
-            task: request.task.clone(),
-            context: request.context.clone(),
-            schema: request.schema.clone(),
+            task,
+            context,
+            schema,
             model: self.model.clone(),
             effort: self
                 .reasoning
@@ -468,103 +412,139 @@ impl AgentTool for InferTool {
             budget: self.budget.clone(),
             terminal_stored: false,
         };
-        let settings = Settings {
-            model: self.model.clone(),
-            instructions: Some(crate::inference::INSTRUCTIONS.into()),
-            tools: Vec::new(),
-            reasoning: request.effort.or(self.reasoning),
-            text_format: request.text_format(),
-            max_output_tokens: output_limit.then_some(2048),
-            ..Settings::default()
-        };
-        let input = [Message::User(UserMessage {
-            content: UserContent::Text(request.input_text()),
-            timestamp: plugin.now(),
-        })];
-        let attempts = Arc::new(Mutex::new(Vec::new()));
-        let reservations = Arc::new(Mutex::new(Vec::new()));
-        let observer = InferObserver {
-            budget: self.budget.clone(),
-            plugin: plugin.clone(),
-            trace_id: trace_id.clone(),
-            attempts: attempts.clone(),
-            reservations: reservations.clone(),
-            updates: ctx.updates.clone(),
-        };
-        let response = tokio::select! {
-            biased;
-            _ = ctx.cancel.cancelled() => Err("inference cancelled".to_owned()),
-            _ = tokio::time::sleep_until(self.budget.deadline()) => Err("inference deadline reached".to_owned()),
-            answer = plugin.ask_observed(settings, &input, &observer) => answer.map_err(|error| error.to_string()),
-        };
-        let mut attempts = attempts.lock().unwrap().clone();
-        let reservations = reservations.lock().unwrap().clone();
-        for number in reservations {
-            if !attempts.iter().any(|attempt| attempt.number == number) {
-                attempts.push(Attempt {
-                    number,
-                    outcome: AttemptOutcome::Interrupted,
-                    reported_usage: Usage::default(),
-                    usage_provenance: UsageProvenance::Unknown,
+        let (
+            value,
+            error,
+            complete,
+            raw_output,
+            raw_output_truncated,
+            attempts,
+            reported,
+        ) = match parsed {
+            Err(error) => (
+                Value::Null,
+                Some(error),
+                true,
+                None,
+                false,
+                Vec::new(),
+                Usage::default(),
+            ),
+            Ok(request) => {
+                let settings = Settings {
+                    model: self.model.clone(),
+                    instructions: Some(crate::inference::INSTRUCTIONS.into()),
+                    tools: Vec::new(),
+                    reasoning: request.effort.or(self.reasoning),
+                    text_format: request.text_format(),
+                    max_output_tokens: output_limit.then_some(2048),
+                    ..Settings::default()
+                };
+                let input = [Message::User(UserMessage {
+                    content: UserContent::Text(request.input_text()),
+                    timestamp: plugin.now(),
+                })];
+                let attempts = Arc::new(Mutex::new(Vec::new()));
+                let reservations = Arc::new(Mutex::new(Vec::new()));
+                let observer = InferObserver {
+                    budget: self.budget.clone(),
+                    plugin: plugin.clone(),
+                    trace_id: trace_id.clone(),
+                    attempts: attempts.clone(),
+                    reservations: reservations.clone(),
+                    updates: ctx.updates.clone(),
+                };
+                let response = tokio::select! {
+                    biased;
+                    _ = ctx.cancel.cancelled() => Err("inference cancelled".to_owned()),
+                    _ = tokio::time::sleep_until(self.budget.deadline()) => Err("inference deadline reached".to_owned()),
+                    answer = plugin.ask_observed(settings, &input, &observer) => answer.map_err(|error| error.to_string()),
+                };
+                let mut attempts = attempts.lock().unwrap().clone();
+                let reservations = reservations.lock().unwrap().clone();
+                for number in reservations {
+                    if !attempts.iter().any(|attempt| attempt.number == number) {
+                        attempts.push(Attempt {
+                            number,
+                            outcome: AttemptOutcome::Interrupted,
+                            reported_usage: Usage::default(),
+                            usage_provenance: UsageProvenance::Unknown,
+                        });
+                    }
+                }
+                attempts.sort_by_key(|attempt| attempt.number);
+                let complete = attempts.iter().all(|attempt| {
+                    attempt.outcome == AttemptOutcome::Finished
+                        && attempt.usage_provenance != UsageProvenance::Unknown
                 });
-            }
-        }
-        attempts.sort_by_key(|attempt| attempt.number);
-        let complete = attempts.iter().all(|attempt| {
-            attempt.outcome == AttemptOutcome::Finished
-                && attempt.usage_provenance != UsageProvenance::Unknown
-        });
-        if !complete {
-            self.budget.block_incomplete();
-        }
-        let mut reported = Usage::default();
-        for attempt in &attempts {
-            reported += &attempt.reported_usage;
-        }
-        let raw_output = response.as_ref().ok().map(|answer| answer.text());
-        let (raw_output, raw_output_truncated) = raw_output
-            .as_deref()
-            .map(inference_trace::bounded_raw_output)
-            .map_or((None, false), |(raw, truncated)| (Some(raw), truncated));
-        let result = response.and_then(|answer| {
-            if ctx.cancel.is_cancelled() {
-                return Err("inference cancelled".into());
-            }
-            if tokio::time::Instant::now() >= self.budget.deadline() {
-                return Err("inference deadline reached".into());
-            }
-            if answer.tool_calls().next().is_some() {
-                return Err(
-                    "inference returned tool calls that cannot be executed"
-                        .into(),
-                );
-            }
-            match answer.stop_reason {
-                StopReason::Stop => request.decode_answer(&answer.text()),
-                StopReason::Length => {
-                    Err("inference output was truncated".into())
+                if !complete {
+                    self.budget.block_incomplete();
                 }
-                StopReason::ToolUse => {
-                    Err("inference requested a tool that cannot be executed"
-                        .into())
+                let mut reported = Usage::default();
+                for attempt in &attempts {
+                    reported += &attempt.reported_usage;
                 }
-                StopReason::Error | StopReason::Aborted => {
-                    Err(answer.error_message.unwrap_or_else(|| {
-                        format!("inference stopped: {:?}", answer.stop_reason)
-                    }))
+                let raw_output =
+                    response.as_ref().ok().map(|answer| answer.text());
+                let (raw_output, raw_output_truncated) = raw_output
+                    .as_deref()
+                    .map(inference_trace::bounded_raw_output)
+                    .map_or((None, false), |(raw, truncated)| {
+                        (Some(raw), truncated)
+                    });
+                let result = response.and_then(|answer| {
+                    if ctx.cancel.is_cancelled() {
+                        return Err("inference cancelled".into());
+                    }
+                    if tokio::time::Instant::now() >= self.budget.deadline() {
+                        return Err("inference deadline reached".into());
+                    }
+                    if answer.tool_calls().next().is_some() {
+                        return Err(
+                            "inference returned tool calls that cannot be executed"
+                                .into(),
+                        );
+                    }
+                    match answer.stop_reason {
+                        StopReason::Stop => request.decode_answer(&answer.text()),
+                        StopReason::Length => {
+                            Err("inference output was truncated".into())
+                        }
+                        StopReason::ToolUse => Err(
+                            "inference requested a tool that cannot be executed"
+                                .into(),
+                        ),
+                        StopReason::Error | StopReason::Aborted => {
+                            Err(answer.error_message.unwrap_or_else(|| {
+                                format!(
+                                    "inference stopped: {:?}",
+                                    answer.stop_reason
+                                )
+                            }))
+                        }
+                    }
+                });
+                let (mut value, mut error) = match result {
+                    Ok(value) => (value, None),
+                    Err(error) => (Value::Null, Some(error)),
+                };
+                if !complete {
+                    value = Value::Null;
+                    error = Some(format!(
+                        "inference trace {trace_id} has incomplete attempt usage; use a new run or fork"
+                    ));
                 }
+                (
+                    value,
+                    error,
+                    complete,
+                    raw_output,
+                    raw_output_truncated,
+                    attempts,
+                    reported,
+                )
             }
-        });
-        let (mut value, mut error) = match result {
-            Ok(value) => (value, None),
-            Err(error) => (Value::Null, Some(error)),
         };
-        if !complete {
-            value = Value::Null;
-            error = Some(format!(
-                "inference trace {trace_id} has incomplete attempt usage; use a new run or fork"
-            ));
-        }
         let finished = inference_trace::Record::Finished {
             trace_id: trace_id.clone(),
             owner: plugin.run.clone(),
