@@ -83,7 +83,7 @@ fn a_first_sign_in_registers_a_client_and_saves_it() {
         assert_eq!(fake.violations(), Vec::<String>::new());
 
         let store = chatgpt.store();
-        let host = store.host_id().unwrap();
+        let host = store.host_id().await.unwrap();
         let asked = &fake.authorizations()[0];
         assert_eq!(
             param(asked, "client_id").as_deref(),
@@ -193,7 +193,7 @@ fn a_declined_consent_stops_the_sign_in() {
     simulate(fake, |fake, chatgpt, _dir| async move {
         let error = sign_in(&chatgpt, &fake, None).await.unwrap_err();
         assert!(matches!(error, ChatGptError::ConsentDeclined), "{error}");
-        assert!(chatgpt.store().accounts().unwrap().is_empty());
+        assert!(chatgpt.store().accounts().await.unwrap().is_empty());
         assert_eq!(chatgpt.store().active().unwrap(), None);
     });
 }
@@ -209,7 +209,7 @@ fn a_registration_without_a_client_id_is_incomplete() {
             "{error}"
         );
         assert_eq!(error.recovery(), Recovery::SignInAgain);
-        assert!(chatgpt.store().accounts().unwrap().is_empty());
+        assert!(chatgpt.store().accounts().await.unwrap().is_empty());
     });
 }
 
@@ -269,7 +269,7 @@ fn bad_id_tokens_are_refused_and_nothing_is_saved() {
                 ChatGptError::IdToken(got) => assert_eq!(got, expected),
                 other => panic!("{fault:?}: {other}"),
             }
-            assert!(chatgpt.store().accounts().unwrap().is_empty());
+            assert!(chatgpt.store().accounts().await.unwrap().is_empty());
         });
     }
 }
@@ -434,7 +434,7 @@ fn an_invalid_client_or_outage_keeps_the_tokens() {
 fn signing_out_revokes_then_clears_the_tokens() {
     simulate(FakeChatGpt::new(), |fake, chatgpt, _dir| async move {
         let account = sign_in(&chatgpt, &fake, None).await.unwrap().account;
-        let host = chatgpt.store().host_id().unwrap();
+        let host = chatgpt.store().host_id().await.unwrap();
         let refresh = chatgpt
             .store()
             .load(&account)
@@ -458,7 +458,7 @@ fn signing_out_revokes_then_clears_the_tokens() {
         assert_eq!(saved.status(), AccountStatus::SignedOut);
         assert_eq!(saved.id_token, None, "no id_token_hint after sign-out");
         assert_eq!(saved.client_id, "oaiapp_test1");
-        assert_eq!(chatgpt.store().host_id().unwrap(), host);
+        assert_eq!(chatgpt.store().host_id().await.unwrap(), host);
         let error = chatgpt.access_token(&account).await.unwrap_err();
         assert!(matches!(error, ChatGptError::SignInRequired { .. }));
         assert_eq!(

@@ -4,8 +4,6 @@
 //! archive directory.
 
 use std::{
-    io::Write as _,
-    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -33,51 +31,13 @@ pub fn new_path(dir: &Path, kind: &str) -> PathBuf {
     ))
 }
 
-/// Writes `text` to the new file `path`, which must be one of
-/// [`new_path`]'s in `dir`, readable by its owner alone. Fails if the
-/// file exists.
-pub fn write(dir: &Path, path: &str, text: &str) -> Result<(), String> {
-    let path = Path::new(path);
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    if path.parent() != Some(dir)
-        || !name.starts_with("heiko-")
-        || !name.ends_with(".txt")
-    {
-        return Err(format!(
-            "{} is not an archive's path: ask cmd.archive.path for one",
-            path.display()
-        ));
-    }
-    let written = (|| {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()
-    })();
-    written.map_err(|error| {
-        format!("cannot archive to {}: {error}", path.display())
-    })
-}
-
 /// Maximum bytes written to a single archive file (16 MiB).
 pub const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Async counterpart to [`write`], writing and syncing through tokio's files.
-pub async fn write_async(
-    dir: &Path,
-    path: &str,
-    text: &str,
-) -> Result<(), String> {
+/// Writes `text` to the new file `path`, which must be one of
+/// [`new_path`]'s in `dir`, readable by its owner alone. Fails if the
+/// file exists or exceeds [`MAX_ARCHIVE_BYTES`].
+pub async fn write(dir: &Path, path: &str, text: &str) -> Result<(), String> {
     use tokio::io::AsyncWriteExt as _;
     if text.len() > MAX_ARCHIVE_BYTES {
         return Err(format!(
@@ -124,6 +84,10 @@ pub async fn write_async(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -133,8 +97,8 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    #[test]
-    fn an_archive_is_new_and_its_owners_alone() {
+    #[tokio::test]
+    async fn an_archive_is_new_and_its_owners_alone() {
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().join("archive");
         let path = new_path(&dir, "out put/../x");
@@ -142,17 +106,17 @@ mod tests {
         assert!(name.starts_with("heiko-outputx-"), "{name}");
         assert_ne!(path, new_path(&dir, "output"));
         let text = path.to_str().unwrap();
-        write(&dir, text, "whole").unwrap();
+        write(&dir, text, "whole").await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "whole");
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&dir), 0o700);
         // It is never written over.
-        assert!(write(&dir, text, "again").is_err());
+        assert!(write(&dir, text, "again").await.is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "whole");
     }
 
-    #[test]
-    fn only_a_path_it_gave_is_written() {
+    #[tokio::test]
+    async fn only_a_path_it_gave_is_written() {
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().join("archive");
         let elsewhere = scratch.path().join("heiko-x.txt");
@@ -161,7 +125,7 @@ mod tests {
             dir.join("notes.txt").to_str().unwrap().to_owned(),
             dir.join("heiko-x.sh").to_str().unwrap().to_owned(),
         ] {
-            let refused = write(&dir, &path, "text").unwrap_err();
+            let refused = write(&dir, &path, "text").await.unwrap_err();
             assert!(refused.contains("cmd.archive.path"), "{refused}");
             assert!(!Path::new(&path).exists(), "{path}");
         }

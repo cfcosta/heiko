@@ -132,7 +132,7 @@ impl Host {
         };
         let active = store.active_async().await.ok().flatten();
         store
-            .accounts_async()
+            .accounts()
             .await
             .unwrap_or_default()
             .into_iter()
@@ -398,7 +398,7 @@ impl HostHalf for ChatGptHost {
                     .chatgpt()
                     .await
                     .map_err(|error| anyhow::anyhow!(error))?;
-                chatgpt.store().set_active_async(&id).await?;
+                chatgpt.store().set_active(&id).await?;
                 host.set(SignIn::None);
             }
             Act::SignOut => {

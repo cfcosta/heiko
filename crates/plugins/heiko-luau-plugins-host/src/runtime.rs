@@ -424,45 +424,13 @@ pub fn std_parts() -> Result<Arc<[(String, String)]>, String> {
     Ok(arc)
 }
 
-/// Async counterpart to [`std_parts`], reading file metadata and contents
-/// through tokio's files so async plugin loading never blocks a worker.
+/// Async counterpart to [`std_parts`], offloading the package lookup and
+/// file reads onto a blocking thread so async plugin loading never blocks
+/// a worker.
 pub async fn std_parts_async() -> Result<Arc<[(String, String)]>, String> {
-    let dir = tokio::task::spawn_blocking(heiko_luau_plugins::packages::find)
+    tokio::task::spawn_blocking(std_parts)
         .await
-        .map_err(|error| error.to_string())??
-        .join(heiko_luau_plugins::STD)
-        .join("src");
-    let paths: Vec<(&str, std::path::PathBuf)> = heiko_luau_plugins::STD_PARTS
-        .iter()
-        .map(|part| (*part, dir.join(format!("{part}.luau"))))
-        .collect();
-    let mut stamps = Vec::with_capacity(paths.len());
-    for (_, path) in &paths {
-        let modified = tokio::fs::metadata(path)
-            .await
-            .ok()
-            .and_then(|meta| meta.modified().ok());
-        stamps.push(modified);
-    }
-    {
-        let cache = STD_PARTS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached_stamps, cached_parts)) = cache.as_ref()
-            && *cached_stamps == stamps
-        {
-            return Ok(Arc::clone(cached_parts));
-        }
-    }
-    let mut loaded = Vec::with_capacity(paths.len());
-    for (part, path) in &paths {
-        let source = tokio::fs::read_to_string(path)
-            .await
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        loaded.push((format!("heiko_{part}"), source));
-    }
-    let arc: Arc<[(String, String)]> = Arc::from(loaded);
-    *STD_PARTS_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((stamps, Arc::clone(&arc)));
-    Ok(arc)
+        .map_err(|error| error.to_string())?
 }
 
 /// The `libs` that `source` requires, by name: a call of `require` on a

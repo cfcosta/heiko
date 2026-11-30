@@ -1901,8 +1901,10 @@ fn sign_in_saved(
     };
     let store = heiko_ai::chatgpt::Store::open(credentials.dir.join("chatgpt"))
         .unwrap();
-    store.save(&record).unwrap();
-    store.set_active(&record.id()).unwrap();
+    heiko_testing::block_on_io(async {
+        store.save(&record).await.unwrap();
+        store.set_active(&record.id()).await.unwrap();
+    });
     record.id()
 }
 
@@ -1945,10 +1947,9 @@ fn runs_use_the_plan_and_never_a_declined_one() {
     assert!(error.to_string().contains("no ChatGPT plan"), "{error}");
 
     // Back on the plan account, runs use the plan again.
-    heiko_ai::chatgpt::Store::open(credentials.dir.join("chatgpt"))
-        .unwrap()
-        .set_active(&plan)
+    let store = heiko_ai::chatgpt::Store::open(credentials.dir.join("chatgpt"))
         .unwrap();
+    host.block_on(store.set_active(&plan)).unwrap();
     assert!(host.models().access.signed_in);
 }
 

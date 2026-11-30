@@ -57,6 +57,29 @@ pub fn cut(text: &str, max_tokens: u64) -> Cut<'_> {
     }
 }
 
+fn format_truncated(
+    full: &str,
+    head: &str,
+    tail: &str,
+    original_tokens: u64,
+    removed_tokens: u64,
+    saved: io::Result<PathBuf>,
+) -> String {
+    let lines = full.lines().count().max(1);
+    let saved = match saved {
+        Ok(path) => format!(
+            "[Full output: {} (read it with offset/limit)]",
+            path.display()
+        ),
+        Err(error) => format!("[Full output could not be saved: {error}]"),
+    };
+    format!(
+        "Warning: truncated output (original token count: \
+         {original_tokens})\nTotal output lines: {lines}\n\n{head}…\
+         {removed_tokens} tokens truncated…{tail}\n\n{saved}"
+    )
+}
+
 /// `full`, cut to `max_tokens` with a notice of the cut, the line count
 /// and where `save` kept the whole text; `full` itself when it fits.
 pub fn truncated(
@@ -73,18 +96,13 @@ pub fn truncated(
     else {
         return full.to_owned();
     };
-    let lines = full.lines().count().max(1);
-    let saved = match save(full) {
-        Ok(path) => format!(
-            "[Full output: {} (read it with offset/limit)]",
-            path.display()
-        ),
-        Err(error) => format!("[Full output could not be saved: {error}]"),
-    };
-    format!(
-        "Warning: truncated output (original token count: \
-         {original_tokens})\nTotal output lines: {lines}\n\n{head}…\
-         {removed_tokens} tokens truncated…{tail}\n\n{saved}"
+    format_truncated(
+        full,
+        head,
+        tail,
+        original_tokens,
+        removed_tokens,
+        save(full),
     )
 }
 
@@ -108,19 +126,8 @@ where
     else {
         return full.to_owned();
     };
-    let lines = full.lines().count().max(1);
-    let saved = match save(full.to_owned()).await {
-        Ok(path) => format!(
-            "[Full output: {} (read it with offset/limit)]",
-            path.display()
-        ),
-        Err(error) => format!("[Full output could not be saved: {error}]"),
-    };
-    format!(
-        "Warning: truncated output (original token count: \
-         {original_tokens})\nTotal output lines: {lines}\n\n{head}…\
-         {removed_tokens} tokens truncated…{tail}\n\n{saved}"
-    )
+    let saved = save(full.to_owned()).await;
+    format_truncated(full, head, tail, original_tokens, removed_tokens, saved)
 }
 
 /// Where output too large for the model is kept: new files
@@ -183,48 +190,19 @@ impl Spill {
         Ok(path)
     }
 
-    /// Async counterpart to [`Self::create`].
-    pub async fn create_async(
-        &self,
-        extension: &str,
-    ) -> io::Result<(PathBuf, tokio::fs::File)> {
-        loop {
-            let path = self.dir.join(format!(
-                "{}-{}.{extension}",
-                self.prefix,
-                unique()
-            ));
-            let mut opts = tokio::fs::OpenOptions::new();
-            opts.write(true).create_new(true).mode(0o600);
-            match opts.open(&path).await {
-                Ok(file) => return Ok((path, file)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    continue;
-                }
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
-    /// Async counterpart to [`Self::write`], writing and syncing through
-    /// tokio's files and removing the partial file on error.
+    /// Async counterpart to [`Self::write`], offloading file creation,
+    /// writing, and syncing to a blocking thread.
     pub async fn write_async(
         &self,
         bytes: &[u8],
         extension: &str,
     ) -> io::Result<PathBuf> {
-        use tokio::io::AsyncWriteExt as _;
-        let (path, mut file) = self.create_async(extension).await?;
-        let res = async {
-            file.write_all(bytes).await?;
-            file.sync_all().await
-        }
-        .await;
-        if let Err(error) = res {
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err(error);
-        }
-        Ok(path)
+        let spill = self.clone();
+        let bytes = bytes.to_vec();
+        let extension = extension.to_owned();
+        tokio::task::spawn_blocking(move || spill.write(&bytes, &extension))
+            .await
+            .map_err(io::Error::other)?
     }
 }
 

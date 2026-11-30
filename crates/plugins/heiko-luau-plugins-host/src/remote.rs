@@ -7,33 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
-/// The remote URL of the repository holding `folder`, as its config
-/// writes it; `None` when it is in none, or has no remote.
-pub fn of_folder(folder: &Path) -> Option<String> {
-    folder
-        .ancestors()
-        .find_map(git_dir)
-        .and_then(|dir| std::fs::read_to_string(dir.join("config")).ok())
-        .and_then(|config| from_config(&config))
-}
-
 /// Maximum bytes read from a single `.git` pointer or config file.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
-/// Async counterpart to [`of_folder`], reading repository metadata via tokio.
-pub async fn of_folder_async(folder: &Path) -> Option<String> {
-    for dir in folder.ancestors() {
-        if let Some(git) = git_dir_async(dir, None).await {
-            let config = read_text_bounded(&git.join("config")).await?;
-            return from_config(&config);
-        }
-    }
-    None
-}
-
-/// Like [`of_folder_async`], but confines ancestor walks and any `.git`,
-/// `commondir`, `.jj/repo`, or `git_target` indirections to canonical `roots`.
-pub async fn of_folder_confined_async(
+/// The remote URL of the repository holding `folder`, as its config
+/// writes it; `None` when it is in none, has no remote, or would walk
+/// or follow indirections outside canonical `roots`.
+pub async fn of_folder_confined(
     folder: &Path,
     roots: &[PathBuf],
 ) -> Option<String> {
@@ -42,7 +22,7 @@ pub async fn of_folder_confined_async(
         if !roots.iter().any(|root| dir.starts_with(root)) {
             break;
         }
-        if let Some(git) = git_dir_async(dir, Some(roots)).await {
+        if let Some(git) = git_dir(dir, roots).await {
             let config_path = git.join("config");
             let canon_config =
                 tokio::fs::canonicalize(&config_path).await.ok()?;
@@ -70,13 +50,7 @@ async fn read_text_bounded(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-async fn check_root(
-    path: PathBuf,
-    roots: Option<&[PathBuf]>,
-) -> Option<PathBuf> {
-    let Some(roots) = roots else {
-        return Some(path);
-    };
+async fn check_root(path: PathBuf, roots: &[PathBuf]) -> Option<PathBuf> {
     let canon = tokio::fs::canonicalize(&path).await.ok()?;
     roots
         .iter()
@@ -84,22 +58,19 @@ async fn check_root(
         .then_some(canon)
 }
 
-async fn git_dir_async(
-    dir: &Path,
-    roots: Option<&[PathBuf]>,
-) -> Option<PathBuf> {
+async fn git_dir(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
     let dot_git = dir.join(".git");
     if let Ok(meta) = tokio::fs::metadata(&dot_git).await {
         if meta.is_dir() {
             let dot_git = check_root(dot_git, roots).await?;
-            return common_async(dot_git, roots).await;
+            return common(dot_git, roots).await;
         }
         if meta.is_file() {
             let dot_git = check_root(dot_git, roots).await?;
             let text = read_text_bounded(&dot_git).await?;
             let target = text.trim().strip_prefix("gitdir:")?.trim();
             let resolved = check_root(dir.join(target), roots).await?;
-            return common_async(resolved, roots).await;
+            return common(resolved, roots).await;
         }
     }
     let mut repo = dir.join(".jj").join("repo");
@@ -110,7 +81,7 @@ async fn git_dir_async(
         let repo_file = check_root(repo, roots).await?;
         let text = read_text_bounded(&repo_file).await?;
         repo = check_root(dir.join(".jj").join(text.trim()), roots).await?;
-    } else if roots.is_some() {
+    } else {
         repo = check_root(repo, roots).await?;
     }
     let store = repo.join("store");
@@ -119,48 +90,14 @@ async fn git_dir_async(
     check_root(store.join(target.trim()), roots).await
 }
 
-async fn common_async(
-    git: PathBuf,
-    roots: Option<&[PathBuf]>,
-) -> Option<PathBuf> {
+async fn common(git: PathBuf, roots: &[PathBuf]) -> Option<PathBuf> {
     let commondir = git.join("commondir");
-    if let Ok(checked) = check_root(commondir.clone(), roots).await.ok_or(())
+    if let Some(checked) = check_root(commondir, roots).await
         && let Some(text) = read_text_bounded(&checked).await
     {
         return check_root(git.join(text.trim()), roots).await;
     }
     Some(git)
-}
-
-/// The Git directory of the repository whose top is `dir`, if it is
-/// one: the one whose config holds the remotes.
-fn git_dir(dir: &Path) -> Option<PathBuf> {
-    let dot_git = dir.join(".git");
-    if dot_git.is_dir() {
-        return Some(common(dot_git));
-    }
-    if dot_git.is_file() {
-        let text = std::fs::read_to_string(&dot_git).ok()?;
-        let target = text.trim().strip_prefix("gitdir:")?.trim();
-        return Some(common(dir.join(target)));
-    }
-    let mut repo = dir.join(".jj").join("repo");
-    if repo.is_file() {
-        // A secondary jj workspace: the file names the repository.
-        let text = std::fs::read_to_string(&repo).ok()?;
-        repo = dir.join(".jj").join(text.trim());
-    }
-    let store = repo.join("store");
-    let target = std::fs::read_to_string(store.join("git_target")).ok()?;
-    Some(store.join(target.trim()))
-}
-
-/// A worktree's Git directory names the shared one in `commondir`.
-fn common(git: PathBuf) -> PathBuf {
-    match std::fs::read_to_string(git.join("commondir")) {
-        Ok(text) => git.join(text.trim()),
-        Err(_) => git,
-    }
 }
 
 /// The URL of `origin` in a Git config, else of the first remote.
@@ -270,7 +207,7 @@ mod tests {
 
         let roots = vec![std::fs::canonicalize(&root).unwrap()];
         // Parent `.git/config` above `root` must NOT be discovered.
-        assert_eq!(of_folder_confined_async(&nested, &roots).await, None);
+        assert_eq!(of_folder_confined(&nested, &roots).await, None);
 
         // `.git` pointer file escaping outside `root` must NOT be followed.
         std::fs::write(
@@ -278,7 +215,7 @@ mod tests {
             format!("gitdir: {}\n", outside_git.display()),
         )
         .unwrap();
-        assert_eq!(of_folder_confined_async(&nested, &roots).await, None);
+        assert_eq!(of_folder_confined(&nested, &roots).await, None);
 
         // Valid `.git` directory inside `root` IS discovered.
         std::fs::remove_file(root.join(".git")).unwrap();
@@ -289,7 +226,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            of_folder_confined_async(&nested, &roots).await.as_deref(),
+            of_folder_confined(&nested, &roots).await.as_deref(),
             Some("https://inside.example/repo.git")
         );
     }
@@ -339,7 +276,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let got = rt.block_on(of_folder_confined_async(&target_dir, &roots));
+        let got = rt.block_on(of_folder_confined(&target_dir, &roots));
         assert_eq!(got, None, "leaked remote from outside root");
     }
 }

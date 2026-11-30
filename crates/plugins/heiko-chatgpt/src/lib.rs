@@ -49,6 +49,10 @@ pub async fn plan_account_async(config: &Path) -> Option<AccountId> {
 }
 
 #[cfg(all(test, feature = "host"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 mod tests {
     use heiko_ai::chatgpt::{ChatGpt, Credentials as Record, HostId};
 
@@ -82,8 +86,8 @@ mod tests {
 
     const PLAN: &[&str] = &["chatgpt.tokens.use.direct", "openid"];
 
-    #[test]
-    fn runs_use_only_a_saved_plan_account() {
+    #[tokio::test]
+    async fn runs_use_only_a_saved_plan_account() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path();
         assert_eq!(plan_account(config), None);
@@ -95,14 +99,14 @@ mod tests {
         // A sign-in with plan usage is what runs use.
         let store = ChatGpt::new(Store::open(config.join("chatgpt")).unwrap());
         let plan = record("a@example.com", "sub-a", PLAN, true);
-        store.store().save(&plan).unwrap();
-        store.store().set_active(&plan.id()).unwrap();
+        store.store().save(&plan).await.unwrap();
+        store.store().set_active(&plan.id()).await.unwrap();
         assert_eq!(plan_account(config), Some(plan.id()));
 
         // One without it leaves nothing to run on.
         let declined = record("b@example.com", "sub-b", &["openid"], true);
-        store.store().save(&declined).unwrap();
-        store.store().set_active(&declined.id()).unwrap();
+        store.store().save(&declined).await.unwrap();
+        store.store().set_active(&declined.id()).await.unwrap();
         assert_eq!(plan_account(config), None);
         assert_eq!(store.store().active().unwrap(), Some(declined.id()));
 
@@ -110,6 +114,7 @@ mod tests {
         store
             .store()
             .save(&record("b@example.com", "sub-b", &["openid"], false))
+            .await
             .unwrap();
         assert_eq!(plan_account(config), None);
     }

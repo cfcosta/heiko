@@ -4,6 +4,11 @@
 //! a pointer would, keeps the host id it made first, and its files stay
 //! private to the owner.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
 use std::{collections::BTreeMap, os::unix::fs::PermissionsExt as _};
 
 use hegel::{
@@ -52,6 +57,7 @@ fn which() -> impl PrintableGenerator<usize> {
 }
 
 struct StoreModel {
+    rt: tokio::runtime::Runtime,
     dir: tempfile::TempDir,
     store: Store,
     host: HostId,
@@ -64,7 +70,7 @@ impl StoreModel {
     #[rule]
     fn save(&mut self, tc: TestCase) {
         let credentials = record(&tc, &self.host, POOL[tc.draw(which())]);
-        self.store.save(&credentials).unwrap();
+        self.rt.block_on(self.store.save(&credentials)).unwrap();
         self.saved.insert(credentials.id(), credentials);
     }
 
@@ -72,7 +78,7 @@ impl StoreModel {
     fn choose(&mut self, tc: TestCase) {
         let (client, subject) = POOL[tc.draw(which())];
         let id = AccountId::new(client, subject);
-        match self.store.set_active(&id) {
+        match self.rt.block_on(self.store.set_active(&id)) {
             Ok(()) => {
                 assert!(self.saved.contains_key(&id));
                 self.active = Some(id);
@@ -94,7 +100,7 @@ impl StoreModel {
         };
         let mut loaded = self.store.load(&id).unwrap();
         loaded.clear_tokens();
-        self.store.save(&loaded).unwrap();
+        self.rt.block_on(self.store.save(&loaded)).unwrap();
         model.clear_tokens();
     }
 
@@ -111,20 +117,20 @@ impl StoreModel {
         for (id, credentials) in &self.saved {
             assert_eq!(&self.store.load(id).unwrap(), credentials);
         }
-        let mut listed = self.store.accounts().unwrap();
+        let mut listed = self.rt.block_on(self.store.accounts()).unwrap();
         listed.sort_by_key(Credentials::id);
         let wanted: Vec<_> = self.saved.values().cloned().collect();
         assert_eq!(listed, wanted);
         assert!(
-            self.store
-                .accounts()
+            self.rt
+                .block_on(self.store.accounts())
                 .unwrap()
                 .windows(2)
                 .all(|pair| pair[0].label <= pair[1].label),
             "listed by label"
         );
         assert_eq!(self.store.active().unwrap(), self.active);
-        assert_eq!(self.store.host_id().unwrap(), self.host);
+        assert_eq!(self.rt.block_on(self.store.host_id()).unwrap(), self.host);
     }
 
     #[invariant]
@@ -144,10 +150,15 @@ impl StoreModel {
 
 #[hegel::test(test_cases = 100)]
 fn the_store_matches_a_map_and_a_pointer(tc: TestCase) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("chatgpt")).unwrap();
-    let host = store.host_id().unwrap();
+    let host = rt.block_on(store.host_id()).unwrap();
     let model = StoreModel {
+        rt,
         dir,
         store,
         host,

@@ -253,7 +253,7 @@ impl Files {
         let path = self.resolve(input).await?;
         if name == "files_remote" {
             let roots = self.canonical_roots().await;
-            let remote = crate::remote::of_folder_confined_async(&path, &roots)
+            let remote = crate::remote::of_folder_confined(&path, &roots)
                 .await
                 .map(|url| {
                     json!({

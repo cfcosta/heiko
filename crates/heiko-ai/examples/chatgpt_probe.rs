@@ -101,7 +101,7 @@ async fn main() -> Result<(), Error> {
     let chatgpt = ChatGpt::new(store);
     match args.command.as_str() {
         "sign-in" => sign_in(&chatgpt, &args).await,
-        "accounts" => accounts(&chatgpt),
+        "accounts" => accounts(&chatgpt).await,
         "models" => models(&chatgpt, &account(&chatgpt, &args)?).await,
         "http" => http_probe(&chatgpt, &args, false).await,
         "http-tools" => http_probe(&chatgpt, &args, true).await,
@@ -156,7 +156,7 @@ async fn sign_in(chatgpt: &ChatGpt, args: &Args) -> Result<(), Error> {
         Some(id) => println!("signing in again as {id}"),
         None => println!("registering a new sign-in"),
     }
-    println!("host id: {}", chatgpt.store().host_id()?);
+    println!("host id: {}", chatgpt.store().host_id().await?);
     println!("callback: {}", loopback.redirect_uri());
     println!(
         "\nOpen this page to sign in (it may carry an id_token_hint: do not \
@@ -221,10 +221,10 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-fn accounts(chatgpt: &ChatGpt) -> Result<(), Error> {
+async fn accounts(chatgpt: &ChatGpt) -> Result<(), Error> {
     let active = chatgpt.active()?;
-    println!("host id: {}", chatgpt.store().host_id()?);
-    for saved in chatgpt.store().accounts()? {
+    println!("host id: {}", chatgpt.store().host_id().await?);
+    for saved in chatgpt.store().accounts().await? {
         let id = saved.id();
         let mark = if Some(&id) == active.as_ref() {
             "*"

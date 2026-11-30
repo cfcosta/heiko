@@ -420,7 +420,7 @@ impl<D: Dialer> ChatGpt<D> {
         redirect_uri: RedirectUri,
         ask_consent: bool,
     ) -> Result<SignIn, ChatGptError> {
-        let host_id = self.inner.store.host_id_async().await?;
+        let host_id = self.inner.store.host_id().await?;
         let (registration, hints) = match account {
             None => (Registration::New, (None, None)),
             Some(id) => {
@@ -513,7 +513,7 @@ impl<D: Dialer> ChatGpt<D> {
         let scope = tokens.scope.or_else(|| callback.scope.clone());
         let credentials = Credentials {
             label: store
-                .label_for_async(
+                .label_for(
                     email.as_deref(),
                     &callback.client_id,
                     &identity.subject,
@@ -523,7 +523,7 @@ impl<D: Dialer> ChatGpt<D> {
             issuer: self.inner.config.issuer.clone(),
             subject: identity.subject,
             client_id: callback.client_id.clone(),
-            ext_agent_host_id: store.host_id_async().await?,
+            ext_agent_host_id: store.host_id().await?,
             id_token: Some(id_token),
             access_token: Some(access_token),
             refresh_token: tokens.refresh_token,
@@ -538,9 +538,9 @@ impl<D: Dialer> ChatGpt<D> {
         {
             let _turn = self.inner.turn.lock().await;
             let _lock = store.lock(&account).await?;
-            store.save_async(&credentials).await?;
+            store.save(&credentials).await?;
         }
-        store.set_active_async(&account).await?;
+        store.set_active(&account).await?;
         Ok(SignedIn {
             account,
             label: credentials.label.clone(),
@@ -621,7 +621,7 @@ impl<D: Dialer> ChatGpt<D> {
             let error = OAuthError::from_response(&response);
             if error.is_unusable_refresh_token() {
                 credentials.clear_session();
-                store.save_async(&credentials).await?;
+                store.save(&credentials).await?;
                 return Err(ChatGptError::SignInRequired {
                     reason: error.code,
                 });
@@ -641,7 +641,7 @@ impl<D: Dialer> ChatGpt<D> {
             credentials.refresh_token = Some(refresh);
         }
         let Some(access_token) = tokens.access_token else {
-            store.save_async(&credentials).await?;
+            store.save(&credentials).await?;
             return Err(ChatGptError::Protocol(
                 "the refresh response has no access token".into(),
             ));
@@ -659,7 +659,7 @@ impl<D: Dialer> ChatGpt<D> {
         credentials.expires_at = Some(now + expires_in);
         credentials.earliest_refresh_at = tokens.earliest_refresh_at;
         credentials.saved_at = crate::time::rfc3339(now);
-        store.save_async(&credentials).await?;
+        store.save(&credentials).await?;
         // A new ID token replaces the hint only if it validates as the
         // same account.
         if let Some(id_token) = tokens.id_token
@@ -669,7 +669,7 @@ impl<D: Dialer> ChatGpt<D> {
                 .is_ok_and(|identity| identity.subject == credentials.subject)
         {
             credentials.id_token = Some(id_token);
-            store.save_async(&credentials).await?;
+            store.save(&credentials).await?;
         }
         Ok(credentials)
     }
@@ -690,7 +690,7 @@ impl<D: Dialer> ChatGpt<D> {
             Some(token) => self.revoke(&credentials.client_id, &token).await,
         };
         credentials.clear_tokens();
-        store.save_async(&credentials).await?;
+        store.save(&credentials).await?;
         Ok(revocation)
     }
 
