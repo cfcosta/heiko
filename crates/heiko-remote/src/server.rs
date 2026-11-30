@@ -31,7 +31,11 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::{
     accept_async,
-    tungstenite::{Bytes, Message},
+    tungstenite::{
+        Bytes,
+        Message,
+        protocol::{CloseFrame, frame::coding::CloseCode},
+    },
 };
 
 pub use crate::feed::REPLAY;
@@ -622,6 +626,26 @@ fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
     close(out);
 }
 
+/// Refuses a client whose opening frame is not a readable v4 CBOR [`Hello`]
+/// (such as a pre-v4 JSON text client or an older CBOR schema).
+async fn refuse_incompatible<S, E>(sink: &mut S)
+where
+    S: futures_util::Sink<Message, Error = E> + Unpin,
+{
+    let frame = to_frame(&Answer::Refused {
+        reason: Refusal::Version { speaks: VERSION },
+    });
+    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(frame))).await;
+    let _ = timeout(
+        WRITE_TIMEOUT,
+        sink.send(Message::Close(Some(CloseFrame {
+            code: CloseCode::Unsupported,
+            reason: format!("protocol v{VERSION} required").into(),
+        }))),
+    )
+    .await;
+}
+
 fn to_frame(frame: &impl serde::Serialize) -> Bytes {
     Bytes::from(wire::encode(frame).expect("wire frames are canonical CBOR"))
 }
@@ -662,11 +686,20 @@ async fn serve(
     };
     let (mut sink, mut stream) = socket.split();
     let hello = match timeout(HANDSHAKE, stream.next()).await {
-        Ok(Some(Ok(Message::Binary(bytes)))) => wire::decode::<Hello>(&bytes),
+        Ok(Some(Ok(Message::Binary(bytes)))) => match wire::decode::<Hello>(&bytes) {
+            Ok(hello) => hello,
+            Err(_) => {
+                refuse_incompatible(&mut sink).await;
+                return;
+            }
+        },
+        // Pre-v4 phones speak JSON in Text frames: reply with an explicit
+        // `Refusal::Version` and a clean close frame instead of dropping silently.
+        Ok(Some(Ok(Message::Text(_)))) => {
+            refuse_incompatible(&mut sink).await;
+            return;
+        }
         _ => return,
-    };
-    let Ok(hello) = hello else {
-        return;
     };
     let (out, mut outgoing) = mpsc::channel(CONN_QUEUE);
     if commands.send(Command::Hello { conn, hello, out }).is_err() {
@@ -901,5 +934,51 @@ mod tests {
             panic!("expected batched replay frames");
         };
         assert_eq!(replayed.len(), missed_count);
+    }
+
+    #[tokio::test]
+    async fn incompatible_hello_receives_version_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, _events) = Server::start(ServerConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            dir: dir.path().to_path_buf(),
+            host: "desk".into(),
+            clock: Arc::new(crate::SystemClock),
+        })
+        .await
+        .unwrap();
+        let addr = handle.local_addr();
+        let fp = handle.fingerprint();
+
+        for opening in [
+            Message::Text(r#"{"kind":"pair","version":3}"#.into()),
+            Message::Binary(Bytes::from_static(b"\xff\xfe\xfd")),
+        ] {
+            let tcp = TcpStream::connect(addr).await.unwrap();
+            let pinned = crate::tls::Pinned::expecting(fp);
+            let name = tokio_rustls::rustls::pki_types::ServerName::try_from(
+                crate::tls::SERVER_NAME,
+            )
+            .unwrap();
+            let tls = tokio_rustls::TlsConnector::from(pinned.client_config())
+                .connect(name, tcp)
+                .await
+                .unwrap();
+            let (mut ws, _) =
+                tokio_tungstenite::client_async("wss://heiko.local/", tls)
+                    .await
+                    .unwrap();
+            ws.send(opening).await.unwrap();
+            let Some(Ok(Message::Binary(reply))) = ws.next().await else {
+                panic!("expected binary Refusal::Version frame");
+            };
+            let answer: Answer = wire::decode(&reply).unwrap();
+            assert_eq!(
+                answer,
+                Answer::Refused {
+                    reason: Refusal::Version { speaks: VERSION }
+                }
+            );
+        }
     }
 }

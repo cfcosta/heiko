@@ -36,7 +36,8 @@ impl Workspace {
         }
         let next = match &update {
             PairingUpdate::Paired(_) => Some(Route::Pair(PairStep::Paired)),
-            PairingUpdate::Unreachable { .. } => {
+            PairingUpdate::Unreachable { .. }
+            | PairingUpdate::Rejected { .. } => {
                 Some(Route::Pair(PairStep::Unreachable))
             }
             // Reached again: the runs, unless the phone just paired and

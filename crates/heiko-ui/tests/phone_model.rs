@@ -1341,15 +1341,9 @@ fn a_request_made_before_pairing_again_reaches_the_same_computer() {
     assert!(m.computers[0].asked.borrow().contains(&id));
 }
 
-/// A paired computer whose certificate changed looks to the phone like
-/// one that does not answer: it says it cannot reach it, and keeps
-/// trying, though trying again never works.
+/// A paired computer whose certificate changed is surfaced to the person
+/// while the phone keeps retrying in case the old certificate returns.
 #[test]
-#[ignore = "Should a phone whose computer's certificate changed say so? \
-            (a) no: it cannot reach it, and keeps trying, as now; (b) yes: \
-            say the certificate changed, stop trying, and offer pairing \
-            again; (c) say so, but keep trying, in case the old \
-            certificate comes back"]
 fn a_changed_certificate_is_said_so() {
     let mut m = Machine::new(1);
     m.pair_with(0);

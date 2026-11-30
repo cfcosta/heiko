@@ -106,6 +106,13 @@ pub enum PairingUpdate {
         computer: Computer,
         tries: u32,
     },
+    /// The paired computer answered, but its certificate changed or it speaks
+    /// a different protocol version: shown while the phone keeps retrying.
+    Rejected {
+        computer: Computer,
+        tries: u32,
+        reason: String,
+    },
     /// This many requests wait for the computer to take them.
     Unsent(usize),
 }
@@ -142,6 +149,15 @@ impl Pairing {
                 self.computer = Some(computer);
                 self.tries = tries;
                 self.flow.tell(&Input::Heard).moves
+            }
+            PairingUpdate::Rejected {
+                computer,
+                tries,
+                reason,
+            } => {
+                self.computer = Some(computer);
+                self.tries = tries;
+                self.flow.tell(&Input::SessionFailed(&reason)).moves
             }
         }
     }
@@ -204,6 +220,9 @@ enum Input<'a> {
     Reach(&'a Address),
     /// The session heard from its computer, or that it does not answer.
     Heard,
+    /// The session reached the address, but the certificate or protocol
+    /// version did not match.
+    SessionFailed(&'a str),
     /// Paired.
     Paired,
     /// The person left pairing's screens.
@@ -244,6 +263,17 @@ impl Steps {
         }
     }
 
+    /// The paired computer's certificate changed or its protocol version
+    /// mismatched: shown while the session keeps retrying in the background.
+    #[state(superstate = "session")]
+    fn session_failed(
+        message: &mut String,
+        event: &Input<'_>,
+    ) -> Outcome<State> {
+        let _ = (message, event);
+        Super
+    }
+
     /// The session's own: what it hears moves the screen.
     #[superstate(superstate = "steps")]
     fn session(context: &mut Answer, event: &Input<'_>) -> Outcome<State> {
@@ -251,6 +281,10 @@ impl Steps {
             Input::Heard => {
                 context.moves = true;
                 Transition(State::idle())
+            }
+            Input::SessionFailed(message) => {
+                context.moves = true;
+                Transition(State::session_failed((*message).to_owned()))
             }
             _ => Super,
         }
@@ -301,7 +335,7 @@ impl Steps {
                 context.cancel = true;
                 Transition(State::idle())
             }
-            Input::Heard | Input::Reach(_) => Handled,
+            Input::Heard | Input::SessionFailed(_) | Input::Reach(_) => Handled,
             _ => Super,
         }
     }
@@ -313,7 +347,7 @@ impl Steps {
         let _ = message;
         match event {
             Input::Leave => Transition(State::idle()),
-            Input::Heard | Input::Reach(_) => Handled,
+            Input::Heard | Input::SessionFailed(_) | Input::Reach(_) => Handled,
             _ => Super,
         }
     }
@@ -327,7 +361,7 @@ impl Steps {
                 Transition(State::reaching((*address).clone()))
             }
             Input::Paired => Transition(State::idle()),
-            Input::Heard | Input::Leave => Handled,
+            Input::Heard | Input::SessionFailed(_) | Input::Leave => Handled,
         }
     }
 }
@@ -375,7 +409,9 @@ impl State {
                 address: address.clone(),
                 fingerprint: *fingerprint,
             },
-            Self::Failed { message } => Progress::Failed(message.clone()),
+            Self::Failed { message } | Self::SessionFailed { message } => {
+                Progress::Failed(message.clone())
+            }
         }
     }
 }

@@ -948,6 +948,18 @@ fn failure(error: &ClientError) -> String {
     }
 }
 
+/// What went wrong when reconnecting to an already-paired computer.
+fn reconnect_failure(error: &ClientError) -> String {
+    match error {
+        ClientError::CertificateMismatch { .. } => {
+            "The computer's certificate changed, so heiko stopped before \
+             connecting. Pair again if you reset heiko on your computer."
+                .into()
+        }
+        _ => failure(error),
+    }
+}
+
 /// Follows the paired computer: applies what it sends, and connects
 /// again when the connection drops, from the last message applied.
 fn start_session(
@@ -1014,6 +1026,17 @@ fn start_session(
                     let _ = store_async(&dir, None).await;
                     news.send(News::Revoked(credentials));
                     return;
+                }
+                Err(
+                    error @ (ClientError::CertificateMismatch { .. }
+                    | ClientError::Refused(Refusal::Version { .. })),
+                ) => {
+                    failures += 1;
+                    news.send(News::Pairing(PairingUpdate::Rejected {
+                        computer: computer.clone(),
+                        tries: failures,
+                        reason: reconnect_failure(&error),
+                    }));
                 }
                 Err(_) => {
                     failures += 1;

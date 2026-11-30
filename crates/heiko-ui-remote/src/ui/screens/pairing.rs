@@ -549,6 +549,10 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         1 => "1 try".to_owned(),
         n => format!("{n} tries"),
     };
+    let failed = match pairing.progress() {
+        Progress::Failed(reason) => Some(reason),
+        _ => None,
+    };
     div()
         .flex()
         .flex_col()
@@ -556,6 +560,9 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .gap(sp(5.))
         .pt(sp(8.))
         .child(div().flex().child(stamp("no answer", Tone::Danger, t)))
+        .when_some(failed, |col, error| {
+            col.child(notice(Icon::Warning, error, t.red, Type::SMALL, t))
+        })
         .child(
             div()
                 .flex()
