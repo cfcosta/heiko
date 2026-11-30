@@ -1134,8 +1134,8 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     Ok(())
 }
 
-/// The globals that reach nothing: `json` and `array`. A plugin's actor
-/// (ADR 0056), whose VM reaches nothing but through commands, has these
+/// The globals that reach nothing: `json`, `toml`, and `array`. A plugin's
+/// actor (ADR 0056), whose VM reaches nothing but through commands, has these
 /// alone.
 pub fn install_pure(
     lua: &Lua,
@@ -1179,6 +1179,40 @@ pub fn install_pure(
         )?,
     )?;
     globals.set("json", json)?;
+    let toml = lua.create_table()?;
+    toml.set(
+        "encode",
+        lifted(
+            lua.create_function(
+                |lua, value: LuaValue| match crate::toml::encode(lua, &value) {
+                    Ok(text) => {
+                        Ok(ok([LuaValue::String(lua.create_string(text)?)]))
+                    }
+                    Err(error) => fail(lua, format!("toml.encode(): {error}")),
+                },
+            )?,
+            AT_CALLER,
+        )?,
+    )?;
+    toml.set(
+        "decode",
+        lifted(
+            lua.create_function(|lua, text: LuaValue| {
+                let LuaValue::String(text) = text else {
+                    return fail(
+                        lua,
+                        "toml.decode(): the text must be a string",
+                    );
+                };
+                match crate::toml::decode(lua, &text.as_bytes())? {
+                    Ok(value) => Ok(ok([value])),
+                    Err(error) => fail(lua, format!("toml.decode(): {error}")),
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    globals.set("toml", toml)?;
     globals.set(
         "array",
         lifted(

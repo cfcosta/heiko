@@ -39,7 +39,6 @@
 -- model may not hold for this one.
 local heiko = require("heiko")
 local text = require("text")
-local toml = require("toml")
 
 local M = {}
 
@@ -183,84 +182,51 @@ function M.validate(note)
 	return nil
 end
 
--- The note as its file holds it, front matter as the toml crate wrote it.
+-- The note as its file holds it, front matter encoded as TOML.
 function M.render(note)
-	local lines = {}
-	local function put(key, value)
-		table.insert(lines, key .. " = " .. value)
+	local source = {
+		by = note.source.by,
+		run = note.source.run,
+		turn = note.source.turn,
+		commit = note.source.commit,
+		model = note.source.model,
+	}
+	if note.source.files and #note.source.files > 0 then
+		source.files = note.source.files
 	end
-	local s, n = toml.string, toml.integer
-	put("id", s(note.id))
-	put("title", s(note.title))
-	put("description", s(note.description))
-	put("type", s(note.type))
+	if note.source.imported then
+		source.imported = {
+			from = note.source.imported.from,
+			path = note.source.imported.path,
+			session = note.source.imported.session,
+		}
+	end
+	local front = {
+		id = note.id,
+		title = note.title,
+		description = note.description,
+		type = note.type,
+		created = note.created,
+		updated = note.updated,
+		valid_from = note.valid_from,
+		valid_to = note.valid_to,
+		stale = note.stale,
+		source = source,
+	}
 	if note.tags and #note.tags > 0 then
-		put("tags", toml.strings(note.tags))
+		front.tags = note.tags
 	end
-	put("created", n(note.created))
-	put("updated", n(note.updated))
-	put("valid_from", n(note.valid_from))
-	if note.valid_to ~= nil then
-		put("valid_to", n(note.valid_to))
+	if note.links and #note.links > 0 then
+		front.links = note.links
 	end
-	if note.stale ~= nil then
-		put("stale", s(note.stale))
+	if note.attempts and #note.attempts > 0 then
+		front.attempts = note.attempts
 	end
-	local source = note.source
-	table.insert(lines, "")
-	table.insert(lines, "[source]")
-	put("by", s(source.by))
-	if source.run ~= nil then
-		put("run", s(source.run))
+	local encoded = toml.encode(front)
+	if encoded ~= "" and string.sub(encoded, -1) ~= "\n" then
+		encoded ..= "\n"
 	end
-	if source.turn ~= nil then
-		put("turn", n(source.turn))
-	end
-	if source.commit ~= nil then
-		put("commit", s(source.commit))
-	end
-	if source.model ~= nil then
-		put("model", s(source.model))
-	end
-	if source.files and #source.files > 0 then
-		put("files", toml.strings(source.files))
-	end
-	if source.imported then
-		local imported = source.imported
-		table.insert(lines, "")
-		table.insert(lines, "[source.imported]")
-		put("from", s(imported.from))
-		put("path", s(imported.path))
-		if imported.session ~= nil then
-			put("session", s(imported.session))
-		end
-	end
-	for _, link in ipairs(note.links or {}) do
-		table.insert(lines, "")
-		table.insert(lines, "[[links]]")
-		put("to", s(link.to))
-		put("type", s(link.type))
-		if link.why ~= nil then
-			put("why", s(link.why))
-		end
-	end
-	for _, attempt in ipairs(note.attempts or {}) do
-		table.insert(lines, "")
-		table.insert(lines, "[[attempts]]")
-		put("at", n(attempt.at))
-		put("what", s(attempt.what))
-		put("outcome", s(attempt.outcome))
-		if attempt.evidence ~= nil then
-			put("evidence", s(attempt.evidence))
-		end
-		if attempt.run ~= nil then
-			put("run", s(attempt.run))
-		end
-		if attempt.model ~= nil then
-			put("model", s(attempt.model))
-		end
-	end
-	return "+++\n" .. table.concat(lines, "\n") .. "\n+++\n" .. note.body
+	return "+++\n" .. encoded .. "+++\n" .. note.body
 end
 
 -- Reading the front matter's values into a note, as serde did: a field
@@ -271,55 +237,51 @@ local function bad(why)
 	error({ note = why }, 0)
 end
 
-local function value_of(fields, key)
-	return fields[key]
-end
-
 local function string_of(fields, key, optional)
-	local v = value_of(fields, key)
+	local v = fields[key]
 	if v == nil then
 		if optional then
 			return nil
 		end
 		bad("missing field `" .. key .. "`")
 	end
-	if v.string == nil then
+	if type(v) ~= "string" then
 		bad("`" .. key .. "` must be a string")
 	end
-	return v.string
+	return v
 end
 
 local function integer_of(fields, key, optional, max)
-	local v = value_of(fields, key)
+	local v = fields[key]
 	if v == nil then
 		if optional then
 			return nil
 		end
 		bad("missing field `" .. key .. "`")
 	end
-	if v.integer == nil then
+	if type(v) ~= "number" or v ~= math.floor(v) or v == math.huge or v == -math.huge then
 		bad("`" .. key .. "` must be a whole number")
 	end
-	if v.integer < 0 or (max and v.integer > max) then
+	if v < 0 or (max and v > max) then
 		bad("`" .. key .. "` is out of range")
 	end
-	return v.integer
+	return v
 end
 
 local function strings_of(fields, key)
-	local v = value_of(fields, key)
+	local v = fields[key]
 	if v == nil then
 		return {}
 	end
-	if v.array == nil then
+	if not heiko.values.is_array(v) then
 		bad("`" .. key .. "` must be a list")
 	end
 	local out = {}
-	for _, item in ipairs(v.array) do
-		if item.string == nil then
+	for _, item in ipairs(v) do
+		if type(item) ~= "string" then
 			bad("`" .. key .. "` must be a list of strings")
 		end
-		table.insert(out, item.string)
+		table.insert(out, item)
 	end
 	return out
 end
@@ -333,44 +295,36 @@ local function one_of(fields, key, list, optional)
 end
 
 local function table_of(fields, key, optional)
-	local v = value_of(fields, key)
+	local v = fields[key]
 	if v == nil then
 		if optional then
 			return nil
 		end
 		bad("missing field `" .. key .. "`")
 	end
-	if v.table == nil then
+	if type(v) ~= "table" or heiko.values.is_array(v) then
 		bad("`" .. key .. "` must be a table")
 	end
-	return v.table.fields
+	return v
 end
 
 -- The list of tables at `key`: `[[key]]` sections, or an inline array.
 local function tables_of(fields, key)
-	local v = value_of(fields, key)
+	local v = fields[key]
 	if v == nil then
 		return {}
 	end
-	if v.tables then
-		local out = {}
-		for _, t in ipairs(v.tables) do
-			table.insert(out, t.fields)
-		end
-		return out
+	if not heiko.values.is_array(v) then
+		bad("`" .. key .. "` must be a list of tables")
 	end
-	if v.array then
-		local out = {}
-		for _, item in ipairs(v.array) do
-			if item.table == nil then
-				bad("`" .. key .. "` must be a list of tables")
-			end
-			table.insert(out, item.table.fields)
+	local out = {}
+	for _, item in ipairs(v) do
+		if type(item) ~= "table" or heiko.values.is_array(item) then
+			bad("`" .. key .. "` must be a list of tables")
 		end
-		return out
+		table.insert(out, item)
 	end
-	bad("`" .. key .. "` must be a list of tables")
-	return {}
+	return out
 end
 
 local U32 = 4294967295
@@ -449,11 +403,11 @@ function M.parse(file)
 		end
 		at = stop + 1
 	end
-	local tree, why = toml.parse(front)
-	if tree == nil then
-		return nil, "bad front matter: " .. why
+	local decoded, fields = pcall(toml.decode, front)
+	if not decoded then
+		return nil, "bad front matter: " .. tostring(fields)
 	end
-	local ok, note = pcall(note_of, tree.fields)
+	local ok, note = pcall(note_of, fields)
 	if not ok then
 		if type(note) == "table" and note.note then
 			return nil, "bad front matter: " .. note.note

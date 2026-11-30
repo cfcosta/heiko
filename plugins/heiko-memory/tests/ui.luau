@@ -227,7 +227,7 @@ t.property("the screen shows current notes as they are", function(draw)
 			if a.updated ~= b.updated then
 				return a.updated > b.updated
 			end
-			return read.bytes_less(a.id, b.id)
+			return a.id < b.id
 		end)
 		t.equal(#book, #current)
 		for i, entry in ipairs(book) do
@@ -246,7 +246,7 @@ t.property("the screen shows current notes as they are", function(draw)
 					table.insert(paths, file)
 				end
 			end
-			table.sort(paths, read.bytes_less)
+			table.sort(paths)
 			t.equal(entry.paths, paths)
 			-- Links to notes, listed or bare in the body, with why, or their
 			-- type when no reason was given; paths are not links.

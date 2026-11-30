@@ -66,19 +66,6 @@ local ends = heiko.text.ends_with
 -- a `\r` before it dropped, no empty line after a last `\n`.
 read.lines = heiko.text.lines
 
--- Whether `a` sorts before `b` byte by byte, as Rust compares strings.
-local function bytes_less(a, b)
-	local n = math.min(#a, #b)
-	for i = 1, n do
-		local x, y = string.byte(a, i), string.byte(b, i)
-		if x ~= y then
-			return x < y
-		end
-	end
-	return #a < #b
-end
-read.bytes_less = bytes_less
-
 -- The components of a path, as Rust's `Path::components` gives them for
 -- the plain paths a tool writes: `/` first for an absolute one.
 local function components(path)
@@ -99,7 +86,7 @@ function read.path_less(a, b)
 	local x, y = components(a), components(b)
 	for i = 1, math.min(#x, #y) do
 		if x[i] ~= y[i] then
-			return bytes_less(x[i], y[i])
+			return x[i] < y[i]
 		end
 	end
 	return #x < #y
@@ -249,201 +236,6 @@ function read.chunks(text, max)
 	end
 	return out
 end
-
--- JSON in the order it was written ------------------------------------
-
--- serde's compact text of a JSON value, its keys in the order the line
--- wrote them: `json.decode` keeps no order, and the model sees a call's
--- arguments as Rust wrote them (`serde_json` with `preserve_order`).
-local ordered = {}
-
-local function skip_space(text, at)
-	return string.find(text, "[^ \t\n\r]", at) or #text + 1
-end
-
--- serde's escapes for a string's text.
-local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
-local function escape(text)
-	return '"'
-		.. string.gsub(text, '[\0-\31"\\]', function(c)
-			return ESCAPES[c] or string.format("\\u%04x", string.byte(c))
-		end)
-		.. '"'
-end
-
--- The string at `at` (its opening quote): its text and where it ends.
-local function parse_string(text, at)
-	local out = {}
-	local i = at + 1
-	while true do
-		local stop = string.find(text, '["\\]', i)
-		if stop == nil then
-			error("unterminated string")
-		end
-		table.insert(out, string.sub(text, i, stop - 1))
-		if string.sub(text, stop, stop) == '"' then
-			return table.concat(out), stop + 1
-		end
-		local kind = string.sub(text, stop + 1, stop + 1)
-		local simple = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
-		if simple[kind] then
-			table.insert(out, simple[kind])
-			i = stop + 2
-		elseif kind == "u" then
-			local code = tonumber(string.sub(text, stop + 2, stop + 5), 16)
-			i = stop + 6
-			if code and code >= 0xD800 and code <= 0xDBFF and string.sub(text, i, i + 1) == "\\u" then
-				local low = tonumber(string.sub(text, i + 2, i + 5), 16)
-				if low and low >= 0xDC00 and low <= 0xDFFF then
-					code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
-					i += 6
-				end
-			end
-			table.insert(out, utf8.char(code or 0xFFFD))
-		else
-			error("bad escape")
-		end
-	end
-end
-
--- serde's text of a number as JSON wrote it: an integer stays, a float is
--- Rust's shortest form that reads back.
-local function number_text(raw)
-	if string.match(raw, "^%-?%d+$") then
-		return raw
-	end
-	local value = tonumber(raw)
-	if value == nil then
-		return raw
-	end
-	if value == math.floor(value) and math.abs(value) < 1e16 then
-		return string.format("%d", value) .. ".0"
-	end
-	for digits = 1, 17 do
-		local shown = string.format("%." .. digits .. "g", value)
-		if tonumber(shown) == value then
-			if string.find(shown, "e") then
-				local mantissa, exponent = string.match(shown, "^(.-)e([-+]%d+)$")
-				return mantissa .. "e" .. tostring(tonumber(exponent))
-			end
-			return shown
-		end
-	end
-	return raw
-end
-
--- The value at `at`: `{ kind, … }` and where it ends.
-local function parse_value(text, at)
-	at = skip_space(text, at)
-	local c = string.sub(text, at, at)
-	if c == "{" then
-		local keys, values = {}, {}
-		at = skip_space(text, at + 1)
-		if string.sub(text, at, at) == "}" then
-			return { kind = "object", keys = keys, values = values }, at + 1
-		end
-		while true do
-			at = skip_space(text, at)
-			if string.sub(text, at, at) ~= '"' then
-				error("expected a key")
-			end
-			local key
-			key, at = parse_string(text, at)
-			at = skip_space(text, at)
-			if string.sub(text, at, at) ~= ":" then
-				error("expected :")
-			end
-			local value
-			value, at = parse_value(text, at + 1)
-			-- A key written twice keeps its first place and its last value.
-			if values[key] == nil then
-				table.insert(keys, key)
-			end
-			values[key] = value
-			at = skip_space(text, at)
-			local next = string.sub(text, at, at)
-			if next == "}" then
-				return { kind = "object", keys = keys, values = values }, at + 1
-			elseif next ~= "," then
-				error("expected , or }")
-			end
-			at += 1
-		end
-	elseif c == "[" then
-		local items = {}
-		at = skip_space(text, at + 1)
-		if string.sub(text, at, at) == "]" then
-			return { kind = "array", items = items }, at + 1
-		end
-		while true do
-			local value
-			value, at = parse_value(text, at)
-			table.insert(items, value)
-			at = skip_space(text, at)
-			local next = string.sub(text, at, at)
-			if next == "]" then
-				return { kind = "array", items = items }, at + 1
-			elseif next ~= "," then
-				error("expected , or ]")
-			end
-			at += 1
-		end
-	elseif c == '"' then
-		local value
-		value, at = parse_string(text, at)
-		return { kind = "string", value = value }, at
-	elseif string.sub(text, at, at + 3) == "true" then
-		return { kind = "raw", text = "true" }, at + 4
-	elseif string.sub(text, at, at + 4) == "false" then
-		return { kind = "raw", text = "false" }, at + 5
-	elseif string.sub(text, at, at + 3) == "null" then
-		return { kind = "raw", text = "null" }, at + 4
-	end
-	local raw = string.match(text, "^%-?%d+%.?%d*[eE]?[-+]?%d*", at)
-	if raw == nil or raw == "" then
-		error("expected a value")
-	end
-	return { kind = "raw", text = number_text(raw) }, at + #raw
-end
-
--- The line parsed in order; nil when it is no JSON.
-function ordered.parse(text)
-	local ok, value, at = pcall(parse_value, text, 1)
-	if not ok or skip_space(text, at) <= #text then
-		return nil
-	end
-	return value
-end
-
--- serde's compact text of `value`.
-function ordered.text(value)
-	if value.kind == "object" then
-		local parts = {}
-		for _, key in ipairs(value.keys) do
-			table.insert(parts, escape(key) .. ":" .. ordered.text(value.values[key]))
-		end
-		return "{" .. table.concat(parts, ",") .. "}"
-	elseif value.kind == "array" then
-		local parts = {}
-		for _, item in ipairs(value.items) do
-			table.insert(parts, ordered.text(item))
-		end
-		return "[" .. table.concat(parts, ",") .. "]"
-	elseif value.kind == "string" then
-		return escape(value.value)
-	end
-	return value.text
-end
-
--- The field `key` of an ordered object, or nil.
-function ordered.get(value, key)
-	if value == nil or value.kind ~= "object" then
-		return nil
-	end
-	return value.values[key]
-end
-
-read.ordered = ordered
 
 -- JSON ----------------------------------------------------------------
 
@@ -750,7 +542,7 @@ function read.decode(files, name)
 			if a.len ~= b.len then
 				return a.len > b.len
 			end
-			return bytes_less(a.name, b.name)
+			return a.name < b.name
 		end)
 		for _, fit in ipairs(fits) do
 			if fit.dir then
@@ -1034,15 +826,6 @@ local function said_by(out, who, said)
 	end
 end
 
--- A Claude Code tool call's arguments, as serde writes them from the line.
-local function call_input(line, n)
-	local event = ordered.parse(line)
-	local blocks = ordered.get(ordered.get(event, "message"), "content")
-	local block = blocks and blocks.kind == "array" and blocks.items[n] or nil
-	local input = ordered.get(block, "input")
-	return input and ordered.text(input) or "null"
-end
-
 -- A chat's events from `offset` on, as text for the model: what the
 -- person and the agent said, the calls it made and the start of what they
 -- returned. Only whole lines are read; the offset given back is after the
@@ -1086,13 +869,15 @@ local function read_claude_chat(files, item, offset)
 					end
 				end
 			elseif not skip and kind == "assistant" and heiko.values.is_array(content) then
-				for n, block in ipairs(content) do
+				for _, block in ipairs(content) do
 					local what = field(block, "type")
 					if what == "text" then
 						said_by(out, "assistant", str(field(block, "text")) or "")
 					elseif what == "tool_use" then
 						local name = str(field(block, "name")) or "tool"
-						table.insert(out, "[call " .. name .. "] " .. read.cut(call_input(line, n), CALL_CHARS) .. "\n\n")
+						local input = field(block, "input")
+						local args = input ~= nil and json.encode(input) or "null"
+						table.insert(out, "[call " .. name .. "] " .. read.cut(args, CALL_CHARS) .. "\n\n")
 					end
 				end
 			end
@@ -1397,8 +1182,7 @@ local function read_codex_chat(files, item, offset)
 					local output = field(payload, "output")
 					local text = str(output)
 					if text == nil then
-						local raw = ordered.get(ordered.get(ordered.parse(line), "payload"), "output")
-						text = raw and ordered.text(raw) or "null"
+						text = output ~= nil and json.encode(output) or "null"
 					end
 					table.insert(out, "[result]\n" .. read.cut(heiko.text.trim(text), RESULT_CHARS) .. "\n\n")
 				end

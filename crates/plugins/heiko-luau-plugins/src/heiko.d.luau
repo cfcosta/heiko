@@ -518,4 +518,9 @@ declare json: {
 	decode: (text: string) -> any,
 }
 
+declare toml: {
+	encode: (value: { [string]: any }) -> string,
+	decode: (text: string) -> { [string]: any },
+}
+
 declare function array<T>(list: { T }?): { T }

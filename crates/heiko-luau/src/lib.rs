@@ -12,6 +12,7 @@ pub mod json;
 pub mod options;
 pub mod search;
 pub mod signature;
+pub mod toml;
 pub mod value;
 
 pub use bytecode::compile_module;

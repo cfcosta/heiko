@@ -287,7 +287,7 @@ local function tabs(imports, on)
 			table.insert(repos, repo)
 		end
 	end
-	table.sort(repos, require("import_read").bytes_less)
+	table.sort(repos)
 	for _, repo in ipairs(repos) do
 		table.insert(all, { kind = "repo", repo = repo })
 	end
@@ -383,7 +383,7 @@ local function list(shown, imports)
 		if a.repo == nil then
 			return false
 		end
-		return require("import_read").bytes_less(a.repo, b.repo)
+		return a.repo < b.repo
 	end)
 	local out = {}
 	for _, section in ipairs(sections) do

@@ -206,7 +206,7 @@ local function option_less(a, b)
 	if b == nil then
 		return false
 	end
-	return read.bytes_less(a, b)
+	return a < b
 end
 
 -- Whether place `a` sorts before place `b`: by folder, then remote.

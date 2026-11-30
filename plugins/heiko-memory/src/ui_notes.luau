@@ -98,7 +98,7 @@ function M.entry(n, now)
 	for _, file in ipairs(n.source.files or {}) do
 		path(file)
 	end
-	table.sort(paths, require("import_read").bytes_less)
+	table.sort(paths)
 	local links = {}
 	for _, link in ipairs(note.all_links(n)) do
 		if link.type ~= "about" then
@@ -130,7 +130,7 @@ function M.notebook(notes, now)
 		if a.updated ~= b.updated then
 			return a.updated > b.updated
 		end
-		return require("import_read").bytes_less(a.id, b.id)
+		return a.id < b.id
 	end)
 	local book = {}
 	for _, n in ipairs(current) do

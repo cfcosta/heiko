@@ -345,9 +345,13 @@ t.property("the conversation serializes as pi writes each message", function(dra
 end, { cases = 300 })
 
 t.case("a call's arguments keep the model's order, nested JSON and all", function()
-	local c = call("c", "edit", { path = "a.rs", edits = { { old = "a", new = "b" } } }, { "path", "edits" })
-	c.json = '{"path":"a.rs","edits":[{"old":"a","new":"b\\"}"}],"n":{"x":[1,2]}}'
-	t.equal(compaction.arguments(c), 'path="a.rs", edits=[{"old":"a","new":"b\\"}"}], n={"x":[1,2]}')
+	local c = call(
+		"c",
+		"edit",
+		{ path = "a.rs", edits = { { old = "a", new = 'b"}' } }, n = { x = { 1, 2 } } },
+		{ "path", "edits", "n" }
+	)
+	t.equal(compaction.arguments(c), 'path="a.rs", edits=[{"new":"b\\"}","old":"a"}], n={"x":[1,2]}')
 	t.equal(compaction.arguments({ json = "{}" }), "")
 end)
 

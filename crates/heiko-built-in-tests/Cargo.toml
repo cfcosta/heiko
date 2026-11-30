@@ -29,7 +29,6 @@ mlua.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-toml.workspace = true
 heiko-agent.workspace = true
 heiko-agents.workspace = true
 heiko-ai.workspace = true

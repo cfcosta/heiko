@@ -17,7 +17,7 @@ It was the Rust crates `heiko-memory` and `heiko-memory-host` until
   the import job and the actions its pages carry out.
 - `src/memory.luau`: one scope's notes and their index; every write is
   checked, redacted and indexed here.
-- `src/note.luau` and `src/toml.luau`: a note and its file.
+- `src/note.luau`: a note and its file (with host `toml` front matter).
 - `src/store.luau`: the files, with every replaced version kept.
 - `src/bm25.luau` and `src/recall.luau`: search, and one hop along links.
 - `src/safety.luau`: secrets redacted, instructions refused.

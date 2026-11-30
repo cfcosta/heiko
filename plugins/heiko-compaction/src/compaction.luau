@@ -7,6 +7,8 @@
 -- Messages are `rewrite_context`'s: `role`, `text`, `tokens` (the loop's
 -- estimate), an answer's `thinking` and `calls`, each call's `name`,
 -- `args` and `json`. Places are from 1.
+local heiko = require("heiko")
+
 local compaction = {}
 
 -- Tokens kept for the reply and the next request's growth: compaction
@@ -119,60 +121,23 @@ function compaction.truncate(text, most)
 	return string.sub(text, 1, cut - 1) .. "\n\n[... " .. (total - most) .. " more characters truncated]"
 end
 
--- Where the JSON string starting at `from` in `text` ends: its closing
--- quote.
-local function string_end(text, from)
-	local at = from + 1
-	while true do
-		local found = string.find(text, '["\\]', at)
-		if found == nil then
-			return #text
-		end
-		if string.sub(text, found, found) == '"' then
-			return found
-		end
-		at = found + 2
-	end
-end
-
--- An object's members as compact JSON writes them, `"key":value` each,
--- at its top level, in their order.
-function compaction.members(json_text)
-	local members = {}
-	local depth, start, at = 0, 2, 1
-	while true do
-		local found = string.find(json_text, '["{}%[%],]', at)
-		if found == nil then
-			return members
-		end
-		local c = string.sub(json_text, found, found)
-		if c == '"' then
-			at = string_end(json_text, found) + 1
-		else
-			if c == "{" or c == "[" then
-				depth += 1
-			elseif c == "}" or c == "]" then
-				if depth == 1 and found > start then
-					table.insert(members, string.sub(json_text, start, found - 1))
-				end
-				depth -= 1
-			elseif depth == 1 then
-				table.insert(members, string.sub(json_text, start, found - 1))
-				start = found + 1
-			end
-			at = found + 1
-		end
-	end
-end
-
 -- A call's arguments as pi writes them: `key=value, ...`, each value as
--- compact JSON, in the model's order.
+-- compact JSON, in the model's order when known.
 function compaction.arguments(call)
+	local args = call.args
+	if type(args) ~= "table" then
+		local ok, decoded = pcall(json.decode, call.json or "{}")
+		args = ok and type(decoded) == "table" and decoded or {}
+	end
+	local keys = call.order
+	if type(keys) ~= "table" or #keys == 0 then
+		keys = heiko.values.sorted_keys(args)
+	end
 	local written = {}
-	for _, member in ipairs(compaction.members(call.json)) do
-		local close = string_end(member, 1)
-		local key = json.decode(string.sub(member, 1, close))
-		table.insert(written, key .. "=" .. string.sub(member, close + 2))
+	for _, key in ipairs(keys) do
+		if args[key] ~= nil then
+			table.insert(written, key .. "=" .. json.encode(args[key]))
+		end
 	end
 	return table.concat(written, ", ")
 end
