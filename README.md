@@ -12,10 +12,6 @@ side.
 
 ![A chat in heiko: the transcript with its tool calls, beside the sidebar's rail and the repository's chats](docs/screenshots/run.png)
 
-The screenshots here were taken before the interface was redrawn
-([ADR 0057](docs/decisions/0057-the-interface-is-flat-and-printed.md))
-and show the earlier look.
-
 ## A tour
 
 ### Home and the sidebar
@@ -25,6 +21,8 @@ model, and Start. Beside it is a list of what happened since you last
 looked, across every repository and agent: a chat that asks you
 something, one ready to land, one that failed, changes not pushed yet.
 Each has the one thing to do about it.
+
+![Home: new run composer, ready issues, and what happened since you last looked](docs/screenshots/home.png)
 
 The sidebar is a rail of tiles, one per repository and one per agent,
 and beside it the tree of the one you chose: its chats, with their
@@ -174,6 +172,15 @@ What the built-in plugins add:
 
   ![heiko asking whether to load a repository's .envrc](docs/screenshots/direnv.png)
 
+- **Issues and todos.** `heiko-issues` keeps a repository's shared issue
+  board with priorities and dependencies; `heiko-todo` keeps a chat's own
+  working checklist above the composer.
+
+  <p>
+    <img src="docs/screenshots/issues.png" alt="A repository's issue board" width="49%">
+    <img src="docs/screenshots/todo.png" alt="A chat's working checklist above the composer" width="49%">
+  </p>
+
 - **Skills.** Instructions from `~/.agents/skills`, which the model
   loads when a task calls for one.
 
@@ -240,7 +247,7 @@ After that, "Add repository" picks a repository from GitHub to clone.
   <img src="docs/screenshots/model.png" alt="Connecting heiko to ChatGPT" width="49%">
 </p>
 
-`--model <id>` picks the model (gpt-6.1-sol by default), and
+`--model <id>` picks the model (gpt-6.2-sol by default), and
 `--prompt <text>` starts a chat with that task. The demo replays a
 scripted session with no sign-in and no agent:
 
