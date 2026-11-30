@@ -4439,7 +4439,6 @@ dependencies = [
  "heiko-ui-plugin",
  "jsonschema",
  "mlua",
- "regex",
  "serde",
  "serde_json",
  "tempfile",

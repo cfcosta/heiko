@@ -5,26 +5,9 @@ return function(heiko)
 local text = {}
 heiko.text = text
 
--- Unicode's white space past ASCII's, by code point.
-local WIDE = {
-	[0x85] = true,
-	[0xA0] = true,
-	[0x1680] = true,
-	[0x2028] = true,
-	[0x2029] = true,
-	[0x202F] = true,
-	[0x205F] = true,
-	[0x3000] = true,
-}
-for code = 0x2000, 0x200A do
-	WIDE[code] = true
-end
-
 -- Whether the code point `code` is white space, as Unicode has it
 -- (`White_Space`): what Rust's `char::is_whitespace` says.
-function text.is_space(code)
-	return code == 0x20 or (code >= 0x09 and code <= 0x0D) or WIDE[code] == true
-end
+text.is_space = unicode.is_space
 
 local is_space = text.is_space
 

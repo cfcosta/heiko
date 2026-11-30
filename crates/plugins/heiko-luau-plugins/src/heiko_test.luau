@@ -292,54 +292,18 @@ end
 
 -- Seconds since 1970 of an ISO time.
 local function unix_of(iso)
-	local y, m, d = string.match(iso, "^(%d+)-(%d+)-(%d+)")
-	y, m, d = tonumber(y), tonumber(m), tonumber(d)
-	if m <= 2 then
-		y -= 1
-	end
-	local era = (y >= 0 and y or y - 399) // 400
-	local yoe = y - era * 400
-	local doy = (153 * ((m + 9) % 12) + 2) // 5 + d - 1
-	local doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
-	local unix = (era * 146097 + doe - 719468) * 86400
-	local hh, mm, ss = string.match(iso, "T(%d%d):(%d%d):(%d%d)")
-	if hh then
-		unix += tonumber(hh) * 3600 + tonumber(mm) * 60 + tonumber(ss)
-	end
-	return unix
+	return rfc3339.parse(iso)
 end
 
 -- `unix` as `YYYY-MM-DD HH:MM` at `offset` seconds from UTC.
 local function local_of(unix, offset)
-	local at = unix + offset
-	local days, seconds = at // 86400, at % 86400
-	-- Howard Hinnant's civil_from_days.
-	local z = days + 719468
-	local era = z // 146097
-	local doe = z - era * 146097
-	local yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
-	local doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
-	local mp = (5 * doy + 2) // 153
-	local d = doy - (153 * mp + 2) // 5 + 1
-	local m = mp < 10 and mp + 3 or mp - 9
-	local y = yoe + era * 400 + (m <= 2 and 1 or 0)
-	return string.format("%04d-%02d-%02d %02d:%02d", y, m, d, seconds // 3600, seconds % 3600 // 60)
+	return rfc3339.format_local(unix, offset)
 end
 
 -- `YYYY-MM-DD HH:MM` at `offset` seconds from UTC, in seconds since
 -- 1970; nil when it is no such time.
 local function parse_local(text, offset)
-	local y, m, d, hh, mm = string.match(text, "^%s*(%d+)-(%d+)-(%d+) (%d+):(%d+)%s*$")
-	if not y then
-		return nil
-	end
-	y, m, d, hh, mm = tonumber(y), tonumber(m), tonumber(d), tonumber(hh), tonumber(mm)
-	local leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0
-	local lengths = { 31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
-	if m < 1 or m > 12 or d < 1 or d > lengths[m] or hh > 23 or mm > 59 then
-		return nil
-	end
-	return unix_of(string.format("%04d-%02d-%02dT%02d:%02d:00", y, m, d, hh, mm)) - offset
+	return rfc3339.parse_local(text, offset)
 end
 
 -- A number, then `s`, `m`, `h` or `d`, in seconds; nil when it is none.

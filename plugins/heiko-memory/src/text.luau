@@ -1,80 +1,19 @@
--- Text as the Rust heiko-memory read it: the words it searches by
--- (`char::is_alphanumeric` runs and `_`, lowercased as `to_lowercase`
--- does, final sigma too), and lines as `str::lines` gives them. The
--- tables are Rust's (`unicode`); white space is `heiko.text`'s.
+-- Text as Rust's `char` and `str` read it, delegated to the host's
+-- `unicode` pure primitives and `heiko.text`.
 local heiko = require("heiko")
-local unicode = require("unicode")
 
 local M = {}
 
-local ALNUM = unicode.ALNUM
-local CASED, IGNORABLE = unicode.CASED, unicode.IGNORABLE
-local has = unicode.has
-local is_space = heiko.text.is_space
-
-local SIGMA = 0x3A3
 local UNDERSCORE = 95
 
 -- Whether `code` is part of a word: a letter, a digit or `_`.
-local function in_word(code)
-	if code < 128 then
-		return (code >= 48 and code <= 57) or (code >= 65 and code <= 90) or (code >= 97 and code <= 122) or code == UNDERSCORE
-	end
-	return has(ALNUM, code)
-end
-M.in_word = in_word
-
--- Whether the first character of `codes`, from `from` by `step`, that
--- is not case-ignorable is cased.
-local function cased_after(codes, from, step)
-	local at = from
-	while at >= 1 and at <= #codes do
-		local code = codes[at]
-		if not has(IGNORABLE, code) then
-			return has(CASED, code)
-		end
-		at += step
-	end
-	return false
-end
-
--- The word made of `codes`, lowercased as `str::to_lowercase` does.
-local function lower_word(codes)
-	local out = table.create(#codes)
-	for at, code in ipairs(codes) do
-		if code < 128 then
-			if code >= 65 and code <= 90 then
-				code += 32
-			end
-			out[at] = string.char(code)
-		elseif code == SIGMA then
-			local final = cased_after(codes, at - 1, -1) and not cased_after(codes, at + 1, 1)
-			out[at] = final and "ς" or "σ"
-		else
-			out[at] = unicode.lower(code)
-		end
-	end
-	return table.concat(out)
+function M.in_word(code)
+	return code == UNDERSCORE or unicode.is_alnum(code)
 end
 
 -- The words of `text`, in order, lowercased: runs of letters, digits
 -- and `_`. `retry_after` is one word, `retry-after` two.
-function M.words(text)
-	local found = {}
-	local codes = {}
-	for _, code in utf8.codes(text) do
-		if in_word(code) then
-			table.insert(codes, code)
-		elseif #codes > 0 then
-			table.insert(found, lower_word(codes))
-			codes = {}
-		end
-	end
-	if #codes > 0 then
-		table.insert(found, lower_word(codes))
-	end
-	return found
-end
+M.words = unicode.words
 
 -- `text` without white space at its end.
 M.trim_end = heiko.text.trim_end
@@ -82,30 +21,8 @@ M.trim_end = heiko.text.trim_end
 -- Whether `text` is only white space, or empty.
 M.blank = heiko.text.blank
 
--- The lines of `text`, as `str::lines` gives them: split at `\n`, a
--- `\r` before it dropped, and no empty line after a last `\n`; a `\r`
--- at the very end stays.
-function M.lines(text)
-	local lines = {}
-	local at = 1
-	while at <= #text do
-		local stop = string.find(text, "\n", at, true)
-		local line
-		if stop == nil then
-			line = string.sub(text, at)
-			at = #text + 1
-		else
-			line = string.sub(text, at, stop - 1)
-			at = stop + 1
-			-- Only a `\r` that ends the line with its `\n` goes.
-			if string.sub(line, -1) == "\r" then
-				line = string.sub(line, 1, -2)
-			end
-		end
-		table.insert(lines, line)
-	end
-	return lines
-end
+-- The lines of `text`, as `str::lines` gives them.
+M.lines = heiko.text.lines
 
 -- How many characters `text` holds.
 function M.length(text)

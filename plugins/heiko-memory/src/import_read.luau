@@ -399,31 +399,7 @@ function read.lines_from(files, path, offset, size)
 end
 
 -- The bytes base64 `text` holds.
-local B64 = {}
-do
-	local letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	for i = 1, #letters do
-		B64[string.byte(letters, i)] = i - 1
-	end
-end
-function read.base64(text)
-	local out = {}
-	local bits, count = 0, 0
-	for i = 1, #text do
-		local value = B64[string.byte(text, i)]
-		if value ~= nil then
-			bits = bits * 64 + value
-			count += 6
-			if count >= 8 then
-				count -= 8
-				local byte = bits // (2 ^ count)
-				table.insert(out, string.char(byte))
-				bits -= byte * (2 ^ count)
-			end
-		end
-	end
-	return table.concat(out)
-end
+read.base64 = base64.decode
 
 -- The first `count` whole lines of the file at `path`, read a little at a
 -- time: a chat's head without the whole of it.
@@ -557,70 +533,13 @@ function read.decode(files, name)
 	return walk("/", name)
 end
 
--- `value` unquoted, as Claude Code's notes quote their front matter.
-local function unquote(value)
-	local function quoted(q)
-		return #value >= 2 and starts(value, q) and ends(value, q)
+-- A non-empty string representation of a YAML scalar value, or nil.
+local function yaml_text(value)
+	if value == nil or value == json.null or type(value) == "table" then
+		return nil
 	end
-	if quoted('"') then
-		return (string.gsub(string.sub(value, 2, -2), '\\"', '"'))
-	elseif quoted("'") then
-		return (string.gsub(string.sub(value, 2, -2), "''", "'"))
-	end
-	return value
-end
-
--- The keys of simple YAML front matter, a nested key as `parent.child`,
--- with their values unquoted; a block scalar (`|`, `>`) is its lines
--- joined.
-local function front_matter(front)
-	local fields = {}
-	local parent = nil
-	local block = nil
-	for _, line in ipairs(read.lines(front)) do
-		local indent = #line - #trim_start(line)
-		local continued = false
-		if block ~= nil then
-			if indent > block.at and heiko.text.trim(line) ~= "" then
-				for _, each in ipairs(fields) do
-					if each[1] == block.key then
-						if each[2] ~= "" then
-							each[2] ..= " "
-						end
-						each[2] ..= heiko.text.trim(line)
-						break
-					end
-				end
-				continued = true
-			else
-				block = nil
-			end
-		end
-		if not continued then
-			local trimmed = heiko.text.trim(line)
-			local colon = string.find(trimmed, ":", 1, true)
-			if colon ~= nil then
-				local key = heiko.text.trim(string.sub(trimmed, 1, colon - 1))
-				local value = heiko.text.trim(string.sub(trimmed, colon + 1))
-				if key ~= "" and not starts(key, "#") and not starts(key, "-") then
-					local full = key
-					if parent ~= nil and indent >= 1 then
-						full = parent .. "." .. key
-					end
-					if indent == 0 then
-						parent = value == "" and key or nil
-					end
-					if starts(value, "|") or starts(value, ">") then
-						block = { key = full, at = indent }
-						table.insert(fields, { full, "" })
-					else
-						table.insert(fields, { full, unquote(value) })
-					end
-				end
-			end
-		end
-	end
-	return fields
+	local s = heiko.text.trim(tostring(value))
+	return s ~= "" and s or nil
 end
 
 -- A memory note file: its front matter between `---` lines, then its
@@ -644,25 +563,20 @@ function read.parse_note(text, path)
 	else
 		return nil, "front matter never ends"
 	end
-	local fields = front_matter(front)
-	local function get(key)
-		for _, each in ipairs(fields) do
-			if each[1] == key then
-				return each[2] ~= "" and each[2] or nil
-			end
-		end
-		return nil
-	end
-	local kind = get("metadata.type") or get("type") or ""
+	local ok, doc = pcall(yaml.decode, front)
+	local fields = (ok and type(doc) == "table") and doc or {}
+	local metadata = type(fields.metadata) == "table" and fields.metadata or nil
+	local kind = (metadata and yaml_text(metadata.type)) or yaml_text(fields.type) or ""
 	local about_you = kind == "user" or kind == "feedback"
 	body = heiko.text.trim(body)
 	local name = stem(file_name(path))
 	name = string.gsub(name, "[-_]", " ")
-	local title = heiko.text.one_line(get("name") or name)
+	local title = heiko.text.one_line(yaml_text(fields.name) or name)
 	if title == "" then
 		return nil, "no name"
 	end
-	local description = get("description") and heiko.text.one_line(get("description")) or ""
+	local raw_desc = yaml_text(fields.description)
+	local description = raw_desc and heiko.text.one_line(raw_desc) or ""
 	if description == "" then
 		description = nil
 		for _, line in ipairs(read.lines(body)) do

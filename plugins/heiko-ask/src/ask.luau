@@ -27,52 +27,9 @@ ask.DECLINED = "The person declined to answer. Go on with your best judgment, or
 ask.NO_ONE_TO_ASK =
 	"A sub-agent has no one to ask: decide yourself, and say in your answer what you assumed and why."
 
--- Whether code point `c` is one Rust's `{:?}` escapes as `\u{...}`.
-local ESCAPED = require("escaped")
-local function escaped(c)
-	local low, high = 1, #ESCAPED // 2
-	while low <= high do
-		local mid = (low + high) // 2
-		local first, last = ESCAPED[2 * mid - 1], ESCAPED[2 * mid]
-		if c < first then
-			high = mid - 1
-		elseif c > last then
-			low = mid + 1
-		else
-			return true
-		end
-	end
-	return false
-end
-
 -- `text` as Rust's `{:?}` writes a string: quoted, its quotes,
 -- backslashes and the characters it does not print escaped.
-local function debug_string(text)
-	local out = { '"' }
-	for _, c in utf8.codes(text) do
-		local piece
-		if c == 0x22 then
-			piece = '\\"'
-		elseif c == 0x5C then
-			piece = "\\\\"
-		elseif c == 0x0A then
-			piece = "\\n"
-		elseif c == 0x0D then
-			piece = "\\r"
-		elseif c == 0x09 then
-			piece = "\\t"
-		elseif c == 0x00 then
-			piece = "\\0"
-		elseif escaped(c) then
-			piece = string.format("\\u{%x}", c)
-		else
-			piece = utf8.char(c)
-		end
-		table.insert(out, piece)
-	end
-	table.insert(out, '"')
-	return table.concat(out)
-end
+local debug_string = unicode.debug_quote
 ask.debug_string = debug_string
 
 local function count(list)

@@ -28,7 +28,6 @@ The Luau, under `src/`:
 | ------------------ | ------------------------------------------------------------------------------ |
 | `plugin.luau`      | The plugin: the `ask` tool, the panel's actions, `start`, `run_end`, its view  |
 | `lib/ask.luau`     | The limits and their check, whether answers fit, what the model reads, a draft |
-| `lib/escaped.luau` | The characters a quoted header writes as `\u{...}`, as Rust's `{:?}` does      |
 | `lib/panel.luau`   | The panel in the composer's place, and the card                                |
 | `tests/*.luau`     | Its tests: cases, properties and a state machine, against fake runs            |
 
