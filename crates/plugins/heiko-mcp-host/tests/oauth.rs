@@ -656,6 +656,7 @@ fn environment(dir: &Path) -> Environment {
         auth: Some(TokenStore::in_dir(dir)),
         launcher: Default::default(),
         refused: Default::default(),
+        sse_retry_base: None,
     }
 }
 

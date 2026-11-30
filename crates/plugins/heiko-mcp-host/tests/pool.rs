@@ -77,6 +77,7 @@ fn environment() -> Environment {
         auth: None,
         launcher: Default::default(),
         refused: Default::default(),
+        sse_retry_base: None,
     }
 }
 

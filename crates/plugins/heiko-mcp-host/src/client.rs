@@ -133,6 +133,9 @@ pub(crate) enum Endpoint {
         /// Where its sign-in is kept, when OAuth applies: the entry sends
         /// no `Authorization` header of its own.
         auth: Option<HttpAuth>,
+        /// Optional override for `rmcp`'s SSE reconnect backoff base duration
+        /// (`None` keeps `rmcp`'s 1s production default).
+        sse_retry_base: Option<Duration>,
     },
     Stream(Dial),
 }
@@ -1248,9 +1251,20 @@ async fn open(
             }
             result
         }
-        Endpoint::Http { url, headers, auth } => {
+        Endpoint::Http {
+            url,
+            headers,
+            auth,
+            sse_retry_base,
+        } => {
             let mut config =
                 StreamableHttpClientTransportConfig::with_uri(url.as_str());
+            if let Some(base_duration) = sse_retry_base {
+                let mut backoff =
+                    rmcp::transport::common::client_side_sse::ExponentialBackoff::default();
+                backoff.base_duration = *base_duration;
+                config.retry_config = Arc::new(backoff);
+            }
             for (name, value) in headers {
                 let name =
                     reqwest::header::HeaderName::from_bytes(name.as_bytes())

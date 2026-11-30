@@ -60,6 +60,7 @@ pub struct McpPluginBuilder {
     servers: Vec<ServerConfig>,
     startup_wait: Duration,
     spill: Spill,
+    sse_retry_base: Option<Duration>,
 }
 
 impl McpPluginBuilder {
@@ -120,6 +121,13 @@ impl McpPluginBuilder {
         self
     }
 
+    /// Overrides the base retry duration for streamable HTTP SSE reconnects
+    /// (`rmcp`'s 1s default when unset). Intended for deterministic/fast tests.
+    pub fn sse_retry_base(mut self, base: Duration) -> Self {
+        self.sse_retry_base = Some(base);
+        self
+    }
+
     /// Reads the files, merges the servers and starts connecting every
     /// enabled, approved one in the background.
     ///
@@ -145,6 +153,7 @@ impl McpPluginBuilder {
             auth: self.user_dir.as_deref().map(TokenStore::in_dir),
             launcher: process.launcher,
             refused: process.refused,
+            sse_retry_base: self.sse_retry_base,
         };
         let connections: Vec<Arc<Connection>> = sources
             .servers
@@ -212,6 +221,7 @@ impl McpPlugin {
             servers: Vec::new(),
             startup_wait: STARTUP_WAIT,
             spill: temp_spill(),
+            sse_retry_base: None,
         }
     }
 

@@ -195,6 +195,7 @@ fn plugin(config: ServerConfig) -> McpPlugin {
     McpPlugin::builder()
         .env(Arc::new(|_| None))
         .home(None)
+        .sse_retry_base(Duration::from_millis(5))
         .server(config)
         .build()
 }
@@ -332,7 +333,7 @@ impl Machine {
         }
         self.block_on(async {
             self.connection.settled(&CancellationToken::new()).await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
         });
     }
 
@@ -345,13 +346,13 @@ impl Machine {
             return;
         }
         self.block_on(async {
-            for _ in 0..1000 {
+            for _ in 0..5000 {
                 if self.agrees() {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
         });
     }
 
@@ -400,11 +401,11 @@ impl Machine {
         // change made in between reaches no one.
         if !self.fixture.legacy {
             self.block_on(async {
-                for _ in 0..500 {
+                for _ in 0..5000 {
                     if self.fixture.listening_for_tools() == 1 {
                         return;
                     }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
                 panic!(
                     "the server never took the list listen: {} listens, {} dials, {:?}",
@@ -910,6 +911,7 @@ async fn over_http(server: &HttpServer) -> Arc<Connection> {
         auth: None,
         launcher: Default::default(),
         refused: Default::default(),
+        sse_retry_base: Some(Duration::from_millis(5)),
     };
     let connection = Connection::new(config, Origin::User, environment);
     connection.connect();
@@ -920,11 +922,11 @@ async fn over_http(server: &HttpServer) -> Arc<Connection> {
 
 /// Whether `check` holds within 5 s of the wall's clock.
 async fn within_5s(mut check: impl FnMut() -> bool) -> bool {
-    for _ in 0..500 {
+    for _ in 0..2500 {
         if check() {
             return true;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     false
 }

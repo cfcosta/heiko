@@ -232,6 +232,10 @@ pub struct Environment {
     /// Why stdio servers may not start here, when they may not: a
     /// repository whose servers start only in a sandbox it lacks.
     pub refused: Arc<Mutex<Option<String>>>,
+    /// Optional override for `rmcp`'s HTTP SSE reconnect backoff base duration
+    /// (`None` uses `rmcp`'s 1s default; tests inject a short base to avoid
+    /// multi-second wall-clock waits across simulated server restarts).
+    pub sse_retry_base: Option<Duration>,
 }
 
 impl Environment {
@@ -244,6 +248,7 @@ impl Environment {
             auth: None,
             launcher: Arc::default(),
             refused: Arc::default(),
+            sse_retry_base: None,
         }
     }
 
@@ -320,6 +325,7 @@ impl Environment {
                     }),
                     None => None,
                 },
+                sse_retry_base: self.sse_retry_base,
             },
             Transport::Stream(dial) => Endpoint::Stream(dial.clone()),
         })

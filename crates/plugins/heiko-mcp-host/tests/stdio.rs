@@ -131,6 +131,7 @@ async fn closing_ends_the_server_and_its_children() {
         auth: None,
         launcher: Default::default(),
         refused: Default::default(),
+        sse_retry_base: None,
     };
     let connection = Connection::new(config, Origin::User, environment);
     connection.connect();
@@ -211,6 +212,7 @@ async fn a_launcher_starts_the_server() {
         auth: None,
         launcher: Default::default(),
         refused: Default::default(),
+        sse_retry_base: None,
     };
     let probe = Arc::new(Probe(Default::default()));
     let main = dir.path().join("main");
