@@ -1,9 +1,10 @@
 # 0047: What devices edit at once merges, not overwrites
 
-- Status: proposed. Builds on [0013](0013-phones-connect-to-a-running-heiko.md)
-  (phones steer a running heiko) and [0045](0045-everything-is-a-plugin.md)
-  ("The interface's state is data"). The person has decided heiko adopts
-  CRDTs; this records how. Changes no wire or code yet.
+- Status: superseded by [0072](0072-delta-crdt-and-blake3-merkle-sync.md).
+  Built on [0013](0013-phones-connect-to-a-running-heiko.md) (phones
+  steer a running heiko) and [0045](0045-everything-is-a-plugin.md)
+  ("The interface's state is data"). Replaced by causal delta-state
+  CRDTs, dual-mode BLAKE3 Merkle trees, and canonical CBOR in 0072.
 - Date: 2026-11-04
 
 ## Context

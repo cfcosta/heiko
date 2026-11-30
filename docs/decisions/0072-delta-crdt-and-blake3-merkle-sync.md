@@ -1,0 +1,218 @@
+# 0072: Causal delta-state CRDTs and BLAKE3 Merkle sync
+
+- Status: accepted. Supersedes
+  [0047](0047-shared-state-merges-as-crdts.md). Builds on
+  [0013](0013-phones-connect-to-a-running-heiko.md),
+  [0045](0045-everything-is-a-plugin.md), and
+  [0046](0046-the-phone-draws-what-the-computer-builds.md).
+- Date: 2026-11-30
+
+## Context
+
+[ADR 0047](0047-shared-state-merges-as-crdts.md) identified five real
+offline and concurrency bugs captured as ignored tests in
+`crates/heiko-remote/tests/network_model.rs`,
+`crates/heiko-ui/tests/offline_model.rs`, and
+`crates/heiko-ui/tests/phone_model.rs`:
+
+1. **Phone wall-clock rollback:** `Outbox` numbers requests from wall
+   time; after a rollback and restart, the host silently acks and drops
+   new requests as duplicates.
+2. **Host wall-clock rollback:** `Feed::first_seq` starts from wall time;
+   a reconnecting phone can receive an empty replay and miss updates.
+3. **Revocation + re-pairing:** pairing assigns a new device id, so
+   unsent requests from before revocation can execute a second time.
+4. **In-memory phone state:** Android kills background apps freely;
+   offline edits, queued commands, and cached views are lost on restart.
+5. **Arrival-order overwrites:** a stale offline edit arriving late
+   replaces a newer edit made elsewhere, and concurrent draft edits
+   overwrite each other.
+
+ADR 0047 proposed naive `Lww<T>` and `AddWins<T>` types with unbounded
+`BTreeSet<Hlc>` tombstones inside JSON state, while leaving host-derived
+state (`runs`, `catalog`, remote views) falling back to full-workspace
+snapshots whenever the 4,096-event replay window overflows or the host
+restarts.
+
+Heiko's topology is **single-host-authoritative with offline-first thin
+clients**: only the host connects to LLMs, VCS, MCP, Luau plugins, and
+SQLite; phones receive results, browse cached state offline, edit shared
+state optimistically, and queue commands to run once when connected.
+
+## Decision
+
+We adopt a **Causal Delta-State CRDT ($\delta$-CRDT)** core paired with
+a **Dual-Mode BLAKE3 Merkle Tree** anti-entropy engine and **canonical
+binary CBOR (RFC 8949 §4.2.1)** encoding for both wire frames and
+persisted phone replica state.
+
+### 1. Three State Classes
+
+Every piece of replicated data falls into exactly one class:
+
+- **Class A — Multi-Writer Shared State ($\delta$-CRDTs):** `ui_state`,
+  `closed` chats, model defaults/hidden flags, `hidden_repos`, goals,
+  todo board state, and drafts. Edits apply optimistically on any device
+  (online or offline) and merge via join-semilattice causal deltas.
+- **Class B — Host-Derived Single-Writer State (Content-Addressed
+  BLAKE3 Replicas):** `runs` (`RunView`, `items`, `FoldEffect`s),
+  `catalog`, `pull_requests`, `pushes`, `branch_code`, `query_result`,
+  persisted ADR 0046 `ViewCache` (`ViewKey -> Built`), and `pictures`.
+  Only the host mutates these; phones keep a persisted read-only replica
+  reconciled incrementally via BLAKE3 Merkle trees instead of full
+  snapshots.
+- **Class C — Side-Effecting Commands (Durable Add-Only `IntentLog`):**
+  `Say`, `Start`, `Fork`, `Cancel`, `Land`, `DropChild`, `Unqueue`,
+  `Push`, `CreatePullRequest`, and side-effecting `PluginCall`s. Each
+  intent carries a durable `Dot(ReplicaId, u64)` persisted on the phone
+  before sending. The host persists `executed_intents: DotContext`
+  atomically before acknowledging, guaranteeing **at-most-once**
+  execution across retries, restarts, clock jumps, and re-pairings.
+
+### 2. Causal Delta-State CRDT Core (`crates/heiko-crdt`)
+
+Following Almeida, Shoker, and Baquero (*Delta State Replicated Data
+Types*, JPDC 2018) and Enes et al. (*Efficient Synchronization of
+State-based CRDTs*, ICDE 2019):
+
+- **`ReplicaId([u8; 16])`:** Generated once per device and persisted
+  separately from the pairing auth token (`identity.cbor` vs
+  `remote.cbor`). Re-pairing rotates credentials without changing
+  `ReplicaId`.
+- **`Dot { replica: ReplicaId, counter: u64 }`:** Strictly monotonic
+  persisted per-replica counter. Never derived from wall time.
+- **`DotContext`:** Interval-compressed version vector
+  (`BTreeMap<ReplicaId, u64>`) plus a sparse out-of-order dot cloud
+  (`BTreeSet<Dot>`) compacted eagerly as gaps close. Steady-state size
+  is $O(\text{devices})$.
+- **`Hlc { millis: u64, logical: u32, replica: ReplicaId }`:** Used only
+  to order human-intent ties ("later edit wins"), never for message
+  sequencing or deduplication.
+- **Tombstone-Free Causal Dot Stores (`Causal<S> = (S, DotContext)`):**
+  - `CausalLwwMap<K, V>` (`DotMap<K, DotFun<(Hlc, V)>>`): Deleting a key
+    drops its dots from the map while keeping them compressed inside
+    `DotContext` — **$O(0)$ permanent tombstone overhead**. Concurrent
+    edits to the same key project deterministically by `max(Hlc)`.
+  - `LwwReg<T>`: Explicit value register (used for boolean toggles like
+    `closed` and `model.hidden` so open/close resolve symmetrically by
+    HLC).
+  - `AwSet<T>` (`DotMap<T, DotSet>`): Observed-remove add-wins set for
+    `hidden_repos` (with host invariant "at least one listed repo stays").
+  - **Optimal Join-Decomposition Deltas:** Given local state $A$ and
+    peer context $C_B$, `delta_since(&C_B)` computes the minimal delta
+    $\Delta(A, C_B) = \bigsqcup \{ y \in \Downarrow A \mid y \not\sqsubseteq C_B \}$
+    directly from current state without fragile fixed-size delta rings.
+- **Pluggable Draft Text (`TextLeaf`):** Phase 1 uses `LwwText`
+  (`LwwReg<String>`) behind a `TextLeaf` join-semilattice trait so
+  Phase 2 can drop in an Eg-walker (EuroSys 2025) collaborative text
+  CRDT for draft keys without changing the wire protocol or Merkle tree.
+
+### 3. Dual-Mode BLAKE3 Merkle Trees
+
+BLAKE3 (`blake3` 1.8+) is used in two complementary, cryptographically
+domain-separated constructions (`blake3::derive_key`):
+
+1. **Native BLAKE3 Binary Tree (`blake3::hazmat`):**
+   - Used for **append-only `RunView.items` chunk trees** and **large
+     blobs (`Picture`, artifacts)** via `HasherExt::set_input_offset`,
+     `finalize_non_root`, `merge_subtrees_non_root`, and
+     `merge_subtrees_root`.
+   - The tree root matches `blake3::hash(concatenated_chunks)` bit for
+     bit, updates in $O(\log N)$ on append or in-place card update, and
+     enables chunk-level range diffing and verified streaming.
+2. **Domain-Separated BLAKE3 Radix-16 Merkle Search Tree (`MerkleMap`):**
+   - Used for dynamic key-value maps (`runs`, `catalog`, `ui_state`,
+     `views`) where mid-map insertion would shift byte offsets in a
+     linear chunk tree.
+   - Keys are hashed with BLAKE3 and indexed by nibble prefixes into a
+     canonical, insertion-order-independent radix-16 Merkle tree. Two
+     replicas holding the same entries always produce the exact same
+     32-byte root regardless of edit history, and reconcile $k$ changed
+     keys out of $N$ in $O(k \log_{16} N)$ bandwidth.
+3. **Unified 5-Domain Root Commitment (`RootTree`):**
+   Combines `crdt_state`, `intents_ack`, `catalog`, `runs`, and `views`
+   into a single 32-byte BLAKE3 root hash.
+
+### 4. Canonical Binary CBOR (RFC 8949 §4.2.1)
+
+Both `heiko-remote` v4 wire frames and persisted phone replica snapshots
+use **deterministic CBOR** (`ciborium` with RFC 8949 §4.2.1 canonical
+encoding: shortest integer representation, `-0.0` normalized to `+0.0`,
+every map sorted by bytewise-lexicographic encoded key bytes):
+
+- **Self-describing:** Handles `serde_json::Value`, `PluginValue`,
+  `Built`, and arbitrary plugin payloads seamlessly (unlike
+  non-self-describing codecs such as `postcard`).
+- **One canonical representation:** Wire bytes, disk bytes, and BLAKE3
+  leaf input bytes are identical, eliminating double-serialization and
+  JSON key-order/float drift.
+
+### 5. Offline-First Phone Persistence (Zero SQLite in APK)
+
+To keep `libheiko_phone.so` lean (no SQLite in `heiko-phone`):
+
+- `identity.cbor`: Immutable `ReplicaId` and monotonic `Dot` counter.
+- `remote.cbor`: Pairing credentials (host address, TLS fingerprint,
+  device token), rotatable independently of `identity.cbor`.
+- `replica.cbor` + append-only `wal.cbor`: Atomic checkpoint + WAL
+  storing Class A $\delta$-CRDT state, Class B cached `runs`/`catalog`,
+  persisted ADR 0046 `ViewCache` (`ViewKey -> Built`), and pending
+  Class C `IntentLog`.
+- `blobs/<blake3_hex>`: LRU-bounded content-addressed cache for images
+  and verified blobs.
+
+Offline cold-start loads `replica.cbor` and cached `ViewCache`
+immediately so the phone renders runs, transcripts, cards, banners, and
+pages in airplane mode, applies Class A edits optimistically, and shows
+queued Class C intents with an explicit pending indicator until the host
+acknowledges execution.
+
+### 6. Sync Protocol (`heiko-remote` v4)
+
+1. **Handshake:** Phone sends `Hello { token, replica_id, crdt_ctx, intent_frontier, root_hash }`. Host replies `Welcome { host_replica_id, crdt_ctx, executed_intents, root_hash }`.
+2. **0-RTT Fast Path:** If `root_hash` matches, synchronization completes
+   immediately with zero payload transfer.
+3. **Reconciliation:**
+   - Class A: Bidirectional optimal `CrdtDelta` via `delta_since`.
+   - Class C: Phone sends intents with `counter > executed_intents[phone]`;
+     host executes each once and returns updated `executed_intents`.
+   - Class B: Live delta stream when warm, or interactive BLAKE3
+     `MerkleProbe`/`MerkleDiff` ($O(k \log N)$) after long offline gaps,
+     host restarts, or clock jumps.
+4. **Continuous Drift Detection:** Periodic 32-byte `RootHeartbeat`
+   verifies exact convergence in production and triggers self-healing
+   Merkle reconciliation if any mismatch ever occurs.
+
+## Phased Rollout
+
+1. **Phase 1 (`crates/heiko-crdt`):** Pure-Rust, zero-GPUI crate with
+   canonical CBOR, `Dot`/`DotContext`/`Hlc`, causal dot stores with
+   optimal deltas, `IntentLog`, `TextLeaf` (`LwwText`), dual-mode BLAKE3
+   Merkle trees (`MerkleMap` + `blake3::hazmat` `ChunkTree` + `RootTree`),
+   stateless `sync` reconciler, and exhaustive Hegel algebraic + stateful
+   anti-entropy proofs.
+2. **Phase 2 (`heiko-remote` v4):** Binary CBOR framing, durable
+   `ReplicaId` + `IntentLog` + host `executed_intents`, un-ignoring all
+   4 `network_model.rs` and 2 `phone_model.rs` ADR 0047 tests.
+3. **Phase 3 (Class A migration):** Migrate `UiState`, `closed`,
+   `models`, `hidden_repos`, and plugin UI records to `heiko-crdt`,
+   un-ignoring `offline_model.rs` tests.
+4. **Phase 4 (Class B Merkle sync & offline phone cache):** Wire
+   `MerkleMap` + `ChunkTree` + persisted `ViewCache` + BLAKE3 `Picture`
+   blobs; assert `phone.root_hash() == host.root_hash()` in
+   `host_phone_parity_model.rs`.
+5. **Phase 5 (Optional):** Plug Eg-walker behind `TextLeaf` for
+   concurrent multi-device draft merging.
+
+## Verification
+
+- **Algebraic CRDT laws (Hegel):** Commutativity, associativity,
+  idempotence, delta-equivalence ($A \sqcup \Delta(B, C_A) = A \sqcup B$),
+  `DotContext` compaction equivalence, zero-tombstone steady state, and
+  `Hlc` monotonicity across backwards wall-clock jumps.
+- **BLAKE3 Merkle proofs (Hegel):** Permutation invariance of
+  `MerkleMap` root hashes, bit-for-bit equivalence of `ChunkTree`
+  (`blake3::hazmat`) with `blake3::hash(...)`, and $O(k \log N)$
+  convergence of interactive reconciliation under arbitrary edits.
+- **End-to-end models:** Un-ignore all ADR 0047 acceptance tests in
+  `network_model.rs`, `offline_model.rs`, and `phone_model.rs`.
