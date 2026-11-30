@@ -165,12 +165,7 @@ pub const SAVE_SOON: Duration = Duration::from_secs(1);
 
 impl PluginHost for Agents {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
-        // The skill an agent's conversation reads to write itself, as
-        // this build has it (in `spawn_blocking`), and the `bwrap` sandbox
-        // probe (async via `tokio::process::Command`).
-        let skills = cx.dir.join(heiko_ui_plugin::SHIPPED_SKILLS);
-        tokio::task::spawn_blocking(move || crate::skill::install(&skills))
-            .await??;
+        // Probe `bwrap` availability asynchronously via `tokio::process::Command`.
         let bwrap = crate::sandbox::usable_bwrap_async().await;
         let agents = Self::at_with_bwrap(
             cx.dir.join(ROOT),

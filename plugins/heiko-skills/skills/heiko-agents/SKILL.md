@@ -1,6 +1,6 @@
 ---
 name: heiko-agents
-description: Being one of heiko's agents, in its own repository: writing your AGENTS.md and agent.luau, saying what wakes you, testing it, and handling the events heiko sends you. Load it when a conversation starts with /heiko-agents, and before you change what wakes you.
+description: "Being one of heiko's agents, in its own repository: writing your AGENTS.md and agent.luau, saying what wakes you, testing it, and handling the events heiko sends you. Load it when a conversation starts with /heiko-agents, and before you change what wakes you."
 ---
 
 # Being a heiko agent
@@ -233,20 +233,320 @@ end)
 
 ### A schedule and a command
 
-{{morning-digest}}
+`morning-digest/heiko.toml`:
+
+```toml
+name = "morning-digest"
+version = "0.1.0"
+description = "Each weekday morning, what landed yesterday and what is still open."
+```
+
+`morning-digest/src/agent.luau`:
+
+```luau
+local heiko = require("heiko")
+
+-- Each weekday morning, and whenever the person asks with /digest.
+return heiko.agent {
+  triggers = {
+    morning = { at = "08:30", days = { "Mon", "Tue", "Wed", "Thu", "Fri" } },
+    digest = { command = "digest", hint = "[what to look at]" },
+  },
+}
+```
+
+`morning-digest/tests/triggers.luau`:
+
+```luau
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("it wakes on weekday mornings", function()
+  local triggers = t.agent({}):describe().triggers
+  t.equal(triggers[2].name, "morning")
+  t.equal(triggers[2].kind.at, "08:30")
+  t.equal(#triggers[2].kind.days, 5)
+end)
+
+t.case("the person can ask for a digest", function()
+  local triggers = t.agent({}):describe().triggers
+  t.equal(triggers[1].kind, { kind = "command", command = "digest", hint = "[what to look at]" })
+end)
+
+t.case("it has two triggers", function()
+  t.equal(#t.agent({}):describe().triggers, 2)
+end)
+```
 
 ### Polls: an MCP tool and an HTTP request, with a module of its own
 
-{{release-watch}}
+`release-watch/heiko.toml`:
+
+```toml
+name = "release-watch"
+version = "0.1.0"
+description = "Says what each new release of the project changes for us."
+```
+
+`release-watch/src/agent.luau`:
+
+```luau
+local heiko = require("heiko")
+local releases = require("releases")
+
+-- New releases of a project, polled every hour through its MCP server,
+-- and its tags straight from GitHub's API, each once.
+return heiko.agent {
+  triggers = {
+    releases = {
+      poll = { tool = "mcp__github__list_releases", args = { owner = "cfcosta", repo = "heiko-agent" } },
+      every = "1h",
+      key = releases.key,
+      -- Drafts are not releases yet.
+      items = releases.published,
+    },
+    tags = {
+      poll = {
+        http = {
+          url = "https://api.github.com/repos/cfcosta/heiko-agent/tags",
+          headers = {
+            -- A key from heiko's secret store, by name: heiko puts it in.
+            authorization = "Bearer " .. heiko.secret("github"),
+            accept = "application/vnd.github+json",
+          },
+        },
+      },
+      every = "6h",
+      key = "name",
+    },
+    check = { command = "releases" },
+  },
+}
+```
+
+`release-watch/src/releases.luau`:
+
+```luau
+local releases = {}
+
+-- A release is the same release whatever else changes about it.
+function releases.key(release)
+  return release.tag_name
+end
+
+-- The releases a result holds that are out: not drafts.
+function releases.published(result)
+  local out = {}
+  for _, release in ipairs(result) do
+    if not release.draft then
+      table.insert(out, release)
+    end
+  end
+  return out
+end
+
+return releases
+```
+
+`release-watch/tests/poll.luau`:
+
+```luau
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("the first poll only records what is there", function()
+  local agent = t.agent {}
+  t.equal(#agent:poll("releases", { { tag_name = "v1" }, { tag_name = "v2" } }), 0)
+end)
+
+t.case("a release it has not seen is an event", function()
+  local agent = t.agent { state = { releases = { seen = { "v1" } } } }
+  local events = agent:poll("releases", { { tag_name = "v1" }, { tag_name = "v2" } })
+  t.equal(#events, 1)
+  t.equal(events[1].id, "releases:v2")
+end)
+
+t.case("a release seen twice is one event", function()
+  local agent = t.agent { state = { releases = { seen = {} } } }
+  t.equal(#agent:poll("releases", { { tag_name = "v3" } }), 1)
+  t.equal(#agent:poll("releases", { { tag_name = "v3" } }), 0)
+end)
+
+t.case("a draft is not an event until it is out", function()
+  local agent = t.agent { state = { releases = { seen = {} } } }
+  t.equal(#agent:poll("releases", { { tag_name = "v4", draft = true } }), 0)
+  t.equal(#agent:poll("releases", { { tag_name = "v4", draft = false } }), 1)
+end)
+
+t.case("a new tag is an event, keyed by its name", function()
+  local agent = t.agent { state = { tags = { seen = { "v1" } } } }
+  local events = agent:poll("tags", { { name = "v1" }, { name = "v2" } })
+  t.equal(#events, 1)
+  t.equal(events[1].id, "tags:v2")
+end)
+
+t.case("the request names its key, not its value", function()
+  local described = t.agent {}:describe()
+  local found
+  for _, trigger in ipairs(described.triggers) do
+    if trigger.name == "tags" then
+      found = trigger.kind
+    end
+  end
+  t.equal(found.http.headers.authorization, { ["$secret"] = "github", prefix = "Bearer " })
+  t.equal(described.secrets, { "github" })
+end)
+```
 
 ### A stream, parsed
 
-{{build-watch}}
+`build-watch/heiko.toml`:
+
+```toml
+name = "build-watch"
+version = "0.1.0"
+description = "Looks into each failed build of main and says why it failed."
+```
+
+`build-watch/src/agent.luau`:
+
+```luau
+local heiko = require("heiko")
+
+-- The CI's events as they happen. `parse` only reads frames: a
+-- keep-alive is not an event, every build is, and the agent decides in
+-- its conversation which ones need looking into.
+return heiko.agent {
+  triggers = {
+    builds = {
+      stream = { sse = "https://ci.example.com/v1/pipelines/heiko/events", headers = { authorization = heiko.secret("ci") } },
+      parse = function(frame, state)
+        if frame.event ~= "build" then
+          return nil
+        end
+        local build = json.decode(frame.data)
+        return { id = "build:" .. build.number, data = build }
+      end,
+    },
+  },
+}
+```
+
+`build-watch/tests/parse.luau`:
+
+```luau
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("a keep-alive is not an event", function()
+  t.equal(t.agent({}):parse("builds", { event = "ping", data = "" }), nil)
+end)
+
+t.case("a passing build is an event too: the agent judges, not parse", function()
+  local frame = { event = "build", data = '{"number":7,"state":"passed"}' }
+  local event = t.agent({}):parse("builds", frame)
+  t.equal(event.id, "build:7")
+  t.equal(event.data.state, "passed")
+end)
+
+t.case("a failed build is an event keyed by its number", function()
+  local frame = { event = "build", data = '{"number":8,"state":"failed"}' }
+  local event = t.agent({}):parse("builds", frame)
+  t.equal(event.id, "build:8")
+  t.equal(event.data.state, "failed")
+end)
+```
 
 ### An MCP resource, watched
 
-{{main-status}}
+`main-status/heiko.toml`:
+
+```toml
+name = "main-status"
+version = "0.1.0"
+description = "Says when main's build turns red or green, and why."
+```
+
+`main-status/src/agent.luau`:
+
+```luau
+local heiko = require("heiko")
+
+-- The CI server's status of main, through its MCP server. The server
+-- says when it changes; you hear what it reads now.
+return heiko.agent {
+  triggers = {
+    main = { mcp = { server = "ci", uri = "ci://heiko-agent/main" } },
+  },
+}
+```
+
+`main-status/tests/triggers.luau`:
+
+```luau
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("it watches main's status on the ci server", function()
+  local triggers = t.agent({}):describe().triggers
+  t.equal(triggers[1], {
+    name = "main",
+    kind = { kind = "mcp", server = "ci", uri = "ci://heiko-agent/main" },
+  })
+end)
+
+t.case("nothing else wakes it", function()
+  t.equal(#t.agent({}):describe().triggers, 1)
+end)
+
+t.case("it needs no key: the server is the person's", function()
+  t.equal(#t.agent({}):describe().secrets, 0)
+end)
+```
 
 ### Messages from other agents
 
-{{review-desk}}
+`review-desk/heiko.toml`:
+
+```toml
+name = "review-desk"
+version = "0.1.0"
+description = "Reviews the changes other agents and the person send it."
+```
+
+`review-desk/src/agent.luau`:
+
+```luau
+local heiko = require("heiko")
+
+-- Reviews what other agents send it, and what the person asks for with
+-- /review. What it finds goes to the person with notify, or back to the
+-- agent that asked with agent_send.
+return heiko.agent {
+  triggers = {
+    inbox = { message = true },
+    review = { command = "review", hint = "<what to review>" },
+  },
+}
+```
+
+`review-desk/tests/triggers.luau`:
+
+```luau
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("other agents can send it work", function()
+  local triggers = t.agent({}):describe().triggers
+  t.equal(triggers[1], { name = "inbox", kind = { kind = "message" } })
+end)
+
+t.case("the person can send it work too", function()
+  local triggers = t.agent({}):describe().triggers
+  t.equal(triggers[2].kind, { kind = "command", command = "review", hint = "<what to review>" })
+end)
+
+t.case("nothing else wakes it", function()
+  t.equal(#t.agent({}):describe().triggers, 2)
+end)
+```

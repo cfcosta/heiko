@@ -18,38 +18,6 @@ pub(super) struct Forwarded {
     pub(super) steered: bool,
 }
 
-/// What a main chat's runs start with, before the person's message:
-/// main leads the work through sub-agents (ADR 0031). It goes in the
-/// first message, not the instructions, which every run of the
-/// repository shares (ADR 0022).
-const ORCHESTRATE: &str = "You are this repository's main chat, and you \
-    lead the work as an orchestrator: split what the person asks into \
-    tasks that can go on side by side, `spawn` a sub-agent for each, and \
-    end your turn while they work. As each one lands, heiko starts a turn \
-    of yours with what it did: check it against what was asked, resolve \
-    any conflicts and commit, then spawn what comes next (follow-ups, \
-    fixes, tests) until the request is done. Do yourself only the glue \
-    between tasks and work too small to hand off.";
-
-/// Puts [`ORCHESTRATE`] in a main chat's run.
-pub(super) struct Orchestrate;
-
-#[async_trait]
-impl Plugin for Orchestrate {
-    fn name(&self) -> &str {
-        "heiko-orchestrate"
-    }
-
-    async fn start(
-        &self,
-        plan: &mut RunPlan,
-        _ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        plan.context.push(ORCHESTRATE.to_owned());
-        Ok(Box::new(()))
-    }
-}
-
 /// What heiko's turn reporting sub-agents ends with: main goes on
 /// orchestrating (ADR 0031).
 const REPORT_END: &str = "This message is from heiko, not the person: \

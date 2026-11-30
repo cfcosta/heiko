@@ -1151,13 +1151,6 @@ impl Host {
             Some(hold) => agent.plugin(hold),
             None => agent,
         };
-        // Main leads its repository's work through sub-agents (ADR
-        // 0031); the others are told what they are by their tools.
-        let agent = if main {
-            agent.plugin(sub_agents::Orchestrate)
-        } else {
-            agent
-        };
         let agent = registered.with_context(agent, kind);
         let agent = registered.agent_plugins(agent, &run).await?;
         Ok((agent, name))

@@ -17,7 +17,6 @@
 //! - `env`: what the agents reach of the host.
 //! - `sandbox`: where an agent's commands run.
 //! - `clock`: the host's time, and its local days.
-//! - `skill`: the `heiko-agents` skill heiko ships.
 
 mod agents;
 pub mod artifacts;
@@ -27,7 +26,6 @@ pub mod poll;
 pub mod registry;
 pub mod resource;
 pub mod sandbox;
-pub mod skill;
 pub mod state;
 pub mod stream;
 pub mod tools;

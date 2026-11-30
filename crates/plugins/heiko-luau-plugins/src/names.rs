@@ -13,6 +13,7 @@ pub const GITHUB: &str = "heiko-github";
 pub const GOAL: &str = "heiko-goal";
 pub const MEMORY: &str = "heiko-memory";
 pub const NOTIFY: &str = "heiko-notify";
+pub const ORCHESTRATE: &str = "heiko-orchestrate";
 pub const PR_DRAFT: &str = "heiko-pr-draft";
 pub const REASONING: &str = "heiko-reasoning";
 pub const SCHEDULE: &str = "heiko-schedule";

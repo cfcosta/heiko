@@ -1,5 +1,7 @@
-//! The skill's worked agents load and pass their tests: what the skill
-//! teaches is what the host reads (ADR 0037).
+//! The `heiko-agents` skill shipped in `plugins/heiko-skills/skills/heiko-agents`:
+//! its worked agents load and pass their tests, and `SKILL.md` keeps every
+//! worked example file verbatim so it cannot drift from what the host reads
+//! (ADR 0037).
 
 #![allow(
     clippy::disallowed_methods,
@@ -8,15 +10,30 @@
 
 use std::{sync::Arc, time::Duration};
 
-use heiko_agents_host::{AGENT, skill};
+use heiko_agents_host::AGENT;
 use heiko_luau_plugins::packages::{self, Example};
 use heiko_luau_plugins_host::runtime::{Files, evaluate, run_tests};
 use heiko_testing::block_on_io;
 use tokio_util::sync::CancellationToken;
 
+const EXAMPLES: [&str; 5] = [
+    "morning-digest",
+    "release-watch",
+    "build-watch",
+    "review-desk",
+    "main-status",
+];
+
+fn examples() -> Vec<Example> {
+    EXAMPLES
+        .iter()
+        .map(|name| packages::example(name).unwrap())
+        .collect()
+}
+
 #[test]
 fn the_skills_agents_pass_their_tests() {
-    for Example { name, files } in skill::examples().unwrap() {
+    for Example { name, files } in examples() {
         let paths: Vec<(String, Vec<u8>)> = files
             .iter()
             .map(|(path, source)| (path.clone(), source.as_bytes().to_vec()))
@@ -53,26 +70,30 @@ fn the_skills_agents_pass_their_tests() {
     }
 }
 
-/// The skill installs as `SKILL.md`, rendered with its worked agents
-/// inlined, and the agents' files to copy from; installing again replaces
-/// what was there, a file the skill no longer has included.
+/// The shipped `heiko-agents` skill in `plugins/heiko-skills/skills/` has
+/// valid frontmatter, no unresolved placeholders, and contains every worked
+/// example file verbatim.
 #[test]
-fn the_skill_installs_where_skills_are_read() {
-    let dir = tempfile::tempdir().unwrap();
-    skill::install(dir.path()).unwrap();
-    let folder = dir.path().join(skill::NAME);
-    let stale = folder.join("examples").join("gone").join("agent.luau");
-    std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
-    std::fs::write(&stale, "-- an example the skill dropped").unwrap();
-    skill::install(dir.path()).unwrap();
-    assert!(std::fs::symlink_metadata(&stale).is_err(), "left behind");
-    let text = std::fs::read_to_string(folder.join("SKILL.md")).unwrap();
+fn the_shipped_skill_includes_every_worked_example() {
+    let skill_path = packages::find()
+        .unwrap()
+        .join(heiko_luau_plugins::names::SKILLS)
+        .join("skills")
+        .join(heiko_agents_host::SKILL)
+        .join("SKILL.md");
+    let text = std::fs::read_to_string(&skill_path).unwrap();
     assert!(text.starts_with("---\nname: heiko-agents\n"));
-    assert_eq!(text, skill::render().unwrap());
-    for Example { name, files } in skill::examples().unwrap() {
-        for (path, source) in files {
-            let copied = folder.join("examples").join(&name).join(path);
-            assert_eq!(std::fs::read_to_string(copied).unwrap(), source);
+    assert!(!text.contains("{{"), "unresolved placeholder in SKILL.md");
+    for Example { name, files } in examples() {
+        for (path, source) in &files {
+            assert!(
+                text.contains(&format!("`{name}/{path}`")),
+                "SKILL.md missing heading for {name}/{path}"
+            );
+            assert!(
+                text.contains(source.trim_end()),
+                "SKILL.md drifted from {name}/{path}"
+            );
         }
     }
 }
@@ -86,7 +107,7 @@ fn every_example_belongs_to_a_skill() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     found.sort();
-    let mut named: Vec<String> = skill::EXAMPLES
+    let mut named: Vec<String> = EXAMPLES
         .iter()
         .chain(&heiko_luau_plugins_host::skill::EXAMPLES)
         .map(|name| (*name).to_owned())
