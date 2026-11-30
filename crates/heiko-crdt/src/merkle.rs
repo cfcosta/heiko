@@ -1,13 +1,10 @@
 //! Dual-mode BLAKE3 Merkle trees (ADR 0072):
 //!
-//! 1. **Native BLAKE3 binary Merkle trees (`blake3::hazmat`):**
-//!    - [`BlobTree`]: Exact BLAKE3 left-balanced binary tree over 1 KiB
-//!      chunks whose root equals `*blake3::hash(bytes).as_bytes()` bit for
-//!      bit, supporting $O(\log N)$ chunk updates and range-verified sync.
+//! 1. **Native BLAKE3 binary Merkle tree (`blake3::hazmat`):**
 //!    - [`SequenceTree`]: Left-balanced binary Merkle tree over arbitrary
 //!      variable-length items (such as `RunView.items`), combining child
 //!      `ChainingValue`s via `blake3::hazmat::merge_subtrees_{non_root,root}`
-//!      with $O(\log N)$ append/update and binary range diffing.
+//!      with incremental append/update and binary range diffing.
 //! 2. **Domain-separated BLAKE3 Radix-16 Merkle Search Tree ([`MerkleMap`]):**
 //!    - Canonical, insertion-order-independent prefix trie keyed by
 //!      `blake3(key)` for dynamic maps (`runs`, `catalog`, `ui_state`,
@@ -19,7 +16,6 @@ use std::collections::BTreeMap;
 
 use blake3::hazmat::{
     ChainingValue,
-    HasherExt as _,
     Mode,
     merge_subtrees_non_root,
     merge_subtrees_root,
@@ -47,131 +43,7 @@ const fn split_point(n: usize) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// Mode 1A: Exact BLAKE3 binary Merkle tree over 1 KiB chunks (`BlobTree`)
-// ---------------------------------------------------------------------------
-
-/// Exact BLAKE3 left-balanced binary Merkle tree over 1 KiB chunks.
-///
-/// For any byte slice `data`, `BlobTree::from_bytes(data).root()` is
-/// guaranteed bit-for-bit equal to `*blake3::hash(data).as_bytes()`, while
-/// exposing intermediate chunk `ChainingValue`s for out-of-order verified
-/// streaming and resumable blob sync.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct BlobTree {
-    chunks: Vec<Vec<u8>>,
-    /// Cached non-root `ChainingValue` for each chunk (used when `len >= 2`).
-    cvs: Vec<ChainingValue>,
-}
-
-impl BlobTree {
-    /// Builds a `BlobTree` from raw bytes, slicing into `blake3::CHUNK_LEN`
-    /// (1 KiB) chunks.
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        if bytes.is_empty() {
-            return Self::default();
-        }
-        let mut chunks = Vec::with_capacity(bytes.len().div_ceil(blake3::CHUNK_LEN));
-        let mut cvs = Vec::with_capacity(chunks.capacity());
-        for (idx, slice) in bytes.chunks(blake3::CHUNK_LEN).enumerate() {
-            chunks.push(slice.to_vec());
-            cvs.push(Self::chunk_cv(idx, slice));
-        }
-        Self { chunks, cvs }
-    }
-
-    pub fn chunk_count(&self) -> usize {
-        self.chunks.len()
-    }
-
-    pub fn chunk(&self, index: usize) -> Option<&[u8]> {
-        self.chunks.get(index).map(Vec::as_slice)
-    }
-
-    /// Returns the exact BLAKE3 root hash of the concatenated bytes.
-    pub fn root(&self) -> Hash {
-        match self.chunks.len() {
-            0 => *blake3::hash(&[]).as_bytes(),
-            1 => *blake3::hash(&self.chunks[0]).as_bytes(),
-            _ => self.subtree_root(0, self.chunks.len()),
-        }
-    }
-
-    /// Returns the BLAKE3 subtree chaining value covering chunk range
-    /// `start..end` (valid when `start < end <= chunk_count()` and
-    /// `end - start < chunk_count()` or used as an internal comparison).
-    pub fn range_cv(&self, start: usize, end: usize) -> Hash {
-        assert!(start < end && end <= self.chunks.len());
-        if start == 0 && end == self.chunks.len() {
-            return self.root();
-        }
-        self.subtree_non_root(start, end)
-    }
-
-    /// Updates a single chunk at `index` in place (only the last chunk may be
-    /// shorter than `blake3::CHUNK_LEN`).
-    pub fn set_chunk(&mut self, index: usize, bytes: Vec<u8>) {
-        assert!(index < self.chunks.len(), "chunk index out of bounds");
-        if index + 1 < self.chunks.len() {
-            assert_eq!(
-                bytes.len(),
-                blake3::CHUNK_LEN,
-                "non-final BLAKE3 chunk must be exactly 1024 bytes"
-            );
-        } else {
-            assert!(
-                bytes.len() <= blake3::CHUNK_LEN,
-                "chunk exceeds 1024 bytes"
-            );
-        }
-        self.cvs[index] = Self::chunk_cv(index, &bytes);
-        self.chunks[index] = bytes;
-    }
-
-    /// Verifies that `bytes` at chunk `index` matches the expected `cv`.
-    pub fn verify_chunk(index: usize, bytes: &[u8], expected_cv: &Hash) -> bool {
-        &Self::chunk_cv(index, bytes) == expected_cv
-    }
-
-    /// Reassembles the original byte stream.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let total: usize = self.chunks.iter().map(Vec::len).sum();
-        let mut out = Vec::with_capacity(total);
-        for chunk in &self.chunks {
-            out.extend_from_slice(chunk);
-        }
-        out
-    }
-
-    fn chunk_cv(index: usize, bytes: &[u8]) -> ChainingValue {
-        let mut hasher = blake3::Hasher::new();
-        hasher.set_input_offset((index * blake3::CHUNK_LEN) as u64);
-        hasher.update(bytes);
-        hasher.finalize_non_root()
-    }
-
-    fn subtree_non_root(&self, start: usize, end: usize) -> ChainingValue {
-        let len = end - start;
-        if len == 1 {
-            return self.cvs[start];
-        }
-        let mid = start + split_point(len);
-        let left = self.subtree_non_root(start, mid);
-        let right = self.subtree_non_root(mid, end);
-        merge_subtrees_non_root(&left, &right, Mode::Hash)
-    }
-
-    fn subtree_root(&self, start: usize, end: usize) -> Hash {
-        let len = end - start;
-        debug_assert!(len >= 2);
-        let mid = start + split_point(len);
-        let left = self.subtree_non_root(start, mid);
-        let right = self.subtree_non_root(mid, end);
-        *merge_subtrees_root(&left, &right, Mode::Hash).as_bytes()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Mode 1B: Append-mostly variable-length item tree (`SequenceTree`)
+// Mode 1: Append-mostly variable-length item tree (`SequenceTree`)
 // ---------------------------------------------------------------------------
 
 /// Range descriptor for binary-tree sequence reconciliation.

@@ -297,7 +297,7 @@ impl Workspace {
         let mut synced = self.synced();
         synced.strip_for_phones();
         crate::class_b::PersistedReplica {
-            class_a: self.persisted_class_a(),
+            hlc: self.hlc,
             synced,
             views: self.cached_views(),
         }
@@ -311,7 +311,7 @@ impl Workspace {
         replica: crate::class_b::PersistedReplica,
         cx: &mut Context<Self>,
     ) {
-        self.restore_class_a(replica.class_a, cx);
+        self.hlc = replica.hlc;
         self.restore(replica.synced, cx);
         if !replica.views.is_empty() {
             self.seed_remote_views(replica.views, cx);

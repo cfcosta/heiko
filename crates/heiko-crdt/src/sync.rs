@@ -11,20 +11,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     canonical::{Hash, hash_value},
-    dot::{DotContext, ReplicaId},
     merkle::{
         MerkleMap,
         NibblePrefix,
         NodeSummary,
-        RootDigest,
         SeqRange,
         SeqSummary,
         SequenceTree,
     },
-    types::{ExecutedIntents, IntentEntry, IntentLog},
+    types::ExecutedIntents,
 };
 
-/// Wire protocol version for ADR 0072 binary CBOR + CRDT + BLAKE3 Merkle sync.
+/// Wire protocol version for binary canonical-CBOR + delta-CRDT + Merkle sync.
 pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Which Class B host-derived [`MerkleMap`] domain a probe targets.
@@ -37,65 +35,7 @@ pub enum Domain {
     Views,
 }
 
-/// Handshake sent by a phone on connect/reconnect.
-///
-/// The 0-RTT fast path (`hello.root.root_hash() == welcome.root.root_hash()`)
-/// applies ONLY when the phone also has zero unacknowledged intents
-/// (`!hello.has_pending_intents`); otherwise the phone still drains its
-/// `IntentLog` before entering steady-state streaming.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SyncHello {
-    pub version: u32,
-    pub replica_id: ReplicaId,
-    pub crdt_ctx: DotContext,
-    pub root: RootDigest,
-    pub has_pending_intents: bool,
-}
-
-/// Handshake answer sent by the host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SyncWelcome {
-    pub version: u32,
-    pub host_replica_id: ReplicaId,
-    pub crdt_ctx: DotContext,
-    pub executed_intents: DotContext,
-    pub root: RootDigest,
-}
-
-/// One binary-CBOR-encoded sync message exchanged between phone and host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SyncFrame<CrdtDelta, Intent> {
-    /// Bidirectional optimal Class A $\delta$-CRDT delta.
-    CrdtDelta(CrdtDelta),
-    /// Phone → Host batch of pending Class C intents (`dot > executed`).
-    Intents(Vec<IntentEntry<Intent>>),
-    /// Host → Phone updated compressed context of executed intents.
-    IntentsAck(DotContext),
-    /// Phone → Host request for `NodeSummary` at one or more nibble prefixes.
-    MerkleProbe {
-        domain: Domain,
-        prefixes: Vec<NibblePrefix>,
-    },
-    /// Host → Phone summaries answering a `MerkleProbe`.
-    MerkleReply {
-        domain: Domain,
-        answers: Vec<(NibblePrefix, NodeSummary)>,
-    },
-    /// Phone → Host request for full leaf values of specific keys.
-    FetchKeys {
-        domain: Domain,
-        keys: Vec<Vec<u8>>,
-    },
-    /// Host → Phone authoritative leaf values (and optional deletions).
-    PutEntries {
-        domain: Domain,
-        entries: Vec<(Vec<u8>, Vec<u8>)>,
-    },
-    /// Host → Phone periodic 32-byte root commitment for drift detection.
-    RootHeartbeat(RootDigest),
-}
-
-/// Output of one phone-side step handling a [`SyncFrame::MerkleReply`].
+/// Output of one phone-side step handling a host `MerkleReply`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ReconcileStep {
     /// Deeper prefixes to probe on the host (only mismatched branches).
@@ -337,17 +277,7 @@ pub fn hash_executed_intents(executed: &ExecutedIntents) -> Hash {
 }
 
 /// Computes the canonical BLAKE3 hash of any `Serialize` Class A CRDT state
-/// for [`RootDigest::crdt_state`].
+/// for [`crate::merkle::RootDigest::crdt_state`].
 pub fn hash_crdt_state<S: Serialize>(state: &S) -> Hash {
     hash_value(state).expect("CRDT state encodes to canonical CBOR")
-}
-
-/// Helper for phones: builds the pending intent frame for a host's
-/// `executed_intents` context (returns `None` when nothing is pending).
-pub fn pending_intents_frame<CrdtDelta, I: Clone>(
-    log: &IntentLog<I>,
-    executed: &DotContext,
-) -> Option<SyncFrame<CrdtDelta, I>> {
-    let entries = log.pending_for(executed);
-    (!entries.is_empty()).then_some(SyncFrame::Intents(entries))
 }

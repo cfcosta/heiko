@@ -10,15 +10,12 @@
 //! than the feed kept needs a snapshot: until it has one it takes no
 //! messages, since the snapshot holds them.
 
-mod phone;
-
 use std::{
     collections::{HashMap, VecDeque},
     hash::Hash,
 };
 
 use heiko_crdt::dot::ReplicaId;
-use phone::Phone;
 use serde_json::Value;
 
 use crate::wire::{Down, FeedCursor};
@@ -50,7 +47,9 @@ pub struct Feed<C> {
     /// The last messages, oldest first: `(seq, body, approx_bytes)`.
     buffer: VecDeque<(u64, Value, usize)>,
     buffered_bytes: usize,
-    conns: HashMap<C, Phone>,
+    /// Connections attached to this feed: `true` once taking live messages
+    /// (replayed or snapshotted), `false` while waiting for initial snapshot.
+    conns: HashMap<C, bool>,
     keep: usize,
     max_bytes: usize,
 }
@@ -110,7 +109,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
         let to = self
             .conns
             .iter()
-            .filter(|(_, phone)| phone.is_taking())
+            .filter(|(_, taking)| **taking)
             .map(|(conn, _)| *conn)
             .collect();
         (
@@ -128,7 +127,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
         let to = self
             .conns
             .iter()
-            .filter(|(_, phone)| phone.is_taking())
+            .filter(|(_, taking)| **taking)
             .map(|(conn, _)| *conn)
             .collect();
         (Down::Transient { body }, to)
@@ -139,7 +138,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
         let missed = last
             .filter(|cursor| cursor.feed == self.id)
             .and_then(|cursor| self.missed(cursor.seq));
-        self.conns.insert(conn, Phone::joined(missed.is_some()));
+        self.conns.insert(conn, missed.is_some());
         missed.map_or(Joined::NeedSnapshot, Joined::Replay)
     }
 
@@ -147,7 +146,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
     /// message; `conn` takes new messages from now on. None if `conn`
     /// left.
     pub fn snapshot(&mut self, conn: C, bodies: Vec<Value>) -> Option<Down> {
-        self.conns.get_mut(&conn)?.snapshot();
+        *self.conns.get_mut(&conn)? = true;
         Some(Down::Snapshot {
             seq: self.seq,
             bodies,

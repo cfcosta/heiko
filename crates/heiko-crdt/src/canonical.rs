@@ -73,8 +73,7 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
         .map_err(|err| CanonicalError::Decode(err.to_string()))
 }
 
-/// Computes the standard unkeyed 32-byte BLAKE3 hash of `bytes` (guaranteed
-/// bit-for-bit equal to [`crate::merkle::BlobTree::from_bytes`]'s root).
+/// Computes the standard unkeyed 32-byte BLAKE3 hash of `bytes`.
 pub fn blake3_hash(bytes: &[u8]) -> Hash {
     *blake3::hash(bytes).as_bytes()
 }

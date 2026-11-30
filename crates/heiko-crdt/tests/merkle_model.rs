@@ -4,7 +4,6 @@ use hegel::{TestCase, generators as gs};
 use serde_json::{Value, json};
 use heiko_crdt::{
     AwSet,
-    BlobTree,
     CausalLwwMap,
     DotContext,
     ExecutedIntents,
@@ -25,45 +24,6 @@ use heiko_crdt::{
         reconcile_merkle_reply,
     },
 };
-
-/// `BlobTree` (`blake3::hazmat`) matches `blake3::hash(bytes)` bit for bit
-/// across arbitrary lengths (0..=12 KiB) and in-place chunk updates, and
-/// rejects corrupted chunks via `verify_chunk`.
-#[hegel::test(test_cases = 200)]
-fn blob_tree_matches_standard_blake3_bit_for_bit(tc: TestCase) {
-    let len = tc.draw(gs::integers::<usize>().max_value(12_000));
-    let seed = tc.draw(gs::integers::<u8>());
-    let mut data: Vec<u8> =
-        (0..len).map(|i| seed.wrapping_add((i % 251) as u8)).collect();
-
-    let mut tree = BlobTree::from_bytes(&data);
-    assert_eq!(tree.root(), *blake3::hash(&data).as_bytes());
-    assert_eq!(tree.to_bytes(), data);
-
-    // Mutate one chunk in place and verify root still matches `blake3::hash`.
-    if tree.chunk_count() > 0 {
-        let idx = tc.draw(gs::integers::<usize>().max_value(tree.chunk_count() - 1));
-        let mut replacement = tree.chunk(idx).unwrap().to_vec();
-        if !replacement.is_empty() {
-            replacement[0] ^= 0xff;
-            let start = idx * blake3::CHUNK_LEN;
-            data[start..start + replacement.len()].copy_from_slice(&replacement);
-            tree.set_chunk(idx, replacement.clone());
-            assert_eq!(tree.root(), *blake3::hash(&data).as_bytes());
-
-            // Verify chunk authentication passes for true bytes and fails for tampered.
-            let expected_cv = if tree.chunk_count() == 1 {
-                // Single-chunk tree has no non-root CV; test chunk_cv via 2+ chunk check.
-                return;
-            } else {
-                tree.range_cv(idx, idx + 1)
-            };
-            assert!(BlobTree::verify_chunk(idx, &replacement, &expected_cv));
-            replacement[0] ^= 0x01;
-            assert!(!BlobTree::verify_chunk(idx, &replacement, &expected_cv));
-        }
-    }
-}
 
 /// `SequenceTree` (`blake3::hazmat::merge_subtrees`) produces identical root
 /// hashes whether built incrementally (push/set/truncate) or from scratch, and

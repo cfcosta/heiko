@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::Catalog,
-    class_a::{ClassAState, PersistedClassA},
+    class_a::ClassAState,
     pull_request::PullRequest,
     push::PushState,
     view::{CodeState, RunStatus, RunView},
@@ -376,7 +376,9 @@ fn decode_or_default<T: for<'de> Deserialize<'de> + Default>(
 /// mode before any network connection is established.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistedReplica {
-    pub class_a: PersistedClassA,
+    /// This phone's monotonic [`HlcClock`] (Class A CRDT state lives once in
+    /// `synced.crdt`, avoiding duplicate serialization).
+    pub hlc: HlcClock,
     pub synced: Synced,
     pub views: BTreeMap<ViewKey, Built>,
 }
@@ -388,9 +390,9 @@ impl PersistedReplica {
         let path = dir.join(REPLICA_FILE);
         let bytes = std::fs::read(&path).ok()?;
         let mut persisted = canonical::decode::<Self>(&bytes).ok()?;
-        if persisted.class_a.hlc.replica() != replica {
-            let last = persisted.class_a.hlc.last();
-            persisted.class_a.hlc = HlcClock::from_last(Hlc::new(
+        if persisted.hlc.replica() != replica {
+            let last = persisted.hlc.last();
+            persisted.hlc = HlcClock::from_last(Hlc::new(
                 last.millis,
                 last.logical,
                 replica,
@@ -418,7 +420,7 @@ impl PersistedReplica {
     /// Computes the 5-domain BLAKE3 [`RootDigest`] of this persisted replica.
     pub fn root_digest(&self, executed_intents: &DotContext) -> RootDigest {
         let merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
-        merkle.root_digest(&self.class_a.state, executed_intents)
+        merkle.root_digest(&self.synced.crdt, executed_intents)
     }
 }
 
@@ -494,11 +496,15 @@ mod tests {
         let replica = ReplicaId::random();
         let mut synced = Synced::default();
         synced.runs.push(sample_run("r1", "cached offline"));
-        let mut class_a = PersistedClassA::new(replica);
-        let stamp = class_a.hlc.tick(1000);
-        class_a
-            .state
-            .set_ui("plugin-a", "draft", Some(json!("offline")), replica, stamp);
+        let mut hlc = HlcClock::new(replica);
+        let stamp = hlc.tick(1000);
+        synced.crdt.set_ui(
+            "plugin-a",
+            "draft",
+            Some(json!("offline")),
+            replica,
+            stamp,
+        );
         let mut views = BTreeMap::new();
         views.insert(
             ViewKey {
@@ -511,11 +517,7 @@ mod tests {
             },
             Built::Title { title: "ok".into() },
         );
-        let persisted = PersistedReplica {
-            class_a,
-            synced,
-            views,
-        };
+        let persisted = PersistedReplica { hlc, synced, views };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path(), replica).unwrap();
         assert_eq!(loaded, persisted);

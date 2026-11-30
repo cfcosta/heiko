@@ -352,15 +352,12 @@ pub fn connect(
     let replica = outbox.replica();
     let blobs = BlobCache::open(platform.dir.join(BLOBS_DIR));
     let persisted_replica = PersistedReplica::load(&platform.dir, replica);
-    let persisted_class_a = persisted_replica
-        .is_none()
-        .then(|| PersistedClassA::load(&platform.dir, replica));
     workspace.update(cx, |ws, cx| {
         ws.set_blob_cache(blobs);
         if let Some(replica) = persisted_replica {
             ws.restore_replica(replica, cx);
-        } else if let Some(class_a) = persisted_class_a {
-            ws.restore_class_a(class_a, cx);
+        } else {
+            ws.restore_class_a(PersistedClassA::new(replica), cx);
         }
     });
     let unsent = outbox.len();

@@ -12,11 +12,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui::Context;
-use statig::{
-    Outcome::{self, Handled, Super, Transition},
-    blocking::{IntoStateMachineExt as _, StateMachine},
-    state_machine,
-};
 use heiko_ui_plugin::{
     Point,
     PointCx,
@@ -48,101 +43,40 @@ pub const KEEP: std::time::Duration = std::time::Duration::from_secs(60);
 /// not, and what the computer sent of it.
 #[derive(Default)]
 pub struct ViewCache {
-    views: HashMap<ViewKey, StateMachine<Slot>>,
+    views: HashMap<ViewKey, Slot>,
 }
 
 impl std::fmt::Debug for ViewCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map()
-            .entries(self.views.iter().map(|(key, slot)| (key, slot.state())))
+            .entries(self.views.iter().map(|(key, slot)| (key, &slot.state)))
             .finish()
     }
 }
 
 /// One view the phone drew: when it last did, whether an ask for it was
-/// ever emitted (even if still queued in the outbox across a reconnect),
-/// and where it is with the computer.
+/// ever emitted (even if still queued across a reconnect), and its state.
 struct Slot {
     drawn: std::time::Instant,
     asked: bool,
+    state: SlotState,
 }
 
-/// What happens to a view the phone drew.
-enum Input {
-    /// The phone drew it then.
-    Drawn(std::time::Instant),
-    /// It is asked for.
-    Asked,
-    /// The computer sent it, built so.
-    Answered(Built),
-    /// The computer the phone reaches may not know it asked.
-    Reconnected,
+#[derive(Debug, Clone)]
+enum SlotState {
+    /// Drawn and not yet asked for; shows what it `had` until answered.
+    Missing(Option<Built>),
+    /// Asked for, waiting for the computer's answer.
+    Asked(Option<Built>),
+    /// Built by the computer for this phone.
+    Built(Built),
 }
 
-#[state_machine(initial = "State::missing(None)", state(derive(Debug, Clone)))]
-impl Slot {
-    /// Drawn and not asked for: shows what it `had`, if anything, until
-    /// it is asked for and comes.
-    #[state(superstate = "drawn")]
-    fn missing(
-        &mut self,
-        had: &mut Option<Built>,
-        event: &Input,
-    ) -> Outcome<State> {
-        match event {
-            Input::Asked => {
-                self.asked = true;
-                Transition(State::asked(had.take()))
-            }
-            _ => Super,
-        }
-    }
-
-    /// Asked for, with no answer yet.
-    #[state(superstate = "drawn")]
-    fn asked(had: &mut Option<Built>, event: &Input) -> Outcome<State> {
-        match event {
-            Input::Answered(built) => Transition(State::built(built.clone())),
-            Input::Reconnected => Transition(State::missing(had.take())),
-            _ => Super,
-        }
-    }
-
-    /// As the computer last sent it: it builds it for this phone.
-    #[state(superstate = "drawn")]
-    fn built(built: &mut Built, event: &Input) -> Outcome<State> {
-        match event {
-            Input::Answered(again) => {
-                *built = again.clone();
-                Handled
-            }
-            Input::Reconnected => {
-                Transition(State::missing(Some(built.clone())))
-            }
-            _ => Super,
-        }
-    }
-
-    #[superstate]
-    fn drawn(&mut self, event: &Input) -> Outcome<State> {
-        match event {
-            Input::Drawn(at) => {
-                self.drawn = *at;
-                Handled
-            }
-            // Not asked for: another phone's answer, which the computer
-            // does not build again for this one.
-            Input::Answered(_) | Input::Asked | Input::Reconnected => Handled,
-        }
-    }
-}
-
-impl State {
-    /// What the phone draws of it.
+impl SlotState {
     fn shown(&self) -> Option<&Built> {
         match self {
-            Self::Built { built } => Some(built),
-            Self::Missing { had } | Self::Asked { had } => had.as_ref(),
+            Self::Built(built) => Some(built),
+            Self::Missing(had) | Self::Asked(had) => had.as_ref(),
         }
     }
 }
@@ -155,18 +89,13 @@ impl ViewCache {
         key: &ViewKey,
         now: std::time::Instant,
     ) -> Option<&Built> {
-        let slot = self
-            .views
-            .entry(key.clone())
-            .or_insert_with(|| {
-                Slot {
-                    drawn: now,
-                    asked: false,
-                }
-                .state_machine()
-            });
-        slot.handle(&Input::Drawn(now));
-        slot.state().shown()
+        let slot = self.views.entry(key.clone()).or_insert_with(|| Slot {
+            drawn: now,
+            asked: false,
+            state: SlotState::Missing(None),
+        });
+        slot.drawn = now;
+        slot.state.shown()
     }
 
     /// A frame drew at `now`: the views to ask for, and those to drop.
@@ -201,10 +130,13 @@ impl ViewCache {
         let mut missing: Vec<ViewKey> = self
             .views
             .iter_mut()
-            .filter(|(_, slot)| matches!(slot.state(), State::Missing { .. }))
-            .map(|(key, slot)| {
-                slot.handle(&Input::Asked);
-                key.clone()
+            .filter_map(|(key, slot)| {
+                let SlotState::Missing(had) = &mut slot.state else {
+                    return None;
+                };
+                slot.asked = true;
+                slot.state = SlotState::Asked(had.take());
+                Some(key.clone())
             })
             .collect();
         missing.sort();
@@ -215,8 +147,13 @@ impl ViewCache {
     /// has; the others were for another phone.
     fn take(&mut self, answers: Vec<(ViewKey, Built)>) {
         for (key, built) in answers {
-            if let Some(slot) = self.views.get_mut(&key) {
-                slot.handle(&Input::Answered(built));
+            if let Some(slot) = self.views.get_mut(&key)
+                && matches!(
+                    slot.state,
+                    SlotState::Asked(_) | SlotState::Built(_)
+                )
+            {
+                slot.state = SlotState::Built(built);
             }
         }
     }
@@ -226,7 +163,16 @@ impl ViewCache {
     /// the answers come.
     fn ask_again(&mut self) {
         for slot in self.views.values_mut() {
-            slot.handle(&Input::Reconnected);
+            match &mut slot.state {
+                SlotState::Asked(had) => {
+                    slot.state = SlotState::Missing(had.take());
+                }
+                SlotState::Built(built) => {
+                    let prev = std::mem::replace(built, Built::Nothing);
+                    slot.state = SlotState::Missing(Some(prev));
+                }
+                SlotState::Missing(_) => {}
+            }
         }
     }
 
@@ -236,7 +182,7 @@ impl ViewCache {
         self.views
             .iter()
             .filter_map(|(key, slot)| {
-                slot.state()
+                slot.state
                     .shown()
                     .map(|built| (key.clone(), built.clone()))
             })
@@ -252,15 +198,14 @@ impl ViewCache {
         now: std::time::Instant,
     ) {
         for (key, built) in cached {
-            let mut sm = Slot {
-                drawn: now,
-                asked: false,
-            }
-            .state_machine();
-            sm.handle(&Input::Asked);
-            sm.handle(&Input::Answered(built));
-            sm.handle(&Input::Reconnected);
-            self.views.insert(key, sm);
+            self.views.insert(
+                key,
+                Slot {
+                    drawn: now,
+                    asked: true,
+                    state: SlotState::Missing(Some(built)),
+                },
+            );
         }
     }
 }
@@ -413,7 +358,7 @@ impl Workspace {
             .borrow()
             .views
             .get(&key)
-            .and_then(|slot| slot.state().shown())
+            .and_then(|slot| slot.state.shown())
             .is_some()
     }
 
@@ -1242,11 +1187,10 @@ mod model {
                         now.saturating_duration_since(slot.drawn) < KEEP,
                         "phone {index} kept stale view {key:?}"
                     );
-                    let super::State::Built { built: have } = slot.state()
-                    else {
+                    let super::SlotState::Built(have) = &slot.state else {
                         panic!(
                             "phone {index} still lacks {key:?} after quiesce: {:?}",
-                            slot.state()
+                            slot.state
                         );
                     };
                     assert!(
@@ -1394,8 +1338,7 @@ mod model {
                     continue;
                 }
                 for (key, slot) in &phone.cache.views {
-                    let super::State::Built { built: have } = slot.state()
-                    else {
+                    let super::SlotState::Built(have) = &slot.state else {
                         continue;
                     };
                     if now.saturating_duration_since(slot.drawn) >= KEEP {

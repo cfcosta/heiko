@@ -23,7 +23,6 @@ pub use egwalker::{
     TextOpKind,
 };
 pub use merkle::{
-    BlobTree,
     MerkleMap,
     NibblePrefix,
     NodeSummary,

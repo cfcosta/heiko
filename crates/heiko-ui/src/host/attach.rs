@@ -1273,7 +1273,7 @@ impl Host {
                 WorkspaceEvent::CloseRun { run } => {
                     // Merged by HLC timestamp in Class A CRDT, persisted to
                     // `crdt.cbor` and `repos.json`, and broadcast as a delta.
-                    if let Ok((winning_closed, delta)) =
+                    if let Ok((_, delta)) =
                         handler.mark_closed_crdt(run, true, incoming)
                     {
                         let counted = handler.job();
@@ -1292,11 +1292,6 @@ impl Host {
                                 ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
                             });
                         });
-                        if winning_closed {
-                            workspace.update(cx, |ws, cx| {
-                                ws.apply(HostUpdate::Closed(run.clone()), cx)
-                            });
-                        }
                     }
                 }
                 WorkspaceEvent::Say { run, text, model, images } => {
