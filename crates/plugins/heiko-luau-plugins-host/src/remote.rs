@@ -102,39 +102,31 @@ async fn common(git: PathBuf, roots: &[PathBuf]) -> Option<PathBuf> {
 
 /// The URL of `origin` in a Git config, else of the first remote.
 pub fn from_config(config: &str) -> Option<String> {
-    let mut remotes: Vec<(String, String)> = Vec::new();
-    let mut section: Option<String> = None;
-    for line in config.lines() {
-        let line = line.trim();
-        if line.starts_with('#') || line.starts_with(';') || line.is_empty() {
-            continue;
-        }
-        if let Some(header) =
-            line.strip_prefix('[').and_then(|l| l.strip_suffix(']'))
-        {
-            section = header
-                .trim()
-                .strip_prefix("remote")
-                .map(|name| name.trim().trim_matches('"').to_owned())
-                .filter(|name| !name.is_empty());
-            continue;
-        }
-        let Some(name) = &section else { continue };
-        let Some((key, value)) = line.split_once('=') else {
+    use gix::bstr::ByteSlice as _;
+    let file = gix::config::File::try_from(config).ok()?;
+    let mut first = None;
+    for section in file.sections_by_name("remote")? {
+        let Some(name) = section.header().subsection_name() else {
             continue;
         };
-        if key.trim().eq_ignore_ascii_case("url") {
-            let value = value.trim().trim_matches('"').to_owned();
-            if !remotes.iter().any(|(each, _)| each == name) {
-                remotes.push((name.clone(), value));
-            }
+        if name.is_empty() {
+            continue;
+        }
+        let Some(url) = section.value("url") else {
+            continue;
+        };
+        let url = url.to_str().ok()?.trim().to_owned();
+        if url.is_empty() {
+            continue;
+        }
+        if name == "origin" {
+            return Some(url);
+        }
+        if first.is_none() {
+            first = Some(url);
         }
     }
-    remotes
-        .iter()
-        .find(|(name, _)| name == "origin")
-        .or_else(|| remotes.first())
-        .map(|(_, url)| url.clone())
+    first
 }
 
 /// A remote's URL as one string whichever way it is written: the host
@@ -143,30 +135,17 @@ pub fn from_config(config: &str) -> Option<String> {
 /// and `https://github.com/o/n` are all `github.com/o/n`. A local path
 /// stays a path. `None` for an empty one.
 pub fn normalize(url: &str) -> Option<String> {
+    use gix::bstr::{BStr, ByteSlice as _};
     let url = url.trim();
     if url.is_empty() {
         return None;
     }
-    let (host, path) = if let Some((_, rest)) = url.split_once("://") {
-        // scheme://[user@]host[:port]/path
-        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let host = authority.rsplit('@').next().unwrap_or(authority);
-        let host = host.split(':').next().unwrap_or(host);
-        (Some(host), path)
-    } else if !url.starts_with('/')
-        && let Some((authority, path)) = url.split_once(':')
-        && !authority.contains('/')
-    {
-        // scp-like: [user@]host:path
-        let host = authority.rsplit('@').next().unwrap_or(authority);
-        (Some(host), path)
-    } else {
-        (None, url)
-    };
+    let parsed = gix::url::parse(BStr::new(url)).ok()?;
+    let path = parsed.path.to_str().ok()?;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     let path = path.trim_end_matches('/');
-    Some(match host {
+    Some(match parsed.host() {
         Some(host) if !host.is_empty() => {
             format!("{}/{path}", host.to_ascii_lowercase())
         }
@@ -278,5 +257,48 @@ mod tests {
             .unwrap();
         let got = rt.block_on(of_folder_confined(&target_dir, &roots));
         assert_eq!(got, None, "leaked remote from outside root");
+    }
+
+    #[test]
+    fn from_config_prefers_origin_and_handles_git_syntax() {
+        let cfg = r#"
+[remote "upstream"]
+    url = https://github.com/acme/upstream.git
+[remote "origin"]
+    URL = "git@github.com:acme/app.git" # trailing comment
+"#;
+        assert_eq!(
+            from_config(cfg).as_deref(),
+            Some("git@github.com:acme/app.git")
+        );
+
+        let no_origin = r#"
+[remote "upstream"]
+    url = https://github.com/acme/first.git
+[remote "fork"]
+    url = https://github.com/acme/second.git
+"#;
+        assert_eq!(
+            from_config(no_origin).as_deref(),
+            Some("https://github.com/acme/first.git")
+        );
+    }
+
+    #[test]
+    fn normalize_handles_scp_https_local_and_ipv6_hosts() {
+        assert_eq!(
+            normalize("git@github.com:acme/app.git").as_deref(),
+            Some("github.com/acme/app")
+        );
+        assert_eq!(
+            normalize("ssh://git@GitHub.com:22/acme/app/").as_deref(),
+            Some("github.com/acme/app")
+        );
+        assert_eq!(
+            normalize("https://[::1]:8080/acme/app.git").as_deref(),
+            Some("[::1]/acme/app")
+        );
+        assert_eq!(normalize("/srv/git/app.git").as_deref(), Some("/srv/git/app"));
+        assert_eq!(normalize("   "), None);
     }
 }
