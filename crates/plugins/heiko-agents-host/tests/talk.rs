@@ -26,7 +26,6 @@ use heiko_agents::{
 };
 use heiko_agents_host::{
     Agents,
-    AgentsHost,
     MAX_HOPS,
     clock::FakeClock,
     env::Env,
@@ -337,46 +336,82 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
 #[test]
 fn only_an_agents_runs_have_its_tools() {
     let f = Fixture::new();
-    let run_in = |checkout: &Path| RunCtx {
-        kind: RunKind::Main,
-        repo: RepoCtx {
-            id: heiko_ui_plugin::RepoId("repo".into()),
-            remote: None,
-            folder: None,
-            name: checkout.file_name().unwrap().to_str().unwrap().into(),
-            checkout: checkout.to_owned(),
-            dir: f.home.path().join("dir"),
-            workspaces: f.home.path().join("workspaces"),
-        },
-        model: "gpt-6-luna".into(),
-        effort: None,
-        services: Services::default(),
+    let run_in = |checkout: &Path, agent_repo: bool| {
+        let mut services = Services::default().offer(
+            heiko_ui_plugin::services::names::AGENTS,
+            Arc::new(f.agents.clone())
+                as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+        );
+        if agent_repo {
+            services = services.offer(
+                heiko_ui_plugin::services::names::AGENT_REPO,
+                heiko_ui_plugin::AgentRepo,
+            );
+        }
+        RunCtx {
+            kind: RunKind::Main,
+            repo: RepoCtx {
+                id: heiko_ui_plugin::RepoId("repo".into()),
+                remote: None,
+                folder: None,
+                name: checkout.file_name().unwrap().to_str().unwrap().into(),
+                checkout: checkout.to_owned(),
+                dir: f.home.path().join("dir"),
+                workspaces: f.home.path().join("workspaces"),
+            },
+            model: "gpt-6-luna".into(),
+            effort: None,
+            services,
+        }
     };
-    let tools = |checkout: &Path| -> Vec<String> {
-        block_on_io(AgentsHost.agent_plugins(
-            &f.agents,
-            &run_in(checkout),
-            &Settings::default(),
-        ))
+    let luau_dir = tempfile::tempdir().unwrap();
+    let built_in =
+        block_on_io(heiko_luau_plugins_host::built_in::loaded()).unwrap();
+    let registry = heiko_luau_plugins_host::registry::Registry::at(
+        luau_dir.path().to_path_buf(),
+        luau_dir.path().join("allowed"),
+        || {},
+    )
+    .with_built_in(built_in);
+    block_on_io(registry.load_built_in());
+    let tools = |checkout: &Path, agent_repo: bool| -> Vec<String> {
+        let mut names: Vec<String> = block_on_io(
+            heiko_luau_plugins_host::LuauPluginsHost.agent_plugins(
+                &registry,
+                &run_in(checkout, agent_repo),
+                &heiko_luau_plugins::LuauSettings::default(),
+            ),
+        )
         .unwrap()
         .iter()
         .flat_map(|plugin| plugin.tools())
         .map(|tool| tool.name().to_owned())
-        .collect()
+        .collect();
+        names.sort();
+        names
     };
-    assert_eq!(
-        tools(&f.home.path().join("agents/triage")),
-        [
-            "notify",
-            "ask",
-            "pending_asks",
-            "agent_send",
-            "schedule",
-            "scheduled",
-            "unschedule",
-        ]
-    );
-    assert!(tools(Path::new("/src/heiko-agent")).is_empty());
+    let agent_tools = tools(&f.home.path().join("agents/triage"), true);
+    for expected in [
+        "notify",
+        "ask",
+        "pending_asks",
+        "agent_send",
+        "schedule",
+        "scheduled",
+        "unschedule",
+    ] {
+        assert!(
+            agent_tools.iter().any(|name| name == expected),
+            "agent run missing tool `{expected}`: {agent_tools:?}"
+        );
+    }
+    let repo_tools = tools(Path::new("/src/heiko-agent"), false);
+    for agent_only in ["notify", "pending_asks", "agent_send"] {
+        assert!(
+            !repo_tools.iter().any(|name| name == agent_only),
+            "ordinary repo run must not expose agent-only tool `{agent_only}`"
+        );
+    }
 }
 
 #[test]

@@ -165,6 +165,13 @@ impl HostHalf for LuauPluginsHost {
             heiko_ui_plugin::RunKind::Chat => "chat",
             heiko_ui_plugin::RunKind::SubAgent => "sub_agent",
         };
+        if let Some(agents) = run
+            .services
+            .get::<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
+            .cloned()
+        {
+            host.bind_agents(agents);
+        }
         let repo_kind = run
             .services
             .get::<heiko_ui_plugin::AgentRepo>()

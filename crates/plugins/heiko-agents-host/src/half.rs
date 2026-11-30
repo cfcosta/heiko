@@ -27,23 +27,16 @@ impl HostHalf for AgentsHost {
     type Plugin = AgentsUi;
     type Host = Agents;
 
-    /// An agent's runs reach the person and other agents: `notify`,
-    /// `ask` and `agent_send` ([`crate::tools`]). No other run has them.
-    /// What wakes it is the host's, not a plugin of the run.
+    /// Autonomous-agent tools live in the built-in Luau plugin
+    /// `plugins/heiko-agents-tools` (ADR 0071), reaching this host via
+    /// `services::names::AGENTS`.
     async fn agent_plugins(
         &self,
-        host: &Agents,
-        run: &RunCtx,
+        _host: &Agents,
+        _run: &RunCtx,
         _settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(host
-            .agent_at(&run.repo.checkout)
-            .map(|agent| {
-                Box::new(crate::tools::AgentTools::new(host.clone(), agent))
-                    as Box<dyn Plugin>
-            })
-            .into_iter()
-            .collect())
+        Ok(Vec::new())
     }
 
     /// An agent's commands, and its stdio MCP servers, run in its

@@ -4304,6 +4304,7 @@ dependencies = [
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
  "heiko-net",
+ "heiko-store-sqlite",
  "heiko-testing",
  "heiko-tools",
  "heiko-ui-data",

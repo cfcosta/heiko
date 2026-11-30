@@ -45,6 +45,7 @@ heiko-clock.workspace = true
 [dev-dependencies]
 hegeltest.workspace = true
 heiko-luau-plugins-host.workspace = true
+heiko-store-sqlite.workspace = true
 heiko-vcs-host.workspace = true
 regex.workspace = true
 heiko-testing.workspace = true

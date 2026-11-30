@@ -1,0 +1,4 @@
+name = "heiko-agents-tools"
+version = "0.1.0"
+description = "Autonomous-agent tools: notify, ask, pending_asks, agent_send, schedule, scheduled, and unschedule"
+entry = "src/plugin.luau"

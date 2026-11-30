@@ -421,7 +421,6 @@ impl UiPlugin for AgentsUi {
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         heiko_ui_plugin::Declaration::new()
-            .seams(&[heiko_ui_plugin::Seam::Tools, heiko_ui_plugin::Seam::Start])
             .provides(&[heiko_ui_plugin::services::names::AGENTS])
             .services(&[
                 heiko_ui_plugin::services::names::CONVERSATIONS,

@@ -100,7 +100,7 @@ pub struct Uses {
     #[serde(default)]
     pub chats: bool,
     /// Reaches autonomous-agent runtime control (`cmd.agents.*`, ADR 0071).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agents: bool,
     /// The folders its tools read, read-only (`ctx.files`, ADR 0050, gap
     /// G): [`WORKSPACE`] for the run's own, `~` or `~/x` under the home
@@ -562,7 +562,7 @@ pub struct Declaration {
     #[serde(default)]
     pub compaction: Option<CompactionFill>,
     /// What it fills `heiko.sub-agent-policy` with.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub_agent_policy:
         Option<heiko_ui_plugin::sub_agent_policy::SubAgentConfig>,
     /// What it fills `heiko.forge` with.

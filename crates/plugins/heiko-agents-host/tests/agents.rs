@@ -1395,27 +1395,80 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
     assert_eq!(f.agent().queued, 0, "nothing fires once cancelled");
 }
 
-/// Calls the agent `greet`'s tool `name` as its run would.
+/// Calls the agent `greet`'s Luau tool `name` (`plugins/heiko-agents-tools`)
+/// against `f.agents` through a real `Agent` loop and the `cmd.agents.*` bridge.
 fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
-    use heiko_agent::{
-        plugin::Plugin,
-        tool::{RunId, ToolCtx, ToolUpdates},
+    use futures_util::StreamExt;
+    use heiko_agent::{agent::Agent, event::RunEvent};
+    use heiko_luau_plugins_host::{
+        agent::{Active, Dispatch, LuauPlugins},
+        built_in,
+        registry::Registry,
+        runtime::load,
     };
-    let tools = heiko_agents_host::tools::AgentTools::new(
-        f.agents.clone(),
-        "greet".into(),
-    )
-    .tools();
-    let tool = tools.iter().find(|tool| tool.name() == name).unwrap();
-    let (updates, _) = ToolUpdates::channel("call_1");
-    let ctx = ToolCtx::new(
-        tokio_util::sync::CancellationToken::new(),
-        updates,
-        RunId("run_1".into()),
+    use heiko_testing::scripted::ScriptedModel;
+
+    let files =
+        built_in::files(heiko_luau_plugins::names::AGENTS_TOOLS).unwrap();
+    let loaded = block_on_io(load(
+        heiko_luau_plugins::names::AGENTS_TOOLS,
+        files,
+    ))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let registry = Registry::at(
+        dir.path().to_path_buf(),
+        dir.path().join("allowed"),
+        || {},
     );
-    block_on_io(tool.call(args, ctx))
-        .map(|output| output.text_content())
-        .map_err(|error| error.to_string())
+    registry.bind_agents(Arc::new(f.agents.clone()));
+    let active = Active {
+        loaded,
+        settings: json!({}),
+    };
+    let plugin = LuauPlugins::new(
+        vec![active],
+        json!({
+            "kind": "main",
+            "repo": "greet",
+            "repo_kind": "agent",
+            "model": "test",
+        }),
+        None,
+    )
+    .with_dispatch(Dispatch {
+        allows: registry.allows(),
+        forms: registry.forms(),
+        registry,
+        chats: None,
+    });
+    let tool_name = name.to_owned();
+    let model = ScriptedModel::new()
+        .turn(move |t| t.tool_call(&tool_name, args))
+        .turn(|t| t.text("done"));
+    let agent = Agent::new(model).plugin(plugin);
+    block_on_io(async move {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let mut run = agent.start("run", &store);
+        let mut result = None;
+        {
+            let mut events = run.events();
+            while let Some(event) = events.next().await {
+                if let RunEvent::ToolEnd {
+                    output, is_error, ..
+                } = event
+                {
+                    result = Some(if is_error {
+                        Err(output.text_content())
+                    } else {
+                        Ok(output.text_content())
+                    });
+                }
+            }
+        }
+        let _ = run.outcome().await;
+        result.expect("tool call produced ToolEnd")
+    })
 }
 
 #[test]

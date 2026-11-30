@@ -11,8 +11,6 @@
 //! - `stream`: a stream's connection and its frames.
 //! - `state`: each agent's queue and schedules, kept across restarts.
 //! - [`Plan`]: what an agent schedules for itself from its conversation.
-//! - `tools`: what an agent's runs have to reach the person and other
-//!   agents.
 //! - `artifacts`: an event's data too large for its message.
 //! - `env`: what the agents reach of the host.
 //! - `sandbox`: where an agent's commands run.
@@ -28,7 +26,6 @@ pub mod resource;
 pub mod sandbox;
 pub mod state;
 pub mod stream;
-pub mod tools;
 
 pub use agents::{
     Agents,
