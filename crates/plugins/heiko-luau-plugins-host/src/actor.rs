@@ -495,11 +495,19 @@ fn install_require(lua: &Lua, modules: &Modules) -> mlua::Result<()> {
                 "circular require of module {name}"
             )));
         }
-        let evaluated = lua
-            .load(source.as_str())
-            .set_name(format!("=module:{name}@{version}"))
-            .set_mode(mlua::chunk::ChunkMode::Text)
-            .eval::<LuaValue>();
+        let chunk_name = format!("=module:{name}@{version}");
+        let evaluated = match heiko_luau::compile_module(version, source) {
+            Some(bytecode) => lua
+                .load(bytecode.as_ref())
+                .set_name(chunk_name)
+                .set_mode(mlua::chunk::ChunkMode::Binary)
+                .call::<LuaValue>(()),
+            None => lua
+                .load(source.as_str())
+                .set_name(chunk_name)
+                .set_mode(mlua::chunk::ChunkMode::Text)
+                .call::<LuaValue>(()),
+        };
         loading
             .lock()
             .unwrap_or_else(|e| e.into_inner())

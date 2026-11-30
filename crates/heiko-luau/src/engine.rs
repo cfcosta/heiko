@@ -24,6 +24,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -41,7 +42,7 @@ use mlua::{
     Thread,
     Value as LuaValue,
     VmState,
-    chunk::ChunkMode,
+    chunk::{ChunkMode, Compiler},
 };
 use serde_json::{Value, json};
 use heiko_ai::message::Usage;
@@ -137,6 +138,24 @@ return function(f, level)
     end
 end
 "#;
+
+fn prelude_bytecode() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        Compiler::default()
+            .compile(PRELUDE)
+            .expect("static PRELUDE compiles")
+    })
+}
+
+fn http_bytecode() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        Compiler::default()
+            .compile(HTTP)
+            .expect("static HTTP prelude compiles")
+    })
+}
 
 /// One script to run.
 pub struct Request {
@@ -735,7 +754,11 @@ const AS_IS: u32 = 0;
 const AT_CALLER: u32 = 2;
 
 fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
-    let lift: Function = lua.load(PRELUDE).set_name("=prelude").eval()?;
+    let lift: Function = lua
+        .load(prelude_bytecode())
+        .set_name("=prelude")
+        .set_mode(ChunkMode::Binary)
+        .call(())?;
     let lifted = |f: Function, level: u32| -> mlua::Result<Function> {
         lift.call((f, level))
     };
@@ -910,7 +933,11 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     }
     globals.set("tools", tools)?;
     if state.by_name.contains_key("http") {
-        let http: Table = lua.load(HTTP).set_name("=http").eval()?;
+        let http: Table = lua
+            .load(http_bytecode())
+            .set_name("=http")
+            .set_mode(ChunkMode::Binary)
+            .call(())?;
         http.set_readonly(true);
         globals.set("http", http)?;
     }
@@ -1173,7 +1200,11 @@ pub fn install_pure(
 
 /// [`install_pure`] on a VM of its own, with the engine's error lifting.
 pub fn install_pure_globals(lua: &Lua) -> mlua::Result<()> {
-    let lift: Function = lua.load(PRELUDE).set_name("=prelude").eval()?;
+    let lift: Function = lua
+        .load(prelude_bytecode())
+        .set_name("=prelude")
+        .set_mode(ChunkMode::Binary)
+        .call(())?;
     let lifted = |f: Function, level: u32| -> mlua::Result<Function> {
         lift.call((f, level))
     };
@@ -1548,24 +1579,41 @@ async fn evaluate_module(
         })
         .map_err(|e| e.to_string())?;
     // Keep the same string-error contract as top-level require.
-    let lift: Function = lua.load(PRELUDE).eval().map_err(|e| e.to_string())?;
+    let lift: Function = lua
+        .load(prelude_bytecode())
+        .set_name("=prelude")
+        .set_mode(ChunkMode::Binary)
+        .call(())
+        .map_err(|e| e.to_string())?;
     let dependency_require: Function = lift
         .call((dependency_require, AT_CALLER))
         .map_err(|e| e.to_string())?;
     environment
         .set("require", dependency_require)
         .map_err(|e| e.to_string())?;
-    let function = lua
-        .load(definition.source())
-        .set_name(format!(
-            "=module:{}@{}",
-            definition.name(),
-            definition.version()
-        ))
-        .set_mode(ChunkMode::Text)
-        .set_environment(environment)
-        .into_function()
-        .map_err(|error| error_text(&error))?;
+    let chunk_name = format!(
+        "=module:{}@{}",
+        definition.name(),
+        definition.version()
+    );
+    let function = match crate::bytecode::compile_module(
+        definition.version(),
+        definition.source(),
+    ) {
+        Some(bytecode) => lua
+            .load(bytecode.as_ref())
+            .set_name(chunk_name)
+            .set_mode(ChunkMode::Binary)
+            .set_environment(environment)
+            .into_function(),
+        None => lua
+            .load(definition.source())
+            .set_name(chunk_name)
+            .set_mode(ChunkMode::Text)
+            .set_environment(environment)
+            .into_function(),
+    }
+    .map_err(|error| error_text(&error))?;
     let thread = lua.create_thread(function).map_err(|e| e.to_string())?;
     state.own(&thread);
     let result = thread

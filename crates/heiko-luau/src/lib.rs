@@ -2,6 +2,7 @@
 //! host bridge, and script execution engine used by both
 //! `heiko-codemode-host` and `heiko-luau-plugins-host`.
 
+pub mod bytecode;
 pub mod decide;
 mod engine;
 pub mod host;
@@ -13,6 +14,7 @@ pub mod search;
 pub mod signature;
 pub mod value;
 
+pub use bytecode::compile_module;
 pub use engine::{
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT,
