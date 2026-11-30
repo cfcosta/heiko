@@ -116,29 +116,6 @@ impl ModelReach {
 
 #[async_trait::async_trait]
 impl crate::runtime::Reach for ModelReach {
-    fn tools(&self) -> Vec<heiko_luau::ToolEntry> {
-        vec![
-            heiko_luau::ToolEntry {
-                name: "infer".into(),
-                description: "Asks the person's model one task.".into(),
-                input_schema: heiko_luau::inference::InferRequest::parameters(),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            },
-            heiko_luau::ToolEntry {
-                name: "infer_turn".into(),
-                description: "Asks the person's model one round of a task, \
-                              offering the plugin's own tools."
-                    .into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            },
-        ]
-    }
-
     async fn call(
         &self,
         call: heiko_luau::ToolCall,

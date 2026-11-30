@@ -7,20 +7,6 @@ use heiko_ai::{
 };
 use serde_json::{Value, json};
 
-/// `infer`'s arguments in a run hook: codemode's, and `conversation`.
-pub fn parameters() -> Value {
-    let mut parameters = heiko_luau::inference::InferRequest::parameters();
-    parameters["properties"]["conversation"] = json!({
-        "description": "In rewrite_context: true sends the run's conversation \
-                        before the task, or a number its first messages."
-    });
-    parameters["properties"]["instructions"] = json!({
-        "description": "The request's own instructions: the task goes as \
-                        written, and the answer is its text."
-    });
-    parameters
-}
-
 /// Why `infer` gave no answer, and, for an answer it refused, the
 /// `reason`: `"error"`, `"length"` or `"tool_call"`.
 #[derive(Debug, PartialEq, Eq)]

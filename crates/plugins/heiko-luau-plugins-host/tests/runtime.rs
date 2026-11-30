@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
-use heiko_luau::{ToolCall, ToolEntry, ToolReply};
+use heiko_luau::{ToolCall, ToolReply};
 use heiko_luau_plugins::{Hooks, Uses};
 use heiko_luau_plugins_host::runtime::{
     Context,
@@ -302,20 +302,6 @@ struct Shell(std::sync::Mutex<Vec<String>>);
 
 #[async_trait]
 impl Reach for Shell {
-    fn tools(&self) -> Vec<ToolEntry> {
-        ["exec_command", "read"]
-            .into_iter()
-            .map(|name| ToolEntry {
-                name: name.into(),
-                description: String::new(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            })
-            .collect()
-    }
-
     async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
         self.0.lock().unwrap().push(call.name.clone());
         Ok(ToolReply::success(json!(format!(
@@ -872,16 +858,18 @@ return heiko.plugin { uses = { decide = USES },
             ..Files::named("tries")
         };
         let loaded = load("tries", files).await.unwrap();
+        struct DecideReach(std::sync::Arc<dyn heiko_decide::Decider>);
+        impl Reach for DecideReach {
+            fn decide(&self) -> Option<std::sync::Arc<dyn heiko_decide::Decider>> {
+                Some(self.0.clone())
+            }
+        }
         let out = loaded
             .call(
                 &Hook::Action("try".into()),
                 json!({}),
                 &context("Monday"),
-                std::sync::Arc::new(
-                    heiko_luau_plugins_host::runtime::ActionReach(Some(
-                        decide.clone(),
-                    )),
-                ),
+                std::sync::Arc::new(DecideReach(decide.clone())),
                 CancellationToken::new(),
             )
             .await;

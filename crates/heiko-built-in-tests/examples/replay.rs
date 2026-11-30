@@ -22,7 +22,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_ai::message::{InputBlock, Message, UserContent};
-use heiko_codemode_host::{ToolCall, ToolEntry, ToolReply};
+use heiko_codemode_host::{ToolCall, ToolReply};
 use heiko_decide::Decider;
 use heiko_luau_plugins_host::runtime::{Context, Hook, Loaded, Reach, load};
 use serde_json::{Value, json};
@@ -73,17 +73,6 @@ struct Replaying {
 
 #[async_trait]
 impl Reach for Replaying {
-    fn tools(&self) -> Vec<ToolEntry> {
-        vec![ToolEntry {
-            name: "transcript".into(),
-            description: "The run's conversation.".into(),
-            input_schema: json!({ "type": "object" }),
-            output_schema: None,
-            namespace: None,
-            sequential: false,
-        }]
-    }
-
     async fn call(&self, call: ToolCall) -> Result<ToolReply, String> {
         match call.name.as_str() {
             "transcript" => Ok(ToolReply::success(self.transcript.clone())),

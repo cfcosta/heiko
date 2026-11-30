@@ -17,7 +17,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use heiko_luau::{ToolEntry, ToolReply};
+use heiko_luau::ToolReply;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -150,42 +150,7 @@ impl Files {
         self
     }
 
-    /// The calls a script makes for `ctx.files` and `ctx.blobs`.
-    pub fn entries() -> Vec<ToolEntry> {
-        [
-            ("files_read", "A file's text, or bytes in base64."),
-            ("files_list", "What a folder holds."),
-            ("files_image", "A file's size, and the image it is."),
-            (
-                "files_frontmatter",
-                "A Markdown file's YAML frontmatter, and the text after it.",
-            ),
-            ("files_roots", "Where the folders `uses.files` names are."),
-            ("files_write", "Writes a file whole, in a folder it writes."),
-            ("files_remove", "Removes a file or an empty folder."),
-            ("files_rename", "Moves a file in place of another."),
-            ("files_mkdir", "Makes a folder and those it is in."),
-            ("files_remote", "The Git remote of a folder's repository."),
-            (
-                "files_repository",
-                "heiko's folder for a repository, by its name.",
-            ),
-            ("files_repositories", "The repositories heiko lists."),
-            ("blobs_put", "Keeps a file's bytes as a blob."),
-        ]
-        .into_iter()
-        .map(|(name, description)| ToolEntry {
-            name: name.into(),
-            description: description.into(),
-            input_schema: json!({ "type": "object" }),
-            output_schema: None,
-            namespace: None,
-            sequential: false,
-        })
-        .collect()
-    }
-
-    /// Whether `name` is one of [`Self::entries`].
+    /// Whether `name` is one of `ctx.files` / `ctx.blobs`'s host ops.
     pub fn handles(name: &str) -> bool {
         matches!(
             name,

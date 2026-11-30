@@ -864,11 +864,6 @@ pub fn secrets_of(
 /// names, the decider. A tool handler gets tools; other hooks, none.
 #[async_trait]
 pub trait Reach: Send + Sync {
-    /// The tools there are to call; the host keeps those `uses` names.
-    fn tools(&self) -> Vec<ToolEntry> {
-        Vec::new()
-    }
-
     async fn call(&self, call: ToolCall) -> Result<ToolReply, String> {
         Err(format!("`{}` cannot be called from this hook", call.name))
     }
@@ -900,12 +895,6 @@ pub struct WithFiles {
 
 #[async_trait]
 impl Reach for WithFiles {
-    fn tools(&self) -> Vec<ToolEntry> {
-        let mut tools = self.reach.tools();
-        tools.extend(crate::files::Files::entries());
-        tools
-    }
-
     async fn call(&self, call: ToolCall) -> Result<ToolReply, String> {
         if crate::files::Files::handles(&call.name) {
             return self.files.call(&call.name, &call.args).await;
@@ -943,16 +932,6 @@ pub fn package_dir(plugin: &str) -> Option<std::path::PathBuf> {
         .iter()
         .any(|name| name == plugin)
         .then(|| dir.join(plugin))
-}
-
-/// What an action reaches outside a run (ADR 0050): the host's decider, for
-/// a plugin whose `uses` names it.
-pub struct ActionReach(pub Option<Arc<dyn Decider>>);
-
-impl Reach for ActionReach {
-    fn decide(&self) -> Option<Arc<dyn Decider>> {
-        self.0.clone()
-    }
 }
 
 /// What a hook did.
@@ -1561,9 +1540,9 @@ pub async fn run_all_with(
                     cases: None,
                 });
                 run(
+                    &name,
                     modules,
-                    Arc::new(NoReach),
-                    Reaches::none(&name),
+                    None,
                     script,
                     Vec::new(),
                     TEST_LIMIT,
@@ -1833,9 +1812,9 @@ async fn run_loop(
         }
     };
     let (value, failed) = run(
+        name,
         modules.clone(),
-        Arc::new(NoReach),
-        Reaches::none(name),
+        None,
         script,
         vec![
             ("__loop".to_owned(), Value::String(loop_name.to_owned())),
@@ -1939,12 +1918,10 @@ async fn run_property(
     });
     let driver =
         Arc::new(std::sync::Mutex::new(Driver::telling(run, limit, on_case)));
-    let mut reaches = Reaches::none(&source.name);
-    reaches.hegel = Some(driver.clone());
     let (_, failed) = self::run(
+        &source.name,
         source.modules.clone(),
-        Arc::new(NoReach),
-        reaches,
+        Some(driver.clone()),
         source.script.clone(),
         vec![(
             "__property".to_owned(),
@@ -1972,47 +1949,12 @@ pub async fn evaluate(
     limit: Duration,
     cancel: CancellationToken,
 ) -> Result<Value, String> {
-    let (value, error) = run(
-        modules,
-        Arc::new(NoReach),
-        Reaches::none(name),
-        script,
-        Vec::new(),
-        limit,
-        cancel,
-    )
-    .await;
+    let (value, error) =
+        run(name, modules, None, script, Vec::new(), limit, cancel).await;
     match error {
         Some(failed) => Err(failed.why),
         None => Ok(value),
     }
-}
-
-/// What a script may reach of what [`Reach`] gives: what a plugin's
-/// `uses` names.
-struct Reaches {
-    /// The folder's name, for the call's id.
-    name: String,
-    tools: Vec<String>,
-    infer: bool,
-    decide: bool,
-    network: Option<Network>,
-    store: Option<SessionRef>,
-    /// The run's conversation (`uses.transcript`).
-    transcript: bool,
-    /// Files of what it cuts (`uses.archive`).
-    archive: bool,
-    /// Folders it reads (`uses.files`).
-    files: bool,
-    /// Starting, steering, and waking chats (`uses.chats`).
-    chats: bool,
-    /// Reaching autonomous-agent runtime control (`uses.agents`).
-    agents: bool,
-    /// The property case its draws come from, while a property runs
-    /// (ADR 0049).
-    hegel: Option<crate::hegel::Shared>,
-    /// A job's every store, and the chats it wakes.
-    job: Option<Arc<JobReaches>>,
 }
 
 /// The HTTP requests a plugin may send (`uses.network`): to these hosts,
@@ -2024,86 +1966,75 @@ struct Network {
     store: Option<heiko_net::secrets::SecretStore>,
 }
 
-impl Reaches {
-    fn of(
-        declaration: &Declaration,
-        secrets: Option<&std::path::Path>,
-    ) -> Self {
-        let uses = &declaration.uses;
-        Self {
-            name: declaration.name.clone(),
-            tools: uses.tools.clone(),
-            infer: uses.infer,
-            decide: uses.decide,
-            network: (!uses.network.is_empty()).then(|| Network {
-                hosts: uses.network.clone(),
-                secrets: uses.secrets.clone(),
-                store: secrets.map(heiko_net::secrets::SecretStore::new),
-            }),
-            store: None,
-            transcript: uses.transcript,
-            archive: uses.archive,
-            files: !uses.files.is_empty(),
-            chats: uses.chats,
-            agents: uses.agents,
-            hegel: None,
-            job: None,
-        }
-    }
-
-    fn none(name: &str) -> Self {
-        Self {
-            name: name.to_owned(),
-            tools: Vec::new(),
-            infer: false,
-            decide: false,
-            network: None,
-            store: None,
-            transcript: false,
-            archive: false,
-            files: false,
-            chats: false,
-            agents: false,
-            hegel: None,
-            job: None,
-        }
-    }
-}
-
 /// Why a script failed.
 struct Failed {
     why: String,
 }
 
+/// Minimal `heiko_luau::Host` for plugin test/property/evaluation scripts:
+/// loads the plugin's modules and, during a property test, exposes `hegel`.
+struct TestHost {
+    modules: Arc<Modules>,
+    hegel: Option<crate::hegel::Shared>,
+}
+
+#[async_trait]
+impl Host for TestHost {
+    fn tools(&self) -> Vec<ToolEntry> {
+        let Some(_) = &self.hegel else {
+            return Vec::new();
+        };
+        vec![ToolEntry {
+            name: "hegel".into(),
+            description: "A draw from the property case going on.".into(),
+            input_schema: json!({ "type": "object" }),
+            output_schema: None,
+            namespace: None,
+            // Not codemode's sequential lock: a property's VM is one
+            // thread, and the driver has its own. Under that lock a
+            // long case stalled for good (ADR 0050, "As built").
+            sequential: false,
+        }]
+    }
+
+    async fn module(
+        &self,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<Option<Definition>, String> {
+        Ok(self
+            .modules
+            .get(name)
+            .filter(|module| {
+                version.is_none_or(|version| module.version() == version)
+            })
+            .cloned())
+    }
+
+    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
+        if let (Some(driver), "hegel") = (&self.hegel, call.name.as_str()) {
+            return crate::hegel::call(driver, &call.args)
+                .await
+                .map(ToolReply::success);
+        }
+        Err(format!("`{}` cannot be called from this script", call.name))
+    }
+}
+
 /// Runs `script` (a test file, a property, a loop), with `inputs` as its
 /// globals, and gives back the table it returned, or why it failed.
 async fn run(
+    name: &str,
     modules: Arc<Modules>,
-    reach: Arc<dyn Reach>,
-    reaches: Reaches,
+    hegel: Option<crate::hegel::Shared>,
     script: String,
     inputs: Vec<(String, Value)>,
     limit: Duration,
     cancel: CancellationToken,
 ) -> (Value, Option<Failed>) {
-    let host = Arc::new(PluginHost {
-        modules,
-        reach,
-        tools: reaches.tools,
-        infer: reaches.infer,
-        decide: reaches.decide,
-        network: reaches.network,
-        store: reaches.store,
-        transcript: reaches.transcript,
-        archive: reaches.archive,
-        files: reaches.files,
-        chats: reaches.chats,
-        agents: reaches.agents,
-        hegel: reaches.hegel,
-        job: reaches.job,
-    });
+    let host = Arc::new(TestHost { modules, hegel });
     let request = Request {
-        call_id: format!("plugin:{}", reaches.name),
+        call_id: format!("plugin:{name}"),
         source: Source {
             options: Options {
                 max_output_tokens: None,
@@ -2148,10 +2079,10 @@ fn failure_text(failure: &Failure) -> String {
     }
 }
 
-/// The codemode host a hook runs against: the plugin's modules, and what
-/// it may reach.
+/// Command dispatcher for one actor step: gates host commands against the
+/// plugin's `uses` declaration and routes them to `reach`, `store`, `job`,
+/// or `network`.
 struct PluginHost {
-    modules: Arc<Modules>,
     reach: Arc<dyn Reach>,
     /// The tools `uses` names.
     tools: Vec<String>,
@@ -2169,9 +2100,37 @@ struct PluginHost {
     chats: bool,
     /// Whether it reaches autonomous-agent control (`uses.agents`).
     agents: bool,
-    /// The case a property's draws come from, while one runs.
-    hegel: Option<crate::hegel::Shared>,
     job: Option<Arc<JobReaches>>,
+}
+
+impl PluginHost {
+    fn from_declaration(
+        declaration: &Declaration,
+        secrets: Option<&std::path::Path>,
+        reach: Arc<dyn Reach>,
+        store: Option<SessionRef>,
+        job: Option<Arc<JobReaches>>,
+    ) -> Self {
+        let uses = &declaration.uses;
+        Self {
+            reach,
+            tools: uses.tools.clone(),
+            infer: uses.infer,
+            decide: uses.decide,
+            network: (!uses.network.is_empty()).then(|| Network {
+                hosts: uses.network.clone(),
+                secrets: uses.secrets.clone(),
+                store: secrets.map(heiko_net::secrets::SecretStore::new),
+            }),
+            store,
+            transcript: uses.transcript,
+            archive: uses.archive,
+            files: !uses.files.is_empty(),
+            chats: uses.chats,
+            agents: uses.agents,
+            job,
+        }
+    }
 }
 
 impl PluginHost {
@@ -2369,145 +2328,6 @@ impl PluginHost {
             .map_err(|error| error.to_string())?;
         Ok(vec![answer, json!(usage.cost.total)])
     }
-}
-
-#[async_trait]
-impl Host for PluginHost {
-    fn tools(&self) -> Vec<ToolEntry> {
-        let mut tools: Vec<ToolEntry> = self
-            .reach
-            .tools()
-            .into_iter()
-            .filter(|entry| self.allowed(&entry.name))
-            .collect();
-        // What makes `http.request` there: the plugin's own requests.
-        if self.store.is_some() {
-            for (name, description) in [
-                (
-                    "store_get",
-                    "The value of `key` in the plugin's store, or null.",
-                ),
-                ("store_put", "Sets `key` to `value` in the plugin's store."),
-                ("store_delete", "Deletes `key` from the plugin's store."),
-                (
-                    "store_list",
-                    "Every key starting with `prefix`, with its value.",
-                ),
-            ] {
-                tools.push(ToolEntry {
-                    name: name.into(),
-                    description: description.into(),
-                    input_schema: json!({ "type": "object" }),
-                    output_schema: None,
-                    namespace: None,
-                    sequential: true,
-                });
-            }
-        }
-        let mut add = |name: &str, description: &str| {
-            tools.push(ToolEntry {
-                name: name.into(),
-                description: description.into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            });
-        };
-        add(
-            "time_local",
-            "`at` as `YYYY-MM-DD HH:MM` in the host's local time.",
-        );
-        add(
-            "time_parse",
-            "A local `YYYY-MM-DD HH:MM`, in seconds since 1970.",
-        );
-        add("time_duration", "`90m`, `2h` or `3d`, in seconds.");
-        if let Some(job) = &self.job {
-            add(
-                "repo_stores",
-                "The repositories the plugin keeps a store in.",
-            );
-            for (name, description) in [
-                (
-                    "repo_store_get",
-                    "The value of `key` in `repo`'s store, or null.",
-                ),
-                ("repo_store_put", "Sets `key` to `value` in `repo`'s store."),
-                ("repo_store_delete", "Deletes `key` from `repo`'s store."),
-                (
-                    "repo_store_list",
-                    "Every key of `repo`'s store starting with `prefix`.",
-                ),
-            ] {
-                add(name, description);
-            }
-            if job.conversations.is_some() {
-                add(
-                    "chat_wake",
-                    "Starts a turn of the chat `run` on heiko's `text`.",
-                );
-            }
-        }
-        if self.hegel.is_some() {
-            tools.push(ToolEntry {
-                name: "hegel".into(),
-                description: "A draw from the property case going on.".into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                // Not codemode's sequential lock: a property's VM is one
-                // thread, and the driver has its own. Under that lock a
-                // long case stalled for good (ADR 0050, "As built").
-                sequential: false,
-            });
-        }
-        // Whether a secret is set, and emptying one (ADR 0050, gap H):
-        // never its value.
-        if self.network.as_ref().is_some_and(|network| {
-            network.store.is_some() && !network.secrets.is_empty()
-        }) {
-            for (name, description) in [
-                ("secret_has", "Whether the secret `name` is set."),
-                ("secret_forget", "Empties the secret `name`."),
-            ] {
-                tools.push(ToolEntry {
-                    name: name.into(),
-                    description: description.into(),
-                    input_schema: json!({ "type": "object" }),
-                    output_schema: None,
-                    namespace: None,
-                    sequential: true,
-                });
-            }
-        }
-        if self.network.is_some() {
-            tools.push(ToolEntry {
-                name: "http".into(),
-                description: "One HTTP request to a host `uses.network` names."
-                    .into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            });
-        }
-        tools
-    }
-
-    async fn module(
-        &self,
-        name: &str,
-        version: Option<&str>,
-    ) -> Result<Option<Definition>, String> {
-        Ok(self
-            .modules
-            .get(name)
-            .filter(|module| {
-                version.is_none_or(|version| module.version() == version)
-            })
-            .cloned())
-    }
 
     async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
         if let Some(store) = &self.store
@@ -2570,11 +2390,6 @@ impl Host for PluginHost {
                 .is_some_and(|value| !value.is_empty());
             return Ok(ToolReply::success(json!(set)));
         }
-        if let (Some(driver), "hegel") = (&self.hegel, call.name.as_str()) {
-            return crate::hegel::call(driver, &call.args)
-                .await
-                .map(ToolReply::success);
-        }
         if !self.allowed(&call.name) {
             // The `uses` key that grants the command, not always a tool.
             let field = match call.name.as_str() {
@@ -2594,14 +2409,6 @@ impl Host for PluginHost {
             ));
         }
         self.reach.call(call).await
-    }
-
-    fn decide(&self) -> Option<Arc<dyn Decider>> {
-        self.decide.then(|| self.reach.decide()).flatten()
-    }
-
-    fn charge(&self, usage: &Usage) {
-        self.reach.charge(usage);
     }
 }
 
@@ -2778,7 +2585,6 @@ impl JobReaches {
 /// a time, or for the commands a step gave, in one turn with the store.
 pub struct Executor {
     declaration: Declaration,
-    modules: Arc<Modules>,
     reach: Arc<dyn Reach>,
     secrets: Option<std::path::PathBuf>,
     store: Option<StoreRef>,
@@ -2824,7 +2630,6 @@ impl Executor {
     ) -> Self {
         Self {
             declaration: loaded.declaration.clone(),
-            modules: loaded.modules.clone(),
             reach,
             secrets: context.secrets.clone(),
             store: context.store.clone(),
@@ -2918,23 +2723,13 @@ impl Executor {
                     sessions: std::sync::Mutex::new(pre_sessions),
                 })
             });
-        let reaches = Reaches::of(&self.declaration, self.secrets.as_deref());
-        let host = Arc::new(PluginHost {
-            modules: self.modules.clone(),
-            reach: self.reach.clone(),
-            tools: reaches.tools,
-            infer: reaches.infer,
-            decide: reaches.decide,
-            network: reaches.network,
-            store: session.clone(),
-            transcript: reaches.transcript,
-            archive: reaches.archive,
-            files: reaches.files,
-            chats: reaches.chats,
-            agents: reaches.agents,
-            hegel: None,
-            job: job.clone(),
-        });
+        let host = Arc::new(PluginHost::from_declaration(
+            &self.declaration,
+            self.secrets.as_deref(),
+            self.reach.clone(),
+            session.clone(),
+            job.clone(),
+        ));
         Ok((host, session, job))
     }
 
@@ -3088,7 +2883,6 @@ mod tests {
         declaration.uses.chats = true;
         Executor {
             declaration,
-            modules: Arc::default(),
             reach: Arc::new(EmptyReach),
             secrets: None,
             store: Some(StoreRef(own)),

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use heiko_ai::message::Usage;
 use heiko_decide::Decider;
-use heiko_luau::{ToolCall, ToolEntry, ToolReply};
-use serde_json::{Value, json};
+use heiko_luau::{ToolCall, ToolReply};
+use serde_json::Value;
 
 use crate::runtime::Reach;
 
@@ -47,21 +47,6 @@ impl DesktopReach {
 
 #[async_trait]
 impl Reach for DesktopReach {
-    fn tools(&self) -> Vec<ToolEntry> {
-        let mut tools = self.reach.tools();
-        tools.push(ToolEntry {
-            name: NOTICE.into(),
-            description: "Shows `title` and `body` on the desktop; a click \
-                          opens the notice's chat."
-                .into(),
-            input_schema: json!({ "type": "object" }),
-            output_schema: None,
-            namespace: None,
-            sequential: true,
-        });
-        tools
-    }
-
     async fn call(&self, call: ToolCall) -> Result<ToolReply, String> {
         if call.name != NOTICE {
             return self.reach.call(call).await;

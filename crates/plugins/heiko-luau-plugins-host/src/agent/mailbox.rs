@@ -576,6 +576,29 @@ impl Inner {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn make_keep(
+        active: &Active,
+        model: Value,
+        open: bool,
+        failures: Failures,
+        last_views: LastViews,
+        ctx: &PluginCtx,
+    ) -> Arc<RunKeep> {
+        Arc::new(RunKeep {
+            ctx: ctx.clone(),
+            plugin: active.loaded.declaration.name.clone(),
+            failures,
+            last_views,
+            digest: active.loaded.digest.clone(),
+            journal: std::sync::Mutex::new(JournalKept {
+                quiet: model,
+                open,
+                pending: Vec::new(),
+            }),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn wrap_mailbox(
         &self,
         active: &Active,
@@ -586,19 +609,8 @@ impl Inner {
         live_turn: Arc<std::sync::atomic::AtomicU32>,
         ctx: &PluginCtx,
     ) -> Arc<Mailbox> {
-        let name = active.loaded.declaration.name.clone();
-        let keep = Arc::new(RunKeep {
-            ctx: ctx.clone(),
-            plugin: name.clone(),
-            failures,
-            last_views,
-            digest: active.loaded.digest.clone(),
-            journal: std::sync::Mutex::new(JournalKept {
-                quiet: model,
-                open: false,
-                pending: Vec::new(),
-            }),
-        });
+        let keep =
+            Self::make_keep(active, model, false, failures, last_views, ctx);
         let mailbox = self.attach_view_drawer(
             Mailbox::new(actor, keep),
             active,
@@ -662,18 +674,14 @@ impl Inner {
         ctx: &PluginCtx,
     ) -> Result<Arc<Mailbox>, String> {
         let name = active.loaded.declaration.name.clone();
-        let keep = Arc::new(RunKeep {
-            ctx: ctx.clone(),
-            plugin: name.clone(),
+        let keep = Self::make_keep(
+            active,
+            model,
+            replay.is_some(),
             failures,
             last_views,
-            digest: active.loaded.digest.clone(),
-            journal: std::sync::Mutex::new(JournalKept {
-                quiet: model,
-                open: replay.is_some(),
-                pending: Vec::new(),
-            }),
-        });
+            ctx,
+        );
         let mailbox = match &replay {
             Some(journal) => {
                 let messages: Vec<crate::actor::Message> = journal
@@ -1016,6 +1024,14 @@ fn record_body(record: &Record, place: Option<&str>) -> Value {
 /// How long a step of a hook taken again from its journal may run.
 const RESUME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+impl JournalKept {
+    fn close(&mut self, model: Value) -> bool {
+        self.quiet = model;
+        self.pending.clear();
+        std::mem::replace(&mut self.open, false)
+    }
+}
+
 #[async_trait]
 impl Keep for RunKeep {
     async fn taken(&self, message: &crate::actor::Message) {
@@ -1026,44 +1042,12 @@ impl Keep for RunKeep {
             .push(message.clone());
     }
 
-    async fn busy(&self) {
-        let (opens, taken) = {
-            let mut journal = self.journal.lock().expect("not poisoned");
-            let opens = (!journal.open).then(|| journal.quiet.clone());
-            journal.open = true;
-            (opens, std::mem::take(&mut journal.pending))
-        };
-        let mut batch =
-            Vec::with_capacity(taken.len() + usize::from(opens.is_some()));
-        if let Some(model) = opens {
-            batch.push(record_body(
-                &Record::Checkpoint {
-                    plugin: self.plugin.clone(),
-                    model,
-                    digest: self.digest.clone(),
-                },
-                None,
-            ));
-        }
-        for message in taken {
-            batch.push(record_body(
-                &Record::Taken {
-                    plugin: self.plugin.clone(),
-                    message: serde_json::to_value(&message).unwrap_or_default(),
-                },
-                None,
-            ));
-        }
-        self.ctx.publish_all(&batch).await;
-    }
-
     async fn quiet(&self, model: &Value) {
-        let closes = {
-            let mut journal = self.journal.lock().expect("not poisoned");
-            journal.quiet = model.clone();
-            journal.pending.clear();
-            std::mem::replace(&mut journal.open, false)
-        };
+        let closes = self
+            .journal
+            .lock()
+            .expect("not poisoned")
+            .close(model.clone());
         if closes {
             self.ctx
                 .publish(&Record::Quiet {
@@ -1142,12 +1126,11 @@ impl Keep for RunKeep {
             }
         }
         if quiet {
-            let closes = {
-                let mut journal = self.journal.lock().expect("not poisoned");
-                journal.quiet = step.model.clone();
-                journal.pending.clear();
-                std::mem::replace(&mut journal.open, false)
-            };
+            let closes = self
+                .journal
+                .lock()
+                .expect("not poisoned")
+                .close(step.model.clone());
             if closes {
                 batch.push(record_body(
                     &Record::Quiet { plugin: plugin() },

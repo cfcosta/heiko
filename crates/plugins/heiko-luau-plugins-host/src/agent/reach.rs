@@ -9,7 +9,7 @@ use heiko_agent::{
 };
 use heiko_ai::message::{Message, Usage};
 use heiko_decide::Decider;
-use heiko_luau::{ToolCall as ScriptCall, ToolEntry, ToolReply};
+use heiko_luau::{ToolCall as ScriptCall, ToolReply};
 use serde_json::{Value, json};
 
 use super::{Dispatch, mailbox::Asks};
@@ -35,30 +35,6 @@ pub(super) struct ToolReach {
 
 #[async_trait]
 impl Reach for ToolReach {
-    fn tools(&self) -> Vec<ToolEntry> {
-        let mut tools: Vec<ToolEntry> = self
-            .ctx
-            .catalog()
-            .tools()
-            .iter()
-            .map(|tool| ToolEntry {
-                name: tool.name().to_owned(),
-                description: tool.description().to_owned(),
-                input_schema: tool.parameters().clone(),
-                output_schema: tool.output_schema().cloned(),
-                namespace: None,
-                sequential: false,
-            })
-            .collect();
-        if self.files.is_some() {
-            tools.extend(crate::files::Files::entries());
-        }
-        if let Some(run) = &self.run {
-            tools.extend(run.tools());
-        }
-        tools
-    }
-
     async fn call(&self, call: ScriptCall) -> Result<ToolReply, String> {
         if let Some(files) = &self.files
             && crate::files::Files::handles(&call.name)
@@ -239,49 +215,6 @@ pub(super) struct RunReach {
 
 #[async_trait]
 impl Reach for RunReach {
-    fn tools(&self) -> Vec<ToolEntry> {
-        let mut tools = vec![
-            ToolEntry {
-                name: "infer".into(),
-                description: "Asks the model one task.".into(),
-                input_schema: crate::infer::parameters(),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            },
-            ToolEntry {
-                name: "infer_turn".into(),
-                description: "Asks the model one round of a task, offering \
-                              the plugin's own tools."
-                    .into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            },
-        ];
-        let entry = |name: &str, description: &str| ToolEntry {
-            name: name.into(),
-            description: description.into(),
-            input_schema: json!({ "type": "object" }),
-            output_schema: None,
-            namespace: None,
-            sequential: false,
-        };
-        if self.transcript.is_some() {
-            tools.push(entry("transcript", "The run's conversation, whole."));
-        }
-        if self.rewriting.is_some() {
-            tools.push(entry(
-                "measure",
-                "The transcript's JSON bytes, and a rewrite's.",
-            ));
-        }
-        tools.push(entry("archive_path", "A new archive file's path."));
-        tools.push(entry("archive_write", "Writes an archive file."));
-        tools
-    }
-
     async fn call(&self, call: ScriptCall) -> Result<ToolReply, String> {
         if let ("transcript", Some(transcript)) =
             (call.name.as_str(), &self.transcript)
