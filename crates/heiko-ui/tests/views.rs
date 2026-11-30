@@ -121,14 +121,19 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
         count(same!(points::MODELS, AtApp));
         count(same!(points::ACTIVITY, AtApp));
         count(same!(points::PICKER_AUTO, AtApp));
+        count(same!(points::REPO_KIND, AtApp));
+        count(same!(points::WAITING, AtApp));
         for repo in ws.catalog().repos.clone() {
             let at = || AtRepo {
                 repo: repo.name.clone(),
             };
             count(same!(points::SIDEBAR_REPO, at()));
             count(same!(points::HOME, at()));
+            count(same!(points::COMPOSER_HINT, at()));
             count(same!(points::REPO_MENU, at()));
             count(same!(points::REPO_ACTIONS, at()));
+            count(same!(points::KIND_ROW_END, at()));
+            count(same!(points::KIND_ROW_LINE, at()));
         }
         for run in ws.runs() {
             let at = || AtRun { run: run.info() };
@@ -145,6 +150,23 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
             count(same!(points::COMPOSER, at()));
             count(same!(points::COMPOSER_BAND, at()));
             count(same!(points::PANE, at()));
+            count(same!(
+                points::CHANGES,
+                points::AtChanges {
+                    run: run.info(),
+                    changes: vec![heiko_ui_plugin::vcs::ChangeInfo {
+                        change_id: "chg1".into(),
+                        commit_id: "abc123".into(),
+                        description: "demo change".into(),
+                        empty: false,
+                        conflict: false,
+                        immutable: false,
+                        working_copy: true,
+                        divergent: false,
+                        bookmarks: vec!["main".into()],
+                    }],
+                }
+            ));
             for (index, item) in run.items.iter().enumerate() {
                 match item {
                     Item::Anchor { key, .. } => {
@@ -214,6 +236,10 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
                                 points::CARD_BODY.name,
                                 drawn(ws, points::CARD_BODY, at_card),
                             ),
+                            (
+                                points::CARD_STAT.name,
+                                drawn(ws, points::CARD_STAT, at_card),
+                            ),
                         ] {
                             let got = ws.build_view(&ViewKey {
                                 view: View::Point {
@@ -236,8 +262,9 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
         }
         assert!(drew > 20, "the demo draws plugins' views: {drew}");
 
-        // Every plugin's pages and settings pane are built, and a place
-        // the computer does not have is nothing.
+        // Every plugin's pages, titles, settings panes, commands, and
+        // popovers are built, and a place the computer does not have is
+        // nothing.
         for plugin in registry().plugins() {
             for page in plugin.pages() {
                 let built = ws.build_view(&ViewKey {
@@ -251,6 +278,27 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
                 assert!(
                     matches!(built, Built::Page { .. }),
                     "{}/{}",
+                    plugin.name(),
+                    page.name
+                );
+                let title_built = ws.build_view(&ViewKey {
+                    view: View::Title {
+                        plugin: plugin.name().to_owned(),
+                        page: page.name.to_owned(),
+                        params: Default::default(),
+                    },
+                    layout,
+                });
+                let expected_title = ws
+                    .plugin_page_title(
+                        plugin.name(),
+                        page.name,
+                        &Default::default(),
+                    )
+                    .map_or(Built::Nothing, |title| Built::Title { title });
+                assert_eq!(
+                    title_built, expected_title,
+                    "title {}/{}",
                     plugin.name(),
                     page.name
                 );
@@ -268,6 +316,32 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
                     matches!(built, Built::Tree { .. }),
                     "{}",
                     plugin.name()
+                );
+            }
+        }
+        let Built::Commands { commands } = ws.build_view(&ViewKey {
+            view: View::Commands {
+                repo: Some("heiko-agent".into()),
+            },
+            layout,
+        }) else {
+            panic!("expected Built::Commands");
+        };
+        for (plugin, command) in &commands {
+            if command.popover {
+                let popover = ws.build_view(&ViewKey {
+                    view: View::Popover {
+                        plugin: plugin.clone(),
+                        command: command.name.clone(),
+                        args: String::new(),
+                        run: Some(demo::run_id()),
+                    },
+                    layout,
+                });
+                assert!(
+                    matches!(popover, Built::Tree { .. } | Built::Nothing),
+                    "popover {plugin}/{}",
+                    command.name
                 );
             }
         }

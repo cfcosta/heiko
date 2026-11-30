@@ -1,0 +1,1257 @@
+//! End-to-end differential Hegel state machine comparing a desktop host
+//! `Workspace` against genuine remote-view (pluginless) phone `Workspace`s
+//! over the real `heiko-remote` `Feed`, `Outbox`, JSON wire encoding, and
+//! `HostUpdate::for_phones()` stripping.
+//!
+//! Covers every host-vs-phone divergence seam:
+//! - Live `RunEvent::PluginReport`, `PluginFold`, `PluginRestate`, and
+//!   `ContextRewritten` folding (`Item::Anchor`, `Item::Rewrite`, card
+//!   marks/anchors/cuts/drops) via `HostUpdate::PluginFolded`, ensuring
+//!   `run.items` and `AtKey` indices stay 1:1 with desktop.
+//! - `HostUpdate::for_phones()` stripping of computer-only plugins
+//!   (`heiko-chatgpt`) across `Repo.plugins`, `Catalog.jobs`, `UiState`,
+//!   `PluginFolded`, and `Called` (`Request::Reveal`/`Open`).
+//! - `ViewCache` + `Workspace::run_pane` first-open non-auto-open,
+//!   dynamic zoom/width layout transitions, async `Views` loss across
+//!   disconnects, and snapshot resyncs.
+//! - Multi-step `PluginCall` -> sync `Called` + async `PluginReply`
+//!   `Called`, host broadcast non-echo (`CloseRun`/`PreviewLanding`),
+//!   `HostUpdate::Dropped` non-hijack, and `PreparePullRequest` failure.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
+
+use gpui::{Context, Entity, TestAppContext, VisualTestContext, px, size};
+use hegel::{HealthCheck, TestCase, generators as gs};
+use serde_json::{Value, json};
+use heiko_agent::{
+    event::RunEvent,
+    plugin::Trigger,
+    tool::{RunId, ToolOutput},
+};
+use heiko_remote::{
+    Down,
+    Up,
+    feed::{Feed, Joined},
+    outbox::Outbox,
+};
+use heiko_ui::mirror;
+use heiko_ui_plugin::{
+    OutputCut,
+    PluginValue,
+    Point,
+    PointCx,
+    points::{self, AtRun},
+    wire::{Built, Contributed, View, ViewKey, Wired},
+};
+use heiko_ui_remote::{
+    Workspace,
+    WorkspaceEvent,
+    catalog::{Catalog, Repo},
+    pairing::{Computer, PairingUpdate},
+    phones::PhoneUp,
+    plugins::Origin as CallOrigin,
+    pull_request::PrState,
+    remote,
+    route::Route,
+    update::HostUpdate,
+    view::{Item, Origin, RunView},
+    workspace::Synced,
+};
+
+const REPO: &str = "app";
+const MAIN: &str = "main-run";
+const FORK: &str = "fork-run";
+const PHONES: usize = 2;
+const SECRET_MARKER: &str = "COMPUTER-ONLY-SECRET-XYZ";
+
+fn main_id() -> RunId {
+    RunId(MAIN.into())
+}
+
+fn fork_id() -> RunId {
+    RunId(FORK.into())
+}
+
+fn base_catalog() -> Catalog {
+    Catalog {
+        repos: vec![Repo {
+            name: REPO.into(),
+            main: Some(main_id()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn computer_info() -> Computer {
+    Computer {
+        name: "desk".into(),
+        address: heiko_remote::Address {
+            host: "127.0.0.1".into(),
+            port: heiko_remote::Address::DEFAULT_PORT,
+        },
+        fingerprint: heiko_remote::Fingerprint([9; 32]),
+        via: None,
+    }
+}
+
+struct PhoneWire {
+    conn: Option<usize>,
+    last_seq: Option<u64>,
+    waiting_snapshot: bool,
+    down: VecDeque<Down>,
+    views_down: VecDeque<HostUpdate>,
+    outbox: Outbox,
+    up: VecDeque<Up>,
+    echoed_host_events: Vec<String>,
+}
+
+impl PhoneWire {
+    fn new() -> Self {
+        Self {
+            conn: None,
+            last_seq: None,
+            waiting_snapshot: false,
+            down: VecDeque::new(),
+            views_down: VecDeque::new(),
+            outbox: Outbox::new(0),
+            up: VecDeque::new(),
+            echoed_host_events: Vec::new(),
+        }
+    }
+}
+
+struct Wire {
+    /// Small keep window (24) so replay overflow -> Snapshot resync is hit
+    /// frequently inside short traces.
+    feed: Feed<usize>,
+    next_conn: usize,
+    phones: Vec<PhoneWire>,
+}
+
+impl Wire {
+    fn new() -> Self {
+        Self {
+            feed: Feed::keeping(0, 24),
+            next_conn: 1,
+            phones: (0..PHONES).map(|_| PhoneWire::new()).collect(),
+        }
+    }
+
+    fn broadcast_update(&mut self, update: &HostUpdate) {
+        let Some(body) = mirror::to_phones(update) else {
+            return;
+        };
+        let (down, to) = self.feed.broadcast(body);
+        for conn in to {
+            if let Some(phone) =
+                self.phones.iter_mut().find(|p| p.conn == Some(conn))
+            {
+                phone.down.push_back(down.clone());
+            }
+        }
+    }
+
+    fn broadcast_views(&mut self, update: HostUpdate) {
+        // `HostUpdate::Views` crosses as a transient broadcast: lost while
+        // disconnected, and stripped of computer-only plugins.
+        let Some(filtered) = update.for_phones() else {
+            return;
+        };
+        for phone in &mut self.phones {
+            if phone.conn.is_some() && !phone.waiting_snapshot {
+                phone.views_down.push_back(filtered.clone());
+            }
+        }
+    }
+
+    fn connect(&mut self, idx: usize) {
+        let conn = self.next_conn;
+        self.next_conn += 1;
+        let last = self.phones[idx].last_seq;
+        let joined = self.feed.join(conn, last);
+        let phone = &mut self.phones[idx];
+        phone.conn = Some(conn);
+        phone.down.clear();
+        phone.views_down.clear();
+        match joined {
+            Joined::Replay(missed) => {
+                phone.waiting_snapshot = false;
+                phone.down.extend(missed);
+            }
+            Joined::NeedSnapshot => {
+                phone.waiting_snapshot = true;
+            }
+        }
+        // Re-enqueue unacked outbox items on reconnect.
+        phone.up.clear();
+        for up in phone.outbox.pending() {
+            phone.up.push_back(up);
+        }
+    }
+
+    fn disconnect(&mut self, idx: usize) {
+        if let Some(conn) = self.phones[idx].conn.take() {
+            self.feed.leave(conn);
+        }
+        self.phones[idx].down.clear();
+        self.phones[idx].views_down.clear();
+        self.phones[idx].up.clear();
+        self.phones[idx].waiting_snapshot = false;
+    }
+}
+
+struct Device {
+    ws: Entity<Workspace>,
+    cx: VisualTestContext,
+    width: f32,
+}
+
+impl Device {
+    fn read<R>(&self, f: impl FnOnce(&Workspace) -> R) -> R {
+        self.ws.read_with(&self.cx, |ws, _| f(ws))
+    }
+
+    fn update<R>(
+        &mut self,
+        f: impl FnOnce(&mut Workspace, &mut Context<Workspace>) -> R,
+    ) -> R {
+        self.ws.update(&mut self.cx, f)
+    }
+
+    fn synced(&self) -> Synced {
+        self.read(Workspace::synced)
+    }
+}
+
+fn drawn<'c, Cx: PointCx, Out: Wired>(
+    ws: &Workspace,
+    point: Point<Cx, Out>,
+    at: impl Fn(&str) -> Option<&'c Cx>,
+) -> Built {
+    let outs = ws
+        .contributions_named(point, at)
+        .into_iter()
+        .map(|(plugin, out)| Contributed {
+            plugin: plugin.to_owned(),
+            out: out.to_wire().unwrap(),
+        })
+        .collect();
+    Built::Outs { outs }
+}
+
+struct HostPhoneParity {
+    computer: Device,
+    phones: Vec<Device>,
+    wire: Rc<RefCell<Wire>>,
+    calls: Vec<String>,
+    seq: u64,
+    pane_fresh: u64,
+    fork_alive: bool,
+    pr_open_on: Option<usize>,
+    pending_async_replies: VecDeque<(usize, u64, String)>,
+    /// The last async reply text expected to land in each phone's composer
+    /// after quiescence (proves multi-step `PluginCall` -> sync `Called` +
+    /// async `PluginReply` `Called` did not drop the second callback).
+    expected_composer: Vec<Option<String>>,
+    /// Records folded into `MAIN` for `heiko-luau-plugins` so `PluginRestate`
+    /// can restate them accurately.
+    luau_records: Vec<Value>,
+}
+
+impl HostPhoneParity {
+    fn new() -> Self {
+        heiko::install();
+        let mut app = TestAppContext::single();
+        app.update(heiko_ui_remote::init);
+
+        let wire = Rc::new(RefCell::new(Wire::new()));
+
+        let main_run = RunView::new(main_id(), "main", "coder", "gpt-5.5")
+            .in_repo(REPO);
+        let fork_run = RunView::new(fork_id(), "fork", "coder", "gpt-5.5")
+            .in_repo(REPO)
+            .with_origin(Origin::Fork {
+                from: main_id(),
+                turn: 0,
+            });
+        let comp_win = app.add_window(|window, cx| {
+            Workspace::new(
+                "heiko",
+                vec![main_run, fork_run],
+                base_catalog(),
+                window,
+                cx,
+            )
+        });
+        let comp_ws = comp_win.root(&mut app).unwrap();
+        let mut comp_cx = VisualTestContext::from_window(comp_win.into(), &app);
+        comp_cx.simulate_resize(size(px(1280.), px(900.)));
+
+        let mirror_wire = wire.clone();
+        comp_ws.update(&mut comp_cx, |ws, cx| {
+            ws.set_mirrored(true);
+            ws.navigate(Route::Run(main_id()), cx);
+            cx.subscribe_self(move |_, update: &HostUpdate, _| {
+                if matches!(update, HostUpdate::Views { .. }) {
+                    mirror_wire.borrow_mut().broadcast_views(update.clone());
+                } else {
+                    mirror_wire.borrow_mut().broadcast_update(update);
+                }
+            })
+            .detach();
+        });
+        comp_cx.run_until_parked();
+
+        let mut phones = Vec::with_capacity(PHONES);
+        for idx in 0..PHONES {
+            let mut papp = app.clone();
+            let pwin = papp.add_window(|window, cx| {
+                Workspace::new(
+                    "phone",
+                    Vec::new(),
+                    Catalog::default(),
+                    window,
+                    cx,
+                )
+            });
+            let pws = pwin.root(&mut papp).unwrap();
+            let mut pcx = VisualTestContext::from_window(pwin.into(), &papp);
+            pcx.simulate_resize(size(px(390.), px(844.)));
+
+            let up_wire = wire.clone();
+            pws.update(&mut pcx, |ws, cx| {
+                ws.draw_remote_views();
+                cx.subscribe_self(move |_, event: &WorkspaceEvent, _| {
+                    if matches!(
+                        event,
+                        WorkspaceEvent::CloseRun { .. }
+                            | WorkspaceEvent::PreviewLanding { .. }
+                    ) {
+                        up_wire.borrow_mut().phones[idx]
+                            .echoed_host_events
+                            .push(format!("{event:?}"));
+                    }
+                    if !event.from_phone() {
+                        return;
+                    }
+                    let up = PhoneUp::Event(event.clone());
+                    let Some(body) = remote::to_computer(&up) else {
+                        return;
+                    };
+                    let mut w = up_wire.borrow_mut();
+                    let p = &mut w.phones[idx];
+                    let msg = p.outbox.push(body);
+                    if p.conn.is_some() {
+                        p.up.push_back(msg);
+                    }
+                })
+                .detach();
+            });
+            pcx.run_until_parked();
+            wire.borrow_mut().connect(idx);
+            phones.push(Device {
+                ws: pws,
+                cx: pcx,
+                width: 390.,
+            });
+        }
+
+        let mut machine = Self {
+            computer: Device {
+                ws: comp_ws,
+                cx: comp_cx,
+                width: 1280.,
+            },
+            phones,
+            wire,
+            calls: Vec::new(),
+            seq: 0,
+            pane_fresh: 0,
+            fork_alive: true,
+            pr_open_on: None,
+            pending_async_replies: VecDeque::new(),
+            expected_composer: vec![None; PHONES],
+            luau_records: Vec::new(),
+        };
+        machine.deliver_snapshots();
+        machine
+    }
+
+    fn deliver_snapshots(&mut self) {
+        let mut waiting = Vec::new();
+        {
+            let w = self.wire.borrow();
+            for (idx, phone) in w.phones.iter().enumerate() {
+                if phone.waiting_snapshot
+                    && let Some(conn) = phone.conn
+                {
+                    waiting.push((idx, conn));
+                }
+            }
+        }
+        if waiting.is_empty() {
+            return;
+        }
+        let bodies = self.computer.read(mirror::snapshot);
+        let mut w = self.wire.borrow_mut();
+        for (idx, conn) in waiting {
+            if let Some(down) = w.feed.snapshot(conn, bodies.clone()) {
+                w.phones[idx].waiting_snapshot = false;
+                w.phones[idx].down.push_back(down);
+            }
+        }
+    }
+
+    fn refresh_computer_views(&mut self) {
+        let pushed = self.computer.update(|ws, _| ws.refresh_views());
+        if let Some(update) = pushed {
+            self.wire.borrow_mut().broadcast_views(update);
+        }
+    }
+
+    fn deliver_one_down(&mut self, idx: usize) -> bool {
+        self.deliver_snapshots();
+        let next = self.wire.borrow_mut().phones[idx].down.pop_front();
+        let Some(down) = next else {
+            return false;
+        };
+        if let Some(seq) = down.seq() {
+            self.wire.borrow_mut().phones[idx].last_seq = Some(seq);
+        }
+        if let Down::Ack { up } = down {
+            self.wire.borrow_mut().phones[idx].outbox.taken(up);
+            return true;
+        }
+        for update in remote::updates(down) {
+            self.phones[idx].update(|ws, cx| ws.apply(update, cx));
+        }
+        self.phones[idx].cx.run_until_parked();
+        true
+    }
+
+    fn deliver_one_views(&mut self, idx: usize) -> bool {
+        let next = self.wire.borrow_mut().phones[idx].views_down.pop_front();
+        let Some(update) = next else {
+            return false;
+        };
+        self.phones[idx].update(|ws, cx| ws.apply(update, cx));
+        self.phones[idx].cx.run_until_parked();
+        true
+    }
+
+    fn deliver_one_up(&mut self, idx: usize) -> bool {
+        let next = {
+            let mut w = self.wire.borrow_mut();
+            if w.phones[idx].conn.is_none() {
+                return false;
+            }
+            w.phones[idx].up.pop_front()
+        };
+        let Some(Up::Up { id, body }) = next else {
+            return false;
+        };
+        self.wire.borrow_mut().phones[idx].outbox.taken(id);
+        let Some(PhoneUp::Event(event)) = mirror::from_phone(body) else {
+            return true;
+        };
+        let device = format!("phone-{idx}");
+        match event {
+            WorkspaceEvent::AskViews(keys) => {
+                let answers = self
+                    .computer
+                    .update(|ws, _| ws.ask_views(&device, keys));
+                self.wire.borrow_mut().broadcast_views(answers);
+            }
+            WorkspaceEvent::DropViews(keys) => {
+                self.computer
+                    .update(|ws, _| ws.drop_views(&device, &keys));
+            }
+            WorkspaceEvent::PluginCall {
+                id,
+                plugin,
+                origin,
+                layout,
+                call,
+            } => {
+                self.computer.update(|ws, cx| {
+                    ws.answer_call(id, &plugin, &origin, layout, &call, cx)
+                });
+                self.computer.cx.run_until_parked();
+            }
+            WorkspaceEvent::Ui(event) => {
+                self.computer
+                    .update(|ws, cx| ws.apply(HostUpdate::Ui(event), cx));
+                self.refresh_computer_views();
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn quiesce(&mut self) {
+        for idx in 0..PHONES {
+            if self.wire.borrow().phones[idx].conn.is_none() {
+                self.wire.borrow_mut().connect(idx);
+                self.phones[idx].update(|ws, cx| {
+                    ws.update_pairing(
+                        PairingUpdate::Connected(computer_info()),
+                        cx,
+                    );
+                });
+                self.phones[idx].cx.run_until_parked();
+            }
+        }
+        // First drain all pending `PluginCall`s so each phone receives its
+        // sync `Called` BEFORE the async `PluginReply` fires for the SAME
+        // call id (testing that `called_back` keeps the call id alive).
+        for _ in 0..8 {
+            let mut moved = false;
+            for idx in 0..PHONES {
+                while self.deliver_one_up(idx) {
+                    moved = true;
+                }
+                while self.deliver_one_down(idx) {
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        while let Some((phone_idx, call_id, text)) =
+            self.pending_async_replies.pop_front()
+        {
+            self.expected_composer[phone_idx] = Some(text.clone());
+            self.computer.update(|ws, cx| {
+                ws.apply(
+                    HostUpdate::PluginReply {
+                        plugin: heiko_mcp::NAME.into(),
+                        reply: serde_json::to_value(
+                            heiko_mcp::ui::Reply::Prompt { text },
+                        )
+                        .unwrap(),
+                        asker: Some(call_id),
+                    },
+                    cx,
+                );
+            });
+            self.computer.cx.run_until_parked();
+        }
+        for _ in 0..24 {
+            let mut moved = false;
+            self.deliver_snapshots();
+            self.refresh_computer_views();
+            for idx in 0..PHONES {
+                while self.deliver_one_down(idx) {
+                    moved = true;
+                }
+                while self.deliver_one_views(idx) {
+                    moved = true;
+                }
+                self.phones[idx].cx.run_until_parked();
+                while self.deliver_one_up(idx) {
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+
+    fn assert_full_parity(&mut self) {
+        let mut expected = self.computer.synced();
+        expected.strip_for_phones();
+        let host_run =
+            self.computer.read(|ws| ws.run(&main_id()).unwrap().clone());
+
+        for idx in 0..PHONES {
+            let actual = self.phones[idx].synced();
+            // 1. Exact Synced parity (including run.items, ToolCard marks,
+            //    anchors, dropped, cut, plugin_states, ui_state, catalog).
+            assert_eq!(
+                actual.runs, expected.runs,
+                "phone {idx} runs diverged from host"
+            );
+            assert_eq!(
+                actual.ui_state, expected.ui_state,
+                "phone {idx} ui_state diverged from host"
+            );
+            assert_eq!(
+                actual.catalog, expected.catalog,
+                "phone {idx} catalog diverged from host"
+            );
+            assert_eq!(
+                actual.closed, expected.closed,
+                "phone {idx} closed set diverged from host"
+            );
+
+            // 2. Zero computer-only secret leak in serialized synced state.
+            let dumped = serde_json::to_string(&actual).unwrap();
+            assert!(
+                !dumped.contains(SECRET_MARKER),
+                "phone {idx} received computer-only secret: {dumped}"
+            );
+
+            // 2b. Multi-step PluginCall async PluginReply actually reached
+            //     the asking phone's composer (not dropped after sync Called).
+            if let Some(expected_text) = &self.expected_composer[idx] {
+                let got = self.phones[idx]
+                    .ws
+                    .read_with(&self.phones[idx].cx, |ws, cx| {
+                        ws.composer_text(cx).to_owned()
+                    });
+                assert_eq!(
+                    &got, expected_text,
+                    "phone {idx} dropped async PluginReply Called callback"
+                );
+            }
+
+            // 3. Every AtKey built from phone's run.items resolves on host
+            //    to the EXACT SAME Built view as host's own run.items.
+            let phone_run =
+                self.phones[idx].read(|ws| ws.run(&main_id()).unwrap().clone());
+            assert_eq!(
+                phone_run.items.len(),
+                host_run.items.len(),
+                "phone {idx} run.items length shifted (AtKey indices broken)"
+            );
+            let layout = self.phones[idx].read(Workspace::view_layout);
+            for (item_idx, (p_item, h_item)) in
+                phone_run.items.iter().zip(&host_run.items).enumerate()
+            {
+                assert_eq!(
+                    std::mem::discriminant(p_item),
+                    std::mem::discriminant(h_item),
+                    "phone {idx} item[{item_idx}] kind diverged"
+                );
+                match p_item {
+                    Item::Anchor { key, .. } => {
+                        let at = points::AtAnchor {
+                            run: phone_run.info(),
+                            key: key.clone(),
+                            index: item_idx,
+                        };
+                        let key = ViewKey {
+                            view: View::Point {
+                                point: points::TRANSCRIPT.name.into(),
+                                at: at.wire().unwrap(),
+                            },
+                            layout,
+                        };
+                        let built = self.computer.read(|ws| ws.build_view(&key));
+                        assert!(
+                            !matches!(built, Built::Nothing),
+                            "phone {idx} anchor AtKey[{item_idx}] resolved to Nothing"
+                        );
+                    }
+                    Item::Rewrite {
+                        key: Some(key),
+                        tokens,
+                        ..
+                    } => {
+                        let at = points::AtRewrite {
+                            run: phone_run.info(),
+                            key: key.clone(),
+                            tokens: *tokens,
+                            index: item_idx,
+                        };
+                        let key = ViewKey {
+                            view: View::Point {
+                                point: points::REWRITE.name.into(),
+                                at: at.wire().unwrap(),
+                            },
+                            layout,
+                        };
+                        let built = self.computer.read(|ws| ws.build_view(&key));
+                        assert!(
+                            !matches!(built, Built::Nothing),
+                            "phone {idx} rewrite AtKey[{item_idx}] resolved to Nothing"
+                        );
+                    }
+                    Item::Tool(card) => {
+                        let at = heiko_ui_remote::views::at_card(
+                            &phone_run,
+                            card,
+                            heiko_luau_plugins::NAME,
+                        );
+                        let host_at = heiko_ui_remote::views::at_card(
+                            &host_run,
+                            host_run.tool(&card.call_id).unwrap(),
+                            heiko_luau_plugins::NAME,
+                        );
+                        for point in [
+                            points::CARD.name,
+                            points::CARD_BADGE.name,
+                            points::CARD_BODY.name,
+                            points::CARD_STAT.name,
+                        ] {
+                            let vk = ViewKey {
+                                view: View::Point {
+                                    point: point.into(),
+                                    at: at.wire().unwrap(),
+                                },
+                                layout,
+                            };
+                            let host_vk = ViewKey {
+                                view: View::Point {
+                                    point: point.into(),
+                                    at: host_at.wire().unwrap(),
+                                },
+                                layout,
+                            };
+                            assert_eq!(
+                                self.computer.read(|ws| ws.build_view(&vk)),
+                                self.computer.read(|ws| ws.build_view(&host_vk)),
+                                "phone {idx} card {point} diverged"
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // 4. For any phone currently viewing MAIN, its drawn point
+            //    views match what the computer builds in its layout.
+            if self.phones[idx].read(|ws| ws.route() == &Route::Run(main_id()))
+            {
+                let at = AtRun {
+                    run: phone_run.info(),
+                };
+                for name in [points::RUN_BANNER.name, points::PANE.name] {
+                    // Draw once to populate ViewCache if not yet asked, then
+                    // pump one round-trip.
+                    let _ = if name == points::RUN_BANNER.name {
+                        self.phones[idx].read(|ws| {
+                            drawn(ws, points::RUN_BANNER, |_| Some(&at))
+                        })
+                    } else {
+                        self.phones[idx].read(|ws| {
+                            drawn(ws, points::PANE, |_| Some(&at))
+                        })
+                    };
+                    self.phones[idx].update(|ws, cx| ws.ask_for_views(cx));
+                    while self.deliver_one_up(idx) {}
+                    while self.deliver_one_views(idx) {}
+                    let vk = ViewKey {
+                        view: View::Point {
+                            point: name.into(),
+                            at: at.wire().unwrap(),
+                        },
+                        layout,
+                    };
+                    let want = self.computer.read(|ws| ws.build_view(&vk));
+                    let got = if name == points::RUN_BANNER.name {
+                        self.phones[idx].read(|ws| {
+                            drawn(ws, points::RUN_BANNER, |_| Some(&at))
+                        })
+                    } else {
+                        self.phones[idx].read(|ws| {
+                            drawn(ws, points::PANE, |_| Some(&at))
+                        })
+                    };
+                    assert_eq!(
+                        got, want,
+                        "phone {idx} {name} diverged from host build_view"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[hegel::state_machine]
+impl HostPhoneParity {
+    /// Streams a tool call start/end or text/turn-start on the main run.
+    #[rule(weight = 4)]
+    fn stream_run_event(&mut self, tc: TestCase) {
+        self.seq += 1;
+        let event = match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => {
+                let id = format!("call-{}", self.seq);
+                self.calls.push(id.clone());
+                RunEvent::ToolStart {
+                    run: main_id(),
+                    call_id: id,
+                    tool: "exec_command".into(),
+                    args: json!({ "cmd": format!("echo {}", self.seq) }),
+                    parent: None,
+                }
+            }
+            1 if !self.calls.is_empty() => {
+                let idx = tc.draw(
+                    gs::integers::<usize>().max_value(self.calls.len() - 1),
+                );
+                let id = self.calls[idx].clone();
+                RunEvent::ToolEnd {
+                    run: main_id(),
+                    call_id: id,
+                    output: ToolOutput::text(format!("ok-{}", self.seq)).into(),
+                    is_error: false,
+                    parent: None,
+                }
+            }
+            2 => RunEvent::TextDelta {
+                run: main_id(),
+                parent: None,
+                delta: format!("word-{} ", self.seq),
+            },
+            _ => RunEvent::TurnStart {
+                run: main_id(),
+                turn: self.seq as u32,
+            },
+        };
+        self.computer
+            .update(|ws, cx| ws.apply(HostUpdate::Event(event), cx));
+        self.refresh_computer_views();
+    }
+
+    /// Streams a live `RunEvent::PluginReport` or `HostUpdate::PluginFold`
+    /// for `heiko-luau-plugins` exercising `RunCx::transcript` (`Item::Anchor`),
+    /// `mark` (`Blocked`/`Flagged`), `dropped`, `cut`, `banner`, and `pane`.
+    #[rule(weight = 5)]
+    fn live_plugin_report(&mut self, tc: TestCase) {
+        self.seq += 1;
+        let mut view = serde_json::Map::new();
+        match tc.draw(gs::integers::<u8>().max_value(4)) {
+            0 => {
+                view.insert(
+                    "note".into(),
+                    json!({ "piece": "text", "text": format!("note-{}", self.seq) }),
+                );
+            }
+            1 if !self.calls.is_empty() => {
+                let idx = tc.draw(
+                    gs::integers::<usize>().max_value(self.calls.len() - 1),
+                );
+                let call_id = self.calls[idx].clone();
+                let mut entry = serde_json::Map::new();
+                match tc.draw(gs::integers::<u8>().max_value(3)) {
+                    0 => {
+                        entry.insert("mark".into(), json!("blocked"));
+                        entry.insert("reason".into(), json!("policy"));
+                    }
+                    1 => {
+                        entry.insert("mark".into(), json!("flagged"));
+                    }
+                    2 => {
+                        entry.insert("dropped".into(), json!("result"));
+                    }
+                    _ => {
+                        entry.insert(
+                            "cut".into(),
+                            serde_json::to_value(OutputCut {
+                                kept: 4,
+                                lines: 40,
+                                archive: "a.txt".into(),
+                                tokens_before: 200,
+                                tokens_after: 30,
+                                cost: 0.0,
+                            })
+                            .unwrap(),
+                        );
+                    }
+                }
+                let mut calls = serde_json::Map::new();
+                calls.insert(call_id, Value::Object(entry));
+                view.insert("calls".into(), Value::Object(calls));
+            }
+            2 => {
+                view.insert(
+                    "banner".into(),
+                    json!({
+                        "piece": "row",
+                        "children": [
+                            { "piece": "text", "text": format!("b-{}", self.seq) },
+                            { "piece": "button", "label": "Fill", "action": "heiko.composer",
+                              "args": { "text": format!("cmd-{}", self.seq) }, "kind": "secondary" }
+                        ]
+                    }),
+                );
+            }
+            3 => {
+                self.pane_fresh += 1;
+                view.insert(
+                    "pane".into(),
+                    json!({
+                        "title": "Plan",
+                        "fresh": self.pane_fresh,
+                        "body": { "piece": "text", "text": format!("p-{}", self.pane_fresh) }
+                    }),
+                );
+            }
+            _ => {
+                let mut notes = serde_json::Map::new();
+                notes.insert(
+                    format!("k{}", self.seq % 3),
+                    json!({ "piece": "text", "text": format!("kn-{}", self.seq) }),
+                );
+                view.insert("notes".into(), Value::Object(notes));
+            }
+        }
+        let body = serde_json::to_value(heiko_luau_plugins::Record::View {
+            plugin: "parity".into(),
+            view: Value::Object(view),
+        })
+        .unwrap();
+        self.luau_records.push(body.clone());
+        let update = if tc.draw(gs::booleans()) {
+            HostUpdate::Event(RunEvent::PluginReport {
+                run: main_id(),
+                plugin: heiko_luau_plugins::NAME.into(),
+                body,
+            })
+        } else {
+            HostUpdate::PluginFold {
+                run: main_id(),
+                plugin: heiko_luau_plugins::NAME.into(),
+                body,
+            }
+        };
+        self.computer.update(|ws, cx| ws.apply(update, cx));
+        self.refresh_computer_views();
+    }
+
+    /// Context rewrite, plugin restate (without duplicating anchors), or
+    /// spawning a `/goal` sub-agent whose placeholder title must reconcile
+    /// on pluginless phones via `HostUpdate::Titled`.
+    #[rule(weight = 2)]
+    fn context_rewrite_restate_or_subagent(&mut self, tc: TestCase) {
+        self.seq += 1;
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => {
+                let event = RunEvent::ContextRewritten {
+                    run: main_id(),
+                    plugin: heiko_luau_plugins::NAME.into(),
+                    tokens_before: 1000 + self.seq,
+                    tokens_after: 400,
+                    trigger: Trigger::TurnEnd,
+                };
+                self.computer
+                    .update(|ws, cx| ws.apply(HostUpdate::Event(event), cx));
+            }
+            1 if !self.luau_records.is_empty() => {
+                let records = self.luau_records.clone();
+                self.computer.update(|ws, cx| {
+                    ws.apply(
+                        HostUpdate::PluginRestate {
+                            run: main_id(),
+                            plugin: heiko_luau_plugins::NAME.into(),
+                            records,
+                        },
+                        cx,
+                    );
+                });
+            }
+            _ => {
+                let call_id = format!("spawn-{}", self.seq);
+                let child_id = RunId(format!("sub-{}", self.seq).into());
+                let start_call = RunEvent::ToolStart {
+                    run: main_id(),
+                    call_id: call_id.clone(),
+                    tool: heiko_ui_plugin::vcs::SPAWN.into(),
+                    args: json!({
+                        "task": format!("/goal --continuations 2 ship {}", self.seq)
+                    }),
+                    parent: None,
+                };
+                let start_child = RunEvent::RunStart {
+                    run: child_id,
+                    parent: Some(main_id()),
+                    agent: "coder".into(),
+                    call: Some(call_id.into()),
+                };
+                self.computer.update(|ws, cx| {
+                    ws.apply(HostUpdate::Event(start_call), cx);
+                    ws.apply(HostUpdate::Event(start_child), cx);
+                });
+            }
+        }
+        self.refresh_computer_views();
+    }
+
+    /// Updates UI state and injects computer-only secrets into `Ui`,
+    /// `Repo.repo.plugins`, and `Catalog.jobs`.
+    #[rule(weight = 3)]
+    fn ui_and_computer_only_secret(&mut self, tc: TestCase) {
+        self.seq += 1;
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => {
+                let seq = self.seq;
+                self.computer.update(|ws, cx| {
+                    ws.apply(
+                        HostUpdate::Ui(heiko_ui_plugin::UiEvent {
+                            plugin: heiko_luau_plugins::NAME.into(),
+                            key: "tab".into(),
+                            value: Some(json!(seq)),
+                        }),
+                        cx,
+                    );
+                    ws.apply(
+                        HostUpdate::Ui(heiko_ui_plugin::UiEvent {
+                            plugin: "heiko-chatgpt".into(),
+                            key: "token".into(),
+                            value: Some(json!(SECRET_MARKER)),
+                        }),
+                        cx,
+                    );
+                });
+            }
+            1 => {
+                let mut repo = Repo {
+                    name: REPO.into(),
+                    main: Some(main_id()),
+                    ..Default::default()
+                };
+                repo.plugins.insert(
+                    "heiko-chatgpt".into(),
+                    PluginValue::from_json(json!({ "secret": SECRET_MARKER })),
+                );
+                self.computer
+                    .update(|ws, cx| ws.apply(HostUpdate::Repo { repo, main: None }, cx));
+            }
+            _ => {
+                let mut catalog = self.computer.read(|ws| ws.catalog().clone());
+                catalog.jobs.push(heiko_ui_plugin::JobInfo {
+                    plugin: "heiko-chatgpt".into(),
+                    name: format!("j-{}", self.seq),
+                    label: SECRET_MARKER.into(),
+                    fraction: 0.5,
+                    line: SECRET_MARKER.into(),
+                    page: None,
+                    stopping: false,
+                });
+                self.computer
+                    .update(|ws, cx| ws.apply(HostUpdate::catalog(catalog), cx));
+            }
+        }
+        self.refresh_computer_views();
+    }
+
+    /// A phone navigates among Home, MAIN, and FORK, and renders.
+    #[rule(weight = 4)]
+    fn phone_navigate_and_draw(&mut self, tc: TestCase) {
+        let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
+        let target = match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => Route::Home,
+            1 => Route::Run(main_id()),
+            _ if self.fork_alive => Route::Run(fork_id()),
+            _ => Route::Run(main_id()),
+        };
+        self.phones[idx].update(|ws, cx| ws.navigate(target, cx));
+        self.phones[idx].cx.run_until_parked();
+    }
+
+    /// Resizes and zooms a phone across `PHONE_MAX` / `NARROW_MAX`.
+    #[rule(weight = 3)]
+    fn phone_resize_and_zoom(&mut self, tc: TestCase) {
+        let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
+        let width = tc.draw(gs::sampled_from(vec![390., 700., 800., 1150.]));
+        let delta = tc.draw(gs::integers::<i32>().min_value(-2).max_value(2));
+        self.phones[idx].width = width;
+        self.phones[idx]
+            .cx
+            .simulate_resize(size(px(width), px(844.)));
+        self.phones[idx].update(|ws, cx| ws.zoom_by(delta, cx));
+        self.phones[idx].cx.run_until_parked();
+    }
+
+    /// Sends a phone `PluginCall` whose `on_action` emits a sync `Called`,
+    /// plus queues an async `PluginReply { asker: Some(id) }` for the same
+    /// call id so multi-step callback retention is exercised.
+    #[rule(weight = 2)]
+    fn phone_multi_step_call(&mut self, tc: TestCase) {
+        let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
+        self.seq += 1;
+        let sync_text = format!("sync-{}", self.seq);
+        let expected_after = format!("reply-{}", self.seq);
+        let origin = CallOrigin {
+            run: Some(main_id()),
+            params: BTreeMap::new(),
+        };
+        let before_up = self.wire.borrow().phones[idx].up.len();
+        self.phones[idx].update(|ws, cx| {
+            ws.plugin_action(
+                heiko_luau_plugins::NAME,
+                "heiko.composer",
+                &json!({ "text": sync_text }),
+                &origin,
+                cx,
+            );
+        });
+        self.phones[idx].cx.run_until_parked();
+        let call_id = {
+            let w = self.wire.borrow();
+            w.phones[idx].up.iter().skip(before_up).find_map(|up| {
+                let Up::Up { body, .. } = up;
+                let Some(PhoneUp::Event(WorkspaceEvent::PluginCall {
+                    id, ..
+                })) = mirror::from_phone(body.clone())
+                else {
+                    return None;
+                };
+                Some(id)
+            })
+        };
+        if let Some(id) = call_id {
+            self.pending_async_replies
+                .push_back((idx, id, expected_after));
+        }
+    }
+
+    /// Drops `FORK` on the computer (verifying non-hijack on phones on Home
+    /// and non-echo of `CloseRun`), or simulates `PreparePullRequest`
+    /// failure while a phone is on `Route::PullRequest`.
+    #[rule(weight = 2)]
+    fn host_drop_or_pr_fail(&mut self, tc: TestCase) {
+        if self.fork_alive && tc.draw(gs::booleans()) {
+            self.fork_alive = false;
+            self.computer.update(|ws, cx| {
+                ws.apply(
+                    HostUpdate::Dropped {
+                        run: fork_id(),
+                        result: Ok(()),
+                    },
+                    cx,
+                );
+            });
+        } else {
+            let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
+            self.phones[idx]
+                .update(|ws, cx| ws.navigate(Route::PullRequest(main_id()), cx));
+            self.pr_open_on = Some(idx);
+            let comp_route_before =
+                self.computer.read(|ws| ws.route().clone());
+            self.computer.update(|ws, cx| {
+                ws.apply(
+                    HostUpdate::PullRequestState {
+                        run: main_id(),
+                        state: PrState::Failed("no forge".into()),
+                    },
+                    cx,
+                );
+            });
+            assert_eq!(
+                self.computer.read(|ws| ws.route().clone()),
+                comp_route_before,
+                "PreparePullRequest failure hijacked desktop route"
+            );
+        }
+    }
+
+    /// Disconnects or reconnects a phone (losing transient `Views` on
+    /// disconnect; reconnecting triggers `ask_views_again()` + replay or
+    /// `Snapshot` if the feed rolled past 24 messages).
+    #[rule(weight = 3)]
+    fn toggle_connection(&mut self, tc: TestCase) {
+        let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
+        let connected = self.wire.borrow().phones[idx].conn.is_some();
+        if connected {
+            self.wire.borrow_mut().disconnect(idx);
+            let device = format!("phone-{idx}");
+            self.computer.update(|ws, _| ws.forget_phone(&device));
+        } else {
+            self.wire.borrow_mut().connect(idx);
+            self.phones[idx].update(|ws, cx| {
+                ws.update_pairing(
+                    PairingUpdate::Connected(computer_info()),
+                    cx,
+                );
+            });
+            self.phones[idx].cx.run_until_parked();
+        }
+    }
+
+    /// Delivers one queued down, views, or up message on a chosen phone.
+    #[rule(weight = 5)]
+    fn step_network(&mut self, tc: TestCase) {
+        let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => {
+                self.deliver_one_down(idx);
+            }
+            1 => {
+                self.deliver_one_views(idx);
+            }
+            _ => {
+                self.deliver_one_up(idx);
+            }
+        }
+    }
+
+    /// Reconnects every phone, drains all queues & frames, and asserts
+    /// full host-vs-phone structural, `AtKey`, and view parity.
+    #[rule(weight = 2)]
+    fn quiesce_and_assert_parity(&mut self, _tc: TestCase) {
+        self.quiesce();
+        self.assert_full_parity();
+        if let Some(idx) = self.pr_open_on.take() {
+            assert_ne!(
+                self.phones[idx].read(|ws| ws.route().clone()),
+                Route::PullRequest(main_id()),
+                "phone {idx} stuck on PullRequest loading screen after failure"
+            );
+        }
+    }
+
+    /// Every step: phones must never echo host broadcasts (`CloseRun` /
+    /// `PreviewLanding`), never hold computer-only secrets, and keep
+    /// `compact()`/`screen_width()` consistent with zoom.
+    #[invariant(always_run)]
+    fn no_echo_no_secret_and_layout_consistent(&self, _tc: TestCase) {
+        let w = self.wire.borrow();
+        for (idx, pwire) in w.phones.iter().enumerate() {
+            assert!(
+                pwire.echoed_host_events.is_empty(),
+                "phone {idx} echoed host broadcasts back up: {:?}",
+                pwire.echoed_host_events
+            );
+            let synced = self.phones[idx].synced();
+            let dumped = serde_json::to_string(&synced).unwrap();
+            assert!(
+                !dumped.contains(SECRET_MARKER),
+                "phone {idx} leaked computer-only secret mid-flight"
+            );
+            self.phones[idx].read(|ws| {
+                if ws.compact() {
+                    assert_eq!(
+                        ws.screen_width(),
+                        px(self.phones[idx].width),
+                        "phone {idx} compact screen_width mismatch"
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[hegel::test(
+    test_cases = 60,
+    suppress_health_check = [HealthCheck::TooSlow]
+)]
+fn host_and_pluginless_phones_stay_in_parity(tc: TestCase) {
+    hegel::stateful::machine(HostPhoneParity::new())
+        .steps(35)
+        .run(tc);
+}
+
+#[ignore]
+#[hegel::test(
+    test_cases = 100,
+    suppress_health_check = [HealthCheck::TooSlow]
+)]
+fn host_and_pluginless_phones_stay_in_parity_deep(tc: TestCase) {
+    hegel::stateful::machine(HostPhoneParity::new())
+        .steps(60)
+        .run(tc);
+}

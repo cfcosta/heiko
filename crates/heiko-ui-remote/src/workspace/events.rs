@@ -384,6 +384,7 @@ impl Workspace {
     /// the parent that lists it as a child.
     pub fn apply_event(&mut self, event: &RunEvent, cx: &mut Context<Self>) {
         self.watch_reasoning(event, cx);
+        let mut child_title: Option<(RunId, String)> = None;
         // A sub-agent is a chat of its own (ADR 0009), started on the
         // task its parent's call handed it.
         if let RunEvent::RunStart {
@@ -423,11 +424,8 @@ impl Workspace {
             child.update(RunUpdate::User(task));
             // Newest first, as the sidebar lists a run's children.
             self.runs.insert(0, child);
-            if self.mirrored && !self.draws_remote_views() && title != plain {
-                cx.emit(HostUpdate::Titled {
-                    run: run.clone(),
-                    title,
-                });
+            if !self.draws_remote_views() && title != plain {
+                child_title = Some((run.clone(), title));
             }
         }
         let fold_plugins = !self.draws_remote_views();
@@ -438,6 +436,9 @@ impl Workspace {
             {
                 folded.push((run.id.clone(), plugin, state, effects));
             }
+        }
+        if let Some((run, title)) = child_title {
+            self.apply(HostUpdate::Titled { run, title }, cx);
         }
         if self.mirrored {
             for (run, plugin, state, effects) in folded {

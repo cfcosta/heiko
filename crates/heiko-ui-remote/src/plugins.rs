@@ -1214,7 +1214,7 @@ impl Workspace {
     }
 
     /// The title of `plugin`'s page `page`.
-    pub(crate) fn plugin_page_title(
+    pub fn plugin_page_title(
         &self,
         plugin: &str,
         page: &str,
