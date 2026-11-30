@@ -4,108 +4,19 @@ use hegel::{TestCase, generators as gs};
 use heiko_crdt::{
     AwSet,
     CausalLwwMap,
+    Dot,
     DotContext,
     ExecutedIntents,
     HlcClock,
-    IntentLog,
     JoinSemilattice as _,
-    LwwReg,
     MerkleMap,
     NibblePrefix,
     ReplicaId,
     RootDigest,
-    SequenceTree,
     canonical,
-    merkle::SeqRange,
-    sync::{hash_crdt_state, hash_executed_intents, reconcile_merkle_reply},
+    sync::reconcile_merkle_reply,
 };
 use serde_json::{Value, json};
-
-/// `SequenceTree` (`blake3::hazmat::merge_subtrees`) produces identical root
-/// hashes whether built incrementally (push/set/truncate) or from scratch, and
-/// binary-tree range diffing isolates strictly the changed indices.
-#[hegel::test(test_cases = 200)]
-fn sequence_tree_incremental_and_range_diff(tc: TestCase) {
-    let mut seq = SequenceTree::new();
-    let mut raw: Vec<Vec<u8>> = Vec::new();
-    let ops = tc.draw(gs::integers::<usize>().min_value(1).max_value(40));
-    for step in 0..ops {
-        let payload = format!("item-{step}").into_bytes();
-        match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => {
-                seq.push(payload.clone());
-                raw.push(payload);
-            }
-            1 if !raw.is_empty() => {
-                let idx =
-                    tc.draw(gs::integers::<usize>().max_value(raw.len() - 1));
-                seq.set(idx, payload.clone());
-                raw[idx] = payload;
-            }
-            _ if !raw.is_empty() => {
-                let new_len =
-                    tc.draw(gs::integers::<usize>().max_value(raw.len()));
-                seq.truncate(new_len);
-                raw.truncate(new_len);
-            }
-            _ => {}
-        }
-    }
-
-    let mut fresh = SequenceTree::new();
-    for item in &raw {
-        fresh.push(item.clone());
-    }
-    assert_eq!(
-        seq.root(),
-        fresh.root(),
-        "incremental root must match fresh build"
-    );
-
-    // Mutate up to 2 indices in `host` and verify binary-tree diff finds them.
-    let mut host = seq.clone();
-    let mut expected_diff = BTreeSet::new();
-    if !host.is_empty() {
-        for _ in 0..2 {
-            let idx =
-                tc.draw(gs::integers::<usize>().max_value(host.len() - 1));
-            let mutated = format!("mutated-{idx}").into_bytes();
-            if host.get(idx) != Some(mutated.as_slice()) {
-                host.set(idx, mutated);
-                expected_diff.insert(idx);
-            }
-        }
-    }
-    let mut found = BTreeSet::new();
-    if host.root() != seq.root() && !host.is_empty() {
-        let mut stack = vec![SeqRange {
-            start: 0,
-            end: host.len(),
-        }];
-        while let Some(range) = stack.pop() {
-            if host.range_hash(range) == seq.range_hash(range) {
-                continue;
-            }
-            match host.summarize(range) {
-                heiko_crdt::merkle::SeqSummary::Empty => {}
-                heiko_crdt::merkle::SeqSummary::Leaf { index, .. } => {
-                    found.insert(index);
-                }
-                heiko_crdt::merkle::SeqSummary::Split {
-                    left, right, ..
-                } => {
-                    if seq.range_hash(left.0) != left.1 {
-                        stack.push(left.0);
-                    }
-                    if seq.range_hash(right.0) != right.1 {
-                        stack.push(right.0);
-                    }
-                }
-            }
-        }
-    }
-    assert_eq!(found, expected_diff);
-}
 
 /// `MerkleMap` root hash is 100% invariant to insertion, update, and deletion
 /// order (canonical history-independent Radix-16 BLAKE3 tree).
@@ -255,46 +166,60 @@ fn merkle_map_reconcile_converges_with_bounded_bandwidth(tc: TestCase) {
 struct SharedCrdt {
     ui: CausalLwwMap<String, Value>,
     hidden_repos: AwSet<String>,
-    closed: BTreeMap<String, LwwReg<bool>>,
-}
-
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
-)]
-struct SharedCrdtDelta {
-    ui: heiko_crdt::types::CausalLwwMapDelta<String, Value>,
-    hidden_repos: heiko_crdt::types::AwSetDelta<String>,
-    closed: BTreeMap<String, LwwReg<bool>>,
+    closed: CausalLwwMap<String, bool>,
 }
 
 impl SharedCrdt {
     fn context(&self) -> DotContext {
         let mut ctx = self.ui.context().clone();
         ctx.join(self.hidden_repos.context());
+        ctx.join(self.closed.context());
         ctx
     }
 
-    fn delta_since(
-        &self,
-        remote_ui: &DotContext,
-        remote_repos: &DotContext,
-    ) -> SharedCrdtDelta {
-        SharedCrdtDelta {
-            ui: self.ui.delta_since(remote_ui),
-            hidden_repos: self.hidden_repos.delta_since(remote_repos),
-            closed: self.closed.clone(),
+    fn join(&mut self, other: Self) {
+        self.ui.join(other.ui);
+        self.hidden_repos.join(other.hidden_repos);
+        self.closed.join(other.closed);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct PendingIntents {
+    replica: ReplicaId,
+    next_counter: u64,
+    pending: BTreeMap<Dot, String>,
+}
+
+impl PendingIntents {
+    fn new(replica: ReplicaId) -> Self {
+        Self {
+            replica,
+            next_counter: 1,
+            pending: BTreeMap::new(),
         }
     }
 
-    fn join_delta(&mut self, delta: SharedCrdtDelta) {
-        self.ui.join_delta(delta.ui);
-        self.hidden_repos.join_delta(delta.hidden_repos);
-        for (k, reg) in delta.closed {
-            self.closed
-                .entry(k)
-                .and_modify(|cur| cur.join(reg.clone()))
-                .or_insert(reg);
-        }
+    fn push(&mut self, payload: String) {
+        let dot = Dot::new(self.replica, self.next_counter);
+        self.next_counter += 1;
+        self.pending.insert(dot, payload);
+    }
+
+    fn pending_for(&self, executed: &DotContext) -> Vec<(Dot, String)> {
+        self.pending
+            .iter()
+            .filter(|(dot, _)| !executed.contains(**dot))
+            .map(|(&dot, payload)| (dot, payload.clone()))
+            .collect()
+    }
+
+    fn acknowledge(&mut self, executed: &DotContext) {
+        self.pending.retain(|dot, _| !executed.contains(*dot));
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
     }
 }
 
@@ -303,7 +228,7 @@ struct PersistedPhone {
     replica_id: ReplicaId,
     clock: HlcClock,
     crdt: SharedCrdt,
-    intents: IntentLog<String>,
+    intents: PendingIntents,
     executed_ack: DotContext,
     catalog: Vec<(Vec<u8>, Vec<u8>)>,
     runs: Vec<(Vec<u8>, Vec<u8>)>,
@@ -318,7 +243,7 @@ struct PhoneNode {
     wall_ms: u64,
     online: bool,
     crdt: SharedCrdt,
-    intents: IntentLog<String>,
+    intents: PendingIntents,
     executed_ack: DotContext,
     catalog: MerkleMap,
     runs: MerkleMap,
@@ -334,7 +259,7 @@ impl PhoneNode {
             wall_ms: 1_000,
             online: true,
             crdt: SharedCrdt::default(),
-            intents: IntentLog::new(replica_id),
+            intents: PendingIntents::new(replica_id),
             executed_ack: DotContext::new(),
             catalog: MerkleMap::new(),
             runs: MerkleMap::new(),
@@ -344,8 +269,8 @@ impl PhoneNode {
 
     fn root_digest(&self) -> RootDigest {
         RootDigest {
-            crdt_state: hash_crdt_state(&self.crdt),
-            intents_ack: hash_crdt_state(&self.executed_ack),
+            crdt_state: canonical::hash_value(&self.crdt).unwrap(),
+            intents_ack: canonical::hash_value(&self.executed_ack).unwrap(),
             catalog: self.catalog.root(),
             runs: self.runs.root(),
             views: self.views.root(),
@@ -442,8 +367,9 @@ impl OfflineCrdtSyncMachine {
 
     fn host_root(&self) -> RootDigest {
         RootDigest {
-            crdt_state: hash_crdt_state(&self.host_crdt),
-            intents_ack: hash_executed_intents(&self.host_executed),
+            crdt_state: canonical::hash_value(&self.host_crdt).unwrap(),
+            intents_ack: canonical::hash_value(self.host_executed.context())
+                .unwrap(),
             catalog: self.host_catalog.root(),
             runs: self.host_runs.root(),
             views: self.host_views.root(),
@@ -462,25 +388,15 @@ impl OfflineCrdtSyncMachine {
             return;
         }
 
-        // 1. Class A: Bidirectional optimal δ-CRDT exchange over canonical CBOR.
-        let phone_delta = self.phones[idx].crdt.delta_since(
-            self.host_crdt.ui.context(),
-            self.host_crdt.hidden_repos.context(),
-        );
-        let phone_delta_wire = canonical::encode(&phone_delta).unwrap();
-        let phone_delta_rx: SharedCrdtDelta =
-            canonical::decode(&phone_delta_wire).unwrap();
+        // 1. Class A: Bidirectional CRDT exchange over canonical CBOR.
+        let phone_wire = canonical::encode(&self.phones[idx].crdt).unwrap();
+        let phone_rx: SharedCrdt = canonical::decode(&phone_wire).unwrap();
 
-        let host_delta = self.host_crdt.delta_since(
-            self.phones[idx].crdt.ui.context(),
-            self.phones[idx].crdt.hidden_repos.context(),
-        );
-        let host_delta_wire = canonical::encode(&host_delta).unwrap();
-        let host_delta_rx: SharedCrdtDelta =
-            canonical::decode(&host_delta_wire).unwrap();
+        let host_wire = canonical::encode(&self.host_crdt).unwrap();
+        let host_rx: SharedCrdt = canonical::decode(&host_wire).unwrap();
 
-        self.host_crdt.join_delta(phone_delta_rx);
-        self.phones[idx].crdt.join_delta(host_delta_rx);
+        self.host_crdt.join(phone_rx);
+        self.phones[idx].crdt.join(host_rx);
 
         // Advance HLC clocks on both sides from observed stamps.
         let phone_wall = self.phones[idx].wall_ms;
@@ -502,13 +418,13 @@ impl OfflineCrdtSyncMachine {
         let pending = self.phones[idx]
             .intents
             .pending_for(self.host_executed.context());
-        for entry in pending {
-            if self.host_executed.take(entry.dot) {
-                self.executed_log.push(entry.payload.clone());
+        for (dot, payload) in pending {
+            if self.host_executed.take(dot) {
+                self.executed_log.push(payload.clone());
                 // Host side effect mutates Class B `runs`!
                 self.host_runs.insert(
-                    format!("effect-{}", entry.payload).into_bytes(),
-                    canonical::encode(&entry.payload).unwrap(),
+                    format!("effect-{payload}").into_bytes(),
+                    canonical::encode(&payload).unwrap(),
                 );
             }
         }
@@ -553,13 +469,7 @@ impl OfflineCrdtSyncMachine {
                     }
                 }
                 _ => {
-                    self.host_crdt
-                        .closed
-                        .entry(key)
-                        .and_modify(|r| {
-                            r.set(bool_val, stamp);
-                        })
-                        .or_insert_with(|| LwwReg::new(bool_val, stamp));
+                    self.host_crdt.closed.set(key, bool_val, self.host_id, stamp);
                 }
             }
         } else {
@@ -580,13 +490,7 @@ impl OfflineCrdtSyncMachine {
                     }
                 }
                 _ => {
-                    p.crdt
-                        .closed
-                        .entry(key)
-                        .and_modify(|r| {
-                            r.set(bool_val, stamp);
-                        })
-                        .or_insert_with(|| LwwReg::new(bool_val, stamp));
+                    p.crdt.closed.set(key, bool_val, p.replica_id, stamp);
                 }
             }
         }
@@ -761,87 +665,4 @@ fn offline_first_host_and_phones_converge_by_blake3_root(tc: TestCase) {
     hegel::stateful::machine(OfflineCrdtSyncMachine::new())
         .steps(45)
         .run(tc);
-}
-
-#[hegel::test(test_cases = 200)]
-fn sequence_tree_reconciliation_fetches_strictly_changed_items(tc: TestCase) {
-    use heiko_crdt::{
-        merkle::{SeqRange, SequenceTree},
-        sync::reconcile_seq_summary,
-    };
-
-    let base_len = tc.draw(gs::integers::<usize>().max_value(40));
-    let mut host = SequenceTree::new();
-    let mut phone = SequenceTree::new();
-    for i in 0..base_len {
-        let item = format!("item-{i}").into_bytes();
-        host.push(item.clone());
-        phone.push(item);
-    }
-
-    // Mutate some existing indices in place, append new items, or truncate.
-    let mut expected_fetches = BTreeSet::new();
-    let edits = tc.draw(gs::integers::<usize>().max_value(6));
-    for e in 0..edits {
-        if host.is_empty() {
-            break;
-        }
-        let idx = tc.draw(gs::integers::<usize>().max_value(host.len() - 1));
-        host.set(idx, format!("edited-{idx}-{e}").into_bytes());
-        expected_fetches.insert(idx);
-    }
-    let appends = tc.draw(gs::integers::<usize>().max_value(16));
-    for a in 0..appends {
-        let idx = host.push(format!("appended-{a}").into_bytes());
-        expected_fetches.insert(idx);
-    }
-    if !host.is_empty() && tc.draw(gs::weighted_booleans(0.2)) {
-        let new_len = tc.draw(gs::integers::<usize>().max_value(host.len()));
-        host.truncate(new_len);
-        expected_fetches.retain(|&idx| idx < new_len);
-    }
-
-    let mut fetched = BTreeSet::new();
-    if host.is_empty() {
-        phone.truncate(0);
-    } else {
-        let mut ranges = vec![SeqRange {
-            start: 0,
-            end: host.len(),
-        }];
-        while !ranges.is_empty() {
-            let summaries: Vec<_> =
-                ranges.iter().map(|&r| host.summarize(r)).collect();
-            let step = reconcile_seq_summary(&phone, host.len(), &summaries);
-            if let Some(len) = step.truncate_to {
-                phone.truncate(len);
-            }
-            for idx in step.fetch_indices {
-                assert!(
-                    fetched.insert(idx),
-                    "index {idx} fetched more than once"
-                );
-            }
-            ranges = step.next_ranges;
-        }
-        if phone.len() > host.len() {
-            phone.truncate(host.len());
-        }
-        // Apply fetched items in ascending order (preserving push order).
-        for &idx in &fetched {
-            let payload = host.get(idx).unwrap().to_vec();
-            phone.set(idx, payload);
-        }
-    }
-
-    assert_eq!(
-        phone.root(),
-        host.root(),
-        "SequenceTree roots must converge"
-    );
-    assert_eq!(phone, host, "SequenceTree contents must be identical");
-    assert_eq!(
-        fetched, expected_fetches,
-        "must fetch strictly the changed/appended indices"
-    );
 }

@@ -654,9 +654,8 @@ impl HostPhoneParity {
             }
             for (p_run, h_run) in actual.runs.iter().zip(&expected.runs) {
                 assert_eq!(
-                    heiko_ui_remote::class_b::run_items_root(p_run),
-                    heiko_ui_remote::class_b::run_items_root(h_run),
-                    "phone {idx} RunView.items BLAKE3 SequenceTree root diverged for {}",
+                    p_run.items, h_run.items,
+                    "phone {idx} RunView.items diverged for {}",
                     p_run.id.0
                 );
             }
@@ -1334,7 +1333,6 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
         merkle::NibblePrefix,
         sync::{Domain, reconcile_merkle_reply},
     };
-    use heiko_ui_remote::class_b::run_items_root;
 
     let mut parity = HostPhoneParity::new();
     // Add several extra runs so we can prove unchanged runs are NOT fetched.
@@ -1448,7 +1446,7 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
         [edited_id.0.as_bytes().to_vec()].into_iter().collect(),
         "Merkle sync fetched unchanged runs"
     );
-    // Exact 5-domain BLAKE3 root hash & SequenceTree convergence!
+    // Exact 5-domain BLAKE3 root hash & item convergence!
     assert_eq!(
         parity.phones[0].read(Workspace::root_hash),
         parity.computer.read(|ws| ws.root_hash_for("phone-0")),
@@ -1459,7 +1457,7 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
     let host_run = parity
         .computer
         .read(|ws| ws.run(&edited_id).unwrap().clone());
-    assert_eq!(run_items_root(&phone_run), run_items_root(&host_run));
+    assert_eq!(phone_run.items, host_run.items);
 }
 
 /// Offline phone cold-start from `replica.cbor` + persisted `ViewCache` +

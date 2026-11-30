@@ -60,7 +60,7 @@ use heiko_remote::{
     FeedCursor,
     Up,
     feed::{Feed, Joined},
-    outbox::{self, Outbox},
+    outbox::Outbox,
 };
 use heiko_ui::{hosted, mirror};
 use heiko_ui_kit::assets::Icon;
@@ -1004,7 +1004,7 @@ impl Heiko {
                 let mut wire = self.wire.borrow_mut();
                 let link = &mut wire.links[phone];
                 link.down.push_back(Down::Ack { up: id });
-                let new = outbox::is_new(link.taken, id);
+                let new = link.taken.is_none_or(|last| id > last);
                 if new {
                     link.taken = Some(id);
                 }

@@ -41,7 +41,7 @@ use heiko_remote::{
     FeedCursor,
     Up,
     feed::{Feed, Joined},
-    outbox::{self, Outbox},
+    outbox::Outbox,
 };
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -725,9 +725,10 @@ impl Net {
                 let persisted = device
                     .workspace
                     .read_with(&device.cx, |ws, _| ws.persisted_class_a());
-                persisted
-                    .store(self.wire.borrow().links[phone].dir.path())
-                    .unwrap();
+                save_class_a(
+                    self.wire.borrow().links[phone].dir.path(),
+                    &persisted,
+                );
             }
             let mut wire = self.wire.borrow_mut();
             let cursor = seq.map(|seq| wire.feed.cursor(seq));
@@ -742,7 +743,7 @@ impl Net {
                 let mut wire = self.wire.borrow_mut();
                 let link = &mut wire.links[phone];
                 link.down.push_back(Down::Ack { up: id });
-                let new = outbox::is_new(link.taken, id);
+                let new = link.taken.is_none_or(|last| id > last);
                 if new {
                     link.taken = Some(id);
                     link.last_taken = Some((id, body.clone()));
@@ -955,7 +956,7 @@ fn phone(
         let wire = wire.borrow();
         let link = &wire.links[phone];
         let replica = link.outbox.replica();
-        (PersistedClassA::load(link.dir.path(), replica), link.clock)
+        (load_class_a(link.dir.path(), replica), link.clock)
     };
     phone_cx.update(|_, cx| {
         workspace.update(cx, |ws, cx| {
@@ -986,7 +987,7 @@ fn phone(
             let mut wire = up.borrow_mut();
             let link = &mut wire.links[phone];
             if let Some(persisted) = persisted {
-                persisted.store(link.dir.path()).unwrap();
+                save_class_a(link.dir.path(), &persisted);
             }
             let request = link.outbox.push(body);
             link.outbox.store(link.dir.path()).unwrap();
@@ -1001,6 +1002,21 @@ fn phone(
         workspace,
         cx: phone_cx,
     }
+}
+
+fn load_class_a(
+    dir: &std::path::Path,
+    replica: heiko_crdt::ReplicaId,
+) -> PersistedClassA {
+    std::fs::read(dir.join("class_a.cbor"))
+        .ok()
+        .and_then(|bytes| heiko_crdt::canonical::decode(&bytes).ok())
+        .unwrap_or_else(|| PersistedClassA::new(replica))
+}
+
+fn save_class_a(dir: &std::path::Path, persisted: &PersistedClassA) {
+    let bytes = heiko_crdt::canonical::encode(persisted).unwrap();
+    std::fs::write(dir.join("class_a.cbor"), bytes).unwrap();
 }
 
 /// One of `runs`, which are not empty.

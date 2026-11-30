@@ -1,17 +1,13 @@
 //! High-level delta-state CRDT types for Heiko (ADR 0072):
-//! - [`LwwReg`]: HLC last-writer-wins register (for symmetric toggles like
-//!   `closed` and `model.hidden`).
 //! - [`CausalLwwMap`]: Tombstone-free causal observed-remove map with
 //!   deterministic HLC projection on concurrent writes (for `ui_state`,
-//!   per-agent defaults, goals, todo fields).
+//!   `closed`, model defaults/visibility, and plugin records).
 //! - [`AwSet`]: Tombstone-free observed-remove add-wins set (for
 //!   `hidden_repos`).
-//! - [`TextLeaf`] + [`LwwText`]: Pluggable draft-text leaf trait (Phase 1
-//!   LWW; Phase 2 Eg-walker drop-in).
-//! - [`IntentLog`] + [`ExecutedIntents`]: Durable add-only command log with
-//!   exactly-once host execution across restarts, clock jumps, and re-pairings.
+//! - [`ExecutedIntents`]: Host's durable set of executed command dots for
+//!   at-most-once execution across restarts, clock jumps, and re-pairings.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,43 +15,6 @@ use crate::{
     dot::{Dot, DotContext, Hlc, ReplicaId},
     store::{Causal, DotFun, DotMap, DotSet, DotStore, JoinSemilattice},
 };
-
-/// Pure HLC last-writer-wins register.
-///
-/// Use for fields that always have a value (such as `closed: bool`,
-/// `model_hidden: bool`, or `default_model`) where concurrent updates resolve
-/// symmetrically by latest [`Hlc`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LwwReg<T> {
-    pub value: T,
-    pub stamp: Hlc,
-}
-
-impl<T> LwwReg<T> {
-    pub const fn new(value: T, stamp: Hlc) -> Self {
-        Self { value, stamp }
-    }
-
-    /// Updates the register if `stamp > self.stamp`, returning `true` when
-    /// the local state changed.
-    pub fn set(&mut self, value: T, stamp: Hlc) -> bool {
-        if stamp > self.stamp {
-            self.value = value;
-            self.stamp = stamp;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl<T> JoinSemilattice for LwwReg<T> {
-    fn join(&mut self, other: Self) {
-        if other.stamp > self.stamp {
-            *self = other;
-        }
-    }
-}
 
 /// Tombstone-free causal map with HLC projection on concurrent writes.
 ///
@@ -65,7 +24,6 @@ impl<T> JoinSemilattice for LwwReg<T> {
 /// - Concurrent offline edits to the same key both survive in `DotFun` and
 ///   project deterministically to the highest [`Hlc`] ("later edit wins");
 ///   the next edit subsumes all concurrent dots.
-/// - `delta_since(&remote_ctx)` extracts the minimal delta needed by a peer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(bound(
     serialize = "K: Ord + Serialize, V: Serialize",
@@ -83,7 +41,7 @@ impl<K: Ord, V> Default for CausalLwwMap<K, V> {
     }
 }
 
-/// Delta payload emitted by [`CausalLwwMap`] mutations and `delta_since`.
+/// Delta payload emitted by [`CausalLwwMap`] mutations.
 pub type CausalLwwMapDelta<K, V> = Causal<DotMap<K, DotFun<(Hlc, V)>>>;
 
 impl<K: Ord + Clone, V: Clone + PartialEq> CausalLwwMap<K, V> {
@@ -164,14 +122,6 @@ impl<K: Ord + Clone, V: Clone + PartialEq> CausalLwwMap<K, V> {
         })
     }
 
-    /// Extracts the optimal delta needed by a peer with `remote_ctx`.
-    pub fn delta_since(
-        &self,
-        remote_ctx: &DotContext,
-    ) -> CausalLwwMapDelta<K, V> {
-        self.inner.delta_since(remote_ctx)
-    }
-
     /// Returns a minimal delta carrying only the live dots for `key` (empty
     /// if `key` is absent).
     pub fn entry_delta(&self, key: &K) -> CausalLwwMapDelta<K, V> {
@@ -241,7 +191,7 @@ impl<T: Ord> Default for AwSet<T> {
     }
 }
 
-/// Delta payload emitted by [`AwSet`] mutations and `delta_since`.
+/// Delta payload emitted by [`AwSet`] mutations.
 pub type AwSetDelta<T> = Causal<DotMap<T, DotSet>>;
 
 impl<T: Ord + Clone> AwSet<T> {
@@ -306,10 +256,6 @@ impl<T: Ord + Clone> AwSet<T> {
         Self { inner: delta }
     }
 
-    pub fn delta_since(&self, remote_ctx: &DotContext) -> AwSetDelta<T> {
-        self.inner.delta_since(remote_ctx)
-    }
-
     pub fn join_delta(&mut self, delta: AwSetDelta<T>) {
         self.inner.join(delta);
     }
@@ -318,112 +264,6 @@ impl<T: Ord + Clone> AwSet<T> {
 impl<T: Ord + Clone> JoinSemilattice for AwSet<T> {
     fn join(&mut self, other: Self) {
         self.inner.join(other.inner);
-    }
-}
-
-/// Pluggable draft-text CRDT leaf trait (ADR 0072).
-///
-/// Phase 1 implements this with [`LwwText`] (`LwwReg<String>`); Phase 2 can
-/// substitute an Eg-walker collaborative text CRDT without altering the sync
-/// protocol or Merkle tree.
-pub trait TextLeaf: Clone + PartialEq + JoinSemilattice {
-    fn text(&self) -> &str;
-}
-
-/// Phase 1 draft-text leaf backed by [`LwwReg<String>`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LwwText(pub LwwReg<String>);
-
-impl LwwText {
-    pub fn new(text: impl Into<String>, stamp: Hlc) -> Self {
-        Self(LwwReg::new(text.into(), stamp))
-    }
-
-    pub fn set(&mut self, text: impl Into<String>, stamp: Hlc) -> bool {
-        self.0.set(text.into(), stamp)
-    }
-
-    pub const fn stamp(&self) -> Hlc {
-        self.0.stamp
-    }
-}
-
-impl JoinSemilattice for LwwText {
-    fn join(&mut self, other: Self) {
-        self.0.join(other.0);
-    }
-}
-
-impl TextLeaf for LwwText {
-    fn text(&self) -> &str {
-        &self.0.value
-    }
-}
-
-/// One side-effecting command emitted by a device (Class C).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IntentEntry<I> {
-    pub dot: Dot,
-    pub payload: I,
-}
-
-/// Phone's durable add-only pending intent log.
-///
-/// Counter is persisted monotonically alongside [`ReplicaId`] — never derived
-/// from wall time — so clock rollbacks, restarts, and re-pairings never lose
-/// or duplicate commands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IntentLog<I> {
-    pub replica: ReplicaId,
-    pub next_counter: u64,
-    pub pending: BTreeMap<Dot, I>,
-}
-
-impl<I: Clone> IntentLog<I> {
-    pub fn new(replica: ReplicaId) -> Self {
-        Self {
-            replica,
-            next_counter: 1,
-            pending: BTreeMap::new(),
-        }
-    }
-
-    /// Appends a new command with a strictly monotonic `Dot` and returns it.
-    pub fn push(&mut self, payload: I) -> IntentEntry<I> {
-        let counter = self.next_counter;
-        self.next_counter = self
-            .next_counter
-            .checked_add(1)
-            .expect("intent counter overflow");
-        let dot = Dot::new(self.replica, counter);
-        self.pending.insert(dot, payload.clone());
-        IntentEntry { dot, payload }
-    }
-
-    /// Returns all pending intents not yet present in the host's
-    /// `executed` context, in causal counter order.
-    pub fn pending_for(&self, executed: &DotContext) -> Vec<IntentEntry<I>> {
-        self.pending
-            .iter()
-            .filter(|(dot, _)| !executed.contains(**dot))
-            .map(|(&dot, payload)| IntentEntry {
-                dot,
-                payload: payload.clone(),
-            })
-            .collect()
-    }
-
-    /// Prunes every intent already confirmed executed by the host.
-    pub fn acknowledge(&mut self, executed: &DotContext) {
-        self.pending.retain(|dot, _| !executed.contains(*dot));
-    }
-
-    pub fn len(&self) -> usize {
-        self.pending.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
     }
 }
 

@@ -19,7 +19,6 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -27,8 +26,8 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     canonical::{self, Hash},
-    dot::{DotContext, Hlc, HlcClock, ReplicaId},
-    egwalker::{DraftContext, DraftSlot},
+    dot::{Hlc, HlcClock, ReplicaId},
+    egwalker::DraftSlot,
     store::JoinSemilattice,
     types::{AwSet, CausalLwwMap},
 };
@@ -75,19 +74,6 @@ pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
             .map(str::to_owned);
     }
     None
-}
-
-/// Compact per-field causal contexts for optimal `delta_since` extraction.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClassAContext {
-    pub ui: DotContext,
-    #[serde(default)]
-    pub drafts: BTreeMap<(String, String), DraftContext>,
-    pub closed: DotContext,
-    pub model_defaults: DotContext,
-    pub model_hidden: DotContext,
-    pub hidden_repos: DotContext,
-    pub plugin_records: DotContext,
 }
 
 /// Raw CBOR-deserializable representation of [`ClassAState`].
@@ -151,51 +137,6 @@ impl ClassAState {
             && self.model_hidden.context().is_empty()
             && self.hidden_repos.context().is_empty()
             && self.plugin_records.context().is_empty()
-    }
-
-    pub fn context(&self) -> ClassAContext {
-        ClassAContext {
-            ui: self.ui.context().clone(),
-            drafts: self
-                .drafts
-                .iter()
-                .map(|(k, slot)| (k.clone(), slot.context()))
-                .collect(),
-            closed: self.closed.context().clone(),
-            model_defaults: self.model_defaults.context().clone(),
-            model_hidden: self.model_hidden.context().clone(),
-            hidden_repos: self.hidden_repos.context().clone(),
-            plugin_records: self.plugin_records.context().clone(),
-        }
-    }
-
-    /// Optimal join-decomposition delta needed by a peer with `remote`.
-    pub fn delta_since(&self, remote: &ClassAContext) -> Self {
-        let mut drafts = BTreeMap::new();
-        for (k, slot) in &self.drafts {
-            if let Some(delta) = slot.delta_since(remote.drafts.get(k)) {
-                drafts.insert(k.clone(), delta);
-            }
-        }
-        Self {
-            ui: CausalLwwMap::from_delta(self.ui.delta_since(&remote.ui)),
-            drafts,
-            closed: CausalLwwMap::from_delta(
-                self.closed.delta_since(&remote.closed),
-            ),
-            model_defaults: CausalLwwMap::from_delta(
-                self.model_defaults.delta_since(&remote.model_defaults),
-            ),
-            model_hidden: CausalLwwMap::from_delta(
-                self.model_hidden.delta_since(&remote.model_hidden),
-            ),
-            hidden_repos: AwSet::from_delta(
-                self.hidden_repos.delta_since(&remote.hidden_repos),
-            ),
-            plugin_records: CausalLwwMap::from_delta(
-                self.plugin_records.delta_since(&remote.plugin_records),
-            ),
-        }
     }
 
     /// Maximum [`Hlc`] across all live entries, for advancing a receiver's
@@ -522,18 +463,14 @@ impl<'de> Deserialize<'de> for ClassAState {
     }
 }
 
-/// File name for a phone's persisted Class A CRDT state and monotonic HLC.
-pub const CLASS_A_FILE: &str = "class_a.cbor";
-
 const FORMAT_VERSION: u32 = 1;
 
 fn format_version() -> u32 {
     FORMAT_VERSION
 }
 
-/// On-disk persistence container for a device's Class A CRDT state and
-/// monotonic [`HlcClock`], written as canonical binary CBOR (`crdt.cbor` on
-/// host, `class_a.cbor` on phone).
+/// On-disk persistence container for the host's Class A CRDT state and
+/// monotonic [`HlcClock`], written as canonical binary CBOR (`crdt.cbor`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistedClassA {
     #[serde(default = "format_version")]
@@ -549,39 +486,6 @@ impl PersistedClassA {
             state: ClassAState::new(),
             hlc: HlcClock::new(replica),
         }
-    }
-
-    /// Loads `class_a.cbor` from `dir`, preserving both the device's causal
-    /// [`DotContext`] (so dots are never reused across restarts) and its
-    /// monotonic [`HlcClock`] (so backwards wall-clock jumps stay monotonic).
-    pub fn load(dir: &Path, replica: ReplicaId) -> Self {
-        let path = dir.join(CLASS_A_FILE);
-        let Ok(bytes) = std::fs::read(&path) else {
-            return Self::new(replica);
-        };
-        let mut persisted = match canonical::decode::<Self>(&bytes) {
-            Ok(persisted) => persisted,
-            Err(error) => {
-                heiko_ai::files::backup_corrupt(&path, &error);
-                return Self::new(replica);
-            }
-        };
-        if persisted.hlc.replica() != replica {
-            let last = persisted.hlc.last();
-            persisted.hlc = HlcClock::from_last(Hlc::new(
-                last.millis,
-                last.logical,
-                replica,
-            ));
-        }
-        persisted
-    }
-
-    /// Atomically persists `class_a.cbor` in `dir` with owner-only permissions.
-    pub fn store(&self, dir: &Path) -> std::io::Result<()> {
-        let bytes = canonical::encode(self)
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
-        heiko_ai::files::write_private(&dir.join(CLASS_A_FILE), &bytes)
     }
 }
 
@@ -742,12 +646,6 @@ mod tests {
         let a_bc = joined(a.clone(), joined(b.clone(), c.clone()));
         assert_eq!(ab_c, a_bc);
         assert_eq!(ab_c.root_hash(), a_bc.root_hash());
-
-        // Optimal delta equivalence: a ⊔ Δ(b, ctx(a)) = a ⊔ b
-        let delta = b.delta_since(&a.context());
-        let via_delta = joined(a.clone(), delta);
-        assert_eq!(via_delta, ab);
-        assert_eq!(via_delta.root_hash(), ab.root_hash());
 
         // Lossless canonical CBOR and JSON round-trips.
         let cbor = canonical::encode(&ab_c).unwrap();

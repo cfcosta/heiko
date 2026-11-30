@@ -180,12 +180,6 @@ impl Outbox {
     }
 }
 
-/// Whether the computer takes request `id` from a phone whose last
-/// request taken was `last`: kept for in-process single-counter tests.
-pub fn is_new(last: Option<u64>, id: u64) -> bool {
-    last.is_none_or(|last| id > last)
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

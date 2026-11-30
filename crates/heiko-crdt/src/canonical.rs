@@ -29,14 +29,6 @@ pub(crate) static DOMAIN_LEAF: LazyLock<[u8; 32]> =
 pub(crate) static DOMAIN_NODE: LazyLock<[u8; 32]> =
     LazyLock::new(|| blake3::derive_key("heiko.crdt.v1.merkle.node", b""));
 
-/// BLAKE3 derived key for `SequenceTree` item leaves.
-pub(crate) static DOMAIN_ITEM: LazyLock<[u8; 32]> =
-    LazyLock::new(|| blake3::derive_key("heiko.crdt.v1.sequence.item", b""));
-
-/// BLAKE3 derived key for `SequenceTree` internal binary subtree merges.
-pub(crate) static DOMAIN_SEQ_PARENT: LazyLock<[u8; 32]> =
-    LazyLock::new(|| blake3::derive_key("heiko.crdt.v1.sequence.parent", b""));
-
 /// BLAKE3 derived key for unified `RootDigest` commitments.
 pub(crate) static DOMAIN_ROOT: LazyLock<[u8; 32]> =
     LazyLock::new(|| blake3::derive_key("heiko.crdt.v1.root", b""));

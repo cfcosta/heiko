@@ -1,10 +1,10 @@
-//! Causal dot stores and optimal join-decomposition delta extraction
-//! (Almeida–Shoker–Baquero 2018; Enes et al. ICDE 2019).
+//! Causal dot stores for tombstone-free delta-state CRDTs
+//! (Almeida–Shoker–Baquero 2018).
 //!
 //! A causal delta-CRDT pairs a [`DotStore`] with a shared [`DotContext`].
 //! Deletions drop dots from the store while retaining them inside the
 //! interval-compressed `DotContext`, achieving zero steady-state tombstone
-//! overhead and provably minimal delta sync (`delta_since`).
+//! overhead.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,9 +25,6 @@ pub trait DotStore: Default + Clone + PartialEq {
     /// Collects all live dots present in this store into a [`DotContext`].
     fn collect_dots(&self, into: &mut DotContext);
 
-    /// Collects all live dots present in this store into a `BTreeSet<Dot>`.
-    fn collect_live_dots(&self, into: &mut BTreeSet<Dot>);
-
     /// Joins `other` (with `other_ctx`) into `self` (with `self_ctx`),
     /// preserving dots that are either present in both stores or unseen by the
     /// opposite context.
@@ -37,10 +34,6 @@ pub trait DotStore: Default + Clone + PartialEq {
         other: Self,
         other_ctx: &DotContext,
     );
-
-    /// Extracts the minimal sub-store containing only entries whose dots are
-    /// absent from `remote_ctx` (optimal join-decomposition delta).
-    fn delta_since(&self, remote_ctx: &DotContext) -> Self;
 }
 
 /// A set of live dots (building block for [`crate::types::AwSet`]).
@@ -68,10 +61,6 @@ impl DotStore for DotSet {
         }
     }
 
-    fn collect_live_dots(&self, into: &mut BTreeSet<Dot>) {
-        into.extend(self.0.iter().copied());
-    }
-
     fn join_with_context(
         &mut self,
         self_ctx: &DotContext,
@@ -88,16 +77,6 @@ impl DotStore for DotSet {
                 self.0.insert(dot);
             }
         }
-    }
-
-    fn delta_since(&self, remote_ctx: &DotContext) -> Self {
-        Self(
-            self.0
-                .iter()
-                .copied()
-                .filter(|dot| !remote_ctx.contains(*dot))
-                .collect(),
-        )
     }
 }
 
@@ -140,10 +119,6 @@ impl<V: Clone + PartialEq> DotStore for DotFun<V> {
         }
     }
 
-    fn collect_live_dots(&self, into: &mut BTreeSet<Dot>) {
-        into.extend(self.0.keys().copied());
-    }
-
     fn join_with_context(
         &mut self,
         self_ctx: &DotContext,
@@ -158,16 +133,6 @@ impl<V: Clone + PartialEq> DotStore for DotFun<V> {
                 self.0.entry(dot).or_insert(value);
             }
         }
-    }
-
-    fn delta_since(&self, remote_ctx: &DotContext) -> Self {
-        Self(
-            self.0
-                .iter()
-                .filter(|(dot, _)| !remote_ctx.contains(**dot))
-                .map(|(&dot, value)| (dot, value.clone()))
-                .collect(),
-        )
     }
 }
 
@@ -195,12 +160,6 @@ impl<K: Ord + Clone, V: DotStore> DotStore for DotMap<K, V> {
         }
     }
 
-    fn collect_live_dots(&self, into: &mut BTreeSet<Dot>) {
-        for value in self.0.values() {
-            value.collect_live_dots(into);
-        }
-    }
-
     fn join_with_context(
         &mut self,
         self_ctx: &DotContext,
@@ -223,17 +182,6 @@ impl<K: Ord + Clone, V: DotStore> DotStore for DotMap<K, V> {
             }
         }
     }
-
-    fn delta_since(&self, remote_ctx: &DotContext) -> Self {
-        let mut out = BTreeMap::new();
-        for (key, value) in &self.0 {
-            let sub = value.delta_since(remote_ctx);
-            if !sub.is_empty() {
-                out.insert(key.clone(), sub);
-            }
-        }
-        Self(out)
-    }
 }
 
 /// A causal delta-state CRDT: `store` paired with its shared [`DotContext`].
@@ -249,42 +197,6 @@ pub struct Causal<S> {
 impl<S: DotStore> Causal<S> {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Computes the optimal delta needed by a peer whose causal context is
-    /// `remote_ctx` (Enes et al., ICDE 2019):
-    ///
-    /// - `store`: only live entries whose dots are absent from `remote_ctx`.
-    /// - `context`: `self.context` minus dots that are STILL LIVE in
-    ///   `self.store` and already in `remote_ctx` (via $O(\log I)$ interval
-    ///   splitting, so joining the delta never mistakes a kept live dot for a
-    ///   deletion while still propagating every deletion in `self` with zero
-    ///   tombstones!).
-    ///
-    /// Satisfies `B ⊔ Δ(A, C_B) == B ⊔ A` for all causal states `A, B`.
-    pub fn delta_since(&self, remote_ctx: &DotContext) -> Self {
-        if remote_ctx.is_empty() {
-            return self.clone();
-        }
-        let store = if self.context.is_subset_of(remote_ctx) {
-            S::default()
-        } else {
-            self.store.delta_since(remote_ctx)
-        };
-        let mut live = BTreeSet::new();
-        self.store.collect_live_dots(&mut live);
-        let mut context = self.context.clone();
-        for dot in live {
-            if remote_ctx.contains(dot) {
-                context.remove(dot);
-            }
-        }
-        Self { store, context }
-    }
-
-    /// Returns whether `self` has any causal information unseen by `remote_ctx`.
-    pub fn has_delta_for(&self, remote_ctx: &DotContext) -> bool {
-        !self.context.is_subset_of(remote_ctx)
     }
 }
 

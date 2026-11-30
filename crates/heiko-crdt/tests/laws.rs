@@ -43,12 +43,8 @@ use heiko_crdt::{
     ExecutedIntents,
     Hlc,
     HlcClock,
-    IntentLog,
     JoinSemilattice,
-    LwwReg,
-    LwwText,
     ReplicaId,
-    TextLeaf as _,
     canonical,
 };
 use serde::Serialize;
@@ -176,54 +172,12 @@ where
     // and context intervals must be strictly canonical.
     for state in [a, b, c, &join_of(a, b), &join_of(&join_of(a, b), c)] {
         assert_dot_context_well_formed(&state.context);
-        let mut live = BTreeSet::new();
-        state.store.collect_live_dots(&mut live);
-        for dot in live {
-            assert!(
-                state.context.contains(dot),
-                "causal coherence violated: live dot {dot:?} missing from context"
-            );
-        }
-    }
-
-    // Enes et al. optimal delta soundness & minimality in BOTH directions.
-    for (src, dst) in [(a, b), (b, a), (a, c), (c, b)] {
-        let delta = src.delta_since(&dst.context);
-        assert_dot_context_well_formed(&delta.context);
-
-        // Soundness: dst ⊔ Δ(src, C_dst) == dst ⊔ src
-        let via_delta = join_of(dst, &delta);
-        let full_join = join_of(dst, src);
-        assert_eq!(
-            via_delta, full_join,
-            "optimal delta soundness violated: B ⊔ Δ(A, C_B) != B ⊔ A"
+        let mut live = DotContext::new();
+        state.store.collect_dots(&mut live);
+        assert!(
+            live.is_subset_of(&state.context),
+            "causal coherence violated: live dot missing from context"
         );
-        assert_eq!(
-            canonical::hash_value(&via_delta).unwrap(),
-            canonical::hash_value(&full_join).unwrap()
-        );
-
-        // Minimality: EVERY live dot carried in delta.store MUST be unseen by dst!
-        let mut delta_live = BTreeSet::new();
-        delta.store.collect_live_dots(&mut delta_live);
-        for dot in delta_live {
-            assert!(
-                !dst.context.contains(dot),
-                "optimal delta minimality violated: redundant dot {dot:?} already in dst.context"
-            );
-        }
-
-        // No-op stability: if src.context ⊆ dst.context then delta.store is empty.
-        if src.context.is_subset_of(&dst.context) {
-            assert!(
-                delta.store.is_empty(),
-                "no-op stability violated: non-empty delta.store when C_A ⊆ C_B"
-            );
-        }
-
-        // Idempotence of applying the same delta twice.
-        let twice = join_of(&via_delta, &delta);
-        assert_eq!(twice, via_delta, "delta re-application was not idempotent");
     }
 }
 
@@ -730,42 +684,6 @@ fn aw_set_formal_laws_and_add_wins(tc: TestCase) {
     assert!(merged.contains(&"shared".to_owned()));
 }
 
-/// `LwwReg<T>` and `LwwText` (`TextLeaf`): full join-semilattice laws
-/// (commutativity, associativity, idempotence, partial order, canonical hash)
-/// + mutator inflation.
-#[hegel::test(test_cases = 400)]
-fn lww_reg_and_lww_text_formal_laws(tc: TestCase) {
-    let [r0, r1, r2] = replicas();
-    let mut c0 = HlcClock::new(r0);
-    let mut c1 = HlcClock::new(r1);
-    let mut c2 = HlcClock::new(r2);
-
-    let s0 = c0.tick(tc.draw(gs::integers::<u64>().max_value(1000)));
-    let s1 = c1.tick(tc.draw(gs::integers::<u64>().max_value(1000)));
-    let s2 = c2.tick(tc.draw(gs::integers::<u64>().max_value(1000)));
-
-    // LwwReg<bool> (e.g. `closed` / `model.hidden`)
-    let rb_a = LwwReg::new(tc.draw(gs::booleans()), s0);
-    let rb_b = LwwReg::new(tc.draw(gs::booleans()), s1);
-    let rb_c = LwwReg::new(tc.draw(gs::booleans()), s2);
-    assert_join_semilattice_laws(&rb_a, &rb_b, &rb_c);
-
-    // Mutator inflation on LwwReg::set
-    let mut reg = rb_a.clone();
-    let next_s = c0.tick(tc.draw(gs::integers::<u64>().max_value(2000)));
-    let before = reg.clone();
-    reg.set(!before.value, next_s);
-    assert!(leq(&before, &reg), "LwwReg::set must inflate");
-
-    // LwwText (TextLeaf)
-    let ta = LwwText::new(word(&tc), s0);
-    let tb = LwwText::new(word(&tc), s1);
-    let tc_val = LwwText::new(word(&tc), s2);
-    assert_join_semilattice_laws(&ta, &tb, &tc_val);
-    let merged = join_of(&ta, &tb);
-    assert_eq!(merged.text(), if s1 > s0 { tb.text() } else { ta.text() });
-}
-
 /// Later HLC edit always wins over an earlier offline edit regardless of
 /// delivery order.
 #[hegel::test(test_cases = 250)]
@@ -827,9 +745,9 @@ fn executed_intents_formal_laws_and_exactly_once(tc: TestCase) {
     assert_eq!(took, !before.contains(dot));
     assert!(!exec.take(dot), "second take of same dot must return false");
 
-    // End-to-end IntentLog + ExecutedIntents with restarts & duplicate replays
+    // End-to-end ExecutedIntents with CBOR restarts & duplicate replays
     let [phone_id, _, _] = replicas();
-    let mut phone = IntentLog::<String>::new(phone_id);
+    let mut pending: BTreeMap<Dot, String> = BTreeMap::new();
     let mut host = ExecutedIntents::new();
     let mut executed = Vec::new();
     let mut expected = BTreeSet::new();
@@ -837,40 +755,45 @@ fn executed_intents_formal_laws_and_exactly_once(tc: TestCase) {
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(20));
     for i in 0..count {
         let cmd = format!("cmd-{i}");
-        phone.push(cmd.clone());
+        let dot = Dot::new(phone_id, (i + 1) as u64);
+        pending.insert(dot, cmd.clone());
         expected.insert(cmd);
 
         if tc.draw(gs::booleans()) {
-            let disk = canonical::encode(&phone).unwrap();
-            phone = canonical::decode(&disk).unwrap();
+            let disk = canonical::encode(&host).unwrap();
+            host = canonical::decode(&disk).unwrap();
         }
-        let pending = phone.pending_for(host.context());
+        let batch: Vec<_> = pending
+            .iter()
+            .filter(|(d, _)| !host.contains(**d))
+            .map(|(&d, p)| (d, p.clone()))
+            .collect();
         let repeats =
             tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
         for _ in 0..repeats {
             let iter: Vec<_> = if tc.draw(gs::booleans()) {
-                pending.iter().rev().cloned().collect()
+                batch.iter().rev().cloned().collect()
             } else {
-                pending.clone()
+                batch.clone()
             };
-            for entry in iter {
-                if host.take(entry.dot) {
-                    executed.push(entry.payload);
+            for (dot, payload) in iter {
+                if host.take(dot) {
+                    executed.push(payload);
                 }
             }
         }
         if tc.draw(gs::booleans()) {
-            phone.acknowledge(host.context());
+            pending.retain(|d, _| !host.contains(*d));
         }
     }
-    for entry in phone.pending_for(host.context()) {
-        if host.take(entry.dot) {
-            executed.push(entry.payload);
+    for (dot, payload) in &pending {
+        if host.take(*dot) {
+            executed.push(payload.clone());
         }
     }
-    phone.acknowledge(host.context());
+    pending.retain(|d, _| !host.contains(*d));
 
-    assert!(phone.is_empty());
+    assert!(pending.is_empty());
     assert_eq!(executed.len(), expected.len());
     assert_eq!(executed.into_iter().collect::<BTreeSet<_>>(), expected);
 }
@@ -1112,21 +1035,6 @@ fn eg_text_formal_laws_and_topological_independence(tc: TestCase) {
     assert_bounded_semilattice_laws(&a, &b, &c);
     assert_delta_bag_invariance(&deltas, &tc);
 
-    // Optimal delta soundness & minimality in all directions.
-    for (src, dst) in [(&a, &b), (&b, &a), (&a, &c), (&c, &b)] {
-        let delta = src.delta_since(dst.context());
-        for &dot in delta.events().keys() {
-            assert!(
-                !dst.context().contains(dot),
-                "EgText::delta_since returned redundant event {dot:?}"
-            );
-        }
-        let via_delta = join_of(dst, &delta);
-        let full = join_of(dst, src);
-        assert_eq!(via_delta, full);
-        assert_eq!(via_delta.text(), full.text());
-    }
-
     // Topological-order independence on the merged DAG!
     let merged = join_of(&join_of(&a, &b), &c);
     let canonical_text = merged.text().to_owned();
@@ -1283,13 +1191,4 @@ fn draft_slot_formal_laws(tc: TestCase) {
     let [a, b, c] = slots;
     assert_bounded_semilattice_laws(&a, &b, &c);
     assert_delta_bag_invariance(&deltas, &tc);
-
-    // Optimal delta_since soundness in all directions.
-    for (src, dst) in [(&a, &b), (&b, &a), (&a, &c), (&c, &b)] {
-        let via_delta = match src.delta_since(Some(&dst.context())) {
-            Some(delta) => join_of(dst, &delta),
-            None => dst.clone(),
-        };
-        assert_eq!(via_delta, join_of(dst, src));
-    }
 }

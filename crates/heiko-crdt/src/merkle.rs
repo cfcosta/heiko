@@ -1,250 +1,26 @@
-//! Dual-mode BLAKE3 Merkle trees (ADR 0072):
+//! Domain-separated BLAKE3 Radix-16 Merkle Search Tree ([`MerkleMap`]) and
+//! unified 5-domain commitment ([`RootDigest`]) (ADR 0072).
 //!
-//! 1. **Native BLAKE3 binary Merkle tree (`blake3::hazmat`):**
-//!    - [`SequenceTree`]: Left-balanced binary Merkle tree over arbitrary
-//!      variable-length items (such as `RunView.items`), combining child
-//!      `ChainingValue`s via `blake3::hazmat::merge_subtrees_{non_root,root}`
-//!      with incremental append/update and binary range diffing.
-//! 2. **Domain-separated BLAKE3 Radix-16 Merkle Search Tree ([`MerkleMap`]):**
-//!    - Canonical, insertion-order-independent prefix trie keyed by
-//!      `blake3(key)` for dynamic maps (`runs`, `catalog`, `ui_state`,
-//!      `views`), reconciling $k$ changed entries out of $N$ in
-//!      $O(k \log_{16} N)$ round-trip work.
-//! 3. **Unified 5-domain commitment ([`RootDigest`]).**
+//! [`MerkleMap`] is a canonical, insertion-order-independent prefix trie keyed
+//! by `blake3(key)` for dynamic maps (`runs`, `catalog`, `views`), reconciling
+//! $k$ changed entries out of $N$ in $O(k \log_{16} N)$ round-trip work.
 
 use std::collections::BTreeMap;
 
-use blake3::hazmat::{
-    ChainingValue,
-    Mode,
-    merge_subtrees_non_root,
-    merge_subtrees_root,
-};
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{
-    DOMAIN_ITEM,
     DOMAIN_KEY,
     DOMAIN_LEAF,
     DOMAIN_NODE,
     DOMAIN_ROOT,
-    DOMAIN_SEQ_PARENT,
     Hash,
     ZERO_HASH,
     hash_domain,
 };
 
-/// Largest power of two strictly less than `n` (for `n >= 2`).
-/// Matches BLAKE3's left-balanced binary Merkle tree split rule.
-#[inline]
-const fn split_point(n: usize) -> usize {
-    debug_assert!(n >= 2);
-    1usize << (usize::BITS - 1 - (n - 1).leading_zeros())
-}
-
 // ---------------------------------------------------------------------------
-// Mode 1: Append-mostly variable-length item tree (`SequenceTree`)
-// ---------------------------------------------------------------------------
-
-/// Range descriptor for binary-tree sequence reconciliation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeqRange {
-    pub start: usize,
-    pub end: usize,
-}
-
-/// Summary of one `SequenceTree` range returned during Merkle diffing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SeqSummary {
-    Empty,
-    Leaf {
-        index: usize,
-        hash: Hash,
-    },
-    Split {
-        range: SeqRange,
-        hash: Hash,
-        left: (SeqRange, Hash),
-        right: (SeqRange, Hash),
-    },
-}
-
-/// Left-balanced BLAKE3 binary Merkle tree over arbitrary variable-length
-/// indexed items (e.g., `RunView.items`).
-///
-/// Uses `blake3::hazmat::merge_subtrees_{non_root,root}` with
-/// `Mode::KeyedHash(&DOMAIN_SEQ_PARENT)` so internal subtree merges run
-/// directly on BLAKE3's single-compression-function parent combiner.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SequenceTree {
-    items: Vec<Vec<u8>>,
-    leaf_cvs: Vec<ChainingValue>,
-}
-
-impl SequenceTree {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub fn get(&self, index: usize) -> Option<&[u8]> {
-        self.items.get(index).map(Vec::as_slice)
-    }
-
-    /// Appends one canonical item blob at index `self.len()`.
-    pub fn push(&mut self, item: Vec<u8>) -> usize {
-        let index = self.items.len();
-        self.leaf_cvs.push(Self::leaf_cv(index, &item));
-        self.items.push(item);
-        index
-    }
-
-    /// Replaces the item at `index` (e.g. a `ToolCard` completing or a
-    /// `FoldEffect` marking a card).
-    pub fn set(&mut self, index: usize, item: Vec<u8>) {
-        if index == self.items.len() {
-            self.push(item);
-            return;
-        }
-        assert!(index < self.items.len(), "sequence index out of bounds");
-        self.leaf_cvs[index] = Self::leaf_cv(index, &item);
-        self.items[index] = item;
-    }
-
-    /// Truncates the sequence to `new_len` items.
-    pub fn truncate(&mut self, new_len: usize) {
-        self.items.truncate(new_len);
-        self.leaf_cvs.truncate(new_len);
-    }
-
-    /// Returns the 32-byte BLAKE3 Merkle root of the entire sequence.
-    pub fn root(&self) -> Hash {
-        match self.leaf_cvs.len() {
-            0 => ZERO_HASH,
-            1 => {
-                // Single-leaf root finalized under DOMAIN_SEQ_PARENT so single-
-                // and multi-item trees stay domain-separated.
-                *merge_subtrees_root(
-                    &self.leaf_cvs[0],
-                    &ZERO_HASH,
-                    Mode::KeyedHash(&DOMAIN_SEQ_PARENT),
-                )
-                .as_bytes()
-            }
-            n => self.subtree_root(0, n),
-        }
-    }
-
-    /// Returns the summary for `range`, clamped to `0..self.len()`.
-    pub fn summarize(&self, range: SeqRange) -> SeqSummary {
-        let end = range.end.min(self.leaf_cvs.len());
-        if range.start >= end {
-            return SeqSummary::Empty;
-        }
-        let len = end - range.start;
-        if len == 1 {
-            return SeqSummary::Leaf {
-                index: range.start,
-                hash: self.leaf_cvs[range.start],
-            };
-        }
-        let mid = range.start + split_point(len);
-        let left_range = SeqRange {
-            start: range.start,
-            end: mid,
-        };
-        let right_range = SeqRange { start: mid, end };
-        let left_cv = self.subtree_non_root(left_range.start, left_range.end);
-        let right_cv =
-            self.subtree_non_root(right_range.start, right_range.end);
-        let hash = if range.start == 0 && end == self.leaf_cvs.len() {
-            *merge_subtrees_root(
-                &left_cv,
-                &right_cv,
-                Mode::KeyedHash(&DOMAIN_SEQ_PARENT),
-            )
-            .as_bytes()
-        } else {
-            merge_subtrees_non_root(
-                &left_cv,
-                &right_cv,
-                Mode::KeyedHash(&DOMAIN_SEQ_PARENT),
-            )
-        };
-        SeqSummary::Split {
-            range: SeqRange {
-                start: range.start,
-                end,
-            },
-            hash,
-            left: (left_range, left_cv),
-            right: (right_range, right_cv),
-        }
-    }
-
-    /// Returns the subtree hash for `start..end` (internal non-root CV unless
-    /// covering the whole tree).
-    pub fn range_hash(&self, range: SeqRange) -> Hash {
-        if range.start >= range.end || range.end > self.leaf_cvs.len() {
-            return ZERO_HASH;
-        }
-        if range.start == 0 && range.end == self.leaf_cvs.len() {
-            return self.root();
-        }
-        self.subtree_non_root(range.start, range.end)
-    }
-
-    /// Returns the non-root subtree chaining value for `start..end`, matching
-    /// the child hashes emitted inside [`SeqSummary::Split`].
-    pub fn non_root_hash(&self, range: SeqRange) -> Hash {
-        if range.start >= range.end || range.end > self.leaf_cvs.len() {
-            return ZERO_HASH;
-        }
-        self.subtree_non_root(range.start, range.end)
-    }
-
-    fn leaf_cv(index: usize, item: &[u8]) -> ChainingValue {
-        let mut hasher = blake3::Hasher::new_keyed(&DOMAIN_ITEM);
-        hasher.update(&(index as u64).to_be_bytes());
-        hasher.update(&(item.len() as u64).to_be_bytes());
-        hasher.update(item);
-        *hasher.finalize().as_bytes()
-    }
-
-    fn subtree_non_root(&self, start: usize, end: usize) -> ChainingValue {
-        let len = end - start;
-        if len == 1 {
-            return self.leaf_cvs[start];
-        }
-        let mid = start + split_point(len);
-        let left = self.subtree_non_root(start, mid);
-        let right = self.subtree_non_root(mid, end);
-        merge_subtrees_non_root(
-            &left,
-            &right,
-            Mode::KeyedHash(&DOMAIN_SEQ_PARENT),
-        )
-    }
-
-    fn subtree_root(&self, start: usize, end: usize) -> Hash {
-        let len = end - start;
-        let mid = start + split_point(len);
-        let left = self.subtree_non_root(start, mid);
-        let right = self.subtree_non_root(mid, end);
-        *merge_subtrees_root(&left, &right, Mode::KeyedHash(&DOMAIN_SEQ_PARENT))
-            .as_bytes()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Mode 2: Deterministic BLAKE3 Radix-16 Merkle Search Tree (`MerkleMap`)
+// Deterministic BLAKE3 Radix-16 Merkle Search Tree (`MerkleMap`)
 // ---------------------------------------------------------------------------
 
 /// A sequence of 4-bit nibbles (`0..16`) identifying a node inside a

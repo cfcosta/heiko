@@ -1,5 +1,5 @@
 //! Pure-Rust, zero-dependency **Eg-walker** collaborative text CRDT
-//! (Gentle & Kleppmann, EuroSys 2025) behind [`TextLeaf`], plus [`DraftSlot`]
+//! (Gentle & Kleppmann, EuroSys 2025), plus [`DraftSlot`]
 //! for epoch-scoped collaborative drafts (ADR 0072 Phase 5).
 //!
 //! # How Eg-walker works
@@ -38,7 +38,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::{
     dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId},
     store::JoinSemilattice,
-    types::TextLeaf,
 };
 
 /// One atomic plain-text edit expressed in Unicode scalar (`char`) indices
@@ -129,6 +128,11 @@ impl EgText {
 
     pub fn is_empty(&self) -> bool {
         self.events.is_empty() && self.context.is_empty()
+    }
+
+    /// Current materialized plain text.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// Length of the materialized document in Unicode `char`s.
@@ -292,31 +296,6 @@ impl EgText {
         delta
     }
 
-    /// Extracts the optimal delta containing only events unseen by
-    /// `remote_ctx`.
-    pub fn delta_since(&self, remote_ctx: &DotContext) -> EgText {
-        if remote_ctx.is_empty() {
-            return self.clone();
-        }
-        if self.context.is_subset_of(remote_ctx) {
-            return EgText::new();
-        }
-        let mut events = BTreeMap::new();
-        let mut context = DotContext::new();
-        for (&dot, ev) in &self.events {
-            if !remote_ctx.contains(dot) {
-                events.insert(dot, ev.clone());
-                context.insert(dot);
-            }
-        }
-        let text = replay_events(&events, None);
-        EgText {
-            events,
-            context,
-            text,
-        }
-    }
-
     /// Materializes `self` using an explicit topological ordering of its
     /// causally ready events (used by formal law tests to prove topological
     /// order independence).
@@ -396,12 +375,6 @@ impl JoinSemilattice for EgText {
         }
 
         self.text = replay_events(&self.events, None);
-    }
-}
-
-impl TextLeaf for EgText {
-    fn text(&self) -> &str {
-        &self.text
     }
 }
 
@@ -877,16 +850,6 @@ impl ActiveDraft {
     }
 }
 
-/// Compact causal summary of a [`DraftSlot`] for optimal `delta_since`
-/// extraction.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DraftContext {
-    pub cleared_at: Option<Hlc>,
-    pub active_epoch: Option<Hlc>,
-    pub active_last_edit: Option<Hlc>,
-    pub active_context: DotContext,
-}
-
 /// Epoch-scoped collaborative draft bounded join-semilattice combining [`Hlc`]
 /// lifecycle epochs with [`EgText`] collaborative merging:
 /// - Concurrent creations from empty/cleared slots have distinct `epoch`s and
@@ -963,24 +926,6 @@ impl DraftSlot {
         }
     }
 
-    /// Compact causal context for `delta_since`.
-    pub fn context(&self) -> DraftContext {
-        match &self.active {
-            Some(active) => DraftContext {
-                cleared_at: self.cleared_at,
-                active_epoch: Some(active.epoch),
-                active_last_edit: Some(active.last_edit),
-                active_context: active.text.context().clone(),
-            },
-            None => DraftContext {
-                cleared_at: self.cleared_at,
-                active_epoch: None,
-                active_last_edit: None,
-                active_context: DotContext::new(),
-            },
-        }
-    }
-
     /// Edits this draft to `new_text`, returning the minimal [`DraftSlot`]
     /// delta (or `None` if `self` is already visibly `new_text`).
     ///
@@ -1029,46 +974,6 @@ impl DraftSlot {
         };
         self.cleared_at = Some(clear_at);
         Self::cleared(clear_at)
-    }
-
-    /// Extracts the optimal delta needed by a peer with `remote`.
-    pub fn delta_since(
-        &self,
-        remote: Option<&DraftContext>,
-    ) -> Option<DraftSlot> {
-        let Some(remote) = remote else {
-            return (!self.is_empty()).then(|| self.clone());
-        };
-        let cleared_at = match (self.cleared_at, remote.cleared_at) {
-            (Some(s), Some(r)) if s > r => Some(s),
-            (Some(s), None) => Some(s),
-            _ => None,
-        };
-        let active = match (&self.active, remote.active_epoch) {
-            (None, _) => None,
-            (Some(a), None) => Some(a.clone()),
-            (Some(a), Some(r_epoch)) => match a.epoch.cmp(&r_epoch) {
-                Ordering::Less => None,
-                Ordering::Greater => Some(a.clone()),
-                Ordering::Equal => {
-                    let delta_text = a.text.delta_since(&remote.active_context);
-                    let need_hlc = remote
-                        .active_last_edit
-                        .is_none_or(|r_last| a.last_edit > r_last);
-                    if delta_text.is_empty() && !need_hlc {
-                        None
-                    } else {
-                        Some(ActiveDraft {
-                            epoch: a.epoch,
-                            last_edit: a.last_edit,
-                            text: delta_text,
-                        })
-                    }
-                }
-            },
-        };
-        let out = DraftSlot { cleared_at, active };
-        (!out.is_empty()).then_some(out)
     }
 }
 

@@ -3,8 +3,8 @@
 //!
 //! Every host-derived piece of phone-visible state (`runs`, `catalog`,
 //! auxiliary synced maps, and ADR 0046 `ViewCache` entries) is committed into
-//! deterministic, insertion-order-independent BLAKE3 [`MerkleMap`]s and
-//! per-run [`SequenceTree`]s over canonical RFC 8949 §4.2.1 CBOR payloads.
+//! deterministic, insertion-order-independent BLAKE3 [`MerkleMap`]s over
+//! canonical RFC 8949 §4.2.1 CBOR payloads.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -13,9 +13,9 @@ use std::{
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
-    canonical::{self, CanonicalError, Hash},
+    canonical::{self, CanonicalError},
     dot::{DotContext, Hlc, HlcClock, ReplicaId},
-    merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest, SequenceTree},
+    merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest},
     sync::Domain,
 };
 use heiko_ui_plugin::{
@@ -51,24 +51,6 @@ const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
 const KEY_BRANCH_CODE: &[u8] = b"branch_code";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
-
-/// Builds a native BLAKE3 binary [`SequenceTree`] over a run's transcript
-/// items (`RunView.items`), enabling $O(\log M)$ append/update hashing and
-/// binary range diffing.
-pub fn run_items_tree(run: &RunView) -> SequenceTree {
-    let mut tree = SequenceTree::new();
-    for item in &run.items {
-        let bytes = canonical::encode(item)
-            .expect("RunView Item encodes to canonical CBOR");
-        tree.push(bytes);
-    }
-    tree
-}
-
-/// 32-byte BLAKE3 Merkle root over `run.items`.
-pub fn run_items_root(run: &RunView) -> Hash {
-    run_items_tree(run).root()
-}
 
 /// Strips computer-only plugin contributions from one `(key, built)` pair in
 /// place, matching [`crate::update::HostUpdate::for_phones`].
