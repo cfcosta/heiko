@@ -40,6 +40,8 @@ use heiko_crdt::{
     DotMap,
     DotSet,
     DotStore,
+    DraftSlot,
+    EgText,
     ExecutedIntents,
     Hlc,
     HlcClock,
@@ -933,4 +935,344 @@ fn fault_probes_catch_non_commutative_non_idempotent_and_non_associative_merges(
         .is_err(),
         "midpoint merge must fail associativity"
     );
+}
+
+// ---------------------------------------------------------------------------
+// ADR 0072 Phase 5: Eg-walker (`EgText`) & `DraftSlot` Formal Law Suites
+// ---------------------------------------------------------------------------
+
+/// Generates a valid random topological ordering of `text.events()` via
+/// randomized Kahn's algorithm.
+fn random_topo_order(text: &EgText, tc: &TestCase) -> Vec<Dot> {
+    let events = text.events();
+    let mut children: BTreeMap<Dot, Vec<Dot>> = BTreeMap::new();
+    let mut in_degree: BTreeMap<Dot, usize> = BTreeMap::new();
+    let mut frontier: Vec<Dot> = Vec::new();
+    for (&dot, ev) in events {
+        if ev.parents.iter().all(|p| events.contains_key(p)) {
+            let deg = ev.parents.len();
+            in_degree.insert(dot, deg);
+            if deg == 0 {
+                frontier.push(dot);
+            } else {
+                for &p in &ev.parents {
+                    children.entry(p).or_default().push(dot);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(in_degree.len());
+    while !frontier.is_empty() {
+        let pick = tc.draw(gs::integers::<usize>().max_value(frontier.len() - 1));
+        let dot = frontier.swap_remove(pick);
+        out.push(dot);
+        if let Some(kids) = children.get(&dot) {
+            for &kid in kids {
+                if let Some(deg) = in_degree.get_mut(&kid) {
+                    *deg -= 1;
+                    if *deg == 0 {
+                        frontier.push(kid);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Generates a reverse-tie-broken topological ordering (always popping the
+/// LARGEST ready dot instead of the smallest).
+fn reverse_tie_topo_order(text: &EgText) -> Vec<Dot> {
+    let events = text.events();
+    let mut children: BTreeMap<Dot, Vec<Dot>> = BTreeMap::new();
+    let mut in_degree: BTreeMap<Dot, usize> = BTreeMap::new();
+    let mut frontier = BTreeSet::new();
+    for (&dot, ev) in events {
+        if ev.parents.iter().all(|p| events.contains_key(p)) {
+            let deg = ev.parents.len();
+            in_degree.insert(dot, deg);
+            if deg == 0 {
+                frontier.insert(dot);
+            } else {
+                for &p in &ev.parents {
+                    children.entry(p).or_default().push(dot);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(in_degree.len());
+    while let Some(dot) = frontier.pop_last() {
+        out.push(dot);
+        if let Some(kids) = children.get(&dot) {
+            for &kid in kids {
+                if let Some(deg) = in_degree.get_mut(&kid) {
+                    *deg -= 1;
+                    if *deg == 0 {
+                        frontier.insert(kid);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn gen_eg_text_history(tc: &TestCase) -> ([EgText; 3], Vec<EgText>) {
+    let rs = replicas();
+    let mut docs = [EgText::new(), EgText::new(), EgText::new()];
+    let mut deltas = Vec::new();
+    let snippets = ["a", "bc", "def", " ", "日本語", "🦀!"];
+    let steps = tc.draw(gs::integers::<usize>().max_value(24));
+    for _ in 0..steps {
+        let i = tc.draw(gs::integers::<usize>().max_value(2));
+        match tc.draw(gs::integers::<u8>().max_value(4)) {
+            0 | 1 => {
+                // Direct insert at arbitrary char index
+                let len = docs[i].char_len();
+                let pos = tc.draw(gs::integers::<usize>().max_value(len));
+                let s = snippets
+                    [tc.draw(gs::integers::<usize>().max_value(snippets.len() - 1))];
+                let before = docs[i].clone();
+                let delta = docs[i].insert(pos, s, rs[i]);
+                assert_mutator_laws(&before, &docs[i], &delta);
+                deltas.push(delta);
+            }
+            2 => {
+                // Direct delete of arbitrary char range
+                let len = docs[i].char_len();
+                if len > 0 {
+                    let pos = tc.draw(gs::integers::<usize>().max_value(len - 1));
+                    let max_del = (len - pos).min(4);
+                    let del_len = tc
+                        .draw(gs::integers::<usize>().min_value(1).max_value(max_del));
+                    let before = docs[i].clone();
+                    let delta = docs[i].delete(pos, del_len, rs[i]);
+                    assert_mutator_laws(&before, &docs[i], &delta);
+                    deltas.push(delta);
+                }
+            }
+            3 => {
+                // Whole-string diff edit via `edit_to` (how UI inputs edit)
+                let cur: Vec<char> = docs[i].text().chars().collect();
+                let s = snippets
+                    [tc.draw(gs::integers::<usize>().max_value(snippets.len() - 1))];
+                let mut next = String::new();
+                if cur.is_empty() {
+                    next.push_str(s);
+                } else {
+                    let cut = tc.draw(gs::integers::<usize>().max_value(cur.len()));
+                    let end = tc.draw(
+                        gs::integers::<usize>().min_value(cut).max_value(cur.len()),
+                    );
+                    next.extend(&cur[..cut]);
+                    next.push_str(s);
+                    next.extend(&cur[end..]);
+                }
+                let before = docs[i].clone();
+                let delta = docs[i].edit_to(&next, rs[i]);
+                assert_eq!(docs[i].text(), next);
+                assert_mutator_laws(&before, &docs[i], &delta);
+                deltas.push(delta);
+            }
+            _ => {
+                // Partial sync from another replica
+                let j = tc.draw(gs::integers::<usize>().max_value(2));
+                if i != j {
+                    let other = docs[j].clone();
+                    docs[i].join(other);
+                }
+            }
+        }
+    }
+    (docs, deltas)
+}
+
+/// `EgText` (Eg-walker): full bounded join-semilattice laws + mutator
+/// inflation & δ-decomposition + out-of-order delta-bag permutation/duplication/
+/// coalescing invariance + optimal `delta_since` soundness/minimality +
+/// **topological-order independence** (forward, reverse-tie, and random valid
+/// topological walks all materialize the exact same string) + CBOR round-trip.
+#[hegel::test(test_cases = 300)]
+fn eg_text_formal_laws_and_topological_independence(tc: TestCase) {
+    let ([a, b, c], deltas) = gen_eg_text_history(&tc);
+    assert_bounded_semilattice_laws(&a, &b, &c);
+    assert_delta_bag_invariance(&deltas, &tc);
+
+    // Optimal delta soundness & minimality in all directions.
+    for (src, dst) in [(&a, &b), (&b, &a), (&a, &c), (&c, &b)] {
+        let delta = src.delta_since(dst.context());
+        for &dot in delta.events().keys() {
+            assert!(
+                !dst.context().contains(dot),
+                "EgText::delta_since returned redundant event {dot:?}"
+            );
+        }
+        let via_delta = join_of(dst, &delta);
+        let full = join_of(dst, src);
+        assert_eq!(via_delta, full);
+        assert_eq!(via_delta.text(), full.text());
+    }
+
+    // Topological-order independence on the merged DAG!
+    let merged = join_of(&join_of(&a, &b), &c);
+    let canonical_text = merged.text().to_owned();
+    let rev_order = reverse_tie_topo_order(&merged);
+    assert_eq!(
+        merged.materialize_with_order(&rev_order),
+        canonical_text,
+        "Eg-walker replay diverged under reverse-tie topological order"
+    );
+    for _ in 0..3 {
+        let rand_order = random_topo_order(&merged, &tc);
+        assert_eq!(
+            merged.materialize_with_order(&rand_order),
+            canonical_text,
+            "Eg-walker replay diverged under random topological order"
+        );
+    }
+
+    // Canonical CBOR round-trip reconstructs identical text & events.
+    let bytes = canonical::encode(&merged).unwrap();
+    let decoded: EgText = canonical::decode(&bytes).unwrap();
+    assert_eq!(decoded, merged);
+    assert_eq!(decoded.text(), merged.text());
+}
+
+/// Concurrent multi-character insertions at the same position NEVER interleave
+/// characters (non-interleaving / block integrity property of YATA/Fugue).
+#[hegel::test(test_cases = 200)]
+fn eg_text_concurrent_multi_char_insertions_never_interleave(tc: TestCase) {
+    let [r0, r1, r2] = replicas();
+    let base_text = word(&tc);
+    let w1 = format!("ALPHA_{}", word(&tc));
+    let w2 = format!("BETA_{}", word(&tc));
+
+    let mut base = EgText::new();
+    base.insert(0, &base_text, r2);
+    let pos = tc.draw(gs::integers::<usize>().max_value(base.char_len()));
+
+    let mut a = base.clone();
+    let mut b = base;
+    let d_a = a.insert(pos, &w1, r0);
+    let d_b = b.insert(pos, &w2, r1);
+
+    a.join(d_b);
+    b.join(d_a);
+    assert_eq!(a, b);
+    assert_eq!(a.text(), b.text());
+    assert!(
+        a.text().contains(&w1),
+        "word w1={w1:?} was interleaved/corrupted in {:?}",
+        a.text()
+    );
+    assert!(
+        a.text().contains(&w2),
+        "word w2={w2:?} was interleaved/corrupted in {:?}",
+        a.text()
+    );
+}
+
+/// Exact ADR 0072 Phase 5 scenario: two offline devices concurrently prepend
+/// and append to `"hello"` and keep both edits (`"well, hello world"`).
+#[test]
+fn eg_text_concurrent_prepend_and_append_keeps_both_words() {
+    let [r_phone, r_comp, _] = replicas();
+    let mut comp = EgText::new();
+    comp.insert(0, "hello", r_comp);
+
+    let mut phone = comp.clone();
+    let d_phone = phone.edit_to("hello world", r_phone);
+    let d_comp = comp.edit_to("well, hello", r_comp);
+
+    phone.join(d_comp);
+    comp.join(d_phone);
+    assert_eq!(comp, phone);
+    assert_eq!(comp.text(), "well, hello world");
+}
+
+/// `DraftSlot`: full join-semilattice laws (commutativity, associativity,
+/// idempotence, partial order, canonical CBOR hash), mutator inflation,
+/// optimal `delta_since` soundness, concurrent-creation LWW, same-epoch
+/// Eg-walker collaboration, and clear dominance.
+#[hegel::test(test_cases = 300)]
+fn draft_slot_formal_laws(tc: TestCase) {
+    let rs = replicas();
+    let mut clocks = [
+        HlcClock::new(rs[0]),
+        HlcClock::new(rs[1]),
+        HlcClock::new(rs[2]),
+    ];
+
+    // Seed an optional shared initial draft so we test BOTH concurrent
+    // same-epoch collaborative edits AND concurrent fresh creations / clears.
+    let mut slots: [DraftSlot; 3] = if tc.draw(gs::booleans()) {
+        let t0 = clocks[0].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20)));
+        let shared = DraftSlot::new_active(&word(&tc), rs[0], t0);
+        clocks[1].receive(t0, t0.millis);
+        clocks[2].receive(t0, t0.millis);
+        [shared.clone(), shared.clone(), shared]
+    } else {
+        let s0 = DraftSlot::cleared(
+            clocks[0].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20))),
+        );
+        let s1 = DraftSlot::cleared(
+            clocks[1].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20))),
+        );
+        let s2 = DraftSlot::cleared(
+            clocks[2].tick(tc.draw(gs::integers::<u64>().min_value(1).max_value(20))),
+        );
+        [s0, s1, s2]
+    };
+
+    let mut deltas = Vec::new();
+    let steps = tc.draw(gs::integers::<usize>().max_value(18));
+    for _ in 0..steps {
+        let i = tc.draw(gs::integers::<usize>().max_value(2));
+        let wall = tc.draw(gs::integers::<u64>().min_value(1).max_value(100));
+        let stamp = clocks[i].tick(wall);
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 | 1 => {
+                let before = slots[i].clone();
+                let next = match slots[i].as_str() {
+                    Some(cur) if tc.draw(gs::booleans()) => {
+                        format!("{cur} {}", word(&tc))
+                    }
+                    _ => word(&tc),
+                };
+                if let Some(delta) = slots[i].edit_to(&next, rs[i], stamp) {
+                    assert_mutator_laws(&before, &slots[i], &delta);
+                    deltas.push(delta);
+                }
+            }
+            2 => {
+                let before = slots[i].clone();
+                let delta = slots[i].clear(rs[i], stamp);
+                assert_mutator_laws(&before, &slots[i], &delta);
+                deltas.push(delta);
+            }
+            _ => {
+                let j = tc.draw(gs::integers::<usize>().max_value(2));
+                if i != j {
+                    let other = slots[j].clone();
+                    slots[i].join(other);
+                    if let Some(max_hlc) = slots[i].max_hlc() {
+                        clocks[i].receive(max_hlc, wall);
+                    }
+                }
+            }
+        }
+    }
+
+    let [a, b, c] = slots;
+    assert_bounded_semilattice_laws(&a, &b, &c);
+    assert_delta_bag_invariance(&deltas, &tc);
+
+    // Optimal delta_since soundness in all directions.
+    for (src, dst) in [(&a, &b), (&b, &a), (&a, &c), (&c, &b)] {
+        let via_delta = match src.delta_since(Some(&dst.context())) {
+            Some(delta) => join_of(dst, &delta),
+            None => dst.clone(),
+        };
+        assert_eq!(via_delta, join_of(dst, src));
+    }
 }

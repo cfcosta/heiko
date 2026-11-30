@@ -5,13 +5,14 @@
 use heiko_crdt::{
     canonical,
     dot::{Hlc, ReplicaId},
+    egwalker::DraftSlot,
     store::JoinSemilattice as _,
     types::CausalLwwMap,
 };
 use heiko_ui_plugin::UiEvent;
 use heiko_ui_remote::{
     WorkspaceEvent,
-    class_a::{ClassAState, PersistedClassA, now_nanos},
+    class_a::{ClassAState, PersistedClassA, is_draft_key, now_nanos},
 };
 use serde_json::Value;
 
@@ -93,22 +94,129 @@ impl Host {
         incoming: Option<(Hlc, Option<ClassAState>)>,
     ) -> ClassAState {
         let key = (event.plugin.clone(), event.key.clone());
+        let is_draft = is_draft_key(&event.plugin, &event.key)
+            && matches!(
+                event.value.as_ref().filter(|v| !v.is_null()),
+                None | Some(Value::String(_))
+            );
         let (changed, winning_value, broadcast) = {
             let mut guard = self.crdt.lock().expect("not poisoned");
-            let before = guard.state.ui.get(&key).cloned();
-            let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
-                s.set_ui(&event.plugin, &event.key, event.value.clone(), r, t)
-            });
-            let after = guard.state.ui.get(&key).cloned();
-            // Ensure broadcast carries the winning entry for `key` too so
-            // any peer holding a stale edit converges immediately.
-            let winner = ClassAState {
-                ui: CausalLwwMap::from_delta(guard.state.ui.entry_delta(&key)),
-                ..ClassAState::default()
-            };
-            delta.join(winner);
-            let value = after.clone().flatten();
-            (after != before, value, delta)
+            if is_draft {
+                let before_slot = guard.state.drafts.get(&key).cloned();
+                let before_value = before_slot
+                    .as_ref()
+                    .and_then(DraftSlot::as_str)
+                    .map(|s| Value::String(s.to_owned()));
+                let mut delta =
+                    merge_incoming(&mut guard, incoming, |s, r, t| {
+                        s.set_ui(
+                            &event.plugin,
+                            &event.key,
+                            event.value.clone(),
+                            r,
+                            t,
+                        )
+                    });
+                let after_slot = guard.state.drafts.get(&key);
+                // Fast path: when `delta` is a direct linear extension of
+                // `before_slot` (or a brand-new newer epoch), `delta` alone
+                // brings every connected peer to `after_slot`. On concurrent
+                // edits or stale epochs, include `after_slot` so peers
+                // converge immediately in one round-trip.
+                let linear_extension =
+                    match (&before_slot, delta.drafts.get(&key), after_slot) {
+                        (None, Some(d), Some(a)) if d == a => true,
+                        (
+                            Some(DraftSlot {
+                                active: Some(ab), ..
+                            }),
+                            Some(DraftSlot {
+                                cleared_at: None,
+                                active: Some(ad),
+                            }),
+                            Some(DraftSlot {
+                                active: Some(aa), ..
+                            }),
+                        ) if ab.epoch == ad.epoch
+                            && ad.epoch == aa.epoch
+                            && ad.text.roots_match(&ab.text.frontier()) =>
+                        {
+                            true
+                        }
+                        (
+                            Some(DraftSlot {
+                                cleared_at: cb,
+                                active: ab,
+                            }),
+                            Some(DraftSlot {
+                                cleared_at: Some(cd),
+                                active: None,
+                            }),
+                            Some(DraftSlot {
+                                cleared_at: Some(ca),
+                                ..
+                            }),
+                        ) if cd == ca
+                            && cb.is_none_or(|c| cd > &c)
+                            && ab.as_ref().is_none_or(|a| cd > &a.last_edit) =>
+                        {
+                            true
+                        }
+                        (
+                            Some(DraftSlot { active: ab, .. }),
+                            Some(DraftSlot {
+                                cleared_at: None,
+                                active: Some(ad),
+                            }),
+                            Some(DraftSlot {
+                                active: Some(aa), ..
+                            }),
+                        ) if ab.as_ref().is_none_or(|a| ad.epoch > a.epoch)
+                            && ad == aa =>
+                        {
+                            true
+                        }
+                        _ => false,
+                    };
+                if !linear_extension
+                    && let Some(slot) = after_slot
+                {
+                    let mut drafts = std::collections::BTreeMap::new();
+                    drafts.insert(key.clone(), slot.clone());
+                    delta.join(ClassAState {
+                        drafts,
+                        ..ClassAState::default()
+                    });
+                }
+                let value = after_slot
+                    .and_then(DraftSlot::as_str)
+                    .map(|s| Value::String(s.to_owned()));
+                (value != before_value, value, delta)
+            } else {
+                let before = guard.state.ui.get(&key).cloned();
+                let mut delta =
+                    merge_incoming(&mut guard, incoming, |s, r, t| {
+                        s.set_ui(
+                            &event.plugin,
+                            &event.key,
+                            event.value.clone(),
+                            r,
+                            t,
+                        )
+                    });
+                let after = guard.state.ui.get(&key).cloned();
+                // Ensure broadcast carries the winning entry for `key` too so
+                // any peer holding a stale edit converges immediately.
+                let winner = ClassAState {
+                    ui: CausalLwwMap::from_delta(
+                        guard.state.ui.entry_delta(&key),
+                    ),
+                    ..ClassAState::default()
+                };
+                delta.join(winner);
+                let value = after.clone().flatten();
+                (after != before, value, delta)
+            }
         };
         let projected = UiEvent {
             plugin: event.plugin.clone(),

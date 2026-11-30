@@ -8,14 +8,12 @@
 //!
 //! What every case must show:
 //! - **Convergence.** Once everything has arrived, every phone shows
-//!   what the computer shows.
-//! - **No lost intent, by today's rule.** Every edit made on any device
-//!   reaches the computer once, and the value shown is the one of the
-//!   edit that reached the computer last: the last arrival wins, not
-//!   the last edit. A phone's edit made while away therefore overrides
-//!   a later one made on the computer, and a draft is replaced whole, so
-//!   words typed on two devices at once keep only one device's; the
-//!   ignored tests at the end ask whether that should stay so.
+//!   what the computer shows (including Class A CRDT state and BLAKE3 root).
+//! - **No lost intent (ADR 0072).** Every edit made on any device reaches the
+//!   computer once. Class A LWW registers converge to the later edit
+//!   (`last_made`), collaborative text drafts merge concurrent edits via
+//!   Eg-walker without interleaving or duplicating words, and Class C queue
+//!   commands follow host arrival order (`last_arrived`).
 //! - **Idempotence.** A request that comes again changes nothing.
 //! - **Persistence.** After a restart the computer shows what it showed
 //!   before: the UI state, chats closed, goals, models' settings.
@@ -387,15 +385,72 @@ impl Heiko {
             if landed {
                 continue;
             }
-            // Class A CRDT registers converge to the later edit (`last_made`)
-            // regardless of arrival order; Class C queue commands follow
-            // host arrival order (`last_arrived`).
+            let history: Vec<_> =
+                log.made.iter().filter(|(r, _)| *r == reg).collect();
+            // Collaborative text drafts merge concurrent edits in the same
+            // epoch via Eg-walker rather than dropping one device's words.
+            if let Reg::Ui(plugin, key) = &reg
+                && heiko_ui_remote::class_a::is_draft_key(plugin, key)
+            {
+                let actual = shown(&computer, &reg);
+                let last = last_made.get(&reg).cloned().unwrap_or(arrived_value);
+                if last.is_null() {
+                    assert_eq!(
+                        actual,
+                        Value::Null,
+                        "{reg:?}: latest clear must win; made {history:?}"
+                    );
+                } else {
+                    let had_clear = history.iter().any(|(_, v)| v.is_null());
+                    if !had_clear {
+                        assert!(
+                            actual.is_string(),
+                            "{reg:?}: non-cleared draft became {actual:?}; \
+                             made {history:?}"
+                        );
+                    }
+                    if let Some(text) = actual.as_str() {
+                        let typed_words: BTreeSet<&str> = history
+                            .iter()
+                            .filter_map(|(_, v)| v.as_str())
+                            .flat_map(str::split_whitespace)
+                            .collect();
+                        let mut seen = BTreeSet::new();
+                        for word in text.split_whitespace() {
+                            assert!(
+                                typed_words.contains(word),
+                                "{reg:?}: corrupted/interleaved word {word:?} \
+                                 in {text:?}; made {history:?}"
+                            );
+                            assert!(
+                                seen.insert(word),
+                                "{reg:?}: duplicated word {word:?} in \
+                                 {text:?}; made {history:?}"
+                            );
+                        }
+                        if !had_clear
+                            && let Some(latest_word) =
+                                last.as_str().and_then(|s| {
+                                    s.split_whitespace().last()
+                                })
+                        {
+                            assert!(
+                                seen.contains(latest_word),
+                                "{reg:?}: latest word {latest_word:?} lost \
+                                 from {text:?}; made {history:?}"
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            // Non-draft Class A CRDT registers converge to the later edit
+            // (`last_made`) regardless of arrival order; Class C queue
+            // commands follow host arrival order (`last_arrived`).
             let expected = match &reg {
                 Reg::Queued(_) => arrived_value,
                 _ => last_made.get(&reg).cloned().unwrap_or(arrived_value),
             };
-            let history: Vec<_> =
-                log.made.iter().filter(|(r, _)| *r == reg).collect();
             let view = match &reg {
                 Reg::Open(run) | Reg::Queued(run) => {
                     computer.runs.iter().find(|view| view.id == *run).map(
@@ -847,8 +902,6 @@ fn the_later_edit_wins_over_one_made_away() {
 }
 
 #[test]
-#[ignore = "ADR 0072 Phase 5: collaborative text merging via Eg-walker behind \
-            TextLeaf (Phase 3 uses LwwText)"]
 fn words_typed_on_two_devices_at_once_are_all_kept() {
     let mut net = Net::new(1, Keep::Memory);
     set_draft(&mut net, Who::Computer, "hello");

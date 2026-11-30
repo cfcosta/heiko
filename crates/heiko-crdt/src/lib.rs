@@ -6,6 +6,7 @@
 
 pub mod canonical;
 pub mod dot;
+pub mod egwalker;
 pub mod merkle;
 pub mod store;
 pub mod sync;
@@ -13,6 +14,14 @@ pub mod types;
 
 pub use canonical::{CanonicalError, Hash, ZERO_HASH};
 pub use dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId};
+pub use egwalker::{
+    ActiveDraft,
+    DraftContext,
+    DraftSlot,
+    EgText,
+    TextEvent,
+    TextOpKind,
+};
 pub use merkle::{
     BlobTree,
     MerkleMap,
