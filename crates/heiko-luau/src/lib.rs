@@ -10,6 +10,7 @@ pub mod inference;
 pub mod inference_budget;
 pub mod json;
 pub mod options;
+pub mod pure;
 pub mod search;
 pub mod signature;
 pub mod toml;

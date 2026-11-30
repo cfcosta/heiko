@@ -523,4 +523,34 @@ declare toml: {
 	decode: (text: string) -> { [string]: any },
 }
 
+declare yaml: {
+	decode: (text: string) -> any,
+}
+
+declare regex: {
+	is_match: (pattern: string, text: string) -> boolean,
+	find: (pattern: string, text: string, start: number?) -> (string?, number?, number?),
+	replace_all: (pattern: string, text: string, replacement: string) -> (string, number),
+}
+
+declare base64: {
+	encode: (bytes: string) -> string,
+	decode: (text: string) -> string,
+}
+
+declare unicode: {
+	lowercase: (text: string) -> string,
+	words: (text: string) -> { string },
+	is_alnum: (code: number) -> boolean,
+	is_space: (code: number) -> boolean,
+	debug_quote: (text: string) -> string,
+}
+
+declare rfc3339: {
+	format: (unix: number) -> string,
+	parse: (text: string) -> number?,
+	format_local: (unix: number, offset: number) -> string,
+	parse_local: (text: string, offset: number) -> number?,
+}
+
 declare function array<T>(list: { T }?): { T }

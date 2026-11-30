@@ -1134,8 +1134,9 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     Ok(())
 }
 
-/// The globals that reach nothing: `json`, `toml`, and `array`. A plugin's
-/// actor (ADR 0056), whose VM reaches nothing but through commands, has these
+/// The globals that reach nothing: `json`, `toml`, `yaml`, `regex`,
+/// `base64`, `unicode`, `rfc3339`, and `array`. A plugin's actor
+/// (ADR 0056), whose VM reaches nothing but through commands, has these
 /// alone.
 pub fn install_pure(
     lua: &Lua,
@@ -1213,6 +1214,7 @@ pub fn install_pure(
         )?,
     )?;
     globals.set("toml", toml)?;
+    install_extra_pure_globals(lua, &globals, lifted)?;
     globals.set(
         "array",
         lifted(
@@ -1246,6 +1248,447 @@ pub fn install_pure_globals(lua: &Lua) -> mlua::Result<()> {
         lift.call((f, level))
     };
     install_pure(lua, &lifted)
+}
+
+fn install_extra_pure_globals(
+    lua: &Lua,
+    globals: &Table,
+    lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
+) -> mlua::Result<()> {
+    let yaml = lua.create_table()?;
+    yaml.set(
+        "decode",
+        lifted(
+            lua.create_function(|lua, text: LuaValue| {
+                let LuaValue::String(text) = text else {
+                    return fail(
+                        lua,
+                        "yaml.decode(): the text must be a string",
+                    );
+                };
+                match crate::pure::yaml_decode(lua, &text.as_bytes())? {
+                    Ok(value) => Ok(ok([value])),
+                    Err(error) => fail(lua, format!("yaml.decode(): {error}")),
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    globals.set("yaml", yaml)?;
+
+    let regex = lua.create_table()?;
+    regex.set(
+        "is_match",
+        lifted(
+            lua.create_function(|lua, (pattern, text): (LuaValue, LuaValue)| {
+                let (LuaValue::String(pattern), LuaValue::String(text)) =
+                    (pattern, text)
+                else {
+                    return fail(
+                        lua,
+                        "regex.is_match(): pattern and text must be strings",
+                    );
+                };
+                let (Ok(pattern), Ok(text)) = (pattern.to_str(), text.to_str())
+                else {
+                    return fail(
+                        lua,
+                        "regex.is_match(): pattern and text must be UTF-8",
+                    );
+                };
+                match crate::pure::regex_is_match(&pattern, &text) {
+                    Ok(matched) => Ok(ok([LuaValue::Boolean(matched)])),
+                    Err(error) => {
+                        fail(lua, format!("regex.is_match(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    regex.set(
+        "find",
+        lifted(
+            lua.create_function(
+                |lua, (pattern, text, start): (LuaValue, LuaValue, LuaValue)| {
+                    let (LuaValue::String(pattern), LuaValue::String(text)) =
+                        (pattern, text)
+                    else {
+                        return fail(
+                            lua,
+                            "regex.find(): pattern and text must be strings",
+                        );
+                    };
+                    let (Ok(pattern), Ok(text)) =
+                        (pattern.to_str(), text.to_str())
+                    else {
+                        return fail(
+                            lua,
+                            "regex.find(): pattern and text must be UTF-8",
+                        );
+                    };
+                    let start = match start {
+                        LuaValue::Nil => None,
+                        LuaValue::Integer(n) if n >= 1 => Some(n as usize),
+                        LuaValue::Number(n)
+                            if n.is_finite() && n >= 1.0 && n.fract() == 0.0 =>
+                        {
+                            Some(n as usize)
+                        }
+                        _ => {
+                            return fail(
+                                lua,
+                                "regex.find(): start must be a positive integer",
+                            );
+                        }
+                    };
+                    match crate::pure::regex_find(&pattern, &text, start) {
+                        Ok(Some((matched, s, e))) => Ok(ok([
+                            LuaValue::String(lua.create_string(matched)?),
+                            LuaValue::Number(s as f64),
+                            LuaValue::Number(e as f64),
+                        ])),
+                        Ok(None) => Ok(ok([LuaValue::Nil])),
+                        Err(error) => {
+                            fail(lua, format!("regex.find(): {error}"))
+                        }
+                    }
+                },
+            )?,
+            AT_CALLER,
+        )?,
+    )?;
+    regex.set(
+        "replace_all",
+        lifted(
+            lua.create_function(
+                |lua,
+                 (pattern, text, replacement): (
+                    LuaValue,
+                    LuaValue,
+                    LuaValue,
+                )| {
+                    let (
+                        LuaValue::String(pattern),
+                        LuaValue::String(text),
+                        LuaValue::String(replacement),
+                    ) = (pattern, text, replacement)
+                    else {
+                        return fail(
+                            lua,
+                            "regex.replace_all(): pattern, text, and replacement must be strings",
+                        );
+                    };
+                    let (Ok(pattern), Ok(text), Ok(replacement)) =
+                        (pattern.to_str(), text.to_str(), replacement.to_str())
+                    else {
+                        return fail(
+                            lua,
+                            "regex.replace_all(): arguments must be UTF-8",
+                        );
+                    };
+                    match crate::pure::regex_replace_all(
+                        &pattern,
+                        &text,
+                        &replacement,
+                    ) {
+                        Ok((out, count)) => Ok(ok([
+                            LuaValue::String(lua.create_string(out)?),
+                            LuaValue::Number(count as f64),
+                        ])),
+                        Err(error) => {
+                            fail(lua, format!("regex.replace_all(): {error}"))
+                        }
+                    }
+                },
+            )?,
+            AT_CALLER,
+        )?,
+    )?;
+    globals.set("regex", regex)?;
+
+    let b64 = lua.create_table()?;
+    b64.set(
+        "encode",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let LuaValue::String(bytes) = value else {
+                    return fail(lua, "base64.encode(): input must be a string");
+                };
+                match crate::pure::base64_encode(&bytes.as_bytes()) {
+                    Ok(encoded) => {
+                        Ok(ok([LuaValue::String(lua.create_string(encoded)?)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("base64.encode(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    b64.set(
+        "decode",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let LuaValue::String(text) = value else {
+                    return fail(lua, "base64.decode(): input must be a string");
+                };
+                match crate::pure::base64_decode(&text.as_bytes()) {
+                    Ok(bytes) => {
+                        Ok(ok([LuaValue::String(lua.create_string(bytes)?)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("base64.decode(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    globals.set("base64", b64)?;
+
+    let unicode = lua.create_table()?;
+    unicode.set(
+        "lowercase",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let LuaValue::String(text) = value else {
+                    return fail(
+                        lua,
+                        "unicode.lowercase(): input must be a string",
+                    );
+                };
+                let Ok(text) = text.to_str() else {
+                    return fail(
+                        lua,
+                        "unicode.lowercase(): input must be UTF-8",
+                    );
+                };
+                match crate::pure::unicode_lowercase(&text) {
+                    Ok(out) => {
+                        Ok(ok([LuaValue::String(lua.create_string(out)?)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("unicode.lowercase(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    unicode.set(
+        "words",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let LuaValue::String(text) = value else {
+                    return fail(lua, "unicode.words(): input must be a string");
+                };
+                let Ok(text) = text.to_str() else {
+                    return fail(lua, "unicode.words(): input must be UTF-8");
+                };
+                match crate::pure::unicode_words(&text) {
+                    Ok(words) => {
+                        let table =
+                            lua.create_table_with_capacity(words.len(), 0)?;
+                        for (index, word) in words.into_iter().enumerate() {
+                            table.raw_set(index + 1, word)?;
+                        }
+                        table.set_metatable(Some(lua.array_metatable()))?;
+                        Ok(ok([LuaValue::Table(table)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("unicode.words(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    unicode.set(
+        "is_alnum",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let code = match value {
+                    LuaValue::Integer(n) if n >= 0 => u32::try_from(n).ok(),
+                    LuaValue::Number(n)
+                        if n.is_finite() && n >= 0.0 && n.fract() == 0.0 =>
+                    {
+                        u32::try_from(n as u64).ok()
+                    }
+                    _ => {
+                        return fail(
+                            lua,
+                            "unicode.is_alnum(): code must be a non-negative integer",
+                        );
+                    }
+                };
+                Ok(ok([LuaValue::Boolean(
+                    code.and_then(char::from_u32)
+                        .is_some_and(char::is_alphanumeric),
+                )]))
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    unicode.set(
+        "is_space",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let code = match value {
+                    LuaValue::Integer(n) if n >= 0 => u32::try_from(n).ok(),
+                    LuaValue::Number(n)
+                        if n.is_finite() && n >= 0.0 && n.fract() == 0.0 =>
+                    {
+                        u32::try_from(n as u64).ok()
+                    }
+                    _ => {
+                        return fail(
+                            lua,
+                            "unicode.is_space(): code must be a non-negative integer",
+                        );
+                    }
+                };
+                Ok(ok([LuaValue::Boolean(
+                    code.and_then(char::from_u32)
+                        .is_some_and(char::is_whitespace),
+                )]))
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    unicode.set(
+        "debug_quote",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let LuaValue::String(text) = value else {
+                    return fail(
+                        lua,
+                        "unicode.debug_quote(): input must be a string",
+                    );
+                };
+                let Ok(text) = text.to_str() else {
+                    return fail(
+                        lua,
+                        "unicode.debug_quote(): input must be UTF-8",
+                    );
+                };
+                match crate::pure::unicode_debug_quote(&text) {
+                    Ok(out) => {
+                        Ok(ok([LuaValue::String(lua.create_string(out)?)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("unicode.debug_quote(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    globals.set("unicode", unicode)?;
+
+    let rfc3339 = lua.create_table()?;
+    rfc3339.set(
+        "format",
+        lifted(
+            lua.create_function(|lua, value: LuaValue| {
+                let Some(secs) = lua_i64(&value) else {
+                    return fail(
+                        lua,
+                        "rfc3339.format(): unix seconds must be a finite number",
+                    );
+                };
+                match crate::pure::rfc3339_format(secs) {
+                    Ok(out) => {
+                        Ok(ok([LuaValue::String(lua.create_string(out)?)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("rfc3339.format(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    rfc3339.set(
+        "parse",
+        lifted(
+            lua.create_function(|_lua, value: LuaValue| {
+                let LuaValue::String(text) = value else {
+                    return Ok(ok([LuaValue::Nil]));
+                };
+                let Ok(text) = text.to_str() else {
+                    return Ok(ok([LuaValue::Nil]));
+                };
+                Ok(ok([match crate::pure::rfc3339_parse(&text) {
+                    Some(secs) => LuaValue::Number(secs as f64),
+                    None => LuaValue::Nil,
+                }]))
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    rfc3339.set(
+        "format_local",
+        lifted(
+            lua.create_function(|lua, (unix, offset): (LuaValue, LuaValue)| {
+                let (Some(secs), Some(offset)) =
+                    (lua_i64(&unix), lua_i64(&offset).and_then(|v| i32::try_from(v).ok()))
+                else {
+                    return fail(
+                        lua,
+                        "rfc3339.format_local(): unix and offset must be numbers",
+                    );
+                };
+                match crate::pure::rfc3339_format_local(secs, offset) {
+                    Ok(out) => {
+                        Ok(ok([LuaValue::String(lua.create_string(out)?)]))
+                    }
+                    Err(error) => {
+                        fail(lua, format!("rfc3339.format_local(): {error}"))
+                    }
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    rfc3339.set(
+        "parse_local",
+        lifted(
+            lua.create_function(|lua, (text, offset): (LuaValue, LuaValue)| {
+                let LuaValue::String(text) = text else {
+                    return Ok(ok([LuaValue::Nil]));
+                };
+                let Ok(text) = text.to_str() else {
+                    return Ok(ok([LuaValue::Nil]));
+                };
+                let Some(offset) =
+                    lua_i64(&offset).and_then(|v| i32::try_from(v).ok())
+                else {
+                    return fail(
+                        lua,
+                        "rfc3339.parse_local(): offset must be a number",
+                    );
+                };
+                Ok(ok([match crate::pure::rfc3339_parse_local(&text, offset) {
+                    Some(secs) => LuaValue::Number(secs as f64),
+                    None => LuaValue::Nil,
+                }]))
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+    globals.set("rfc3339", rfc3339)?;
+
+    Ok(())
+}
+
+fn lua_i64(value: &LuaValue) -> Option<i64> {
+    match value {
+        LuaValue::Integer(n) => Some(*n),
+        LuaValue::Number(n) if n.is_finite() => Some(n.floor() as i64),
+        _ => None,
+    }
 }
 
 fn entry_table(lua: &Lua, tool: &ToolEntry) -> mlua::Result<Table> {

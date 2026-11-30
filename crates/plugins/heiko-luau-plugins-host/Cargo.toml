@@ -36,7 +36,7 @@ image.workspace = true
 base64.workspace = true
 # `ctx.files.frontmatter` (ADR 0050, gap K): a skill's descriptions are often
 # YAML block scalars.
-saphyr = { version = "0.2.2", default-features = false }
+saphyr.workspace = true
 heiko-luau-plugins.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
