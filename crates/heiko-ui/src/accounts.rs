@@ -20,12 +20,22 @@ impl Credentials {
         Self { dir: dir.into() }
     }
 
+    /// Resolves `$XDG_CONFIG_HOME/heiko` (or `~/.config/heiko`), returning an
+    /// error if neither `XDG_CONFIG_HOME` nor `HOME` is set.
+    pub fn try_default_dir() -> anyhow::Result<Self> {
+        let dir = Store::default_dir()?
+            .parent()
+            .map(Path::to_owned)
+            .ok_or_else(|| {
+                anyhow::anyhow!("cannot determine heiko config directory")
+            })?;
+        Ok(Self::new(dir))
+    }
+
     /// heiko's config directory: `$XDG_CONFIG_HOME/heiko`.
     pub fn default_dir() -> Self {
-        let dir = Store::default_dir()
-            .ok()
-            .and_then(|dir| dir.parent().map(Path::to_owned))
-            .unwrap_or_else(|| PathBuf::from("."));
-        Self::new(dir)
+        Self::try_default_dir().unwrap_or_else(|_| {
+            Self::new(std::env::temp_dir().join("heiko-config"))
+        })
     }
 }

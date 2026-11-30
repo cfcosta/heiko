@@ -77,10 +77,18 @@ impl ClientError {
     }
 }
 
+const CREDENTIALS_FORMAT_VERSION: u32 = 1;
+
+fn credentials_format_version() -> u32 {
+    CREDENTIALS_FORMAT_VERSION
+}
+
 /// What a phone keeps to connect again (revocable authentication state,
 /// persisted separately from the phone's stable [`ReplicaId`] and outbox).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credentials {
+    #[serde(default = "credentials_format_version")]
+    pub version: u32,
     /// The computer's stable replica identity.
     pub host_id: ReplicaId,
     /// The computer's name.
@@ -131,6 +139,7 @@ pub async fn pair(
     let (connection, token) = open(address, fingerprint, &hello).await?;
     let token = token.ok_or(ClientError::Protocol("paired without a token"))?;
     let credentials = Credentials {
+        version: CREDENTIALS_FORMAT_VERSION,
         host_id: connection.host_id,
         host: connection.host.clone(),
         address: address.clone(),
@@ -262,7 +271,13 @@ async fn write(
     mut outgoing: mpsc::UnboundedReceiver<Up>,
 ) {
     while let Some(up) = outgoing.recv().await {
-        let frame = wire::encode(&up).expect("wire frames are canonical CBOR");
+        let frame = match wire::encode(&up) {
+            Ok(frame) => frame,
+            Err(error) => {
+                eprintln!("heiko-remote: failed to encode Up frame: {error}");
+                return;
+            }
+        };
         if sink.send(Message::Binary(frame.into())).await.is_err() {
             return;
         }

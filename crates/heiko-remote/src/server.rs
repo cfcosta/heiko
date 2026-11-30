@@ -25,16 +25,20 @@ use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
 use serde_json::Value;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
+    sync::{
+        OwnedSemaphorePermit,
+        Semaphore,
+        mpsc::{self, UnboundedReceiver, UnboundedSender},
+    },
     time::timeout,
 };
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::{
-    accept_async,
+    accept_async_with_config,
     tungstenite::{
         Bytes,
         Message,
-        protocol::{CloseFrame, frame::coding::CloseCode},
+        protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode},
     },
 };
 
@@ -337,7 +341,9 @@ impl State {
                     if to.is_empty() {
                         continue;
                     }
-                    let frame = to_frame(&down);
+                    let Some(frame) = try_to_frame(&down) else {
+                        continue;
+                    };
                     let mut stalled = Vec::new();
                     for id in to {
                         if let Some(conn) = self.conns.get(&id)
@@ -363,7 +369,9 @@ impl State {
                     if targets.is_empty() {
                         continue;
                     }
-                    let frame = to_frame(&down);
+                    let Some(frame) = try_to_frame(&down) else {
+                        continue;
+                    };
                     let mut stalled = Vec::new();
                     for id in targets {
                         if let Some(conn) = self.conns.get(&id)
@@ -434,7 +442,9 @@ impl State {
         if to.is_empty() {
             return;
         }
-        let frame = to_frame(&down);
+        let Some(frame) = try_to_frame(&down) else {
+            return;
+        };
         let mut stalled = Vec::new();
         for id in to {
             if let Some(conn) = self.conns.get(&id)
@@ -454,7 +464,10 @@ impl State {
         else {
             return;
         };
-        if conn.out.try_send(Out::Frame(to_frame(&down))).is_err() {
+        let Some(frame) = try_to_frame(&down) else {
+            return;
+        };
+        if conn.out.try_send(Out::Frame(frame)).is_err() {
             self.leave(id);
         }
     }
@@ -479,26 +492,28 @@ impl State {
             return close(&out);
         }
         let joined = self.feed.join(id, admitted.last);
-        if out
-            .try_send(Out::Frame(to_frame(&Answer::Welcome {
-                version: VERSION,
-                host_id: admitted.host_id,
-                host: self.host.clone(),
-                device: admitted.device.id.clone(),
-                token: admitted.token,
-                feed: self.feed.id(),
-                resumed: matches!(joined, Joined::Replay(_)),
-                executed: admitted.executed,
-            })))
-            .is_err()
-        {
+        let Some(welcome) = try_to_frame(&Answer::Welcome {
+            version: VERSION,
+            host_id: admitted.host_id,
+            host: self.host.clone(),
+            device: admitted.device.id.clone(),
+            token: admitted.token,
+            feed: self.feed.id(),
+            resumed: matches!(joined, Joined::Replay(_)),
+            executed: admitted.executed,
+        }) else {
+            self.feed.leave(id);
+            return close(&out);
+        };
+        if out.try_send(Out::Frame(welcome)).is_err() {
             self.feed.leave(id);
             return;
         }
         if let Joined::Replay(missed) = &joined
             && !missed.is_empty()
         {
-            let frames = missed.iter().map(to_frame).collect();
+            let frames: Vec<Bytes> =
+                missed.iter().filter_map(try_to_frame).collect();
             if out.try_send(Out::Frames(frames)).is_err() {
                 self.feed.leave(id);
                 return;
@@ -599,7 +614,9 @@ impl State {
         if taken {
             let _ = self.events.send(ServerEvent::Up { conn, device, body });
         }
-        if out.try_send(Out::Frame(to_frame(&Down::Ack { up }))).is_err() {
+        if let Some(ack) = try_to_frame(&Down::Ack { up })
+            && out.try_send(Out::Frame(ack)).is_err()
+        {
             self.leave(conn);
         }
     }
@@ -617,12 +634,26 @@ impl State {
     }
 }
 
+/// Maximum concurrent unauthenticated TLS + WebSocket handshakes in flight.
+const MAX_CONCURRENT_HANDSHAKES: usize = 16;
+/// Maximum inbound WebSocket frame/message size (16 MiB).
+const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
+
+fn ws_config() -> WebSocketConfig {
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_WS_MESSAGE);
+    cfg.max_frame_size = Some(MAX_WS_MESSAGE);
+    cfg
+}
+
 fn close(out: &mpsc::Sender<Out>) {
     let _ = out.try_send(Out::Close);
 }
 
 fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
-    let _ = out.try_send(Out::Frame(to_frame(&Answer::Refused { reason })));
+    if let Some(frame) = try_to_frame(&Answer::Refused { reason }) {
+        let _ = out.try_send(Out::Frame(frame));
+    }
     close(out);
 }
 
@@ -632,10 +663,11 @@ async fn refuse_incompatible<S, E>(sink: &mut S)
 where
     S: futures_util::Sink<Message, Error = E> + Unpin,
 {
-    let frame = to_frame(&Answer::Refused {
+    if let Some(frame) = try_to_frame(&Answer::Refused {
         reason: Refusal::Version { speaks: VERSION },
-    });
-    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(frame))).await;
+    }) {
+        let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(frame))).await;
+    }
     let _ = timeout(
         WRITE_TIMEOUT,
         sink.send(Message::Close(Some(CloseFrame {
@@ -646,8 +678,14 @@ where
     .await;
 }
 
-fn to_frame(frame: &impl serde::Serialize) -> Bytes {
-    Bytes::from(wire::encode(frame).expect("wire frames are canonical CBOR"))
+fn try_to_frame(frame: &impl serde::Serialize) -> Option<Bytes> {
+    match wire::encode(frame) {
+        Ok(bytes) => Some(Bytes::from(bytes)),
+        Err(error) => {
+            eprintln!("heiko-remote: failed to encode wire frame: {error}");
+            None
+        }
+    }
 }
 
 async fn listen(
@@ -656,6 +694,7 @@ async fn listen(
     commands: UnboundedSender<Command>,
 ) {
     let next = AtomicU64::new(0);
+    let handshakes = Arc::new(Semaphore::new(MAX_CONCURRENT_HANDSHAKES));
     loop {
         let accepted = tokio::select! {
             accepted = listener.accept() => accepted,
@@ -665,8 +704,20 @@ async fn listen(
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
+        let Ok(permit) = handshakes.clone().try_acquire_owned() else {
+            // Handshake slots saturated: drop excess unauthenticated TCP
+            // connection immediately before TLS/WebSocket allocation.
+            drop(tcp);
+            continue;
+        };
         let conn = ConnId(next.fetch_add(1, Ordering::Relaxed));
-        tokio::spawn(serve(tcp, acceptor.clone(), commands.clone(), conn));
+        tokio::spawn(serve(
+            tcp,
+            acceptor.clone(),
+            commands.clone(),
+            conn,
+            permit,
+        ));
     }
 }
 
@@ -676,12 +727,16 @@ async fn serve(
     acceptor: TlsAcceptor,
     commands: UnboundedSender<Command>,
     conn: ConnId,
+    handshake_permit: OwnedSemaphorePermit,
 ) {
     let _ = tcp.set_nodelay(true);
     let Ok(Ok(tls)) = timeout(HANDSHAKE, acceptor.accept(tcp)).await else {
         return;
     };
-    let Ok(Ok(socket)) = timeout(HANDSHAKE, accept_async(tls)).await else {
+    let Ok(Ok(socket)) =
+        timeout(HANDSHAKE, accept_async_with_config(tls, Some(ws_config())))
+            .await
+    else {
         return;
     };
     let (mut sink, mut stream) = socket.split();
@@ -701,6 +756,8 @@ async fn serve(
         }
         _ => return,
     };
+    // Handshake complete; release the slot for other connecting clients.
+    drop(handshake_permit);
     let (out, mut outgoing) = mpsc::channel(CONN_QUEUE);
     if commands.send(Command::Hello { conn, hello, out }).is_err() {
         return;

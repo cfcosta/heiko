@@ -42,9 +42,13 @@ fn android_main(app: android_activity::AndroidApp) {
         log::error!("heiko: no Android platform");
         return;
     };
-    let dir = app
-        .internal_data_path()
-        .unwrap_or_else(|| PathBuf::from("/data/local/tmp/heiko"));
+    let Some(dir) = app.internal_data_path() else {
+        log::error!(
+            "heiko: Android internal_data_path unavailable; refusing to use \
+             shared storage"
+        );
+        return;
+    };
 
     // Blocks, driving Android's event loop. The closure runs once the
     // system hands over a surface.

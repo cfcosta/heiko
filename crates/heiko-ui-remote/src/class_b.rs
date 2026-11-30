@@ -381,8 +381,16 @@ fn decode_or_default<T: for<'de> Deserialize<'de> + Default>(
 /// Cold-start loads this file immediately so the phone renders cached runs,
 /// transcripts, catalog, Class A edits, and ADR 0046 plugin views in airplane
 /// mode before any network connection is established.
+const REPLICA_FORMAT_VERSION: u32 = 1;
+
+fn replica_format_version() -> u32 {
+    REPLICA_FORMAT_VERSION
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistedReplica {
+    #[serde(default = "replica_format_version")]
+    pub version: u32,
     /// This phone's monotonic [`HlcClock`] (Class A CRDT state lives once in
     /// `synced.crdt`, avoiding duplicate serialization).
     pub hlc: HlcClock,
@@ -392,11 +400,18 @@ pub struct PersistedReplica {
 
 impl PersistedReplica {
     /// Loads `replica.cbor` from `dir`, preserving the phone's `ReplicaId` on
-    /// its monotonic `HlcClock`. Returns `None` if absent or unreadable.
+    /// its monotonic `HlcClock`. Returns `None` if absent or unreadable
+    /// (backing up corrupt files to `replica.cbor.corrupt`).
     pub fn load(dir: &Path, replica: ReplicaId) -> Option<Self> {
         let path = dir.join(REPLICA_FILE);
         let bytes = std::fs::read(&path).ok()?;
-        let mut persisted = canonical::decode::<Self>(&bytes).ok()?;
+        let mut persisted = match canonical::decode::<Self>(&bytes) {
+            Ok(persisted) => persisted,
+            Err(error) => {
+                heiko_ai::files::backup_corrupt(&path, &error);
+                return None;
+            }
+        };
         if persisted.hlc.replica() != replica {
             let last = persisted.hlc.last();
             persisted.hlc = HlcClock::from_last(Hlc::new(
@@ -524,7 +539,12 @@ mod tests {
             },
             Built::Title { title: "ok".into() },
         );
-        let persisted = PersistedReplica { hlc, synced, views };
+        let persisted = PersistedReplica {
+            version: REPLICA_FORMAT_VERSION,
+            hlc,
+            synced,
+            views,
+        };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path(), replica).unwrap();
         assert_eq!(loaded, persisted);

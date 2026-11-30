@@ -37,17 +37,29 @@ impl HostConfig {
         self.model.clone().unwrap_or_default()
     }
 
-    /// `$XDG_DATA_HOME/heiko`, or `~/.local/share/heiko`.
-    pub fn data_dir() -> PathBuf {
-        std::env::var_os("XDG_DATA_HOME")
+    /// Resolves `$XDG_DATA_HOME/heiko` or `~/.local/share/heiko`, returning an
+    /// error if neither `XDG_DATA_HOME` nor `HOME` is set.
+    pub fn try_data_dir() -> anyhow::Result<PathBuf> {
+        let base = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .or_else(|| {
                 std::env::var_os("HOME")
                     .map(|home| PathBuf::from(home).join(".local/share"))
             })
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("heiko")
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "neither XDG_DATA_HOME nor HOME is set; cannot locate \
+                     heiko's data directory"
+                )
+            })?;
+        Ok(base.join("heiko"))
+    }
+
+    /// `$XDG_DATA_HOME/heiko`, or `~/.local/share/heiko`.
+    pub fn data_dir() -> PathBuf {
+        Self::try_data_dir()
+            .unwrap_or_else(|_| std::env::temp_dir().join("heiko"))
     }
 
     pub fn default_store() -> PathBuf {
@@ -249,11 +261,16 @@ impl RepoList {
     /// heiko's own repositories and local repositories worked in place
     /// stay.
     pub(super) async fn load(path: &Path) -> Self {
-        let list: Self = tokio::fs::read_to_string(path)
-            .await
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let list: Self = match tokio::fs::read_to_string(path).await {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(list) => list,
+                Err(error) => {
+                    heiko_ai::files::backup_corrupt_async(path, &error).await;
+                    Self::default()
+                }
+            },
+            Err(_) => Self::default(),
+        };
         list.without_old_checkouts()
     }
 

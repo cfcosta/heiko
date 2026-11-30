@@ -51,14 +51,20 @@ impl Host {
         config.repo_list.with_file_name("crdt.cbor")
     }
 
-    /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable.
+    /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable
+    /// (backing up corrupt files to `crdt.cbor.corrupt`).
     pub(super) async fn load_crdt(config: &HostConfig) -> PersistedClassA {
         let path = Self::crdt_path(config);
-        tokio::fs::read(&path)
-            .await
-            .ok()
-            .and_then(|bytes| canonical::decode::<PersistedClassA>(&bytes).ok())
-            .unwrap_or_else(|| PersistedClassA::new(ReplicaId::random()))
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => match canonical::decode::<PersistedClassA>(&bytes) {
+                Ok(persisted) => persisted,
+                Err(error) => {
+                    heiko_ai::files::backup_corrupt_async(&path, &error).await;
+                    PersistedClassA::new(ReplicaId::random())
+                }
+            },
+            Err(_) => PersistedClassA::new(ReplicaId::random()),
+        }
     }
 
     /// This host's stable Class A replica id.

@@ -54,6 +54,8 @@ commands:
   types    print Luau type declarations (`heiko.d.luau`), or write with --out
 
 options:
+  -h, --help          show this help message and exit
+  -V, --version       print version and exit
   --json              print what was found as one JSON value
   --filter <text>     test: only the tests with <text> in their file or name
   --seed <u64>        test: override the Hegel seed for every property
@@ -185,6 +187,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
         println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if matches!(args.first().map(String::as_str), Some("-V" | "--version")) {
+        println!("heiko-plugin {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     let asked = match parse(&args) {

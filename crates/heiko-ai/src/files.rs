@@ -128,3 +128,56 @@ pub async fn write_private_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Companion backup path `<file>.corrupt` beside `path`.
+fn corrupt_backup_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+        .unwrap_or_else(|| std::ffi::OsString::from("state"));
+    name.push(".corrupt");
+    path.with_file_name(name)
+}
+
+/// Logs a decode failure for persisted state at `path` and moves it aside to
+/// `<path>.corrupt` so startup recovers cleanly without silently destroying
+/// forensic data.
+pub fn backup_corrupt(path: &Path, reason: &dyn std::fmt::Display) {
+    let backup = corrupt_backup_path(path);
+    eprintln!(
+        "heiko: corrupt state file {} ({reason}); backing up to {}",
+        path.display(),
+        backup.display()
+    );
+    let _ = fs::rename(path, &backup);
+}
+
+/// Async counterpart to [`backup_corrupt`] (ADR 0028).
+pub async fn backup_corrupt_async(
+    path: &Path,
+    reason: &(dyn std::fmt::Display + Sync),
+) {
+    let backup = corrupt_backup_path(path);
+    eprintln!(
+        "heiko: corrupt state file {} ({reason}); backing up to {}",
+        path.display(),
+        backup.display()
+    );
+    let _ = tokio::fs::rename(path, &backup).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_corrupt_renames_unreadable_file_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.cbor");
+        fs::write(&path, b"not valid cbor").unwrap();
+        backup_corrupt(&path, &"bad header");
+        assert!(!path.exists());
+        let backup = dir.path().join("state.cbor.corrupt");
+        assert_eq!(fs::read(&backup).unwrap(), b"not valid cbor");
+    }
+}

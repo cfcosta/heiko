@@ -136,6 +136,7 @@ impl Workspace {
     /// [`HlcClock`] for durable persistence (`class_a.cbor`).
     pub fn persisted_class_a(&self) -> PersistedClassA {
         PersistedClassA {
+            version: 1,
             state: self.crdt.clone(),
             hlc: self.hlc,
         }

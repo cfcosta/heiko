@@ -512,11 +512,19 @@ impl<'de> Deserialize<'de> for ClassAState {
 /// File name for a phone's persisted Class A CRDT state and monotonic HLC.
 pub const CLASS_A_FILE: &str = "class_a.cbor";
 
+const FORMAT_VERSION: u32 = 1;
+
+fn format_version() -> u32 {
+    FORMAT_VERSION
+}
+
 /// On-disk persistence container for a device's Class A CRDT state and
 /// monotonic [`HlcClock`], written as canonical binary CBOR (`crdt.cbor` on
 /// host, `class_a.cbor` on phone).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistedClassA {
+    #[serde(default = "format_version")]
+    pub version: u32,
     pub state: ClassAState,
     pub hlc: HlcClock,
 }
@@ -524,6 +532,7 @@ pub struct PersistedClassA {
 impl PersistedClassA {
     pub fn new(replica: ReplicaId) -> Self {
         Self {
+            version: FORMAT_VERSION,
             state: ClassAState::new(),
             hlc: HlcClock::new(replica),
         }
@@ -537,8 +546,12 @@ impl PersistedClassA {
         let Ok(bytes) = std::fs::read(&path) else {
             return Self::new(replica);
         };
-        let Ok(mut persisted) = canonical::decode::<Self>(&bytes) else {
-            return Self::new(replica);
+        let mut persisted = match canonical::decode::<Self>(&bytes) {
+            Ok(persisted) => persisted,
+            Err(error) => {
+                heiko_ai::files::backup_corrupt(&path, &error);
+                return Self::new(replica);
+            }
         };
         if persisted.hlc.replica() != replica {
             let last = persisted.hlc.last();

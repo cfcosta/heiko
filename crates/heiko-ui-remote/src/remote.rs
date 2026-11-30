@@ -258,8 +258,15 @@ fn credentials_path(dir: &Path) -> PathBuf {
 
 /// The credentials the phone kept in `dir`, if it paired.
 pub fn load(dir: &Path) -> Option<Credentials> {
-    let bytes = std::fs::read(credentials_path(dir)).ok()?;
-    canonical::decode(&bytes).ok()
+    let path = credentials_path(dir);
+    let bytes = std::fs::read(&path).ok()?;
+    match canonical::decode(&bytes) {
+        Ok(credentials) => Some(credentials),
+        Err(error) => {
+            heiko_ai::files::backup_corrupt(&path, &error);
+            None
+        }
+    }
 }
 
 /// Keeps `credentials` in `dir`, or forgets them. They take the old
@@ -1098,6 +1105,7 @@ mod tests {
     fn credentials_are_never_seen_half_written() {
         let dir = tempfile::tempdir().unwrap();
         let credentials = Credentials {
+            version: 1,
             host_id: ReplicaId::from_bytes([3; 16]),
             host: "desk".into(),
             address: "127.0.0.1:7443".parse().unwrap(),

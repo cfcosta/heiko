@@ -12,13 +12,20 @@ impl Host {
         config.repo_list.with_file_name("ui.json")
     }
 
-    /// The UI state saved last, or none when there is none that reads.
+    /// The UI state saved last, or none when absent/unreadable (backing up
+    /// corrupt files to `ui.json.corrupt`).
     pub(super) async fn load_ui_state(config: &HostConfig) -> UiState {
-        tokio::fs::read_to_string(Self::ui_state_path(config))
-            .await
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        let path = Self::ui_state_path(config);
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(state) => state,
+                Err(error) => {
+                    heiko_ai::files::backup_corrupt_async(&path, &error).await;
+                    UiState::default()
+                }
+            },
+            Err(_) => UiState::default(),
+        }
     }
 
     /// The UI state as the host keeps it.

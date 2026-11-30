@@ -31,6 +31,28 @@ pub const FILE: &str = "phones.cbor";
 /// How long a pairing secret stays good.
 pub const SECRET_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
+/// Maximum consecutive failed pairing guesses before the active pairing secret
+/// is invalidated to prevent online brute force.
+pub const MAX_SECRET_FAILURES: u32 = 5;
+
+const FORMAT_VERSION: u32 = 1;
+
+fn format_version() -> u32 {
+    FORMAT_VERSION
+}
+
+/// Constant-time byte-slice equality for secrets and token digests.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(x ^ y);
+    }
+    std::hint::black_box(diff) == 0
+}
+
 /// A paired phone, as the host lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
@@ -53,6 +75,8 @@ struct Stored {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DevicesData {
+    #[serde(default = "format_version")]
+    version: u32,
     host_id: ReplicaId,
     devices: Vec<Stored>,
     executed: ExecutedIntents,
@@ -86,6 +110,8 @@ pub(crate) struct Devices {
     list: Vec<Stored>,
     executed: ExecutedIntents,
     secret: Option<(PairingSecret, Instant)>,
+    /// Consecutive wrong pairing guesses against the currently open secret.
+    secret_failures: u32,
     /// How often the secret was opened, closed or used: a pairing put
     /// back opens its secret again only if this is as it left it.
     secret_turns: u64,
@@ -165,6 +191,7 @@ impl DevicesFile {
         let (path, data) = {
             let devices = self.lock();
             let data = DevicesData {
+                version: FORMAT_VERSION,
                 host_id: devices.host_id,
                 devices: devices.list.clone(),
                 executed: devices.executed.clone(),
@@ -184,9 +211,21 @@ impl Devices {
     ) -> Result<Self, DevicesError> {
         let path = dir.join(FILE);
         let data = match tokio::fs::read(&path).await {
-            Ok(bytes) => canonical::decode::<DevicesData>(&bytes)?,
+            Ok(bytes) => match canonical::decode::<DevicesData>(&bytes) {
+                Ok(data) => data,
+                Err(error) => {
+                    heiko_ai::files::backup_corrupt_async(&path, &error).await;
+                    DevicesData {
+                        version: FORMAT_VERSION,
+                        host_id: ReplicaId::random(),
+                        devices: Vec::new(),
+                        executed: ExecutedIntents::new(),
+                    }
+                }
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 DevicesData {
+                    version: FORMAT_VERSION,
                     host_id: ReplicaId::random(),
                     devices: Vec::new(),
                     executed: ExecutedIntents::new(),
@@ -200,6 +239,7 @@ impl Devices {
             list: data.devices,
             executed: data.executed,
             secret: None,
+            secret_failures: 0,
             secret_turns: 0,
             clock,
         })
@@ -226,18 +266,21 @@ impl Devices {
     pub(crate) fn open_secret(&mut self) -> PairingSecret {
         let secret = PairingSecret::random();
         self.secret = Some((secret.clone(), self.clock.instant()));
+        self.secret_failures = 0;
         self.secret_turns += 1;
         secret
     }
 
     pub(crate) fn close_secret(&mut self) {
         self.secret = None;
+        self.secret_failures = 0;
         self.secret_turns += 1;
     }
 
     /// Trades the open secret for a new device and its token, bound to the
     /// phone's stable `replica`, and what puts them back. The secret works
-    /// once. Like every change here, it is made in memory:
+    /// once and closes automatically after [`MAX_SECRET_FAILURES`] failed
+    /// guesses. Like every change here, it is made in memory:
     /// [`DevicesFile::save`] writes it.
     pub(crate) fn pair(
         &mut self,
@@ -245,15 +288,27 @@ impl Devices {
         name: &str,
         replica: ReplicaId,
     ) -> Result<(Device, String, Undo), Refusal> {
-        let open = self.secret.as_ref().is_some_and(|(open, at)| {
+        let live = self.secret.as_ref().is_some_and(|(_, at)| {
             self.clock.instant().saturating_duration_since(*at)
                 < SECRET_LIFETIME
-                && PairingSecret::typed(secret).as_ref() == Ok(open)
         });
-        if !open {
+        let matched = live
+            && self.secret.as_ref().is_some_and(|(open, _)| {
+                PairingSecret::typed(secret).is_ok_and(|typed| {
+                    ct_eq(typed.as_str().as_bytes(), open.as_str().as_bytes())
+                })
+            });
+        if !matched {
+            if live {
+                self.secret_failures += 1;
+                if self.secret_failures >= MAX_SECRET_FAILURES {
+                    self.close_secret();
+                }
+            }
             return Err(Refusal::BadSecret);
         }
         let open = self.secret.take();
+        self.secret_failures = 0;
         self.secret_turns += 1;
         let token = random_text(32);
         let now = heiko_ai::time::rfc3339(heiko_ai::time::now_seconds());
@@ -286,7 +341,8 @@ impl Devices {
     ) -> Option<(Device, Undo)> {
         let hash = digest(token);
         let stored = self.list.iter_mut().find(|stored| {
-            stored.token_sha256 == hash && stored.replica == replica
+            ct_eq(stored.token_sha256.as_bytes(), hash.as_bytes())
+                && stored.replica == replica
         })?;
         let last_seen = stored.device.last_seen.replace(
             heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()),
@@ -597,5 +653,62 @@ mod tests {
             );
             assert_eq!(devices.list().len(), paired.len());
         }
+    }
+
+    #[test]
+    fn secret_locks_out_after_max_failed_guesses() {
+        let dir = tempfile::tempdir().unwrap();
+        let file =
+            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
+                .unwrap();
+        let mut devices = file.lock();
+        let secret = devices.open_secret();
+        for _ in 0..(MAX_SECRET_FAILURES - 1) {
+            assert_eq!(
+                devices
+                    .pair("wrong-guess", "Bad", ReplicaId::random())
+                    .unwrap_err(),
+                Refusal::BadSecret
+            );
+            assert!(devices.secret.is_some());
+        }
+        // Final wrong guess closes the open secret.
+        assert_eq!(
+            devices
+                .pair("wrong-guess", "Bad", ReplicaId::random())
+                .unwrap_err(),
+            Refusal::BadSecret
+        );
+        assert!(devices.secret.is_none());
+        // Even the real secret is now rejected until a fresh one is opened.
+        assert_eq!(
+            devices
+                .pair(secret.as_str(), "Good", ReplicaId::random())
+                .unwrap_err(),
+            Refusal::BadSecret
+        );
+        // Opening a new secret resets the failure counter.
+        let fresh = devices.open_secret();
+        assert!(
+            devices
+                .pair(fresh.as_str(), "Good", ReplicaId::random())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn corrupt_phones_cbor_is_backed_up_and_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        std::fs::write(&path, b"corrupt-garbage").unwrap();
+        let loaded =
+            run(Devices::load(dir.path(), Arc::new(crate::SystemClock)))
+                .unwrap();
+        assert!(loaded.list().is_empty());
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read(dir.path().join(format!("{FILE}.corrupt"))).unwrap(),
+            b"corrupt-garbage"
+        );
     }
 }

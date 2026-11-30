@@ -23,10 +23,18 @@ use crate::wire::Up;
 /// File name of the persisted outbox + stable replica identity on a phone.
 pub const OUTBOX_FILE: &str = "outbox.cbor";
 
+const FORMAT_VERSION: u32 = 1;
+
+fn format_version() -> u32 {
+    FORMAT_VERSION
+}
+
 /// The phone's stable identity and requests the computer has not said it
 /// took.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Outbox {
+    #[serde(default = "format_version")]
+    version: u32,
     /// This phone's stable identity, kept across restarts and re-pairings.
     replica: ReplicaId,
     /// The computer (`host_id`) the pending requests belong to, if any.
@@ -41,6 +49,7 @@ impl Outbox {
     /// with a fresh random [`ReplicaId`].
     pub fn new(after: u64) -> Self {
         Self {
+            version: FORMAT_VERSION,
             replica: ReplicaId::random(),
             target_host: None,
             last: after,
@@ -51,6 +60,7 @@ impl Outbox {
     /// An empty outbox for `replica`, starting its counter at `1`.
     pub fn with_replica(replica: ReplicaId) -> Self {
         Self {
+            version: FORMAT_VERSION,
             replica,
             target_host: None,
             last: 0,
@@ -59,10 +69,17 @@ impl Outbox {
     }
 
     /// Loads an existing persisted outbox from `dir`, returning `None` if
-    /// absent or unreadable.
+    /// absent or unreadable (backing up corrupt files to `outbox.cbor.corrupt`).
     pub fn load_existing(dir: &Path) -> Option<Self> {
-        let bytes = std::fs::read(dir.join(OUTBOX_FILE)).ok()?;
-        canonical::decode(&bytes).ok()
+        let path = dir.join(OUTBOX_FILE);
+        let bytes = std::fs::read(&path).ok()?;
+        match canonical::decode(&bytes) {
+            Ok(outbox) => Some(outbox),
+            Err(error) => {
+                heiko_ai::files::backup_corrupt(&path, &error);
+                None
+            }
+        }
     }
 
     /// Loads the phone's durable outbox from `dir`, or creates and

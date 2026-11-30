@@ -298,6 +298,7 @@ impl Workspace {
         let mut synced = self.synced();
         synced.strip_for_phones();
         crate::class_b::PersistedReplica {
+            version: 1,
             hlc: self.hlc,
             synced,
             views: self.cached_views(),

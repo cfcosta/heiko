@@ -50,6 +50,30 @@ use heiko_ui_remote::{
     update::HostUpdate,
 };
 
+const USAGE: &str = "\
+usage: heiko [options]
+
+options:
+  -h, --help            show this help message and exit
+  -V, --version         print version and exit
+  --model <id>          default model id
+  --prompt <text>       start a run with this prompt on launch
+  --demo                replay the scripted demo session
+  --finished            open the demo session already finished
+  --open <screen>       open a demo screen or page:<plugin>/<page>
+  --phone               preview the phone layout in a 390x844 frame
+  --frame <w>x<h>       lay out at exact pixel dimensions (top-left)
+  --steps <n>           stop the demo script after n updates
+  --stress <n>          play demo stress workload for n rounds
+  --reduce-motion       disable looping motion and use plain fades";
+
+enum CliOutcome {
+    Run(Args),
+    Help,
+    Version,
+}
+
+#[derive(Debug, Default, PartialEq)]
 struct Args {
     demo: bool,
     finished: bool,
@@ -82,49 +106,234 @@ fn with_notices(
     ))
 }
 
-fn args() -> Args {
-    let args: Vec<String> = std::env::args().collect();
-    let flag = |name: &str| args.iter().any(|arg| arg == name);
-    let value = |name: &str| {
-        args.iter()
-            .position(|arg| arg == name)
-            .and_then(|at| args.get(at + 1))
-            .cloned()
+fn parse_frame(raw: &str) -> Result<(f32, f32), String> {
+    let Some((w, h)) = raw.split_once('x') else {
+        return Err(format!("invalid --frame '{raw}': expected <width>x<height>"));
     };
-    Args {
-        demo: flag("--demo"),
-        finished: flag("--finished"),
-        phone: flag("--phone"),
-        open: value("--open"),
-        prompt: value("--prompt"),
-        frame: value("--frame").and_then(|frame| {
-            let (w, h) = frame.split_once('x')?;
-            Some((w.parse().ok()?, h.parse().ok()?))
-        }),
-        steps: value("--steps").and_then(|steps| steps.parse().ok()),
-        stress: value("--stress").and_then(|rounds| rounds.parse().ok()),
-        model: value("--model"),
-        reduce_motion: flag("--reduce-motion"),
+    let w: f32 = w
+        .parse()
+        .map_err(|_| format!("invalid --frame width '{w}'"))?;
+    let h: f32 = h
+        .parse()
+        .map_err(|_| format!("invalid --frame height '{h}'"))?;
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return Err(format!(
+            "invalid --frame '{raw}': width and height must be positive"
+        ));
+    }
+    Ok((w, h))
+}
+
+fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
+    let mut parsed = Args::default();
+    let mut i = 0;
+    while i < raw.len() {
+        let arg = raw[i].as_str();
+        let next = |flag: &str, idx: &mut usize| -> Result<String, String> {
+            *idx += 1;
+            raw.get(*idx)
+                .cloned()
+                .ok_or_else(|| format!("{flag} requires a value"))
+        };
+        match arg {
+            "-h" | "--help" => return Ok(CliOutcome::Help),
+            "-V" | "--version" => return Ok(CliOutcome::Version),
+            "--demo" => parsed.demo = true,
+            "--finished" => parsed.finished = true,
+            "--phone" => parsed.phone = true,
+            "--reduce-motion" => parsed.reduce_motion = true,
+            "--open" => parsed.open = Some(next("--open", &mut i)?),
+            "--prompt" => parsed.prompt = Some(next("--prompt", &mut i)?),
+            "--model" => parsed.model = Some(next("--model", &mut i)?),
+            "--frame" => {
+                let val = next("--frame", &mut i)?;
+                parsed.frame = Some(parse_frame(&val)?);
+            }
+            "--steps" => {
+                let val = next("--steps", &mut i)?;
+                let n = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --steps '{val}'"))?;
+                parsed.steps = Some(n);
+            }
+            "--stress" => {
+                let val = next("--stress", &mut i)?;
+                let n = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --stress '{val}'"))?;
+                parsed.stress = Some(n);
+            }
+            other => {
+                return Err(format!(
+                    "unknown argument '{other}' (run `heiko --help` for usage)"
+                ));
+            }
+        }
+        i += 1;
+    }
+    Ok(CliOutcome::Run(parsed))
+}
+
+/// Ensures `dir` exists with owner-only (`0700`) permissions on Unix.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    if dir.as_os_str().is_empty() || dir.is_dir() {
+        return Ok(());
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Installs a panic hook that appends crash details to `data_dir/crash.log`
+/// (owner-only) in addition to printing to stderr.
+fn install_panic_hook(data_dir: std::path::PathBuf) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write as _;
+        if create_private_dir(&data_dir).is_ok() {
+            let log_path = data_dir.join("crash.log");
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).append(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            if let Ok(mut file) = opts.open(&log_path) {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let location = info
+                    .location()
+                    .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .unwrap_or_else(|| "<unknown>".into());
+                let payload = info
+                    .payload()
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| {
+                        info.payload()
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                    })
+                    .unwrap_or("<non-string panic payload>");
+                let bt = std::backtrace::Backtrace::capture();
+                let _ = writeln!(
+                    file,
+                    "[{secs}] heiko {} panic at {location}: {payload}\n{bt}\n",
+                    env!("CARGO_PKG_VERSION")
+                );
+            }
+        }
+        default(info);
+    }));
+}
+
+/// Acquires an exclusive non-blocking lock on `data_dir/heiko.lock` so two
+/// live desktop instances cannot race on SQLite, `repos.json`, or `crdt.cbor`.
+fn acquire_instance_lock(
+    data_dir: &std::path::Path,
+) -> Result<std::fs::File, String> {
+    create_private_dir(data_dir).map_err(|error| {
+        format!(
+            "cannot create data directory {}: {error}",
+            data_dir.display()
+        )
+    })?;
+    let lock_path = data_dir.join("heiko.lock");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let file = opts.open(&lock_path).map_err(|error| {
+        format!("cannot open lock file {}: {error}", lock_path.display())
+    })?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(format!(
+            "heiko is already running (lock held on {})",
+            lock_path.display()
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(format!(
+            "cannot lock {}: {error}",
+            lock_path.display()
+        )),
     }
 }
 
 fn main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match parse_args(&raw_args) {
+        Ok(CliOutcome::Help) => {
+            println!("{USAGE}");
+            return;
+        }
+        Ok(CliOutcome::Version) => {
+            println!("heiko {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Ok(CliOutcome::Run(args)) => args,
+        Err(error) => {
+            eprintln!("heiko: {error}");
+            std::process::exit(2);
+        }
+    };
+
+    let data_dir = match HostConfig::try_data_dir() {
+        Ok(dir) => dir,
+        Err(error) if args.demo => {
+            eprintln!("heiko: warning: {error}");
+            HostConfig::data_dir()
+        }
+        Err(error) => {
+            eprintln!("heiko: {error}");
+            std::process::exit(1);
+        }
+    };
+    install_panic_hook(data_dir.clone());
+
+    let credentials = match Credentials::try_default_dir() {
+        Ok(creds) => creds,
+        Err(error) if args.demo => {
+            eprintln!("heiko: warning: {error}");
+            Credentials::default_dir()
+        }
+        Err(error) => {
+            eprintln!("heiko: {error}");
+            std::process::exit(1);
+        }
+    };
+    if !args.demo {
+        let _ = create_private_dir(&credentials.dir);
+    }
+
+    // Hold an exclusive single-instance lock in live mode (skipped for demo
+    // and fixed-frame screenshot captures so headless scripts never clash).
+    let _instance_lock = if !args.demo && args.frame.is_none() {
+        match acquire_instance_lock(&data_dir) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                eprintln!("heiko: {error}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
     // Every plugin's host half, the Luau ones included (ADR 0030).
     heiko::install();
     // A plugin's tests, run as it is installed, take half the cores: the
     // window and its runs keep the rest.
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
-    let args = args();
-    let credentials = Credentials::default_dir();
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let config = HostConfig {
         model: args.model.clone(),
         credentials: credentials.clone(),
-        store: HostConfig::default_store(),
-        repos: HostConfig::default_repos(),
-        settings: HostConfig::default_settings(),
-        repo_list: HostConfig::default_repo_list(),
+        store: data_dir.join("runs.db"),
+        repos: data_dir.join("repos"),
+        settings: credentials.dir.join("models.json"),
+        repo_list: data_dir.join("repos.json"),
         home: home.clone(),
         services: heiko::app_services(home.as_deref()),
     };
@@ -432,4 +641,63 @@ pub async fn desktop_animations() -> Option<bool> {
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 pub async fn desktop_animations() -> Option<bool> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vec(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn cli_help_and_version_and_validation() {
+        assert!(matches!(parse_args(&vec(&["--help"])), Ok(CliOutcome::Help)));
+        assert!(matches!(parse_args(&vec(&["-h"])), Ok(CliOutcome::Help)));
+        assert!(matches!(
+            parse_args(&vec(&["--version"])),
+            Ok(CliOutcome::Version)
+        ));
+        assert!(matches!(parse_args(&vec(&["-V"])), Ok(CliOutcome::Version)));
+
+        let Ok(CliOutcome::Run(parsed)) = parse_args(&vec(&[
+            "--demo",
+            "--frame",
+            "800x600",
+            "--steps",
+            "12",
+            "--reduce-motion",
+        ])) else {
+            panic!("expected valid CLI run args");
+        };
+        assert!(parsed.demo);
+        assert_eq!(parsed.frame, Some((800.0, 600.0)));
+        assert_eq!(parsed.steps, Some(12));
+        assert!(parsed.reduce_motion);
+
+        assert!(parse_args(&vec(&["--bogus"])).is_err());
+        assert!(parse_args(&vec(&["--frame", "not-a-size"])).is_err());
+        assert!(parse_args(&vec(&["--frame", "0x600"])).is_err());
+        assert!(parse_args(&vec(&["--steps", "abc"])).is_err());
+        assert!(parse_args(&vec(&["--model"])).is_err());
+    }
+
+    #[test]
+    fn instance_lock_prevents_second_concurrent_instance() {
+        let dir = std::env::temp_dir().join(format!(
+            "heiko-lock-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = acquire_instance_lock(&dir).expect("first lock succeeds");
+        let second = acquire_instance_lock(&dir);
+        assert!(second.is_err(), "second lock must fail while first is held");
+        assert!(second.unwrap_err().contains("already running"));
+        drop(first);
+        let third =
+            acquire_instance_lock(&dir).expect("lock succeeds after release");
+        drop(third);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

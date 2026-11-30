@@ -97,7 +97,7 @@ pub(crate) async fn write_atomic(
 ) -> anyhow::Result<()> {
     use tokio::io::AsyncWriteExt as _;
     if let Some(dir) = path.parent() {
-        tokio::fs::create_dir_all(dir).await?;
+        heiko_ai::files::create_private_dir_async(dir).await?;
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
@@ -449,7 +449,7 @@ impl Host {
             .thread_name("heiko-host")
             .build()?;
         if let Some(parent) = config.store.parent() {
-            std::fs::create_dir_all(parent)?;
+            heiko_ai::files::create_private_dir(parent)?;
         }
         // What fills `heiko.store` opens it, as the person picked.
         let store = runtime.block_on(async {
