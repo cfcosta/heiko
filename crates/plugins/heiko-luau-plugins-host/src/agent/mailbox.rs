@@ -393,6 +393,90 @@ impl Inner {
             .await
             .map_err(|error| format!("the plugin's VM stopped: {error}"))??
         };
+        self.finish_mailbox(active, actor, model, replay, state, ctx)
+            .await
+    }
+
+    /// Pre-constructs missing `Actor` VMs for `actives` concurrently outside
+    /// `shared`'s lock so cold run startup runs Luau VM initialization across
+    /// worker threads instead of serially under the run-state mutex.
+    pub(super) async fn warm_mailboxes(
+        &self,
+        actives: &[Active],
+        shared: &tokio::sync::Mutex<RunState>,
+        ctx: &PluginCtx,
+    ) {
+        let to_build: Vec<(Active, Value)> = {
+            let state = shared.lock().await;
+            actives
+                .iter()
+                .filter_map(|active| {
+                    let name = &active.loaded.declaration.name;
+                    let hooks = &active.loaded.declaration.hooks;
+                    if self.off(&state, name)
+                        || (!hooks.view && !hooks.start)
+                        || state.mailboxes.contains_key(name)
+                        || state.journals.contains_key(name)
+                    {
+                        return None;
+                    }
+                    let model = state
+                        .models
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    Some((active.clone(), model))
+                })
+                .collect()
+        };
+        if to_build.is_empty() {
+            return;
+        }
+        let built = futures_util::future::join_all(to_build.into_iter().map(
+            |(active, model)| async move {
+                let modules = active.loaded.modules.clone();
+                let name = active.loaded.declaration.name.clone();
+                let built_model = model.clone();
+                let actor = tokio::task::spawn_blocking(move || {
+                    Actor::new(&modules, "plugin", &built_model)
+                        .map(|actor| actor.named(&name))
+                })
+                .await
+                .map_err(|error| format!("the plugin's VM stopped: {error}"))
+                .and_then(|res| res);
+                (active, model, actor)
+            },
+        ))
+        .await;
+        let mut state = shared.lock().await;
+        for (active, model, actor) in built {
+            let Ok(actor) = actor else {
+                // Leave failed plugins out so the subsequent deterministic
+                // hook path surfaces and counts the error in order.
+                continue;
+            };
+            let name = &active.loaded.declaration.name;
+            if state.mailboxes.contains_key(name)
+                || state.journals.contains_key(name)
+            {
+                continue;
+            }
+            let _ = self
+                .finish_mailbox(&active, actor, model, None, &mut state, ctx)
+                .await;
+        }
+    }
+
+    async fn finish_mailbox(
+        &self,
+        active: &Active,
+        actor: Actor,
+        model: Value,
+        replay: Option<heiko_luau_plugins::Journal>,
+        state: &mut RunState,
+        ctx: &PluginCtx,
+    ) -> Result<Arc<Mailbox>, String> {
+        let name = active.loaded.declaration.name.clone();
         let keep = Arc::new(RunKeep {
             ctx: ctx.clone(),
             plugin: name.clone(),
@@ -400,7 +484,7 @@ impl Inner {
             last_views: state.last_views.clone(),
             digest: active.loaded.digest.clone(),
             journal: std::sync::Mutex::new(JournalKept {
-                quiet: model.clone(),
+                quiet: model,
                 open: replay.is_some(),
                 pending: Vec::new(),
             }),
@@ -506,6 +590,72 @@ impl Inner {
             return None;
         }
         Some(outcome.value)
+    }
+
+    /// Draws initial views for all `actives` concurrently while preserving
+    /// deterministic plugin order for failure handling and emitted records.
+    pub(super) async fn draw_initial_views(
+        &self,
+        actives: &[Active],
+        shared: &tokio::sync::Mutex<RunState>,
+        ctx: &PluginCtx,
+    ) -> Vec<Value> {
+        let (prepared, last_views) = {
+            let mut state = shared.lock().await;
+            let last_views = state.last_views.clone();
+            let mut prepared = Vec::with_capacity(actives.len());
+            for active in actives {
+                let name = active.loaded.declaration.name.clone();
+                state
+                    .drawn
+                    .insert(name.clone(), active.loaded.digest.clone());
+                if self.off(&state, &name)
+                    || !active.loaded.declaration.hooks.view
+                {
+                    continue;
+                }
+                if let Some(ready) = self
+                    .ready_hook(
+                        active,
+                        &Hook::View,
+                        Value::Null,
+                        &mut state,
+                        ctx,
+                        Arc::new(NoReach),
+                        None,
+                    )
+                    .await
+                {
+                    prepared.push((active, ready));
+                }
+            }
+            (prepared, last_views)
+        };
+        let outcomes = futures_util::future::join_all(prepared.into_iter().map(
+            |(active, ready)| async move {
+                let outcome = ready.run(active, &Hook::View).await;
+                (active, outcome)
+            },
+        ))
+        .await;
+        let mut records = Vec::new();
+        let mut state = shared.lock().await;
+        for (active, outcome) in outcomes {
+            let Some(view) = self
+                .apply(active, &Hook::View, outcome, &mut state, ctx)
+                .await
+            else {
+                continue;
+            };
+            let name = active.loaded.declaration.name.clone();
+            if should_publish_view(&last_views, &name, &view) {
+                records.push(record_body(
+                    &Record::View { plugin: name, view },
+                    None,
+                ));
+            }
+        }
+        records
     }
 
     /// Draws `active`'s view from its state, returning a serialized record

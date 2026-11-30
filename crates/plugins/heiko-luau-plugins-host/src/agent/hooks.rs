@@ -397,16 +397,12 @@ impl Plugin for LuauPlugins {
             let mut state = shared.lock().await;
             inherit(plan, &mut state);
         }
-        let mut initial_views = Vec::new();
-        for active in self.0.active().iter() {
-            if let Some(body) = self
-                .0
-                .draw_record_unlocked(active, &shared, ctx, None)
-                .await
-            {
-                initial_views.push(body);
-            }
-        }
+        let actives = self.0.active();
+        self.0.warm_mailboxes(&actives, &shared, ctx).await;
+        let initial_views = self
+            .0
+            .draw_initial_views(&actives, &shared, ctx)
+            .await;
         ctx.publish_all(&initial_views).await;
         // What each plugin adds to what the run starts with; the
         // ones after it see it.
