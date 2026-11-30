@@ -11,9 +11,6 @@ return heiko.plugin {
 			return nil
 		end
 		first = string.gsub(first, "^%l", string.upper)
-		if #first > 36 then
-			first = string.sub(first, 1, 35) .. "…"
-		end
-		return first
+		return heiko.text.cut(first, 36)
 	end,
 }

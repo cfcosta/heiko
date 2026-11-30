@@ -44,9 +44,7 @@ local FAMILIES = { "sol", "luna", "astra", "terra" }
 -- The efforts the settings offer; `auto` leaves it to the model.
 local EFFORTS = { "auto", "low", "medium", "high" }
 
-local function now_ms(env)
-	return env.now.ms or env.now.unix * 1000
-end
+local now_ms = heiko.now_ms
 
 local function log(model, entry)
 	model.log = model.log or {}
@@ -95,18 +93,7 @@ end
 
 -- `value` with JSON's nulls gone, in it and in the tables it holds: an
 -- argument given as null is one not given.
-local function without_nulls(value)
-	if type(value) ~= "table" then
-		return value
-	end
-	local out = {}
-	for key, item in pairs(value) do
-		if item ~= json.null then
-			out[key] = without_nulls(item)
-		end
-	end
-	return out
-end
+local without_nulls = heiko.values.strip_nulls
 
 -- A tool's call, the saves made in a memory request kept as `Saved` was:
 -- `{ tool, details, error }` each. A memory request's tools are called

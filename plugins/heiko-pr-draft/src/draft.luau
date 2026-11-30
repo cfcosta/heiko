@@ -6,26 +6,16 @@ local M = {}
 
 local MAX_TITLE_CHARS = 72
 
-local function trim_end(text: string): string
-	return (string.gsub(text, "[ \t\n\r\v\f]+$", ""))
-end
-
-local function first_line(text: string): string
-	local nl = string.find(text, "\n", 1, true)
-	local line = if nl then string.sub(text, 1, nl - 1) else text
-	return (string.gsub(line, "\r$", ""))
-end
-
 -- A pull request's title from the run's prompt: its first line, up to 72
 -- characters total (71 + `…` when cut), no trailing periods, and an upper-case
 -- ASCII first letter (default `"Changes from heiko"` when empty).
 function M.pr_title(prompt: string): string
-	local line = heiko.text.trim(first_line(prompt))
+	local line = heiko.text.trim(heiko.text.first_line(prompt))
 	local _, truncated = heiko.text.prefix(line, MAX_TITLE_CHARS)
 	local title = line
 	if truncated then
 		local head = heiko.text.prefix(line, MAX_TITLE_CHARS - 1)
-		title = trim_end(head) .. "…"
+		title = heiko.text.trim_end(head) .. "…"
 	end
 	title = (string.gsub(title, "%.+$", ""))
 	if title == "" then

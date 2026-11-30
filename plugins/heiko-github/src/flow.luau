@@ -33,7 +33,7 @@ flow.machine = heiko.machine({
 	initial = { state = "idle" },
 	effects = { "poll", "check_token" },
 	on = {
-		start = { idle = starting, failed = starting, waiting = starting, checking = starting },
+		start = { ["idle|failed|waiting|checking"] = starting },
 		started = {
 			starting = function(_, e)
 				local interval = math.max(e.interval, 1)
@@ -91,7 +91,7 @@ flow.machine = heiko.machine({
 				return { state = "failed", error = e.error }
 			end,
 		},
-		token = { idle = check, failed = check, checking = check },
+		token = { ["idle|failed|checking"] = check },
 		checked = {
 			checking = function(_, e)
 				if e.ok then
@@ -100,7 +100,7 @@ flow.machine = heiko.machine({
 				return { state = "failed", error = e.error }
 			end,
 		},
-		sign_out = { idle = gone, starting = gone, waiting = gone, checking = gone, failed = gone },
+		sign_out = { ["*"] = gone },
 	},
 })
 

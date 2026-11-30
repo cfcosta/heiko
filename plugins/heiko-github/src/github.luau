@@ -5,11 +5,6 @@
 local heiko = require("heiko")
 local endpoints = require("endpoints")
 
--- One request to GitHub, awaited: what it answers, or an error.
-local function request(r)
-	return heiko.await(heiko.cmd.http.request(r))
-end
-
 local github = {}
 
 -- The secret the sign-in's token is kept in.
@@ -61,7 +56,7 @@ end
 -- A form posted to GitHub's web, as its OAuth takes one: the JSON it
 -- answers. `keep` saves a field of it as a secret, past the plugin.
 local function post_form(path, fields, keep)
-	local ok, answer = pcall(request, {
+	local answer, err = heiko.http.request({
 		method = "POST",
 		url = endpoints.web .. path,
 		headers = {
@@ -71,8 +66,8 @@ local function post_form(path, fields, keep)
 		body = form(fields),
 		keep = keep,
 	})
-	if not ok then
-		error("Cannot reach GitHub: " .. tostring(answer), 0)
+	if answer == nil then
+		error("Cannot reach GitHub: " .. tostring(err), 0)
 	end
 	if type(answer.json) ~= "table" then
 		error("GitHub answered oddly: " .. tostring(answer.body), 0)
@@ -91,14 +86,14 @@ local function api(method, path, body)
 	if body ~= nil then
 		headers["content-type"] = "application/json"
 	end
-	local ok, answer = pcall(request, {
+	local answer, err = heiko.http.request({
 		method = method,
 		url = endpoints.api .. path,
 		headers = headers,
 		body = body and json.encode(body) or nil,
 	})
-	if not ok then
-		error("Cannot reach GitHub: " .. tostring(answer), 0)
+	if answer == nil then
+		error("Cannot reach GitHub: " .. tostring(err), 0)
 	end
 	return answer.status, answer.json
 end

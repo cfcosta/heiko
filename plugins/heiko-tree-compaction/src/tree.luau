@@ -145,13 +145,7 @@ function tree.label(node)
 end
 
 -- A shallow copy of `list`: `table.clone` refuses an array's metatable.
-function tree.copy(list)
-	local out = {}
-	for key, value in pairs(list) do
-		out[key] = value
-	end
-	return out
-end
+tree.copy = heiko.values.shallow_copy
 
 local function same(a, b)
 	return a.level == b.level and a.index == b.index

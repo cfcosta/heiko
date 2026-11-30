@@ -462,20 +462,7 @@ local function null(value)
 end
 
 -- A table read from JSON with its nulls nil, all the way down.
-local function plain(value)
-	if value == json.null then
-		return nil
-	end
-	if type(value) ~= "table" then
-		return value
-	end
-	-- Arrays stay arrays: their metatable is not one to set.
-	local out = getmetatable(value) == getmetatable(array({})) and array({}) or {}
-	for key, each in pairs(value) do
-		out[key] = plain(each)
-	end
-	return out
-end
+local plain = heiko.values.strip_nulls
 
 -- The JSON file `name` in the import's folder, or nil.
 local function load(env, name)

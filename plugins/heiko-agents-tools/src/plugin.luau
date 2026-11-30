@@ -5,13 +5,6 @@
 local heiko = require("heiko")
 local cmd = heiko.cmd
 
-local function first_line(text)
-	if type(text) ~= "string" then
-		return ""
-	end
-	return string.match(text, "^([^\r\n]*)") or ""
-end
-
 local function require_string(args, key)
 	local val = heiko.values.opt(args and args[key])
 	if type(val) ~= "string" then
@@ -27,7 +20,7 @@ return heiko.plugin({
 	-- Reads what woke the run so `agent_send` advances the hop count;
 	-- preserves fail-closed errors if `heiko.agent-policy` is unavailable.
 	start = function(input, model)
-		local ok, res = pcall(heiko.await, cmd.agents.hops_of(input and input.input or ""))
+		local ok, res = heiko.try(cmd.agents.hops_of(input and input.input or ""))
 		if ok and type(res) == "table" and type(res.hops) == "number" then
 			model.hops = res.hops
 			model.hops_err = nil
@@ -282,7 +275,7 @@ return heiko.plugin({
 							.. " · next "
 							.. tostring(item.next_local)
 							.. " · "
-							.. first_line(item.note)
+							.. heiko.text.first_line(item.note)
 					)
 				end
 				return table.concat(lines, "\n")

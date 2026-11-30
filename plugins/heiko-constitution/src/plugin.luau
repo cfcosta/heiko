@@ -226,7 +226,7 @@ end
 
 -- A note's title, in the display face; `ink` is the color it asks for.
 local function note_title(text, ink)
-	return ui.title(text, nil, ink)
+	return ui.title(text, { tone = ink })
 end
 
 -- One of its notes: a check the decider could not answer, or an answer held

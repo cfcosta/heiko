@@ -44,7 +44,7 @@ return heiko.plugin {
 	-- `view` draws a frozen copy of the model.
 	view = function(model)
 		if model.rewrites then
-			return { status = heiko.ui.status("trimmed", tostring(model.rewrites) .. " times") }
+			return { status = heiko.ui.status("trimmed", heiko.count.plural(model.rewrites, "time")) }
 		end
 		return {}
 	end,

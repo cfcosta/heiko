@@ -36,14 +36,7 @@ goal.KEEP_GOING = "Keep going toward the goal."
 goal.CLEARED = "The goal is cleared."
 
 -- `text` from its first character that is not white space.
-local function trim_start(text)
-	for at, c in utf8.codes(text) do
-		if not heiko.text.is_space(c) then
-			return string.sub(text, at)
-		end
-	end
-	return ""
-end
+local trim_start = heiko.text.trim_start
 
 -- The first word of `text`, up to white space, and what follows it, its
 -- leading white space gone.
@@ -338,7 +331,7 @@ goal.machine = heiko.machine({
 			end,
 		},
 		extend = {
-			active = function(g, e)
+			["active|paused|met|stopped"] = function(g, e)
 				local extra = { max_continuations = math.max(g.continuations, g.max_continuations) + e.by }
 				if e.budget ~= nil then
 					extra.budget = math.max(g.spent, g.budget) + e.budget
@@ -357,9 +350,6 @@ goal.machine = heiko.machine({
 		},
 	},
 })
-for _, from in ipairs({ "paused", "met", "stopped" }) do
-	goal.machine.on.extend[from] = goal.machine.on.extend.active
-end
 
 -- Sets the conversation's goal, anew: the tokens it spends count from
 -- now.

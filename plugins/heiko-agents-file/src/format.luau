@@ -13,19 +13,14 @@ function M.cut_utf8(text: string, limit: number): (string, boolean)
 	return heiko.text.cut_bytes(text, limit)
 end
 
--- Trims trailing ASCII whitespace, matching Rust's `trim_end` on ASCII.
-local function trim_end(text: string): string
-	return (string.gsub(text, "[ \t\n\r\v\f]+$", ""))
-end
-
 -- Builds the instructions section for `text` read from `AGENTS.md`, cutting
 -- at `limit` (default `M.LIMIT`) on a UTF-8 character boundary with a note
 -- when longer. Returns `nil` when `text` is blank.
 function M.section(text: string, limit: number?): string?
 	local cap = limit or M.LIMIT
 	local kept, cut = M.cut_utf8(text, cap)
-	local body = trim_end(kept)
-	if heiko.text.trim(body) == "" then
+	local body = heiko.text.trim_end(kept)
+	if heiko.text.blank(body) then
 		return nil
 	end
 	local out = M.HEADING

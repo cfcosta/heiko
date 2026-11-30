@@ -54,47 +54,17 @@ local HEAD_BYTES = 64 * 1024
 -- Text ---------------------------------------------------------------
 
 -- `text` without white space at its start.
-local function trim_start(text)
-	for at, code in utf8.codes(text) do
-		if not heiko.text.is_space(code) then
-			return string.sub(text, at)
-		end
-	end
-	return ""
-end
+local trim_start = heiko.text.trim_start
 
 -- Whether `text` starts with `prefix`.
-local function starts(text, prefix)
-	return string.sub(text, 1, #prefix) == prefix
-end
+local starts = heiko.text.starts_with
 
 -- Whether `text` ends with `suffix`.
-local function ends(text, suffix)
-	return suffix == "" or string.sub(text, -#suffix) == suffix
-end
+local ends = heiko.text.ends_with
 
 -- The lines of `text` as Rust's `str::lines` gives them: split at `\n`,
 -- a `\r` before it dropped, no empty line after a last `\n`.
-function read.lines(text)
-	local out = {}
-	local at = 1
-	while at <= #text do
-		local stop = string.find(text, "\n", at, true)
-		local line
-		if stop == nil then
-			line = string.sub(text, at)
-			at = #text + 1
-		else
-			line = string.sub(text, at, stop - 1)
-			at = stop + 1
-		end
-		if string.sub(line, -1) == "\r" then
-			line = string.sub(line, 1, -2)
-		end
-		table.insert(out, line)
-	end
-	return out
-end
+read.lines = heiko.text.lines
 
 -- Whether `a` sorts before `b` byte by byte, as Rust compares strings.
 local function bytes_less(a, b)
@@ -249,11 +219,8 @@ function read.chunks(text, max)
 	local out = {}
 	local rest = text
 	while #rest > max do
-		local cut = max
-		while cut > 0 and cut < #rest and bit32.band(string.byte(rest, cut + 1), 0xC0) == 0x80 do
-			cut -= 1
-		end
-		local window = string.sub(rest, 1, cut)
+		local window = (heiko.text.cut_bytes(rest, max))
+		local cut = #window
 		local entry = nil
 		local from = 1
 		while true do

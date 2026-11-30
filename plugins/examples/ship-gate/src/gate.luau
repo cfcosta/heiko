@@ -22,7 +22,7 @@ gate.machine = heiko.machine({
 	-- By event, then by the state it leaves. An event a state has no arm
 	-- for changes nothing: a click on a stale button, a second answer.
 	on = {
-		ask = { idle = asked, waiting = asked, approved = asked, refused = asked },
+		ask = { ["*"] = asked },
 		approve = {
 			waiting = function(s)
 				return { state = "approved", change = s.change }

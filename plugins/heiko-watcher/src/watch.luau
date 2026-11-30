@@ -253,9 +253,7 @@ local function field(line, key)
 	return heiko.text.trim(string.sub(line, at + 1))
 end
 
-local function starts(text, prefix)
-	return string.sub(text, 1, #prefix) == prefix
-end
+local starts = heiko.text.starts_with
 
 -- Why a reply could not be used, as each refusal says it.
 watch.UNREADABLE = {

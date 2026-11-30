@@ -35,7 +35,7 @@ return heiko.plugin {
 	},
 	view = function(model)
 		if model.counted then
-			return { status = ui.status("counted", tostring(model.counted) .. " files") }
+			return { status = ui.status("counted", heiko.count.plural(model.counted, "file")) }
 		end
 		return {}
 	end,

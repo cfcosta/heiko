@@ -17,9 +17,7 @@ local wake = require("wake")
 local cmd = heiko.cmd
 
 -- The host's local time of `at`.
-local function local_time(at)
-	return heiko.await(cmd.time["local"](at))
-end
+local local_time = heiko.time.format
 
 -- What the chat `run` has waiting, soonest first, from `store`.
 local function waiting(store, run)
@@ -40,7 +38,7 @@ local function refresh(model, env, woken)
 	end
 	local list = array({})
 	for _, one in ipairs(waiting(heiko.store, env.run.id)) do
-		if not (gone[one.name] and one.at <= env.now.unix) then
+		if not (gone[one.name] and one.at <= heiko.now(env)) then
 			table.insert(list, one)
 		end
 	end
@@ -49,17 +47,17 @@ end
 
 -- `at` when the model gave `in` or `on`, or why not.
 local function when(args, env)
-	local now = env.now.unix
+	local now = heiko.now(env)
 	local after = heiko.values.opt(args["in"])
 	local on = heiko.values.opt(args.on)
 	if after ~= nil and on == nil then
-		local seconds = heiko.await(cmd.time.duration(after))
+		local seconds = heiko.time.duration(after)
 		if seconds == nil then
 			error("`" .. tostring(after) .. '` is not a duration, like "2h"', 0)
 		end
 		return now + seconds
 	elseif on ~= nil and after == nil then
-		local at = heiko.await(cmd.time.parse(on))
+		local at = heiko.time.parse(on)
 		if at == nil then
 			error(
 				"`"
@@ -254,7 +252,7 @@ local function wake_due(store, now, model)
 		for _, one in ipairs(list) do
 			table.insert(woken, { name = one.name, due = local_time(one.at), note = one.note })
 		end
-		local ok, answer = pcall(heiko.await, cmd.chats.wake(run, wake.message(woken)))
+		local ok, answer = heiko.try(cmd.chats.wake(run, wake.message(woken)))
 		model.retry = model.retry or {}
 		if not ok then
 			heiko.log("could not wake " .. run .. ": " .. tostring(answer))

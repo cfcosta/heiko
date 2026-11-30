@@ -18,7 +18,7 @@ return heiko.plugin({
 	uses = { files = { "workspace" } },
 
 	start = function()
-		local ok, text = pcall(heiko.await, cmd.files.read(format.FILE, {
+		local ok, text = heiko.try(cmd.files.read(format.FILE, {
 			limit = READ_LIMIT,
 			lossy = true,
 		}))

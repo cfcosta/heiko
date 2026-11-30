@@ -29,14 +29,7 @@ function state.string(text)
 end
 
 -- Whether `text` is empty or white space alone.
-function state.blank(text)
-	for _, c in utf8.codes(text) do
-		if not heiko.text.is_space(c) then
-			return false
-		end
-	end
-	return true
-end
+state.blank = heiko.text.blank
 
 -- A JSON object's text from `fields`, each `{ key, text }` with `text`
 -- its value's JSON, in order.

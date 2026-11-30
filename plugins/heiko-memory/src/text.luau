@@ -77,25 +77,10 @@ function M.words(text)
 end
 
 -- `text` without white space at its end.
-function M.trim_end(text)
-	local after = 1
-	for at, code in utf8.codes(text) do
-		if not is_space(code) then
-			after = at + #utf8.char(code)
-		end
-	end
-	return string.sub(text, 1, after - 1)
-end
+M.trim_end = heiko.text.trim_end
 
 -- Whether `text` is only white space, or empty.
-function M.blank(text)
-	for _, code in utf8.codes(text) do
-		if not is_space(code) then
-			return false
-		end
-	end
-	return true
-end
+M.blank = heiko.text.blank
 
 -- The lines of `text`, as `str::lines` gives them: split at `\n`, a
 -- `\r` before it dropped, and no empty line after a last `\n`; a `\r`

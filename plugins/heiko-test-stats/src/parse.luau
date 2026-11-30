@@ -1,11 +1,11 @@
 -- Language-neutral test summary parser for command output.
 -- Supports nextest, cargo test, pytest, vitest/jest, and go test.
+local heiko = require("heiko")
+
 local M = {}
 
 -- Strip ANSI SGR escape sequences so colored summaries parse uniformly.
-function M.strip_ansi(s)
-	return (string.gsub(s, "\27%[[0-9;]*[A-Za-z]", ""))
-end
+M.strip_ansi = heiko.text.strip_ansi
 
 local function parse_nextest(line)
 	local before, after = string.match(line, "^(.-)%s+tests run:%s+(.*)$")
@@ -68,10 +68,7 @@ function M.parse(text)
 		return nil
 	end
 	local clean = M.strip_ansi(text)
-	local lines = {}
-	for line in string.gmatch(clean .. "\n", "(.-)\r?\n") do
-		table.insert(lines, line)
-	end
+	local lines = heiko.text.lines(clean)
 	for i = #lines, 1, -1 do
 		local line = lines[i]
 		local found = parse_nextest(line)

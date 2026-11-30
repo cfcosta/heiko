@@ -37,11 +37,7 @@ local MAX_DIGITS_FOR_UNIT = {
 	d = "106751991167300",
 }
 
-local function trim(text: string): string
-	local s = string.gsub(text, "^[ \t\n\r\v\f]+", "")
-	s = string.gsub(s, "[ \t\n\r\v\f]+$", "")
-	return s
-end
+local trim = heiko.text.trim
 
 local function digits_le(a: string, b: string): boolean
 	if #a ~= #b then

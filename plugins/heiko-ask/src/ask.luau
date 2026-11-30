@@ -81,7 +81,7 @@ end
 
 -- Whether `value` is there: JSON's null is not.
 local function present(value)
-	return value ~= nil and value ~= json.null
+	return heiko.values.opt(value) ~= nil
 end
 
 -- Why the questions cannot be asked, if they cannot: the model reads it
@@ -333,14 +333,7 @@ local function other_row(questions, i)
 	return #questions.questions[i + 1].options
 end
 
-local function has(list, value)
-	for _, item in ipairs(list) do
-		if item == value then
-			return true
-		end
-	end
-	return false
-end
+local has = heiko.values.contains
 
 -- Whether question `i` (from 0) has an answer.
 function ask.answered(draft, i)
