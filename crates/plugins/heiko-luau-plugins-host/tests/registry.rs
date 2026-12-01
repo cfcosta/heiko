@@ -1672,6 +1672,89 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     assert_eq!(names, ["shipped", "greet"]);
 }
 
+/// Built-in plugins listed in `default_disabled` start disabled on a
+/// fresh install, can be enabled persistently, and stay disabled when
+/// another plugin is toggled before `disabled.json` exists.
+#[test]
+fn default_disabled_built_ins_seed_fresh_install_and_persist_toggles() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let allowed = home.path().join("allowed.json");
+    let make_plugin = |name: &str| {
+        let files = Files {
+            manifest: Manifest::parse(&Manifest::text(name, "Built-in."))
+                .unwrap(),
+            source: TOOL_ONLY.into(),
+            ..Files::named(name)
+        };
+        block_on_io(load(name, files)).unwrap()
+    };
+    let defaults: std::collections::BTreeSet<String> =
+        ["opt_a".to_owned(), "opt_b".to_owned()]
+            .into_iter()
+            .collect();
+    let make_registry = || {
+        Registry::at(root.clone(), allowed.clone(), || {})
+            .with_built_in(vec![
+                make_plugin("core"),
+                make_plugin("opt_a"),
+                make_plugin("opt_b"),
+            ])
+            .with_default_disabled(defaults.clone())
+    };
+
+    // Fresh install (no disabled.json): core is active, opt_a and opt_b
+    // are listed as Disabled and inactive.
+    let registry = make_registry();
+    block_on_io(registry.load_built_in());
+    let active: Vec<String> = block_on_io(registry.active())
+        .into_iter()
+        .map(|a| a.loaded.declaration.name)
+        .collect();
+    assert_eq!(active, ["core"]);
+    let overview = block_on_io(registry.overview());
+    let standings: Vec<(&str, &Standing)> = overview
+        .plugins
+        .iter()
+        .map(|p| (p.name.as_str(), &p.standing))
+        .collect();
+    assert_eq!(
+        standings,
+        [
+            ("core", &Standing::Active),
+            ("opt_a", &Standing::Disabled),
+            ("opt_b", &Standing::Disabled),
+        ]
+    );
+
+    // Disabling another plugin on a fresh install preserves the defaults.
+    block_on_io(registry.set_enabled("core", false)).unwrap();
+    assert!(block_on_io(registry.active()).is_empty());
+
+    // Re-enabling core and opting into opt_a persists across restart,
+    // while opt_b remains disabled.
+    block_on_io(registry.set_enabled("core", true)).unwrap();
+    block_on_io(registry.set_enabled("opt_a", true)).unwrap();
+    let restarted = make_registry();
+    block_on_io(restarted.load_built_in());
+    let active: Vec<String> = block_on_io(restarted.active())
+        .into_iter()
+        .map(|a| a.loaded.declaration.name)
+        .collect();
+    assert_eq!(active, ["core", "opt_a"]);
+
+    // Opting into the last default-disabled plugin persists an empty set,
+    // so a restart keeps all three active.
+    block_on_io(restarted.set_enabled("opt_b", true)).unwrap();
+    let all_on = make_registry();
+    block_on_io(all_on.load_built_in());
+    let active: Vec<String> = block_on_io(all_on.active())
+        .into_iter()
+        .map(|a| a.loaded.declaration.name)
+        .collect();
+    assert_eq!(active, ["core", "opt_a", "opt_b"]);
+}
+
 /// Pin (ADR 0066): an approved/forked built-in can be edited live in a
 /// `heiko-plugins` workspace (`in_workspace` + `ready`), and if broken in
 /// the workspace it fails closed instead of falling back to shipped.

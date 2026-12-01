@@ -76,6 +76,7 @@ fn host_on(
 ) -> (Host, UnboundedReceiver<RunEvent>) {
     install();
     let dir = own_dir();
+    crate::common::enable_all_luau_plugins(&dir);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

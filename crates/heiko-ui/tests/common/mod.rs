@@ -54,3 +54,17 @@ impl LuauSettings for Host {
         )
     }
 }
+
+/// Enables every built-in Luau plugin in `dir` before a test host starts,
+/// for tests that exercise plugins shipped disabled by default.
+#[allow(dead_code)]
+pub fn enable_all_luau_plugins(dir: &std::path::Path) {
+    let path = dir
+        .join("plugins")
+        .join(heiko_luau_plugins::NAME)
+        .join("disabled.json");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, "[]").unwrap();
+}

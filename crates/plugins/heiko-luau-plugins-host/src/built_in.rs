@@ -26,6 +26,10 @@ struct List {
     /// heiko-std: tested as packages are, never loaded as plugins.
     #[serde(default)]
     libraries: Vec<String>,
+    /// Built-in plugins shipped disabled by default on a fresh install
+    /// (still listed on the Plugins screen and toggleable at any time).
+    #[serde(default)]
+    default_disabled: Vec<String>,
 }
 
 /// The file's lists, read.
@@ -48,7 +52,13 @@ pub fn libraries(dir: &Path) -> Result<Vec<String>, String> {
 /// skills' examples aside. It blocks.
 pub fn listed(dir: &Path) -> Result<Vec<String>, String> {
     let path = dir.join(LIST);
-    let List { plugins, libraries } = list(dir)?;
+    let List {
+        plugins,
+        libraries,
+        default_disabled,
+    } = list(dir)?;
+    let plugin_names: BTreeSet<&str> =
+        plugins.iter().map(String::as_str).collect();
     let names: BTreeSet<&str> = plugins
         .iter()
         .chain(&libraries)
@@ -57,6 +67,7 @@ pub fn listed(dir: &Path) -> Result<Vec<String>, String> {
     if names.len() != plugins.len() + libraries.len() {
         return Err(format!("{}: it lists a plugin twice", path.display()));
     }
+    validate_default_disabled(&path, &plugin_names, &default_disabled)?;
     for name in plugins.iter().chain(&libraries) {
         if !dir.join(name).join(MANIFEST).is_file() {
             return Err(format!(
@@ -84,6 +95,60 @@ pub fn listed(dir: &Path) -> Result<Vec<String>, String> {
         }
     }
     Ok(plugins)
+}
+
+fn validate_default_disabled(
+    path: &Path,
+    plugin_names: &BTreeSet<&str>,
+    default_disabled: &[String],
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for name in default_disabled {
+        if !seen.insert(name.as_str()) {
+            return Err(format!(
+                "{}: default_disabled lists {name} twice",
+                path.display()
+            ));
+        }
+        if !plugin_names.contains(name.as_str()) {
+            return Err(format!(
+                "{}: default_disabled lists {name}, which is not in plugins",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The built-in plugins `dir` ships disabled by default. It blocks.
+pub fn default_disabled_in(dir: &Path) -> Result<BTreeSet<String>, String> {
+    let path = dir.join(LIST);
+    let List {
+        plugins,
+        default_disabled,
+        ..
+    } = list(dir)?;
+    let plugin_names: BTreeSet<&str> =
+        plugins.iter().map(String::as_str).collect();
+    validate_default_disabled(&path, &plugin_names, &default_disabled)?;
+    Ok(default_disabled.into_iter().collect())
+}
+
+/// The built-in plugins disabled by default in [`packages::find`], once
+/// for the process.
+pub async fn default_disabled() -> Result<BTreeSet<String>, String> {
+    static DISABLED: OnceCell<Result<BTreeSet<String>, String>> =
+        OnceCell::const_new();
+    DISABLED
+        .get_or_init(|| async {
+            tokio::task::spawn_blocking(|| {
+                default_disabled_in(&packages::find()?)
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        })
+        .await
+        .clone()
 }
 
 /// Each plugin `dir` lists, as files, in order. It blocks.

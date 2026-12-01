@@ -31,3 +31,15 @@ plugins = [
 # Packages whose files are parts of the `heiko` module every plugin
 # requires (ADR 0058): tested as the plugins are, loaded as none.
 libraries = ["heiko-std"]
+
+# Built-in plugins shipped disabled by default on a fresh install:
+# still listed on the Plugins screen and toggleable at any time.
+default_disabled = [
+  "heiko-constitution",
+  "heiko-fast-compaction",
+  "heiko-goal",
+  "heiko-reasoning",
+  "heiko-schedule",
+  "heiko-suggestions",
+  "heiko-watcher",
+]

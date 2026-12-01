@@ -397,3 +397,41 @@ fn a_nul_in_a_module_does_not_make_another() {
     one.libs.insert("a".into(), "\0src/b.luau\0".into());
     assert_ne!(one.digest(), two.digest());
 }
+
+/// `built-in.toml` ships the 7 opt-in plugins disabled by default, and
+/// rejects unknown or duplicate `default_disabled` entries.
+#[test]
+fn default_disabled_built_ins_are_listed_and_validated() {
+    let disabled = built_in::default_disabled_in(&folder()).unwrap();
+    let expected: std::collections::BTreeSet<String> = [
+        "heiko-constitution",
+        "heiko-fast-compaction",
+        "heiko-goal",
+        "heiko-reasoning",
+        "heiko-schedule",
+        "heiko-suggestions",
+        "heiko-watcher",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(disabled, expected);
+
+    let dir = tempfile::tempdir().unwrap();
+    plugin(dir.path(), "alpha");
+    write(
+        dir.path(),
+        built_in::LIST,
+        "plugins = [\"alpha\"]\ndefault_disabled = [\"missing\"]\n",
+    );
+    assert!(built_in::listed(dir.path()).is_err());
+    assert!(built_in::default_disabled_in(dir.path()).is_err());
+
+    write(
+        dir.path(),
+        built_in::LIST,
+        "plugins = [\"alpha\"]\ndefault_disabled = [\"alpha\", \"alpha\"]\n",
+    );
+    assert!(built_in::listed(dir.path()).is_err());
+    assert!(built_in::default_disabled_in(dir.path()).is_err());
+}

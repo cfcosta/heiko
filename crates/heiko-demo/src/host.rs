@@ -132,6 +132,15 @@ impl DemoHost {
                 let _ = pushes.send(push);
             }),
         );
+        // The demo showcases all built-in plugins, including those shipped
+        // disabled by default for fresh installs.
+        let disabled = cx
+            .plugin_dir(heiko_luau_plugins::NAME)
+            .join("disabled.json");
+        if let Some(parent) = disabled.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&disabled, "[]")?;
         let built_in = runtime
             .block_on(heiko_luau_plugins_host::built_in::loaded())
             .map_err(anyhow::Error::msg)?;

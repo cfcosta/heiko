@@ -93,6 +93,9 @@ struct Shared {
     settings: Box<dyn Fn() -> heiko_luau_plugins::LuauSettings + Send + Sync>,
     /// The Luau plugins heiko comes with, loaded.
     built_in: Vec<Loaded>,
+    /// Built-in plugins shipped disabled by default before `disabled.json`
+    /// is written.
+    default_disabled: BTreeSet<String>,
     /// heiko's configuration directory, where each plugin's secrets are.
     config: Option<PathBuf>,
     /// The host's runtime, for hooks called from outside it.
@@ -282,6 +285,11 @@ impl PluginHost for Registry {
                 .await
                 .map_err(anyhow::Error::msg)?,
         )
+        .with_default_disabled(
+            crate::built_in::default_disabled()
+                .await
+                .map_err(anyhow::Error::msg)?,
+        )
         .with_chats(cx.conversations());
         let registry = match cx.config_dir() {
             Some(config) => registry.with_config(config.to_owned()),
@@ -358,6 +366,7 @@ impl Registry {
             state: RwLock::default(),
             tried: std::sync::Mutex::default(),
             built_in: Vec::new(),
+            default_disabled: BTreeSet::new(),
             refresh: Box::new(refresh),
             settings: Box::new(Default::default),
             config: None,
@@ -702,9 +711,26 @@ impl Registry {
         Self(Arc::new(Shared { built_in, ..shared }))
     }
 
+    /// Built-in plugins shipped disabled by default until `disabled.json`
+    /// is persisted by a user toggle.
+    pub fn with_default_disabled(
+        self,
+        default_disabled: BTreeSet<String>,
+    ) -> Self {
+        let shared = Arc::into_inner(self.0).expect(
+            "default-disabled plugins are given before the registry is shared",
+        );
+        Self(Arc::new(Shared {
+            default_disabled,
+            ..shared
+        }))
+    }
+
     /// Makes the Luau plugins heiko comes with active (unless disabled).
     pub async fn load_built_in(&self) {
-        let disabled = read_disabled(&self.0.disabled_path).await;
+        let disabled =
+            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
+                .await;
         let loaded = self
             .0
             .built_in
@@ -1352,7 +1378,9 @@ impl Registry {
     /// trunk's version: removing one takes effect when the removal lands.
     pub async fn in_workspace(&self, dir: &Path) -> Vec<Active> {
         let mut active = self.active().await;
-        let disabled = read_disabled(&self.0.disabled_path).await;
+        let disabled =
+            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
+                .await;
         active.retain(|item| !disabled.contains(&item.loaded.declaration.name));
         let dir = dir.to_owned();
         let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
@@ -1578,7 +1606,9 @@ impl Registry {
         }
         let path = self.0.allowed_path.clone();
         let mut allowed = read_allowed(&path).await;
-        let disabled = read_disabled(&self.0.disabled_path).await;
+        let disabled =
+            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
+                .await;
         let before: BTreeMap<String, Active> = self
             .0
             .state
@@ -2153,7 +2183,9 @@ impl Registry {
         enabled: bool,
     ) -> anyhow::Result<()> {
         let _allowing = self.0.allowing.lock().await;
-        let mut disabled = read_disabled(&self.0.disabled_path).await;
+        let mut disabled =
+            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
+                .await;
         if enabled {
             disabled.remove(plugin);
         } else {
@@ -2300,12 +2332,15 @@ async fn write_allowed(path: &Path, allowed: &BTreeMap<String, Allowed>) {
     }
 }
 
-async fn read_disabled(path: &Path) -> BTreeSet<String> {
-    tokio::fs::read_to_string(path)
-        .await
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+async fn read_disabled(
+    path: &Path,
+    default_disabled: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => serde_json::from_str(&text)
+            .unwrap_or_else(|_| default_disabled.clone()),
+        Err(_) => default_disabled.clone(),
+    }
 }
 
 async fn write_disabled(path: &Path, disabled: &BTreeSet<String>) {
