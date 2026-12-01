@@ -453,3 +453,33 @@ fn section_inside_row_fits_narrow_viewport() {
     );
     harness.assert_layout_clean(360.);
 }
+
+#[test]
+fn square_in_row_keeps_long_text_beside_not_below() {
+    use heiko_ui_tree::SquareLook;
+
+    let mut harness = Harness::new(360.);
+    harness.show(
+        Node::Row {
+            children: vec![
+                Node::Square {
+                    label: String::new(),
+                    style: SquareLook::Quiet,
+                    tone: Ink::Info,
+                    action: None,
+                    args: serde_json::Value::Null,
+                },
+                Node::Toned {
+                    text: "Compare default auto, a matching committed plan, \
+                           and unitPlan = null on a pinned representative \
+                           workspace for cold first builds."
+                        .to_owned(),
+                    tone: Tone::Neutral,
+                    mono: false,
+                },
+            ],
+        },
+        360.,
+    );
+    harness.assert_layout_clean(360.);
+}

@@ -933,14 +933,16 @@ impl<'a> Draw<'a> {
                     .flex_wrap()
                     .items_center()
                     .gap(sp(2.));
-                if !matches!(children.first(), Some(Node::Kanji { .. }))
-                    || drawn.len() < 2
-                {
+                let leading_square =
+                    matches!(children.first(), Some(Node::Square { .. }));
+                let leading_glyph = leading_square
+                    || matches!(children.first(), Some(Node::Kanji { .. }));
+                if !leading_glyph || drawn.len() < 2 {
                     return row.children(drawn).into_any_element();
                 }
-                // The glyph keeps its width; the rest takes what is
-                // left, and wraps there, never under the glyph.
-                let kanji = drawn.remove(0);
+                // The leading glyph/square keeps its width; the rest takes
+                // what is left, and wraps there, never under it.
+                let lead = drawn.remove(0);
                 let rest = div().flex_1().min_w(rems(0.));
                 let rest = if drawn.len() == 1 {
                     rest.children(drawn)
@@ -948,10 +950,13 @@ impl<'a> Draw<'a> {
                     rest.child(row.children(drawn))
                 };
                 div()
+                    .w_full()
+                    .min_w(rems(0.))
                     .flex()
-                    .items_center()
-                    .gap(sp(3.))
-                    .child(kanji)
+                    .when(leading_square, |d| d.items_start())
+                    .when(!leading_square, |d| d.items_center())
+                    .gap(if leading_square { sp(2.) } else { sp(3.) })
+                    .child(lead)
                     .child(rest)
                     .into_any_element()
             }
