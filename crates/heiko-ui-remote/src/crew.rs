@@ -1,10 +1,8 @@
 //! A main chat's crew (ADR 0031): the sub-agents it spawned, as its
 //! chat's tray shows them. Sub-agents are disposable: they live in the
-//! tray while they work and for the round that spawned them. The
+//! tray while they work and leave it as soon as they finish. The
 //! sidebar lists them under main as it lists the forks the person made,
 //! and history keeps them all.
-
-use std::collections::HashSet;
 
 use heiko_agent::{event::StopReason, tool::RunId};
 
@@ -47,28 +45,11 @@ pub struct Member<'a> {
 
 impl Workspace {
     /// The sub-agents `main` spawned that the tray shows, newest first:
-    /// every one still working, and those of the current round, which
-    /// starts with the person's last message to main. Report turns heiko
-    /// starts do not start a round.
+    /// only those still working; finished sub-agents leave the tray
+    /// immediately.
     pub fn crew<'a>(&'a self, main: &'a RunView) -> Vec<Member<'a>> {
-        let since = main
-            .items
-            .iter()
-            .rposition(|item| matches!(item, Item::User(_)))
-            .map_or(0, |at| at + 1);
-        let round: HashSet<RunId> = main.items[since..]
-            .iter()
-            .filter_map(|item| match item {
-                Item::Tool(card)
-                    if card.tool == heiko_ui_plugin::vcs::SPAWN =>
-                {
-                    heiko_ui_plugin::vcs::spawned(&card.data)
-                }
-                _ => None,
-            })
-            .collect();
         self.sub_agents_of(&main.id)
-            .filter(|run| run.status.is_live() || round.contains(&run.id))
+            .filter(|run| run.status.is_live() && run.ending.is_none())
             .map(|run| Member {
                 run,
                 standing: standing(run),

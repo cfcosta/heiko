@@ -505,10 +505,9 @@ fn a_run_folds_its_children_away(cx: &mut TestAppContext) {
     });
 }
 
-/// A main chat's crew is every sub-agent still working, and those it
-/// spawned since the person's last message; the others went with their
-/// round. The sidebar lists them all under main, each marking its own
-/// row; only those that ended count toward the chats shown.
+/// A main chat's crew tray shows only sub-agents still working; finished
+/// sub-agents disappear from the tray immediately while staying listed
+/// under main in the sidebar (and counting toward the chats shown).
 #[gpui::test]
 fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
     use std::sync::Arc;
@@ -571,10 +570,9 @@ fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
             .into_iter()
             .map(|member| (member.run.title.clone(), member.standing))
             .collect();
-        assert_eq!(crew.len(), 2, "{crew:?}");
+        assert_eq!(crew.len(), 1, "{crew:?}");
         assert_eq!(crew[0].0, "working");
         assert!(crew[0].1.is_working());
-        assert_eq!(crew[1], ("new".to_owned(), Standing::WaitingToLand));
         assert_eq!(ws.working_crew(&id("main")), 1);
         let listed: Vec<&str> = ws
             .listed_children(main)
