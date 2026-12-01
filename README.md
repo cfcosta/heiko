@@ -187,7 +187,7 @@ What the built-in plugins add:
   ![A skill the model loaded](docs/screenshots/skill.png)
 
 - **`/goal`.** Keeps a run going until a condition holds, checked with
-  The decider, within a budget you set.
+  the decider, within a budget you set.
 
   ![A goal on a run, not met yet](docs/screenshots/goal.png)
 
@@ -221,16 +221,24 @@ search reaches any run, chat or action.
 - A ChatGPT plan that allows use through Sign in with ChatGPT.
 - A GitHub account. heiko works only in repositories cloned from GitHub.
 - For the plugins that ask the decider: `TYPESAFE_API_KEY` in the environment.
-- `git` on `PATH`, since pushes go through it. The Nix package brings
-  its own.
+- `git` and `bwrap` (`bubblewrap`) on `PATH`, since pushes go through
+  `git` and agent commands run in a `bwrap` sandbox. The Nix package
+  brings both.
 
 ## Running it
 
-From a checkout:
+With Nix (Linux desktop):
 
 ```sh
-nix run                                  # the packaged app
-cargo run --release -p heiko               # the same, inside `nix develop`
+nix run github:cfcosta/heiko/v0.1.0               # run v0.1.0 directly
+nix profile install github:cfcosta/heiko/v0.1.0   # or install to your profile
+```
+
+From a local checkout:
+
+```sh
+nix run                                           # the packaged app
+cargo run --release -p heiko                      # the same, inside `nix develop`
 ```
 
 heiko is not one file: it reads its Luau plugins at startup from
@@ -261,16 +269,22 @@ cargo run --release -p heiko -- --demo --open skill    # one screen
 screenshots here come from the demo: `scripts/readme-screenshots.sh`
 takes them again.
 
-### On a phone
+### On a phone (Android debug preview)
+
+The Android companion is available as a sideloaded debug preview APK on
+each GitHub Release (`heiko-<version>-android-arm64-debug-preview.apk`),
+or built locally from a checkout on x86_64 Linux:
 
 ```sh
 nix build .#heiko-phone-apk      # result/heiko-phone-debug.apk
 nix run .#heiko-phone-install    # installs it on the phone adb sees
 ```
 
-Turn on "Allow phones" on the computer's Phones screen, then scan the QR
-code it shows from the phone. [crates/heiko-phone/README.md](crates/heiko-phone/README.md)
-has the details, including how to build without Nix.
+Preview APKs are signed with the repository's committed debug keystore so
+sideloaded builds upgrade cleanly in place. Turn on "Allow phones" on the
+computer's Phones screen, then scan the QR code it shows from the phone.
+[crates/heiko-phone/README.md](crates/heiko-phone/README.md) has the
+details, including how to build without Nix.
 
 ### Where heiko keeps things
 
@@ -327,7 +341,9 @@ Codex's unified exec.
 
 ## Status
 
-heiko is in active development and has no release yet.
+heiko `v0.1.0` targets Linux desktop, with the Android companion shipped
+as a sideloaded debug preview. See [CHANGELOG.md](CHANGELOG.md) for what
+is included and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## License
 

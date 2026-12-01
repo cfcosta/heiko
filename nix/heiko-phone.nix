@@ -106,6 +106,8 @@ let
 
     meta = {
       description = "heiko-phone's native library for arm64 Android";
+      homepage = "https://github.com/cfcosta/heiko";
+      license = lib.licenses.mit;
       platforms = [ "x86_64-linux" ];
     };
   };
@@ -187,7 +189,9 @@ let
       dontFixup = true;
 
       meta = {
-        description = "heiko on an Android phone, as a debug APK";
+        description = "heiko on an Android phone, as a debug preview APK";
+        homepage = "https://github.com/cfcosta/heiko";
+        license = lib.licenses.mit;
         platforms = [ "x86_64-linux" ];
         sourceProvenance = with lib.sourceTypes; [
           fromSource

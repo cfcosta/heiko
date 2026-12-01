@@ -1,4 +1,8 @@
 /target
 /result
+/result-*
 .hegel/
 mutants.out*/
+*.apk
+*.jks
+release.keystore

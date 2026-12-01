@@ -272,6 +272,8 @@
 
                 meta = {
                   description = "A GPUI interface for heiko agents";
+                  homepage = "https://github.com/cfcosta/heiko";
+                  license = pkgs.lib.licenses.mit;
                   mainProgram = "heiko";
                   platforms = pkgs.lib.platforms.linux;
                 };
@@ -411,7 +413,7 @@
               sdk = "${androidSdk}/libexec/android-sdk";
             in
             pkgs.mkShellNoCC {
-              name = "heiko-agent-android";
+              name = "heiko-android";
 
               buildInputs = with pkgs; [
                 formatter
@@ -453,7 +455,7 @@
             };
 
           default = pkgs.mkShell {
-            name = "heiko-agent";
+            name = "heiko";
 
             buildInputs =
               with pkgs;
