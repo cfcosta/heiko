@@ -3019,6 +3019,138 @@ fn every_demo_screen_opens(cx: &mut TestAppContext) {
     }
 }
 
+/// The demo includes every Rust plugin registered in `heiko::plugins()` (plus
+/// `workspace`) and every built-in Luau plugin listed in
+/// `plugins/built-in.toml`, in canonical order, and every one opens and draws.
+#[gpui::test]
+fn demo_includes_every_rust_and_luau_plugin(cx: &mut TestAppContext) {
+    use std::collections::BTreeSet;
+
+    let (workspace, mut cx, _, host) = open_demo_host(cx);
+
+    let expected_rust: BTreeSet<String> = std::iter::once("workspace".into())
+        .chain(
+            heiko_ui_remote::plugins::registry()
+                .plugins()
+                .map(|plugin| plugin.name().to_owned()),
+        )
+        .collect();
+    let expected_luau: Vec<String> = heiko_luau_plugins_host::built_in::listed(
+        &heiko_luau_plugins::packages::find()
+            .expect("built-in plugins directory"),
+    )
+    .expect("plugins/built-in.toml");
+    assert!(
+        !expected_luau.is_empty(),
+        "plugins/built-in.toml must list built-in Luau plugins"
+    );
+
+    workspace.update(&mut cx, |ws, _| {
+        let catalog = ws.catalog();
+        let actual_rust: BTreeSet<String> = catalog
+            .plugins
+            .iter()
+            .map(|plugin| plugin.name.clone())
+            .collect();
+        assert_eq!(
+            actual_rust, expected_rust,
+            "demo catalog must include every registered Rust plugin + workspace"
+        );
+
+        let overview = catalog
+            .plugin_data
+            .get(heiko_luau_plugins::NAME)
+            .expect("heiko-luau-plugins overview")
+            .get::<heiko_luau_plugins::Overview>();
+        let actual_luau: Vec<String> = overview
+            .plugins
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        assert_eq!(
+            actual_luau, expected_luau,
+            "demo overview must include every built-in Luau plugin in built-in.toml order"
+        );
+        for entry in &overview.plugins {
+            assert!(entry.built_in, "{} must be marked built_in", entry.name);
+            assert!(
+                matches!(entry.standing, heiko_luau_plugins::Standing::Active),
+                "{} must be active in demo",
+                entry.name
+            );
+            assert!(
+                !entry.description.is_empty(),
+                "{} must carry its description",
+                entry.name
+            );
+            assert!(
+                entry.declaration.is_some(),
+                "{} must carry its declaration",
+                entry.name
+            );
+        }
+
+        let yours_entries: Vec<String> = catalog
+            .yours()
+            .expect("heiko-luau-plugins catalog entry")
+            .entries
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        assert_eq!(
+            yours_entries, expected_luau,
+            "catalog.yours().entries must mirror plugins/built-in.toml"
+        );
+    });
+
+    // Opening every built-in Rust plugin on the Plugins screen draws cleanly.
+    workspace.update(&mut cx, |ws, cx| ws.navigate(Route::Plugins, cx));
+    for name in &expected_rust {
+        if name == heiko_luau_plugins::NAME {
+            continue;
+        }
+        workspace.update(&mut cx, |ws, cx| ws.pick_plugin(name, None, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    // Opening every built-in Luau plugin's entry page draws cleanly.
+    for name in &expected_luau {
+        workspace.update(&mut cx, |ws, cx| {
+            let route = ws
+                .yours_route(Some(name))
+                .unwrap_or_else(|| panic!("route for {name}"));
+            ws.navigate(route, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    // `plugins-yours` keeps every built-in Luau plugin in canonical order
+    // alongside the three sample user plugins.
+    workspace.update(&mut cx, |ws, cx| {
+        assert!(demo::open("plugins-yours", ws, &host, cx));
+        let overview = ws
+            .catalog()
+            .plugin_data
+            .get(heiko_luau_plugins::NAME)
+            .expect("heiko-luau-plugins overview")
+            .get::<heiko_luau_plugins::Overview>();
+        let built_ins: Vec<String> = overview
+            .plugins
+            .iter()
+            .filter(|entry| entry.built_in)
+            .map(|entry| entry.name.clone())
+            .collect();
+        assert_eq!(
+            built_ins, expected_luau,
+            "plugins-yours must retain every built-in Luau plugin in canonical order"
+        );
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
 /// A chat that landed or was dropped is read-only: a message sent from
 /// its screen goes nowhere, neither resuming nor steering it.
 #[gpui::test]

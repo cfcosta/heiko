@@ -206,6 +206,30 @@ local NOTES = {
 	},
 }
 
+-- The person's notes across every repository ("Your notes").
+local YOU = {
+	entry(
+		"preference",
+		"lead-with-the-result",
+		"Lead with the result",
+		{ "Give the outcome first, then the detail that backs it. Skip filler and restating the prompt." },
+		{},
+		{},
+		6,
+		{ by = "user" }
+	),
+	entry(
+		"preference",
+		"keep-commits-small-and-green",
+		"Keep commits small and green",
+		{ "One logical change per commit, and verify tests pass before committing." },
+		{},
+		{},
+		3,
+		{ by = "user" }
+	),
+}
+
 -- Where the demo's repositories are, and what their Git remotes say.
 local function place(name)
 	return { folder = "/home/demo/Code/cfcosta/" .. name, remote = "git@github.com:cfcosta/" .. name .. ".git" }
@@ -420,10 +444,18 @@ t.fixture("demo", function()
 	end
 	pages["heiko-agent/rotation-must-drain-lanes-first"] =
 		ui_notes.page(book_of("heiko-agent"), { note = "rotation-must-drain-lanes-first" }, {}, button)
+	local you_book = ui_notes.notebook({
+		list = function()
+			return YOU
+		end,
+	}, NOW)
+	pages.you = ui_notes.page(you_book, {}, { ui_notes.yours() }, button)
+	pages["you/lead-with-the-result"] =
+		ui_notes.page(you_book, { note = "lead-with-the-result" }, { ui_notes.yours() }, button)
 	pages.import = ui_import.review(all, ui_import.tab_of({}), "", nil)
 	local app = {
-		nav = { detail = "0 notes" },
-		you = { notes = 0 },
+		nav = { detail = heiko.count.plural(#you_book, "note") },
+		you = { notes = #you_book },
 		imports = all,
 		menu = ui_import.menu(all),
 	}

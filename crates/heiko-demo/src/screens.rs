@@ -41,6 +41,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("memory", |ws, _, cx| {
         memory_at(ws, Some("heiko-agent"), "notes", cx)
     }),
+    // The person's cross-repository notes ("Your notes").
+    ("memory-you", |ws, _, cx| memory_at(ws, None, "notes", cx)),
     // One of heiko-agent's notes open, with its map and links.
     ("memory-note", |ws, _, cx| {
         let link = heiko_luau_plugins::ui::repo_page_link(
@@ -1112,9 +1114,19 @@ fn yours(
             accent: entry.declaration.as_ref().and_then(|d| d.accent),
         })
         .collect();
+    let waiting = overview
+        .plugins
+        .iter()
+        .filter(|entry| {
+            !matches!(entry.standing, Standing::Active | Standing::Disabled)
+        })
+        .count();
     let info = heiko_ui_remote::catalog::PluginInfo {
         name: heiko_luau_plugins::NAME.into(),
-        description: "Plugins written in Luau".into(),
+        description: format!(
+            "Plugins written in Luau: {}, {waiting} need a look",
+            overview.plugins.len()
+        ),
         group: Group::Yours,
         page: Some(Link::page(heiko_luau_plugins::ui::PAGE)),
         reach: Default::default(),

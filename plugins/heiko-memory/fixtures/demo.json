@@ -1125,10 +1125,10 @@
       "piece": "row"
     },
     "nav": {
-      "detail": "0 notes"
+      "detail": "2 notes"
     },
     "you": {
-      "notes": 0
+      "notes": 2
     }
   },
   "pages": {
@@ -2808,6 +2808,216 @@
             }
           ],
           "piece": "stack"
+        }
+      ],
+      "piece": "stack"
+    },
+    "you": {
+      "children": [
+        {
+          "actions": [],
+          "meta": null,
+          "piece": "header",
+          "title": "Your notes"
+        },
+        {
+          "children": [
+            {
+              "id": "search",
+              "keep": true,
+              "multiline": false,
+              "piece": "input",
+              "placeholder": "Search notes",
+              "submit": null
+            },
+            {
+              "piece": "spacer"
+            },
+            {
+              "piece": "pill",
+              "text": "All 2",
+              "tone": "info"
+            },
+            {
+              "label": "Preferences 2",
+              "piece": "link",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "kind": "preference"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "action": "import",
+              "args": {
+                "request": {}
+              },
+              "kind": "secondary",
+              "label": "import",
+              "piece": "button"
+            }
+          ],
+          "piece": "row"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "Keep commits small and green",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "keep-commits-small-and-green"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "preference",
+                  "tone": "info"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "no links",
+                  "tone": "neutral"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "3 days ago",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "One logical change per commit, and verify tests pass before committing.",
+              "tone": "neutral"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "rule"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "Lead with the result",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "lead-with-the-result"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "preference",
+                  "tone": "info"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "no links",
+                  "tone": "neutral"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "6 days ago",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Give the outcome first, then the detail that backs it. ",
+              "tone": "neutral"
+            }
+          ],
+          "piece": "stack"
+        }
+      ],
+      "piece": "stack"
+    },
+    "you/lead-with-the-result": {
+      "children": [
+        {
+          "label": "all notes",
+          "piece": "link",
+          "to": {
+            "page": "notes",
+            "params": {},
+            "plugin": null
+          }
+        },
+        {
+          "piece": "mono",
+          "text": "lead-with-the-result · preference from the user, on gpt-6.2-sol · edited 6 days ago"
+        },
+        {
+          "piece": "title",
+          "subtitle": null,
+          "text": "Lead with the result"
+        },
+        {
+          "piece": "markdown",
+          "text": "Give the outcome first, then the detail that backs it. Skip filler and restating the prompt."
+        },
+        {
+          "piece": "heading",
+          "text": "Neighborhood"
+        },
+        {
+          "edges": [],
+          "height": 12.5,
+          "nodes": [
+            {
+              "focus": true,
+              "id": "note",
+              "label": null,
+              "to": null,
+              "tone": "neutral",
+              "x": 0.5,
+              "y": 0.5
+            }
+          ],
+          "piece": "graph"
+        },
+        {
+          "piece": "heading",
+          "text": "Links out · 0"
+        },
+        {
+          "piece": "heading",
+          "text": "Backlinks · 0"
         }
       ],
       "piece": "stack"

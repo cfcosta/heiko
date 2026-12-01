@@ -191,6 +191,13 @@ pub fn put_entry(
     overview: &mut heiko_luau_plugins::Overview,
     entry: heiko_luau_plugins::Entry,
 ) {
-    overview.plugins.retain(|plugin| plugin.name != NAME);
-    overview.plugins.push(entry);
+    if let Some(slot) = overview
+        .plugins
+        .iter_mut()
+        .find(|plugin| plugin.name == NAME)
+    {
+        *slot = entry;
+    } else {
+        overview.plugins.push(entry);
+    }
 }

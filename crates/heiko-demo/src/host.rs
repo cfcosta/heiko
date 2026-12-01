@@ -541,6 +541,17 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
                 None if page == "import" => {
                     ui::embed_app(&demo["pages"]["import"], &luau)
                 }
+                None if page == "notes" => {
+                    let open = params
+                        .get("note")
+                        .map(|note| &demo["pages"][format!("you/{note}")])
+                        .filter(|tree| !tree.is_null());
+                    let tree = open.unwrap_or(&demo["pages"]["you"]);
+                    if tree.is_null() {
+                        return None;
+                    }
+                    ui::embed_app(tree, &luau)
+                }
                 None => return None,
             }
         }
@@ -549,10 +560,13 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             params,
             ..
         } if luau == names::CONSTITUTION => {
+            let repo = params.get("repo").map_or("", String::as_str);
+            if !repo.is_empty() && repo != "heiko-agent" {
+                return None;
+            }
             let pages = crate::luau_fixture(&luau, "pages");
             let screen =
                 params.get("demo").map_or("constitution", String::as_str);
-            let repo = params.get("repo").map_or("", String::as_str);
             ui::embed_repo(&pages[screen], &luau, repo)
         }
         Act::Page {
