@@ -731,6 +731,12 @@ function test.hooks(name, spec, opts)
 end
 
 -- The file's properties, for the host to run one at a time.
+function heiko._mark_last_property_screen()
+	if #properties > 0 then
+		properties[#properties].screen = true
+	end
+end
+
 function heiko._properties()
 	local out = array({})
 	for _, p in ipairs(properties) do
@@ -739,6 +745,7 @@ function heiko._properties()
 			cases = p.opts.cases or json.null,
 			reproduce = p.opts.reproduce or json.null,
 			machine = p.machine == true,
+			screen = p.screen == true,
 		})
 	end
 	return out

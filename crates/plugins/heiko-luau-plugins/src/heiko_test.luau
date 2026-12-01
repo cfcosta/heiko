@@ -1592,6 +1592,14 @@ local function make_app()
 		return call("click", { selector = tostring(selector) })
 	end
 
+	function app:click_xy(x, y)
+		return call("click_xy", { x = x, y = y })
+	end
+
+	function app:reset()
+		return call("reset")
+	end
+
 	function app:type(text)
 		return call("type", { text = tostring(text) })
 	end
@@ -1651,6 +1659,17 @@ function heiko._run_screen(name)
 		end
 	end
 	return { passed = false, error = "there is no screen test " .. name }
+end
+
+-- A Hegel property test backed by a live headless GPUI `app` session.
+-- One GPUI session is reused across cases and reset before each case.
+function test.screen_property(name, check, opts)
+	local app = make_app()
+	test.property(name, function(draw)
+		app:reset()
+		check(draw, app)
+	end, opts)
+	heiko._mark_last_property_screen()
 end
 
 -- Makes every fixture, each on its own: its value, or why it failed.

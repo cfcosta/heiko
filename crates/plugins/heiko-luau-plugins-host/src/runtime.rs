@@ -1670,6 +1670,7 @@ pub async fn run_all_with(
                 } else {
                     TestKind::Property
                 },
+                screen: property["screen"] == true,
             };
             if !options.matches(file, &property.name) {
                 continue;
@@ -1860,6 +1861,8 @@ struct Property {
     reproduce: Option<String>,
     /// A property, or a machine registered as one.
     kind: TestKind,
+    /// Whether the property drives a headless GPUI screen session.
+    screen: bool,
 }
 
 /// `elapsed` in whole milliseconds.
@@ -2085,12 +2088,28 @@ async fn run_property(
             failed_at,
         });
     });
+    let screen_session = if property.screen {
+        let Some(runner) = options.screen_runner.as_ref() else {
+            return result(Some(
+                "screen properties require a GPUI harness (run via \
+                 heiko-plugin test)"
+                    .into(),
+            ));
+        };
+        match runner.start() {
+            Ok(session) => Some(Arc::new(tokio::sync::Mutex::new(session))),
+            Err(why) => return result(Some(why)),
+        }
+    } else {
+        None
+    };
     let driver =
         Arc::new(std::sync::Mutex::new(Driver::telling(run, limit, on_case)));
-    let (_, failed) = self::run(
+    let (_, failed) = run_with_screen(
         &source.name,
         source.modules.clone(),
         Some(driver.clone()),
+        screen_session,
         source.script.clone(),
         vec![(
             "__property".to_owned(),

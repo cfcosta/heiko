@@ -468,6 +468,8 @@ export type ScreenApp = {
 	desktop: (self: ScreenApp) -> (),
 	phone: (self: ScreenApp) -> (),
 	click: (self: ScreenApp, selector: string) -> (),
+	click_xy: (self: ScreenApp, x: number, y: number) -> (),
+	reset: (self: ScreenApp) -> (),
 	type: (self: ScreenApp, text: string) -> (),
 	key: (self: ScreenApp, keystrokes: string) -> (),
 	host_update: (self: ScreenApp, update: { [string]: any }) -> (),
@@ -486,6 +488,11 @@ type HeikoTest = {
 	fixture: (name: string, make: () -> any) -> (),
 	loop: (name: string, spec: { [string]: any }, check: (run: any) -> ()) -> (),
 	screen: (name: string, check: (app: ScreenApp) -> ()) -> (),
+	screen_property: (
+		name: string,
+		check: (draw: HeikoDraw, app: ScreenApp) -> (),
+		opts: HeikoPropertyOpts?
+	) -> (),
 	png: (width: number, height: number) -> { png: { width: number, height: number } },
 	bytes: (base64: string) -> { base64: string },
 	equal: (got: any, want: any, what: string?) -> (),

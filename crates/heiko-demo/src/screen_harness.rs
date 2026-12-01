@@ -247,6 +247,34 @@ impl Driver {
                 self.settle();
                 Ok(Value::Null)
             }
+            "click_xy" => {
+                let x = args["x"]
+                    .as_f64()
+                    .ok_or_else(|| "click_xy requires numeric `x`".to_owned())?
+                    as f32;
+                let y = args["y"]
+                    .as_f64()
+                    .ok_or_else(|| "click_xy requires numeric `y`".to_owned())?
+                    as f32;
+                self.cx.simulate_click(
+                    gpui::point(px(x), px(y)),
+                    Modifiers::none(),
+                );
+                self.settle();
+                Ok(Value::Null)
+            }
+            "reset" => {
+                self.width = 1440.;
+                self.height = 900.;
+                self.workspace.update(&mut self.cx, |ws, cx| {
+                    ws.set_frame(None, cx);
+                    ws.finish_setup(cx);
+                });
+                self.cx.simulate_resize(size(px(1440.), px(900.)));
+                self.events.borrow_mut().clear();
+                self.settle();
+                Ok(Value::Null)
+            }
             "type" => {
                 let text = args["text"]
                     .as_str()
