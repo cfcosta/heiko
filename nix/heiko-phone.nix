@@ -128,6 +128,7 @@ let
           ../crates/heiko-phone/android/app/build.gradle.kts
           ../crates/heiko-phone/android/app/src/main/AndroidManifest.xml
           ../crates/heiko-phone/android/app/src/main/java
+          ../crates/heiko-phone/android/app/src/main/res
         ];
       };
 
