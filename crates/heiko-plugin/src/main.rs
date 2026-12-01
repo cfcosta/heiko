@@ -70,8 +70,8 @@ options:
   --built-in          new: one of heiko's own, in the checkout's plugins/
   --out <file>        types: write `heiko.d.luau` to <file> instead of stdout
 
-With no folder: the folder it is run in when it holds a heiko.toml, else
-every plugin heiko comes with.";
+With no folder: every plugin package (and, for test, every Luau test suite)
+under the current folder.";
 
 /// What was asked.
 struct Asked {
@@ -396,7 +396,7 @@ fn wait_for_change(
 /// [`digests`] of the packages as they are now; none when they cannot be
 /// read, which is a change too.
 fn chosen_digests(folders: &[PathBuf], here: &std::path::Path) -> Vec<String> {
-    packages::chosen(folders, here)
+    packages::chosen_for_test(folders, here)
         .map(|packages| digests(&packages))
         .unwrap_or_default()
 }

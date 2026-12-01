@@ -17,61 +17,159 @@ pub struct Package {
     pub files: Files,
 }
 
-/// The packages `folders` name, read. With none, the folder `here` when
-/// it holds a `heiko.toml`, else every plugin heiko comes with, in order,
-/// then its libraries. It blocks.
+/// The packages `folders` name, read. With none, discovers every plugin
+/// package under `here` (falling back to built-in plugins when `here` holds
+/// none). It blocks.
 pub fn chosen(
     folders: &[PathBuf],
     here: &Path,
 ) -> Result<Vec<Package>, String> {
-    let folders = match folders {
-        [] if here.join(MANIFEST).is_file() => vec![here.to_owned()],
-        [] => {
-            let dir = packages::find()?;
-            // Read as starting reads them, so a package missing from the
-            // list, or one it does not list, is the error it is there.
-            crate::built_in::read(&dir)?;
-            // The libraries built into `heiko` are tested with them.
-            crate::built_in::listed(&dir)?
-                .iter()
-                .chain(&crate::built_in::libraries(&dir)?)
-                .map(|name| dir.join(name))
-                .collect()
-        }
-        folders => folders.to_vec(),
-    };
-    folders
-        .into_iter()
-        .map(|folder| {
-            let files = read(&folder)?;
-            Ok(Package { folder, files })
-        })
-        .collect()
+    choose(folders, here, false)
 }
 
-/// Like [`chosen`], plus root-level UI test suites (`tests/ui/`) when running
-/// `heiko-plugin test` with no explicit folders outside a plugin directory.
+/// Like [`chosen`], plus all standalone Luau test suites (`tests/**/*.luau`)
+/// under `here` or any given parent folder.
 pub fn chosen_for_test(
     folders: &[PathBuf],
     here: &Path,
 ) -> Result<Vec<Package>, String> {
-    let mut pkgs = chosen(folders, here)?;
-    if folders.is_empty()
-        && !here.join(MANIFEST).is_file()
-        && let Ok(dir) = packages::find()
-        && let Some(root) = dir.parent()
-    {
-        let ui_tests = root.join("tests").join("ui");
-        if ui_tests.is_dir()
-            && let Some(files) = Files::read_suite(&ui_tests)?
+    choose(folders, here, true)
+}
+
+fn choose(
+    folders: &[PathBuf],
+    here: &Path,
+    include_suites: bool,
+) -> Result<Vec<Package>, String> {
+    if folders.is_empty() {
+        let mut found = Vec::new();
+        discover_root(here, include_suites, &mut found)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        let dir = packages::find()?;
+        // Read as starting reads them, so a package missing from the
+        // list, or one it does not list, is the error it is there.
+        crate::built_in::read(&dir)?;
+        // The libraries built into `heiko` are tested with them.
+        return crate::built_in::listed(&dir)?
+            .iter()
+            .chain(&crate::built_in::libraries(&dir)?)
+            .map(|name| {
+                let folder = dir.join(name);
+                let files = read(&folder)?;
+                Ok(Package { folder, files })
+            })
+            .collect();
+    }
+
+    let mut out = Vec::new();
+    for folder in folders {
+        if folder.join(MANIFEST).is_file() {
+            out.push(Package {
+                folder: folder.clone(),
+                files: read(folder)?,
+            });
+            continue;
+        }
+        let before = out.len();
+        if folder.is_dir() {
+            discover_root(folder, include_suites, &mut out)?;
+        }
+        if out.len() == before {
+            return Err(format!(
+                "{} is not a plugin's folder: it has no {MANIFEST}",
+                folder.display()
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Discovers plugin packages (and, when `include_suites` is set, standalone
+/// Luau test suites) rooted at `root`.
+fn discover_root(
+    root: &Path,
+    include_suites: bool,
+    out: &mut Vec<Package>,
+) -> Result<(), String> {
+    if root.join(MANIFEST).is_file() {
+        out.push(Package {
+            folder: root.to_owned(),
+            files: read(root)?,
+        });
+        return Ok(());
+    }
+    if include_suites && let Some(files) = Files::read_suite(root)? {
+        out.push(Package {
+            folder: root.to_owned(),
+            files,
+        });
+    }
+    let root_is_tests =
+        root.file_name().and_then(|n| n.to_str()) == Some("tests");
+    discover_children(root, include_suites, root_is_tests, out)
+}
+
+fn discover_children(
+    dir: &Path,
+    include_suites: bool,
+    in_tests: bool,
+    out: &mut Vec<Package>,
+) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut subdirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    subdirs.sort();
+
+    for subdir in subdirs {
+        let Some(name) = subdir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if skip_dir(name) {
+            continue;
+        }
+        if subdir.join(MANIFEST).is_file() {
+            // Skip non-plugin packages (e.g. agent packages with `src/agent.luau`).
+            if subdir.join("src").join("plugin.luau").is_file() {
+                out.push(Package {
+                    folder: subdir.clone(),
+                    files: read(&subdir)?,
+                });
+            }
+            continue;
+        }
+        let child_in_tests = in_tests || name == "tests";
+        if include_suites
+            && child_in_tests
+            && let Some(files) = Files::read_suite(&subdir)?
         {
-            pkgs.push(Package {
-                folder: ui_tests,
+            out.push(Package {
+                folder: subdir.clone(),
                 files,
             });
         }
+        discover_children(&subdir, include_suites, child_in_tests, out)?;
     }
-    Ok(pkgs)
+    Ok(())
+}
+
+fn skip_dir(name: &str) -> bool {
+    name.starts_with('.')
+        || matches!(
+            name,
+            "target"
+                | "node_modules"
+                | "fixtures"
+                | "dist"
+                | "build"
+                | "result"
+        )
 }
 
 /// The package at `folder`, or a plain folder of `*.luau` test files (such
@@ -479,4 +577,60 @@ fn package_files(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     }
     found.sort();
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chosen_for_test_discovers_packages_and_luau_suites_in_subfolders() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path();
+
+        // A valid plugin package.
+        let plug = p.join("plugins/my-plug");
+        std::fs::create_dir_all(plug.join("src")).unwrap();
+        std::fs::write(
+            plug.join("heiko.toml"),
+            "name = \"my-plug\"\nversion = \"0.1.0\"\ndescription = \"test\"\n",
+        )
+        .unwrap();
+        std::fs::write(plug.join("src/plugin.luau"), "return {}\n").unwrap();
+
+        // An agent package (no src/plugin.luau) should be skipped cleanly.
+        let agent = p.join("plugins/examples/my-agent");
+        std::fs::create_dir_all(agent.join("src")).unwrap();
+        std::fs::write(
+            agent.join("heiko.toml"),
+            "name = \"my-agent\"\nversion = \"0.1.0\"\ndescription = \"test\"\n",
+        )
+        .unwrap();
+        std::fs::write(agent.join("src/agent.luau"), "return {}\n").unwrap();
+
+        // A standalone Luau test suite under tests/ui/.
+        let ui = p.join("tests/ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("smoke.luau"), "-- test\n").unwrap();
+
+        // A non-test runtime .luau under crates/ should NOT be picked up.
+        let runtime_dir = p.join("crates/foo/src");
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+        std::fs::write(runtime_dir.join("lib.luau"), "return {}\n").unwrap();
+
+        let found = chosen_for_test(&[], p).unwrap();
+        let names: Vec<&str> = found
+            .iter()
+            .map(|pkg| pkg.files.manifest.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["my-plug", "ui"]);
+
+        // `chosen` (used by `check`) only picks up plugin packages.
+        let checked = chosen(&[], p).unwrap();
+        let checked_names: Vec<&str> = checked
+            .iter()
+            .map(|pkg| pkg.files.manifest.name.as_str())
+            .collect();
+        assert_eq!(checked_names, vec!["my-plug"]);
+    }
 }
