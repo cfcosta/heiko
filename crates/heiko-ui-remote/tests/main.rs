@@ -12,6 +12,7 @@ mod home_list;
 mod landed_itself;
 mod live_reload_laws;
 mod markdown;
+mod mirror_convergence_laws;
 mod own_repo;
 mod phone_without_plugins;
 mod plugin_keys;
