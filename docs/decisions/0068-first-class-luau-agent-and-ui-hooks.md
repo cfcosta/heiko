@@ -1,6 +1,6 @@
 # 0068: First-class Luau agent and UI hooks
 
-- Status: accepted. Amends [0050](0050-luau-plugins-reach-everything.md), [0055](0055-ui-design-language.md), and [0060](0060-tool-call-language.md).
+- Status: accepted. Amends [0050](0050-heiko-s-plugins-in-luau.md), [0055](0055-gpui-is-the-interface-s-alone.md), and [0060](0060-tool-calls-stand-on-a-spine.md).
 - Date: 2026-11-29
 
 ## Context

@@ -1,6 +1,6 @@
 # 0067: Full Elm unification and symmetric capabilities
 
-- Status: accepted. Amends [0056](0056-actor-and-command-model-for-luau-plugins.md) and [0050](0050-luau-plugins-reach-everything.md).
+- Status: accepted. Amends [0056](0056-luau-plugins-are-elm-over-coroutines.md) and [0050](0050-heiko-s-plugins-in-luau.md).
 - Date: 2026-11-29
 
 ## Context

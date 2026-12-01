@@ -3,66 +3,78 @@
 ## Crates
 
 ```
-heiko-agent/
+heiko/
 ├── crates/
-│   ├── heiko/          # the desktop app: heiko-ui with every plugin's host half,
-│   │                 # the Luau ones included (ADR 0030)
-│   ├── heiko-ai/       # types, events, Responses conversion, WebSocket pool, retry, cost
-│   ├── heiko-agent/    # Agent, Run, loop, AgentTool + Plugin, typed results,
-│   │                 # limits, sub-agents, forks, context estimate
-│   ├── heiko-clock/    # the host's clock and local days: agents' schedules,
-│   │                 # Luau plugins' local time (ADR 0037, 0050)
-│   ├── heiko-perf/     # where the time goes: timings, and stalls of the
-│   │                 # interface's thread (docs/reference/performance.md)
-│   ├── heiko-store/    # runs, messages, fork transcripts: the types and the
-│   │                 # Backend a Store is, with no database driver
-│   ├── heiko-store-sqlite/ # the Backend on SQLite via sqlx, with migrations
-│   ├── heiko-testing/  # ScriptedModel, recorded-stream replay
-│   ├── heiko-ui-kit/   # the design language: theme tokens, icons, fonts, components,
-│   │                 # text field, marked-up text (ADR 0017)
-│   ├── heiko-ui-plugin/ # UiPlugin, HostHalf, its Fold, the registry, extension
-│   │                 # points (ADR 0017, 0030)
-│   ├── heiko-ui-remote/ # the interface: workspace, screens, plugins' views, and the
-│   │                 # phone's remote that drives it from a computer (ADR 0013)
-│   ├── heiko-ui/       # the computer's side: the host that runs agents, the
-│   │                 # phone server, onboarding's sign-ins, the demo
-│   ├── heiko-phone/    # heiko-ui-remote on Android
-│   ├── heiko-terminal/ # libghostty-vt terminal, PTY command runner,
-│   │                 # plain text, styled snapshots, GPUI TerminalView; no heiko deps
-│   └── plugins/                # each plugin's interface half, and its
-│       │                         # host half: `heiko-<plugin>-host` when heavy
-│       │                         # (ADR 0030)
-│       ├── heiko-ask/              # the agent asks the person; the panel in the
-│       │                         # composer's place (ADR 0019; Luau)
-│       ├── heiko-chatgpt/          # the person's ChatGPT plan, filling
-│       │                         # `heiko.provider`
-│       ├── heiko-codemode/         # Luau scripts that call tools and the decider
-│       ├── heiko-compaction/       # summarizing compaction (Luau)
-│       ├── heiko-compaction-chain/ # pruning, the tree and the summary in
-│       │                         # turn, filling `heiko.compaction` (Luau)
-│       ├── heiko-constitution/     # a repository's rules, checked with the decider (Luau)
-│       ├── heiko-direnv/           # agent commands in the repository's
-│       │                         # direnv environment (ADR 0025)
-│       ├── heiko-fast-compaction/  # the decider-driven pruning of tool history (Luau)
-│       ├── heiko-goal/             # keeps a chat going until its /goal holds (Luau)
-│       ├── heiko-decide/              # TypeSafe's decider client, and the plugin that
-│       │                         # keeps its key and gives it to plugins
-│       ├── heiko-luau-plugins/     # plugins written in Luau, run in codemode's
-│       │                         # sandbox (ADR 0027)
-│       ├── heiko-mcp/              # MCP servers' tools (rmcp), the Servers page
-│       ├── heiko-memory/           # linked notes each repository's runs keep (Luau)
-│       ├── heiko-notify/           # desktop notices while heiko is in the
-│       │                         # background, filling `heiko.notify` (Luau)
-│       ├── heiko-reasoning/        # picks a run's reasoning effort on auto (Luau)
-│       ├── heiko-sqlite/           # the store in SQLite, filling `heiko.store`
-│       ├── heiko-titles/           # a run's title from the person's model,
-│       │                         # filling `heiko.title` (Luau)
-│       ├── heiko-tools/            # read, exec_command, write_stdin, edit, ...
-│       ├── heiko-tree-compaction/  # compaction into a tree of summaries the
-│       │                         # agent zooms into, after OptChat (Luau)
-│       ├── heiko-vcs/              # version control on jj-lib, and landing runs
-│       └── heiko-watcher/          # notes what you likely missed, every 6th step (Luau)
-│                                 # (ADR 0032)
+│   ├── heiko/               # the desktop app: composition root wiring heiko-ui with
+│   │                        # every plugin's host half, including Luau (ADR 0030, 0069)
+│   ├── heiko-ai/            # types, events, Responses conversion, WebSocket pool, retry, cost
+│   ├── heiko-agent/         # Agent, Run, loop, AgentTool + Plugin, typed results,
+│   │                        # limits, sub-agents, forks, context estimate
+│   ├── heiko-artifacts/     # content-addressed artifact store and byte-range pagination
+│   ├── heiko-built-in-tests/# integration tests for built-in Luau plugins
+│   ├── heiko-clock/         # the host's clock and local days: agents' schedules,
+│   │                        # Luau plugins' local time (ADR 0037, 0050)
+│   ├── heiko-crdt/          # causal delta-state CRDTs, Eg-walker drafts, BLAKE3 Merkle trees,
+│   │                        # canonical binary CBOR (ADR 0072)
+│   ├── heiko-demo/          # scripted demo host and screens (`--demo`, `--open`)
+│   ├── heiko-luau/          # Luau sandbox primitives shared by codemode and Luau plugins
+│   ├── heiko-net/           # shared HTTP/TLS client utilities
+│   ├── heiko-perf/          # where the time goes: timings, and stalls of the
+│   │                        # interface's thread (docs/reference/performance.md)
+│   ├── heiko-phone/         # heiko-ui-remote on Android
+│   ├── heiko-plugin/        # `heiko-plugin` CLI (`new`, `install`, `check`, `test`, `types`)
+│   ├── heiko-plugins/       # built-in plugin registry helper
+│   ├── heiko-remote/        # pairing, TLS identity, CBOR v4 wire protocol, durable outbox
+│   ├── heiko-scripted/      # scripted model definitions shared by tests and demo
+│   ├── heiko-store/         # runs, messages, fork transcripts: the types and the
+│   │                        # Backend a Store is, with no database driver
+│   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx, with migrations
+│   ├── heiko-sub-agents/    # sub-agent spawning and coordination
+│   ├── heiko-terminal/      # libghostty-vt terminal, PTY command runner,
+│   │                        # plain text, styled snapshots, GPUI TerminalView; no heiko deps
+│   ├── heiko-testing/       # ScriptedModel, recorded-stream replay
+│   ├── heiko-ui-data/       # pure UI data types shared across plugins and remote
+│   ├── heiko-ui-kit/        # the design language: theme tokens, icons, fonts, components,
+│   │                        # text field, marked-up text (ADR 0017, 0057)
+│   ├── heiko-ui-plugin/     # UiPlugin, HostHalf, its Fold, the registry, extension
+│   │                        # points (ADR 0017, 0030)
+│   ├── heiko-ui-remote/     # the interface: workspace, screens, plugins' views, and the
+│   │                        # phone's remote that drives it from a computer (ADR 0013)
+│   ├── heiko-ui-tree/       # declarative plugin UI tree renderer
+│   ├── heiko-ui/            # the computer's side: the host that runs agents, the
+│   │                        # phone server, onboarding's sign-ins
+│   └── plugins/             # Rust plugins: interface half (`heiko-<name>`) and host half
+│       │                    # (`heiko-<name>-host`, or behind `default = ["host"]`) (ADR 0030)
+│       ├── heiko-agents{,-host}/       # scheduled and background agents
+│       ├── heiko-chatgpt/              # ChatGPT plan provider (`heiko.provider`)
+│       ├── heiko-codemode{,-host}/     # Luau scripts calling tools and the decider
+│       ├── heiko-decide/               # TypeSafe System One decider client and key store
+│       ├── heiko-direnv/               # agent commands in the repository's direnv environment
+│       ├── heiko-luau-plugins{,-host}/ # Luau plugin runtime, Elm/coroutine host, packages
+│       ├── heiko-mcp{,-host}/          # MCP servers' tools (rmcp), the Servers page
+│       ├── heiko-phones/               # phone pairing page and server controls
+│       ├── heiko-sqlite/               # SQLite store plugin (`heiko.store`)
+│       ├── heiko-tools{,-host}/        # read, exec_command, write_stdin, edit, grep, bwrap sandbox
+│       └── heiko-vcs{,-host}/          # version control on jj-lib, landing queue, pushes
+├── plugins/                 # built-in Luau plugins loaded at startup (ADR 0050, 0051, 0056)
+│   ├── heiko-ask/           # agent questions panel in the composer's place
+│   ├── heiko-compaction/    # summarizing compaction
+│   ├── heiko-compaction-chain/ # pruning, tree, and summary compaction chain
+│   ├── heiko-constitution/  # repository rules checked with the decider
+│   ├── heiko-fast-compaction/ # decider-driven pruning of tool history
+│   ├── heiko-github/        # GitHub sign-in, repository listing, pull requests
+│   ├── heiko-goal/          # `/goal` loop checked with the decider
+│   ├── heiko-issues/        # repository issue board
+│   ├── heiko-memory/        # linked notes kept across a repository's runs
+│   ├── heiko-notify/        # desktop notices while heiko is in the background
+│   ├── heiko-reasoning/     # picks a run's reasoning effort automatically
+│   ├── heiko-skills/        # loads instructions from `~/.agents/skills`
+│   ├── heiko-std/           # shared Luau helper library
+│   ├── heiko-suggestions/   # composer next-run suggestions
+│   ├── heiko-titles/        # run title generation
+│   ├── heiko-todo/          # per-chat working checklist above the composer
+│   ├── heiko-tree-compaction/ # hierarchical summary compaction
+│   └── heiko-watcher/       # background change notes
 └── docs/
 ```
 

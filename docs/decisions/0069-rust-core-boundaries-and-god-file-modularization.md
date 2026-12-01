@@ -1,6 +1,6 @@
 # 0069: Rust core boundaries and god-file modularization
 
-- Status: accepted. Amends [0030](0030-plugin-host-halves.md) and [0045](0045-the-kernel-and-the-plugins.md).
+- Status: accepted. Amends [0030](0030-host-halves-are-crates.md) and [0045](0045-everything-is-a-plugin.md).
 - Date: 2026-11-29
 
 ## Context

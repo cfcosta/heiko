@@ -15,17 +15,20 @@ repositories cloned from GitHub. Without one, it opens onboarding to sign in.
 
 The binary's flags:
 
-| Flag              | What it does                                                            |
-| ----------------- | ----------------------------------------------------------------------- |
-| `--model <id>`    | The model; gpt-6.1-sol by default                                       |
-| `--prompt <text>` | Starts a run with this task right away                                  |
-| `--demo`          | Replays the scripted session instead of running agents                  |
-| `--finished`      | Opens the demo already done                                             |
-| `--open <screen>` | A demo screen from `heiko_ui::demo::SCREENS`, or `page:<plugin>/<page>` |
-| `--phone`         | The phone layout in a 390×844 frame                                     |
-| `--frame <w>x<h>` | Lays out at exactly that size, to compare with the designs              |
-| `--steps <n>`     | Stops the demo script after its first `n` updates                       |
-| `--reduce-motion` | No looping motion, and transitions as plain fades                       |
+| Flag              | What it does                                                              |
+| ----------------- | ------------------------------------------------------------------------- |
+| `-h`, `--help`    | Prints usage and exits                                                    |
+| `-V`, `--version` | Prints the `heiko` version and exits                                      |
+| `--model <id>`    | The model; `gpt-6.2-sol` by default                                       |
+| `--prompt <text>` | Starts a run with this task right away                                    |
+| `--demo`          | Replays the scripted session instead of running agents                    |
+| `--finished`      | Opens the demo already done                                               |
+| `--open <screen>` | A demo screen from `heiko_demo::SCREENS`, or `page:<plugin>/<page>`       |
+| `--phone`         | The phone layout in a 390×844 frame                                       |
+| `--frame <w>x<h>` | Lays out at exactly that size, to compare with the designs                |
+| `--steps <n>`     | Stops the demo script after its first `n` updates                         |
+| `--stress <n>`    | Opens the demo with `n` synthetic runs for UI performance profiling       |
+| `--reduce-motion` | No looping motion, and transitions as plain fades                         |
 
 With a sign-in, `--open` takes only a plugin's page, such as
 `page:heiko-mcp/servers?repo=` for the MCP servers outside a repository.
@@ -58,16 +61,17 @@ nix run                                           # the packaged app
 ```
 
 The nix package wraps the binary with GPUI's libraries on its library path
-and `git` on its `PATH`, since jj-lib's push runs `git` (ADR 0023). Under
-plain `cargo run`, `git` must be on `PATH` for pushes.
+and `git` and `bwrap` (`bubblewrap`) on its `PATH`, since jj-lib's push runs
+`git` (ADR 0023) and agent shell commands run in a `bwrap` sandbox. Under
+plain `cargo run`, both must be on `PATH`.
 
 ## Testing
 
-The crate has no tests of its own. The host and the interface are tested in
-`heiko-ui` and `heiko-ui-remote`:
+The crate's own tests cover CLI parsing and plugin wiring; the host and
+interface suites live in `heiko-ui` and `heiko-ui-remote`:
 
 ```sh
-cargo nextest run --release -p heiko-ui -p heiko-ui-remote
+cargo nextest run --release -p heiko -p heiko-ui -p heiko-ui-remote
 ```
 
 ## Further reading

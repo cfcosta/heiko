@@ -76,9 +76,9 @@ Types_, JPDC 2018) and Enes et al. (_Efficient Synchronization of
 State-based CRDTs_, ICDE 2019):
 
 - **`ReplicaId([u8; 16])`:** Generated once per device and persisted
-  separately from the pairing auth token (`identity.cbor` vs
-  `remote.cbor`). Re-pairing rotates credentials without changing
-  `ReplicaId`.
+  separately from the pairing auth token (`outbox.cbor` vs `remote.cbor`
+  on phones; `phones.cbor` on the host). Re-pairing rotates credentials
+  without changing `ReplicaId`.
 - **`Dot { replica: ReplicaId, counter: u64 }`:** Strictly monotonic
   persisted per-replica counter. Never derived from wall time.
 - **`DotContext`:** Interval-compressed version vector
@@ -102,10 +102,11 @@ State-based CRDTs_, ICDE 2019):
     peer context $C_B$, `delta_since(&C_B)` computes the minimal delta
     $\Delta(A, C_B) = \bigsqcup \{ y \in \Downarrow A \mid y \not\sqsubseteq C_B \}$
     directly from current state without fragile fixed-size delta rings.
-- **Pluggable Draft Text (`TextLeaf`):** Phase 1 uses `LwwText`
-  (`LwwReg<String>`) behind a `TextLeaf` join-semilattice trait so
-  Phase 2 can drop in an Eg-walker (EuroSys 2025) collaborative text
-  CRDT for draft keys without changing the wire protocol or Merkle tree.
+- **Collaborative Draft Text (`DraftSlot` / Eg-walker):** Draft keys
+  in `ClassAState.drafts` use `heiko_crdt::egwalker::DraftSlot` (an
+  Eg-walker collaborative text CRDT with explicit clear-epoch handling)
+  so concurrent multi-device draft edits merge character-by-character
+  without losing keystrokes.
 
 ### 3. Dual-Mode BLAKE3 Merkle Trees
 
@@ -147,19 +148,25 @@ every map sorted by bytewise-lexicographic encoded key bytes):
   leaf input bytes are identical, eliminating double-serialization and
   JSON key-order/float drift.
 
-### 5. Offline-First Phone Persistence (Zero SQLite in APK)
+### 5. Offline-First Persistence (Zero SQLite in APK)
 
-To keep `libheiko_phone.so` lean (no SQLite in `heiko-phone`):
+To keep `libheiko_phone.so` lean (no SQLite in `heiko-phone`), phone
+state is persisted as atomic canonical CBOR files:
 
-- `identity.cbor`: Immutable `ReplicaId` and monotonic `Dot` counter.
+- `outbox.cbor`: Immutable phone `ReplicaId`, monotonic `Dot` counter,
+  and durable pending Class C intents.
 - `remote.cbor`: Pairing credentials (host address, TLS fingerprint,
-  device token), rotatable independently of `identity.cbor`.
-- `replica.cbor` + append-only `wal.cbor`: Atomic checkpoint + WAL
-  storing Class A $\delta$-CRDT state, Class B cached `runs`/`catalog`,
-  persisted ADR 0046 `ViewCache` (`ViewKey -> Built`), and pending
-  Class C `IntentLog`.
+  device token), rotatable independently of `outbox.cbor`.
+- `replica.cbor`: Atomic snapshot storing Class A $\delta$-CRDT state
+  (`ClassAState`), Class B cached `runs`/`catalog`, and persisted ADR
+  0046 `ViewCache` (`ViewKey -> Built`).
 - `blobs/<blake3_hex>`: LRU-bounded content-addressed cache for images
   and verified blobs.
+
+On the desktop host, paired phone identities, token digests, host
+`ReplicaId`, and `ExecutedIntents` live in `phones.cbor`, while the
+host's Class A CRDT state and monotonic `HlcClock` persist in
+`crdt.cbor`.
 
 Offline cold-start loads `replica.cbor` and cached `ViewCache`
 immediately so the phone renders runs, transcripts, cards, banners, and
@@ -169,19 +176,20 @@ acknowledges execution.
 
 ### 6. Sync Protocol (`heiko-remote` v4)
 
-1. **Handshake:** Phone sends `Hello { token, replica_id, crdt_ctx, intent_frontier, root_hash }`. Host replies `Welcome { host_replica_id, crdt_ctx, executed_intents, root_hash }`.
-2. **0-RTT Fast Path:** If `root_hash` matches, synchronization completes
-   immediately with zero payload transfer.
-3. **Reconciliation:**
-   - Class A: Bidirectional optimal `CrdtDelta` via `delta_since`.
-   - Class C: Phone sends intents with `counter > executed_intents[phone]`;
-     host executes each once and returns updated `executed_intents`.
-   - Class B: Live delta stream when warm, or interactive BLAKE3
-     `MerkleProbe`/`MerkleDiff` ($O(k \log N)$) after long offline gaps,
-     host restarts, or clock jumps.
-4. **Continuous Drift Detection:** Periodic 32-byte `RootHeartbeat`
-   verifies exact convergence in production and triggers self-healing
-   Merkle reconciliation if any mismatch ever occurs.
+1. **Handshake:** Phone sends `Hello` with its pairing token,
+   `replica_id`, and optional `FeedCursor` (`last`). Host replies
+   `Welcome` with its `ExecutedIntents` frontier and feed state.
+2. **Class A Reconciliation (`SyncClassA`):** Bidirectional causal
+   CRDT merges reconcile `ui_state`, `drafts`, `closed`, `models`,
+   `hidden_repos`, and plugin records with `HlcClock` monotonicity.
+3. **Class C Intents:** Phone replays intents from `outbox.cbor` with
+   `counter > executed_intents[phone]`; host executes each once and
+   persists `ExecutedIntents` in `phones.cbor` before acknowledging.
+4. **Class B Live Feed & Merkle Reconciliation:** Live `HostUpdate`
+   deltas stream via `FeedCursor`, while periodic 32-byte
+   `RootHeartbeat` commitments detect any drift and trigger interactive
+   BLAKE3 Merkle anti-entropy (`MerkleProbe`, `MerkleReply`,
+   `MerkleFetch`, `MerklePut`) in $O(k \log_{16} N)$ bandwidth.
 
 ## Phased Rollout
 
