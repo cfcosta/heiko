@@ -157,9 +157,13 @@ pub fn section_header(
     let heading = title.to_string();
     crate::probe::attach(
         div()
+            .w_full()
+            .min_w(rems(0.))
             .flex()
+            .flex_wrap()
             .items_baseline()
-            .gap(sp(3.))
+            .gap_x(sp(3.))
+            .gap_y(sp(1.5))
             .pb(sp(2.5))
             .border_b_2()
             .border_color(t.rule)
@@ -170,9 +174,7 @@ pub fn section_header(
                     .child(title),
             )
             .child(div().flex_1())
-            .children(
-                meta.map(|meta| text(meta, Type::SMALL, t.dim).flex_shrink_0()),
-            ),
+            .children(meta.map(|meta| text(meta, Type::SMALL, t.dim))),
         heading.clone(),
         "heading",
         heading,

@@ -727,9 +727,11 @@ impl<'a> Draw<'a> {
                     head.child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .flex_shrink_0()
-                            .gap(sp(3.))
+                            .max_w_full()
+                            .gap_x(sp(3.))
+                            .gap_y(sp(1.5))
                             .children(actions),
                     )
                 })
