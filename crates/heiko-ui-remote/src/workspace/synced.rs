@@ -77,6 +77,7 @@ impl Workspace {
         }
         self.crdt.join(crdt);
         self.project_class_a();
+        self.sync_composer_draft(cx);
         self.replace_runs(runs, cx);
         if let crate::route::Route::PullRequest(run) = &self.route
             && !self.pull_requests.contains_key(run)
@@ -115,6 +116,8 @@ impl Workspace {
             back_stack: _,
             current: _,
             composer: _,
+            composer_draft_shown: _,
+            composer_draft_key_loaded: _,
             history_filter: _,
             query: _,
             attachments: _,

@@ -36,6 +36,10 @@ use serde_json::Value;
 
 use crate::models::{ModelChoice, ModelSettings};
 
+/// Plugin namespace for the workspace's own collaborative composer drafts
+/// in [`ClassAState::drafts`].
+pub const COMPOSER_DRAFT_PLUGIN: &str = "heiko-composer";
+
 /// Returns whether `(plugin, key)` is a collaborative text draft managed by
 /// [`DraftSlot`] (Eg-walker) rather than whole-value LWW.
 ///

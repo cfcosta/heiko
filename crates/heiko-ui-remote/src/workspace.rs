@@ -579,6 +579,11 @@ pub struct Workspace {
     pub(crate) slash_selected: usize,
     pub(crate) slash_dismissed: Option<String>,
     pub(crate) slash_seen: String,
+    /// The text last loaded into or read from `composer` for the active
+    /// collaborative draft key, preventing echo loops on remote CRDT merges.
+    pub(crate) composer_draft_shown: String,
+    /// The collaborative draft key currently loaded in `composer`.
+    pub(crate) composer_draft_key_loaded: Option<String>,
     /// The open run's transcript: only the items in view are laid out.
     /// While `follow` holds, it is kept scrolled to the newest item.
     transcript: ListState,
@@ -874,6 +879,8 @@ impl Workspace {
             slash_selected: 0,
             slash_dismissed: None,
             slash_seen: String::new(),
+            composer_draft_shown: String::new(),
+            composer_draft_key_loaded: Some("draft.new".to_owned()),
             transcript: ListState::new(0, ListAlignment::Top, px(600.)),
             listed: None,
             follow: true,

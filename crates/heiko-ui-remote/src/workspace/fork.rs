@@ -101,8 +101,8 @@ impl Workspace {
         self.fork_model = model;
         self.forking = Some((id, turn));
         self.sheet_open = false;
-        self.composer.update(cx, |input, cx| {
-            input.clear(cx);
+        self.sync_composer_draft(cx);
+        self.composer.update(cx, |input, _| {
             input.set_placeholder("What should the fork try instead?");
         });
         cx.notify();
@@ -117,11 +117,13 @@ impl Workspace {
         let last = self.run(&run).map_or(1, Self::last_fork_turn).max(1);
         let turn = turn.saturating_add_signed(delta).clamp(1, last);
         self.forking = Some((run, turn));
+        self.sync_composer_draft(cx);
         cx.notify();
     }
 
     pub(super) fn cancel_fork(&mut self, cx: &mut Context<Self>) {
         self.forking = None;
+        self.sync_composer_draft(cx);
         self.sync_placeholder(cx);
         cx.notify();
     }

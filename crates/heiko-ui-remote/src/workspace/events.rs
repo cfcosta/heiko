@@ -103,6 +103,7 @@ impl Workspace {
         self.crdt = persisted.state;
         self.hlc = persisted.hlc;
         self.project_class_a();
+        self.sync_composer_draft(cx);
         cx.notify();
     }
 
@@ -150,6 +151,98 @@ impl Workspace {
             .project_model_settings(&mut self.catalog.models.settings);
         if !self.next_model_picked {
             self.next_model = self.catalog.models.default_for("coder");
+        }
+    }
+
+    /// The `ClassAState.drafts` key for what `self.composer` is currently
+    /// writing to, or `None` when the current route does not show the
+    /// composer.
+    pub(crate) fn composer_draft_key(&self) -> Option<String> {
+        if let Some((run, turn)) = &self.forking {
+            return Some(format!("draft.fork.{run}.{turn}"));
+        }
+        match &self.route {
+            Route::Run(run) => Some(format!("draft.run.{run}")),
+            Route::Home | Route::NewRun => Some("draft.new".to_owned()),
+            _ => None,
+        }
+    }
+
+    /// Loads the winning CRDT draft for the current composer route into
+    /// `self.composer` whenever the route changed or a remote CRDT merge
+    /// updated the current draft.
+    pub(crate) fn sync_composer_draft(&mut self, cx: &mut Context<Self>) {
+        let key = self.composer_draft_key();
+        let route_changed = key != self.composer_draft_key_loaded;
+        self.composer_draft_key_loaded = key.clone();
+        let Some(key) = key else {
+            return;
+        };
+        let target = self
+            .crdt
+            .draft_value(crate::class_a::COMPOSER_DRAFT_PLUGIN, &key)
+            .flatten()
+            .unwrap_or("")
+            .to_owned();
+        if route_changed || target != self.composer_draft_shown {
+            self.composer_draft_shown = target.clone();
+            if self.composer.read(cx).text() != target {
+                self.composer.update(cx, |input, cx| {
+                    input.set_text(target, cx);
+                });
+            }
+        }
+    }
+
+    /// Records a local edit to `self.composer` in the collaborative CRDT
+    /// (`DraftSlot`) and broadcasts the minimal causal delta.
+    pub(crate) fn set_composer_draft(
+        &mut self,
+        key: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let value =
+            (!text.is_empty()).then_some(serde_json::Value::String(text));
+        let event = heiko_ui_plugin::UiEvent {
+            plugin: crate::class_a::COMPOSER_DRAFT_PLUGIN.to_owned(),
+            key: key.clone(),
+            value: value.clone(),
+        };
+        let stamp = self.tick_hlc();
+        let replica = self.hlc.replica();
+        let delta = self.crdt.set_ui(
+            crate::class_a::COMPOSER_DRAFT_PLUGIN,
+            key,
+            value,
+            replica,
+            stamp,
+        );
+        self.project_class_a();
+        if !delta.is_empty() {
+            cx.emit(WorkspaceEvent::Ui {
+                event,
+                class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+            });
+        }
+    }
+
+    /// Clears the active composer draft in the collaborative CRDT before a
+    /// submission so every device clears the draft without echoing back.
+    pub(crate) fn clear_composer_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.composer_draft_key() else {
+            return;
+        };
+        self.composer_draft_key_loaded = Some(key.clone());
+        let had_text = !self.composer_draft_shown.is_empty()
+            || self
+                .crdt
+                .draft_value(crate::class_a::COMPOSER_DRAFT_PLUGIN, &key)
+                .flatten()
+                .is_some();
+        self.composer_draft_shown.clear();
+        if had_text {
+            self.set_composer_draft(key, String::new(), cx);
         }
     }
 
@@ -440,6 +533,7 @@ impl Workspace {
                 let closed_changed = !delta.closed.is_empty();
                 self.crdt.join(*delta);
                 self.project_class_a();
+                self.sync_composer_draft(cx);
                 if closed_changed {
                     self.bump_runs_shape();
                 }

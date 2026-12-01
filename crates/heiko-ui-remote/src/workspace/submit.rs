@@ -73,6 +73,7 @@ impl Workspace {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        self.clear_composer_draft(cx);
         if self.run_slash(&text, window, cx) {
             return;
         }
@@ -264,6 +265,7 @@ impl Workspace {
     pub(crate) fn submit_from_button(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).text().trim().to_owned();
         if !text.is_empty() {
+            self.clear_composer_draft(cx);
             self.composer.update(cx, |input, cx| input.clear(cx));
             self.submit(text, cx);
         }

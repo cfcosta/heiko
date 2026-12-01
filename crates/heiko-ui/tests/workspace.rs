@@ -3832,6 +3832,144 @@ fn the_sidebar_s_tree_follows_the_screen_and_the_rail(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// The main chat composer syncs its draft between phone and desktop through
+/// `ClassAState.drafts` (Eg-walker `DraftSlot`), merges concurrent edits
+/// character-by-character, keeps separate drafts per route, and clears on
+/// submit.
+#[gpui::test]
+fn composer_draft_syncs_and_merges_between_phone_and_desktop(
+    cx: &mut TestAppContext,
+) {
+    use heiko_ui_remote::update::HostUpdate;
+
+    let (computer, mut computer_cx, _) = open_demo(cx);
+    let (phone, mut phone_cx, _) = open_demo(cx);
+
+    let capture_deltas =
+        |ws: &gpui::Entity<heiko_ui_remote::workspace::Workspace>,
+         wcx: &mut gpui::VisualTestContext| {
+            let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let out = sent.clone();
+            wcx.update(|_, cx| {
+                cx.subscribe(ws, move |_, event: &WorkspaceEvent, _| {
+                    if let WorkspaceEvent::Ui { .. } = event
+                        && let Some((_, Some(delta))) = event.class_a_stamp()
+                    {
+                        out.borrow_mut().push(delta);
+                    }
+                })
+                .detach();
+            });
+            sent
+        };
+
+    let computer_deltas = capture_deltas(&computer, &mut computer_cx);
+    let phone_deltas = capture_deltas(&phone, &mut phone_cx);
+
+    let run_a = demo::run_id();
+    let run_b = heiko_agent::tool::RunId("pdf-ingest".into());
+
+    // Open the same run on both devices.
+    computer.update(&mut computer_cx, |ws, cx| {
+        ws.navigate(Route::Run(run_a.clone()), cx);
+    });
+    phone.update(&mut phone_cx, |ws, cx| {
+        ws.navigate(Route::Run(run_a.clone()), cx);
+    });
+
+    // Phone types an initial draft; desktop receives it via ClassADelta.
+    phone.update(&mut phone_cx, |ws, cx| {
+        ws.set_composer("hello ", cx);
+    });
+    phone_cx.run_until_parked();
+    let initial: Vec<_> = phone_deltas.borrow_mut().drain(..).collect();
+    assert!(
+        !initial.is_empty(),
+        "typing in composer should emit a CRDT delta"
+    );
+    for delta in initial {
+        computer.update(&mut computer_cx, |ws, cx| {
+            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
+        });
+    }
+    computer_cx.run_until_parked();
+    assert_eq!(
+        computer
+            .read_with(&computer_cx, |ws, cx| ws.composer_text(cx).to_owned()),
+        "hello "
+    );
+    // Applying the remote delta on desktop must not echo a new delta back.
+    assert!(computer_deltas.borrow().is_empty());
+
+    // Concurrent edits on the same draft: phone appends, desktop prepends.
+    phone.update(&mut phone_cx, |ws, cx| {
+        ws.set_composer("hello from phone", cx);
+    });
+    computer.update(&mut computer_cx, |ws, cx| {
+        ws.set_composer("hi hello ", cx);
+    });
+    phone_cx.run_until_parked();
+    computer_cx.run_until_parked();
+
+    let from_phone: Vec<_> = phone_deltas.borrow_mut().drain(..).collect();
+    let from_computer: Vec<_> =
+        computer_deltas.borrow_mut().drain(..).collect();
+    assert!(!from_phone.is_empty());
+    assert!(!from_computer.is_empty());
+
+    for delta in from_phone {
+        computer.update(&mut computer_cx, |ws, cx| {
+            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
+        });
+    }
+    for delta in from_computer {
+        phone.update(&mut phone_cx, |ws, cx| {
+            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
+        });
+    }
+    computer_cx.run_until_parked();
+    phone_cx.run_until_parked();
+
+    let merged_computer = computer
+        .read_with(&computer_cx, |ws, cx| ws.composer_text(cx).to_owned());
+    let merged_phone =
+        phone.read_with(&phone_cx, |ws, cx| ws.composer_text(cx).to_owned());
+    assert_eq!(merged_computer, "hi hello from phone");
+    assert_eq!(merged_phone, "hi hello from phone");
+
+    // Switching to another run keeps a separate draft; returning restores it.
+    phone.update(&mut phone_cx, |ws, cx| {
+        ws.navigate(Route::Run(run_b.clone()), cx);
+    });
+    assert_eq!(
+        phone.read_with(&phone_cx, |ws, cx| ws.composer_text(cx).to_owned()),
+        ""
+    );
+    phone.update(&mut phone_cx, |ws, cx| {
+        ws.navigate(Route::Run(run_a.clone()), cx);
+    });
+    assert_eq!(
+        phone.read_with(&phone_cx, |ws, cx| ws.composer_text(cx).to_owned()),
+        "hi hello from phone"
+    );
+
+    // Submitting on desktop clears the draft on both devices.
+    computer.update(&mut computer_cx, |ws, cx| {
+        ws.submit_prompt("hi hello from phone".into(), cx);
+    });
+    computer_cx.run_until_parked();
+    for delta in computer_deltas.borrow_mut().drain(..) {
+        phone.update(&mut phone_cx, |ws, cx| {
+            ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
+        });
+    }
+    phone_cx.run_until_parked();
+    assert_eq!(
+        phone.read_with(&phone_cx, |ws, cx| ws.composer_text(cx).to_owned()),
+        ""
+    );
+}
+
 /// The skills heiko-skills ships, by their folders' names in its package.
 fn shipped_skills() -> Vec<String> {
     let dir = heiko_luau_plugins::packages::find()

@@ -102,6 +102,7 @@ impl Workspace {
             self.forking = None;
         }
         self.sheet_open = false;
+        self.sync_composer_draft(cx);
         self.sync_placeholder(cx);
         cx.notify();
     }
@@ -165,14 +166,13 @@ impl Workspace {
 
     // What the user asks for.
 
-    /// Clears the composer and focuses it for a new prompt.
+    /// Opens the new-run screen and focuses the composer for a new prompt.
     pub fn start_new_run(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.navigate(Route::NewRun, cx);
-        self.composer.update(cx, |input, cx| input.clear(cx));
         self.sync_placeholder(cx);
         self.composer.read(cx).focus_handle(cx).focus(window, cx);
     }

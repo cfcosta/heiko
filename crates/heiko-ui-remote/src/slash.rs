@@ -194,15 +194,23 @@ impl Workspace {
         true
     }
 
-    /// The composer's text changed: the popover starts at its top.
+    /// The composer's text changed: the popover starts at its top and the
+    /// active collaborative draft syncs through `ClassAState.drafts`.
     pub(crate) fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let text = self.composer.read(cx).text();
-        if self.slash_dismissed.as_deref() != Some(text) {
+        let text = self.composer.read(cx).text().to_owned();
+        if self.slash_dismissed.as_deref() != Some(text.as_str()) {
             self.slash_dismissed = None;
         }
         if self.slash_seen != text {
-            self.slash_seen = text.to_owned();
+            self.slash_seen = text.clone();
             self.slash_selected = 0;
+        }
+        if text != self.composer_draft_shown {
+            self.composer_draft_shown = text.clone();
+            if let Some(key) = self.composer_draft_key() {
+                self.composer_draft_key_loaded = Some(key.clone());
+                self.set_composer_draft(key, text, cx);
+            }
         }
         cx.notify();
     }
