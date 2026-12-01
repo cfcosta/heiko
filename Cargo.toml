@@ -32,7 +32,7 @@ hex = "0.4.3"
 httpdate = "1.0.3"
 lru = "0.18.5"
 saphyr = { version = "0.2.2", default-features = false }
-url = "2.5.8"
+url = "2.5.9"
 which = "8.0.6"
 # heiko-vcs's own git work: cloning a source and reading its blobs. Kept
 # at the gix jj-lib builds on, so the two share one copy; move it only

@@ -23,13 +23,9 @@
 # dependencies not shared by any other crates, would be ignored, as the target
 # list here is effectively saying which targets you are building for.
 targets = [
-  # The triple can be any string, but only the target triples built in to
-  # rustc (as of 1.40) can be checked against actual config expressions
-  #"x86_64-unknown-linux-musl",
-  # You can also specify which target_features you promise are enabled for a
-  # particular target. target_features are currently not validated against
-  # the actual valid features supported by the target architecture.
-  #{ triple = "wasm32-unknown-unknown", features = ["atomics"] },
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-linux-android",
 ]
 # When creating the dependency graph used as the source of truth when checks are
 # executed, this field can be used to prune crates from the graph, removing them
@@ -70,9 +66,6 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-  # paste is unmaintained but only a proc-macro of hegeltest, a
-  # test-only dependency; it never ships in a heiko-agent build.
-  { id = "RUSTSEC-2024-0436", reason = "test-only, via hegeltest" },
   # Unmaintained crates under gpui, used only by heiko-ui.
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser, via gpui (heiko-ui)" },
   { id = "RUSTSEC-2026-0206", reason = "rustybuzz, via gpui (heiko-ui)" },
@@ -81,6 +74,9 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant, via zbus 5 (gpui, notify-rust)" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names, via zbus 5 (gpui, notify-rust)" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, via zbus 5 (gpui, notify-rust)" },
+  # Unmaintained transitive dependencies with no upstream replacement yet.
+  { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2, build-time proc-macro via statig_macro" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono, via gpui-pre and sqlx (no safe upgrade yet)" },
   #"RUSTSEC-0000-0000",
   #{ id = "RUSTSEC-0000-0000", reason = "you can specify a reason the advisory is ignored" },
   #"a-crate-that-is-yanked@0.1.1", # you can also ignore yanked crate versions if you wish
@@ -124,6 +120,8 @@ confidence-threshold = 0.8
 # for are named below, one at a time, so that adding another is a
 # deliberate act.
 exceptions = [
+  # Build dependency of psm (via pest/jj-lib), permissive Apache-2.0 with LLVM exception.
+  { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
   # bzip2's own licence, permissive, for the Rust port of libbz2.
   { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
   # Under gpui, used only by heiko-ui.
@@ -257,6 +255,8 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
   # gpui on Android (heiko-phone).
   "https://github.com/longbridge/gpui-mobile",
+  # libghostty-vt 1.0 bindings until published on crates.io (heiko-terminal).
+  "https://github.com/uzaaft/libghostty-rs",
 ]
 
 [sources.allow-org]
