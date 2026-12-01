@@ -167,8 +167,12 @@ pub fn section_header(
             .pb(sp(2.5))
             .border_b_2()
             .border_color(t.rule)
+            .overflow_hidden()
             .child(
                 div()
+                    .min_w(rems(0.))
+                    .max_w_full()
+                    .overflow_hidden()
                     .typeset(Type::SECTION)
                     .text_color(t.bright)
                     .child(title),

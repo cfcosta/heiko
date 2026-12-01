@@ -926,7 +926,13 @@ impl<'a> Draw<'a> {
                 .into_any_element(),
             Node::Row { children } => {
                 let mut drawn = self.children(children, depth, path, cx);
-                let row = div().flex().flex_wrap().items_center().gap(sp(2.));
+                let row = div()
+                    .w_full()
+                    .min_w(rems(0.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(sp(2.));
                 if !matches!(children.first(), Some(Node::Kanji { .. }))
                     || drawn.len() < 2
                 {
@@ -1106,6 +1112,9 @@ impl<'a> Draw<'a> {
                         |head, click| head.on_click(click),
                     );
                 div()
+                    .w_full()
+                    .min_w(rems(0.))
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .gap(sp(3.))
