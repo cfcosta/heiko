@@ -1192,3 +1192,164 @@ fn draft_slot_formal_laws(tc: TestCase) {
     assert_bounded_semilattice_laws(&a, &b, &c);
     assert_delta_bag_invariance(&deltas, &tc);
 }
+
+#[test]
+fn egtext_local_edit_with_buffered_orphan_stays_visible_and_converges() {
+    let r_a = ReplicaId::from_bytes([1; 16]);
+    let r_b = ReplicaId::from_bytes([2; 16]);
+
+    // Both replicas start from shared base "a".
+    let mut a = EgText::new();
+    let d1 = a.insert(0, "a", r_a);
+    let mut b = EgText::new();
+    b.join(d1);
+
+    // Replica B makes two sequential edits: e2 ("b") -> e3 ("c").
+    let d2 = b.insert(1, "b", r_b);
+    let d3 = b.insert(2, "c", r_b);
+    assert_eq!(b.text(), "abc");
+
+    // Replica A receives ONLY the child delta `d3` (an orphan missing `d2`).
+    a.join(d3);
+    assert_eq!(a.text(), "a");
+
+    // Replica A now performs a local edit while the orphan `d3` is buffered.
+    // The local edit MUST attach to the ready frontier ([e1]) so it remains
+    // immediately visible and causally valid.
+    let d_local = a.insert(1, "X", r_a);
+    assert_eq!(a.text(), "aX");
+
+    // Once the missing ancestor `d2` arrives on A and `d_local` arrives on B,
+    // both replicas MUST converge to the exact same text and CBOR hash.
+    a.join(d2);
+    b.join(d_local);
+    assert_eq!(a, b);
+    assert_eq!(a.text(), b.text());
+    assert!(a.text().contains('X'));
+    assert!(a.text().contains("bc"));
+}
+
+#[hegel::test(test_cases = 60)]
+fn egtext_local_edits_with_out_of_order_orphans_stay_visible_and_converge(
+    tc: TestCase,
+) {
+    let r_a = ReplicaId::from_bytes([10; 16]);
+    let r_b = ReplicaId::from_bytes([20; 16]);
+
+    let mut a = EgText::new();
+    let base = a.insert(0, "base", r_a);
+    let mut b = EgText::new();
+    b.join(base);
+
+    // Generate a chain of edits on B.
+    let mut b_deltas = Vec::new();
+    let b_steps = tc.draw(gs::integers::<usize>().min_value(2).max_value(6));
+    for _ in 0..b_steps {
+        let len = b.text().chars().count();
+        let pos = tc.draw(gs::integers::<usize>().max_value(len));
+        let delta = if len > 0 && tc.draw(gs::booleans()) {
+            b.delete(pos.min(len - 1), 1, r_b)
+        } else {
+            let s = word(&tc);
+            b.insert(pos, &s, r_b)
+        };
+        if !delta.is_empty() {
+            b_deltas.push(delta);
+        }
+    }
+
+    // Deliver a strict suffix of B's deltas to A first (leaving orphans),
+    // interleave local edits on A, and assert every local edit takes effect
+    // immediately on `a.text()`.
+    let mut a_deltas = Vec::new();
+    if b_deltas.len() >= 2 {
+        for orphan in b_deltas.iter().skip(1) {
+            a.join(orphan.clone());
+        }
+    }
+    let a_steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(5));
+    for _ in 0..a_steps {
+        let before = a.text().to_owned();
+        let len = before.chars().count();
+        let pos = tc.draw(gs::integers::<usize>().max_value(len));
+        let ch = word(&tc).to_uppercase();
+        let delta = a.insert(pos, &ch, r_a);
+        assert_ne!(a.text(), before, "local edit vanished under orphan");
+        assert!(a.text().contains(&ch));
+        a_deltas.push(delta);
+    }
+
+    // Now deliver all missing deltas in both directions and verify convergence.
+    for d in b_deltas {
+        a.join(d);
+    }
+    for d in a_deltas {
+        b.join(d);
+    }
+    assert_eq!(a, b);
+    assert_eq!(a.text(), b.text());
+    assert_eq!(
+        canonical::hash_value(&a).unwrap(),
+        canonical::hash_value(&b).unwrap()
+    );
+}
+
+#[test]
+fn cbor_decode_rejects_trailing_bytes() {
+    let mut bytes = canonical::encode(&42u64).unwrap();
+    assert_eq!(canonical::decode::<u64>(&bytes).unwrap(), 42);
+    bytes.push(0x00);
+    let err = canonical::decode::<u64>(&bytes).unwrap_err();
+    assert!(err.to_string().contains("trailing"));
+}
+
+#[test]
+fn cbor_binary_types_encode_as_byte_strings() {
+    use heiko_crdt::{
+        NibblePrefix,
+        NodeSummary,
+        RootDigest,
+        canonical::bytes::ByteBuf,
+    };
+
+    let replica = ReplicaId::from_bytes([7; 16]);
+    let replica_val: ciborium::Value =
+        canonical::decode(&canonical::encode(&replica).unwrap()).unwrap();
+    assert!(matches!(replica_val, ciborium::Value::Bytes(ref b) if b.len() == 16));
+
+    let prefix = NibblePrefix(vec![1, 2, 15]);
+    let prefix_val: ciborium::Value =
+        canonical::decode(&canonical::encode(&prefix).unwrap()).unwrap();
+    assert!(matches!(prefix_val, ciborium::Value::Bytes(ref b) if b == &[1, 2, 15]));
+
+    let root = RootDigest {
+        crdt_state: [1; 32],
+        intents_ack: [2; 32],
+        catalog: [3; 32],
+        runs: [4; 32],
+        views: [5; 32],
+    };
+    let root_val: ciborium::Value =
+        canonical::decode(&canonical::encode(&root).unwrap()).unwrap();
+    let ciborium::Value::Map(entries) = root_val else {
+        panic!("expected CBOR map for RootDigest");
+    };
+    assert_eq!(entries.len(), 5);
+    for (_, v) in entries {
+        assert!(matches!(v, ciborium::Value::Bytes(ref b) if b.len() == 32));
+    }
+
+    let leaf = NodeSummary::Leaf {
+        path: [9; 32],
+        key: b"k".to_vec(),
+        value_hash: [8; 32],
+        node_hash: [7; 32],
+    };
+    let leaf_bytes = canonical::encode_wire(&leaf).unwrap();
+    assert_eq!(canonical::decode::<NodeSummary>(&leaf_bytes).unwrap(), leaf);
+
+    let buf = ByteBuf::new(vec![0xde, 0xad, 0xbe, 0xef]);
+    let buf_val: ciborium::Value =
+        canonical::decode(&canonical::encode_wire(&buf).unwrap()).unwrap();
+    assert!(matches!(buf_val, ciborium::Value::Bytes(ref b) if b == &[0xde, 0xad, 0xbe, 0xef]));
+}

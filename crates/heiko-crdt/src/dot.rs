@@ -10,14 +10,85 @@ use std::{
     fmt,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+    de::{self, SeqAccess, Visitor},
+};
 
 /// Stable 128-bit identity of one device/replica, persisted separately from
 /// pairing authentication tokens so re-pairing preserves causal history.
-#[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ReplicaId(pub [u8; 16]);
+
+impl Serialize for ReplicaId {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.serialize_str(&self.to_string())
+        } else {
+            serializer.serialize_bytes(&self.0)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ReplicaId {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        struct ReplicaIdVisitor;
+
+        impl<'de> Visitor<'de> for ReplicaIdVisitor {
+            type Value = ReplicaId;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("16 raw replica bytes or a UUID string")
+            }
+
+            fn visit_bytes<E: de::Error>(
+                self,
+                v: &[u8],
+            ) -> Result<ReplicaId, E> {
+                let bytes: [u8; 16] = v
+                    .try_into()
+                    .map_err(|_| E::invalid_length(v.len(), &self))?;
+                Ok(ReplicaId(bytes))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<ReplicaId, E> {
+                let parsed = uuid::Uuid::parse_str(v)
+                    .map_err(|err| E::custom(err.to_string()))?;
+                Ok(ReplicaId(*parsed.as_bytes()))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<ReplicaId, A::Error> {
+                let mut out = [0u8; 16];
+                for (idx, slot) in out.iter_mut().enumerate() {
+                    *slot = seq
+                        .next_element::<u8>()?
+                        .ok_or_else(|| de::Error::invalid_length(idx, &self))?;
+                }
+                if seq.next_element::<u8>()?.is_some() {
+                    return Err(de::Error::invalid_length(17, &self));
+                }
+                Ok(ReplicaId(out))
+            }
+        }
+
+        if deserializer.is_human_readable() {
+            deserializer.deserialize_any(ReplicaIdVisitor)
+        } else {
+            deserializer.deserialize_bytes(ReplicaIdVisitor)
+        }
+    }
+}
 
 impl ReplicaId {
     /// Generates a fresh random RFC 4122 v4 replica id.
@@ -76,10 +147,9 @@ impl Dot {
 ///
 /// Why intervals instead of `(version_vector, cloud)`:
 /// - Contiguous `1..=1_000_000` takes 16 bytes (one interval `(1, 1_000_000)`).
-/// - Punching out a live-in-both dot `(r, 5)` during optimal join-decomposition
-///   delta extraction (`Causal::delta_since`) splits into just two intervals
+/// - Punching out a dot `(r, 5)` splits into just two intervals
 ///   `[(1, 4), (6, 1_000_000)]` (32 bytes) instead of expanding 999,995 cloud
-///   dots!
+///   dots.
 /// - Always canonical: two contexts representing the same set of dots are
 ///   structurally equal (`==`) and produce identical canonical CBOR & BLAKE3
 ///   hashes.

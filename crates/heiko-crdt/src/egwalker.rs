@@ -73,10 +73,9 @@ struct EgTextWireRef<'a> {
 
 /// Collaborative plain-text CRDT backed by the Eg-walker event-graph walker.
 ///
-/// Implements [`JoinSemilattice`] and [`TextLeaf`]. Structural equality and
-/// canonical CBOR serialization depend solely on `(events, context)`; `text`
-/// is a pure deterministic projection of the causally ready subgraph of
-/// `events`.
+/// Implements [`JoinSemilattice`]. Structural equality and canonical CBOR
+/// serialization depend solely on `(events, context)`; `text` is a pure
+/// deterministic projection of the causally ready subgraph of `events`.
 #[derive(Debug, Clone, Default)]
 pub struct EgText {
     events: BTreeMap<Dot, TextEvent>,
@@ -163,6 +162,26 @@ impl EgText {
             .collect()
     }
 
+    /// Sorted causal frontier of the causally ready subgraph currently
+    /// materialized in `self.text` (excludes buffered orphan events whose
+    /// missing ancestors have not yet arrived).
+    pub fn ready_frontier(&self) -> Vec<Dot> {
+        let ready = canonical_topo_order(&self.events);
+        let ready_set: BTreeSet<Dot> = ready.iter().copied().collect();
+        let mut has_child = BTreeSet::new();
+        for &dot in &ready {
+            for &p in &self.events[&dot].parents {
+                if ready_set.contains(&p) {
+                    has_child.insert(p);
+                }
+            }
+        }
+        ready_set
+            .into_iter()
+            .filter(|d| !has_child.contains(d))
+            .collect()
+    }
+
     /// Returns whether this non-empty delta is a linear causal extension whose
     /// external root parents match `frontier` exactly.
     pub fn roots_match(&self, frontier: &[Dot]) -> bool {
@@ -197,7 +216,11 @@ impl EgText {
         }
         let char_len = self.text.chars().count();
         let clamped = pos.min(char_len);
-        let parents = self.frontier();
+        let parents = if self.all_events_ready() {
+            self.frontier()
+        } else {
+            self.ready_frontier()
+        };
         let id = self.context.next_dot(replica);
         let ev = TextEvent {
             id,
@@ -207,13 +230,9 @@ impl EgText {
                 content: content.to_owned(),
             },
         };
-        let fast = self.all_events_ready();
         self.events.insert(id, ev.clone());
-        if fast {
-            apply_op_linear(&mut self.text, &ev.op);
-        } else {
-            self.text = replay_events(&self.events, None);
-        }
+        apply_op_linear(&mut self.text, &ev.op);
+        debug_assert_eq!(self.text, replay_events(&self.events, None));
         Self::single_event_delta(ev)
     }
 
@@ -232,7 +251,11 @@ impl EgText {
         if clamped_len == 0 {
             return EgText::new();
         }
-        let parents = self.frontier();
+        let parents = if self.all_events_ready() {
+            self.frontier()
+        } else {
+            self.ready_frontier()
+        };
         let id = self.context.next_dot(replica);
         let ev = TextEvent {
             id,
@@ -244,13 +267,9 @@ impl EgText {
                     .expect("draft fits in u32 chars"),
             },
         };
-        let fast = self.all_events_ready();
         self.events.insert(id, ev.clone());
-        if fast {
-            apply_op_linear(&mut self.text, &ev.op);
-        } else {
-            self.text = replay_events(&self.events, None);
-        }
+        apply_op_linear(&mut self.text, &ev.op);
+        debug_assert_eq!(self.text, replay_events(&self.events, None));
         Self::single_event_delta(ev)
     }
 

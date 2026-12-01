@@ -16,6 +16,7 @@ use crate::canonical::{
     DOMAIN_ROOT,
     Hash,
     ZERO_HASH,
+    bytes as cbor_bytes,
     hash_domain,
 };
 
@@ -37,7 +38,7 @@ use crate::canonical::{
     Serialize,
     Deserialize,
 )]
-pub struct NibblePrefix(pub Vec<u8>);
+pub struct NibblePrefix(#[serde(with = "cbor_bytes::vec")] pub Vec<u8>);
 
 impl NibblePrefix {
     pub fn root() -> Self {
@@ -71,14 +72,20 @@ fn nibble_at(hash: &Hash, depth: usize) -> u8 {
 pub enum NodeSummary {
     Empty,
     Leaf {
+        #[serde(with = "cbor_bytes::hash")]
         path: Hash,
+        #[serde(with = "cbor_bytes::vec")]
         key: Vec<u8>,
+        #[serde(with = "cbor_bytes::hash")]
         value_hash: Hash,
+        #[serde(with = "cbor_bytes::hash")]
         node_hash: Hash,
     },
     Branch {
+        #[serde(with = "cbor_bytes::hash")]
         node_hash: Hash,
         /// Non-empty `(nibble, child_hash)` pairs sorted by nibble `0..16`.
+        #[serde(with = "cbor_bytes::nibble_hashes")]
         children: Vec<(u8, Hash)>,
     },
 }
@@ -407,10 +414,15 @@ impl MerkleMap {
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
 pub struct RootDigest {
+    #[serde(with = "cbor_bytes::hash")]
     pub crdt_state: Hash,
+    #[serde(with = "cbor_bytes::hash")]
     pub intents_ack: Hash,
+    #[serde(with = "cbor_bytes::hash")]
     pub catalog: Hash,
+    #[serde(with = "cbor_bytes::hash")]
     pub runs: Hash,
+    #[serde(with = "cbor_bytes::hash")]
     pub views: Hash,
 }
 
