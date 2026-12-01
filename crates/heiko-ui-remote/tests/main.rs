@@ -10,6 +10,7 @@ mod design;
 mod fresh_main;
 mod home_list;
 mod landed_itself;
+mod live_reload_laws;
 mod markdown;
 mod own_repo;
 mod phone_without_plugins;
