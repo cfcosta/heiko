@@ -35,3 +35,19 @@ end)
 
 `heiko-plugin types` includes the full `ScreenApp` and `ProbedElement` Luau
 type definitions.
+
+## Property-based UI tests (`t.screen_property`)
+
+Use `t.screen_property(name, function(draw, app) ... end, opts)` to drive
+Hegel generators against a reused headless GPUI session (`app:reset()` runs
+before each case, and `--seed` / `--cases` / `--reproduce` all work):
+
+```lua
+local g = t.gen
+
+t.screen_property("random widths stay within viewport", function(draw, app)
+	app:resize(draw(g.integers({ min = 360, max = 1920 })), 900)
+	app:open(draw(g.sampled_from(app.screens())))
+	app:assert_layout_clean()
+end, { cases = 25 })
+```
