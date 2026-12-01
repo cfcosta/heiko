@@ -553,7 +553,7 @@
    "pom": "sha256-Sh6gqb7LGRPyttPXfqgaeFR7rK+DjOj381JqxhFfDCk="
   },
   "com/android/tools/build/jetifier#jetifier-core/1.0.0-beta10": {
-   "jar": "sha256-Jqu0oTkn2QYhacUEyelP6A6a46T3heikoIdasAdTapH14=",
+   "jar": "sha256-Jqu0oTkn2QYhacUEyelP6A6a46T3tauIdasAdTapH14=",
    "module": "sha256-8JF1iaQtJ2Fj8QBAq1hC6RiD3L2x1Iv9Hx/Kpywcp7c=",
    "pom": "sha256-XJ1C5rfjXU2NAuCjIs8maTs+w2QrEHyPC+WnIdRaDG0="
   },

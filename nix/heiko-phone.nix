@@ -37,7 +37,10 @@ let
 
   rustPlatform = makeRustPlatform {
     cargo = androidRust;
-    rustc = androidRust;
+    rustc = androidRust // {
+      targetPlatforms = lib.platforms.all;
+      badTargetPlatforms = [ ];
+    };
   };
 
   lib' = rustPlatform.buildRustPackage {
