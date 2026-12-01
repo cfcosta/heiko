@@ -881,6 +881,7 @@ impl Heiko {
                 continue;
             };
             let computer = &mut self.computer;
+            let has_crdt_delta = delta.is_some();
             if let Some(delta) = delta {
                 heiko_crdt::store::JoinSemilattice::join(
                     &mut self.host.crdt,
@@ -892,19 +893,30 @@ impl Heiko {
             }
             match event {
                 WorkspaceEvent::Ui { event, .. } => {
-                    self.host.ui.apply(&event);
-                    // A pick holds from now on, as `Host::set_ui` does.
-                    if event.plugin == PICKS {
-                        self.host.slots.pick(
-                            &event.key,
-                            event.value.as_ref().and_then(Value::as_str),
-                        );
+                    if has_crdt_delta {
+                        self.host.crdt.project_ui(&mut self.host.ui);
+                        if event.plugin == PICKS {
+                            self.host.slots.picks_from(&self.host.ui);
+                        }
+                        self.host.saved =
+                            serde_json::to_string(&self.host.ui).unwrap();
+                    } else {
+                        self.host.ui.apply(&event);
+                        // A pick holds from now on, as `Host::set_ui` does.
+                        if event.plugin == PICKS {
+                            self.host.slots.pick(
+                                &event.key,
+                                event.value.as_ref().and_then(Value::as_str),
+                            );
+                        }
+                        self.host.saved =
+                            serde_json::to_string(&self.host.ui).unwrap();
+                        computer
+                            .workspace
+                            .update(&mut computer.cx, |ws, cx| {
+                                ws.apply(HostUpdate::Ui(event), cx)
+                            });
                     }
-                    self.host.saved =
-                        serde_json::to_string(&self.host.ui).unwrap();
-                    computer.workspace.update(&mut computer.cx, |ws, cx| {
-                        ws.apply(HostUpdate::Ui(event), cx)
-                    });
                 }
                 WorkspaceEvent::PluginRecord {
                     run, plugin, body, ..
@@ -1836,8 +1848,11 @@ impl Heiko {
             runs_from(&self.host.records),
             "the run, folded again from what was stored"
         );
-        let json = serde_json::to_value(&shown).unwrap();
-        assert_eq!(serde_json::from_value::<Synced>(json).unwrap(), shown);
+        let bytes = heiko_crdt::canonical::encode_wire(&shown).unwrap();
+        assert_eq!(
+            heiko_crdt::canonical::decode::<Synced>(&bytes).unwrap(),
+            shown
+        );
     }
 
     /// Each plugin's part of a place is what it draws there alone; what

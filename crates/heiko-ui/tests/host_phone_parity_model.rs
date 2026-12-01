@@ -667,10 +667,12 @@ impl HostPhoneParity {
             }
 
             // 2. Zero computer-only secret leak in serialized synced state.
-            let dumped = serde_json::to_string(&actual).unwrap();
+            let dumped = heiko_crdt::canonical::encode_wire(&actual).unwrap();
             assert!(
-                !dumped.contains(SECRET_MARKER),
-                "phone {idx} received computer-only secret: {dumped}"
+                !dumped
+                    .windows(SECRET_MARKER.len())
+                    .any(|w| w == SECRET_MARKER.as_bytes()),
+                "phone {idx} received computer-only secret: {actual:?}"
             );
 
             // 2b. Multi-step PluginCall async PluginReply actually reached
@@ -1290,9 +1292,11 @@ impl HostPhoneParity {
                 pwire.echoed_host_events
             );
             let synced = self.phones[idx].synced();
-            let dumped = serde_json::to_string(&synced).unwrap();
+            let dumped = heiko_crdt::canonical::encode_wire(&synced).unwrap();
             assert!(
-                !dumped.contains(SECRET_MARKER),
+                !dumped
+                    .windows(SECRET_MARKER.len())
+                    .any(|w| w == SECRET_MARKER.as_bytes()),
                 "phone {idx} leaked computer-only secret mid-flight"
             );
             self.phones[idx].read(|ws| {

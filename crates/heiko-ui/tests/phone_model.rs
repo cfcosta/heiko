@@ -590,8 +590,12 @@ impl Machine {
         };
         cx.update(|window, _| window.remove_window());
         drop(workspace);
-        // Releases the window's workspace, and with it the remote.
+        // Releases the window's workspace, and with it the remote, and parks
+        // the executor so `observe_release` -> `stop()` finishes dropping the
+        // remote runtime (and any in-flight `store_async`) before we inspect
+        // `remote.cbor` on disk.
         self.app.update(|_| {});
+        self.app.run_until_parked();
         trace(|| "the app is gone".into());
     }
 
