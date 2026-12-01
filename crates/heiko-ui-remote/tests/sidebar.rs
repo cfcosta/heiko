@@ -903,3 +903,56 @@ fn install_plugins() {
         heiko_ui_remote::plugins::install(heiko_plugins::plugins())
     });
 }
+
+/// Active/live chats always appear above finished chats in the sidebar tree,
+/// and landed/dropped chats sink below finished ones, preserving newest-first
+/// within each tier.
+#[gpui::test]
+fn finished_chats_sort_below_active_ones_in_tree(cx: &mut TestAppContext) {
+    install_plugins();
+    cx.update(heiko_ui_remote::init);
+
+    let main = runs().remove(0);
+    let mut landed = chat("landed-newest", Some(StopReason::Stop));
+    landed.ending = Some(Ending::Landed {
+        on: id("main"),
+        changes: 1,
+    });
+    let finished_new = chat("finished-new", Some(StopReason::Stop));
+    let active_mid = chat("active-mid", None);
+    let finished_old = chat("finished-old", Some(StopReason::Stop));
+    let active_old = chat("active-old", None);
+
+    let runs = vec![
+        main,
+        landed,
+        finished_new,
+        active_mid,
+        finished_old,
+        active_old,
+    ];
+    let window = cx.add_window(|window, cx| {
+        Workspace::new("heiko", runs, catalog(), window, cx)
+    });
+    let workspace = window.root(cx).unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+
+    workspace.update(&mut cx, |ws, _| {
+        let main = ws.run(&id("main")).unwrap();
+        let ordered: Vec<&str> = ws
+            .listed_children(main)
+            .map(|run| run.title.as_str())
+            .collect();
+        assert_eq!(
+            ordered,
+            [
+                "active-mid",
+                "active-old",
+                "landed-newest",
+                "finished-new",
+                "finished-old",
+            ]
+        );
+    });
+}

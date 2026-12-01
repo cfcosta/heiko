@@ -205,16 +205,33 @@ impl Workspace {
             .any(|repo| repo.main.as_ref() == Some(run))
     }
 
-    /// `run`'s forks and sub-agents the sidebar lists under it, newest
-    /// first: those that are open, and those that landed or were
-    /// dropped, which stay listed, dim, saying so.
+    /// `run`'s forks and sub-agents the sidebar lists under it: active
+    /// (live) chats first, then finished chats, then landed/dropped chats
+    /// at the bottom, preserving newest-first within each tier.
     pub fn listed_children<'a>(
         &'a self,
         run: &'a RunView,
     ) -> impl Iterator<Item = &'a RunView> {
-        self.runs.iter().filter(move |view| {
-            view.origin.parent() == Some(&run.id) && self.is_listed_child(view)
-        })
+        let mut children: Vec<&'a RunView> = self
+            .runs
+            .iter()
+            .filter(move |view| {
+                view.origin.parent() == Some(&run.id)
+                    && self.is_listed_child(view)
+            })
+            .collect();
+        children.sort_by_key(|view| self.tree_tier(view));
+        children.into_iter()
+    }
+
+    /// Sort tier for a chat in the sidebar tree: active/live chats first
+    /// (`0`), finished and ended chats below them (`1`).
+    fn tree_tier(&self, run: &RunView) -> u8 {
+        if !self.has_ended(run) && run.status.is_live() {
+            0
+        } else {
+            1
+        }
     }
 
     /// Whether the sidebar lists `run`, a fork or a sub-agent, under the
@@ -314,21 +331,25 @@ impl Workspace {
     }
 
     /// Runs in `repo` that are not a fork or sub-agent of another: its
-    /// main chat first, then the others newest first.
+    /// main chat first, then active chats newest first, then finished chats.
     pub fn root_runs<'a>(
         &'a self,
         repo: &'a str,
     ) -> impl Iterator<Item = &'a RunView> {
         let main = self.repo_named(repo).main.clone();
         let main_run = main.as_ref().and_then(|id| self.run(id));
-        main_run
-            .into_iter()
-            .chain(self.runs.iter().filter(move |run| {
+        let mut others: Vec<&'a RunView> = self
+            .runs
+            .iter()
+            .filter(move |run| {
                 run.origin == Origin::Root
                     && Some(&run.id) != main.as_ref()
                     && self.repo_of(run) == repo
                     && !self.closed.contains(&run.id)
-            }))
+            })
+            .collect();
+        others.sort_by_key(|view| self.tree_tier(view));
+        main_run.into_iter().chain(others)
     }
 
     /// The sidebar's tree. A filter keeps repositories whose name

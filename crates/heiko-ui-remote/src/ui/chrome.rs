@@ -844,11 +844,15 @@ fn run_row(
     let hovered = ws.hovered_run.as_ref() == Some(&run.id);
     let unread = ws.unread(run);
     let ended = ws.has_ended(run);
-    // A sub-agent is not closed: it leaves the list as it ends, and
-    // the crew's Stop stops it.
+    let finished = !ws.is_main(&run.id) && !run.status.is_live() && !ended;
+    // Live sub-agents are stopped from the crew band; finished ones can be
+    // closed from the sidebar tree like any other finished chat.
     let sub_agent = matches!(run.origin, Origin::SubAgent { .. });
-    let closes = hovered && !ended && !ws.is_main(&run.id) && !sub_agent;
-    let ink = if ended {
+    let closes = hovered
+        && !ended
+        && !ws.is_main(&run.id)
+        && !(sub_agent && run.status.is_live());
+    let ink = if ended || (finished && unread == 0) {
         t.dim
     } else if depth == 0 || unread > 0 {
         t.text
@@ -877,8 +881,14 @@ fn run_row(
                             ws.close_run(&close_id, cx)
                         })),
                 )
+            } else if let Some(m) =
+                marks(ws.run_marks(run, folded == Some(true)), t)
+            {
+                row.child(m)
+            } else if let Some(tag) = finished_tag(ws, run) {
+                row.child(meta(tag, t))
             } else {
-                row.children(marks(ws.run_marks(run, folded == Some(true)), t))
+                row
             }
         })
         .on_hover(cx.listener(move |ws, hovered: &bool, _, cx| {
@@ -927,6 +937,24 @@ fn status_state(status: &RunStatus) -> Option<State> {
         RunStatus::Finished(StopReason::Error(_)) => Some(State::Failing),
         RunStatus::Finished(StopReason::Limit(_)) => Some(State::Limit),
         RunStatus::Finished(_) | RunStatus::Interrupted => None,
+    }
+}
+
+/// Quiet right-edge label for finished or ended chats in the sidebar tree
+/// when no active attention mark is shown.
+fn finished_tag(ws: &Workspace, run: &RunView) -> Option<&'static str> {
+    match &run.ending {
+        Some(crate::view::Ending::Landed { .. }) => return Some("landed"),
+        Some(crate::view::Ending::Dropped) => return Some("dropped"),
+        None => {}
+    }
+    if ws.is_main(&run.id) {
+        return None;
+    }
+    match run.status {
+        RunStatus::Finished(StopReason::Stop) => Some("done"),
+        RunStatus::Finished(StopReason::Cancelled) => Some("stopped"),
+        _ => None,
     }
 }
 
