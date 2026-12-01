@@ -154,7 +154,6 @@ fn a_phone_pairs_and_steers_the_computer(cx: &mut TestAppContext) {
         asked.borrow().contains(&asked_for)
     });
     let png = {
-        use base64::Engine as _;
         let mut bytes = Vec::new();
         image::RgbImage::new(2, 2)
             .write_to(
@@ -162,7 +161,7 @@ fn a_phone_pairs_and_steers_the_computer(cx: &mut TestAppContext) {
                 image::ImageFormat::Png,
             )
             .unwrap();
-        base64::engine::general_purpose::STANDARD.encode(bytes)
+        bytes
     };
     desktop.update(&mut desktop_cx, |ws, cx| {
         ws.apply(
@@ -239,7 +238,7 @@ fn a_computer_only_plugin_s_data_and_views_stay_on_the_computer() {
     };
     let outs = |plugin: &str| Contributed {
         plugin: plugin.into(),
-        out: serde_json::Value::Null,
+        out: heiko_ui_plugin::wire::WireOut::Text("x".into()),
     };
     let answers = HostUpdate::Views {
         answers: vec![

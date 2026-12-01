@@ -428,9 +428,15 @@ fn images_go_to_the_model_and_come_back_by_reference() {
     assert_eq!(view.last_text(), Some("A red square."));
     let sent = serde_json::to_string(&llm.requests()[0].transcript).unwrap();
     assert!(sent.contains(&first.data), "the model got the image");
+    let first_bytes = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(&first.data)
+            .unwrap()
+    };
     assert_eq!(
         host.block_on(host.picture(&view.id, &picture)).unwrap(),
-        first.data
+        first_bytes
     );
 
     // A finished chat goes on with the next message, images and all.
@@ -465,9 +471,15 @@ fn images_go_to_the_model_and_come_back_by_reference() {
     let kept = host.uploads_dir().join(&picture.key);
     assert!(kept.exists(), "the image was kept");
     std::fs::remove_file(&kept).unwrap();
+    let expected_bytes = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(&first.data)
+            .unwrap()
+    };
     assert_eq!(
         host.block_on(host.picture(&view.id, &picture)).unwrap(),
-        first.data
+        expected_bytes
     );
     assert!(kept.exists(), "and it is kept again");
     // A key that is no image's is refused, and so is one the run lacks.

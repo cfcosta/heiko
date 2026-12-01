@@ -40,9 +40,9 @@ heiko-vcs.workspace = true
 heiko-vcs-host.workspace = true
 # Luau plugins' files and heiko-todo's store, which its tests read.
 heiko-luau-plugins-host.workspace = true
-base64.workspace = true
 
 [dependencies]
+base64.workspace = true
 heiko-perf.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
 async-trait.workspace = true

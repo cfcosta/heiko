@@ -31,7 +31,6 @@ pub struct Synced {
     pub pushes: HashMap<String, PushState>,
     pub proposed: HashSet<RunId>,
     pub pull_requests: HashMap<RunId, PullRequest>,
-    #[serde(with = "pairs")]
     pub branch_code: HashMap<(RunId, RunId), CodeState>,
     pub query_result: Option<Result<heiko_store::Table, String>>,
     pub ui_state: heiko_ui_plugin::UiState,
@@ -331,37 +330,5 @@ impl Workspace {
         let views = merkle.views_map()?;
         self.replace_remote_views(views, cx);
         Ok(())
-    }
-}
-
-/// A map with keys JSON cannot have, as a list of pairs.
-mod pairs {
-    use std::{collections::HashMap, hash::Hash};
-
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<K, V, S>(
-        map: &HashMap<K, V>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error>
-    where
-        K: Serialize,
-        V: Serialize,
-        S: Serializer,
-    {
-        serializer.collect_seq(map.iter())
-    }
-
-    pub fn deserialize<'de, K, V, D>(
-        deserializer: D,
-    ) -> Result<HashMap<K, V>, D::Error>
-    where
-        K: Deserialize<'de> + Eq + Hash,
-        V: Deserialize<'de>,
-        D: Deserializer<'de>,
-    {
-        Ok(Vec::<(K, V)>::deserialize(deserializer)?
-            .into_iter()
-            .collect())
     }
 }

@@ -344,12 +344,7 @@ impl Workspace {
                 picture,
                 data,
                 error,
-            } => self.picture_came(
-                &picture,
-                data.as_deref(),
-                error.as_deref(),
-                cx,
-            ),
+            } => self.picture_came(&picture, data, error.as_deref(), cx),
             HostUpdate::ResumeFailed(run) => self.resume_failed(&run, cx),
             HostUpdate::PluginRecord { run, plugin, body }
             | HostUpdate::PluginFold { run, plugin, body } => {

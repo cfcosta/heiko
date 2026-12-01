@@ -58,11 +58,17 @@ mod skills;
 /// One scripted update, and how long to wait before it.
 pub type Step = (Duration, RunUpdate);
 
+/// The raw PNG bytes of the image the demo's uploads screen sent: the demo's
+/// chart, small.
+pub fn upload_bytes() -> Vec<u8> {
+    chart::chart(900, 480)
+}
+
 /// The base64 of the image the demo's uploads screen sent: the demo's
 /// chart, small.
 pub fn upload_data() -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(chart::chart(900, 480))
+    base64::engine::general_purpose::STANDARD.encode(upload_bytes())
 }
 
 /// The picture the demo's uploads screen sent.
@@ -1303,7 +1309,7 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
             }
             // The demo's one picture: the chart its uploads screen sent.
             WorkspaceEvent::Picture { picture, .. } => {
-                let data = (picture.key == upload().key).then(upload_data);
+                let data = (picture.key == upload().key).then(upload_bytes);
                 let update = HostUpdate::Picture {
                     picture: picture.clone(),
                     error: data

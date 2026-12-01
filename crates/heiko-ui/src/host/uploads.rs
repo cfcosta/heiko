@@ -4,11 +4,12 @@
 //! sent hold none of their bytes.
 //!
 //! Each is a file under `uploads/` beside the run store, named by its
-//! key and holding its base64. One a run's messages hold but the
-//! directory lost is found in them again, and kept.
+//! key and holding its raw image bytes. One a run's messages hold but
+//! the directory lost is found in them again, and kept.
 
 use std::path::PathBuf;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use heiko_ai::message::{ImageContent, InputBlock, Message, UserContent};
 use heiko_store::Entry;
 
@@ -31,26 +32,29 @@ impl Host {
             return;
         }
         let dir = self.uploads_dir();
-        let images: Vec<(String, String)> = images
+        let images: Vec<(String, Vec<u8>)> = images
             .iter()
-            .map(|image| (Picture::of(image).key, image.data.clone()))
+            .filter_map(|image| {
+                let bytes = STANDARD.decode(&image.data).ok()?;
+                Some((Picture::of(image).key, bytes))
+            })
             .collect();
         if let Err(error) = keep(&dir, &images).await {
             eprintln!("heiko-ui: cannot keep an image: {error}");
         }
     }
 
-    /// The base64 of `picture`, which the person sent `run`: kept, or
-    /// found again in the run's messages.
+    /// The raw image bytes of `picture`, which the person sent `run`: kept,
+    /// or found again in the run's messages.
     pub async fn picture(
         &self,
         run: &heiko_agent::tool::RunId,
         picture: &Picture,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Vec<u8>> {
         anyhow::ensure!(Picture::is_key(&picture.key), "not an image's key");
         let path = self.uploads_dir().join(&picture.key);
-        if let Ok(data) = tokio::fs::read_to_string(&path).await {
-            return Ok(data);
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            return Ok(bytes);
         }
         let image = self
             .store
@@ -79,22 +83,23 @@ impl Host {
                 _ => None,
             })
             .ok_or_else(|| anyhow::anyhow!("the run has no such image"))?;
+        let bytes = STANDARD.decode(&image.data)?;
         self.keep_uploads(std::slice::from_ref(&image)).await;
-        Ok(image.data)
+        Ok(bytes)
     }
 }
 
-/// Writes each `(key, base64)` not kept yet, whole or not at all.
+/// Writes each `(key, bytes)` not kept yet, whole or not at all.
 async fn keep(
     dir: &std::path::Path,
-    images: &[(String, String)],
+    images: &[(String, Vec<u8>)],
 ) -> std::io::Result<()> {
     for (key, data) in images {
         let path = dir.join(key);
         if tokio::fs::try_exists(&path).await? {
             continue;
         }
-        heiko_ai::files::write_private_async(&path, data.as_bytes()).await?;
+        heiko_ai::files::write_private_async(&path, data).await?;
     }
     Ok(())
 }

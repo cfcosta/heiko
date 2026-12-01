@@ -15,7 +15,8 @@ fn round_trip<T>(value: &T) -> T
 where
     T: Serialize + for<'de> Deserialize<'de>,
 {
-    serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
+    let bytes = heiko_crdt::canonical::encode_wire(value).unwrap();
+    heiko_crdt::canonical::decode(&bytes).unwrap()
 }
 
 #[test]
@@ -28,7 +29,8 @@ fn a_snapshot_of_the_demo_round_trips() {
         catalog: demo::catalog(),
         queued: [(main.clone(), vec!["and the docs".to_owned()])].into(),
         closed: [fork.clone()].into(),
-        // A comparison is keyed by two runs, which JSON keys cannot be.
+        // A comparison is keyed by two runs, serialized natively as a CBOR
+        // tuple map key without any JSON pairs shim.
         branch_code: [((main, fork), CodeState::Ready(demo::branch_code()))]
             .into(),
         ..Synced::default()

@@ -14,7 +14,7 @@ use heiko_ui_plugin::{
     Request,
     points::{self, AtRun},
     tree::{Kind, Node},
-    wire::{Built, Contributed, View},
+    wire::{Built, Contributed, View, WireOut},
 };
 use heiko_ui_remote::{
     Workspace,
@@ -106,24 +106,21 @@ fn answer(asked: &[heiko_ui_plugin::wire::ViewKey]) -> HostUpdate {
         .map(|key| {
             let out = match &key.view {
                 View::Point { point, .. } if point == points::STATUS.name => {
-                    Some(serde_json::to_value(status()).unwrap())
+                    Some(WireOut::PluginStatus(status()))
                 }
                 View::Point { point, .. }
                     if point == points::RUN_BANNER.name =>
                 {
-                    Some(
-                        serde_json::to_value(Node::Button {
-                            label: "Pause".into(),
-                            action: "act".into(),
-                            args: json!("Pause"),
-                            kind: Kind::Secondary,
-                            icon: None,
-                            size: Default::default(),
-                            wide: false,
-                            detail: None,
-                        })
-                        .unwrap(),
-                    )
+                    Some(WireOut::Node(Box::new(Node::Button {
+                        label: "Pause".into(),
+                        action: "act".into(),
+                        args: json!("Pause"),
+                        kind: Kind::Secondary,
+                        icon: None,
+                        size: Default::default(),
+                        wide: false,
+                        detail: None,
+                    })))
                 }
                 _ => None,
             };
@@ -445,12 +442,11 @@ fn phone_does_not_auto_open_existing_pane_on_first_views_answer(
             Built::Outs {
                 outs: vec![Contributed {
                     plugin: GOAL.into(),
-                    out: serde_json::to_value(PaneView {
+                    out: WireOut::PaneView(Box::new(PaneView {
                         title: "Plan".into(),
                         fresh,
                         body: Node::text("step 1"),
-                    })
-                    .unwrap(),
+                    })),
                 }],
             },
         )],

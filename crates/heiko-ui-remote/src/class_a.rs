@@ -22,7 +22,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     canonical::{self, Hash},
@@ -32,7 +31,7 @@ use heiko_crdt::{
     types::{AwSet, CausalLwwMap},
 };
 use heiko_ui_plugin::{UiEvent, UiState};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{ModelChoice, ModelSettings};
@@ -76,37 +75,15 @@ pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
     None
 }
 
-/// Wire representation of [`ClassAState`] for zero-clone canonical CBOR
-/// serialization and deserialization without recursing into its custom
-/// human-readable JSON base64url wrapper.
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "ClassAState")]
-struct ClassAWire {
-    ui: CausalLwwMap<(String, String), Option<Value>>,
-    #[serde(default)]
-    drafts: BTreeMap<(String, String), DraftSlot>,
-    closed: CausalLwwMap<String, bool>,
-    model_defaults: CausalLwwMap<String, ModelChoice>,
-    model_hidden: CausalLwwMap<String, bool>,
-    hidden_repos: AwSet<String>,
-    plugin_records: CausalLwwMap<(String, String, String), Value>,
-}
-
-#[derive(Serialize)]
-struct ClassAWireRef<'a>(#[serde(with = "ClassAWire")] &'a ClassAState);
-
-#[derive(Deserialize)]
-struct ClassAWireOwned(#[serde(with = "ClassAWire")] ClassAState);
-
 /// All Class A multi-writer shared state in Heiko (ADR 0072 §1).
 ///
-/// Serializes directly as canonical CBOR when targeting a binary format
-/// (disk `crdt.cbor` and `heiko-remote` v4 binary frames) and as a base64url
-/// canonical-CBOR string when embedded inside JSON (`serde_json::Value`),
-/// preserving non-string map keys (`ReplicaId`, `Dot`, tuples) bit-for-bit.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// Serializes natively as binary CBOR across both disk persistence
+/// (`crdt.cbor`, `replica.cbor`, `outbox.cbor`) and `heiko-remote` v4 frames,
+/// preserving non-string map keys (`ReplicaId`, `Dot`, tuples) directly.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClassAState {
     pub ui: CausalLwwMap<(String, String), Option<Value>>,
+    #[serde(default)]
     pub drafts: BTreeMap<(String, String), DraftSlot>,
     pub closed: CausalLwwMap<String, bool>,
     pub model_defaults: CausalLwwMap<String, ModelChoice>,
@@ -402,39 +379,6 @@ impl JoinSemilattice for ClassAState {
     }
 }
 
-impl Serialize for ClassAState {
-    fn serialize<S: Serializer>(
-        &self,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        if serializer.is_human_readable() {
-            let bytes = canonical::encode(&ClassAWireRef(self))
-                .map_err(serde::ser::Error::custom)?;
-            serializer.serialize_str(&URL_SAFE_NO_PAD.encode(bytes))
-        } else {
-            ClassAWire::serialize(self, serializer)
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ClassAState {
-    fn deserialize<D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Self, D::Error> {
-        if deserializer.is_human_readable() {
-            let encoded = String::deserialize(deserializer)?;
-            let bytes = URL_SAFE_NO_PAD
-                .decode(encoded)
-                .map_err(serde::de::Error::custom)?;
-            let ClassAWireOwned(state) =
-                canonical::decode(&bytes).map_err(serde::de::Error::custom)?;
-            Ok(state)
-        } else {
-            ClassAWire::deserialize(deserializer)
-        }
-    }
-}
-
 const FORMAT_VERSION: u32 = 1;
 
 fn format_version() -> u32 {
@@ -619,11 +563,11 @@ mod tests {
         assert_eq!(ab_c, a_bc);
         assert_eq!(ab_c.root_hash(), a_bc.root_hash());
 
-        // Lossless canonical CBOR and JSON round-trips.
+        // Lossless canonical CBOR and direct wire CBOR round-trips.
         let cbor = canonical::encode(&ab_c).unwrap();
         assert_eq!(canonical::decode::<ClassAState>(&cbor).unwrap(), ab_c);
-        let json = serde_json::to_value(&ab_c).unwrap();
-        assert_eq!(serde_json::from_value::<ClassAState>(json).unwrap(), ab_c);
+        let wire = canonical::encode_wire(&ab_c).unwrap();
+        assert_eq!(canonical::decode::<ClassAState>(&wire).unwrap(), ab_c);
     }
 
     /// Later HLC edit always wins regardless of arrival order — including

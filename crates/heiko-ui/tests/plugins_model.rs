@@ -1080,20 +1080,24 @@ impl Heiko {
         panic!("the computer and its phones never settled");
     }
 
-    /// What `device` draws at `place`, by plugin, as wire JSON.
-    fn drawn(device: &mut Device, place: Place) -> Vec<(String, Value)> {
+    /// What `device` draws at `place`, by plugin, as typed wire outputs.
+    fn drawn(
+        device: &mut Device,
+        place: Place,
+    ) -> Vec<(String, heiko_ui_plugin::wire::WireOut)> {
         let at = device.at_run();
-        let wired = |outs: Vec<(&'static str, Value)>| {
-            outs.into_iter()
-                .map(|(plugin, out)| (plugin.to_owned(), out))
-                .collect::<Vec<_>>()
-        };
+        let wired =
+            |outs: Vec<(&'static str, heiko_ui_plugin::wire::WireOut)>| {
+                outs.into_iter()
+                    .map(|(plugin, out)| (plugin.to_owned(), out))
+                    .collect::<Vec<_>>()
+            };
         device.read(|ws| {
             fn of<Cx: PointCx, Out: Wired>(
                 ws: &Workspace,
                 point: Point<Cx, Out>,
                 at: &Cx,
-            ) -> Vec<(&'static str, Value)> {
+            ) -> Vec<(&'static str, heiko_ui_plugin::wire::WireOut)> {
                 ws.contributions_named(point, |_| Some(at))
                     .into_iter()
                     .filter_map(|(plugin, out)| Some((plugin, out.to_wire()?)))
@@ -1115,7 +1119,7 @@ impl Heiko {
         device: &mut Device,
         place: Place,
         plugin: &str,
-    ) -> Vec<Value> {
+    ) -> Vec<heiko_ui_plugin::wire::WireOut> {
         let at = device.at_run();
         device.read(|ws| {
             fn of<Cx: PointCx, Out: Wired>(
@@ -1123,7 +1127,7 @@ impl Heiko {
                 point: Point<Cx, Out>,
                 at: &Cx,
                 plugin: &str,
-            ) -> Vec<Value> {
+            ) -> Vec<heiko_ui_plugin::wire::WireOut> {
                 ws.contributions_named(point, |name| {
                     (name == plugin).then_some(at)
                 })
@@ -1150,7 +1154,7 @@ impl Heiko {
         &mut self,
         place: Place,
         layout: heiko_ui_plugin::wire::Layout,
-    ) -> Vec<(String, Value)> {
+    ) -> Vec<(String, heiko_ui_plugin::wire::WireOut)> {
         let at = match place {
             Place::Banner | Place::Status => self.computer.at_run().wire(),
             Place::Sidebar => AtApp.wire(),
@@ -1184,12 +1188,14 @@ impl Heiko {
         let banners = Self::drawn(self.device(who), Place::Banner);
         let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (plugin, tree) in &banners {
-            labels(tree, &mut |label| {
-                found
-                    .entry(label.to_owned())
-                    .or_default()
-                    .push(plugin.clone())
-            });
+            if let Ok(json) = serde_json::to_value(tree) {
+                labels(&json, &mut |label| {
+                    found
+                        .entry(label.to_owned())
+                        .or_default()
+                        .push(plugin.clone())
+                });
+            }
         }
         found
             .into_iter()
@@ -1840,7 +1846,7 @@ impl Heiko {
         for place in PLACES {
             let whole = Self::drawn(&mut self.computer, place);
             for plugin in plugins::registry().plugins() {
-                let part: Vec<Value> = whole
+                let part: Vec<heiko_ui_plugin::wire::WireOut> = whole
                     .iter()
                     .filter(|(by, _)| by == plugin.name())
                     .map(|(_, out)| out.clone())

@@ -129,11 +129,13 @@ pub enum HostUpdate {
         pictures: Vec<crate::view::Picture>,
     },
     /// What the host has of a picture an interface asked for
-    /// (`WorkspaceEvent::Picture`): its bytes in base64, or why it has
-    /// none. Phones get it unnumbered, and not again once back.
+    /// (`WorkspaceEvent::Picture`): its raw image bytes (encoded as a native
+    /// CBOR byte string), or why it has none. Phones get it unnumbered, and
+    /// not again once back.
     Picture {
         picture: crate::view::Picture,
-        data: Option<String>,
+        #[serde(with = "heiko_crdt::canonical::bytes::opt_vec")]
+        data: Option<Vec<u8>>,
         error: Option<String>,
     },
     /// A run asked to go on could not.
@@ -549,7 +551,12 @@ mod tests {
                 answers: vec![(
                     point(),
                     Built::Outs {
-                        outs: vec![Contributed { plugin, out: body }],
+                        outs: vec![Contributed {
+                            plugin,
+                            out: heiko_ui_plugin::wire::WireOut::Text(
+                                secret.into(),
+                            ),
+                        }],
                     },
                 )],
             },
@@ -683,9 +690,12 @@ mod tests {
         }
     }
 
-    /// What a phone is sent of `update`, as text.
+    /// What a phone is sent of `update`, as lossy UTF-8 over its binary CBOR
+    /// wire bytes (CBOR text strings appear verbatim in the byte stream).
     fn sent(update: HostUpdate) -> String {
-        serde_json::to_string(&update.for_phones()).unwrap()
+        let bytes =
+            heiko_crdt::canonical::encode_wire(&update.for_phones()).unwrap();
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 
     /// A snapshot's runs carry no state of heiko-chatgpt's, a plugin

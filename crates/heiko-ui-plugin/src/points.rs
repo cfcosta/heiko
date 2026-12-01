@@ -374,16 +374,6 @@ pub enum HomeAction {
     },
 }
 
-impl crate::wire::Wired for HomeList {
-    fn to_wire(&self) -> Option<serde_json::Value> {
-        serde_json::to_value(self).ok()
-    }
-
-    fn from_wire(value: serde_json::Value) -> Option<Self> {
-        serde_json::from_value(value).ok()
-    }
-}
-
 /// An item in a run's transcript, at a plugin's anchor.
 pub const TRANSCRIPT: Point<AtAnchor> = Point::new("heiko.run.transcript");
 /// One of the plugin's context rewrites, drawn whole.

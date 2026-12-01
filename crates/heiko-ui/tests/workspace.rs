@@ -1398,11 +1398,17 @@ fn attached_images_go_as_images_and_are_fetched_once(cx: &mut TestAppContext) {
     };
     assert_eq!((asked, picture), (run.clone(), theirs.clone()));
     // Its bytes came: no more asking.
+    let raw_bytes = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(&images[0].data)
+            .unwrap()
+    };
     workspace.update(&mut cx, |ws, cx| {
         ws.apply(
             HostUpdate::Picture {
                 picture: theirs,
-                data: Some(images[0].data.clone()),
+                data: Some(raw_bytes),
                 error: None,
             },
             cx,

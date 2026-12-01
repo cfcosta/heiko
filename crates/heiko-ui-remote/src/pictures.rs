@@ -148,33 +148,28 @@ impl Workspace {
                 .is_some_and(|cache| cache.contains(key))
     }
 
-    /// The host answered for `picture`: its bytes in base64, or why it
+    /// The host answered for `picture`: its raw image bytes, or why it
     /// has none.
     pub(crate) fn picture_came(
         &mut self,
         picture: &Picture,
-        data: Option<&str>,
+        data: Option<Vec<u8>>,
         error: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         let shown = match (data, format_of(&picture.mime)) {
-            (Some(data), Some(format)) => match STANDARD.decode(data) {
-                Ok(bytes) => {
-                    if let Some(cache) = self.blob_cache.clone() {
-                        let key = picture.key.clone();
-                        let to_store = bytes.clone();
-                        cx.background_executor()
-                            .spawn(async move {
-                                let _ = cache.put_verified(&key, &to_store);
-                            })
-                            .detach();
-                    }
-                    Shown::Ready(Arc::new(gpui::Image::from_bytes(
-                        format, bytes,
-                    )))
+            (Some(bytes), Some(format)) => {
+                if let Some(cache) = self.blob_cache.clone() {
+                    let key = picture.key.clone();
+                    let to_store = bytes.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = cache.put_verified(&key, &to_store);
+                        })
+                        .detach();
                 }
-                Err(error) => Shown::Failed(error.to_string()),
-            },
+                Shown::Ready(Arc::new(gpui::Image::from_bytes(format, bytes)))
+            }
             (Some(_), None) => {
                 Shown::Failed(format!("cannot draw {}", picture.mime))
             }

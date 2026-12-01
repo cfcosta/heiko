@@ -155,56 +155,98 @@ pub struct ViewKey {
     pub layout: Layout,
 }
 
-/// One plugin's output in a view of a point: its plugin, and the output
-/// as JSON, of the point's own type.
+/// Typed wire representation of any plugin contribution at a remote view point
+/// (ADR 0046), avoiding untyped `serde_json::Value` round-trips over CBOR.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum WireOut {
+    Node(Box<crate::tree::Node>),
+    NavEntry(crate::NavEntry),
+    RepoKind(crate::RepoKind),
+    Waiting(crate::Waiting),
+    PluginStatus(crate::PluginStatus),
+    PlanField(crate::PlanField),
+    RowNote(crate::RowNote),
+    Step(Box<crate::step::Step>),
+    PaneView(Box<crate::points::PaneView>),
+    ComposerHint(crate::points::ComposerHint),
+    HomeList(crate::points::HomeList),
+    Weight(f32),
+    Text(String),
+}
+
+/// One plugin's typed output in a view of a point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contributed {
     pub plugin: String,
-    pub out: serde_json::Value,
+    pub out: WireOut,
 }
 
 /// A point's output as it crosses: what the computer sends of it, and
 /// what the phone reads back. Setup's steps stay on the computer.
 pub trait Wired: Sized + 'static {
-    fn to_wire(&self) -> Option<serde_json::Value>;
-    fn from_wire(value: serde_json::Value) -> Option<Self>;
+    fn to_wire(&self) -> Option<WireOut>;
+    fn from_wire(value: WireOut) -> Option<Self>;
 }
 
 macro_rules! wired {
-    ($($out:ty),* $(,)?) => {$(
+    ($($variant:ident => $out:ty),* $(,)?) => {$(
         impl Wired for $out {
-            fn to_wire(&self) -> Option<serde_json::Value> {
-                serde_json::to_value(self).ok()
+            fn to_wire(&self) -> Option<WireOut> {
+                Some(WireOut::$variant(self.clone()))
             }
 
-            fn from_wire(value: serde_json::Value) -> Option<Self> {
-                serde_json::from_value(value).ok()
+            fn from_wire(value: WireOut) -> Option<Self> {
+                match value {
+                    WireOut::$variant(out) => Some(out),
+                    _ => None,
+                }
             }
         }
     )*};
 }
 
+macro_rules! wired_boxed {
+    ($($variant:ident => $out:ty),* $(,)?) => {$(
+        impl Wired for $out {
+            fn to_wire(&self) -> Option<WireOut> {
+                Some(WireOut::$variant(Box::new(self.clone())))
+            }
+
+            fn from_wire(value: WireOut) -> Option<Self> {
+                match value {
+                    WireOut::$variant(out) => Some(*out),
+                    _ => None,
+                }
+            }
+        }
+    )*};
+}
+
+wired_boxed!(
+    Node => crate::tree::Node,
+    Step => crate::step::Step,
+    PaneView => crate::points::PaneView,
+);
+
 wired!(
-    crate::tree::Node,
-    crate::NavEntry,
-    crate::RepoKind,
-    crate::Waiting,
-    crate::PluginStatus,
-    crate::PlanField,
-    crate::RowNote,
-    crate::step::Step,
-    crate::points::PaneView,
-    crate::points::ComposerHint,
-    f32,
-    String,
+    NavEntry => crate::NavEntry,
+    RepoKind => crate::RepoKind,
+    Waiting => crate::Waiting,
+    PluginStatus => crate::PluginStatus,
+    PlanField => crate::PlanField,
+    RowNote => crate::RowNote,
+    ComposerHint => crate::points::ComposerHint,
+    HomeList => crate::points::HomeList,
+    Weight => f32,
+    Text => String,
 );
 
 impl Wired for crate::points::SetupView {
-    fn to_wire(&self) -> Option<serde_json::Value> {
+    fn to_wire(&self) -> Option<WireOut> {
         None
     }
 
-    fn from_wire(_: serde_json::Value) -> Option<Self> {
+    fn from_wire(_: WireOut) -> Option<Self> {
         None
     }
 }
@@ -346,7 +388,7 @@ mod tests {
                 outs: (0..tc.draw(gs::integers::<usize>().max_value(3)))
                     .map(|_| Contributed {
                         plugin: word(tc),
-                        out: serde_json::json!({ "v": word(tc) }),
+                        out: WireOut::Text(word(tc)),
                     })
                     .collect(),
             },
@@ -617,7 +659,7 @@ mod tests {
         wired_back(&word(&tc));
         let number = tc.draw(gs::integers::<i16>()) as f32 / 4.0;
         wired_back(&number);
-        assert!(SetupView::from_wire(serde_json::json!({})).is_none());
+        assert!(SetupView::from_wire(WireOut::Text(String::new())).is_none());
 
         let request = match tc.draw(gs::integers::<u8>().max_value(22)) {
             0 => Request::Act(serde_json::json!([word(&tc)])),
