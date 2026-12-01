@@ -8,6 +8,8 @@
 
 use std::{
     cell::RefCell,
+    fmt::Write as _,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Once, mpsc},
 };
@@ -15,8 +17,10 @@ use std::{
 use gpui::{
     Context,
     Entity,
+    HeadlessAppContext,
     IntoElement,
     Modifiers,
+    PlatformHeadlessRenderer,
     Render,
     TestAppContext,
     VisualTestContext,
@@ -34,6 +38,7 @@ use heiko_ui_remote::{
     workspace::WorkspaceEvent,
 };
 use heiko_ui_tree::{Act as TreeAct, Draw, Node};
+use image::{Rgba, RgbaImage};
 use serde_json::{Value, json};
 
 static PLUGINS_INSTALLED: Once = Once::new();
@@ -103,6 +108,15 @@ impl ScreenSession for ChannelSession {
             .recv()
             .map_err(|_| "GPUI screen test session crashed".to_owned())?
     }
+
+    fn failure_context(&mut self, label: &str) -> Option<String> {
+        self.call(json!({
+            "op": "__failure_context",
+            "label": label,
+        }))
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+    }
 }
 
 struct TreeSandbox {
@@ -127,7 +141,7 @@ impl Render for TreeSandbox {
         let drawn = draw.draw(&self.node.borrow(), cx);
         div()
             .id("tree-sandbox")
-            .w(px(width))
+            .bg(theme.bg)
             .size_full()
             .overflow_y_scroll()
             .child(div().w(px(width)).child(drawn))
@@ -149,6 +163,8 @@ struct Driver {
     host: Arc<crate::DemoHost>,
     tree: Option<TreeWindow>,
     in_tree: bool,
+    last_screen: Option<String>,
+    host_updates: Vec<Value>,
     width: f32,
     height: f32,
 }
@@ -201,6 +217,8 @@ impl Driver {
             host,
             tree: None,
             in_tree: false,
+            last_screen: None,
+            host_updates: Vec::new(),
             width,
             height,
         };
@@ -254,6 +272,17 @@ impl Driver {
         self.active_cx().update(|_, cx| probe::snapshot(cx))
     }
 
+    fn mode_label(&self) -> String {
+        if self.in_tree {
+            "tree sandbox".to_owned()
+        } else {
+            let route = self
+                .workspace
+                .read_with(&self.cx, |ws, _| format!("{:?}", ws.route()));
+            format!("route: {route}")
+        }
+    }
+
     fn find_element(
         &mut self,
         selector: &str,
@@ -272,13 +301,11 @@ impl Driver {
         {
             return Ok(found.clone());
         }
-        let available: Vec<String> = elements
-            .iter()
-            .map(|el| format!("{}({:?})", el.kind, el.id))
-            .collect();
         Err(format!(
-            "element {selector:?} not found; visible elements: [{}]",
-            available.join(", ")
+            "element {selector:?} not found at {}x{} ({})",
+            self.width,
+            self.height,
+            self.mode_label()
         ))
     }
 
@@ -304,6 +331,8 @@ impl Driver {
                 if !opened {
                     return Err(format!("unknown demo screen {screen:?}"));
                 }
+                self.last_screen = Some(screen.to_owned());
+                self.host_updates.clear();
                 self.settle();
                 Ok(Value::Null)
             }
@@ -404,6 +433,8 @@ impl Driver {
             }
             "reset" => {
                 self.in_tree = false;
+                self.last_screen = None;
+                self.host_updates.clear();
                 self.width = 1440.;
                 self.height = 900.;
                 if let Some(tree) = self.tree.as_ref() {
@@ -435,13 +466,13 @@ impl Driver {
                 Ok(Value::Null)
             }
             "host_update" => {
-                let update: HostUpdate = serde_json::from_value(
-                    args["update"].clone(),
-                )
-                .map_err(|error| format!("invalid HostUpdate: {error}"))?;
+                let raw = args["update"].clone();
+                let update: HostUpdate = serde_json::from_value(raw.clone())
+                    .map_err(|error| format!("invalid HostUpdate: {error}"))?;
                 self.workspace.update(&mut self.cx, |ws, cx| {
                     ws.apply(update, cx);
                 });
+                self.host_updates.push(raw);
                 self.settle();
                 Ok(Value::Null)
             }
@@ -513,48 +544,459 @@ impl Driver {
                 if elements.iter().any(|el| el.text.contains(needle)) {
                     return Ok(Value::Null);
                 }
-                let texts: Vec<&str> =
-                    elements.iter().map(|el| el.text.as_str()).collect();
                 Err(format!(
-                    "text {needle:?} not found on screen; visible texts: {texts:?}"
+                    "text {needle:?} not found at {}x{} ({})",
+                    self.width,
+                    self.height,
+                    self.mode_label()
                 ))
             }
             "assert_layout_clean" => {
                 let elements = self.probed();
                 let mut problems = Vec::new();
                 for el in elements {
-                    let x: f32 = el.bounds.origin.x.into();
-                    let w: f32 = el.bounds.size.width.into();
-                    let h: f32 = el.bounds.size.height.into();
-                    if w <= 0. || h <= 0. {
-                        problems.push(format!(
-                            "{}({:?}) has zero size ({w:.1}x{h:.1})",
-                            el.kind, el.id
-                        ));
-                    }
-                    if x < -1. || x + w > self.width + 1. {
-                        problems.push(format!(
-                            "{}({:?}) overflows horizontally: x={x:.1}..{:.1} \
-                             outside 0..{:.1}",
-                            el.kind,
-                            el.id,
-                            x + w,
-                            self.width
-                        ));
+                    if let Some(issue) = layout_issue(&el, self.width) {
+                        problems
+                            .push(format!("{}({:?}): {issue}", el.kind, el.id));
                     }
                 }
                 if problems.is_empty() {
                     Ok(Value::Null)
                 } else {
                     Err(format!(
-                        "layout violations at {}x{}:\n- {}",
+                        "layout violations at {}x{} ({}):\n  - {}",
                         self.width,
                         self.height,
-                        problems.join("\n- ")
+                        self.mode_label(),
+                        problems.join("\n  - ")
                     ))
                 }
             }
+            "__failure_context" => {
+                let label = args["label"].as_str().unwrap_or("screen-failure");
+                Ok(Value::String(self.build_failure_context(label)))
+            }
             other => Err(format!("unknown tools.ui op {other:?}")),
+        }
+    }
+
+    fn build_failure_context(&mut self, label: &str) -> String {
+        let elements = self.probed();
+        let mode = self.mode_label();
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "screen snapshot ({}x{}, {mode}, {} elements):",
+            self.width,
+            self.height,
+            elements.len()
+        );
+
+        const MAX_SHOWN: usize = 24;
+        let mut indexed: Vec<(usize, &ProbedElement, Option<String>)> =
+            elements
+                .iter()
+                .enumerate()
+                .map(|(i, el)| (i, el, layout_issue(el, self.width)))
+                .collect();
+        // Surface offending elements first if the screen has many controls.
+        if indexed.len() > MAX_SHOWN {
+            indexed.sort_by_key(|(i, _, issue)| (issue.is_none(), *i));
+        }
+        let shown = indexed.len().min(MAX_SHOWN);
+        for (i, el, issue) in &indexed[..shown] {
+            let x: f32 = el.bounds.origin.x.into();
+            let y: f32 = el.bounds.origin.y.into();
+            let w: f32 = el.bounds.size.width.into();
+            let h: f32 = el.bounds.size.height.into();
+            let tag = format!("{}({:?})", el.kind, el.id);
+            let text = truncate_inline(&el.text, 48);
+            let flag = match issue {
+                Some(why) => format!("   <-- {why}"),
+                None => String::new(),
+            };
+            if text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "  [{i}] {tag:<28} x={x:.0}..{:.0}  y={y:.0}..{:.0}{flag}",
+                    x + w,
+                    y + h
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  [{i}] {tag:<28} x={x:.0}..{:.0}  y={y:.0}..{:.0}  {text:?}{flag}",
+                    x + w,
+                    y + h
+                );
+            }
+        }
+        if elements.len() > MAX_SHOWN {
+            let _ = writeln!(
+                out,
+                "  ... and {} more elements",
+                elements.len() - MAX_SHOWN
+            );
+        }
+
+        if self.in_tree {
+            if let Some(tree) = self.tree.as_ref() {
+                let actions = tree.acted.borrow();
+                if !actions.is_empty() {
+                    let _ =
+                        writeln!(out, "\nrecent actions ({}):", actions.len());
+                    for act in actions.iter().rev().take(8).rev() {
+                        let _ = writeln!(out, "  {act:?}");
+                    }
+                }
+            }
+        } else {
+            let events = self.events.borrow();
+            if !events.is_empty() {
+                let _ = writeln!(out, "\nrecent events ({}):", events.len());
+                for ev in events.iter().rev().take(8).rev() {
+                    let _ = writeln!(
+                        out,
+                        "  {}",
+                        truncate_inline(&format!("{ev:?}"), 100)
+                    );
+                }
+            }
+        }
+
+        if let Some((path, fallback)) =
+            self.save_failure_screenshot(label, &elements)
+        {
+            if fallback {
+                let _ = write!(
+                    out,
+                    "\nscreenshot: {} (wireframe fallback)",
+                    path.display()
+                );
+            } else {
+                let _ = write!(out, "\nscreenshot: {}", path.display());
+            }
+        }
+        out.trim_end().to_owned()
+    }
+
+    fn save_failure_screenshot(
+        &self,
+        label: &str,
+        elements: &[ProbedElement],
+    ) -> Option<(PathBuf, bool)> {
+        let dir = failure_screenshot_dir();
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(format!("{}.png", slugify(label)));
+
+        let max_right = elements
+            .iter()
+            .map(|el| {
+                let x: f32 = el.bounds.origin.x.into();
+                let w: f32 = el.bounds.size.width.into();
+                x + w
+            })
+            .fold(self.width, f32::max);
+        let canvas_w = max_right.ceil().clamp(self.width, self.width + 400.0);
+        let canvas_h = self.height.max(1.0);
+
+        let (mut img, fallback) = match self.render_real_png(canvas_w, canvas_h)
+        {
+            Ok(img) => (img, false),
+            Err(_) => (
+                render_wireframe_png(canvas_w, canvas_h, self.width, elements),
+                true,
+            ),
+        };
+        annotate_violations(&mut img, canvas_w, self.width, elements);
+        img.save(&path).ok()?;
+        Some((path, fallback))
+    }
+
+    fn render_real_png(
+        &self,
+        canvas_w: f32,
+        canvas_h: f32,
+    ) -> anyhow::Result<RgbaImage> {
+        let text_system =
+            Arc::new(gpui_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
+        let mut hcx =
+            HeadlessAppContext::with_platform(
+                text_system,
+                Arc::new(()),
+                || {
+                    let renderer = gpui_wgpu::WgpuHeadlessRenderer::new()?;
+                    Ok(Some(
+                        Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>
+                    ))
+                },
+            );
+        hcx.update(heiko_ui_kit::init);
+
+        if self.in_tree {
+            let node = self
+                .tree
+                .as_ref()
+                .map(|t| t.node.borrow().clone())
+                .unwrap_or(Node::Empty {
+                    text: String::new(),
+                });
+            let draw_width = self.width;
+            let window = hcx.open_window(
+                size(px(canvas_w), px(canvas_h)),
+                move |_, cx| {
+                    cx.new(|_| TreeSandbox {
+                        node: Rc::new(RefCell::new(node)),
+                        width: Rc::new(RefCell::new(draw_width)),
+                        acted: Rc::default(),
+                    })
+                },
+            )?;
+            hcx.run_until_parked();
+            hcx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })?;
+            hcx.capture_screenshot(window.into())
+        } else {
+            let width = self.width;
+            let height = self.height;
+            let screen = self.last_screen.clone();
+            let updates = self.host_updates.clone();
+            let window = hcx.open_window(
+                size(px(canvas_w), px(canvas_h)),
+                |window, cx| {
+                    cx.new(|cx| {
+                        Workspace::new(
+                            "heiko",
+                            Vec::new(),
+                            crate::catalog(),
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )?;
+            let ws_entity =
+                hcx.update_window(window.into(), |view, _, _| {
+                    view.downcast::<Workspace>().expect("workspace root view")
+                })?;
+            hcx.update(|cx| {
+                ws_entity.update(cx, |ws, cx| {
+                    ws.add_history(crate::history(), cx);
+                    ws.set_catalog(crate::catalog(), cx);
+                    if width <= 500. {
+                        ws.set_frame(Some((width, height)), cx);
+                    }
+                });
+                let host = crate::start(&ws_entity, cx);
+                if let Some(screen) = screen.as_deref() {
+                    ws_entity.update(cx, |ws, cx| {
+                        crate::open(screen, ws, &host, cx);
+                    });
+                }
+                for raw in updates {
+                    if let Ok(update) =
+                        serde_json::from_value::<HostUpdate>(raw)
+                    {
+                        ws_entity.update(cx, |ws, cx| ws.apply(update, cx));
+                    }
+                }
+            });
+            hcx.run_until_parked();
+            hcx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })?;
+            hcx.capture_screenshot(window.into())
+        }
+    }
+}
+
+fn layout_issue(el: &ProbedElement, viewport_width: f32) -> Option<String> {
+    let x: f32 = el.bounds.origin.x.into();
+    let w: f32 = el.bounds.size.width.into();
+    let h: f32 = el.bounds.size.height.into();
+    if w <= 0. || h <= 0. {
+        return Some(format!("ZERO SIZE ({w:.1}x{h:.1})"));
+    }
+    if x < -1. {
+        return Some(format!(
+            "OVERFLOW left: x={x:.1}..{:.1} outside 0..{viewport_width:.1} ({x:.1}px)",
+            x + w
+        ));
+    }
+    if x + w > viewport_width + 1. {
+        return Some(format!(
+            "OVERFLOW right: x={x:.1}..{:.1} outside 0..{viewport_width:.1} (+{:.1}px)",
+            x + w,
+            (x + w) - viewport_width
+        ));
+    }
+    None
+}
+
+fn truncate_inline(s: &str, max_chars: usize) -> String {
+    let single: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.chars().count() <= max_chars {
+        single
+    } else {
+        let kept: String =
+            single.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{kept}…")
+    }
+}
+
+fn slugify(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut last_dash = false;
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 96 {
+            break;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "screen-failure".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn failure_screenshot_dir() -> PathBuf {
+    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
+        return PathBuf::from(target).join("ui-failures");
+    }
+    let local_target = Path::new("target");
+    if local_target.is_dir() {
+        return local_target.join("ui-failures");
+    }
+    std::env::temp_dir().join("heiko-ui-failures")
+}
+
+/// Draws a high-contrast paper-and-ink wireframe PNG from `probe` bounds when
+/// no `WgpuHeadlessRenderer` adapter is available.
+fn render_wireframe_png(
+    canvas_w: f32,
+    canvas_h: f32,
+    viewport_width: f32,
+    elements: &[ProbedElement],
+) -> RgbaImage {
+    let w = canvas_w.ceil().max(1.0) as u32;
+    let h = canvas_h.ceil().max(1.0) as u32;
+    let paper = Rgba([250, 249, 246, 255]);
+    let overflow_bg = Rgba([253, 240, 240, 255]);
+    let box_fill = Rgba([238, 236, 231, 255]);
+    let box_border = Rgba([160, 156, 148, 255]);
+
+    let mut img = RgbaImage::from_pixel(w, h, paper);
+    let vp_x = viewport_width.round().clamp(0.0, w as f32) as u32;
+    for y in 0..h {
+        for x in vp_x..w {
+            img.put_pixel(x, y, overflow_bg);
+        }
+    }
+    for el in elements {
+        let x0 = (f32::from(el.bounds.origin.x).floor() as i32).max(0) as u32;
+        let y0 = (f32::from(el.bounds.origin.y).floor() as i32).max(0) as u32;
+        let ew = f32::from(el.bounds.size.width).ceil().max(1.0) as u32;
+        let eh = f32::from(el.bounds.size.height).ceil().max(1.0) as u32;
+        let x1 = (x0 + ew).min(w);
+        let y1 = (y0 + eh).min(h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                img.put_pixel(x, y, box_fill);
+            }
+        }
+        draw_rect_outline(&mut img, x0, y0, x1, y1, 1, box_border);
+    }
+    img
+}
+
+/// Overlays red highlight boxes on violating elements and a vertical dashed
+/// red line at `viewport_width` whenever horizontal overflow is present.
+/// Scales logical coordinates to the image's device pixel scale (e.g. 2x on
+/// GPUI's `TestDisplay`, 1x on wireframe fallback).
+fn annotate_violations(
+    img: &mut RgbaImage,
+    canvas_w: f32,
+    viewport_width: f32,
+    elements: &[ProbedElement],
+) {
+    let red = Rgba([220, 38, 38, 255]);
+    let (w, h) = img.dimensions();
+    let scale = (w as f32 / canvas_w.max(1.0)).max(1.0);
+    let thickness = (2.0 * scale).round() as u32;
+    let mut has_overflow = false;
+    for el in elements {
+        if layout_issue(el, viewport_width).is_none() {
+            continue;
+        }
+        let x: f32 = el.bounds.origin.x.into();
+        let y: f32 = el.bounds.origin.y.into();
+        let ew: f32 = el.bounds.size.width.into();
+        let eh: f32 = el.bounds.size.height.into();
+        if x < -1. || x + ew > viewport_width + 1. {
+            has_overflow = true;
+        }
+        let x0 = ((x * scale).floor() as i32)
+            .clamp(0, w.saturating_sub(1) as i32) as u32;
+        let y0 = ((y * scale).floor() as i32)
+            .clamp(0, h.saturating_sub(1) as i32) as u32;
+        let x1 = (((x + ew.max(4.0)) * scale).ceil() as i32).clamp(0, w as i32)
+            as u32;
+        let y1 = (((y + eh.max(4.0)) * scale).ceil() as i32).clamp(0, h as i32)
+            as u32;
+        draw_rect_outline(img, x0, y0, x1, y1, thickness, red);
+    }
+    if has_overflow {
+        let vx = ((viewport_width * scale).round() as i32)
+            .clamp(0, w.saturating_sub(1) as i32) as u32;
+        let dash = (6.0 * scale).round().max(1.0) as u32;
+        for y in 0..h {
+            if (y / dash).is_multiple_of(2) {
+                for dx in 0..thickness {
+                    if vx + dx < w {
+                        img.put_pixel(vx + dx, y, red);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_rect_outline(
+    img: &mut RgbaImage,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    thickness: u32,
+    color: Rgba<u8>,
+) {
+    let (w, h) = img.dimensions();
+    if x0 >= x1 || y0 >= y1 || x0 >= w || y0 >= h {
+        return;
+    }
+    let x1 = x1.min(w);
+    let y1 = y1.min(h);
+    for t in 0..thickness {
+        let top = (y0 + t).min(y1 - 1);
+        let bot = y1.saturating_sub(1 + t).max(y0);
+        for x in x0..x1 {
+            img.put_pixel(x, top, color);
+            img.put_pixel(x, bot, color);
+        }
+        let left = (x0 + t).min(x1 - 1);
+        let right = x1.saturating_sub(1 + t).max(x0);
+        for y in y0..y1 {
+            img.put_pixel(left, y, color);
+            img.put_pixel(right, y, color);
         }
     }
 }
@@ -569,5 +1011,113 @@ fn run_gpui_thread(
     while let Ok(req) = rx.recv() {
         let result = driver.handle(req.args);
         let _ = req.reply.send(result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_context_reports_snapshot_and_writes_valid_png() {
+        let runner = screen_runner();
+        let mut session = runner.start().expect("start screen session");
+        session
+            .call(json!({ "op": "resize", "width": 360.0, "height": 400.0 }))
+            .expect("resize");
+        session
+            .call(json!({
+                "op": "render_tree",
+                "node": {
+                    "piece": "stack",
+                    "children": [
+                        {
+                            "piece": "section",
+                            "id": "demo",
+                            "title": "Test Panel",
+                            "children": []
+                        },
+                        {
+                            "piece": "actions",
+                            "actions": [
+                                { "label": "Confirm", "action": "ok" }
+                            ]
+                        }
+                    ]
+                }
+            }))
+            .expect("render_tree");
+
+        let ctx = session
+            .failure_context("unit-test--demo-panel")
+            .expect("failure context");
+        assert!(
+            ctx.contains("screen snapshot (360x400, tree sandbox"),
+            "{ctx}"
+        );
+        assert!(ctx.contains("Test Panel"), "{ctx}");
+        let line = ctx
+            .lines()
+            .find(|l| l.starts_with("screenshot: "))
+            .expect("screenshot line");
+        let path_str = line
+            .trim_start_matches("screenshot: ")
+            .trim_end_matches(" (wireframe fallback)");
+        let path = Path::new(path_str);
+        assert!(path.exists(), "screenshot file missing: {path:?}");
+        let img = image::open(path).expect("valid PNG");
+        assert!(img.width() >= 360, "width={}", img.width());
+        assert!(img.height() >= 400, "height={}", img.height());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn failure_context_captures_workspace_screen_png() {
+        let runner = screen_runner();
+        let mut session = runner.start().expect("start screen session");
+        session
+            .call(json!({ "op": "open", "screen": "home" }))
+            .expect("open home");
+        session
+            .call(json!({ "op": "resize", "width": 390.0, "height": 844.0 }))
+            .expect("resize");
+
+        let ctx = session
+            .failure_context("unit-test--workspace-home")
+            .expect("failure context");
+        assert!(ctx.contains("screen snapshot (390x844, route:"), "{ctx}");
+        let line = ctx
+            .lines()
+            .find(|l| l.starts_with("screenshot: "))
+            .expect("screenshot line");
+        let path_str = line
+            .trim_start_matches("screenshot: ")
+            .trim_end_matches(" (wireframe fallback)");
+        let path = Path::new(path_str);
+        assert!(path.exists(), "screenshot file missing: {path:?}");
+        let img = image::open(path).expect("valid PNG");
+        assert!(img.width() >= 390, "width={}", img.width());
+        assert!(img.height() >= 844, "height={}", img.height());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn wireframe_fallback_and_overflow_overlay_mark_red_pixels() {
+        let el = ProbedElement {
+            id: "hide".into(),
+            kind: "link",
+            text: "hide".into(),
+            bounds: gpui::Bounds::new(
+                gpui::point(px(380.), px(12.)),
+                size(px(40.), px(16.)),
+            ),
+        };
+        let mut img =
+            render_wireframe_png(430., 100., 360., std::slice::from_ref(&el));
+        annotate_violations(&mut img, 430., 360., &[el]);
+        // Viewport right-edge dashed red line at x=360, y=0.
+        assert_eq!(*img.get_pixel(360, 0), Rgba([220, 38, 38, 255]));
+        // Overflowing element red outline at x=380, y=12.
+        assert_eq!(*img.get_pixel(380, 12), Rgba([220, 38, 38, 255]));
     }
 }

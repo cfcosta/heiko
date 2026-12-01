@@ -451,6 +451,8 @@ impl State {
                 RED
             } else if text.starts_with("reproduce:") {
                 BLUE
+            } else if text.starts_with("screenshot:") {
+                CYAN
             } else {
                 ""
             };

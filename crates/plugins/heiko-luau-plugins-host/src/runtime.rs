@@ -1442,6 +1442,15 @@ pub struct Made {
 pub trait ScreenSession: Send {
     /// Handles a single synchronous `tools.ui(args)` call from Luau.
     fn call(&mut self, args: Value) -> Result<Value, String>;
+
+    /// Builds an agent-friendly diagnostic block (screen snapshot, recent
+    /// events/actions, and a saved PNG screenshot path) after a test fails.
+    ///
+    /// Called once per failed `t.screen` or `t.screen_property` test (after
+    /// Hegel finishes shrinking), never on passing runs.
+    fn failure_context(&mut self, _label: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Factory injected into [`TestOptions`] by callers that link GPUI (such as
@@ -1920,20 +1929,29 @@ async fn run_screen(
         name,
         modules,
         None,
-        Some(session),
+        Some(session.clone()),
         script,
         inputs,
         PROPERTY_LIMIT,
         cancel,
     )
     .await;
-    let (passed, error) = match error {
+    let (passed, mut error) = match error {
         Some(failed) => (false, Some(failed.why)),
         None => (
             value["passed"] == true,
             value["error"].as_str().map(str::to_owned),
         ),
     };
+    if !passed
+        && let Some(context) = session
+            .lock()
+            .await
+            .failure_context(&format!("{name}--{screen_name}"))
+    {
+        error =
+            Some(append_failure_context(error.unwrap_or_default(), &context));
+    }
     TestResult {
         file: file.to_owned(),
         name: screen_name.to_owned(),
@@ -2109,7 +2127,7 @@ async fn run_property(
         &source.name,
         source.modules.clone(),
         Some(driver.clone()),
-        screen_session,
+        screen_session.clone(),
         source.script.clone(),
         vec![(
             "__property".to_owned(),
@@ -2119,12 +2137,42 @@ async fn run_property(
         cancel.clone(),
     )
     .await;
-    let mut driver = driver.lock().expect("not poisoned");
-    let (ran, failed_at) = driver.counts();
+    let (ran, failed_at, mut failure) = {
+        let mut driver = driver.lock().expect("not poisoned");
+        let (ran, failed_at) = driver.counts();
+        let failure = driver.failure(failed.map(|failed| failed.why));
+        (ran, failed_at, failure)
+    };
+    if let (Some(why), Some(session)) = (failure.take(), screen_session) {
+        let label = format!("{}--{}", source.name, property.name);
+        let enriched = match session.lock().await.failure_context(&label) {
+            Some(context) => append_failure_context(why, &context),
+            None => why,
+        };
+        failure = Some(enriched);
+    }
     TestResult {
         cases: Some(failed_at.unwrap_or(ran)),
         shrinks: failed_at.map(|at| ran - at),
-        ..result(driver.failure(failed.map(|failed| failed.why)))
+        ..result(failure)
+    }
+}
+
+/// Inserts a screen `failure_context` block into `error` right before any
+/// trailing `\nreproduce:` line so `screenshot:` and `reproduce:` sit
+/// together at the end of the failure recap.
+fn append_failure_context(error: String, context: &str) -> String {
+    if context.is_empty() {
+        return error;
+    }
+    if error.is_empty() {
+        return context.to_owned();
+    }
+    if let Some(pos) = error.rfind("\nreproduce:") {
+        let (head, tail) = error.split_at(pos);
+        format!("{head}\n\n{context}{tail}")
+    } else {
+        format!("{error}\n\n{context}")
     }
 }
 
