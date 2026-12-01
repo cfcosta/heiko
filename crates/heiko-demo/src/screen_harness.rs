@@ -12,7 +12,20 @@ use std::{
     sync::{Arc, Once, mpsc},
 };
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Context,
+    Entity,
+    IntoElement,
+    Modifiers,
+    Render,
+    TestAppContext,
+    VisualTestContext,
+    Window,
+    div,
+    prelude::*,
+    px,
+    size,
+};
 use heiko_luau_plugins_host::runtime::{ScreenRunner, ScreenSession};
 use heiko_ui_kit::probe::{self, ProbedElement};
 use heiko_ui_remote::{
@@ -20,6 +33,7 @@ use heiko_ui_remote::{
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
+use heiko_ui_tree::{Act as TreeAct, Draw, Node};
 use serde_json::{Value, json};
 
 static PLUGINS_INSTALLED: Once = Once::new();
@@ -91,11 +105,50 @@ impl ScreenSession for ChannelSession {
     }
 }
 
+struct TreeSandbox {
+    node: Rc<RefCell<Node>>,
+    width: Rc<RefCell<f32>>,
+    acted: Rc<RefCell<Vec<TreeAct>>>,
+}
+
+impl Render for TreeSandbox {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        probe::clear(cx);
+        let theme = heiko_ui_kit::theme::theme(cx).clone();
+        let acted = self.acted.clone();
+        let width = *self.width.borrow();
+        let mut draw = Draw::new(&theme, "plugin-test")
+            .on_act(Rc::new(move |act, _| acted.borrow_mut().push(act)));
+        draw.width = width;
+        let drawn = draw.draw(&self.node.borrow(), cx);
+        div()
+            .id("tree-sandbox")
+            .w(px(width))
+            .size_full()
+            .overflow_y_scroll()
+            .child(div().w(px(width)).child(drawn))
+    }
+}
+
+struct TreeWindow {
+    cx: VisualTestContext,
+    node: Rc<RefCell<Node>>,
+    width: Rc<RefCell<f32>>,
+    acted: Rc<RefCell<Vec<TreeAct>>>,
+}
+
 struct Driver {
+    app_cx: TestAppContext,
     workspace: Entity<Workspace>,
     cx: VisualTestContext,
     events: Rc<RefCell<Vec<WorkspaceEvent>>>,
     host: Arc<crate::DemoHost>,
+    tree: Option<TreeWindow>,
+    in_tree: bool,
     width: f32,
     height: f32,
 }
@@ -141,10 +194,13 @@ impl Driver {
         let host = cx.update(|_, cx| crate::start(&workspace, cx));
         events.borrow_mut().clear();
         let mut driver = Self {
+            app_cx,
             workspace,
             cx,
             events,
             host,
+            tree: None,
+            in_tree: false,
             width,
             height,
         };
@@ -152,13 +208,50 @@ impl Driver {
         driver
     }
 
+    fn ensure_tree(&mut self) -> &mut TreeWindow {
+        if self.tree.is_none() {
+            let node = Rc::new(RefCell::new(Node::Empty {
+                text: String::new(),
+            }));
+            let width = Rc::new(RefCell::new(self.width));
+            let acted: Rc<RefCell<Vec<TreeAct>>> = Rc::default();
+            let window = self.app_cx.open_window(
+                size(px(self.width), px(self.height)),
+                {
+                    let (node, width, acted) =
+                        (node.clone(), width.clone(), acted.clone());
+                    move |_, _| TreeSandbox { node, width, acted }
+                },
+            );
+            let cx =
+                VisualTestContext::from_window(window.into(), &self.app_cx);
+            self.tree = Some(TreeWindow {
+                cx,
+                node,
+                width,
+                acted,
+            });
+        }
+        self.tree.as_mut().expect("tree window initialized")
+    }
+
+    fn active_cx(&mut self) -> &mut VisualTestContext {
+        if self.in_tree
+            && let Some(tree) = self.tree.as_mut()
+        {
+            return &mut tree.cx;
+        }
+        &mut self.cx
+    }
+
     fn settle(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let cx = self.active_cx();
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     fn probed(&mut self) -> Vec<ProbedElement> {
-        self.cx.update(|_, cx| probe::snapshot(cx))
+        self.active_cx().update(|_, cx| probe::snapshot(cx))
     }
 
     fn find_element(
@@ -200,6 +293,7 @@ impl Driver {
                 Ok(json!(names))
             }
             "open" => {
+                self.in_tree = false;
                 let screen = args["screen"]
                     .as_str()
                     .ok_or_else(|| "open requires `screen`".to_owned())?;
@@ -213,6 +307,45 @@ impl Driver {
                 self.settle();
                 Ok(Value::Null)
             }
+            "render_tree" => {
+                let piece = &args["node"];
+                let parsed = heiko_luau_plugins::ui::embed(piece, "plugin");
+                let (w, h) = (self.width, self.height);
+                let tree = self.ensure_tree();
+                *tree.node.borrow_mut() = parsed;
+                *tree.width.borrow_mut() = w;
+                tree.cx.simulate_resize(size(px(w), px(h)));
+                self.in_tree = true;
+                self.settle();
+                Ok(Value::Null)
+            }
+            "take_tree_actions" => {
+                let drained: Vec<TreeAct> = self
+                    .tree
+                    .as_ref()
+                    .map(|tree| tree.acted.borrow_mut().drain(..).collect())
+                    .unwrap_or_default();
+                let list: Vec<Value> = drained
+                    .into_iter()
+                    .map(|act| match act {
+                        TreeAct::Plugin { action, args } => json!({
+                            "kind": "plugin",
+                            "action": action,
+                            "args": args,
+                        }),
+                        TreeAct::Navigate(link) => json!({
+                            "kind": "navigate",
+                            "link": format!("{link:?}"),
+                        }),
+                        TreeAct::Ui { key, value } => json!({
+                            "kind": "ui",
+                            "key": key,
+                            "value": value,
+                        }),
+                    })
+                    .collect();
+                Ok(Value::Array(list))
+            }
             "resize" => {
                 let width = args["width"].as_f64().ok_or_else(|| {
                     "resize requires numeric `width`".to_owned()
@@ -222,11 +355,17 @@ impl Driver {
                 })? as f32;
                 self.width = width;
                 self.height = height;
-                let phone = width <= 500.;
-                self.workspace.update(&mut self.cx, |ws, cx| {
-                    ws.set_frame(phone.then_some((width, height)), cx);
-                });
-                self.cx.simulate_resize(size(px(width), px(height)));
+                if self.in_tree {
+                    let tree = self.ensure_tree();
+                    *tree.width.borrow_mut() = width;
+                    tree.cx.simulate_resize(size(px(width), px(height)));
+                } else {
+                    let phone = width <= 500.;
+                    self.workspace.update(&mut self.cx, |ws, cx| {
+                        ws.set_frame(phone.then_some((width, height)), cx);
+                    });
+                    self.cx.simulate_resize(size(px(width), px(height)));
+                }
                 self.settle();
                 Ok(Value::Null)
             }
@@ -242,7 +381,7 @@ impl Driver {
                         "element {selector:?} has zero size ({w}x{h})"
                     ));
                 }
-                self.cx
+                self.active_cx()
                     .simulate_click(el.bounds.center(), Modifiers::none());
                 self.settle();
                 Ok(Value::Null)
@@ -256,7 +395,7 @@ impl Driver {
                     .as_f64()
                     .ok_or_else(|| "click_xy requires numeric `y`".to_owned())?
                     as f32;
-                self.cx.simulate_click(
+                self.active_cx().simulate_click(
                     gpui::point(px(x), px(y)),
                     Modifiers::none(),
                 );
@@ -264,8 +403,12 @@ impl Driver {
                 Ok(Value::Null)
             }
             "reset" => {
+                self.in_tree = false;
                 self.width = 1440.;
                 self.height = 900.;
+                if let Some(tree) = self.tree.as_ref() {
+                    tree.acted.borrow_mut().clear();
+                }
                 self.workspace.update(&mut self.cx, |ws, cx| {
                     ws.set_frame(None, cx);
                     ws.finish_setup(cx);
@@ -279,7 +422,7 @@ impl Driver {
                 let text = args["text"]
                     .as_str()
                     .ok_or_else(|| "type requires `text`".to_owned())?;
-                self.cx.simulate_input(text);
+                self.active_cx().simulate_input(text);
                 self.settle();
                 Ok(Value::Null)
             }
@@ -287,7 +430,7 @@ impl Driver {
                 let keystrokes = args["keystrokes"]
                     .as_str()
                     .ok_or_else(|| "key requires `keystrokes`".to_owned())?;
-                self.cx.simulate_keystrokes(keystrokes);
+                self.active_cx().simulate_keystrokes(keystrokes);
                 self.settle();
                 Ok(Value::Null)
             }

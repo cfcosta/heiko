@@ -1576,6 +1576,14 @@ local function make_app()
 		return call("open", { screen = tostring(screen) })
 	end
 
+	function app:render_tree(node)
+		return call("render_tree", { node = node })
+	end
+
+	function app:take_tree_actions()
+		return call("take_tree_actions")
+	end
+
 	function app:resize(width, height)
 		return call("resize", { width = width, height = height })
 	end

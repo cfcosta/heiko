@@ -11,7 +11,12 @@ publish.workspace = true
 # Headless GPUI `ScreenRunner` for Luau `t.screen` UI tests (used by
 # `heiko-plugin` and `heiko-built-in-tests`; off in the production `heiko`
 # binary so `gpui/test-support` never ships in release builds).
-test-harness = ["gpui/test-support", "dep:heiko-plugins", "dep:heiko-sqlite"]
+test-harness = [
+  "gpui/test-support",
+  "dep:heiko-plugins",
+  "dep:heiko-sqlite",
+  "dep:heiko-ui-tree",
+]
 
 [dependencies]
 anyhow.workspace = true
@@ -19,6 +24,7 @@ base64.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
 heiko-plugins = { workspace = true, optional = true }
 heiko-sqlite = { workspace = true, optional = true }
+heiko-ui-tree = { workspace = true, optional = true }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "time"] }

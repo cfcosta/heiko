@@ -464,6 +464,8 @@ export type ProbedElement = {
 export type ScreenApp = {
 	screens: () -> { string },
 	open: (self: ScreenApp, screen: string) -> (),
+	render_tree: (self: ScreenApp, node: { [string]: any }) -> (),
+	take_tree_actions: (self: ScreenApp) -> { { kind: string, [string]: any } },
 	resize: (self: ScreenApp, width: number, height: number) -> (),
 	desktop: (self: ScreenApp) -> (),
 	phone: (self: ScreenApp) -> (),
