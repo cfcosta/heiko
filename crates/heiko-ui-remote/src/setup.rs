@@ -128,9 +128,21 @@ pub struct RepoClone {
     pub id: Option<heiko_ui_plugin::RepoId>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReposState {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
     pub repos: Vec<RepoChoice>,
+    /// Whether the forge's repository list is loading, loaded, or failed.
+    #[serde(default)]
+    pub repos_state: ReposState,
     pub clones: Vec<RepoClone>,
     /// Where clones go, as the user reads it: `~/.local/share/heiko/repos/`.
     pub storage: String,
@@ -138,29 +150,75 @@ pub struct Setup {
     pub config: String,
 }
 
+fn display_xdg_path(
+    override_dir: Option<&str>,
+    fallback_home_rel: &str,
+    suffix: &str,
+) -> String {
+    match override_dir {
+        Some(dir)
+            if !dir.is_empty() && std::path::Path::new(dir).is_absolute() =>
+        {
+            let trimmed = dir.trim_end_matches('/');
+            format!("{trimmed}/{suffix}")
+        }
+        _ => format!("~/{fallback_home_rel}/{suffix}"),
+    }
+}
+
 impl Default for Setup {
     fn default() -> Self {
-        Self {
-            repos: Vec::new(),
-            clones: Vec::new(),
-            storage: "~/.local/share/heiko/repos/".into(),
-            config: "~/.config/heiko".into(),
-        }
+        let data_home = std::env::var("XDG_DATA_HOME").ok();
+        let config_home = std::env::var("XDG_CONFIG_HOME").ok();
+        Self::from_xdg(data_home.as_deref(), config_home.as_deref())
     }
 }
 
 /// What the host learned while the user set up.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SetupUpdate {
+    /// The host started fetching the forge's repositories.
+    ReposLoading,
     /// The repositories on the forge the user can pick from.
     Repos(Vec<RepoChoice>),
+    /// Fetching the forge's repositories failed.
+    ReposFailed(String),
     Clone(RepoClone),
 }
 
 impl Setup {
+    /// Onboarding defaults using explicit `XDG_DATA_HOME` / `XDG_CONFIG_HOME`
+    /// overrides when absolute, falling back to `~/.local/share` and
+    /// `~/.config`.
+    pub fn from_xdg(
+        data_home: Option<&str>,
+        config_home: Option<&str>,
+    ) -> Self {
+        Self {
+            repos: Vec::new(),
+            repos_state: ReposState::Idle,
+            clones: Vec::new(),
+            storage: display_xdg_path(
+                data_home,
+                ".local/share",
+                "heiko/repos/",
+            ),
+            config: display_xdg_path(config_home, ".config", "heiko"),
+        }
+    }
+
     pub fn update(&mut self, update: SetupUpdate) {
         match update {
-            SetupUpdate::Repos(repos) => self.repos = repos,
+            SetupUpdate::ReposLoading => {
+                self.repos_state = ReposState::Loading;
+            }
+            SetupUpdate::Repos(repos) => {
+                self.repos = repos;
+                self.repos_state = ReposState::Ready;
+            }
+            SetupUpdate::ReposFailed(error) => {
+                self.repos_state = ReposState::Failed(error);
+            }
             SetupUpdate::Clone(clone) => {
                 match self.clones.iter_mut().find(|c| c.name == clone.name) {
                     Some(known) => *known = clone,
@@ -415,5 +473,39 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn repos_state_tracks_loading_failure_and_recovery() {
+        let mut setup = Setup::from_xdg(None, None);
+        assert_eq!(setup.repos_state, ReposState::Idle);
+        setup.update(SetupUpdate::ReposLoading);
+        assert_eq!(setup.repos_state, ReposState::Loading);
+        setup.update(SetupUpdate::ReposFailed("network down".into()));
+        assert_eq!(
+            setup.repos_state,
+            ReposState::Failed("network down".into())
+        );
+        setup.update(SetupUpdate::ReposLoading);
+        assert_eq!(setup.repos_state, ReposState::Loading);
+        setup.update(SetupUpdate::Repos(vec![repo("a/heiko", "")]));
+        assert_eq!(setup.repos_state, ReposState::Ready);
+        assert_eq!(setup.repos.len(), 1);
+    }
+
+    #[test]
+    fn xdg_overrides_set_displayed_storage_and_config_paths() {
+        let default = Setup::from_xdg(None, None);
+        assert_eq!(default.storage, "~/.local/share/heiko/repos/");
+        assert_eq!(default.config, "~/.config/heiko");
+
+        let custom = Setup::from_xdg(Some("/srv/data/"), Some("/srv/cfg"));
+        assert_eq!(custom.storage, "/srv/data/heiko/repos/");
+        assert_eq!(custom.config, "/srv/cfg/heiko");
+
+        // Relative or empty overrides are ignored per XDG Base Directory spec.
+        let ignored = Setup::from_xdg(Some("relative/data"), Some(""));
+        assert_eq!(ignored.storage, "~/.local/share/heiko/repos/");
+        assert_eq!(ignored.config, "~/.config/heiko");
     }
 }

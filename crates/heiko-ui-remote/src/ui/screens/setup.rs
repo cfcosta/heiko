@@ -836,15 +836,79 @@ fn repos(
         })
         .collect();
     let count = ws.setup.selected().count();
+    let header_meta: Option<SharedString> = match &ws.setup.repos_state {
+        crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => {
+            Some("Loading…".into())
+        }
+        crate::setup::ReposState::Failed(_) if ws.setup.repos.is_empty() => {
+            None
+        }
+        _ => Some(format!("{count} of {} picked", ws.setup.repos.len()).into()),
+    };
+    let status_row = match &ws.setup.repos_state {
+        crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => {
+            Some(
+                div()
+                    .py(sp(4.))
+                    .typeset(Type::SMALL)
+                    .text_color(t.dim)
+                    .child("Loading repositories from GitHub…"),
+            )
+        }
+        crate::setup::ReposState::Failed(error) => Some(
+            div()
+                .py(sp(4.))
+                .flex()
+                .flex_col()
+                .gap(sp(2.5))
+                .child(
+                    div()
+                        .typeset(Type::SMALL)
+                        .text_color(t.red)
+                        .child(format!(
+                            "Could not load repositories: {error}"
+                        )),
+                )
+                .child(
+                    div().flex().child(
+                        div()
+                            .id("repos-retry")
+                            .child(link_action("Try again", t))
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.retry_repos(cx)
+                            })),
+                    ),
+                ),
+        ),
+        crate::setup::ReposState::Ready if ws.setup.repos.is_empty() => Some(
+            div()
+                .py(sp(4.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(sp(3.))
+                .child(
+                    div()
+                        .typeset(Type::SMALL)
+                        .text_color(t.dim)
+                        .child("No repositories found."),
+                )
+                .child(
+                    div()
+                        .id("repos-retry")
+                        .child(link_action("Try again", t))
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.retry_repos(cx)
+                        })),
+                ),
+        ),
+        _ => None,
+    };
     let list = div()
         .w_full()
         .flex()
         .flex_col()
-        .child(section_header(
-            "Repositories",
-            Some(format!("{count} of {} picked", ws.setup.repos.len()).into()),
-            t,
-        ))
+        .child(section_header("Repositories", header_meta, t))
         .child(
             div()
                 .flex()
@@ -861,6 +925,7 @@ fn repos(
                         .child(ws.repo_filter.clone()),
                 ),
         )
+        .children(status_row)
         .children(rows)
         .when(hidden > 0 || ws.repos_expanded, |list| {
             let label = if ws.repos_expanded {
@@ -904,25 +969,36 @@ fn repos(
             motion,
             "actions",
             120,
-            actions(compact).mt(sp(9.)).child(
-                main_action(
-                    "clone",
-                    match count {
-                        0 => "Pick a repository".to_owned(),
-                        1 => "Clone 1 repository".to_owned(),
-                        n => format!("Clone {n} repositories"),
-                    },
-                    BlockSize::Large,
-                    compact,
-                    t,
+            actions(compact)
+                .mt(sp(9.))
+                .child(
+                    main_action(
+                        "clone",
+                        match count {
+                            0 => "Pick a repository".to_owned(),
+                            1 => "Clone 1 repository".to_owned(),
+                            n => format!("Clone {n} repositories"),
+                        },
+                        BlockSize::Large,
+                        compact,
+                        t,
+                    )
+                    .when(count == 0, |button| button.opacity(0.5))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        if count > 0 {
+                            ws.clone_selected(cx)
+                        }
+                    })),
                 )
-                .when(count == 0, |button| button.opacity(0.5))
-                .on_click(cx.listener(move |ws, _, _, cx| {
-                    if count > 0 {
-                        ws.clone_selected(cx)
-                    }
-                })),
-            ),
+                .child(
+                    div()
+                        .id("repos-skip")
+                        .debug_selector(|| "repos-skip".to_owned())
+                        .child(link_action("Skip for now", t))
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.skip_repos(cx)
+                        })),
+                ),
         ))
         .child(
             footnote(format!("Cloned into {}", ws.setup.storage), t).mt(sp(7.)),
@@ -1020,8 +1096,9 @@ fn ready(
 ) -> Div {
     let motion = &ws.setup_motion;
     // A clone's row: its name and how it stands, over its progress as
-    // ticks.
-    let clones = ws.setup.clones.iter().map(|clone| {
+    // ticks, with a retry action if it failed.
+    let clones = ws.setup.clones.iter().enumerate().map(|(n, clone)| {
+        let failed = matches!(clone.state, CloneState::Failed(_));
         let (state, color, lit) = match &clone.state {
             CloneState::Cloning { share, detail } => {
                 let share = share.clamp(0., 1.);
@@ -1040,6 +1117,7 @@ fn ready(
             CloneState::Ready => ("ready".to_owned(), t.green, CLONE_TICKS),
             CloneState::Failed(error) => (error.clone(), t.red, CLONE_TICKS),
         };
+        let retry_name = clone.name.clone();
         div()
             .flex()
             .flex_col()
@@ -1060,6 +1138,18 @@ fn ready(
                     .child(mono(state, Type::CAPTION, color).flex_shrink_0()),
             )
             .child(ticks(lit, CLONE_TICKS, color, t))
+            .when(failed, |row| {
+                row.child(
+                    div().flex().child(
+                        div()
+                            .id(("clone-retry", n))
+                            .child(link_action("Retry clone", t))
+                            .on_click(cx.listener(move |ws, _, _, cx| {
+                                ws.retry_clone(&retry_name, cx)
+                            })),
+                    ),
+                )
+            })
     });
     let repo = ws
         .setup
@@ -1161,6 +1251,21 @@ fn ready(
             motion,
             "note",
             160,
-            footnote("⏎ to start", t).mt(sp(5.)),
+            div()
+                .mt(sp(5.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(sp(4.))
+                .child(footnote("⏎ to start", t))
+                .child(
+                    div()
+                        .id("setup-ready-skip")
+                        .debug_selector(|| "setup-ready-skip".to_owned())
+                        .child(link_action("Skip to app", t))
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.finish_setup(cx)
+                        })),
+                ),
         ))
 }

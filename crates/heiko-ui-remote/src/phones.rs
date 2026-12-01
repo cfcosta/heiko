@@ -84,6 +84,7 @@ impl WorkspaceEvent {
             | Self::DismissConflicts { .. }
             | Self::Query { .. }
             | Self::ResumeCutOff { .. }
+            | Self::RefreshRepos
             | Self::CloneRepos { .. }
             | Self::SetupFinished { .. }
             | Self::PreparePullRequest { .. }
@@ -134,13 +135,14 @@ mod tests {
             E::Query { .. } => 26,
             E::Pair(_) => 27,
             E::ResumeCutOff { .. } => 28,
-            E::CloneRepos { .. } => 29,
-            E::SetupFinished { .. } => 30,
-            E::PreparePullRequest { .. } => 31,
-            E::CompareCode { .. } => 32,
-            E::Push { .. } => 33,
-            E::CreatePullRequest { .. } => 34,
-            E::SyncClassA(_) => 35,
+            E::RefreshRepos => 29,
+            E::CloneRepos { .. } => 30,
+            E::SetupFinished { .. } => 31,
+            E::PreparePullRequest { .. } => 32,
+            E::CompareCode { .. } => 33,
+            E::Push { .. } => 34,
+            E::CreatePullRequest { .. } => 35,
+            E::SyncClassA(_) => 36,
         }
     }
 
@@ -306,6 +308,10 @@ mod tests {
             (E::Pair(crate::pairing::PairRequest::Scan), false),
             (E::ResumeCutOff { run: run() }, true),
             (
+                E::RefreshRepos,
+                true,
+            ),
+            (
                 E::CloneRepos {
                     repos: vec!["owner/name".into()],
                 },
@@ -350,7 +356,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=35).collect();
+        let every: Vec<usize> = (0..=36).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

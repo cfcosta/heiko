@@ -423,10 +423,17 @@ fn main() {
                         workspace
                             .update(cx, |ws, cx| ws.submit_prompt(prompt, cx));
                     }
-                    if let Some(route) =
-                        args.open.as_deref().and_then(plugin_page)
-                    {
-                        workspace.update(cx, |ws, cx| ws.navigate(route, cx));
+                    if let Some(name) = args.open.as_deref() {
+                        if let Some(route) = plugin_page(name) {
+                            workspace
+                                .update(cx, |ws, cx| ws.navigate(route, cx));
+                        } else {
+                            eprintln!(
+                                "heiko: --open {name} is only available with \
+                                 --demo (use page:<plugin>/<page> for a live \
+                                 plugin page)"
+                            );
+                        }
                     }
                 }
                 Some(Err(error)) => {

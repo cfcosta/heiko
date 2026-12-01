@@ -114,21 +114,24 @@ fn list_forge_repos(
     let listed = host.spawn(async move |host| host.forge_repos().await);
     let workspace = workspace.downgrade();
     cx.spawn(async move |cx| {
-        let repos = match listed.await {
-            Ok(Ok(repos)) => repos,
+        let _ = workspace.update(cx, |ws, cx| {
+            ws.apply(HostUpdate::Setup(SetupUpdate::ReposLoading), cx)
+        });
+        let update = match listed.await {
+            Ok(Ok(repos)) => {
+                SetupUpdate::Repos(repos.into_iter().map(repo_choice).collect())
+            }
             Ok(Err(error)) => {
                 eprintln!("heiko-ui: cannot list the forge's repos: {error:#}");
-                return;
+                SetupUpdate::ReposFailed(format!("{error:#}"))
             }
             Err(error) => {
                 eprintln!("heiko-ui: cannot list the forge's repos: {error}");
-                return;
+                SetupUpdate::ReposFailed(error.to_string())
             }
         };
-        let choices: Vec<_> = repos.into_iter().map(repo_choice).collect();
-        let _ = workspace.update(cx, |ws, cx| {
-            ws.apply(HostUpdate::Setup(SetupUpdate::Repos(choices)), cx)
-        });
+        let _ = workspace
+            .update(cx, |ws, cx| ws.apply(HostUpdate::Setup(update), cx));
     })
     .detach();
 }
@@ -1002,6 +1005,9 @@ impl Host {
                 WorkspaceEvent::UpdateRepo { repo } => {
                     update_in_background(&handler, repo, &workspace, true, cx)
                 }
+                WorkspaceEvent::RefreshRepos => {
+                    list_forge_repos(&handler, &workspace, cx)
+                }
                 WorkspaceEvent::CloneRepos { repos } => {
                     for name in repos {
                         clone_into_heiko(&handler, name, &workspace, cx);
@@ -1618,7 +1624,11 @@ impl Host {
                     }
                 }
                 WorkspaceEvent::Cancel { run } => handler.cancel(run),
-                other => eprintln!("heiko-ui: not handled yet: {other:?}"),
+                // Handled on the phone side only, never emitted locally by desktop.
+                WorkspaceEvent::PluginCall { .. }
+                | WorkspaceEvent::AskViews(_)
+                | WorkspaceEvent::DropViews(_)
+                | WorkspaceEvent::Pair(_) => {}
                 }
             },
         )

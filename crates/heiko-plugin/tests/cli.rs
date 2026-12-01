@@ -271,3 +271,29 @@ fn types_prints_and_writes_heiko_d_luau() {
         heiko_luau_plugins::HEIKO_TYPES
     );
 }
+
+#[test]
+fn help_and_version_work_on_subcommands() {
+    for args in [
+        &["--help"][..],
+        &["-h"][..],
+        &["help"][..],
+        &["test", "--help"][..],
+        &["check", "-h"][..],
+    ] {
+        let output = heiko_plugin(args, &source());
+        assert!(output.status.success(), "{args:?}: {}", text(&output));
+        assert!(
+            text(&output).contains("usage: heiko-plugin"),
+            "{args:?}: {}",
+            text(&output)
+        );
+    }
+    let version = heiko_plugin(&["test", "--version"], &source());
+    assert!(version.status.success(), "{}", text(&version));
+    assert!(
+        text(&version).contains("heiko-plugin "),
+        "{}",
+        text(&version)
+    );
+}

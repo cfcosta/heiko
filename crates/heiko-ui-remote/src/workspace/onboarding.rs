@@ -306,6 +306,39 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Asks the host to fetch the forge's repository list again.
+    pub fn retry_repos(&mut self, cx: &mut Context<Self>) {
+        self.setup.update(SetupUpdate::ReposLoading);
+        cx.emit(WorkspaceEvent::RefreshRepos);
+        cx.notify();
+    }
+
+    /// Skips picking repositories for now, returning to the app when opened
+    /// from "Add repository" or moving on to the next onboarding step.
+    pub fn skip_repos(&mut self, cx: &mut Context<Self>) {
+        if self.setup_goal == Some(SetupGoal::Repos) {
+            self.leave_setup(cx);
+        } else {
+            self.setup_next(SetupStep::Repos, cx);
+        }
+    }
+
+    /// Retries a single repository clone that failed during setup.
+    pub fn retry_clone(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.setup.update(SetupUpdate::Clone(RepoClone {
+            name: name.to_owned(),
+            state: CloneState::Cloning {
+                share: 0.0,
+                detail: "retrying".into(),
+            },
+            id: None,
+        }));
+        cx.emit(WorkspaceEvent::CloneRepos {
+            repos: vec![name.to_owned()],
+        });
+        cx.notify();
+    }
+
     /// Clones the picked repositories and opens the first run's screen.
     pub fn clone_selected(&mut self, cx: &mut Context<Self>) {
         let repos: Vec<String> = self

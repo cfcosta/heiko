@@ -49,7 +49,7 @@ impl ArtifactRead {
         Self {
             bytes,
             parameters: serde_json::to_value(schemars::schema_for!(Args))
-                .unwrap(),
+                .expect("a generated schema is valid JSON"),
             output: json!({
                 "type": "object",
                 "required": ["id", "offset", "next_offset", "size_bytes", "encoding", "data", "eof", "complete"],

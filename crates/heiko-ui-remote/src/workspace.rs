@@ -326,6 +326,8 @@ pub enum WorkspaceEvent {
     ResumeCutOff {
         run: RunId,
     },
+    /// Fetch the forge's repository list again during setup.
+    RefreshRepos,
     /// Clone these repositories (`owner/name`) into heiko's storage.
     CloneRepos {
         repos: Vec<String>,

@@ -92,9 +92,20 @@ struct Asked {
     jobs: Option<usize>,
 }
 
-fn parse(args: &[String]) -> Result<Asked, String> {
+enum Cli {
+    Help,
+    Version,
+    Run(Box<Asked>),
+}
+
+fn parse(args: &[String]) -> Result<Cli, String> {
     let mut args = args.iter();
     let command = args.next().ok_or("no command given")?.clone();
+    match command.as_str() {
+        "-h" | "--help" | "help" => return Ok(Cli::Help),
+        "-V" | "--version" => return Ok(Cli::Version),
+        _ => {}
+    }
     let mut asked = Asked {
         command,
         folders: Vec::new(),
@@ -114,6 +125,8 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "-h" | "--help" => return Ok(Cli::Help),
+            "-V" | "--version" => return Ok(Cli::Version),
             "--json" => asked.json = true,
             "--verbose" | "-v" => asked.verbose = true,
             "--bless" => asked.bless = true,
@@ -180,21 +193,21 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     if asked.bless && asked.filter.is_some() {
         return Err("--bless cannot be used with --filter".to_owned());
     }
-    Ok(asked)
+    Ok(Cli::Run(Box::new(asked)))
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    if matches!(args.first().map(String::as_str), Some("-V" | "--version")) {
-        println!("heiko-plugin {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
     let asked = match parse(&args) {
-        Ok(asked) => asked,
+        Ok(Cli::Help) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Cli::Version) => {
+            println!("heiko-plugin {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Cli::Run(asked)) => asked,
         Err(error) => return asked_wrongly(&error),
     };
     if !matches!(
@@ -603,7 +616,7 @@ mod tests {
 
     #[test]
     fn parse_hegel_cli_options() {
-        let asked = parse(&args(&[
+        let Cli::Run(asked) = parse(&args(&[
             "test",
             "plugins/heiko-goal",
             "--filter",
@@ -617,12 +630,27 @@ mod tests {
             "--timeout",
             "15",
         ]))
-        .expect("valid flags");
+        .expect("valid flags") else {
+            panic!("expected Run");
+        };
         assert_eq!(asked.filter.as_deref(), Some("goal"));
         assert_eq!(asked.seed, Some(42));
         assert_eq!(asked.cases, Some(25));
         assert_eq!(asked.reproduce.as_deref(), Some("BLOB123"));
         assert_eq!(asked.timeout, Some(Duration::from_secs(15)));
+    }
+
+    #[test]
+    fn parse_help_on_subcommands_without_stealing_option_values() {
+        assert!(matches!(parse(&args(&["--help"])), Ok(Cli::Help)));
+        assert!(matches!(parse(&args(&["test", "--help"])), Ok(Cli::Help)));
+        assert!(matches!(parse(&args(&["check", "-h"])), Ok(Cli::Help)));
+        let Cli::Run(asked) =
+            parse(&args(&["test", "--filter", "-h"])).expect("valid")
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(asked.filter.as_deref(), Some("-h"));
     }
 
     #[test]

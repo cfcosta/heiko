@@ -495,3 +495,60 @@ fn a_plugin_s_page_says_what_it_reads(cx: &mut TestAppContext) {
             .is_empty()
     );
 }
+
+/// A failed repository fetch can be retried or skipped without dead-ending
+/// setup, and a failed clone on Ready can be retried or skipped to the app.
+#[gpui::test]
+fn failed_repo_fetch_and_clones_can_retry_or_skip(cx: &mut TestAppContext) {
+    let (workspace, mut cx, events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        ws.start_setup(SetupStep::Repos, cx);
+        ws.update_setup(SetupUpdate::ReposFailed("offline".into()), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        workspace.read_with(&cx, |ws, _| ws.setup().repos_state.clone()),
+        heiko_ui_remote::setup::ReposState::Failed("offline".into())
+    );
+
+    // Retry emits RefreshRepos and marks the list as Loading.
+    workspace.update(&mut cx, |ws, cx| ws.retry_repos(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        workspace.read_with(&cx, |ws, _| ws.setup().repos_state.clone()),
+        heiko_ui_remote::setup::ReposState::Loading
+    );
+    assert!(events.borrow().contains(&WorkspaceEvent::RefreshRepos));
+
+    // Skip on first-run Repos advances past Repos to the app.
+    workspace.update(&mut cx, |ws, cx| ws.skip_repos(cx));
+    cx.run_until_parked();
+    assert_eq!(route(&workspace, &mut cx), Route::NewRun);
+
+    // On Ready with a failed clone, retry_clone resets state and re-emits
+    // CloneRepos, while finish_setup ("Skip to app") leaves onboarding.
+    workspace.update(&mut cx, |ws, cx| {
+        ws.start_setup(SetupStep::Ready, cx);
+        ws.update_setup(
+            SetupUpdate::Clone(RepoClone {
+                name: "a/heiko".into(),
+                state: CloneState::Failed("timeout".into()),
+                id: None,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("setup-ready-skip").is_some());
+    workspace.update(&mut cx, |ws, cx| ws.retry_clone("a/heiko", cx));
+    cx.run_until_parked();
+    assert!(matches!(
+        workspace.read_with(&cx, |ws, _| ws.setup().clones[0].state.clone()),
+        CloneState::Cloning { .. }
+    ));
+    assert!(events.borrow().contains(&WorkspaceEvent::CloneRepos {
+        repos: vec!["a/heiko".into()],
+    }));
+    click("setup-ready-skip", &mut cx);
+    assert_eq!(route(&workspace, &mut cx), Route::NewRun);
+}
