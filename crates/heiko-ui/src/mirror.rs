@@ -5,6 +5,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeSet,
     rc::Rc,
     sync::Arc,
 };
@@ -33,7 +34,10 @@ pub struct Mirror {
 enum Ask {
     Mirrored(Option<Sink>),
     Snapshot(Reply),
-    Event(WorkspaceEvent),
+    Event {
+        device: String,
+        event: WorkspaceEvent,
+    },
     Views {
         device: String,
         keys: Vec<ViewKey>,
@@ -52,6 +56,11 @@ enum Ask {
         domain: heiko_crdt::sync::Domain,
         keys: Vec<Vec<u8>>,
     },
+    SyncClassA {
+        device: String,
+        state: Box<heiko_ui_remote::class_a::ClassAState>,
+    },
+    Seen(String),
     Left(String),
 }
 
@@ -93,7 +102,9 @@ impl App for Mirror {
             Some(PhoneUp::Event(WorkspaceEvent::DropViews(keys))) => {
                 self.ask(Ask::DropViews { device, keys })
             }
-            Some(PhoneUp::Event(event)) => self.ask(Ask::Event(event)),
+            Some(PhoneUp::Event(event)) => {
+                self.ask(Ask::Event { device, event })
+            }
             Some(PhoneUp::MerkleProbe { domain, prefixes }) => {
                 self.ask(Ask::MerkleProbe {
                     device,
@@ -108,7 +119,13 @@ impl App for Mirror {
                     keys,
                 })
             }
-            Some(PhoneUp::Name(name)) => return Up::Renamed(name),
+            Some(PhoneUp::SyncClassA(state)) => {
+                self.ask(Ask::SyncClassA { device, state })
+            }
+            Some(PhoneUp::Name(name)) => {
+                self.ask(Ask::Seen(device));
+                return Up::Renamed(name);
+            }
             None => {}
         }
         Up::Taken
@@ -184,8 +201,10 @@ impl Mirrored {
         .detach();
 
         // Periodic BLAKE3 Merkle root heartbeat while mirrored so any subtle
-        // host/phone drift self-heals via `MerkleProbe`/`MerkleFetch`.
+        // host/phone drift self-heals via `MerkleProbe`/`MerkleFetch` and
+        // `SyncClassA`.
         let heartbeat: Rc<RefCell<Option<gpui::Task<()>>>> = Rc::default();
+        let devices: Rc<RefCell<BTreeSet<String>>> = Rc::default();
         let workspace = workspace.downgrade();
         cx.spawn(async move |cx| {
             while let Some(ask) = asked.recv().await {
@@ -193,7 +212,15 @@ impl Mirrored {
                     return;
                 };
                 cx.update(|cx| {
-                    answer(ask, &sink, &send, &heartbeat, &workspace, cx)
+                    answer(
+                        ask,
+                        &sink,
+                        &send,
+                        &heartbeat,
+                        &devices,
+                        &workspace,
+                        cx,
+                    )
                 });
             }
         })
@@ -217,6 +244,7 @@ fn answer(
     sink: &Rc<RefCell<Option<Sink>>>,
     send: &(impl Fn(Feed) + Clone + 'static),
     heartbeat: &Rc<RefCell<Option<gpui::Task<()>>>>,
+    devices: &Rc<RefCell<BTreeSet<String>>>,
     workspace: &Entity<Workspace>,
     cx: &mut gpui::App,
 ) {
@@ -224,6 +252,9 @@ fn answer(
         Ask::Mirrored(next) => {
             let on = next.is_some();
             *sink.borrow_mut() = next;
+            if !on {
+                devices.borrow_mut().clear();
+            }
             workspace.update(cx, |ws, _| {
                 ws.set_mirrored(on);
                 if !on {
@@ -233,23 +264,31 @@ fn answer(
             if on {
                 let weak = workspace.downgrade();
                 let send = send.clone();
+                let devices = Rc::clone(devices);
                 let task = cx.spawn(async move |cx| {
                     loop {
                         cx.background_executor()
                             .timer(HEARTBEAT_INTERVAL)
                             .await;
                         let Some(ws) = weak.upgrade() else { return };
-                        let root = ws.read_with(cx, |ws, _| {
-                            ws.root_digest(&heiko_crdt::DotContext::new())
+                        let mut targets: BTreeSet<String> =
+                            devices.borrow().clone();
+                        let roots = ws.read_with(cx, |ws, _| {
+                            targets.extend(ws.phone_view_devices());
+                            let list: Vec<String> =
+                                targets.into_iter().collect();
+                            ws.root_digests_for_phones(&list)
                         });
-                        if let Some(body) =
-                            to_phones_owned(HostUpdate::RootHeartbeat(root))
-                        {
-                            send(Feed {
-                                body,
-                                transient: true,
-                                target: None,
-                            });
+                        for (device, root) in roots {
+                            if let Some(body) =
+                                to_phones_owned(HostUpdate::RootHeartbeat(root))
+                            {
+                                send(Feed {
+                                    body,
+                                    transient: true,
+                                    target: Some(device),
+                                });
+                            }
                         }
                     }
                 });
@@ -259,8 +298,15 @@ fn answer(
             }
         }
         Ask::Snapshot(reply) => reply(snapshot(workspace.read(cx))),
-        Ask::Event(event) => workspace.update(cx, |_, cx| cx.emit(event)),
+        Ask::Seen(device) => {
+            devices.borrow_mut().insert(device);
+        }
+        Ask::Event { device, event } => {
+            devices.borrow_mut().insert(device);
+            workspace.update(cx, |_, cx| cx.emit(event));
+        }
         Ask::Views { device, keys } => {
+            devices.borrow_mut().insert(device.clone());
             let answers =
                 workspace.update(cx, |ws, _| ws.ask_views(&device, keys));
             if let Some(body) = to_phones(&answers) {
@@ -272,13 +318,15 @@ fn answer(
             }
         }
         Ask::DropViews { device, keys } => {
-            workspace.update(cx, |ws, _| ws.drop_views(&device, &keys))
+            devices.borrow_mut().insert(device.clone());
+            workspace.update(cx, |ws, _| ws.drop_views(&device, &keys));
         }
         Ask::MerkleProbe {
             device,
             domain,
             prefixes,
         } => {
+            devices.borrow_mut().insert(device.clone());
             let answers = workspace
                 .read(cx)
                 .class_b_merkle_for(&device)
@@ -298,6 +346,7 @@ fn answer(
             domain,
             keys,
         } => {
+            devices.borrow_mut().insert(device.clone());
             let (entries, deleted) = workspace
                 .read(cx)
                 .class_b_merkle_for(&device)
@@ -314,8 +363,26 @@ fn answer(
                 });
             }
         }
+        Ask::SyncClassA { device, state } => {
+            devices.borrow_mut().insert(device.clone());
+            let joined = workspace.update(cx, |ws, cx| {
+                cx.emit(WorkspaceEvent::SyncClassA(state.clone()));
+                ws.apply(HostUpdate::ClassADelta(state), cx);
+                ws.crdt().clone()
+            });
+            if let Some(body) =
+                to_phones_owned(HostUpdate::ClassADelta(Box::new(joined)))
+            {
+                send(Feed {
+                    body,
+                    transient: true,
+                    target: Some(device),
+                });
+            }
+        }
         Ask::Left(device) => {
-            workspace.update(cx, |ws, _| ws.forget_phone(&device))
+            devices.borrow_mut().remove(&device);
+            workspace.update(cx, |ws, _| ws.forget_phone(&device));
         }
     }
 }

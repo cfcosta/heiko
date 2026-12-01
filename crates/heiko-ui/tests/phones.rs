@@ -370,3 +370,129 @@ fn demo_snapshot_and_crdt_roundtrip_as_native_binary_cbor() {
         heiko_crdt::canonical::decode(&put_bytes).unwrap();
     assert_eq!(put_decoded, put);
 }
+
+#[gpui::test]
+fn root_digests_for_phones_scopes_views_per_device(cx: &mut TestAppContext) {
+    use heiko_ui_plugin::wire::{AtKey, Layout, View, ViewKey};
+
+    let (desktop, mut desktop_cx) = window(cx, demo::history());
+    let key_a = ViewKey {
+        view: View::Point {
+            point: heiko_ui_plugin::points::STATUS.name.into(),
+            at: AtKey::App,
+        },
+        layout: Layout::of(true, 390.),
+    };
+    let key_b = ViewKey {
+        view: View::Commands { repo: None },
+        layout: Layout::of(true, 412.),
+    };
+
+    desktop.update(&mut desktop_cx, |ws, _| {
+        let _ = ws.ask_views("phone-a", vec![key_a.clone()]);
+        let _ = ws.ask_views("phone-b", vec![key_b.clone()]);
+    });
+
+    desktop.read_with(&desktop_cx, |ws, _| {
+        let roots = ws
+            .root_digests_for_phones(&["phone-a".into(), "phone-b".into()]);
+        assert_eq!(roots.len(), 2);
+        let root_a = roots
+            .iter()
+            .find(|(d, _)| d == "phone-a")
+            .map(|(_, r)| *r)
+            .unwrap();
+        let root_b = roots
+            .iter()
+            .find(|(d, _)| d == "phone-b")
+            .map(|(_, r)| *r)
+            .unwrap();
+        let empty = heiko_crdt::DotContext::new();
+        assert_eq!(root_a, ws.root_digest_for("phone-a", &empty));
+        assert_eq!(root_b, ws.root_digest_for("phone-b", &empty));
+        assert_ne!(
+            root_a.views, root_b.views,
+            "phones viewing different screens must receive scoped view roots"
+        );
+        assert_ne!(
+            root_a.views,
+            ws.root_digest(&empty).views,
+            "scoped view root must not mix in another phone's views"
+        );
+    });
+}
+
+#[gpui::test]
+fn sync_class_a_over_mirror_converges_host_and_phone(cx: &mut TestAppContext) {
+    use heiko_ui_plugin::app::Feed;
+    use heiko_ui_remote::{class_a::ClassAState, phones::PhoneUp};
+
+    let (desktop, mut desktop_cx) = window(cx, Vec::new());
+    let app = desktop_cx.update(|_, cx| mirror::app(&desktop, cx));
+
+    let sent: Arc<std::sync::Mutex<Vec<Feed>>> = Arc::default();
+    let sink_log = Arc::clone(&sent);
+    app.mirror(Some(Arc::new(move |feed| {
+        sink_log.lock().unwrap().push(feed);
+    })));
+    desktop_cx.run_until_parked();
+
+    let r_host = heiko_crdt::ReplicaId::from_bytes([1; 16]);
+    let r_phone = heiko_crdt::ReplicaId::from_bytes([2; 16]);
+    let mut host_crdt = ClassAState::new();
+    host_crdt.set_ui(
+        "demo",
+        "host_key",
+        Some(serde_json::json!("from-host")),
+        r_host,
+        heiko_crdt::Hlc::new(100, 0, r_host),
+    );
+    desktop.update(&mut desktop_cx, |ws, cx| {
+        ws.apply(HostUpdate::ClassADelta(Box::new(host_crdt)), cx);
+    });
+    desktop_cx.run_until_parked();
+    sent.lock().unwrap().clear();
+
+    let mut phone_crdt = ClassAState::new();
+    phone_crdt.set_ui(
+        "demo",
+        "phone_key",
+        Some(serde_json::json!("from-phone")),
+        r_phone,
+        heiko_crdt::Hlc::new(200, 0, r_phone),
+    );
+    let up_bytes =
+        remote::to_computer(&PhoneUp::SyncClassA(Box::new(phone_crdt.clone())))
+            .unwrap()
+            .into_vec();
+    app.up("phone-1", up_bytes);
+    desktop_cx.run_until_parked();
+
+    // Desktop now holds both edits.
+    let desktop_hash = desktop.read_with(&desktop_cx, |ws, _| {
+        assert_eq!(
+            ws.crdt().ui.get(&("demo".into(), "host_key".into())),
+            Some(&Some(serde_json::json!("from-host")))
+        );
+        assert_eq!(
+            ws.crdt().ui.get(&("demo".into(), "phone_key".into())),
+            Some(&Some(serde_json::json!("from-phone")))
+        );
+        ws.crdt().root_hash()
+    });
+
+    // Mirror replied unicast to "phone-1" with the joined ClassAState.
+    let feeds = sent.lock().unwrap();
+    let reply = feeds
+        .iter()
+        .find(|f| f.transient && f.target.as_deref() == Some("phone-1"))
+        .expect("expected unicast ClassADelta reply to phone-1");
+    let HostUpdate::ClassADelta(joined) =
+        heiko_crdt::canonical::decode::<HostUpdate>(&reply.body).unwrap()
+    else {
+        panic!("expected ClassADelta reply");
+    };
+    use heiko_crdt::JoinSemilattice as _;
+    phone_crdt.join(*joined);
+    assert_eq!(phone_crdt.root_hash(), desktop_hash);
+}

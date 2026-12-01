@@ -1609,6 +1609,14 @@ impl Host {
                         defer_class_a(&workspace, delta, cx);
                     }
                 }
+                WorkspaceEvent::SyncClassA(remote) => {
+                    let (changed, joined) =
+                        handler.merge_class_a_crdt((**remote).clone());
+                    if changed {
+                        save_crdt_bg(&handler, true, true);
+                        defer_class_a(&workspace, joined, cx);
+                    }
+                }
                 WorkspaceEvent::Cancel { run } => handler.cancel(run),
                 other => eprintln!("heiko-ui: not handled yet: {other:?}"),
                 }

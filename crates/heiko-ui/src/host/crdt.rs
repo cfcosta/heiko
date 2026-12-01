@@ -311,4 +311,54 @@ impl Host {
         let mut guard = self.crdt.lock().expect("not poisoned");
         merge_incoming(&mut guard, incoming, |s, r, _| s.hide_repo(repo, r))
     }
+
+    /// Removes `repo` from `Host.crdt.hidden_repos` when a previously hidden
+    /// repository is listed again, returning the delta to broadcast.
+    pub fn show_repo_crdt(&self, repo: &str) -> ClassAState {
+        let mut guard = self.crdt.lock().expect("not poisoned");
+        guard.state.show_repo(repo)
+    }
+
+    /// Joins a remote peer's Class A CRDT state into `Host.crdt` during
+    /// heartbeat reconciliation, advancing the host HLC and returning
+    /// `(changed, full_joined_state)` so the host can persist and reply.
+    pub fn merge_class_a_crdt(
+        &self,
+        remote: ClassAState,
+    ) -> (bool, ClassAState) {
+        let mut guard = self.crdt.lock().expect("not poisoned");
+        let before = guard.state.root_hash();
+        if let Some(max) = remote.max_hlc() {
+            guard.hlc.receive(max, now_nanos());
+        }
+        guard.state.join(remote);
+        let changed = guard.state.root_hash() != before;
+        let joined = guard.state.clone();
+        drop(guard);
+        if changed {
+            {
+                let mut ui = self.ui_state.lock().expect("not poisoned");
+                joined.project_ui(&mut ui);
+            }
+            {
+                let mut settings = self.settings.lock().expect("not poisoned");
+                joined.project_model_settings(&mut settings);
+            }
+            {
+                let mut list = self.list.lock().expect("not poisoned");
+                let mut closed: std::collections::HashSet<RunId> = list
+                    .closed
+                    .iter()
+                    .map(|id| RunId(id.clone().into()))
+                    .collect();
+                joined.project_closed(&mut closed);
+                let mut ids: Vec<String> =
+                    closed.into_iter().map(|id| id.0.to_string()).collect();
+                ids.sort();
+                list.closed = ids;
+            }
+            self.catalog_changed();
+        }
+        (changed, joined)
+    }
 }

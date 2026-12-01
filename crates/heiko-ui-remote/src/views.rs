@@ -299,6 +299,16 @@ impl Workspace {
         crate::class_b::strip_views_for_phones(&raw)
     }
 
+    /// Sorted list of all device IDs currently holding at least one entry in
+    /// `phone_views`.
+    pub fn phone_view_devices(&self) -> Vec<String> {
+        let mut devices = BTreeSet::new();
+        for asked in self.phone_views.values() {
+            devices.extend(asked.by.iter().cloned());
+        }
+        devices.into_iter().collect()
+    }
+
     /// Computer-side views matching `keys`, built on demand if not yet in
     /// `phone_views` and stripped of computer-only plugins.
     pub fn phone_views_matching(

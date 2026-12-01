@@ -665,3 +665,49 @@ fn a_restart_keeps_a_local_repository_and_fetches_nothing(
     assert!(project.blocking().workspaces().unwrap().contains(&name));
     assert_eq!(git_view(&disk.folder), before);
 }
+
+#[test]
+fn relisting_a_hidden_local_repo_clears_crdt_hidden_repos() {
+    let world = World {
+        origin: Origin::Bare {
+            pushed: Branch::Main,
+            head: true,
+        },
+        checked_out: Branch::Main,
+    };
+    let disk = Disk::new(&world);
+    let (host, _events) = disk.start(ScriptedModel::new());
+    let added = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
+    let main = added.main.clone().expect("main chat");
+
+    // Hide the repository through both CRDT and list (as HideRepo does).
+    let _ = host.hide_repo_crdt(&added.name, None);
+    host.block_on(host.save_crdt()).unwrap();
+    host.block_on(host.hide_repo(&added.name)).unwrap();
+    assert!(host.crdt_state().hidden_repos.contains(&added.name));
+    assert!(
+        host.mark_closed(&main, true).is_ok(),
+        "hidden repo's main chat may be closed"
+    );
+    host.mark_closed(&main, false).unwrap();
+
+    // Re-listing via `add_local` -> `list_again` must remove the repo from
+    // `crdt.hidden_repos`, persist `crdt.cbor`, and protect its main chat
+    // again.
+    let relisted = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
+    assert_eq!(relisted.name, added.name);
+    assert!(
+        !host.crdt_state().hidden_repos.contains(&added.name),
+        "list_again must clear hidden_repos in CRDT"
+    );
+    assert!(
+        host.mark_closed(&main, true).is_err(),
+        "re-listed repo's main chat must stay open"
+    );
+
+    // Persists across restart.
+    drop(host);
+    let (restarted, _events) = disk.start(ScriptedModel::new());
+    assert!(!restarted.crdt_state().hidden_repos.contains(&added.name));
+    assert!(restarted.mark_closed(&main, true).is_err());
+}

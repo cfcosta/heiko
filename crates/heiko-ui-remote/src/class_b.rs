@@ -335,6 +335,28 @@ impl ClassBMerkle {
             views: self.views.root(),
         }
     }
+
+    /// Computes per-device [`RootDigest`]s sharing a single `catalog`, `runs`,
+    /// and `crdt_state` hash pass across all connected phones, computing only
+    /// each phone's scoped `views` Merkle root individually.
+    pub fn root_digests_for_devices(
+        synced: Synced,
+        crdt: &ClassAState,
+        executed_intents: &DotContext,
+        views_by_device: Vec<(String, BTreeMap<ViewKey, Built>)>,
+    ) -> Vec<(String, RootDigest)> {
+        let base =
+            Self::from_synced_owned(synced, &BTreeMap::new())
+                .root_digest(crdt, executed_intents);
+        views_by_device
+            .into_iter()
+            .map(|(device, views)| {
+                let mut digest = base;
+                digest.views = views_merkle_map(&views).root();
+                (device, digest)
+            })
+            .collect()
+    }
 }
 
 fn insert_cbor<T: Serialize + ?Sized>(

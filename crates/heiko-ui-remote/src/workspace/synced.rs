@@ -290,6 +290,25 @@ impl Workspace {
             .root_hash()
     }
 
+    /// Computes per-device [`heiko_crdt::merkle::RootDigest`]s for `devices`,
+    /// hashing shared `catalog`, `runs`, and `crdt_state` domains once and
+    /// scoping `views` to each individual device.
+    pub fn root_digests_for_phones(
+        &self,
+        devices: &[String],
+    ) -> Vec<(String, heiko_crdt::merkle::RootDigest)> {
+        let views_by_device = devices
+            .iter()
+            .map(|device| (device.clone(), self.phone_views_for(device)))
+            .collect();
+        crate::class_b::ClassBMerkle::root_digests_for_devices(
+            self.synced(),
+            &self.crdt,
+            &heiko_crdt::dot::DotContext::new(),
+            views_by_device,
+        )
+    }
+
     /// Snapshot of this workspace's complete offline phone replica for atomic
     /// persistence in `replica.cbor` (ADR 0072 §5).
     pub fn persisted_replica(&self) -> crate::class_b::PersistedReplica {

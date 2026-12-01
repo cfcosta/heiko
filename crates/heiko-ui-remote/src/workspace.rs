@@ -155,6 +155,9 @@ pub enum WorkspaceEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         class_a: Option<ClassAStamp>,
     },
+    /// Remote peer's full Class A CRDT state received for heartbeat
+    /// anti-entropy reconciliation (ADR 0072).
+    SyncClassA(Box<crate::class_a::ClassAState>),
     /// Start a new run with this prompt, on this model, in this
     /// repository.
     NewRun {

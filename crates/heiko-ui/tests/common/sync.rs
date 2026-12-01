@@ -770,6 +770,7 @@ impl Net {
             Some(PhoneUp::Name(_))
             | Some(PhoneUp::MerkleProbe { .. })
             | Some(PhoneUp::MerkleFetch { .. })
+            | Some(PhoneUp::SyncClassA(_))
             | None => {}
         }
         self.host_settles();

@@ -23,6 +23,9 @@ pub enum PhoneUp {
         #[serde(with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
         keys: Vec<Vec<u8>>,
     },
+    /// Bidirectional Class A CRDT reconciliation triggered by a `RootHeartbeat`
+    /// `crdt_state` digest mismatch (idempotent join-semilattice exchange).
+    SyncClassA(Box<crate::class_a::ClassAState>),
     /// The phone's name, as the computer lists it.
     Name(String),
 }
@@ -36,6 +39,7 @@ impl PhoneUp {
             self,
             Self::MerkleProbe { .. }
                 | Self::MerkleFetch { .. }
+                | Self::SyncClassA(_)
                 | Self::Event(
                     WorkspaceEvent::AskViews(_)
                         | WorkspaceEvent::DropViews(_)
@@ -85,7 +89,8 @@ impl WorkspaceEvent {
             | Self::PreparePullRequest { .. }
             | Self::CompareCode { .. }
             | Self::Push { .. }
-            | Self::CreatePullRequest { .. } => true,
+            | Self::CreatePullRequest { .. }
+            | Self::SyncClassA(_) => true,
         }
     }
 }
@@ -135,6 +140,7 @@ mod tests {
             E::CompareCode { .. } => 32,
             E::Push { .. } => 33,
             E::CreatePullRequest { .. } => 34,
+            E::SyncClassA(_) => 35,
         }
     }
 
@@ -144,6 +150,10 @@ mod tests {
         use serde_json::json;
         let run = || heiko_agent::tool::RunId("r".into());
         vec![
+            (
+                E::SyncClassA(Box::new(crate::class_a::ClassAState::new())),
+                true,
+            ),
             (
                 E::Ui {
                     event: heiko_ui_plugin::UiEvent {
@@ -340,7 +350,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=34).collect();
+        let every: Vec<usize> = (0..=35).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

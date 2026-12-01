@@ -479,12 +479,17 @@ fn arrive(
             workspace.update(cx, |ws, cx| ws.update_pairing(update, cx))
         }
         News::Apply(HostUpdate::RootHeartbeat(host_root)) => {
-            let (local, local_root) = {
+            let (local, local_root, crdt_snapshot) = {
                 let ws = workspace.read(cx);
                 let local = ws.class_b_merkle();
                 let root = local.root_digest(ws.crdt(), &DotContext::new());
-                (local, root)
+                let crdt = (root.crdt_state != host_root.crdt_state)
+                    .then(|| ws.crdt().clone());
+                (local, root, crdt)
             };
+            if let Some(crdt) = crdt_snapshot {
+                send(state, PhoneUp::SyncClassA(Box::new(crdt)));
+            }
             let mut probes = Vec::new();
             if local_root.catalog != host_root.catalog {
                 probes.push(heiko_crdt::sync::Domain::Catalog);

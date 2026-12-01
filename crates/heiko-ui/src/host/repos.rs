@@ -761,6 +761,10 @@ impl Host {
             listed.hidden = false;
             (listed.id.clone(), listed.path.clone())
         };
+        let _ = self.show_repo_crdt(name);
+        if let Err(error) = self.save_crdt().await {
+            eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
+        }
         self.save_list().await?;
         if self.slot(name).is_none()
             && let Some(listed) = self.listed(name)
