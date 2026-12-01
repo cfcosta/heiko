@@ -39,12 +39,33 @@ local function name_of(path)
 	return string.match(path, "([^/]+)$")
 end
 
+-- Formats `value` as a YAML scalar that decodes back to the string `value`.
+-- Plain scalars stay unquoted unless `quoted` is set or YAML 1.2 would decode
+-- them as a non-string scalar (e.g. `00`, `1.0`, `True`, `null`) or fail.
+local function yaml_string(value, quoted)
+	if not quoted then
+		local ok, decoded = pcall(yaml.decode, value)
+		if ok and decoded == value then
+			return value
+		end
+	end
+	return json.encode(value)
+end
+
 -- A note as Claude Code writes it, with its type under `metadata` or at
 -- the top.
-local function note_file(name, description, kind, body, nested)
+local function note_file(name, description, kind, body, nested, quoted)
 	local typed = nested and ("metadata:\n  node_type: memory\n  type: " .. kind .. "\n  originSessionId: s-1\n")
 		or ("type: " .. kind .. "\n")
-	return "---\nname: " .. name .. "\ndescription: " .. description .. "\n" .. typed .. "---\n\n" .. body .. "\n"
+	return "---\nname: "
+		.. yaml_string(name, quoted)
+		.. "\ndescription: "
+		.. yaml_string(description, quoted)
+		.. "\n"
+		.. typed
+		.. "---\n\n"
+		.. body
+		.. "\n"
 end
 
 t.property("every folder Claude Code names reads back as that folder, while it is there", function(draw)
@@ -64,19 +85,38 @@ t.case("a folder that is gone decodes to nothing", function()
 end)
 
 t.property("any well-formed note reads as itself", function(draw)
-	local word = g.from_regex("[A-Za-z0-9][A-Za-z0-9 ,.()/`-]{0,30}[A-Za-z0-9]")
+	local word = g.from_regex("[A-Za-z0-9][A-Za-z0-9 ,.:()/`-]{0,30}[A-Za-z0-9]")
 	local name = draw(word)
 	local description = draw(word)
 	local body = draw(g.from_regex("[A-Za-z0-9 .,\n-]{1,120}"))
 	local kind = draw(g.sampled_from({ "user", "feedback", "project", "reference" }))
 	local nested = draw(g.booleans())
-	local note = read.parse_note(note_file(name, description, kind, body, nested), "memory/x.md")
+	local quoted = draw(g.booleans())
+	local note = read.parse_note(note_file(name, description, kind, body, nested, quoted), "memory/x.md")
 	t.equal(note.title, heiko.text.one_line(name))
 	t.equal(note.description, heiko.text.one_line(description))
 	t.equal(note.body, heiko.text.trim(body))
 	local about_you = kind == "user" or kind == "feedback"
 	t.equal(note.about_you, about_you)
 	t.equal(note.kind, about_you and "preference" or "fact")
+end)
+
+t.case("front matter scalars handle quoted lookalikes and YAML types", function()
+	for _, pair in ipairs({
+		{ "00", "00" },
+		{ "1.0", "True" },
+		{ "null", "99999999999999999999" },
+		{ "Title: with colon", "Desc: with colon" },
+	}) do
+		local note = read.parse_note(note_file(pair[1], pair[2], "user", "Body.", false, false), "memory/x.md")
+		t.equal(note.title, pair[1])
+		t.equal(note.description, pair[2])
+		t.equal(note.about_you, true)
+	end
+	local unquoted = read.parse_note("---\nname: 42\ndescription: null\ntype: project\n---\n\nFirst line.\n", "memory/x.md")
+	t.equal(unquoted.title, "42")
+	t.equal(unquoted.description, "First line.")
+	t.equal(unquoted.about_you, false)
 end)
 
 t.case("a note reads what it can", function()
