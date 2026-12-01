@@ -2861,13 +2861,14 @@ pub fn script() -> Vec<Step> {
 
     s.turn();
     s.think("The user wants retry-after honored. Memory has a note on this.");
-    let note_body = "<note id=\"n-0388\" type=\"decision\">\n\
+    let note_id = "retry-policy-honors-server-hints";
+    let note_body = "<note id=\"retry-policy-honors-server-hints\" type=\"decision\">\n\
                      # Retry policy honors server hints\n\
                      When the server sends retry-after, it wins over our backoff, capped at max_delay.\n\n\
                      The header can be a delay in seconds or an HTTP-date (RFC 9110 §10.2.3).\n\
                      A header that fails to parse falls back to the policy's own backoff.\n\
                      </note>";
-    s.start_tool("c1", "memory_read", json!({ "id": "n-0388" }));
+    s.start_tool("c1", "memory_read", json!({ "id": note_id }));
     s.end_tool(
         300,
         "c1",
@@ -2876,12 +2877,11 @@ pub fn script() -> Vec<Step> {
                 "plugin": heiko_luau_plugins::names::MEMORY,
                 "kind": "look",
                 "value": {
-                    "id": "n-0388",
-                    "title": "Retry policy honors server hints",
-                    "type": "decision",
+                    "id": note_id,
+                    "text": note_body,
                 },
                 "step": {
-                    "subject": "Retry policy honors server hints",
+                    "subject": note_id,
                     "receipt": [
                         { "part": "count", "n": 7, "noun": "line" }
                     ],

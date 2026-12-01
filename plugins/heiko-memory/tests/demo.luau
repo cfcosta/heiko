@@ -14,21 +14,24 @@ local ui_import = require("ui_import")
 local NOW = 1790000000000
 local DAY = 24 * 60 * 60 * 1000
 
--- A fact the agent kept `days` ago: its first paragraph is its
+-- A typed note the agent kept `days` ago: its first paragraph is its
 -- description, and it is about `paths`.
-local function fact(id, title, paragraphs, links, paths, days)
+local function entry(kind, id, title, paragraphs, links, paths, days, extra)
+	extra = extra or {}
 	local at = NOW - days * DAY
 	local rest = {}
 	for i = 2, #paragraphs do
 		table.insert(rest, paragraphs[i])
 	end
-	local source = note.source("agent")
+	local source = note.source(extra.by or "agent")
+	source.model = extra.model or "gpt-6.2-sol"
 	source.files = paths
 	return {
 		id = id,
 		title = title,
 		description = paragraphs[1],
-		type = "fact",
+		type = kind,
+		attempts = extra.attempts,
 		tags = {},
 		created = at,
 		updated = at,
@@ -45,30 +48,54 @@ end
 
 local NOTES = {
 	["heiko-agent"] = {
-		fact(
-			"n-0417",
+		entry(
+			"gotcha",
+			"rotation-must-drain-lanes-first",
 			"Rotation must drain lanes first",
 			{
 				"A connection that is past its deadline can still carry lanes with a response in flight. Retiring it right away breaks their continuation: the next request would name a `previous_response_id` that the new socket has never seen.",
 				"So the pool marks the connection as draining, sends no new lanes to it, and closes it when its last lane finishes.",
 				"Jitter on the deadline only moves when draining starts. It does not replace it.",
 			},
-			{ link("n-0212", "how a lane knows what it continues"), link("n-0433", "jitter moves the deadline") },
+			{
+				link("continuation-ids-are-call-id-item-id", "how a lane knows what it continues"),
+				link("spread-reconnects-with-jitter", "jitter moves the deadline"),
+			},
 			{ "crates/heiko-ai/src/ws/proto/pool.rs", "crates/heiko-ai/src/ws/proto/lane.rs" },
-			7
+			7,
+			{
+				attempts = {
+					{
+						at = NOW - 8 * DAY,
+						what = "Close the socket as soon as its deadline passes and retry in-flight lanes",
+						outcome = "failed",
+						evidence = "continuation::tests::survives_rotation failed with unknown previous_response_id",
+						model = "gpt-6-luna",
+					},
+					{
+						at = NOW - 7 * DAY,
+						what = "Mark expired sockets draining and close only after the last lane finishes",
+						outcome = "worked",
+						evidence = "cargo nextest run -p heiko-ai ws:: (52 passed)",
+						model = "gpt-6.2-sol",
+					},
+				},
+			}
 		),
-		fact(
-			"n-0433",
+		entry(
+			"decision",
+			"spread-reconnects-with-jitter",
 			"Spread reconnects with jitter",
 			{
 				"Connections opened together expire together unless the deadline moves. A jitter drawn at open time spreads the rotations.",
 			},
-			{ link("n-0417", "draining still applies") },
+			{ link("rotation-must-drain-lanes-first", "draining still applies") },
 			{ "crates/heiko-ai/src/ws/proto/pool.rs" },
 			2
 		),
-		fact(
-			"n-0212",
+		entry(
+			"fact",
+			"continuation-ids-are-call-id-item-id",
 			"Continuation ids are call_id|item_id",
 			{
 				"The Responses API needs both halves to resume a tool call. heiko-ai joins them with a `|` in the tool call id.",
@@ -77,56 +104,66 @@ local NOTES = {
 			{ "crates/heiko-ai/src/responses/input.rs" },
 			9
 		),
-		fact(
-			"n-0301",
+		entry(
+			"fact",
+			"16-in-flight-per-connection",
 			"16 in flight per connection",
 			{ "The pool enforces the limit per socket, not per client. Draining sockets still count." },
-			{ link("n-0417", "draining sockets still count") },
+			{ link("rotation-must-drain-lanes-first", "draining sockets still count") },
 			{ "crates/heiko-ai/src/ws/proto/pool.rs" },
 			3
 		),
-		fact(
-			"n-0388",
+		entry(
+			"decision",
+			"retry-policy-honors-server-hints",
 			"Retry policy honors server hints",
 			{
 				"When the server sends `retry-after`, it wins over our backoff, capped at `max_delay`. The header can be seconds or an HTTP date.",
 			},
-			{ link("n-0212", "retries resume the same continuation") },
+			{ link("continuation-ids-are-call-id-item-id", "retries resume the same continuation") },
 			{ "crates/heiko-ai/src/retry.rs" },
 			4
 		),
-		fact(
-			"n-0390",
+		entry(
+			"fact",
+			"429-vs-503-in-the-responses-api",
 			"429 vs 503 in the Responses API",
 			{
 				"429 means we sent too much; 503 means they are overloaded. Both are retried, and both may carry `retry-after`.",
 			},
-			{ link("n-0388", "both carry the hint") },
+			{ link("retry-policy-honors-server-hints", "both carry the hint") },
 			{ "crates/heiko-ai/src/retry.rs" },
 			2
 		),
-		fact(
-			"n-0205",
+		entry(
+			"convention",
+			"tests-use-the-fake-openai-server",
 			"Tests use the fake OpenAI server",
 			{ "`heiko-testing` runs a fake Responses server over WebSocket. Tests never reach the network." },
 			{},
 			{ "crates/heiko-testing/src/fake_openai.rs" },
 			11
 		),
-		fact(
-			"n-0350",
+		entry(
+			"gotcha",
+			"rewrites-force-one-full-resend",
 			"Rewrites force one full resend",
 			{
 				"Any edit to the transcript breaks the delta chain once. The next request goes in full, and turns are deltas again after it.",
 			},
-			{ link("n-0417", "a resend can land on a draining socket") },
+			{ link("rotation-must-drain-lanes-first", "a resend can land on a draining socket") },
 			{ "crates/heiko-agent/src/plugin.rs" },
-			5
+			5,
+			{
+				by = "inferred",
+				model = "gpt-6-luna",
+			}
 		),
 	},
 	docbert = {
-		fact(
-			"d-0102",
+		entry(
+			"gotcha",
+			"scanned-pages-have-no-text-layer",
 			"Scanned pages have no text layer",
 			{
 				"PDFs made from scans come in with empty pages. Run OCR on a page only when it has no text layer, so born-digital PDFs stay fast.",
@@ -135,18 +172,20 @@ local NOTES = {
 			{ "src/ingest/pdf.rs" },
 			3
 		),
-		fact(
-			"d-0118",
+		entry(
+			"decision",
+			"rerank-only-the-top-50",
 			"Rerank only the top 50",
 			{
 				"ColBERT reranking costs grow with the candidate list. BM25 recalls 200, and only the top 50 go to the reranker.",
 			},
-			{ link("d-0131", "BM25 recalls the candidates") },
+			{ link("the-bm25-tokenizer-keeps-identifiers-whole", "BM25 recalls the candidates") },
 			{ "src/search/rerank.rs" },
 			4
 		),
-		fact(
-			"d-0131",
+		entry(
+			"fact",
+			"the-bm25-tokenizer-keeps-identifiers-whole",
 			"The BM25 tokenizer keeps identifiers whole",
 			{ "`snake_case` and `CamelCase` stay one token, and are also split into their parts, so both searches hit." },
 			{},
@@ -155,8 +194,9 @@ local NOTES = {
 		),
 	},
 	["homelab.nix"] = {
-		fact(
-			"h-0007",
+		entry(
+			"procedure",
+			"backups-run-from-a-systemd-timer",
 			"Backups run from a systemd timer",
 			{ "`restic` runs from `backup.timer` at 03:00, never from cron, so a missed run catches up on boot." },
 			{},
@@ -246,10 +286,10 @@ local function imports()
 				"p-3",
 				"procedure",
 				"Run the integration suite with --features live",
-				"Says the suite needs the staging database; heiko has n-0441 saying it runs offline.",
+				"Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline.",
 				"heiko-agent",
 				{ "Codex · task summary, 2026-10-09" },
-				{ disagrees = "n-0441" }
+				{ disagrees = "tests-use-the-fake-openai-server" }
 			),
 			pending(
 				"p-4",
@@ -323,9 +363,10 @@ end
 
 -- The plan's models as the demo has them, newest of each family first.
 local MODELS = {
+	{ id = "gpt-6.2-sol", family = "sol", efforts = { "low", "medium", "high", "xhigh" } },
 	{ id = "gpt-6-luna", family = "luna", efforts = { "low", "medium", "high" } },
-	{ id = "gpt-6-astra", family = "astra", efforts = { "low", "medium", "high", "xhigh" } },
-	{ id = "gpt-5.5", family = "sol", efforts = { "low", "medium", "high", "xhigh" } },
+	{ id = "gpt-6.2-astra", family = "astra", efforts = { "low", "medium", "high", "xhigh" } },
+	{ id = "gpt-6.1-terra", family = "terra", efforts = { "low", "medium", "high" } },
 }
 
 -- What the demo run's transcript holds of memory: the three notes it
@@ -333,16 +374,28 @@ local MODELS = {
 local RECALLED = {
 	kind = "recalled",
 	notes = {
-		{ id = "n-0388", title = "Retry policy honors server hints" },
-		{ id = "n-0390", title = "429 vs 503 in the Responses API" },
-		{ id = "n-0205", title = "Tests use the fake OpenAI server" },
+		{ id = "retry-policy-honors-server-hints", title = "Retry policy honors server hints" },
+		{ id = "429-vs-503-in-the-responses-api", title = "429 vs 503 in the Responses API" },
+		{ id = "tests-use-the-fake-openai-server", title = "Tests use the fake OpenAI server" },
 	},
 }
 local SAVED = {
 	kind = "saved",
 	calls = {
-		{ tool = "memory_write", details = { id = "n-0441", title = "Malformed retry-after falls back to backoff" } },
-		{ tool = "memory_write", details = { id = "n-0442", title = "Cap applies to server hints too" } },
+		{
+			tool = "memory_write",
+			details = {
+				id = "malformed-retry-after-falls-back-to-backoff",
+				title = "Malformed retry-after falls back to backoff",
+			},
+		},
+		{
+			tool = "memory_write",
+			details = {
+				id = "cap-applies-to-server-hints-too",
+				title = "Cap applies to server hints too",
+			},
+		},
 	},
 }
 
@@ -365,7 +418,8 @@ t.fixture("demo", function()
 			banner = all.banners[repo],
 		}
 	end
-	pages["heiko-agent/n-0417"] = ui_notes.page(book_of("heiko-agent"), { note = "n-0417" }, {}, button)
+	pages["heiko-agent/rotation-must-drain-lanes-first"] =
+		ui_notes.page(book_of("heiko-agent"), { note = "rotation-must-drain-lanes-first" }, {}, button)
 	pages.import = ui_import.review(all, ui_import.tab_of({}), "", nil)
 	local app = {
 		nav = { detail = "0 notes" },
@@ -415,12 +469,12 @@ t.case("the demo's notes link within their repository", function()
 	local backlinks = 0
 	for _, n in ipairs(NOTES["heiko-agent"]) do
 		for _, l in ipairs(n.links) do
-			if l.to == "n-0417" then
+			if l.to == "rotation-must-drain-lanes-first" then
 				backlinks += 1
 			end
 		end
 	end
-	t.equal(backlinks >= 2, true, "n-0417's backlinks")
+	t.equal(backlinks >= 2, true, "rotation-must-drain-lanes-first's backlinks")
 end)
 
 -- The demo run's marks say what it recalled and saved.

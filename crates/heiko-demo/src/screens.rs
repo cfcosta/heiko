@@ -48,7 +48,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
             "notes",
             "heiko-agent",
         )
-        .param("note", "n-0417");
+        .param("note", "rotation-must-drain-lanes-first");
         ws.navigate(
             Route::Plugin {
                 plugin: heiko_luau_plugins::NAME.into(),

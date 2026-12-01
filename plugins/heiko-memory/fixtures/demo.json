@@ -12,14 +12,22 @@
           ],
           "ready": 2,
           "saved": [
-            ["claude_code", 9],
-            ["codex", 4]
+            [
+              "claude_code",
+              9
+            ],
+            [
+              "codex",
+              4
+            ]
           ],
           "unread_chats": 23,
           "unread_saved": 0
         }
       },
-      "failed": ["~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"],
+      "failed": [
+        "~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"
+      ],
       "found": [
         {
           "about_you": 18,
@@ -1005,7 +1013,9 @@
           "id": "p-1",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · memory/result-first.md"],
+          "origins": [
+            "Claude Code · memory/result-first.md"
+          ],
           "repo": null,
           "title": "Answers lead with the result",
           "type": "preference"
@@ -1018,21 +1028,26 @@
           "id": "p-2",
           "in_both": true,
           "keep": true,
-          "origins": ["Claude Code · memory/small-commits.md", "Codex · task summary, 2026-10-09"],
+          "origins": [
+            "Claude Code · memory/small-commits.md",
+            "Codex · task summary, 2026-10-09"
+          ],
           "repo": null,
           "title": "Commits are small, and each one builds",
           "type": "preference"
         },
         {
-          "description": "Says the suite needs the staging database; heiko has n-0441 saying it runs offline.",
+          "description": "Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline.",
           "flags": {
-            "disagrees": "n-0441",
+            "disagrees": "tests-use-the-fake-openai-server",
             "secret": false
           },
           "id": "p-3",
           "in_both": false,
           "keep": false,
-          "origins": ["Codex · task summary, 2026-10-09"],
+          "origins": [
+            "Codex · task summary, 2026-10-09"
+          ],
           "repo": "heiko-agent",
           "title": "Run the integration suite with --features live",
           "type": "procedure"
@@ -1045,7 +1060,9 @@
           "id": "p-4",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · chat on 2026-10-04"],
+          "origins": [
+            "Claude Code · chat on 2026-10-04"
+          ],
           "repo": "heiko-agent",
           "title": "The fixture server needs a free port",
           "type": "gotcha"
@@ -1058,7 +1075,9 @@
           "id": "p-5",
           "in_both": false,
           "keep": false,
-          "origins": ["Codex · chat on 2026-09-22"],
+          "origins": [
+            "Codex · chat on 2026-09-22"
+          ],
           "repo": "heiko-agent",
           "title": "[redacted] token for the staging API",
           "type": "fact"
@@ -1071,7 +1090,9 @@
           "id": "p-6",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · memory/bm25-first.md"],
+          "origins": [
+            "Claude Code · memory/bm25-first.md"
+          ],
           "repo": "docbert",
           "title": "Searches go through the BM25 index first",
           "type": "fact"
@@ -1084,7 +1105,9 @@
           "id": "p-7",
           "in_both": false,
           "keep": true,
-          "origins": ["Codex · task summary, 2026-10-02"],
+          "origins": [
+            "Codex · task summary, 2026-10-02"
+          ],
           "repo": "docbert",
           "title": "Embeddings are rebuilt when the model changes",
           "type": "decision"
@@ -1221,12 +1244,34 @@
               "tone": "info"
             },
             {
-              "label": "Facts 3",
+              "label": "Facts 1",
               "piece": "link",
               "to": {
                 "page": "notes",
                 "params": {
                   "kind": "fact"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Decisions 1",
+              "piece": "link",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "kind": "decision"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Gotchas 1",
+              "piece": "link",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "kind": "gotcha"
                 },
                 "plugin": null
               }
@@ -1254,7 +1299,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "d-0131"
+                      "note": "the-bm25-tokenizer-keeps-identifiers-whole"
                     },
                     "plugin": null
                   },
@@ -1307,7 +1352,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "d-0102"
+                      "note": "scanned-pages-have-no-text-layer"
                     },
                     "plugin": null
                   },
@@ -1319,8 +1364,8 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
+                  "text": "gotcha",
+                  "tone": "warn"
                 },
                 {
                   "mono": true,
@@ -1360,7 +1405,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "d-0118"
+                      "note": "rerank-only-the-top-50"
                     },
                     "plugin": null
                   },
@@ -1372,7 +1417,7 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
+                  "text": "decision",
                   "tone": "info"
                 },
                 {
@@ -1429,12 +1474,45 @@
               "tone": "info"
             },
             {
-              "label": "Facts 8",
+              "label": "Facts 3",
               "piece": "link",
               "to": {
                 "page": "notes",
                 "params": {
                   "kind": "fact"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Conventions 1",
+              "piece": "link",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "kind": "convention"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Decisions 2",
+              "piece": "link",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "kind": "decision"
+                },
+                "plugin": null
+              }
+            },
+            {
+              "label": "Gotchas 2",
+              "piece": "link",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "kind": "gotcha"
                 },
                 "plugin": null
               }
@@ -1462,7 +1540,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0390"
+                      "note": "429-vs-503-in-the-responses-api"
                     },
                     "plugin": null
                   },
@@ -1515,7 +1593,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0433"
+                      "note": "spread-reconnects-with-jitter"
                     },
                     "plugin": null
                   },
@@ -1527,7 +1605,7 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
+                  "text": "decision",
                   "tone": "info"
                 },
                 {
@@ -1568,7 +1646,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0301"
+                      "note": "16-in-flight-per-connection"
                     },
                     "plugin": null
                   },
@@ -1621,7 +1699,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0388"
+                      "note": "retry-policy-honors-server-hints"
                     },
                     "plugin": null
                   },
@@ -1633,7 +1711,7 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
+                  "text": "decision",
                   "tone": "info"
                 },
                 {
@@ -1674,7 +1752,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0350"
+                      "note": "rewrites-force-one-full-resend"
                     },
                     "plugin": null
                   },
@@ -1686,8 +1764,8 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
+                  "text": "gotcha",
+                  "tone": "warn"
                 },
                 {
                   "mono": true,
@@ -1727,7 +1805,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0417"
+                      "note": "rotation-must-drain-lanes-first"
                     },
                     "plugin": null
                   },
@@ -1739,8 +1817,8 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
+                  "text": "gotcha",
+                  "tone": "warn"
                 },
                 {
                   "mono": true,
@@ -1780,7 +1858,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0212"
+                      "note": "continuation-ids-are-call-id-item-id"
                     },
                     "plugin": null
                   },
@@ -1833,7 +1911,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "n-0205"
+                      "note": "tests-use-the-fake-openai-server"
                     },
                     "plugin": null
                   },
@@ -1845,8 +1923,8 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
+                  "text": "convention",
+                  "tone": "neutral"
                 },
                 {
                   "mono": true,
@@ -1875,7 +1953,7 @@
       ],
       "piece": "stack"
     },
-    "heiko-agent/n-0417": {
+    "heiko-agent/rotation-must-drain-lanes-first": {
       "children": [
         {
           "label": "all notes",
@@ -1888,7 +1966,7 @@
         },
         {
           "piece": "mono",
-          "text": "n-0417 · fact by the agent · edited 7 days ago"
+          "text": "rotation-must-drain-lanes-first · gotcha by the agent, on gpt-6.2-sol · edited 7 days ago"
         },
         {
           "piece": "title",
@@ -1897,7 +1975,7 @@
         },
         {
           "piece": "markdown",
-          "text": "A connection that is past its deadline can still carry lanes with a response in flight. Retiring it right away breaks their continuation: the next request would name a `previous_response_id` that the new socket has never seen.\n\nSo the pool marks the connection as draining, sends no new lanes to it, and closes it when its last lane finishes.\n\nJitter on the deadline only moves when draining starts. It does not replace it."
+          "text": "A connection that is past its deadline can still carry lanes with a response in flight. Retiring it right away breaks their continuation: the next request would name a `previous_response_id` that the new socket has never seen.\n\nSo the pool marks the connection as draining, sends no new lanes to it, and closes it when its last lane finishes.\n\nJitter on the deadline only moves when draining starts. It does not replace it.\n\nFailed: Close the socket as soon as its deadline passes and retry in-flight lanes (continuation::tests::survives_rotation failed with unknown previous_response_id)\n\nWorked: Mark expired sockets draining and close only after the last lane finishes (cargo nextest run -p heiko-ai ws:: (52 passed))"
         },
         {
           "children": [
@@ -1920,11 +1998,26 @@
         },
         {
           "edges": [
-            ["note", "out-0"],
-            ["note", "out-1"],
-            ["note", "back-2"],
-            ["note", "back-3"],
-            ["note", "back-4"]
+            [
+              "note",
+              "out-0"
+            ],
+            [
+              "note",
+              "out-1"
+            ],
+            [
+              "note",
+              "back-2"
+            ],
+            [
+              "note",
+              "back-3"
+            ],
+            [
+              "note",
+              "back-4"
+            ]
           ],
           "height": 12.5,
           "nodes": [
@@ -1944,7 +2037,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0212"
+                  "note": "continuation-ids-are-call-id-item-id"
                 },
                 "plugin": null
               },
@@ -1959,7 +2052,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0433"
+                  "note": "spread-reconnects-with-jitter"
                 },
                 "plugin": null
               },
@@ -1974,7 +2067,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0433"
+                  "note": "spread-reconnects-with-jitter"
                 },
                 "plugin": null
               },
@@ -1989,7 +2082,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0301"
+                  "note": "16-in-flight-per-connection"
                 },
                 "plugin": null
               },
@@ -2004,7 +2097,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0350"
+                  "note": "rewrites-force-one-full-resend"
                 },
                 "plugin": null
               },
@@ -2027,7 +2120,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0212"
+                  "note": "continuation-ids-are-call-id-item-id"
                 },
                 "plugin": null
               }
@@ -2049,7 +2142,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0433"
+                  "note": "spread-reconnects-with-jitter"
                 },
                 "plugin": null
               }
@@ -2075,7 +2168,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0433"
+                  "note": "spread-reconnects-with-jitter"
                 },
                 "plugin": null
               }
@@ -2097,7 +2190,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0301"
+                  "note": "16-in-flight-per-connection"
                 },
                 "plugin": null
               }
@@ -2119,7 +2212,7 @@
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "n-0350"
+                  "note": "rewrites-force-one-full-resend"
                 },
                 "plugin": null
               }
@@ -2163,12 +2256,12 @@
               "tone": "info"
             },
             {
-              "label": "Facts 1",
+              "label": "Procedures 1",
               "piece": "link",
               "to": {
                 "page": "notes",
                 "params": {
-                  "kind": "fact"
+                  "kind": "procedure"
                 },
                 "plugin": null
               }
@@ -2196,7 +2289,7 @@
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "h-0007"
+                      "note": "backups-run-from-a-systemd-timer"
                     },
                     "plugin": null
                   },
@@ -2208,8 +2301,8 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
+                  "text": "procedure",
+                  "tone": "good"
                 },
                 {
                   "mono": true,
@@ -2441,7 +2534,10 @@
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "piece": "heading",
@@ -2544,7 +2640,10 @@
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "piece": "heading",
@@ -2580,7 +2679,7 @@
                       {
                         "mono": false,
                         "piece": "toned",
-                        "text": "Says the suite needs the staging database; heiko has n-0441 saying it runs offline. · Codex · task summary, 2026-10-09",
+                        "text": "Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline. · Codex · task summary, 2026-10-09",
                         "tone": "neutral"
                       }
                     ],
@@ -2598,7 +2697,7 @@
                   },
                   {
                     "piece": "badge",
-                    "text": "disagrees with n-0441",
+                    "text": "disagrees with tests-use-the-fake-openai-server",
                     "tone": "warn"
                   }
                 ],
@@ -2703,7 +2802,10 @@
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "children": [
@@ -2719,7 +2821,15 @@
               "args": {
                 "act": {
                   "act": "drop",
-                  "ids": ["p-1", "p-2", "p-3", "p-4", "p-5", "p-6", "p-7"]
+                  "ids": [
+                    "p-1",
+                    "p-2",
+                    "p-3",
+                    "p-4",
+                    "p-5",
+                    "p-6",
+                    "p-7"
+                  ]
                 }
               },
               "kind": "secondary",
@@ -2731,7 +2841,13 @@
               "args": {
                 "act": {
                   "act": "keep",
-                  "ids": ["p-1", "p-2", "p-4", "p-6", "p-7"]
+                  "ids": [
+                    "p-1",
+                    "p-2",
+                    "p-4",
+                    "p-6",
+                    "p-7"
+                  ]
                 }
               },
               "kind": "primary",
@@ -2770,8 +2886,14 @@
         ],
         "ready": 2,
         "saved": [
-          ["claude_code", 9],
-          ["codex", 4]
+          [
+            "claude_code",
+            9
+          ],
+          [
+            "codex",
+            4
+          ]
         ],
         "unread_chats": 23,
         "unread_saved": 0
@@ -2805,15 +2927,15 @@
             "kind": "recalled",
             "notes": [
               {
-                "id": "n-0388",
+                "id": "retry-policy-honors-server-hints",
                 "title": "Retry policy honors server hints"
               },
               {
-                "id": "n-0390",
+                "id": "429-vs-503-in-the-responses-api",
                 "title": "429 vs 503 in the Responses API"
               },
               {
-                "id": "n-0205",
+                "id": "tests-use-the-fake-openai-server",
                 "title": "Tests use the fake OpenAI server"
               }
             ]
@@ -2859,7 +2981,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0388",
+                            "note": "retry-policy-honors-server-hints",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -2873,7 +2995,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0390",
+                            "note": "429-vs-503-in-the-responses-api",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -2887,7 +3009,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0205",
+                            "note": "tests-use-the-fake-openai-server",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -2919,15 +3041,15 @@
             "kind": "recalled",
             "notes": [
               {
-                "id": "n-0388",
+                "id": "retry-policy-honors-server-hints",
                 "title": "Retry policy honors server hints"
               },
               {
-                "id": "n-0390",
+                "id": "429-vs-503-in-the-responses-api",
                 "title": "429 vs 503 in the Responses API"
               },
               {
-                "id": "n-0205",
+                "id": "tests-use-the-fake-openai-server",
                 "title": "Tests use the fake OpenAI server"
               }
             ]
@@ -2936,14 +3058,14 @@
             "calls": [
               {
                 "details": {
-                  "id": "n-0441",
+                  "id": "malformed-retry-after-falls-back-to-backoff",
                   "title": "Malformed retry-after falls back to backoff"
                 },
                 "tool": "memory_write"
               },
               {
                 "details": {
-                  "id": "n-0442",
+                  "id": "cap-applies-to-server-hints-too",
                   "title": "Cap applies to server hints too"
                 },
                 "tool": "memory_write"
@@ -2992,7 +3114,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0388",
+                            "note": "retry-policy-honors-server-hints",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -3006,7 +3128,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0390",
+                            "note": "429-vs-503-in-the-responses-api",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -3020,7 +3142,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0205",
+                            "note": "tests-use-the-fake-openai-server",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -3072,7 +3194,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0441",
+                            "note": "malformed-retry-after-falls-back-to-backoff",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -3086,7 +3208,7 @@
                         "to": {
                           "page": "notes",
                           "params": {
-                            "note": "n-0442",
+                            "note": "cap-applies-to-server-hints-too",
                             "repo": "heiko-agent"
                           },
                           "plugin": null
@@ -3129,7 +3251,12 @@
       {
         "key": "family",
         "multi": false,
-        "options": ["sol", "luna", "astra", "terra"],
+        "options": [
+          "sol",
+          "luna",
+          "astra",
+          "terra"
+        ],
         "piece": "choice"
       },
       {
@@ -3142,7 +3269,12 @@
       {
         "key": "reasoning",
         "multi": false,
-        "options": ["auto", "low", "medium", "high"],
+        "options": [
+          "auto",
+          "low",
+          "medium",
+          "high"
+        ],
         "piece": "choice"
       },
       {
@@ -3311,7 +3443,11 @@
                   }
                 ]
               ],
-              "widths": [4, 0.5, 4]
+              "widths": [
+                4,
+                0.5,
+                4
+              ]
             }
           ],
           "piece": "card"
@@ -3449,7 +3585,11 @@
                   }
                 ]
               ],
-              "widths": [4, 0.5, 4]
+              "widths": [
+                4,
+                0.5,
+                4
+              ]
             }
           ],
           "piece": "card"
