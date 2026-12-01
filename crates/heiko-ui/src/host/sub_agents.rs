@@ -61,6 +61,13 @@ impl Host {
             .any(|agents| agents.taken(run).is_some())
     }
 
+    /// Explicit short title passed to `spawn` for `run`, if any.
+    pub(super) fn sub_agent_title(&self, run: &RunId) -> Option<String> {
+        self.all_sub_agents()
+            .iter()
+            .find_map(|agents| agents.title(run))
+    }
+
     /// Whether `run` is a sub-agent still running.
     pub(super) fn sub_agent_running(&self, run: &RunId) -> bool {
         self.all_sub_agents()
@@ -126,6 +133,9 @@ impl Host {
         let main = self.parent_of(child).await?;
         let repo = self.slot_of_run(&main).await?.name;
         let agents = self.sub_agents_of(&repo);
+        if let Some(title) = agents.title(child) {
+            let _ = self.store.set_title(&child.0, &title).await;
+        }
         let ending = agents.ended(child).await;
         // Its work was kept or dropped, and its workspace closed: what it
         // left running there has nowhere to go on.

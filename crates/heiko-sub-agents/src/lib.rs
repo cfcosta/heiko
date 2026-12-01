@@ -138,6 +138,7 @@ struct Inner {
 /// One sub-agent, from its spawn until someone takes its ending.
 struct Child {
     run: RunId,
+    title: Option<String>,
     task: String,
     control: RunControl,
     life: StateMachine<Life>,
@@ -477,12 +478,24 @@ impl SubAgents {
         self.0.slots.clone().try_acquire_owned().ok()
     }
 
+    /// The explicit short title passed to `spawn` for `run`, if any.
+    pub fn title(&self, run: &RunId) -> Option<String> {
+        self.with(|children| {
+            children
+                .iter()
+                .find(|c| c.run == *run)
+                .and_then(|c| c.title.clone())
+        })
+    }
+
     /// Follows `run`, a sub-agent working in `workspace` from `base` on
     /// `task`: passes its events on, then checks its work as it ends,
     /// for landing or, when `land` is false, to keep beside the caller's.
+    #[allow(clippy::too_many_arguments)]
     fn follow(
         &self,
         mut run: Run,
+        title: Option<String>,
         task: String,
         workspace: Arc<dyn RunWorkspace>,
         base: String,
@@ -493,6 +506,7 @@ impl SubAgents {
         self.with(|children| {
             children.push(Child {
                 run: id.clone(),
+                title,
                 task,
                 control: run.control(),
                 life: Life.state_machine(),
@@ -650,6 +664,10 @@ fn spawn_parameters(
     json!({
         "type": "object",
         "properties": {
+            "title": {
+                "type": "string",
+                "description": policy.title_description,
+            },
             "task": {
                 "type": "string",
                 "description": policy.task_description,
@@ -773,6 +791,11 @@ impl AgentTool for Spawn {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
+        let title = args["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let task = args["task"].as_str().unwrap_or_default().to_owned();
         let fresh = args["fresh"].as_bool().unwrap_or(false);
         let land = args["land"].as_bool().unwrap_or(true);
@@ -802,8 +825,15 @@ impl AgentTool for Spawn {
             .spawn(task.clone(), &ctx)
             .map_err(|error| ToolError::from(error.to_string()))?;
         let id = run.id();
-        self.agents
-            .follow(run, task, child.workspace, child.base, land, slot);
+        self.agents.follow(
+            run,
+            title,
+            task,
+            child.workspace,
+            child.base,
+            land,
+            slot,
+        );
         let lands = if land {
             "its commits land on yours"
         } else {

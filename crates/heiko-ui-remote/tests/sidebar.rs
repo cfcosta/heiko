@@ -954,3 +954,50 @@ fn finished_chats_sort_below_active_ones_in_tree(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A spawned sub-agent with an explicit `title` uses that title in the
+/// sidebar and crew tray instead of truncating its `task` prompt.
+#[gpui::test]
+fn spawned_sub_agent_uses_explicit_title(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use heiko_agent::event::RunEvent;
+
+    install_plugins();
+    cx.update(heiko_ui_remote::init);
+
+    let main = runs().remove(0);
+    let window = cx.add_window(|window, cx| {
+        Workspace::new("heiko", vec![main], catalog(), window, cx)
+    });
+    let workspace = window.root(cx).unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::Event(RunEvent::ToolStart {
+                run: id("main"),
+                call_id: "call-1".into(),
+                tool: Arc::from("spawn"),
+                args: serde_json::json!({
+                    "title": "Benchmark cold build caching",
+                    "task": "Do not edit repository files. Run benchmarks..."
+                }),
+                parent: None,
+            }),
+            cx,
+        );
+        ws.apply(
+            HostUpdate::Event(RunEvent::RunStart {
+                run: id("sub-titled"),
+                parent: Some(id("main")),
+                agent: Arc::from("coder"),
+                call: Some(Arc::from("call-1")),
+            }),
+            cx,
+        );
+        let child = ws.run(&id("sub-titled")).expect("sub-agent view");
+        assert_eq!(child.title, "Benchmark cold build caching");
+    });
+}

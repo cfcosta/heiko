@@ -1574,6 +1574,9 @@ impl Host {
         match written {
             Some(title) => Ok(title),
             None => {
+                if let Some(title) = self.sub_agent_title(run) {
+                    return Ok(title);
+                }
                 Ok(crate::titles::placeholder(&self.stored_prompt(run).await?))
             }
         }

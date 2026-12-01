@@ -575,15 +575,24 @@ impl Workspace {
         {
             // The call may be the model's or one a tool made, such as a
             // codemode script's.
-            let task = call
+            let spawn_args = call
                 .as_deref()
                 .and_then(|call| view.call(call))
                 .filter(|(tool, _)| *tool == heiko_ui_plugin::vcs::SPAWN)
-                .and_then(|(_, args)| args.get("task")?.as_str())
+                .map(|(_, args)| args);
+            let task = spawn_args
+                .and_then(|args| args.get("task")?.as_str())
                 .map(str::to_owned)
                 .unwrap_or_default();
+            let explicit_title = spawn_args
+                .and_then(|args| args.get("title")?.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             let plain = crate::titles::placeholder_plain(&task);
-            let title = if self.draws_remote_views() {
+            let title = if let Some(explicit) = explicit_title {
+                explicit
+            } else if self.draws_remote_views() {
                 plain.clone()
             } else {
                 crate::titles::placeholder(&task)
