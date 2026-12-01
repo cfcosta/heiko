@@ -179,14 +179,9 @@
                   "heiko"
                   "heiko-plugin"
                 ];
-                checkPackages = [
-                  "heiko-plugin"
-                  "heiko-ui"
-                ];
-                # Each test in a process of its own, as everywhere else: a
-                # crate's tests are one binary, and some keep state for
-                # the process (docs/reference/testing.md).
-                useNextest = true;
+                # Tests run in CI (`cargo nextest run --release`); skip them
+                # during `nix build` / `nixos-rebuild`.
+                doCheck = false;
 
                 # The sqlx query metadata is committed; no database at build time.
                 env.SQLX_OFFLINE = "true";
@@ -201,9 +196,6 @@
                   pkgs.librsvg
                 ];
                 buildInputs = guiLibs ++ [ libghostty-vt ];
-                # The tests make fixture repositories with git and push to
-                # them.
-                nativeCheckInputs = [ pkgs.git ];
 
                 # The menu entry. It and the icon are named for the
                 # window's app id, `heiko-ui`, so the desktop matches the
@@ -261,7 +253,6 @@
                 installCheckPhase = ''
                   runHook preInstallCheck
                   $out/bin/heiko-plugin check
-                  $out/bin/heiko-plugin test
                   test -f $out/share/heiko/plugins/heiko-goal/fixtures/working.json
                   test -f $out/share/heiko/plugins/examples/word-count/heiko.toml
                   test -f $out/share/licenses/heiko/LICENSE
