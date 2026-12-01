@@ -153,23 +153,30 @@ pub fn section_header(
     meta: Option<SharedString>,
     t: &Theme,
 ) -> Div {
-    div()
-        .flex()
-        .items_baseline()
-        .gap(sp(3.))
-        .pb(sp(2.5))
-        .border_b_2()
-        .border_color(t.rule)
-        .child(
-            div()
-                .typeset(Type::SECTION)
-                .text_color(t.bright)
-                .child(title.into()),
-        )
-        .child(div().flex_1())
-        .children(
-            meta.map(|meta| text(meta, Type::SMALL, t.dim).flex_shrink_0()),
-        )
+    let title = title.into();
+    let heading = title.to_string();
+    crate::probe::attach(
+        div()
+            .flex()
+            .items_baseline()
+            .gap(sp(3.))
+            .pb(sp(2.5))
+            .border_b_2()
+            .border_color(t.rule)
+            .child(
+                div()
+                    .typeset(Type::SECTION)
+                    .text_color(t.bright)
+                    .child(title),
+            )
+            .child(div().flex_1())
+            .children(
+                meta.map(|meta| text(meta, Type::SMALL, t.dim).flex_shrink_0()),
+            ),
+        heading.clone(),
+        "heading",
+        heading,
+    )
 }
 
 // Text.
@@ -266,19 +273,25 @@ fn underlined(
     line: Hsla,
     t: &Theme,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(sp(1.5))
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(line)
-        .text_color(t.text)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.text_color(t.bright))
-        .children(glyph.map(|(glyph, size)| icon(glyph, size, t.text)))
-        .child(label)
+    let text = label.to_string();
+    crate::probe::attach(
+        div()
+            .flex()
+            .items_center()
+            .gap(sp(1.5))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(line)
+            .text_color(t.text)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|style| style.text_color(t.bright))
+            .children(glyph.map(|(glyph, size)| icon(glyph, size, t.text)))
+            .child(label),
+        text.clone(),
+        "link",
+        text,
+    )
 }
 
 /// An action that is not the screen's main one: a word underlined in
@@ -290,15 +303,22 @@ pub fn link_action(label: impl Into<SharedString>, t: &Theme) -> Div {
 /// An action that needs the person: a small block in the offset print,
 /// at the size of the text around it.
 pub fn hot_action(label: impl Into<SharedString>, t: &Theme) -> Div {
-    div()
-        .flex_shrink_0()
-        .px(sp(1.75))
-        .py(rems(0.0625))
-        .printed(2., t)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.9))
-        .child(label.into())
+    let label = label.into();
+    let text = label.to_string();
+    crate::probe::attach(
+        div()
+            .flex_shrink_0()
+            .px(sp(1.75))
+            .py(rems(0.0625))
+            .printed(2., t)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.9))
+            .child(label),
+        text.clone(),
+        "button",
+        text,
+    )
 }
 
 /// [`link_action`] at `style`.
@@ -341,27 +361,30 @@ pub fn wide_block(
     size: BlockSize,
     t: &Theme,
 ) -> Div {
+    let label = label.into();
+    let text = label.to_string();
     let (height, pad, style, by, _) = block_metrics(size);
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(sp(0.5))
-        .min_h(rems(height / 16.))
-        .px(sp(pad))
-        .when(detail.is_some(), |block| block.py(sp(2.)))
-        .printed(by, t)
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.9))
-        .child(
-            div()
-                .typeset(style.weighted(weight::STRONG))
-                .child(label.into()),
-        )
-        .children(
-            detail.map(|detail| div().typeset(Type::CAPTION).child(detail)),
-        )
+    crate::probe::attach(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(sp(0.5))
+            .min_h(rems(height / 16.))
+            .px(sp(pad))
+            .when(detail.is_some(), |block| block.py(sp(2.)))
+            .printed(by, t)
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.9))
+            .child(div().typeset(style.weighted(weight::STRONG)).child(label))
+            .children(
+                detail.map(|detail| div().typeset(Type::CAPTION).child(detail)),
+            ),
+        text.clone(),
+        "button",
+        text,
+    )
 }
 
 /// A block's height and side padding, its label's style, its offset and
@@ -382,40 +405,53 @@ fn block(
     size: BlockSize,
     t: &Theme,
 ) -> Div {
+    let text = label.to_string();
     let (height, pad, style, by, glyph_size) = block_metrics(size);
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(sp(2.))
-        .flex_shrink_0()
-        .h(rems(height / 16.))
-        .px(sp(pad))
-        .printed(by, t)
-        .typeset(style.weighted(weight::STRONG))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.9))
-        .children(
-            glyph.map(|glyph| icon(glyph, glyph_size, t.roles.on_primary)),
-        )
-        .child(label)
+    crate::probe::attach(
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(sp(2.))
+            .flex_shrink_0()
+            .h(rems(height / 16.))
+            .px(sp(pad))
+            .printed(by, t)
+            .typeset(style.weighted(weight::STRONG))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.9))
+            .children(
+                glyph.map(|glyph| icon(glyph, glyph_size, t.roles.on_primary)),
+            )
+            .child(label),
+        text.clone(),
+        "button",
+        text,
+    )
 }
 
 /// One of a row of labelled choices: the `picked` one outlined in blue
 /// over the hard offset, the others quiet flat blocks.
 pub fn segment(label: impl Into<SharedString>, picked: bool, t: &Theme) -> Div {
-    let segment = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(rems(1.875))
-        .px(sp(3.))
-        .typeset(Type::SMALL)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .child(label.into());
+    let label = label.into();
+    let text = label.to_string();
+    let segment = crate::probe::attach(
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .h(rems(1.875))
+            .px(sp(3.))
+            .typeset(Type::SMALL)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .child(label),
+        text.clone(),
+        "segment",
+        text,
+    );
     if picked {
         // Filled with the page's ground, so the offset shows only at
         // its edges.

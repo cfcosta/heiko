@@ -44,6 +44,7 @@ impl Render for Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let _span = heiko_perf::span("render", "workspace");
+        heiko_ui_kit::probe::clear(cx);
         self.sync_transcript();
         self.release_focus(window, cx);
         self.plugin_focus(window, cx);

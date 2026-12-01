@@ -853,29 +853,35 @@ fn repos(
                 .text_color(t.dim)
                 .child("Loading repositories from GitHub…"),
         ),
-        crate::setup::ReposState::Failed(error) => Some(
-            div()
-                .py(sp(4.))
-                .flex()
-                .flex_col()
-                .gap(sp(2.5))
-                .child(
-                    div()
-                        .typeset(Type::SMALL)
-                        .text_color(t.red)
-                        .child(format!("Could not load repositories: {error}")),
-                )
-                .child(
-                    div().flex().child(
+        crate::setup::ReposState::Failed(error) => {
+            let message = format!("Could not load repositories: {error}");
+            Some(
+                div()
+                    .py(sp(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(sp(2.5))
+                    .child(heiko_ui_kit::probe::attach(
                         div()
-                            .id("repos-retry")
-                            .child(link_action("Try again", t))
-                            .on_click(
-                                cx.listener(|ws, _, _, cx| ws.retry_repos(cx)),
-                            ),
+                            .typeset(Type::SMALL)
+                            .text_color(t.red)
+                            .child(message.clone()),
+                        "repos-error",
+                        "text",
+                        message,
+                    ))
+                    .child(
+                        div().flex().child(
+                            div()
+                                .id("repos-retry")
+                                .child(link_action("Try again", t))
+                                .on_click(cx.listener(|ws, _, _, cx| {
+                                    ws.retry_repos(cx)
+                                })),
+                        ),
                     ),
-                ),
-        ),
+            )
+        }
         crate::setup::ReposState::Ready if ws.setup.repos.is_empty() => Some(
             div()
                 .py(sp(4.))
