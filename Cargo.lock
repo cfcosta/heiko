@@ -4430,6 +4430,7 @@ dependencies = [
  "heiko-clock",
  "heiko-codemode-host",
  "heiko-decide",
+ "heiko-demo",
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
  "heiko-store",
@@ -4586,6 +4587,7 @@ dependencies = [
  "heiko-phones",
  "heiko-plugins",
  "heiko-remote",
+ "heiko-sqlite",
  "heiko-store",
  "heiko-tools",
  "heiko-tools-host",
@@ -4872,6 +4874,7 @@ name = "heiko-plugin"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "heiko-demo",
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
  "heiko-vcs-host",
