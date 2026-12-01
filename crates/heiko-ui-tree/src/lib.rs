@@ -1051,6 +1051,8 @@ impl<'a> Draw<'a> {
                 let turn: &'static str = if open { "hide" } else { "show" };
                 let head = if *small {
                     div()
+                        .w_full()
+                        .min_w(rems(0.))
                         .flex()
                         .items_center()
                         .gap(sp(3.))
@@ -1061,21 +1063,32 @@ impl<'a> Draw<'a> {
                                 .border_b_1()
                                 .border_color(t.hairline)
                         })
-                        .children(self.children(
-                            lead,
-                            depth,
-                            &format!("{path}:lead"),
-                            cx,
-                        ))
                         .child(
-                            heiko_ui_kit::components::mono(
-                                title.clone(),
-                                heiko_ui_kit::theme::Type::SMALL,
-                                t.dim,
-                            )
-                            .flex_1()
-                            .min_w(rems(0.))
-                            .truncate(),
+                            div()
+                                .flex_1()
+                                .min_w(rems(0.))
+                                .overflow_hidden()
+                                .flex()
+                                .items_center()
+                                .gap(sp(3.))
+                                .children(self.children(
+                                    lead,
+                                    depth,
+                                    &format!("{path}:lead"),
+                                    cx,
+                                ))
+                                .when(!title.is_empty(), |row| {
+                                    row.child(
+                                        heiko_ui_kit::components::mono(
+                                            title.clone(),
+                                            heiko_ui_kit::theme::Type::SMALL,
+                                            t.dim,
+                                        )
+                                        .flex_1()
+                                        .min_w(rems(0.))
+                                        .truncate(),
+                                    )
+                                }),
                         )
                         .child(heiko_ui_kit::components::link_action(turn, t))
                 } else {
