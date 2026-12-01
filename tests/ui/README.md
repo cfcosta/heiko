@@ -51,3 +51,9 @@ t.screen_property("random widths stay within viewport", function(draw, app)
 	app:assert_layout_clean()
 end, { cases = 25 })
 ```
+
+Plugins can also mount their own `heiko.ui` trees directly via
+`app:render_tree(node)` and assert emitted click actions via
+`app:take_tree_actions()` (see `plugins/heiko-ask/tests/ui.luau`,
+`plugins/heiko-todo/tests/ui.luau`, `plugins/heiko-issues/tests/ui.luau`,
+and `plugins/heiko-constitution/tests/ui.luau`).
