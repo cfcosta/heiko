@@ -34,6 +34,7 @@ heiko-ai.workspace = true
 heiko-clock.workspace = true
 heiko-codemode-host.workspace = true
 heiko-decide.workspace = true
+heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true
 heiko-luau-plugins-host.workspace = true
 heiko-store.workspace = true

@@ -254,7 +254,10 @@ impl State {
                 // A property or loop ends as itself; a file's cases, run
                 // together, end when the first of them is told.
                 block.running.retain(|running| match test.kind {
-                    TestKind::Property | TestKind::Machine | TestKind::Loop => {
+                    TestKind::Property
+                    | TestKind::Machine
+                    | TestKind::Loop
+                    | TestKind::Screen => {
                         !(running.file == test.file
                             && running.name == test.name)
                     }

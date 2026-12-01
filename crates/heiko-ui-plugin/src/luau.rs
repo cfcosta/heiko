@@ -222,6 +222,7 @@ pub enum TestKind {
     Property,
     Machine,
     Loop,
+    Screen,
     Fixture,
     File,
 }

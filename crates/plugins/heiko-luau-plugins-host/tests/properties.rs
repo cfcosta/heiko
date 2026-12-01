@@ -588,8 +588,7 @@ end)
         filter: Some("alpha_keep".to_owned()),
         seed: Some(12345),
         cases: Some(7),
-        reproduce: None,
-        timeout: None,
+        ..Default::default()
     };
     let tested = block_on_io(loaded.tested_with(
         CancellationToken::new(),

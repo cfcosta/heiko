@@ -37,6 +37,15 @@ function test.loop(name, spec, check)
 	table.insert(loops, { name = tostring(name), spec = spec, check = check })
 end
 
+-- Screen tests: the host boots a headless GPUI Workspace and passes an
+-- `app` driver into `check(app)` for clicks, keystrokes, HostUpdates, and
+-- desktop/phone layout checks.
+local screens = array({})
+
+function test.screen(name, check)
+	table.insert(screens, { name = tostring(name), check = check })
+end
+
 -- A workspace file of a loop's `spec.files`: a PNG of `width`×`height`,
 -- or bytes given in base64.
 function test.png(width, height)
@@ -1535,6 +1544,113 @@ function heiko._check_loop(name, run)
 		end
 	end
 	return { passed = false, error = "there is no loop " .. name }
+end
+
+-- Every screen test's name, for the host to run in a headless GPUI window.
+function heiko._screens()
+	local out = array({})
+	for _, screen in ipairs(screens) do
+		table.insert(out, { name = screen.name })
+	end
+	return out
+end
+
+local function make_app()
+	local function call(op, args)
+		local req = { op = op }
+		if args ~= nil then
+			for k, v in pairs(args) do
+				req[k] = v
+			end
+		end
+		return tools.ui(req)
+	end
+
+	local app = {}
+
+	function app.screens()
+		return call("screens")
+	end
+
+	function app:open(screen)
+		return call("open", { screen = tostring(screen) })
+	end
+
+	function app:resize(width, height)
+		return call("resize", { width = width, height = height })
+	end
+
+	function app:desktop()
+		return self:resize(1440, 900)
+	end
+
+	function app:phone()
+		return self:resize(390, 844)
+	end
+
+	function app:click(selector)
+		return call("click", { selector = tostring(selector) })
+	end
+
+	function app:type(text)
+		return call("type", { text = tostring(text) })
+	end
+
+	function app:key(keystrokes)
+		return call("key", { keystrokes = tostring(keystrokes) })
+	end
+
+	function app:host_update(update)
+		return call("host_update", { update = update })
+	end
+
+	function app:elements()
+		return call("elements")
+	end
+
+	function app:route()
+		return call("route")
+	end
+
+	function app:events()
+		return call("events")
+	end
+
+	function app:take_events()
+		return call("take_events")
+	end
+
+	function app:assert_visible(selector)
+		return call("assert_visible", { selector = tostring(selector) })
+	end
+
+	function app:assert_text(needle)
+		return call("assert_text", { text = tostring(needle) })
+	end
+
+	function app:assert_route(expected)
+		local got = self:route()
+		if got ~= expected then
+			error("expected route " .. tostring(expected) .. ", got " .. tostring(got), 2)
+		end
+	end
+
+	function app:assert_layout_clean()
+		return call("assert_layout_clean")
+	end
+
+	return app
+end
+
+-- Runs the screen test `name` with the host's GPUI `app` driver.
+function heiko._run_screen(name)
+	for _, screen in ipairs(screens) do
+		if screen.name == name then
+			local ok, why = pcall(screen.check, make_app())
+			return { passed = ok, error = (not ok) and tostring(why) or json.null }
+		end
+	end
+	return { passed = false, error = "there is no screen test " .. name }
 end
 
 -- Makes every fixture, each on its own: its value, or why it failed.

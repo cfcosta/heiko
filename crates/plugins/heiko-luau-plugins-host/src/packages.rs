@@ -49,9 +49,15 @@ pub fn chosen(
         .collect()
 }
 
-/// The package at `folder`. It blocks.
+/// The package at `folder`, or a plain folder of `*.luau` test files (such
+/// as `tests/ui/`). It blocks.
 pub fn read(folder: &Path) -> Result<Files, String> {
     if !folder.join(MANIFEST).is_file() {
+        if folder.is_dir()
+            && let Some(suite) = Files::read_suite(folder)?
+        {
+            return Ok(suite);
+        }
         return Err(format!(
             "{} is not a plugin's folder: it has no {MANIFEST}",
             folder.display()

@@ -61,6 +61,45 @@ pub struct Files {
 }
 
 impl Files {
+    /// Reads a plain folder of `*.luau` test files (with no `heiko.toml`, e.g.
+    /// `tests/ui/`) as a synthetic test suite. Returns `Ok(None)` if the
+    /// folder has no `.luau` files directly inside it.
+    pub fn read_suite(folder: &Path) -> Result<Option<Self>, String> {
+        let entries = std::fs::read_dir(folder).map_err(|error| {
+            format!("cannot read {}: {error}", folder.display())
+        })?;
+        let mut tests = BTreeMap::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("luau")
+                && path.is_file()
+            {
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let source =
+                    std::fs::read_to_string(&path).map_err(|error| {
+                        format!("cannot read {}: {error}", path.display())
+                    })?;
+                tests.insert(stem, source);
+            }
+        }
+        if tests.is_empty() {
+            return Ok(None);
+        }
+        let name = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("suite");
+        let mut files = Self::named(name);
+        files.source = "return {}".to_owned();
+        files.tests = tests;
+        Ok(Some(files))
+    }
+
     /// A package named `name` that says nothing else: what a test builds
     /// by hand, in place of a folder and its `heiko.toml`.
     pub fn named(name: &str) -> Self {
@@ -1398,9 +1437,24 @@ pub struct Made {
     pub value: Value,
 }
 
+/// One active headless GPUI screen-test session driven by `t.screen` Luau
+/// tests through the `tools.ui` bridge.
+pub trait ScreenSession: Send {
+    /// Handles a single synchronous `tools.ui(args)` call from Luau.
+    fn call(&mut self, args: Value) -> Result<Value, String>;
+}
+
+/// Factory injected into [`TestOptions`] by callers that link GPUI (such as
+/// `heiko-plugin` and `heiko-built-in-tests`), keeping `heiko-luau-plugins-host`
+/// GPUI-free.
+pub trait ScreenRunner: Send + Sync {
+    /// Starts a fresh headless GPUI session for one `t.screen` test.
+    fn start(&self) -> Result<Box<dyn ScreenSession>, String>;
+}
+
 /// Options controlling which tests run and how Hegel properties are configured
 /// (`heiko-plugin test`).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct TestOptions {
     /// Only run tests whose file or name contains this substring.
     pub filter: Option<String>,
@@ -1412,6 +1466,21 @@ pub struct TestOptions {
     pub reproduce: Option<String>,
     /// Override the per-property timeout (defaults to `PROPERTY_LIMIT`).
     pub timeout: Option<Duration>,
+    /// Optional headless GPUI runner for `t.screen` UI tests.
+    pub screen_runner: Option<Arc<dyn ScreenRunner>>,
+}
+
+impl std::fmt::Debug for TestOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestOptions")
+            .field("filter", &self.filter)
+            .field("seed", &self.seed)
+            .field("cases", &self.cases)
+            .field("reproduce", &self.reproduce)
+            .field("timeout", &self.timeout)
+            .field("screen_runner", &self.screen_runner.is_some())
+            .finish()
+    }
 }
 
 impl TestOptions {
@@ -1492,7 +1561,8 @@ pub async fn run_all_with(
              return {{ cases = require(\"heiko\")._run_tests(), \
              properties = require(\"heiko\")._properties(), \
              fixtures = require(\"heiko\")._run_fixtures(), \
-             loops = require(\"heiko\")._loops() }}\n"
+             loops = require(\"heiko\")._loops(), \
+             screens = require(\"heiko\")._screens() }}\n"
         );
         let (modules, cancel, progress) =
             (modules.clone(), cancel.clone(), progress.clone());
@@ -1695,6 +1765,73 @@ pub async fn run_all_with(
                 progress.ended(result)
             }));
         }
+        for each in value["screens"].as_array().into_iter().flatten() {
+            let screen_name =
+                each["name"].as_str().unwrap_or_default().to_owned();
+            if !options.matches(file, &screen_name) {
+                continue;
+            }
+            let Some(runner) = options.screen_runner.clone() else {
+                slots.push(Slot::Done(
+                    progress.ended(TestResult {
+                        file: file.clone(),
+                        name: screen_name,
+                        passed: false,
+                        error: Some(
+                            "screen tests require a GPUI harness (run via \
+                         heiko-plugin test)"
+                                .into(),
+                        ),
+                        kind: TestKind::Screen,
+                        ..TestResult::default()
+                    }),
+                ));
+                continue;
+            };
+            let cost =
+                crate::pool::took(name, file, &screen_name).unwrap_or(200);
+            let script = screen_script(source, module, subject);
+            let (modules, cancel, progress) =
+                (modules.clone(), cancel.clone(), progress.clone());
+            let (name, file) = (name.to_owned(), file.clone());
+            slots.push(Slot::Pending(pending.len()));
+            pending.push(Box::pin(async move {
+                let telling = progress.clone();
+                let fail_file = file.clone();
+                let fail_name = screen_name.clone();
+                let result = crate::pool::run(cost, move || async move {
+                    telling.tell(Step::Began {
+                        file: &file,
+                        name: &screen_name,
+                        kind: TestKind::Screen,
+                        cases: None,
+                    });
+                    let began = std::time::Instant::now();
+                    let mut result = run_screen(
+                        &name,
+                        modules,
+                        runner,
+                        &file,
+                        &screen_name,
+                        script,
+                        cancel,
+                    )
+                    .await;
+                    result.millis = Some(millis(began.elapsed()));
+                    result
+                })
+                .await
+                .unwrap_or_else(|why| TestResult {
+                    file: fail_file,
+                    name: fail_name,
+                    passed: false,
+                    error: Some(why),
+                    kind: TestKind::Screen,
+                    ..TestResult::default()
+                });
+                progress.ended(result)
+            }));
+        }
     }
     let mut done: Vec<Option<TestResult>> =
         join_all(pending).await.into_iter().map(Some).collect();
@@ -1738,6 +1875,70 @@ struct PropertySource {
     digest: String,
     file: String,
     script: String,
+}
+
+/// The script a screen test runs: the file, registering its screen tests,
+/// then the check of the screen test `__screen` names.
+fn screen_script(source: &str, module: &str, subject: &str) -> String {
+    format!(
+        "local __test = function() {source}\nend\n\
+         require(\"heiko_test\")\n\
+         require(\"heiko\").test.{subject} = require(\"{module}\")\n\
+         __test()\n\
+         return require(\"heiko\")._run_screen(__screen)\n"
+    )
+}
+
+/// Runs one `t.screen` test against a fresh headless GPUI session.
+async fn run_screen(
+    name: &str,
+    modules: Arc<Modules>,
+    runner: Arc<dyn ScreenRunner>,
+    file: &str,
+    screen_name: &str,
+    script: String,
+    cancel: CancellationToken,
+) -> TestResult {
+    let session = match runner.start() {
+        Ok(session) => Arc::new(tokio::sync::Mutex::new(session)),
+        Err(why) => {
+            return TestResult {
+                file: file.to_owned(),
+                name: screen_name.to_owned(),
+                passed: false,
+                error: Some(why),
+                kind: TestKind::Screen,
+                ..TestResult::default()
+            };
+        }
+    };
+    let inputs = vec![("__screen".into(), json!(screen_name))];
+    let (value, error) = run_with_screen(
+        name,
+        modules,
+        None,
+        Some(session),
+        script,
+        inputs,
+        PROPERTY_LIMIT,
+        cancel,
+    )
+    .await;
+    let (passed, error) = match error {
+        Some(failed) => (false, Some(failed.why)),
+        None => (
+            value["passed"] == true,
+            value["error"].as_str().map(str::to_owned),
+        ),
+    };
+    TestResult {
+        file: file.to_owned(),
+        name: screen_name.to_owned(),
+        passed,
+        error,
+        kind: TestKind::Screen,
+        ..TestResult::default()
+    }
 }
 
 /// The script a loop's check runs: the file, registering its loops,
@@ -1944,25 +2145,38 @@ struct Failed {
 struct TestHost {
     modules: Arc<Modules>,
     hegel: Option<crate::hegel::Shared>,
+    screen: Option<Arc<tokio::sync::Mutex<Box<dyn ScreenSession>>>>,
 }
 
 #[async_trait]
 impl Host for TestHost {
     fn tools(&self) -> Vec<ToolEntry> {
-        let Some(_) = &self.hegel else {
-            return Vec::new();
-        };
-        vec![ToolEntry {
-            name: "hegel".into(),
-            description: "A draw from the property case going on.".into(),
-            input_schema: json!({ "type": "object" }),
-            output_schema: None,
-            namespace: None,
-            // Not codemode's sequential lock: a property's VM is one
-            // thread, and the driver has its own. Under that lock a
-            // long case stalled for good (ADR 0050, "As built").
-            sequential: false,
-        }]
+        let mut entries = Vec::new();
+        if self.hegel.is_some() {
+            entries.push(ToolEntry {
+                name: "hegel".into(),
+                description: "A draw from the property case going on.".into(),
+                input_schema: json!({ "type": "object" }),
+                output_schema: None,
+                namespace: None,
+                // Not codemode's sequential lock: a property's VM is one
+                // thread, and the driver has its own. Under that lock a
+                // long case stalled for good (ADR 0050, "As built").
+                sequential: false,
+            });
+        }
+        if self.screen.is_some() {
+            entries.push(ToolEntry {
+                name: "ui".into(),
+                description: "Drive a headless GPUI screen test session."
+                    .into(),
+                input_schema: json!({ "type": "object" }),
+                output_schema: None,
+                namespace: None,
+                sequential: false,
+            });
+        }
+        entries
     }
 
     async fn module(
@@ -1985,6 +2199,10 @@ impl Host for TestHost {
                 .await
                 .map(ToolReply::success);
         }
+        if let (Some(session), "ui") = (&self.screen, call.name.as_str()) {
+            let mut guard = session.lock().await;
+            return guard.call(call.args).map(ToolReply::success);
+        }
         Err(format!("`{}` cannot be called from this script", call.name))
     }
 }
@@ -2000,7 +2218,26 @@ async fn run(
     limit: Duration,
     cancel: CancellationToken,
 ) -> (Value, Option<Failed>) {
-    let host = Arc::new(TestHost { modules, hegel });
+    run_with_screen(name, modules, hegel, None, script, inputs, limit, cancel)
+        .await
+}
+
+#[allow(clippy::too_many_arguments, reason = "internal test runner helper")]
+async fn run_with_screen(
+    name: &str,
+    modules: Arc<Modules>,
+    hegel: Option<crate::hegel::Shared>,
+    screen: Option<Arc<tokio::sync::Mutex<Box<dyn ScreenSession>>>>,
+    script: String,
+    inputs: Vec<(String, Value)>,
+    limit: Duration,
+    cancel: CancellationToken,
+) -> (Value, Option<Failed>) {
+    let host = Arc::new(TestHost {
+        modules,
+        hegel,
+        screen,
+    });
     let request = Request {
         call_id: format!("plugin:{name}"),
         source: Source {

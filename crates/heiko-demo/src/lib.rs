@@ -52,6 +52,8 @@ pub use self::{
 mod chart;
 pub mod github;
 mod host;
+#[cfg(feature = "test-harness")]
+pub mod screen_harness;
 mod screens;
 mod skills;
 

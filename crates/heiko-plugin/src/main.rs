@@ -505,6 +505,7 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
         cases: asked.cases,
         reproduce: asked.reproduce.clone(),
         timeout: asked.timeout,
+        screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
     };
     // Every package at once: their tests share the pool, the longest of
     // all of them first.

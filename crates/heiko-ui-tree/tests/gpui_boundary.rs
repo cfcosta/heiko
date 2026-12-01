@@ -14,6 +14,9 @@ const DRAWING_CRATES: &[&str] = &[
     "heiko",
     "heiko-demo",
     "heiko-phone",
+    // Top-level CLI binary running headless GPUI `t.screen` Luau UI tests
+    // via `heiko-demo/test-harness` (never links platform/Wayland/Vulkan).
+    "heiko-plugin",
     "heiko-ui",
     "heiko-ui-kit",
     "heiko-ui-remote",

@@ -23,7 +23,13 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|arg| arg == name);
     let elsewhere = tempfile::tempdir().unwrap();
-    let built_ins = packages::chosen(&[], elsewhere.path()).unwrap();
+    let mut built_ins = packages::chosen(&[], elsewhere.path()).unwrap();
+    let ui_tests =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
+    if ui_tests.is_dir() {
+        built_ins
+            .extend(packages::chosen(&[ui_tests], elsewhere.path()).unwrap());
+    }
     assert!(built_ins.len() > 10, "{} built-ins", built_ins.len());
     if flag("--list") {
         if !flag("--ignored") {
@@ -53,15 +59,20 @@ fn main() -> ExitCode {
         .enable_all()
         .build()
         .unwrap();
+    let options = heiko_luau_plugins_host::runtime::TestOptions {
+        screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
+        ..Default::default()
+    };
     let mut failed = false;
     for Package { folder, files } in chosen {
         let name = files.manifest.name.clone();
-        let tested = runtime.block_on(packages::test(
+        let tested = runtime.block_on(packages::test_with(
             files,
             &folder,
             Fixtures::Check,
             CancellationToken::new(),
             &Default::default(),
+            &options,
         ));
         match tested {
             Ok(results) if results.is_empty() => {

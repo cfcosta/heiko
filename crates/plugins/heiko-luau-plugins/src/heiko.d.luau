@@ -451,10 +451,41 @@ type HeikoTestUi = {
 	has_text: (tree: any, needle: string) -> boolean,
 }
 
+export type ProbedElement = {
+	id: string,
+	kind: string,
+	text: string,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+}
+
+export type ScreenApp = {
+	screens: () -> { string },
+	open: (self: ScreenApp, screen: string) -> (),
+	resize: (self: ScreenApp, width: number, height: number) -> (),
+	desktop: (self: ScreenApp) -> (),
+	phone: (self: ScreenApp) -> (),
+	click: (self: ScreenApp, selector: string) -> (),
+	type: (self: ScreenApp, text: string) -> (),
+	key: (self: ScreenApp, keystrokes: string) -> (),
+	host_update: (self: ScreenApp, update: { [string]: any }) -> (),
+	elements: (self: ScreenApp) -> { ProbedElement },
+	route: (self: ScreenApp) -> string,
+	events: (self: ScreenApp) -> { any },
+	take_events: (self: ScreenApp) -> { any },
+	assert_visible: (self: ScreenApp, selector: string) -> (),
+	assert_text: (self: ScreenApp, needle: string) -> (),
+	assert_route: (self: ScreenApp, expected: string) -> (),
+	assert_layout_clean: (self: ScreenApp) -> (),
+}
+
 type HeikoTest = {
 	case: (name: string, check: () -> ()) -> (),
 	fixture: (name: string, make: () -> any) -> (),
 	loop: (name: string, spec: { [string]: any }, check: (run: any) -> ()) -> (),
+	screen: (name: string, check: (app: ScreenApp) -> ()) -> (),
 	png: (width: number, height: number) -> { png: { width: number, height: number } },
 	bytes: (base64: string) -> { base64: string },
 	equal: (got: any, want: any, what: string?) -> (),
