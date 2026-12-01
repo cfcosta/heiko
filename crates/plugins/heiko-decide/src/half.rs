@@ -108,30 +108,43 @@ impl HostHalf for DecideHost {
 
     async fn data(&self, host: &Host, cx: &HostCx) -> Data {
         let keyed = cx.services.get::<Upstream>().is_some() || host.keyed();
-        let stats = keyed.then(|| {
-            let (model, requests, input_tokens, spent, failed, mut latencies) = {
-                let meter = host.meter.lock().expect("not poisoned");
-                (
-                    meter.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into()),
-                    meter.requests,
-                    meter.input_tokens,
-                    meter.spent,
-                    meter.failed,
-                    meter.latencies_snapshot(),
-                )
-            };
-            latencies.sort_unstable();
-            let latency_p50_ms =
-                latencies.get(latencies.len() / 2).copied().unwrap_or_default();
-            Stats {
-                model,
-                requests,
-                input_tokens,
-                spent,
-                latency_p50_ms,
-                failed,
-            }
-        });
+        let stats =
+            keyed.then(|| {
+                let (
+                    model,
+                    requests,
+                    input_tokens,
+                    spent,
+                    failed,
+                    mut latencies,
+                ) = {
+                    let meter = host.meter.lock().expect("not poisoned");
+                    (
+                        meter
+                            .model
+                            .clone()
+                            .unwrap_or_else(|| DEFAULT_MODEL.into()),
+                        meter.requests,
+                        meter.input_tokens,
+                        meter.spent,
+                        meter.failed,
+                        meter.latencies_snapshot(),
+                    )
+                };
+                latencies.sort_unstable();
+                let latency_p50_ms = latencies
+                    .get(latencies.len() / 2)
+                    .copied()
+                    .unwrap_or_default();
+                Stats {
+                    model,
+                    requests,
+                    input_tokens,
+                    spent,
+                    latency_p50_ms,
+                    failed,
+                }
+            });
         Data { keyed, stats }
     }
 

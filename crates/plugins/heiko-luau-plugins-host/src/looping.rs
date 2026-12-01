@@ -1039,9 +1039,8 @@ impl AgentTool for Fake {
         args: Value,
         _ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let index = self
-            .next
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let index =
+            self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let at = index.min(self.answers.len().saturating_sub(1));
         let answer = self.answers.get(at).cloned().unwrap_or(Value::Null);
         match answer {

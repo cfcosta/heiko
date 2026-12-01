@@ -256,7 +256,10 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         Box::pin(async move {
             let head = Head::Run(run.clone());
-            Ok(self.project.read(move |project| project.head(&head)).await?)
+            Ok(self
+                .project
+                .read(move |project| project.head(&head))
+                .await?)
         })
     }
 

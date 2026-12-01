@@ -860,7 +860,9 @@ return heiko.plugin { uses = { decide = USES },
         let loaded = load("tries", files).await.unwrap();
         struct DecideReach(std::sync::Arc<dyn heiko_decide::Decider>);
         impl Reach for DecideReach {
-            fn decide(&self) -> Option<std::sync::Arc<dyn heiko_decide::Decider>> {
+            fn decide(
+                &self,
+            ) -> Option<std::sync::Arc<dyn heiko_decide::Decider>> {
                 Some(self.0.clone())
             }
         }

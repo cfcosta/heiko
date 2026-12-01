@@ -15,7 +15,10 @@ const MAX_EXACT_INTEGER: u64 = 1_u64 << 53;
 
 /// Decode one complete TOML document into a Luau table without rounding
 /// integers outside Luau's exact double range.
-pub fn decode(lua: &Lua, text: &[u8]) -> mlua::Result<Result<LuaValue, String>> {
+pub fn decode(
+    lua: &Lua,
+    text: &[u8],
+) -> mlua::Result<Result<LuaValue, String>> {
     if text.len() > MAX_BYTES {
         return Ok(Err(format!(
             "TOML text exceeds the {MAX_BYTES}-byte limit"
@@ -125,7 +128,9 @@ fn json_to_toml(value: JsonValue) -> Result<toml::Value, String> {
             }
             Ok(toml::Value::Array(out))
         }
-        JsonValue::Object(map) => Ok(toml::Value::Table(json_map_to_toml(map)?)),
+        JsonValue::Object(map) => {
+            Ok(toml::Value::Table(json_map_to_toml(map)?))
+        }
     }
 }
 
@@ -136,9 +141,8 @@ mod tests {
     use super::*;
 
     fn test_lua() -> Lua {
-        let lua =
-            Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
-                .unwrap();
+        let lua = Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
+            .unwrap();
         crate::install_pure_globals(&lua).unwrap();
         lua
     }

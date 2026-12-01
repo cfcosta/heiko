@@ -1413,7 +1413,10 @@ fn install_extra_pure_globals(
         lifted(
             lua.create_function(|lua, value: LuaValue| {
                 let LuaValue::String(bytes) = value else {
-                    return fail(lua, "base64.encode(): input must be a string");
+                    return fail(
+                        lua,
+                        "base64.encode(): input must be a string",
+                    );
                 };
                 match crate::pure::base64_encode(&bytes.as_bytes()) {
                     Ok(encoded) => {
@@ -1432,7 +1435,10 @@ fn install_extra_pure_globals(
         lifted(
             lua.create_function(|lua, value: LuaValue| {
                 let LuaValue::String(text) = value else {
-                    return fail(lua, "base64.decode(): input must be a string");
+                    return fail(
+                        lua,
+                        "base64.decode(): input must be a string",
+                    );
                 };
                 match crate::pure::base64_decode(&text.as_bytes()) {
                     Ok(bytes) => {
@@ -1482,7 +1488,10 @@ fn install_extra_pure_globals(
         lifted(
             lua.create_function(|lua, value: LuaValue| {
                 let LuaValue::String(text) = value else {
-                    return fail(lua, "unicode.words(): input must be a string");
+                    return fail(
+                        lua,
+                        "unicode.words(): input must be a string",
+                    );
                 };
                 let Ok(text) = text.to_str() else {
                     return fail(lua, "unicode.words(): input must be UTF-8");
@@ -1655,26 +1664,30 @@ fn install_extra_pure_globals(
     rfc3339.set(
         "parse_local",
         lifted(
-            lua.create_function(|lua, (text, offset): (LuaValue, LuaValue)| {
-                let LuaValue::String(text) = text else {
-                    return Ok(ok([LuaValue::Nil]));
-                };
-                let Ok(text) = text.to_str() else {
-                    return Ok(ok([LuaValue::Nil]));
-                };
-                let Some(offset) =
-                    lua_i64(&offset).and_then(|v| i32::try_from(v).ok())
-                else {
-                    return fail(
-                        lua,
-                        "rfc3339.parse_local(): offset must be a number",
-                    );
-                };
-                Ok(ok([match crate::pure::rfc3339_parse_local(&text, offset) {
-                    Some(secs) => LuaValue::Number(secs as f64),
-                    None => LuaValue::Nil,
-                }]))
-            })?,
+            lua.create_function(
+                |lua, (text, offset): (LuaValue, LuaValue)| {
+                    let LuaValue::String(text) = text else {
+                        return Ok(ok([LuaValue::Nil]));
+                    };
+                    let Ok(text) = text.to_str() else {
+                        return Ok(ok([LuaValue::Nil]));
+                    };
+                    let Some(offset) =
+                        lua_i64(&offset).and_then(|v| i32::try_from(v).ok())
+                    else {
+                        return fail(
+                            lua,
+                            "rfc3339.parse_local(): offset must be a number",
+                        );
+                    };
+                    Ok(ok([
+                        match crate::pure::rfc3339_parse_local(&text, offset) {
+                            Some(secs) => LuaValue::Number(secs as f64),
+                            None => LuaValue::Nil,
+                        },
+                    ]))
+                },
+            )?,
             AT_CALLER,
         )?,
     )?;
@@ -2198,18 +2211,20 @@ where
     T: mlua::IntoLuaMulti,
 {
     let count = items.len();
-    let tasks = stream::iter(items.into_iter().map(|(index, function, args)| {
-        let lua = lua.clone();
-        let state = Arc::clone(state);
-        async move {
-            let thread = lua.create_thread(function)?;
-            state.own(&thread);
-            let result = thread.clone().into_async::<MultiValue>(args)?.await;
-            state.disown(&thread);
-            Ok::<_, mlua::Error>((index, result))
-        }
-    }))
-    .buffer_unordered(concurrency);
+    let tasks =
+        stream::iter(items.into_iter().map(|(index, function, args)| {
+            let lua = lua.clone();
+            let state = Arc::clone(state);
+            async move {
+                let thread = lua.create_thread(function)?;
+                state.own(&thread);
+                let result =
+                    thread.clone().into_async::<MultiValue>(args)?.await;
+                state.disown(&thread);
+                Ok::<_, mlua::Error>((index, result))
+            }
+        }))
+        .buffer_unordered(concurrency);
     futures_util::pin_mut!(tasks);
     let mut settled: Vec<Option<mlua::Result<MultiValue>>> =
         (0..count).map(|_| None).collect();
@@ -2245,9 +2260,13 @@ async fn run_parallel(
         };
         callbacks.push((i, function, ()));
     }
-    Ok(Ok(
-        run_threads(lua, state, callbacks, MAX_PARALLEL_CONCURRENCY).await?,
-    ))
+    Ok(Ok(run_threads(
+        lua,
+        state,
+        callbacks,
+        MAX_PARALLEL_CONCURRENCY,
+    )
+    .await?))
 }
 
 /// Maps a dense, marked array with at most `concurrency` running callbacks.

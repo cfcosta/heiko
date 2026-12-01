@@ -670,9 +670,8 @@ impl PluginRun for LuauRun {
             if let Some(error) = &outcome.error {
                 failed.push(format!("{name}: {error}"));
             }
-            let answer = inner
-                .apply(active, &hook, outcome, &failures, ctx)
-                .await;
+            let answer =
+                inner.apply(active, &hook, outcome, &failures, ctx).await;
             let Some(answer) = answer else {
                 continue;
             };
@@ -1024,8 +1023,7 @@ impl PluginRun for LuauRun {
             } => {
                 let name = self.names.remove(call_id).unwrap_or_default();
                 if parent.is_none() {
-                    self.calls
-                        .push(json!({ "name": name, "ok": !is_error }));
+                    self.calls.push(json!({ "name": name, "ok": !is_error }));
                 }
                 None
             }
@@ -1093,11 +1091,7 @@ impl PluginRun for LuauRun {
                     input.clone(),
                     &self.state,
                     ctx,
-                    inner.reach(
-                        active,
-                        ctx,
-                        Some(run.transcript),
-                    ),
+                    inner.reach(active, ctx, Some(run.transcript)),
                 )
                 .await;
         }

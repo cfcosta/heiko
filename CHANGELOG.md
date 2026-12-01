@@ -11,6 +11,7 @@ Initial public release of heiko on Linux desktop, alongside a sideloaded
 Android debug preview companion app.
 
 ### Added
+
 - **Desktop GPUI workspace (`heiko`):** Parallel coding-agent runs backed by
   isolated Jujutsu (`jj-lib`) workspaces per chat, landing queue with
   conflict resolution, inline diff/code review, pull request drafting,

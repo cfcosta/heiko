@@ -919,8 +919,7 @@ fn computer(
         workspace.update(cx, |ws, _| ws.set_mirrored(true));
         cx.subscribe(&workspace, move |_, update, _| {
             if let Some(body) = mirror::to_phones(update) {
-                out.borrow_mut()
-                    .broadcast(heiko_remote::Payload::new(body));
+                out.borrow_mut().broadcast(heiko_remote::Payload::new(body));
             }
         })
         .detach();
@@ -966,7 +965,8 @@ fn phone(
             let persisted = event
                 .class_a_stamp()
                 .map(|_| ws.read(cx).persisted_class_a());
-            let Some(body) = remote::to_computer(&PhoneUp::Event(event.clone()))
+            let Some(body) =
+                remote::to_computer(&PhoneUp::Event(event.clone()))
             else {
                 return;
             };

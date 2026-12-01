@@ -257,20 +257,19 @@ impl Asked {
             assert!(computer.closed.contains(run), "{run:?} is not closed");
         }
         for (run, goal) in &self.goals {
-            let shown =
-                computer
-                    .runs
-                    .iter()
-                    .find(|view| &view.id == run)
-                    .and_then(|view| {
-                        view.plugin_states.get(heiko_luau_plugins::NAME)
-                    })
-                    .and_then(|state| {
-                        state.json()["plugins"][heiko_luau_plugins::names::GOAL]
+            let shown = computer
+                .runs
+                .iter()
+                .find(|view| &view.id == run)
+                .and_then(|view| {
+                    view.plugin_states.get(heiko_luau_plugins::NAME)
+                })
+                .and_then(|state| {
+                    state.json()["plugins"][heiko_luau_plugins::names::GOAL]
                             ["state"]["goal"]["condition"]
                             .as_str()
                             .map(str::to_owned)
-                    });
+                });
             assert_eq!(shown.as_ref(), Some(goal), "{run:?}'s goal");
         }
         for run in &self.ending {

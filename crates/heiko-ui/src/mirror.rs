@@ -213,13 +213,7 @@ impl Mirrored {
                 };
                 cx.update(|cx| {
                     answer(
-                        ask,
-                        &sink,
-                        &send,
-                        &heartbeat,
-                        &devices,
-                        &workspace,
-                        cx,
+                        ask, &sink, &send, &heartbeat, &devices, &workspace, cx,
                     )
                 });
             }

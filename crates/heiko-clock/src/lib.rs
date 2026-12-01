@@ -272,9 +272,17 @@ fn civil(days: i64) -> (i64, u32, u32) {
     let date = jiff::Span::new()
         .try_days(days)
         .ok()
-        .and_then(|span| jiff::civil::Date::constant(1970, 1, 1).checked_add(span).ok())
+        .and_then(|span| {
+            jiff::civil::Date::constant(1970, 1, 1)
+                .checked_add(span)
+                .ok()
+        })
         .unwrap_or(jiff::civil::Date::constant(1970, 1, 1));
-    (i64::from(date.year()), date.month() as u32, date.day() as u32)
+    (
+        i64::from(date.year()),
+        date.month() as u32,
+        date.day() as u32,
+    )
 }
 
 #[cfg(test)]

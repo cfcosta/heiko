@@ -198,12 +198,13 @@ struct DiskSaver {
 impl DiskSaver {
     fn start(runtime: &Runtime, dir: PathBuf) -> Self {
         let replica_dir = dir.clone();
-        let replica = CoalescedWriter::start(runtime, move |r: PersistedReplica| {
-            let dir = replica_dir.clone();
-            async move {
-                let _ = r.store_async(&dir).await;
-            }
-        });
+        let replica =
+            CoalescedWriter::start(runtime, move |r: PersistedReplica| {
+                let dir = replica_dir.clone();
+                async move {
+                    let _ = r.store_async(&dir).await;
+                }
+            });
         let outbox = CoalescedWriter::start(runtime, move |o: Outbox| {
             let dir = dir.clone();
             async move {
@@ -993,9 +994,7 @@ fn start_session(
         loop {
             let connected = match first.take() {
                 Some(connection) => Ok(connection),
-                None => {
-                    client::resume(&credentials, replica, last_seq).await
-                }
+                None => client::resume(&credentials, replica, last_seq).await,
             };
             match connected {
                 Ok(mut connection) => {

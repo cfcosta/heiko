@@ -1022,7 +1022,10 @@ fn an_agent_s_servers_start_in_its_sandbox_or_not_at_all() {
         .with_bwrap(Ok("/bin/bwrap".into()));
     let sandbox = with.unattended_repo(&checkout).unwrap().sandbox.unwrap();
     assert_eq!(sandbox.dir, checkout);
-    assert!(with.unattended_repo(Path::new("/src/heiko-agent")).is_none());
+    assert!(
+        with.unattended_repo(Path::new("/src/heiko-agent"))
+            .is_none()
+    );
     let without = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Err("bwrap cannot make a sandbox here".into()));
     let why = without

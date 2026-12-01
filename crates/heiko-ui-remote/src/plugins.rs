@@ -1182,11 +1182,13 @@ impl Workspace {
         let run = params.get("run").and_then(|id| {
             self.runs.iter().find(|run| &*run.id.0 == id.as_str())
         });
-        let Some(Built::Page { tree, framed }) = self.resolve_view(View::Page {
-            plugin: name.to_owned(),
-            page: page.to_owned(),
-            params: params.clone(),
-        }) else {
+        let Some(Built::Page { tree, framed }) =
+            self.resolve_view(View::Page {
+                plugin: name.to_owned(),
+                page: page.to_owned(),
+                params: params.clone(),
+            })
+        else {
             return None;
         };
         let origin = Origin {

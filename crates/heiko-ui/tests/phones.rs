@@ -394,8 +394,8 @@ fn root_digests_for_phones_scopes_views_per_device(cx: &mut TestAppContext) {
     });
 
     desktop.read_with(&desktop_cx, |ws, _| {
-        let roots = ws
-            .root_digests_for_phones(&["phone-a".into(), "phone-b".into()]);
+        let roots =
+            ws.root_digests_for_phones(&["phone-a".into(), "phone-b".into()]);
         assert_eq!(roots.len(), 2);
         let root_a = roots
             .iter()

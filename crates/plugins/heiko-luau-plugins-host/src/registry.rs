@@ -1088,15 +1088,20 @@ impl Registry {
             .load(std::sync::atomic::Ordering::SeqCst)
             == gen_before
         {
-            self.0.state.write().expect("not poisoned").repo_data.insert(
-                repo.to_owned(),
-                (
-                    gen_before,
-                    std::time::Instant::now(),
-                    settings,
-                    result.clone(),
-                ),
-            );
+            self.0
+                .state
+                .write()
+                .expect("not poisoned")
+                .repo_data
+                .insert(
+                    repo.to_owned(),
+                    (
+                        gen_before,
+                        std::time::Instant::now(),
+                        settings,
+                        result.clone(),
+                    ),
+                );
         }
         result
     }
@@ -2086,17 +2091,14 @@ impl Registry {
         let _allowing = self.0.allowing.lock().await;
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
-            let asks =
-                state
-                    .overview
-                    .plugins
-                    .iter()
-                    .find_map(|entry| match &entry.standing {
-                        Standing::Waiting { grown } if entry.name == plugin => {
-                            Some(grown.clone())
-                        }
-                        _ => None,
-                    });
+            let asks = state.overview.plugins.iter().find_map(|entry| {
+                match &entry.standing {
+                    Standing::Waiting { grown } if entry.name == plugin => {
+                        Some(grown.clone())
+                    }
+                    _ => None,
+                }
+            });
             if asks.as_deref().is_some_and(|asks| asks != shown) {
                 anyhow::bail!(
                     "{plugin}'s waiting version asks for more than was shown: \

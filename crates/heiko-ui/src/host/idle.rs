@@ -244,8 +244,10 @@ impl Host {
         let registered = self.registered(&repo).await;
         // The run's own instructions, so it reads the run's prompt cache.
         let agent = {
-            let base =
-                self.base.clone().instructions(registered.instructions(kind));
+            let base = self
+                .base
+                .clone()
+                .instructions(registered.instructions(kind));
             for_model(
                 base,
                 &choice,

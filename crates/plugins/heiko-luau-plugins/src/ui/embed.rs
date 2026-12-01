@@ -205,13 +205,17 @@ fn rewrite_links(node: Node, map_link: &impl Fn(Link) -> Link) -> Node {
     })
 }
 
-fn qualify_own_link(to: Link, plugin: &str, default_repo: Option<&str>) -> Link {
+fn qualify_own_link(
+    to: Link,
+    plugin: &str,
+    default_repo: Option<&str>,
+) -> Link {
     if to.plugin.is_some() {
         return to;
     }
-    let mut link = match default_repo.or_else(|| {
-        to.params.get(REPO_PARAM).map(String::as_str)
-    }) {
+    let mut link = match default_repo
+        .or_else(|| to.params.get(REPO_PARAM).map(String::as_str))
+    {
         Some(repo) => repo_page_link(plugin, &to.page, repo),
         None => app_page_link(plugin, &to.page),
     };

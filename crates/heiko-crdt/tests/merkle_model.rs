@@ -469,7 +469,12 @@ impl OfflineCrdtSyncMachine {
                     }
                 }
                 _ => {
-                    self.host_crdt.closed.set(key, bool_val, self.host_id, stamp);
+                    self.host_crdt.closed.set(
+                        key,
+                        bool_val,
+                        self.host_id,
+                        stamp,
+                    );
                 }
             }
         } else {

@@ -24,12 +24,12 @@ shows of it.
 
 The Luau, under `src/`:
 
-| File               | What it is                                                                     |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `plugin.luau`      | The plugin: the `ask` tool, the panel's actions, `start`, `run_end`, its view  |
-| `lib/ask.luau`     | The limits and their check, whether answers fit, what the model reads, a draft |
-| `lib/panel.luau`   | The panel in the composer's place, and the card                                |
-| `tests/*.luau`     | Its tests: cases, properties and a state machine, against fake runs            |
+| File             | What it is                                                                     |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `plugin.luau`    | The plugin: the `ask` tool, the panel's actions, `start`, `run_end`, its view  |
+| `lib/ask.luau`   | The limits and their check, whether answers fit, what the model reads, a draft |
+| `lib/panel.luau` | The panel in the composer's place, and the card                                |
+| `tests/*.luau`   | Its tests: cases, properties and a state machine, against fake runs            |
 
 ## How it fits
 

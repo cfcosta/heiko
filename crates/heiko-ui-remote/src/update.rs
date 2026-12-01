@@ -231,10 +231,7 @@ pub enum HostUpdate {
         domain: heiko_crdt::sync::Domain,
         #[serde(with = "heiko_crdt::canonical::bytes::vec_of_pairs")]
         entries: Vec<(Vec<u8>, Vec<u8>)>,
-        #[serde(
-            default,
-            with = "heiko_crdt::canonical::bytes::vec_of_vecs"
-        )]
+        #[serde(default, with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
         deleted: Vec<Vec<u8>>,
     },
     /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection.

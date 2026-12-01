@@ -459,12 +459,9 @@ impl Host {
         let loaded = self.load(&scope, settings).await;
         let user_names = self.user_names().await;
         let grants = match self.user_dir.as_deref() {
-            Some(dir) => Some(
-                TokenStore::in_dir(dir)
-                    .grants()
-                    .await
-                    .unwrap_or_default(),
-            ),
+            Some(dir) => {
+                Some(TokenStore::in_dir(dir).grants().await.unwrap_or_default())
+            }
             None => None,
         };
         self.build_servers(

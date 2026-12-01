@@ -369,14 +369,13 @@ impl AgentTool for InferTool {
             );
         };
         // A script asks the run's model: it cannot pick another.
-        let parsed = InferRequest::parse(args).and_then(|request| {
-            match request.model {
+        let parsed =
+            InferRequest::parse(args).and_then(|request| match request.model {
                 Some(_) => Err("infer here asks the run's model; `model` \
                                 is not taken"
                     .to_owned()),
                 None => Ok(request),
-            }
-        });
+            });
         let output_limit =
             parsed.is_ok() && plugin.supports_output_token_limit();
         let (task, context, schema) = match &parsed {
@@ -463,7 +462,8 @@ impl AgentTool for InferTool {
                 let mut attempts = attempts.lock().unwrap().clone();
                 let reservations = reservations.lock().unwrap().clone();
                 for number in reservations {
-                    if !attempts.iter().any(|attempt| attempt.number == number) {
+                    if !attempts.iter().any(|attempt| attempt.number == number)
+                    {
                         attempts.push(Attempt {
                             number,
                             outcome: AttemptOutcome::Interrupted,

@@ -1009,7 +1009,9 @@ impl Heiko {
                 mirror::from_phone(body.into_vec())
             {
                 let delta = event.class_a_stamp().and_then(|(_, d)| d);
-                self.inbox.borrow_mut().push_back((Some(phone), event, delta));
+                self.inbox
+                    .borrow_mut()
+                    .push_back((Some(phone), event, delta));
             }
             self.host_settles();
         }
@@ -1097,7 +1099,8 @@ impl Heiko {
                 ws: &Workspace,
                 point: Point<Cx, Out>,
                 at: &Cx,
-            ) -> Vec<(&'static str, heiko_ui_plugin::wire::WireOut)> {
+            ) -> Vec<(&'static str, heiko_ui_plugin::wire::WireOut)>
+            {
                 ws.contributions_named(point, |_| Some(at))
                     .into_iter()
                     .filter_map(|(plugin, out)| Some((plugin, out.to_wire()?)))

@@ -289,11 +289,15 @@ fn a_repository_server_wins_over_a_shared_one() {
     assert_eq!(own.connections()[0].origin(), Origin::Repo);
     assert!(!Arc::ptr_eq(&own.connections()[0], &first.connections()[0]));
     assert!(
-        runtime.block_on(host.servers(Some(one.path()), &settings)).servers[0]
+        runtime
+            .block_on(host.servers(Some(one.path()), &settings))
+            .servers[0]
             .shared
     );
     assert!(
-        !runtime.block_on(host.servers(Some(two.path()), &settings)).servers[0]
+        !runtime
+            .block_on(host.servers(Some(two.path()), &settings))
+            .servers[0]
             .shared
     );
     runtime.block_on(async move {
@@ -539,7 +543,8 @@ fn unattended_repos_never_use_unsandboxed_shared_stdio_servers(
             Some(user_dir.path().to_owned()),
         )
         .with_unattended(unattended);
-        let plugin = host.plugin(Some(agent.path()), &Settings::default()).await;
+        let plugin =
+            host.plugin(Some(agent.path()), &Settings::default()).await;
         let expected = usize::from(has_user) + usize::from(has_repo);
         assert_eq!(plugin.connections().len(), expected);
         for conn in plugin.connections() {

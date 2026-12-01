@@ -15,20 +15,20 @@ repositories cloned from GitHub. Without one, it opens onboarding to sign in.
 
 The binary's flags:
 
-| Flag              | What it does                                                              |
-| ----------------- | ------------------------------------------------------------------------- |
-| `-h`, `--help`    | Prints usage and exits                                                    |
-| `-V`, `--version` | Prints the `heiko` version and exits                                      |
-| `--model <id>`    | The model; `gpt-6.2-sol` by default                                       |
-| `--prompt <text>` | Starts a run with this task right away                                    |
-| `--demo`          | Replays the scripted session instead of running agents                    |
-| `--finished`      | Opens the demo already done                                               |
-| `--open <screen>` | A demo screen from `heiko_demo::SCREENS`, or `page:<plugin>/<page>`       |
-| `--phone`         | The phone layout in a 390×844 frame                                       |
-| `--frame <w>x<h>` | Lays out at exactly that size, to compare with the designs                |
-| `--steps <n>`     | Stops the demo script after its first `n` updates                         |
-| `--stress <n>`    | Opens the demo with `n` synthetic runs for UI performance profiling       |
-| `--reduce-motion` | No looping motion, and transitions as plain fades                         |
+| Flag              | What it does                                                        |
+| ----------------- | ------------------------------------------------------------------- |
+| `-h`, `--help`    | Prints usage and exits                                              |
+| `-V`, `--version` | Prints the `heiko` version and exits                                |
+| `--model <id>`    | The model; `gpt-6.2-sol` by default                                 |
+| `--prompt <text>` | Starts a run with this task right away                              |
+| `--demo`          | Replays the scripted session instead of running agents              |
+| `--finished`      | Opens the demo already done                                         |
+| `--open <screen>` | A demo screen from `heiko_demo::SCREENS`, or `page:<plugin>/<page>` |
+| `--phone`         | The phone layout in a 390×844 frame                                 |
+| `--frame <w>x<h>` | Lays out at exactly that size, to compare with the designs          |
+| `--steps <n>`     | Stops the demo script after its first `n` updates                   |
+| `--stress <n>`    | Opens the demo with `n` synthetic runs for UI performance profiling |
+| `--reduce-motion` | No looping motion, and transitions as plain fades                   |
 
 With a sign-in, `--open` takes only a plugin's page, such as
 `page:heiko-mcp/servers?repo=` for the MCP servers outside a repository.

@@ -333,8 +333,18 @@ fn a_failed_load_runs_commands_without_it() {
 fn nothing_to_load_changes_nothing() {
     let fixture = Fixture::new();
     let host = fixture.host(None);
-    assert!(fixture.runtime.block_on(host.launcher(&fixture.repo)).is_none());
-    assert!(!fixture.runtime.block_on(host.repo_data(&fixture.repo)).direnv);
+    assert!(
+        fixture
+            .runtime
+            .block_on(host.launcher(&fixture.repo))
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .runtime
+            .block_on(host.repo_data(&fixture.repo))
+            .direnv
+    );
 
     let host = fixture.host(Some(fixture.direnv(&[])));
     let dir = fixture.workspace("plain", None);
@@ -346,8 +356,18 @@ fn nothing_to_load_changes_nothing() {
         &dir,
     );
     assert_eq!(launch, Launch::default());
-    assert!(fixture.runtime.block_on(host.repo_data(&fixture.repo)).direnv);
-    assert!(!fixture.runtime.block_on(host.repo_data(&fixture.repo)).envrc);
+    assert!(
+        fixture
+            .runtime
+            .block_on(host.repo_data(&fixture.repo))
+            .direnv
+    );
+    assert!(
+        !fixture
+            .runtime
+            .block_on(host.repo_data(&fixture.repo))
+            .envrc
+    );
 }
 
 /// heiko's configuration is the person's with the allowed repositories

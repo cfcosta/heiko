@@ -433,13 +433,7 @@ impl Inner {
         };
         let mailbox = self
             .build_mailbox(
-                active,
-                actor,
-                model,
-                replay,
-                failures,
-                last_views,
-                live_turn,
+                active, actor, model, replay, failures, last_views, live_turn,
                 ctx,
             )
             .await?;
@@ -672,7 +666,9 @@ impl Inner {
                     Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
                 })
                 .await
-                .map_err(|error| format!("the plugin's VM stopped: {error}"))??
+                .map_err(|error| {
+                    format!("the plugin's VM stopped: {error}")
+                })??
             }
             None => Mailbox::new(actor, keep),
         };
@@ -738,7 +734,8 @@ impl Inner {
         ctx: &PluginCtx,
         drawn: &mut HashMap<String, String>,
     ) -> Vec<Value> {
-        let last_views = shared.lock().expect("not poisoned").last_views.clone();
+        let last_views =
+            shared.lock().expect("not poisoned").last_views.clone();
         let mut prepared = Vec::with_capacity(actives.len());
         for active in actives {
             let name = active.loaded.declaration.name.clone();
@@ -758,13 +755,14 @@ impl Inner {
                 prepared.push((active, ready, failures));
             }
         }
-        let outcomes = futures_util::future::join_all(
-            prepared.into_iter().map(|(active, ready, failures)| async move {
-                let outcome = ready.run(active, &Hook::View).await;
-                (active, outcome, failures)
-            }),
-        )
-        .await;
+        let outcomes =
+            futures_util::future::join_all(prepared.into_iter().map(
+                |(active, ready, failures)| async move {
+                    let outcome = ready.run(active, &Hook::View).await;
+                    (active, outcome, failures)
+                },
+            ))
+            .await;
         let mut records = Vec::new();
         for (active, outcome, failures) in outcomes {
             let Some(view) = self
@@ -805,7 +803,8 @@ impl Inner {
                 None,
             )
             .await?;
-        let last_views = shared.lock().expect("not poisoned").last_views.clone();
+        let last_views =
+            shared.lock().expect("not poisoned").last_views.clone();
         let outcome = ready.run(active, &Hook::View).await;
         let name = active.loaded.declaration.name.clone();
         let view = self

@@ -420,9 +420,9 @@ impl Stores {
                             .iter()
                             .find(|(_, cell)| {
                                 Arc::strong_count(cell) == 1
-                                    && cell
-                                        .get()
-                                        .is_some_and(|kv| Arc::strong_count(kv) == 1)
+                                    && cell.get().is_some_and(|kv| {
+                                        Arc::strong_count(kv) == 1
+                                    })
                             })
                             .map(|(k, _)| k.clone())
                         {

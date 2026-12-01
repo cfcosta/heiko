@@ -172,14 +172,10 @@ fn yaml_to_lua(
 ) -> mlua::Result<Result<LuaValue, String>> {
     use saphyr::{Scalar, Yaml};
     if depth > MAX_DEPTH {
-        return Ok(Err(format!(
-            "YAML nests deeper than {MAX_DEPTH} levels"
-        )));
+        return Ok(Err(format!("YAML nests deeper than {MAX_DEPTH} levels")));
     }
     let Some(left) = remaining_nodes.checked_sub(1) else {
-        return Ok(Err(format!(
-            "YAML expands to more than {MAX_NODES} nodes"
-        )));
+        return Ok(Err(format!("YAML expands to more than {MAX_NODES} nodes")));
     };
     *remaining_nodes = left;
     Ok(Ok(match value {
@@ -276,9 +272,7 @@ pub fn base64_decode(text: &[u8]) -> Result<Vec<u8>, String> {
 /// Lowercases `text` with Rust's full Unicode `str::to_lowercase`.
 pub fn unicode_lowercase(text: &str) -> Result<String, String> {
     if text.len() > MAX_TEXT_BYTES {
-        return Err(format!(
-            "text exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
+        return Err(format!("text exceeds the {MAX_TEXT_BYTES}-byte limit"));
     }
     Ok(text.to_lowercase())
 }
@@ -287,9 +281,7 @@ pub fn unicode_lowercase(text: &str) -> Result<String, String> {
 /// full Unicode `str::to_lowercase` (including Greek final sigma).
 pub fn unicode_words(text: &str) -> Result<Vec<String>, String> {
     if text.len() > MAX_TEXT_BYTES {
-        return Err(format!(
-            "text exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
+        return Err(format!("text exceeds the {MAX_TEXT_BYTES}-byte limit"));
     }
     let mut found = Vec::new();
     let mut start: Option<usize> = None;
@@ -313,9 +305,7 @@ pub fn unicode_words(text: &str) -> Result<Vec<String>, String> {
 /// Quotes `text` identically to Rust's `format!("{text:?}")`.
 pub fn unicode_debug_quote(text: &str) -> Result<String, String> {
     if text.len() > MAX_TEXT_BYTES {
-        return Err(format!(
-            "text exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
+        return Err(format!("text exceeds the {MAX_TEXT_BYTES}-byte limit"));
     }
     Ok(format!("{text:?}"))
 }
@@ -364,7 +354,8 @@ pub fn rfc3339_format_local(
     unix_secs: i64,
     offset_secs: i32,
 ) -> Result<String, String> {
-    let dt = jiff_utc_datetime(unix_secs.saturating_add(i64::from(offset_secs)))?;
+    let dt =
+        jiff_utc_datetime(unix_secs.saturating_add(i64::from(offset_secs)))?;
     Ok(format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
         dt.year(),
@@ -437,9 +428,8 @@ mod tests {
     use super::*;
 
     fn test_lua() -> Lua {
-        let lua =
-            Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
-                .unwrap();
+        let lua = Lua::new_with(StdLib::ALL_SAFE, mlua::LuaOptions::default())
+            .unwrap();
         crate::install_pure_globals(&lua).unwrap();
         lua
     }

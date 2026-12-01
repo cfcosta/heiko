@@ -846,15 +846,13 @@ fn repos(
         _ => Some(format!("{count} of {} picked", ws.setup.repos.len()).into()),
     };
     let status_row = match &ws.setup.repos_state {
-        crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => {
-            Some(
-                div()
-                    .py(sp(4.))
-                    .typeset(Type::SMALL)
-                    .text_color(t.dim)
-                    .child("Loading repositories from GitHub…"),
-            )
-        }
+        crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => Some(
+            div()
+                .py(sp(4.))
+                .typeset(Type::SMALL)
+                .text_color(t.dim)
+                .child("Loading repositories from GitHub…"),
+        ),
         crate::setup::ReposState::Failed(error) => Some(
             div()
                 .py(sp(4.))
@@ -865,18 +863,16 @@ fn repos(
                     div()
                         .typeset(Type::SMALL)
                         .text_color(t.red)
-                        .child(format!(
-                            "Could not load repositories: {error}"
-                        )),
+                        .child(format!("Could not load repositories: {error}")),
                 )
                 .child(
                     div().flex().child(
                         div()
                             .id("repos-retry")
                             .child(link_action("Try again", t))
-                            .on_click(cx.listener(|ws, _, _, cx| {
-                                ws.retry_repos(cx)
-                            })),
+                            .on_click(
+                                cx.listener(|ws, _, _, cx| ws.retry_repos(cx)),
+                            ),
                     ),
                 ),
         ),
@@ -897,9 +893,9 @@ fn repos(
                     div()
                         .id("repos-retry")
                         .child(link_action("Try again", t))
-                        .on_click(cx.listener(|ws, _, _, cx| {
-                            ws.retry_repos(cx)
-                        })),
+                        .on_click(
+                            cx.listener(|ws, _, _, cx| ws.retry_repos(cx)),
+                        ),
                 ),
         ),
         _ => None,
@@ -984,20 +980,22 @@ fn repos(
                         t,
                     )
                     .when(count == 0, |button| button.opacity(0.5))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        if count > 0 {
-                            ws.clone_selected(cx)
-                        }
-                    })),
+                    .on_click(cx.listener(
+                        move |ws, _, _, cx| {
+                            if count > 0 {
+                                ws.clone_selected(cx)
+                            }
+                        },
+                    )),
                 )
                 .child(
                     div()
                         .id("repos-skip")
                         .debug_selector(|| "repos-skip".to_owned())
                         .child(link_action("Skip for now", t))
-                        .on_click(cx.listener(|ws, _, _, cx| {
-                            ws.skip_repos(cx)
-                        })),
+                        .on_click(
+                            cx.listener(|ws, _, _, cx| ws.skip_repos(cx)),
+                        ),
                 ),
         ))
         .child(
@@ -1263,9 +1261,9 @@ fn ready(
                         .id("setup-ready-skip")
                         .debug_selector(|| "setup-ready-skip".to_owned())
                         .child(link_action("Skip to app", t))
-                        .on_click(cx.listener(|ws, _, _, cx| {
-                            ws.finish_setup(cx)
-                        })),
+                        .on_click(
+                            cx.listener(|ws, _, _, cx| ws.finish_setup(cx)),
+                        ),
                 ),
         ))
 }

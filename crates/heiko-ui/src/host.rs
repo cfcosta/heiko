@@ -1085,8 +1085,10 @@ impl Host {
         // What hangs on the model: its effort. A sub-agent can run on
         // another model than its caller.
         let for_model = {
-            let base =
-                self.base.clone().instructions(registered.instructions(kind));
+            let base = self
+                .base
+                .clone()
+                .instructions(registered.instructions(kind));
             let start = HostRecord {
                 repo: repo.name.clone(),
                 access: Some(self.access_label().to_owned()),
@@ -1957,7 +1959,11 @@ impl Host {
     /// Keeps `event` for the interface until it has the view of the new
     /// chat it is about ([`Host::take_unshown`]): whether it kept it.
     pub fn hold_unshown(&self, event: &RunEvent) -> bool {
-        if self.unshown_count.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        if self
+            .unshown_count
+            .load(std::sync::atomic::Ordering::Acquire)
+            == 0
+        {
             return false;
         }
         let mut unshown = self.unshown.lock().expect("not poisoned");

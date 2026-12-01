@@ -55,7 +55,9 @@ impl Kind {
             "module_select" => Self::Select,
             "module_test" => Self::Test,
             "module_promote" => Self::Promote,
-            _ => unreachable!("only reserved module tool names are constructed"),
+            _ => {
+                unreachable!("only reserved module tool names are constructed")
+            }
         }
     }
 }
@@ -171,9 +173,9 @@ impl ModuleTool {
 fn optional_version(args: &Value) -> Result<Option<&str>, ToolError> {
     args.get("version")
         .map(|value| {
-            value
-                .as_str()
-                .ok_or_else(|| ToolError::from("module version must be a string"))
+            value.as_str().ok_or_else(|| {
+                ToolError::from("module version must be a string")
+            })
         })
         .transpose()
 }

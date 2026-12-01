@@ -409,11 +409,7 @@ impl CredentialStore for GrantCredentials {
     async fn acquire_refresh_guard(
         &self,
     ) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        let lock = self
-            .store
-            .lock("refresh")
-            .await
-            .map_err(store_error)?;
+        let lock = self.store.lock("refresh").await.map_err(store_error)?;
         Ok(Some(CredentialRefreshGuard::new(lock)))
     }
 }

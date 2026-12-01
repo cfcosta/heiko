@@ -121,12 +121,20 @@ confidence-threshold = 0.8
 # deliberate act.
 exceptions = [
   # Build dependency of psm (via pest/jj-lib), permissive Apache-2.0 with LLVM exception.
-  { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
+  { allow = [
+    "Apache-2.0 WITH LLVM-exception",
+  ], crate = "ar_archive_writer" },
   # bzip2's own licence, permissive, for the Rust port of libbz2.
-  { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
+  { allow = [
+    "bzip2-1.0.6",
+  ], crate = "libbz2-rs-sys" },
   # Under gpui, used only by heiko-ui.
-  { allow = ["CC0-1.0"], crate = "hexf-parse" },
-  { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+  { allow = [
+    "CC0-1.0",
+  ], crate = "hexf-parse" },
+  { allow = [
+    "CC0-1.0",
+  ], crate = "tiny-keccak" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,

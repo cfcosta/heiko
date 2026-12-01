@@ -247,12 +247,8 @@ impl Host {
             *workspace.status.borrow() != Status::Unknown
         };
         // Looked at the first time, the run heard as it changed.
-        let status = self
-            .0
-            .look_async(&self.0, repo, dir)
-            .await
-            .borrow()
-            .clone();
+        let status =
+            self.0.look_async(&self.0, repo, dir).await.borrow().clone();
         if known
             && !matches!(
                 status,

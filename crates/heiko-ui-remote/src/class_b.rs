@@ -345,9 +345,8 @@ impl ClassBMerkle {
         executed_intents: &DotContext,
         views_by_device: Vec<(String, BTreeMap<ViewKey, Built>)>,
     ) -> Vec<(String, RootDigest)> {
-        let base =
-            Self::from_synced_owned(synced, &BTreeMap::new())
-                .root_digest(crdt, executed_intents);
+        let base = Self::from_synced_owned(synced, &BTreeMap::new())
+            .root_digest(crdt, executed_intents);
         views_by_device
             .into_iter()
             .map(|(device, views)| {

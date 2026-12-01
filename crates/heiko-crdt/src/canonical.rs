@@ -228,7 +228,10 @@ pub mod bytes {
             v.try_into().map_err(|_| E::invalid_length(v.len(), &self))
         }
 
-        fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<[u8; N], E> {
+        fn visit_byte_buf<E: de::Error>(
+            self,
+            v: Vec<u8>,
+        ) -> Result<[u8; N], E> {
             self.visit_bytes(&v)
         }
 

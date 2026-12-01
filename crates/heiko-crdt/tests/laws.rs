@@ -1315,12 +1315,16 @@ fn cbor_binary_types_encode_as_byte_strings() {
     let replica = ReplicaId::from_bytes([7; 16]);
     let replica_val: ciborium::Value =
         canonical::decode(&canonical::encode(&replica).unwrap()).unwrap();
-    assert!(matches!(replica_val, ciborium::Value::Bytes(ref b) if b.len() == 16));
+    assert!(
+        matches!(replica_val, ciborium::Value::Bytes(ref b) if b.len() == 16)
+    );
 
     let prefix = NibblePrefix(vec![1, 2, 15]);
     let prefix_val: ciborium::Value =
         canonical::decode(&canonical::encode(&prefix).unwrap()).unwrap();
-    assert!(matches!(prefix_val, ciborium::Value::Bytes(ref b) if b == &[1, 2, 15]));
+    assert!(
+        matches!(prefix_val, ciborium::Value::Bytes(ref b) if b == &[1, 2, 15])
+    );
 
     let root = RootDigest {
         crdt_state: [1; 32],
@@ -1351,7 +1355,9 @@ fn cbor_binary_types_encode_as_byte_strings() {
     let buf = ByteBuf::new(vec![0xde, 0xad, 0xbe, 0xef]);
     let buf_val: ciborium::Value =
         canonical::decode(&canonical::encode_wire(&buf).unwrap()).unwrap();
-    assert!(matches!(buf_val, ciborium::Value::Bytes(ref b) if b == &[0xde, 0xad, 0xbe, 0xef]));
+    assert!(
+        matches!(buf_val, ciborium::Value::Bytes(ref b) if b == &[0xde, 0xad, 0xbe, 0xef])
+    );
 
     // Large byte buffers (> ciborium's 4 KiB scratch buffer) must round-trip
     // cleanly via `deserialize_byte_buf`.

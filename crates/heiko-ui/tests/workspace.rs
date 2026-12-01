@@ -965,10 +965,7 @@ fn host_resumes(
     events: &Events,
 ) {
     let Some(WorkspaceEvent::Say {
-        run,
-        text,
-        model,
-        ..
+        run, text, model, ..
     }) = events.borrow().last().cloned()
     else {
         panic!("no message was sent");

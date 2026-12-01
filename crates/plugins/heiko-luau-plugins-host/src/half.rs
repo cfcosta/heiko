@@ -470,7 +470,9 @@ impl HostHalf for LuauPluginsHost {
         );
         services.offer(
             heiko_ui_plugin::services::names::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(host.downgrade()))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(
+                host.downgrade(),
+            ))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
@@ -511,7 +513,9 @@ impl HostHalf for LuauPluginsHost {
         );
         fills.fill(
             &heiko_ui_plugin::agent_policy::AGENT_POLICY,
-            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(host.downgrade()))
+            std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(
+                host.downgrade(),
+            ))
                 as std::sync::Arc<
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,

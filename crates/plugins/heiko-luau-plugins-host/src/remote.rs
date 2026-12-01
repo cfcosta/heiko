@@ -298,7 +298,10 @@ mod tests {
             normalize("https://[::1]:8080/acme/app.git").as_deref(),
             Some("[::1]/acme/app")
         );
-        assert_eq!(normalize("/srv/git/app.git").as_deref(), Some("/srv/git/app"));
+        assert_eq!(
+            normalize("/srv/git/app.git").as_deref(),
+            Some("/srv/git/app")
+        );
         assert_eq!(normalize("   "), None);
     }
 }

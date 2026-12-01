@@ -307,10 +307,7 @@ mod tests {
             ),
             (E::Pair(crate::pairing::PairRequest::Scan), false),
             (E::ResumeCutOff { run: run() }, true),
-            (
-                E::RefreshRepos,
-                true,
-            ),
+            (E::RefreshRepos, true),
             (
                 E::CloneRepos {
                     repos: vec!["owner/name".into()],

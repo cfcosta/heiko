@@ -574,9 +574,10 @@ impl Machine {
     fn on_event(&mut self, event: ServerEvent) {
         match event {
             ServerEvent::NeedSnapshot { conn, .. } => {
-                self.computer
-                    .handle
-                    .snapshot(conn, vec![Payload::encode_wire(&self.log).unwrap()]);
+                self.computer.handle.snapshot(
+                    conn,
+                    vec![Payload::encode_wire(&self.log).unwrap()],
+                );
             }
             ServerEvent::Up { device, body, .. } => {
                 let request: u64 = body.decode().unwrap();

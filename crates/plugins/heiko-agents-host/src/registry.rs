@@ -263,8 +263,13 @@ impl Registry {
 
     /// `name`'s repository, opened once it exists.
     async fn repo(&self, name: &str) -> Option<Arc<dyn Repository>> {
-        if let Some(repo) =
-            self.0.repos.lock().expect("not poisoned").get(name).cloned()
+        if let Some(repo) = self
+            .0
+            .repos
+            .lock()
+            .expect("not poisoned")
+            .get(name)
+            .cloned()
         {
             return Some(repo);
         }
@@ -274,12 +279,7 @@ impl Registry {
             .await
             .ok()?;
         let mut repos = self.0.repos.lock().expect("not poisoned");
-        Some(
-            repos
-                .entry(name.to_owned())
-                .or_insert_with(|| repo)
-                .clone(),
-        )
+        Some(repos.entry(name.to_owned()).or_insert_with(|| repo).clone())
     }
 
     /// Loads and tests `name` at `trunk`, makes it live if it passes,
