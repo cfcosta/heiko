@@ -14,9 +14,12 @@ publish.workspace = true
 test-harness = [
   "gpui/test-support",
   "dep:gpui_wgpu",
+  "dep:heiko-agents-host",
+  "dep:heiko-codemode-host",
   "dep:heiko-plugins",
   "dep:heiko-sqlite",
   "dep:heiko-ui-tree",
+  "dep:heiko-vcs-host",
 ]
 
 [dependencies]
@@ -27,9 +30,12 @@ gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.7", features = [
   "test-support",
   "font-kit",
 ], optional = true }
+heiko-agents-host = { workspace = true, optional = true }
+heiko-codemode-host = { workspace = true, optional = true }
 heiko-plugins = { workspace = true, optional = true }
 heiko-sqlite = { workspace = true, optional = true }
 heiko-ui-tree = { workspace = true, optional = true }
+heiko-vcs-host = { workspace = true, optional = true }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "time"] }

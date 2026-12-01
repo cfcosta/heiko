@@ -1476,7 +1476,9 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 };
                 later(vec![(400, Answer::Host(code))], cx)
             }
-            other => eprintln!("heiko-ui: {other:?}"),
+            other => {
+                let _ = other;
+            }
         }
     })
     .detach();

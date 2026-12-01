@@ -254,7 +254,12 @@ fn main() -> ExitCode {
             Err(Wrong::Failed(error)) => fail(&error),
         },
         command => loop {
-            let packages = match packages::chosen(&asked.folders, &here) {
+            let loaded = if command == "test" {
+                packages::chosen_for_test(&asked.folders, &here)
+            } else {
+                packages::chosen(&asked.folders, &here)
+            };
+            let packages = match loaded {
                 Ok(packages) => packages,
                 // Watching, a package half-saved is waited out.
                 Err(error) if asked.watch && command == "test" => {

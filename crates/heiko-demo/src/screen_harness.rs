@@ -49,13 +49,16 @@ fn ensure_plugins_installed() {
             heiko_ui_remote::plugins::install(
                 heiko_plugins::plugins()
                     .host(heiko_tools_host::ToolsHost)
+                    .host(heiko_vcs_host::VcsHost)
                     .host(heiko_direnv::DirenvHost)
                     .host(heiko_mcp_host::McpHost)
                     .host(heiko_phones::PhonesHost)
                     .host(heiko_decide::DecideHost)
                     .host(heiko_sqlite::SqliteHost)
                     .host(heiko_chatgpt::ChatGptHost)
-                    .host(heiko_luau_plugins_host::LuauPluginsHost),
+                    .host(heiko_luau_plugins_host::LuauPluginsHost)
+                    .host(heiko_codemode_host::CodemodeHost)
+                    .host(heiko_agents_host::AgentsHost),
             );
         }
         let _ = heiko_luau_plugins_host::built_in::load_at_start();

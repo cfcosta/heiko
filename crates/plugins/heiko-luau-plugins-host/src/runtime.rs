@@ -65,6 +65,11 @@ impl Files {
     /// `tests/ui/`) as a synthetic test suite. Returns `Ok(None)` if the
     /// folder has no `.luau` files directly inside it.
     pub fn read_suite(folder: &Path) -> Result<Option<Self>, String> {
+        let name = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("suite")
+            .to_owned();
         let entries = std::fs::read_dir(folder).map_err(|error| {
             format!("cannot read {}: {error}", folder.display())
         })?;
@@ -84,17 +89,13 @@ impl Files {
                     std::fs::read_to_string(&path).map_err(|error| {
                         format!("cannot read {}: {error}", path.display())
                     })?;
-                tests.insert(stem, source);
+                tests.insert(format!("{name}/{stem}"), source);
             }
         }
         if tests.is_empty() {
             return Ok(None);
         }
-        let name = folder
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("suite");
-        let mut files = Self::named(name);
+        let mut files = Self::named(&name);
         files.source = "return {}".to_owned();
         files.tests = tests;
         Ok(Some(files))

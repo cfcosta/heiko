@@ -49,6 +49,31 @@ pub fn chosen(
         .collect()
 }
 
+/// Like [`chosen`], plus root-level UI test suites (`tests/ui/`) when running
+/// `heiko-plugin test` with no explicit folders outside a plugin directory.
+pub fn chosen_for_test(
+    folders: &[PathBuf],
+    here: &Path,
+) -> Result<Vec<Package>, String> {
+    let mut pkgs = chosen(folders, here)?;
+    if folders.is_empty()
+        && !here.join(MANIFEST).is_file()
+        && let Ok(dir) = packages::find()
+        && let Some(root) = dir.parent()
+    {
+        let ui_tests = root.join("tests").join("ui");
+        if ui_tests.is_dir()
+            && let Some(files) = Files::read_suite(&ui_tests)?
+        {
+            pkgs.push(Package {
+                folder: ui_tests,
+                files,
+            });
+        }
+    }
+    Ok(pkgs)
+}
+
 /// The package at `folder`, or a plain folder of `*.luau` test files (such
 /// as `tests/ui/`). It blocks.
 pub fn read(folder: &Path) -> Result<Files, String> {
