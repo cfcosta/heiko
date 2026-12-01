@@ -716,8 +716,8 @@ fn show_unsent(
 }
 
 /// What the phone sends the computer of `up`.
-pub fn to_computer(up: &PhoneUp) -> Option<serde_json::Value> {
-    serde_json::to_value(up)
+pub fn to_computer(up: &PhoneUp) -> Option<heiko_remote::Payload> {
+    heiko_remote::Payload::encode_wire(up)
         .inspect_err(|error| {
             eprintln!("heiko: cannot send to the computer: {error}")
         })
@@ -735,7 +735,7 @@ pub fn updates(down: Down) -> Vec<HostUpdate> {
     bodies
         .into_iter()
         .filter_map(|body| {
-            serde_json::from_value::<HostUpdate>(body)
+            body.decode::<HostUpdate>()
                 .inspect_err(|error| {
                     eprintln!(
                         "heiko: the computer sent what this phone cannot read: \
@@ -1000,18 +1000,32 @@ fn start_session(
                         computer.clone(),
                         connection.executed().clone(),
                     ));
-                    while let Ok(Some(down)) = connection.recv().await {
-                        if let Down::Ack { up } = down {
-                            news.send(News::Taken(up));
-                            continue;
-                        }
-                        let cursor =
-                            down.seq().map(|seq| connection.cursor(seq));
-                        for update in updates(down) {
-                            news.send(News::Apply(update));
-                        }
-                        if let Some(cursor) = cursor {
-                            last_seq = Some(cursor);
+                    loop {
+                        match connection.recv().await {
+                            Ok(Some(Down::Ack { up })) => {
+                                news.send(News::Taken(up));
+                            }
+                            Ok(Some(down)) => {
+                                let cursor = down
+                                    .seq()
+                                    .map(|seq| connection.cursor(seq));
+                                for update in updates(down) {
+                                    news.send(News::Apply(update));
+                                }
+                                if let Some(cursor) = cursor {
+                                    last_seq = Some(cursor);
+                                }
+                            }
+                            Ok(None) => break,
+                            Err(error) => {
+                                if matches!(error, ClientError::Cbor(_)) {
+                                    eprintln!(
+                                        "heiko: wire decode error from \
+                                         computer: {error}"
+                                    );
+                                }
+                                break;
+                            }
                         }
                     }
                     news.send(News::Disconnected);

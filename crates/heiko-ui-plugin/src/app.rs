@@ -7,13 +7,11 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
-
-/// One body for phones: what the window applied, or an answer to a
-/// phone's request.
-#[derive(Debug, Clone, PartialEq)]
+/// One pre-encoded binary CBOR body for phones: what the window applied, or
+/// an answer to a phone's request.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feed {
-    pub body: Value,
+    pub body: Vec<u8>,
     /// An answer, which a phone that missed it asks again: sent to the
     /// phones there now, unnumbered and not kept.
     pub transient: bool,
@@ -28,7 +26,7 @@ pub type Sink = Arc<dyn Fn(Feed) + Send + Sync>;
 
 /// Hands a phone that needs everything what the window shows, as of the
 /// last body sent to the sink.
-pub type Reply = Box<dyn FnOnce(Vec<Value>) + Send>;
+pub type Reply = Box<dyn FnOnce(Vec<Vec<u8>>) + Send>;
 
 /// What came of what a phone sent ([`App::up`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,8 +47,8 @@ pub trait App: Send + Sync {
     /// that nothing sent to the sink falls between them.
     fn snapshot(&self, reply: Reply);
 
-    /// What the phone `device` sent.
-    fn up(&self, device: &str, body: Value) -> Up;
+    /// What the phone `device` sent (raw binary CBOR bytes).
+    fn up(&self, device: &str, body: Vec<u8>) -> Up;
 
     /// The phone `device` left: nothing is built for it any more.
     fn left(&self, device: &str);

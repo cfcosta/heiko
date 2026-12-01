@@ -26,14 +26,24 @@ use tokio_rustls::{
 };
 use tokio_tungstenite::{
     WebSocketStream,
-    client_async,
+    client_async_with_config,
     tungstenite::{self, Message},
 };
 
 use crate::{
     pairing::{Address, Fingerprint, PairingSecret},
     tls::{Pinned, SERVER_NAME},
-    wire::{self, Answer, Down, FeedCursor, Hello, Refusal, Up, VERSION},
+    wire::{
+        self,
+        Answer,
+        Down,
+        FeedCursor,
+        Hello,
+        Refusal,
+        Up,
+        VERSION,
+        ws_config,
+    },
 };
 
 /// How long reaching a computer may take.
@@ -210,7 +220,11 @@ async fn open(
     let stream = tls(address, &Pinned::expecting(fingerprint)).await?;
     let (socket, _) = timeout(
         CONNECT,
-        client_async(format!("wss://{SERVER_NAME}/"), stream),
+        client_async_with_config(
+            format!("wss://{SERVER_NAME}/"),
+            stream,
+            Some(ws_config()),
+        ),
     )
     .await
     .map_err(|_| ClientError::Timeout {

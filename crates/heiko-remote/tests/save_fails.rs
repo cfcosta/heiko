@@ -28,6 +28,7 @@ use heiko_remote::{
     Address,
     Down,
     FeedCursor,
+    Payload,
     ReplicaId,
     Server,
     ServerConfig,
@@ -38,8 +39,11 @@ use heiko_remote::{
     devices,
     outbox::Outbox,
 };
-use serde_json::json;
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
+
+fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
+    Payload::encode_wire(v).unwrap()
+}
 
 /// How long an answer may take before the test says none came.
 const QUIET: Duration = Duration::from_millis(100);
@@ -86,10 +90,10 @@ impl World {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 ServerEvent::NeedSnapshot { conn, .. } => {
-                    self.handle.snapshot(conn, vec![json!("everything")]);
+                    self.handle.snapshot(conn, vec![p("everything")]);
                 }
                 ServerEvent::Up { body, .. } => {
-                    let id = body.as_u64().expect("a request's number");
+                    let id: u64 = body.decode().expect("a request's number");
                     *self.taken.entry(id).or_default() += 1;
                 }
                 ServerEvent::DevicesChanged(_) | ServerEvent::Left { .. } => {}
@@ -167,7 +171,7 @@ async fn run(steps: Vec<Step>) {
     loop {
         let event = timeout(WAIT, events.recv()).await.unwrap().unwrap();
         if let ServerEvent::NeedSnapshot { conn, .. } = event {
-            handle.snapshot(conn, vec![json!("everything")]);
+            handle.snapshot(conn, vec![p("everything")]);
             break;
         }
     }
@@ -188,7 +192,7 @@ async fn run(steps: Vec<Step>) {
             Step::Free => full = false,
             Step::Ask => {
                 world.made += 1;
-                let up = world.outbox.push(json!(world.made));
+                let up = world.outbox.push(p(&world.made));
                 if let Some(phone) = &world.phone {
                     phone.sender().send(up).unwrap();
                 }

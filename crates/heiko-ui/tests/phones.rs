@@ -212,9 +212,14 @@ fn a_computer_only_plugin_s_data_and_views_stay_on_the_computer() {
         heiko_ui_plugin::PluginValue::from_json(serde_json::json!({})),
     );
     let sent = mirror::to_phones(&HostUpdate::catalog(catalog)).unwrap();
-    let data = &sent["Catalog"]["plugin_data"];
-    assert!(data.get(heiko_chatgpt::NAME).is_none(), "{data}");
-    assert!(data.get(heiko_luau_plugins::NAME).is_some(), "{data}");
+    let HostUpdate::Catalog(sent_catalog) =
+        heiko_crdt::canonical::decode::<HostUpdate>(&sent).unwrap()
+    else {
+        panic!("expected HostUpdate::Catalog");
+    };
+    let data = &sent_catalog.plugin_data;
+    assert!(!data.contains_key(heiko_chatgpt::NAME), "{data:?}");
+    assert!(data.contains_key(heiko_luau_plugins::NAME), "{data:?}");
 
     let layout = Layout::default();
     let page = ViewKey {
@@ -310,4 +315,59 @@ fn listening_on_another_address_after_a_failed_start_listens(
     assert_eq!(listening.host, "127.0.0.2");
     assert_eq!(phones.error(), None);
     drop(taken);
+}
+
+#[test]
+fn demo_snapshot_and_crdt_roundtrip_as_native_binary_cbor() {
+    let mut synced = heiko_ui_remote::workspace::Synced {
+        runs: demo::history(),
+        ..Default::default()
+    };
+    let replica = heiko_crdt::ReplicaId::from_bytes([9; 16]);
+    let stamp = heiko_crdt::Hlc::new(42, 0, replica);
+    synced.crdt.set_closed(
+        &heiko_agent::tool::RunId("r1".into()),
+        true,
+        replica,
+        stamp,
+    );
+
+    let update = HostUpdate::Snapshot(Box::new(synced.clone()));
+    let bytes = mirror::to_phones(&update).unwrap();
+    let decoded: HostUpdate = heiko_crdt::canonical::decode(&bytes).unwrap();
+    let HostUpdate::Snapshot(got) = decoded else {
+        panic!("expected Snapshot");
+    };
+    assert_eq!(got.runs, synced.runs);
+    assert_eq!(got.crdt, synced.crdt);
+
+    // Verify `ClassADelta` encodes `ClassAState` as a native CBOR map, NOT a
+    // base64url JSON string (CBOR major type 5 = 0xa0..=0xbf after key).
+    let delta_bytes =
+        mirror::to_phones(&HostUpdate::ClassADelta(Box::new(synced.crdt)))
+            .unwrap();
+    let key = b"ClassADelta";
+    let pos = delta_bytes
+        .windows(key.len())
+        .position(|w| w == key)
+        .expect("ClassADelta variant key in CBOR");
+    let value_header = delta_bytes[pos + key.len()];
+    assert_eq!(
+        value_header >> 5,
+        5,
+        "ClassAState must serialize as native CBOR map (major 5), not a \
+         base64 string (major 3): header=0x{value_header:02x}"
+    );
+
+    // Verify `MerklePut` encodes leaf keys and canonical CBOR blobs as CBOR
+    // byte strings (`bstr`), not integer arrays.
+    let put = HostUpdate::MerklePut {
+        domain: heiko_crdt::sync::Domain::Runs,
+        entries: vec![(b"r1".to_vec(), vec![0xca, 0xfe])],
+        deleted: vec![b"r2".to_vec()],
+    };
+    let put_bytes = mirror::to_phones(&put).unwrap();
+    let put_decoded: HostUpdate =
+        heiko_crdt::canonical::decode(&put_bytes).unwrap();
+    assert_eq!(put_decoded, put);
 }

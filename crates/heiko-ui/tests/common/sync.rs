@@ -279,7 +279,7 @@ pub struct Link {
     pub taken: Option<u64>,
     /// The last request the computer took from it, as it came: what a
     /// network that repeats would bring again.
-    pub last_taken: Option<(u64, Value)>,
+    pub last_taken: Option<(u64, heiko_remote::Payload)>,
     /// The last message's cursor it applied.
     pub last: Option<FeedCursor>,
     /// It needs a snapshot the computer has not sent.
@@ -313,7 +313,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    pub fn broadcast(&mut self, body: Value) {
+    pub fn broadcast(&mut self, body: heiko_remote::Payload) {
         let (down, to) = self.feed.broadcast(body);
         for link in &mut self.links {
             if link.conn.is_some_and(|conn| to.contains(&conn)) {
@@ -759,8 +759,8 @@ impl Net {
     }
 
     /// The computer takes what a phone sent, as the mirror does.
-    pub fn take(&mut self, body: Value) {
-        match mirror::from_phone(body) {
+    pub fn take(&mut self, body: heiko_remote::Payload) {
+        match mirror::from_phone(body.into_vec()) {
             Some(PhoneUp::Event(event)) => {
                 let computer = &mut self.computer;
                 computer
@@ -777,10 +777,13 @@ impl Net {
 
     /// The computer sends the snapshot `phone` waits for.
     pub fn send_snapshot(&mut self, phone: usize) {
-        let bodies = self
+        let bodies: Vec<heiko_remote::Payload> = self
             .computer
             .workspace
-            .read_with(&self.computer.cx, |ws, _| mirror::snapshot(ws));
+            .read_with(&self.computer.cx, |ws, _| mirror::snapshot(ws))
+            .into_iter()
+            .map(heiko_remote::Payload::new)
+            .collect();
         let mut wire = self.wire.borrow_mut();
         let conn = wire.links[phone].conn.unwrap();
         let down = wire.feed.snapshot(conn, bodies).unwrap();
@@ -915,7 +918,8 @@ fn computer(
         workspace.update(cx, |ws, _| ws.set_mirrored(true));
         cx.subscribe(&workspace, move |_, update, _| {
             if let Some(body) = mirror::to_phones(update) {
-                out.borrow_mut().broadcast(body);
+                out.borrow_mut()
+                    .broadcast(heiko_remote::Payload::new(body));
             }
         })
         .detach();

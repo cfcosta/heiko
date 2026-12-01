@@ -16,9 +16,8 @@ use heiko_crdt::{
     dot::{Dot, DotContext, ReplicaId},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::wire::Up;
+use crate::wire::{Payload, Up};
 
 /// File name of the persisted outbox + stable replica identity on a phone.
 pub const OUTBOX_FILE: &str = "outbox.cbor";
@@ -31,7 +30,7 @@ fn format_version() -> u32 {
 
 /// The phone's stable identity and requests the computer has not said it
 /// took.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outbox {
     #[serde(default = "format_version")]
     version: u32,
@@ -41,7 +40,7 @@ pub struct Outbox {
     target_host: Option<ReplicaId>,
     /// The last request's number (`0` before any request was made).
     last: u64,
-    pending: VecDeque<(u64, Value)>,
+    pending: VecDeque<(u64, Payload)>,
 }
 
 impl Outbox {
@@ -137,7 +136,7 @@ impl Outbox {
 
     /// Numbers `body` monotonically and keeps it; returns it, to send now
     /// if connected.
-    pub fn push(&mut self, body: Value) -> Up {
+    pub fn push(&mut self, body: Payload) -> Up {
         self.last = self.last.checked_add(1).expect("outbox counter overflow");
         self.pending.push_back((self.last, body.clone()));
         Up::Up {
@@ -182,9 +181,11 @@ impl Outbox {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+
+    fn p(s: &str) -> Payload {
+        Payload::encode_wire(s).unwrap()
+    }
 
     #[test]
     fn durable_outbox_persists_replica_and_pending_across_restarts() {
@@ -196,17 +197,17 @@ mod tests {
         let replica = outbox.replica();
         assert!(!outbox.bind_host(host_a));
         assert_eq!(
-            outbox.push(json!("one")),
+            outbox.push(p("one")),
             Up::Up {
                 id: 1,
-                body: json!("one")
+                body: p("one")
             }
         );
         assert_eq!(
-            outbox.push(json!("two")),
+            outbox.push(p("two")),
             Up::Up {
                 id: 2,
-                body: json!("two")
+                body: p("two")
             }
         );
         outbox.store(dir.path()).unwrap();
@@ -230,7 +231,7 @@ mod tests {
             reloaded.pending().collect::<Vec<_>>(),
             vec![Up::Up {
                 id: 2,
-                body: json!("two")
+                body: p("two")
             }]
         );
 
@@ -238,10 +239,10 @@ mod tests {
         assert!(reloaded.bind_host(host_b));
         assert!(reloaded.is_empty());
         assert_eq!(
-            reloaded.push(json!("three")),
+            reloaded.push(p("three")),
             Up::Up {
                 id: 3,
-                body: json!("three")
+                body: p("three")
             }
         );
     }

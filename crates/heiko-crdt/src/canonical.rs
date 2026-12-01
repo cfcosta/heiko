@@ -100,7 +100,7 @@ pub mod bytes {
         Deserializer,
         Serialize,
         Serializer,
-        de::{self, SeqAccess, Visitor},
+        de::{self, DeserializeOwned, SeqAccess, Visitor},
         ser::SerializeSeq,
     };
 
@@ -130,6 +130,21 @@ pub mod bytes {
 
         pub fn is_empty(&self) -> bool {
             self.0.is_empty()
+        }
+
+        /// Encodes `value` directly into a binary CBOR [`ByteBuf`] using
+        /// [`super::encode_wire`].
+        pub fn encode_wire<T: Serialize + ?Sized>(
+            value: &T,
+        ) -> Result<Self, super::CanonicalError> {
+            super::encode_wire(value).map(Self)
+        }
+
+        /// Decodes this buffer as binary CBOR using [`super::decode`].
+        pub fn decode<T: DeserializeOwned>(
+            &self,
+        ) -> Result<T, super::CanonicalError> {
+            super::decode(&self.0)
         }
     }
 
@@ -213,6 +228,10 @@ pub mod bytes {
             v.try_into().map_err(|_| E::invalid_length(v.len(), &self))
         }
 
+        fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<[u8; N], E> {
+            self.visit_bytes(&v)
+        }
+
         fn visit_seq<A: SeqAccess<'de>>(
             self,
             mut seq: A,
@@ -247,7 +266,7 @@ pub mod bytes {
         if deserializer.is_human_readable() {
             deserializer.deserialize_seq(FixedBytesVisitor::<N>)
         } else {
-            deserializer.deserialize_bytes(FixedBytesVisitor::<N>)
+            deserializer.deserialize_byte_buf(FixedBytesVisitor::<N>)
         }
     }
 
@@ -272,7 +291,7 @@ pub mod bytes {
             if deserializer.is_human_readable() {
                 deserializer.deserialize_seq(BytesVisitor)
             } else {
-                deserializer.deserialize_bytes(BytesVisitor)
+                deserializer.deserialize_byte_buf(BytesVisitor)
             }
         }
     }

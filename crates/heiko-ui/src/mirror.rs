@@ -10,11 +10,11 @@ use std::{
 };
 
 use gpui::Entity;
+use heiko_crdt::canonical;
 use heiko_ui_plugin::{
     app::{App, Feed, Reply, Sink, Up},
     wire::ViewKey,
 };
-use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::{
@@ -82,7 +82,7 @@ impl App for Mirror {
         self.ask(Ask::Snapshot(reply));
     }
 
-    fn up(&self, device: &str, body: Value) -> Up {
+    fn up(&self, device: &str, body: Vec<u8>) -> Up {
         let device = device.to_owned();
         match from_phone(body) {
             // The plugins' views a phone draws, built here for it, and
@@ -352,7 +352,7 @@ fn refresh_views(
 /// What phones are sent of `update`: all but onboarding, which stays
 /// on the computer, and what plugins only the computer may reach keep
 /// (`HostUpdate::for_phones`).
-pub fn to_phones(update: &HostUpdate) -> Option<Value> {
+pub fn to_phones(update: &HostUpdate) -> Option<Vec<u8>> {
     if matches!(update, HostUpdate::Setup(_)) {
         return None;
     }
@@ -361,11 +361,11 @@ pub fn to_phones(update: &HostUpdate) -> Option<Value> {
 
 /// Owned counterpart to [`to_phones`], avoiding an extra clone when the caller
 /// already holds an owned [`HostUpdate`] (such as `snapshot`).
-pub fn to_phones_owned(update: HostUpdate) -> Option<Value> {
+pub fn to_phones_owned(update: HostUpdate) -> Option<Vec<u8>> {
     if matches!(update, HostUpdate::Setup(_)) {
         return None;
     }
-    serde_json::to_value(update.for_phones()?)
+    canonical::encode_wire(&update.for_phones()?)
         .inspect_err(|error| {
             eprintln!("heiko-ui: cannot send an update: {error}")
         })
@@ -390,12 +390,12 @@ pub fn transient(update: &HostUpdate) -> bool {
 }
 
 /// What a phone that needs everything is sent: what `workspace` shows.
-pub fn snapshot(workspace: &Workspace) -> Vec<Value> {
+pub fn snapshot(workspace: &Workspace) -> Vec<Vec<u8>> {
     to_phones_owned(workspace.snapshot()).into_iter().collect()
 }
 
 /// What a phone sent, if it is something a phone may ask.
-pub fn from_phone(body: Value) -> Option<PhoneUp> {
+pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
     let blocked = |event: &WorkspaceEvent| {
         !event.from_phone()
             || matches!(
@@ -409,7 +409,7 @@ pub fn from_phone(body: Value) -> Option<PhoneUp> {
                         })
             )
     };
-    match serde_json::from_value::<PhoneUp>(body) {
+    match canonical::decode::<PhoneUp>(&body) {
         Ok(PhoneUp::Event(ref event)) if blocked(event) => None,
         Ok(up) => Some(up),
         Err(error) => {

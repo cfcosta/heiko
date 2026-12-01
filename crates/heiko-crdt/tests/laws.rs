@@ -1352,4 +1352,10 @@ fn cbor_binary_types_encode_as_byte_strings() {
     let buf_val: ciborium::Value =
         canonical::decode(&canonical::encode_wire(&buf).unwrap()).unwrap();
     assert!(matches!(buf_val, ciborium::Value::Bytes(ref b) if b == &[0xde, 0xad, 0xbe, 0xef]));
+
+    // Large byte buffers (> ciborium's 4 KiB scratch buffer) must round-trip
+    // cleanly via `deserialize_byte_buf`.
+    let large = ByteBuf::new((0..=255u8).cycle().take(65_536).collect());
+    let encoded_large = canonical::encode_wire(&large).unwrap();
+    assert_eq!(canonical::decode::<ByteBuf>(&encoded_large).unwrap(), large);
 }

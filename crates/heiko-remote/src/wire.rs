@@ -1,21 +1,34 @@
-//! What crosses the socket: RFC 8949 §4.2.1 canonical binary CBOR frames
-//! (ADR 0072, protocol v4).
+//! What crosses the socket: binary CBOR frames (ADR 0072, protocol v4).
 //!
 //! A phone opens with [`Hello`]; the host answers with an [`Answer`].
 //! From then on the host sends [`Down`] frames and the phone [`Up`]
-//! ones. The bodies are the app's own values; this crate does not look
-//! into them.
+//! ones. The bodies are opaque CBOR byte strings ([`Payload`]); this crate
+//! does not decode or look into them.
 
 use heiko_crdt::{
-    canonical::{self, CanonicalError},
+    canonical::{self, CanonicalError, bytes::ByteBuf},
     dot::{DotContext, ReplicaId},
     sync::PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 /// The protocol's version. A host refuses a phone that speaks another.
 pub const VERSION: u32 = PROTOCOL_VERSION;
+
+/// Maximum inbound WebSocket frame/message size (16 MiB), enforced symmetrically
+/// by both server and client.
+pub(crate) const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
+
+pub(crate) fn ws_config() -> WebSocketConfig {
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_WS_MESSAGE);
+    cfg.max_frame_size = Some(MAX_WS_MESSAGE);
+    cfg
+}
+
+/// Opaque binary CBOR payload carried inside [`Down`] and [`Up`] frames.
+pub type Payload = ByteBuf;
 
 /// Position in one host run's [`Feed`](crate::feed::Feed): the run's unique
 /// id paired with the last message number applied.
@@ -103,16 +116,16 @@ pub enum Refusal {
 }
 
 /// Host to phone.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Down {
     /// Everything the phone needs, as of message `seq`.
     Snapshot {
         seq: u64,
-        bodies: Vec<Value>,
+        bodies: Vec<Payload>,
     },
     Message {
         seq: u64,
-        body: Value,
+        body: Payload,
     },
     /// The host took request `up` of this phone ([`crate::outbox`]). Not
     /// numbered: it is for this phone alone.
@@ -123,7 +136,7 @@ pub enum Down {
     /// kept for one that comes back: an answer to a request, such as an
     /// image's bytes, that a phone asks again when it needs it.
     Transient {
-        body: Value,
+        body: Payload,
     },
 }
 
@@ -145,10 +158,10 @@ impl Down {
 /// `phones.cbor`), or an ephemeral read-only RPC (`AskViews`, `DropViews`,
 /// `Picture`, `PluginFetch`, `MerkleProbe`, `MerkleFetch`) that bypasses
 /// `Outbox` and `phones.cbor` `fsync`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Up {
-    Up { id: u64, body: Value },
-    Ephemeral { body: Value },
+    Up { id: u64, body: Payload },
+    Ephemeral { body: Payload },
 }
 
 impl Up {
@@ -159,25 +172,25 @@ impl Up {
         }
     }
 
-    pub fn body(&self) -> &Value {
+    pub fn body(&self) -> &Payload {
         match self {
             Self::Up { body, .. } | Self::Ephemeral { body } => body,
         }
     }
 
-    pub fn into_body(self) -> Value {
+    pub fn into_body(self) -> Payload {
         match self {
             Self::Up { body, .. } | Self::Ephemeral { body } => body,
         }
     }
 }
 
-/// Encodes a wire frame into canonical binary CBOR (RFC 8949 §4.2.1).
+/// Encodes a wire frame directly into binary CBOR (no intermediate DOM).
 pub fn encode<T: Serialize>(frame: &T) -> Result<Vec<u8>, CanonicalError> {
-    canonical::encode(frame)
+    canonical::encode_wire(frame)
 }
 
-/// Decodes a canonical binary CBOR wire frame.
+/// Decodes a binary CBOR wire frame, rejecting trailing bytes.
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
     canonical::decode(bytes)
 }
@@ -185,12 +198,11 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
 #[cfg(test)]
 mod tests {
     use heiko_crdt::dot::Dot;
-    use serde_json::json;
 
     use super::*;
 
     #[test]
-    fn frames_roundtrip_as_canonical_cbor() {
+    fn frames_roundtrip_as_binary_cbor() {
         let replica = ReplicaId::from_bytes([1; 16]);
         let host_id = ReplicaId::from_bytes([2; 16]);
         let feed = ReplicaId::from_bytes([3; 16]);
@@ -231,7 +243,7 @@ mod tests {
 
         let down = Down::Message {
             seq: 9,
-            body: json!({"b": 2, "a": 1}),
+            body: Payload::encode_wire(&("a", 1u64)).unwrap(),
         };
         assert_eq!(down.seq(), Some(9));
         assert_eq!(decode::<Down>(&encode(&down).unwrap()).unwrap(), down);
@@ -239,7 +251,7 @@ mod tests {
 
         let up = Up::Up {
             id: 4,
-            body: json!("go"),
+            body: Payload::encode_wire("go").unwrap(),
         };
         assert_eq!(decode::<Up>(&encode(&up).unwrap()).unwrap(), up);
     }

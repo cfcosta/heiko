@@ -15,6 +15,7 @@ use heiko_remote::{
     Device,
     Fingerprint,
     PairingCode,
+    Payload,
     Server,
     ServerConfig,
     ServerEvent,
@@ -371,13 +372,14 @@ impl Phones {
         // What the window applies goes to every phone; an answer to a
         // request goes to the phones there now, unnumbered and not kept.
         self.inner.window.mirror(Some(Arc::new(move |feed: Feed| {
+            let body = Payload::new(feed.body);
             if feed.transient {
                 match feed.target {
-                    Some(device) => sink.send_transient(&device, feed.body),
-                    None => sink.broadcast_transient(feed.body),
+                    Some(device) => sink.send_transient(&device, body),
+                    None => sink.broadcast_transient(body),
                 }
             } else {
-                sink.broadcast(feed.body);
+                sink.broadcast(body);
             }
         })));
     }
@@ -407,11 +409,16 @@ impl Phones {
             ServerEvent::NeedSnapshot { conn, .. } => {
                 let server = server.clone();
                 window.snapshot(Box::new(move |bodies| {
-                    server.snapshot(conn, bodies)
+                    server.snapshot(
+                        conn,
+                        bodies.into_iter().map(Payload::new).collect(),
+                    )
                 }));
             }
             ServerEvent::Up { device, body, .. } => {
-                if let Up::Renamed(name) = window.up(&device.id, body) {
+                if let Up::Renamed(name) =
+                    window.up(&device.id, body.into_vec())
+                {
                     let server = server.clone();
                     self.inner.runtime.spawn(async move {
                         if let Err(error) =

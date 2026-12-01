@@ -10,10 +10,14 @@ use hegel::{Generator, TestCase, generators as gs};
 use heiko_remote::{
     Down,
     FeedCursor,
+    Payload,
     ReplicaId,
     feed::{Feed, Joined},
 };
-use serde_json::{Value, json};
+
+fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
+    Payload::encode_wire(v).unwrap()
+}
 
 /// Numbers start here, as they start from the clock on a computer.
 const FIRST: u64 = 1_000;
@@ -57,19 +61,19 @@ impl Machine {
                     phone.last.map(|last| last + 1),
                     "a message out of order, repeated, or after a gap"
                 );
-                phone.seen.push(body.as_i64().unwrap());
+                phone.seen.push(body.decode::<i64>().unwrap());
                 phone.last = Some(seq);
             }
             Down::Snapshot { seq, bodies } => {
-                let [log]: [Value; 1] = bodies.try_into().unwrap();
-                phone.seen = serde_json::from_value(log).unwrap();
+                let [log]: [Payload; 1] = bodies.try_into().unwrap();
+                phone.seen = log.decode().unwrap();
                 phone.last = Some(seq);
             }
             Down::Ack { .. } => unreachable!("the feed answers no request"),
             // Not part of the log: it takes no number, and a phone that
             // was away never gets it.
             Down::Transient { body } => {
-                assert_eq!(body, json!("transient"));
+                assert_eq!(body, p("transient"));
                 phone.transients += 1;
             }
         }
@@ -82,7 +86,7 @@ impl Machine {
     /// leaves the numbering alone: the next message follows the last.
     #[rule]
     fn host_sends_transient(&mut self, _tc: TestCase) {
-        let (down, to) = self.feed.transient(json!("transient"));
+        let (down, to) = self.feed.transient(p("transient"));
         for phone in &mut self.phones {
             if phone.conn.is_some_and(|conn| to.contains(&conn)) {
                 phone.inbox.push_back(down.clone());
@@ -94,7 +98,7 @@ impl Machine {
     fn host_sends(&mut self, tc: TestCase) {
         let value: i64 = tc.draw(gs::integers().min_value(0).max_value(99));
         self.log.push(value);
-        let (down, to) = self.feed.broadcast(json!(value));
+        let (down, to) = self.feed.broadcast(p(&value));
         for phone in &mut self.phones {
             if phone.conn.is_some_and(|conn| to.contains(&conn)) {
                 phone.inbox.push_back(down.clone());
@@ -119,7 +123,7 @@ impl Machine {
         tc.assume(phone.waiting);
         phone.waiting = false;
         let conn = phone.conn.unwrap();
-        let down = self.feed.snapshot(conn, vec![json!(self.log)]).unwrap();
+        let down = self.feed.snapshot(conn, vec![p(&self.log)]).unwrap();
         phone.inbox.push_back(down);
     }
 
@@ -172,7 +176,7 @@ impl Machine {
         let phone = &mut self.phones[i];
         let Some(conn) = phone.conn else { tc.reject() };
         tc.assume(!phone.waiting);
-        let down = self.feed.snapshot(conn, vec![json!(self.log)]).unwrap();
+        let down = self.feed.snapshot(conn, vec![p(&self.log)]).unwrap();
         phone.inbox.push_back(down);
     }
 
@@ -247,7 +251,7 @@ fn a_returning_phone_gets_a_snapshot_only_when_it_must(tc: TestCase) {
     let sent: u64 = tc.draw(gs::integers().min_value(0).max_value(12));
     let mut feed = Feed::<u32>::keeping(after, keep);
     for n in 0..sent {
-        feed.broadcast(json!(n));
+        feed.broadcast(p(&n));
     }
     let seq = feed.seq();
     let held = sent.min(keep as u64);
@@ -281,7 +285,7 @@ fn a_returning_phone_gets_a_snapshot_only_when_it_must(tc: TestCase) {
         let missed: Vec<Down> = (l + 1..=seq)
             .map(|seq| Down::Message {
                 seq,
-                body: json!(seq - after - 1),
+                body: p(&(seq - after - 1)),
             })
             .collect();
         assert_eq!(joined, Joined::Replay(missed));

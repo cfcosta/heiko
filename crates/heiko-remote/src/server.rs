@@ -22,7 +22,6 @@ use std::{
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
-use serde_json::Value;
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{
@@ -38,7 +37,7 @@ use tokio_tungstenite::{
     tungstenite::{
         Bytes,
         Message,
-        protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode},
+        protocol::{CloseFrame, frame::coding::CloseCode},
     },
 };
 
@@ -49,7 +48,18 @@ use crate::{
     feed::{Feed, Joined},
     pairing::{Address, Fingerprint, PairingCode},
     tls::{Identity, TlsError},
-    wire::{self, Answer, Down, FeedCursor, Hello, Refusal, Up, VERSION},
+    wire::{
+        self,
+        Answer,
+        Down,
+        FeedCursor,
+        Hello,
+        Payload,
+        Refusal,
+        Up,
+        VERSION,
+        ws_config,
+    },
 };
 
 /// How long a phone has to finish TLS, the WebSocket and its hello.
@@ -87,7 +97,7 @@ pub enum ServerEvent {
     Up {
         conn: ConnId,
         device: Device,
-        body: Value,
+        body: Payload,
     },
     /// A phone paired, connected, was renamed or revoked.
     DevicesChanged(Vec<Device>),
@@ -175,24 +185,24 @@ impl Drop for Inner {
 
 impl ServerHandle {
     /// Sends `body` to every phone, numbered.
-    pub fn broadcast(&self, body: Value) {
+    pub fn broadcast(&self, body: Payload) {
         self.command(Command::Broadcast(body));
     }
 
     /// Sends `body` to the phones connected now, unnumbered and not
     /// kept for one that comes back ([`Down::Transient`]).
-    pub fn broadcast_transient(&self, body: Value) {
+    pub fn broadcast_transient(&self, body: Payload) {
         self.command(Command::Transient(body));
     }
 
     /// Sends `body` only to connections belonging to `device`, unnumbered
     /// and not kept for replay ([`Down::Transient`]).
-    pub fn send_transient(&self, device: &str, body: Value) {
+    pub fn send_transient(&self, device: &str, body: Payload) {
         self.command(Command::TransientTo(device.to_owned(), body));
     }
 
     /// Answers a [`ServerEvent::NeedSnapshot`].
-    pub fn snapshot(&self, conn: ConnId, bodies: Vec<Value>) {
+    pub fn snapshot(&self, conn: ConnId, bodies: Vec<Payload>) {
         self.command(Command::Snapshot(conn, bodies));
     }
 
@@ -275,10 +285,10 @@ impl ServerHandle {
 }
 
 enum Command {
-    Broadcast(Value),
-    Transient(Value),
-    TransientTo(String, Value),
-    Snapshot(ConnId, Vec<Value>),
+    Broadcast(Payload),
+    Transient(Payload),
+    TransientTo(String, Payload),
+    Snapshot(ConnId, Vec<Payload>),
     Revoked(String),
     Stop,
     Hello {
@@ -289,11 +299,11 @@ enum Command {
     Up {
         conn: ConnId,
         id: u64,
-        body: Value,
+        body: Payload,
     },
     Ephemeral {
         conn: ConnId,
-        body: Value,
+        body: Payload,
     },
     Closed(ConnId),
 }
@@ -406,7 +416,7 @@ impl State {
         }
     }
 
-    fn broadcast(&mut self, body: Value) {
+    fn broadcast(&mut self, body: Payload) {
         let (down, to) = self.feed.broadcast(body);
         self.send_to(&down, to);
     }
@@ -431,7 +441,7 @@ impl State {
         }
     }
 
-    fn snapshot(&mut self, id: ConnId, bodies: Vec<Value>) {
+    fn snapshot(&mut self, id: ConnId, bodies: Vec<Payload>) {
         let (Some(conn), Some(down)) =
             (self.conns.get(&id), self.feed.snapshot(id, bodies))
         else {
@@ -552,7 +562,7 @@ impl State {
     /// it comes (even across restarts and re-pairings), and answered each
     /// time so the phone stops sending it. Taking it is saved before it is
     /// answered. One from a revoked phone is neither.
-    async fn up(&mut self, conn: ConnId, up: u64, body: Value) {
+    async fn up(&mut self, conn: ConnId, up: u64, body: Payload) {
         let Some(Conn {
             device: id,
             replica,
@@ -591,7 +601,7 @@ impl State {
 
     /// An ephemeral read-only phone RPC: forwarded immediately to the app
     /// without mutating `ExecutedIntents` or `fsync`ing `phones.cbor`.
-    fn ephemeral(&mut self, conn: ConnId, body: Value) {
+    fn ephemeral(&mut self, conn: ConnId, body: Payload) {
         let Some(Conn { device: id, .. }) = self.conns.get(&conn) else {
             return;
         };
@@ -604,15 +614,6 @@ impl State {
 
 /// Maximum concurrent unauthenticated TLS + WebSocket handshakes in flight.
 const MAX_CONCURRENT_HANDSHAKES: usize = 16;
-/// Maximum inbound WebSocket frame/message size (16 MiB).
-const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
-
-fn ws_config() -> WebSocketConfig {
-    let mut cfg = WebSocketConfig::default();
-    cfg.max_message_size = Some(MAX_WS_MESSAGE);
-    cfg.max_frame_size = Some(MAX_WS_MESSAGE);
-    cfg
-}
 
 fn close(out: &mpsc::Sender<Out>) {
     let _ = out.try_send(Out::Close);
@@ -778,7 +779,21 @@ async fn serve(
                             let _ =
                                 commands.send(Command::Ephemeral { conn, body });
                         }
-                        Err(_) => {}
+                        Err(error) => {
+                            eprintln!(
+                                "heiko-remote: invalid Up frame on {conn:?}: \
+                                 {error}"
+                            );
+                            let _ = timeout(
+                                WRITE_TIMEOUT,
+                                sink.send(Message::Close(Some(CloseFrame {
+                                    code: CloseCode::Invalid,
+                                    reason: "invalid CBOR frame".into(),
+                                }))),
+                            )
+                            .await;
+                            break;
+                        }
                     }
                 }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
@@ -869,7 +884,7 @@ mod tests {
         // Broadcast more than `CONN_QUEUE` messages; stalled peer must be
         // evicted once its bounded queue fills.
         for i in 0..(CONN_QUEUE + 8) {
-            state.broadcast(serde_json::json!({ "n": i }));
+            state.broadcast(Payload::encode_wire(&i).unwrap());
         }
         assert!(
             !state.conns.contains_key(&conn_id),
@@ -928,7 +943,7 @@ mod tests {
 
         let missed_count = CONN_QUEUE + 64;
         for i in 0..missed_count {
-            state.broadcast(serde_json::json!({ "n": i }));
+            state.broadcast(Payload::encode_wire(&i).unwrap());
         }
 
         let (resume_tx, mut resume_rx) = mpsc::channel(CONN_QUEUE);

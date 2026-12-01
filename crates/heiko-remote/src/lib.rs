@@ -41,7 +41,7 @@ pub use pairing::{
 };
 pub use reach::reach;
 pub use server::{ConnId, Server, ServerConfig, ServerEvent, ServerHandle};
-pub use wire::{Down, FeedCursor, Refusal, Up};
+pub use wire::{Down, FeedCursor, Payload, Refusal, Up};
 
 /// Fills `bytes` from the system's random source.
 fn random(bytes: &mut [u8]) {

@@ -13,6 +13,7 @@ use heiko_remote::{
     ClientError,
     Down,
     Fingerprint,
+    Payload,
     Refusal,
     ReplicaId,
     Server,
@@ -24,8 +25,11 @@ use heiko_remote::{
     outbox::Outbox,
     server::REPLAY,
 };
-use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
+
+fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
+    Payload::encode_wire(v).unwrap()
+}
 
 struct Host {
     handle: ServerHandle,
@@ -108,7 +112,7 @@ impl Host {
             panic!("no snapshot asked for");
         };
         assert_eq!(device.name, "Pixel");
-        self.handle.snapshot(cid, vec![json!("everything")]);
+        self.handle.snapshot(cid, vec![p("everything")]);
         (conn, creds, replica)
     }
 }
@@ -117,7 +121,7 @@ async fn recv(connection: &mut client::Connection) -> Down {
     connection.recv().await.unwrap().expect("a message")
 }
 
-fn body(down: Down) -> Value {
+fn body(down: Down) -> Payload {
     match down {
         Down::Message { body, .. } => body,
         other => panic!("{other:?}, not a message"),
@@ -134,21 +138,21 @@ async fn a_phone_pairs_and_messages_go_both_ways() {
     let Down::Snapshot { seq, bodies } = recv(&mut phone).await else {
         panic!("no snapshot");
     };
-    assert_eq!(bodies, [json!("everything")]);
-    host.handle.broadcast(json!({"run": 1}));
+    assert_eq!(bodies, [p("everything")]);
+    host.handle.broadcast(p(&("run", 1u64)));
     let message = recv(&mut phone).await;
     assert_eq!(message.seq(), Some(seq + 1));
-    assert_eq!(body(message), json!({"run": 1}));
+    assert_eq!(body(message), p(&("run", 1u64)));
     let mut outbox = Outbox::new(0);
     phone
         .sender()
-        .send(outbox.push(json!({"steer": "go"})))
+        .send(outbox.push(p(&("steer", "go"))))
         .unwrap();
     let ServerEvent::Up { device, body, .. } = host.event().await else {
         panic!("nothing came up");
     };
     assert_eq!(device.id, credentials.device);
-    assert_eq!(body, json!({"steer": "go"}));
+    assert_eq!(body, p(&("steer", "go")));
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
 }
 
@@ -162,7 +166,7 @@ async fn a_request_sent_again_is_taken_once() {
     let last_seq = recv(&mut phone).await.seq().unwrap();
     let last = phone.cursor(last_seq);
     let mut outbox = Outbox::new(0);
-    let first = outbox.push(json!("first"));
+    let first = outbox.push(p("first"));
     phone.sender().send(first.clone()).unwrap();
     assert!(matches!(host.event().await, ServerEvent::Up { .. }));
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
@@ -173,11 +177,11 @@ async fn a_request_sent_again_is_taken_once() {
         .unwrap();
     phone.sender().send(first).unwrap();
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
-    phone.sender().send(outbox.push(json!("second"))).unwrap();
+    phone.sender().send(outbox.push(p("second"))).unwrap();
     let ServerEvent::Up { body, .. } = host.event().await else {
         panic!("nothing came up");
     };
-    assert_eq!(body, json!("second"), "the first was not taken again");
+    assert_eq!(body, p("second"), "the first was not taken again");
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 2 });
 }
 
@@ -190,19 +194,19 @@ async fn a_transient_message_reaches_who_is_there_and_is_not_kept() {
     let (mut phone, credentials, replica) = host.pair().await;
     let last_seq = recv(&mut phone).await.seq().unwrap();
     let last = phone.cursor(last_seq);
-    host.handle.broadcast_transient(json!({"image": "bytes"}));
+    host.handle.broadcast_transient(p(&("image", "bytes")));
     let transient = recv(&mut phone).await;
     assert_eq!(
         transient,
         Down::Transient {
-            body: json!({"image": "bytes"})
+            body: p(&("image", "bytes"))
         }
     );
     assert_eq!(transient.seq(), None);
     drop(phone);
-    host.handle.broadcast_transient(json!("missed"));
-    host.handle.broadcast(json!(1));
-    host.handle.broadcast(json!(2));
+    host.handle.broadcast_transient(p("missed"));
+    host.handle.broadcast(p(&1u64));
+    host.handle.broadcast(p(&2u64));
     let mut phone = client::resume(&credentials, replica, Some(last))
         .await
         .unwrap();
@@ -213,13 +217,13 @@ async fn a_transient_message_reaches_who_is_there_and_is_not_kept() {
         Some(last_seq + 1),
         "the transients took no number"
     );
-    assert_eq!(body(first), json!(1));
+    assert_eq!(body(first), p(&1u64));
     let second = recv(&mut phone).await;
     assert_eq!(second.seq(), Some(last_seq + 2));
-    assert_eq!(body(second), json!(2));
+    assert_eq!(body(second), p(&2u64));
     // New messages follow.
-    host.handle.broadcast(json!(3));
-    assert_eq!(body(recv(&mut phone).await), json!(3));
+    host.handle.broadcast(p(&3u64));
+    assert_eq!(body(recv(&mut phone).await), p(&3u64));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -231,21 +235,21 @@ async fn unicast_transient_reaches_only_target_device() {
     let _ = recv(&mut phone_b).await;
 
     host.handle
-        .send_transient(&creds_a.device, json!({"only": "a"}));
-    host.handle.broadcast(json!("after"));
+        .send_transient(&creds_a.device, p(&("only", "a")));
+    host.handle.broadcast(p("after"));
 
     let a_first = recv(&mut phone_a).await;
     assert_eq!(
         a_first,
         Down::Transient {
-            body: json!({"only": "a"})
+            body: p(&("only", "a"))
         }
     );
-    assert_eq!(body(recv(&mut phone_a).await), json!("after"));
+    assert_eq!(body(recv(&mut phone_a).await), p("after"));
 
     // Phone B must NOT have seen the unicast transient; its very next
     // message is the broadcast `"after"`.
-    assert_eq!(body(recv(&mut phone_b).await), json!("after"));
+    assert_eq!(body(recv(&mut phone_b).await), p("after"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -260,7 +264,7 @@ async fn a_phone_away_for_hundreds_of_messages_replays_all_of_them() {
     // being evicted mid-replay and receive every missed message in order.
     let missed = 320usize;
     for n in 0..missed {
-        host.handle.broadcast(json!(n));
+        host.handle.broadcast(p(&n));
     }
     let mut phone = client::resume(&credentials, replica, Some(last))
         .await
@@ -271,15 +275,15 @@ async fn a_phone_away_for_hundreds_of_messages_replays_all_of_them() {
             panic!("expected replayed message {n}");
         };
         assert_eq!(seq, last_seq + 1 + n as u64);
-        assert_eq!(body, json!(n));
+        assert_eq!(body, p(&n));
     }
     // Live messages after the replay keep arriving on the same link.
-    host.handle.broadcast(json!("live"));
+    host.handle.broadcast(p("live"));
     let Down::Message { seq, body } = recv(&mut phone).await else {
         panic!("expected live message after replay");
     };
     assert_eq!(seq, last_seq + 1 + missed as u64);
-    assert_eq!(body, json!("live"));
+    assert_eq!(body, p("live"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -290,7 +294,7 @@ async fn a_phone_away_too_long_gets_a_snapshot() {
     let last = phone.cursor(last_seq);
     drop(phone);
     for n in 0..=REPLAY {
-        host.handle.broadcast(json!(n));
+        host.handle.broadcast(p(&n));
     }
     let mut phone = client::resume(&credentials, replica, Some(last))
         .await
@@ -299,12 +303,12 @@ async fn a_phone_away_too_long_gets_a_snapshot() {
     let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
         panic!("no snapshot asked for");
     };
-    host.handle.snapshot(conn, vec![json!("again")]);
+    host.handle.snapshot(conn, vec![p("again")]);
     let Down::Snapshot { seq, bodies } = recv(&mut phone).await else {
         panic!("no snapshot");
     };
     assert_eq!(seq, last_seq + REPLAY as u64 + 1);
-    assert_eq!(bodies, [json!("again")]);
+    assert_eq!(bodies, [p("again")]);
 }
 
 /// A phone whose connection closes has left, and says which; the app
@@ -320,7 +324,7 @@ async fn a_phone_that_goes_has_left() {
     let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
         panic!("no snapshot asked for");
     };
-    host.handle.snapshot(conn, vec![json!("again")]);
+    host.handle.snapshot(conn, vec![p("again")]);
     recv(&mut phone).await;
     assert!(host.handle.revoke(&credentials.device).await.unwrap());
     assert_eq!(host.left().await, credentials.device);

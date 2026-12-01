@@ -18,7 +18,11 @@ pub enum PhoneUp {
         prefixes: Vec<NibblePrefix>,
     },
     /// Fetch specific canonical leaf entries identified by Merkle diffing.
-    MerkleFetch { domain: Domain, keys: Vec<Vec<u8>> },
+    MerkleFetch {
+        domain: Domain,
+        #[serde(with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
+        keys: Vec<Vec<u8>>,
+    },
     /// The phone's name, as the computer lists it.
     Name(String),
 }

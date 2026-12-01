@@ -67,9 +67,8 @@ use heiko_remote::{
     client,
     devices::{self, SECRET_LIFETIME},
     outbox::Outbox,
-    wire::{self, Answer, Hello, VERSION},
+    wire::{self, Answer, Hello, Payload, VERSION},
 };
-use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{
@@ -575,10 +574,12 @@ impl Machine {
     fn on_event(&mut self, event: ServerEvent) {
         match event {
             ServerEvent::NeedSnapshot { conn, .. } => {
-                self.computer.handle.snapshot(conn, vec![json!(self.log)]);
+                self.computer
+                    .handle
+                    .snapshot(conn, vec![Payload::encode_wire(&self.log).unwrap()]);
             }
             ServerEvent::Up { device, body, .. } => {
-                let request = body.as_u64().unwrap();
+                let request: u64 = body.decode().unwrap();
                 let (_, id) = self.made[&request];
                 if let Some(earlier) =
                     self.taken.insert(request, device.id.clone())
@@ -614,7 +615,7 @@ impl Machine {
                     .outbox
                     .pending()
                     .filter_map(|up| {
-                        Some((up.id()?, up.body().as_u64().unwrap()))
+                        Some((up.id()?, up.body().decode::<u64>().unwrap()))
                     })
                     .take_while(|(id, _)| *id <= up)
                     .collect();
@@ -643,27 +644,28 @@ impl Machine {
                     }),
                     "phone {i}: a message out of order, repeated, or after a gap"
                 );
+                let value: u64 = body.decode().unwrap();
                 assert_eq!(
-                    body,
-                    json!(phone.seen.len()),
+                    value,
+                    phone.seen.len() as u64,
                     "phone {i}: not the computer's next message"
                 );
-                phone.seen.push(body.as_u64().unwrap());
+                phone.seen.push(value);
                 phone.last_seq = Some(FeedCursor { feed, seq });
             }
             Down::Snapshot { seq, bodies } => {
                 let phone = &mut self.phones[i];
                 let feed = phone.live.as_ref().unwrap().feed;
                 assert!(phone.waiting, "phone {i}: a snapshot not asked for");
-                let [log]: [Value; 1] = bodies.try_into().unwrap();
-                phone.seen = serde_json::from_value(log).unwrap();
+                let [log]: [Payload; 1] = bodies.try_into().unwrap();
+                phone.seen = log.decode().unwrap();
                 assert_eq!(phone.seen[..], self.log[..phone.seen.len()]);
                 phone.last_seq = Some(FeedCursor { feed, seq });
                 phone.last_run = Some(self.run);
                 phone.waiting = false;
             }
             Down::Transient { body } => {
-                let marker = body["marker"].as_u64().unwrap();
+                let marker: u64 = body.decode().unwrap();
                 let phone = &mut self.phones[i];
                 let live = phone.live.as_ref().unwrap();
                 assert!(
@@ -798,7 +800,7 @@ impl Machine {
         let replica = phone.outbox.replica();
         for up in phone.outbox.pending() {
             let Some(id) = up.id() else { continue };
-            let request = up.body().as_u64().unwrap();
+            let request: u64 = up.body().decode().unwrap();
             if executed.contains(Dot::new(replica, id)) {
                 assert!(
                     self.taken.contains_key(&request),
@@ -855,7 +857,7 @@ impl Machine {
         self.next_marker += 1;
         self.computer
             .handle
-            .broadcast_transient(json!({ "marker": marker }));
+            .broadcast_transient(Payload::encode_wire(&marker).unwrap());
         for i in 0..self.phones.len() {
             while open(&self.phones[i])
                 && self.phones[i].last_marker.is_none_or(|last| last < marker)
@@ -1006,7 +1008,7 @@ impl Machine {
         let request = self.next_request;
         self.next_request += 1;
         let phone = &mut self.phones[i];
-        let up = phone.outbox.push(json!(request));
+        let up = phone.outbox.push(Payload::encode_wire(&request).unwrap());
         phone.outbox.store(phone.dir.path()).unwrap();
         let id = up.id().expect("outbox emits numbered Up");
         self.made.insert(request, (i, id));
@@ -1047,7 +1049,9 @@ impl Machine {
         }
         let message = self.log.len() as u64;
         self.log.push(message);
-        self.computer.handle.broadcast(json!(message));
+        self.computer
+            .handle
+            .broadcast(Payload::encode_wire(&message).unwrap());
         if let Some(i) = half {
             self.closed(i);
         }
@@ -1684,10 +1688,14 @@ fn a_request_after_its_phone_is_revoked_is_kept_untaken() {
     machine.release(0);
     machine.settle();
     assert!(!machine.taken.contains_key(&request), "taken once revoked");
-    let kept: Vec<Value> = machine.phones[0]
+    let kept: Vec<Payload> = machine.phones[0]
         .outbox
         .pending()
         .map(heiko_remote::Up::into_body)
         .collect();
-    assert_eq!(kept, [json!(request)], "the phone keeps the request");
+    assert_eq!(
+        kept,
+        [Payload::encode_wire(&request).unwrap()],
+        "the phone keeps the request"
+    );
 }

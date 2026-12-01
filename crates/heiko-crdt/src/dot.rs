@@ -59,6 +59,13 @@ impl<'de> Deserialize<'de> for ReplicaId {
                 Ok(ReplicaId(bytes))
             }
 
+            fn visit_byte_buf<E: de::Error>(
+                self,
+                v: Vec<u8>,
+            ) -> Result<ReplicaId, E> {
+                self.visit_bytes(&v)
+            }
+
             fn visit_str<E: de::Error>(self, v: &str) -> Result<ReplicaId, E> {
                 let parsed = uuid::Uuid::parse_str(v)
                     .map_err(|err| E::custom(err.to_string()))?;
@@ -85,7 +92,7 @@ impl<'de> Deserialize<'de> for ReplicaId {
         if deserializer.is_human_readable() {
             deserializer.deserialize_any(ReplicaIdVisitor)
         } else {
-            deserializer.deserialize_bytes(ReplicaIdVisitor)
+            deserializer.deserialize_byte_buf(ReplicaIdVisitor)
         }
     }
 }

@@ -518,10 +518,11 @@ impl Wire {
         let Some(body) = mirror::to_phones(update) else {
             return;
         };
+        let payload = heiko_remote::Payload::new(body);
         let (down, to) = if mirror::transient(update) {
-            self.feed.transient(body)
+            self.feed.transient(payload)
         } else {
-            self.feed.broadcast(body)
+            self.feed.broadcast(payload)
         };
         for link in &mut self.links {
             if link.conn.is_some_and(|conn| to.contains(&conn)) {
@@ -1004,7 +1005,9 @@ impl Heiko {
             if !taken {
                 return true;
             }
-            if let Some(PhoneUp::Event(event)) = mirror::from_phone(body) {
+            if let Some(PhoneUp::Event(event)) =
+                mirror::from_phone(body.into_vec())
+            {
                 let delta = event.class_a_stamp().and_then(|(_, d)| d);
                 self.inbox.borrow_mut().push_back((Some(phone), event, delta));
             }
@@ -1014,10 +1017,13 @@ impl Heiko {
     }
 
     fn send_snapshot(&mut self, phone: usize) {
-        let bodies = self
+        let bodies: Vec<heiko_remote::Payload> = self
             .computer
             .workspace
-            .read_with(&self.computer.cx, |ws, _| mirror::snapshot(ws));
+            .read_with(&self.computer.cx, |ws, _| mirror::snapshot(ws))
+            .into_iter()
+            .map(heiko_remote::Payload::new)
+            .collect();
         let mut wire = self.wire.borrow_mut();
         let conn = wire.links[phone].conn.unwrap();
         let down = wire.feed.snapshot(conn, bodies).unwrap();

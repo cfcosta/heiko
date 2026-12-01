@@ -227,8 +227,12 @@ pub enum HostUpdate {
     /// Host authoritative leaf entries answering a phone's `MerkleFetch`.
     MerklePut {
         domain: heiko_crdt::sync::Domain,
+        #[serde(with = "heiko_crdt::canonical::bytes::vec_of_pairs")]
         entries: Vec<(Vec<u8>, Vec<u8>)>,
-        #[serde(default)]
+        #[serde(
+            default,
+            with = "heiko_crdt::canonical::bytes::vec_of_vecs"
+        )]
         deleted: Vec<Vec<u8>>,
     },
     /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection.

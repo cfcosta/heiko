@@ -152,7 +152,7 @@ impl Wire {
         let Some(body) = mirror::to_phones(update) else {
             return;
         };
-        let (down, to) = self.feed.broadcast(body);
+        let (down, to) = self.feed.broadcast(heiko_remote::Payload::new(body));
         for conn in to {
             if let Some(phone) =
                 self.phones.iter_mut().find(|p| p.conn == Some(conn))
@@ -412,7 +412,12 @@ impl HostPhoneParity {
         if waiting.is_empty() {
             return;
         }
-        let bodies = self.computer.read(mirror::snapshot);
+        let bodies: Vec<heiko_remote::Payload> = self
+            .computer
+            .read(mirror::snapshot)
+            .into_iter()
+            .map(heiko_remote::Payload::new)
+            .collect();
         let mut w = self.wire.borrow_mut();
         for (idx, conn) in waiting {
             if let Some(down) = w.feed.snapshot(conn, bodies.clone()) {
@@ -473,7 +478,8 @@ impl HostPhoneParity {
             return false;
         };
         self.wire.borrow_mut().phones[idx].outbox.taken(id);
-        let Some(PhoneUp::Event(event)) = mirror::from_phone(body) else {
+        let Some(PhoneUp::Event(event)) = mirror::from_phone(body.into_vec())
+        else {
             return true;
         };
         let device = format!("phone-{idx}");
@@ -1163,7 +1169,7 @@ impl HostPhoneParity {
                 let body = up.body();
                 let Some(PhoneUp::Event(WorkspaceEvent::PluginCall {
                     id, ..
-                })) = mirror::from_phone(body.clone())
+                })) = mirror::from_phone(body.as_slice().to_vec())
                 else {
                     return None;
                 };
@@ -1382,7 +1388,7 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
             let Some(PhoneUp::MerkleProbe {
                 domain: d,
                 prefixes,
-            }) = mirror::from_phone(probe_wire)
+            }) = mirror::from_phone(probe_wire.into_vec())
             else {
                 panic!("MerkleProbe failed wire round-trip");
             };
@@ -1393,7 +1399,7 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
             })
             .unwrap();
             let HostUpdate::MerkleReply { domain: d, answers } =
-                serde_json::from_value(reply_wire).unwrap()
+                heiko_crdt::canonical::decode(&reply_wire).unwrap()
             else {
                 panic!("MerkleReply failed wire round-trip");
             };
@@ -1410,7 +1416,7 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
                 })
                 .unwrap();
                 let Some(PhoneUp::MerkleFetch { domain: d, keys }) =
-                    mirror::from_phone(fetch_wire)
+                    mirror::from_phone(fetch_wire.into_vec())
                 else {
                     panic!("MerkleFetch failed wire round-trip");
                 };
@@ -1425,7 +1431,7 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
                     domain: d,
                     entries,
                     deleted,
-                } = serde_json::from_value(put_wire).unwrap()
+                } = heiko_crdt::canonical::decode(&put_wire).unwrap()
                 else {
                     panic!("MerklePut failed wire round-trip");
                 };

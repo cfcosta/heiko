@@ -135,10 +135,13 @@ fn a_request_for_one_computer_never_reaches_the_next(cx: &mut TestAppContext) {
         phone.run_until_parked();
         while let Some(event) = second.event(&runtime) {
             if let ServerEvent::Up { body, .. } = event {
-                assert!(
-                    !body.to_string().contains("for-the-first"),
+                let up: heiko_ui_remote::phones::PhoneUp =
+                    body.decode().unwrap();
+                assert_ne!(
+                    up,
+                    heiko_ui_remote::phones::PhoneUp::Event(asked.clone()),
                     "the second computer got what was asked of the first: \
-                     {body}"
+                     {up:?}"
                 );
             }
         }
