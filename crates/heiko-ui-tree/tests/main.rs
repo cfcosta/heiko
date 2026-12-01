@@ -2,3 +2,4 @@
 
 mod board;
 mod gpui_boundary;
+mod laws;
