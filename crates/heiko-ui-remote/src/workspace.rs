@@ -714,6 +714,7 @@ impl Workspace {
                  retry-after on 429s. Honor it and add tests.",
                 cx,
             )
+            .multiline()
             .keep_on_submit()
         });
         let pr_title =

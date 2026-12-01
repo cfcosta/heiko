@@ -1174,7 +1174,7 @@ fn ready(
         .well(t)
         .child(
             div()
-                .h(rems(if compact { 5.5 } else { 6.75 }))
+                .min_h(rems(if compact { 5.5 } else { 6.75 }))
                 .px(sp(4.))
                 .py(sp(3.5))
                 .typeset(Type::SUBTITLE.leading(1.55))

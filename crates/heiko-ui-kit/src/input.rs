@@ -228,6 +228,14 @@ impl TextInput {
         &self.content
     }
 
+    /// How many visual rows the field drew on its last paint.
+    pub fn visual_rows(&self) -> usize {
+        self.last_lines
+            .iter()
+            .map(|line| line.layout.wrap_boundaries().len() + 1)
+            .sum()
+    }
+
     pub fn placeholder(&self) -> &str {
         &self.placeholder
     }

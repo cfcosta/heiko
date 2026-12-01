@@ -379,3 +379,48 @@ impl Workspace {
         self.start_in_repo(task, cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::catalog::Catalog;
+
+    /// A long prompt in onboarding's Ready composer wraps across multiple
+    /// visual rows instead of staying on a single overflowing line.
+    #[gpui::test]
+    fn first_task_wraps_long_text_across_multiple_rows(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let (workspace, cx) = cx.add_window_view(|window, cx| {
+            let mut ws = Workspace::new(
+                "heiko-agent",
+                Vec::new(),
+                Catalog::default(),
+                window,
+                cx,
+            );
+            ws.start_setup(SetupStep::Ready, cx);
+            ws.first_task.update(cx, |input, cx| {
+                input.set_text(
+                    "Hey, so, we have done a lot of work to make sure that \
+                     we are the fastest we can be, and long prompts in the \
+                     first-run composer should wrap cleanly across lines.",
+                    cx,
+                );
+            });
+            ws
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let rows = workspace
+            .read_with(cx, |ws, cx| ws.first_task.read(cx).visual_rows());
+        assert!(
+            rows > 1,
+            "first_task should wrap long text across multiple visual rows, \
+             got {rows}"
+        );
+    }
+}
