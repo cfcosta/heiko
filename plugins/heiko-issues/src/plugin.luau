@@ -498,18 +498,32 @@ local tools = {
 	},
 	issue_link = {
 		kind = "change",
-		description = "Links an issue: blocks (on blocks id, which waits for it), parent (on is the epic over id), found_while (id was found while on was worked), related. A blocks link that closes a cycle is refused. remove takes a link away.",
+		description = "Links two issues (reads left-to-right as `id <kind> on`): blocks (id blocks on, so on waits for id), blocked_by (id is blocked by on, so id waits for on), parent (on is the epic over id), found_while (id was found while on was worked), related. A blocking link that closes a cycle is refused. remove takes a link away.",
 		parameters = object({
 			id = ID,
-			kind = { type = "string", enum = { "blocks", "parent", "found_while", "related" } },
+			kind = { type = "string", enum = { "blocks", "blocked_by", "parent", "found_while", "related" } },
 			on = { type = "string", description = "The other issue." },
 			remove = { type = "boolean" },
 		}, { "id", "kind", "on" }),
 		call = function(args, model, env, store)
-			local before = snapshot(store, args.id)
-			local issue = issues.link(store, heiko.now(env), args.id, args.kind, args.on, args.remove)
-			local line = args.remove and (args.id .. ": no longer " .. args.kind .. " " .. args.on)
-				or (args.kind == "blocks" and (args.on .. " blocks " .. args.id) or (args.id .. " " .. args.kind .. " " .. args.on))
+			local target, other, stored_kind = args.id, args.on, args.kind
+			if args.kind == "blocks" then
+				target, other = args.on, args.id
+			elseif args.kind == "blocked_by" then
+				stored_kind = "blocks"
+			end
+			local before = snapshot(store, target)
+			local issue = issues.link(store, heiko.now(env), target, stored_kind, other, args.remove)
+			local line
+			if args.remove then
+				line = args.id .. ": no longer " .. args.kind .. " " .. args.on
+			elseif args.kind == "blocks" then
+				line = args.id .. " blocks " .. args.on
+			elseif args.kind == "blocked_by" then
+				line = args.on .. " blocks " .. args.id
+			else
+				line = args.id .. " " .. args.kind .. " " .. args.on
+			end
 			return changed(store, issue, line, before)
 		end,
 		step = change_step,

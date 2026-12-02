@@ -28,21 +28,62 @@ t.case("files issues, and what is ready is open, unblocked and sorted", function
 	run:at("2026-11-05T10:00:00Z")
 	local b = run:tool("issue_create", { title = "draw the board", priority = "P0" }).issue.id
 	local c = run:tool("issue_create", { title = "write the docs" }).issue.id
-	run:tool("issue_link", { id = c, kind = "blocks", on = a })
+	run:tool("issue_link", { id = a, kind = "blocks", on = c })
 	t.equal(ids(run:tool("issue_ready", {}).ready), { b, a })
 	run:tool("issue_close", { id = a, reason = "fixed" })
 	t.equal(ids(run:tool("issue_ready", {}).ready), { b, c })
 end)
+
+t.case("blocks and blocked_by both read left-to-right and remove cleanly", function()
+	local run = t.run({ id = "r1" })
+	local a = run:tool("issue_create", { title = "blocker" }).issue.id
+	local b = run:tool("issue_create", { title = "blocked" }).issue.id
+	-- `a blocks b` -> b is blocked by a
+	run:tool("issue_link", { id = a, kind = "blocks", on = b })
+	t.equal(run:tool("issue_show", { id = b }).issue.blocked_by, { a })
+	t.equal(run:tool("issue_show", { id = a }).issue.blocks, { b })
+	run:tool("issue_link", { id = a, kind = "blocks", on = b, remove = true })
+	t.equal(run:tool("issue_show", { id = b }).issue.blocked_by, {})
+	-- `b blocked_by a` -> same edge
+	run:tool("issue_link", { id = b, kind = "blocked_by", on = a })
+	t.equal(run:tool("issue_show", { id = b }).issue.blocked_by, { a })
+	t.equal(run:tool("issue_show", { id = a }).issue.blocks, { b })
+	run:tool("issue_link", { id = b, kind = "blocked_by", on = a, remove = true })
+	t.equal(run:tool("issue_show", { id = b }).issue.blocked_by, {})
+end)
+
+t.property("blocks and blocked_by always agree on direction and removal", function(draw)
+	local run = t.run({ id = "r1" })
+	local blocker = run:tool("issue_create", { title = "blocker" }).issue.id
+	local blocked = run:tool("issue_create", { title = "blocked" }).issue.id
+	local add_kind = draw(g.sampled_from({ "blocks", "blocked_by" }))
+	local rem_kind = draw(g.sampled_from({ "blocks", "blocked_by" }))
+	if add_kind == "blocks" then
+		run:tool("issue_link", { id = blocker, kind = "blocks", on = blocked })
+	else
+		run:tool("issue_link", { id = blocked, kind = "blocked_by", on = blocker })
+	end
+	t.equal(run:tool("issue_show", { id = blocked }).issue.blocked_by, { blocker })
+	t.equal(run:tool("issue_show", { id = blocker }).issue.blocks, { blocked })
+	t.equal(ids(run:tool("issue_ready", {}).ready), { blocker })
+	if rem_kind == "blocks" then
+		run:tool("issue_link", { id = blocker, kind = "blocks", on = blocked, remove = true })
+	else
+		run:tool("issue_link", { id = blocked, kind = "blocked_by", on = blocker, remove = true })
+	end
+	t.equal(run:tool("issue_show", { id = blocked }).issue.blocked_by, {})
+	t.equal(run:tool("issue_show", { id = blocker }).issue.blocks, {})
+end, { cases = 100 })
 
 t.case("refuses a blocks link that closes a cycle, naming it", function()
 	local run = t.run({})
 	local a = run:tool("issue_create", { title = "a" }).issue.id
 	local b = run:tool("issue_create", { title = "b" }).issue.id
 	local c = run:tool("issue_create", { title = "c" }).issue.id
-	run:tool("issue_link", { id = b, kind = "blocks", on = a })
-	run:tool("issue_link", { id = c, kind = "blocks", on = b })
+	run:tool("issue_link", { id = a, kind = "blocks", on = b })
+	run:tool("issue_link", { id = b, kind = "blocks", on = c })
 	local ok, why = pcall(function()
-		run:tool("issue_link", { id = a, kind = "blocks", on = c })
+		run:tool("issue_link", { id = c, kind = "blocks", on = a })
 	end)
 	t.equal(ok, false)
 	t.equal(string.find(tostring(why), a .. " blocks " .. b .. " blocks " .. c, 1, true) ~= nil, true, tostring(why))
@@ -187,7 +228,7 @@ t.case("the board's columns hold what the model says, and a move is its action",
 	local run = t.run({ id = "r1" })
 	local a = run:tool("issue_create", { title = "a" }).issue.id
 	local b = run:tool("issue_create", { title = "b" }).issue.id
-	run:tool("issue_link", { id = b, kind = "blocks", on = a })
+	run:tool("issue_link", { id = a, kind = "blocks", on = b })
 	local page = run:page("board", {})
 	local board
 	for _, piece in ipairs(page.children) do

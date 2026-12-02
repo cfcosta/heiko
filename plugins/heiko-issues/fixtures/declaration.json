@@ -196,7 +196,7 @@
     },
     {
       "name": "issue_link",
-      "description": "Links an issue: blocks (on blocks id, which waits for it), parent (on is the epic over id), found_while (id was found while on was worked), related. A blocks link that closes a cycle is refused. remove takes a link away.",
+      "description": "Links two issues (reads left-to-right as `id <kind> on`): blocks (id blocks on, so on waits for id), blocked_by (id is blocked by on, so id waits for on), parent (on is the epic over id), found_while (id was found while on was worked), related. A blocking link that closes a cycle is refused. remove takes a link away.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -205,7 +205,7 @@
             "type": "string"
           },
           "kind": {
-            "enum": ["blocks", "parent", "found_while", "related"],
+            "enum": ["blocks", "blocked_by", "parent", "found_while", "related"],
             "type": "string"
           },
           "on": {

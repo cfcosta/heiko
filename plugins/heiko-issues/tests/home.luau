@@ -15,7 +15,7 @@ local function demo_run()
 	run:tool("issue_create", { title = "Retry budget per request", priority = "P2" })
 	run:at("2026-11-05T09:30:00Z")
 	local docs = run:tool("issue_create", { title = "Document the header's log line", priority = "P1" }).issue.id
-	run:tool("issue_link", { id = docs, kind = "blocks", on = log })
+	run:tool("issue_link", { id = log, kind = "blocks", on = docs })
 	return run
 end
 
@@ -35,7 +35,7 @@ t.case("home lists the ready issues, each writing what a run on it starts with",
 	run:at("2026-11-05T10:00:00Z")
 	local b = run:tool("issue_create", { title = "draw the board", priority = "P0" }).issue.id
 	local c = run:tool("issue_create", { title = "write the docs" }).issue.id
-	run:tool("issue_link", { id = c, kind = "blocks", on = a })
+	run:tool("issue_link", { id = a, kind = "blocks", on = c })
 	local home = run:repo_data().home
 	t.equal(home.title, "Ready to pick up")
 	t.equal(home.meta, "this repository's issues")
