@@ -92,10 +92,15 @@ impl Inner {
         .with_skills(self.skills.clone())
         .with_home(self.home.clone())
         .with_repository(self.repository.clone());
-        Some(Arc::new(match &self.data {
+        let files = match &self.data {
             Some(data) => files.with_data(data.clone()),
             None => files,
-        }))
+        };
+        let files = match &self.files_changed {
+            Some(changed) => files.with_changed(changed.clone()),
+            None => files,
+        };
+        Some(Arc::new(files))
     }
 
     pub(super) fn reach(

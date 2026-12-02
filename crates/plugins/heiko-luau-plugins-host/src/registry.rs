@@ -484,11 +484,26 @@ impl Registry {
                 .with_home(self.0.home.clone())
                 .with_repository(repository)
                 .with_repositories(snapshot.known.clone())
-                .with_listed(&snapshot.listed);
+                .with_listed(&snapshot.listed)
+                .with_changed(self.files_changed());
         drop(snapshot);
         Some(match &self.0.data {
             Some(data) => files.with_data(data.clone()),
             None => files,
+        })
+    }
+
+    /// Callback that invalidates cached `repo_data` and `app_views` whenever a
+    /// plugin mutates files under `uses.writes`.
+    pub fn files_changed(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let weak = Arc::downgrade(&self.0);
+        Arc::new(move || {
+            if let Some(shared) = weak.upgrade() {
+                shared
+                    .repo_data_gen
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                shared.state.write().expect("not poisoned").app = None;
+            }
         })
     }
 

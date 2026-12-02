@@ -114,6 +114,8 @@ struct Inner {
     /// ADR 0050, gap L).
     repository: Option<std::path::PathBuf>,
     data: Option<std::path::PathBuf>,
+    /// Notified when a run's plugin mutates files under `uses.writes`.
+    files_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The commit the turn ending left, as the run's workspace told it,
     /// for `turn_end` (ADR 0050, gap L).
     commit: Mutex<Option<heiko_ui_plugin::TurnCommit>>,
@@ -205,6 +207,7 @@ impl LuauPlugins {
             home: None,
             repository: None,
             data: None,
+            files_changed: None,
             commit: Default::default(),
             dispatch: None,
             runs: Mutex::default(),
@@ -273,6 +276,18 @@ impl LuauPlugins {
         self
     }
 
+    /// Calls `changed` when any plugin in this run mutates files under
+    /// `uses.writes`.
+    pub fn with_files_changed(
+        mut self,
+        changed: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("files_changed is given before the plugins are shared")
+            .files_changed = Some(changed);
+        self
+    }
+
     /// Hears the commit the turn ending left, which `turn_end` is given
     /// (ADR 0050, gap L): what the run's [`heiko_ui_plugin::TurnHooks`]
     /// call, before the plugins hear the turn end.
@@ -320,6 +335,7 @@ impl LuauPlugins {
             home: None,
             repository: None,
             data: None,
+            files_changed: None,
             commit: Default::default(),
             dispatch: None,
             runs: Mutex::default(),

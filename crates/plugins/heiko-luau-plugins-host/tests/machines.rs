@@ -469,7 +469,7 @@ t.hooks("every check counts", {
 #[test]
 fn a_read_kept_across_an_await_is_found() {
     let stale = only_of(&counting(false), EVERY_CHECK_COUNTS);
-    assert!(!stale.passed);
+    assert!(!stale.passed, "{stale:?}");
     assert!(
         error(&stale).contains("every check that ended counts"),
         "{}",

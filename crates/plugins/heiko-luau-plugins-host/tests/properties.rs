@@ -324,7 +324,7 @@ end)
         results.iter().map(|r| (r.name.as_str(), r)).collect();
     assert!(by["sometimes long"].passed, "{:?}", by["sometimes long"]);
     let always = error(by["always long"]);
-    assert!(always.contains("HealthCheck"), "{always}");
+    assert!(always.contains("HealthCheck"), "{:?}", by["always long"]);
 }
 
 /// A bound as a Luau plugin may write one: a whole number, one between

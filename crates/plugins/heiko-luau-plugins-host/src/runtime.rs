@@ -2144,7 +2144,9 @@ async fn run_property(
         let failure = driver.failure(failed.map(|failed| failed.why));
         (ran, failed_at, failure)
     };
-    if let (Some(why), Some(session)) = (failure.take(), screen_session) {
+    if let Some(session) = screen_session
+        && let Some(why) = failure.take()
+    {
         let label = format!("{}--{}", source.name, property.name);
         let enriched = match session.lock().await.failure_context(&label) {
             Some(context) => append_failure_context(why, &context),

@@ -60,6 +60,8 @@ pub struct Files {
     data: Option<PathBuf>,
     /// The person's skills folder, as the host has it.
     skills: Option<PathBuf>,
+    /// Notified when a plugin mutates files under `uses.writes`.
+    changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Files {
@@ -82,6 +84,23 @@ impl Files {
             package: None,
             data: Some(crate::packages::data_dir()),
             skills: None,
+            changed: None,
+        }
+    }
+
+    /// Calls `changed` after any file write, removal, rename, or directory
+    /// creation succeeds so host caches (`repo_data`, `app_views`) stay fresh.
+    pub fn with_changed(
+        mut self,
+        changed: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        self.changed = Some(changed);
+        self
+    }
+
+    fn note_changed(&self) {
+        if let Some(changed) = &self.changed {
+            changed();
         }
     }
 
@@ -225,11 +244,13 @@ impl Files {
                     .ok_or("`files_write` needs its `text`, a string")?;
                 let path = self.writable(input).await?;
                 write(input, &path, text).await?;
+                self.note_changed();
                 return Ok(ToolReply::success(Value::Null));
             }
             "files_remove" => {
                 let path = self.writable(input).await?;
                 remove(input, &path).await?;
+                self.note_changed();
                 return Ok(ToolReply::success(Value::Null));
             }
             "files_rename" => {
@@ -239,6 +260,7 @@ impl Files {
                 let from = self.writable(input).await?;
                 let target = self.writable(to).await?;
                 rename(input, &from, &target).await?;
+                self.note_changed();
                 return Ok(ToolReply::success(Value::Null));
             }
             "files_mkdir" => {
@@ -246,6 +268,7 @@ impl Files {
                 tokio::fs::create_dir_all(&path)
                     .await
                     .map_err(|error| format!("Cannot make {input}: {error}"))?;
+                self.note_changed();
                 return Ok(ToolReply::success(Value::Null));
             }
             _ => {}
