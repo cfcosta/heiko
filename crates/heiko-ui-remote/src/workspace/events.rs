@@ -188,7 +188,11 @@ impl Workspace {
             self.composer_draft_shown = target.clone();
             if self.composer.read(cx).text() != target {
                 self.composer.update(cx, |input, cx| {
-                    input.set_text(target, cx);
+                    if route_changed {
+                        input.set_text(target, cx);
+                    } else {
+                        input.set_text_preserving_cursor(target, cx);
+                    }
                 });
             }
         }

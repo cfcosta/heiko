@@ -203,6 +203,41 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Replaces the text while preserving the local cursor/selection (and
+    /// non-overlapping IME composition range) across a remote edit by mapping
+    /// UTF-8 byte offsets through the minimal common-prefix/suffix diff.
+    pub fn set_text_preserving_cursor(
+        &mut self,
+        text: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let next: SharedString = text.into();
+        let old = self.content.as_str();
+        let new = next.as_str();
+        if old == new {
+            return;
+        }
+        let (old_start, old_end, new_end) = diff_char_span(old, new);
+        let map = |off: usize| -> usize {
+            map_offset_across_edit(off, old_start, old_end, new_end)
+        };
+        let start = map(self.selected_range.start);
+        let end = map(self.selected_range.end);
+        self.selected_range = start.min(end)..start.max(end);
+        if let Some(marked) = self.marked_range.clone() {
+            if marked.end <= old_start || marked.start >= old_end {
+                let m_start = map(marked.start);
+                let m_end = map(marked.end);
+                self.marked_range =
+                    Some(m_start.min(m_end)..m_start.max(m_end));
+            } else {
+                self.marked_range = None;
+            }
+        }
+        self.content = next;
+        cx.notify();
+    }
+
     /// Where `offset` into the text falls in what the field draws.
     fn display_offset(&self, offset: usize) -> usize {
         if self.masked {
@@ -1168,6 +1203,47 @@ impl Focusable for TextInput {
     }
 }
 
+/// Computes the minimal single-span UTF-8 char-aligned edit `(old_start,
+/// old_end, new_end)` transforming `old` into `new`.
+fn diff_char_span(old: &str, new: &str) -> (usize, usize, usize) {
+    let mut prefix = 0;
+    for (oc, nc) in old.chars().zip(new.chars()) {
+        if oc == nc {
+            prefix += oc.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let old_tail = &old[prefix..];
+    let new_tail = &new[prefix..];
+    let mut suffix = 0;
+    for (oc, nc) in old_tail.chars().rev().zip(new_tail.chars().rev()) {
+        if oc == nc {
+            suffix += oc.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (prefix, old.len() - suffix, new.len() - suffix)
+}
+
+/// Maps a UTF-8 byte `offset` in the old string across a replacement of
+/// `old_start..old_end` with `old_start..new_end`.
+fn map_offset_across_edit(
+    offset: usize,
+    old_start: usize,
+    old_end: usize,
+    new_end: usize,
+) -> usize {
+    if offset <= old_start {
+        offset
+    } else if offset >= old_end {
+        offset - old_end + new_end
+    } else {
+        new_end
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
@@ -1383,5 +1459,52 @@ mod tests {
             model_marked: None,
         };
         hegel::stateful::machine(composer).steps(20).run(tc);
+    }
+
+    #[test]
+    fn remote_edit_mapping_preserves_cursor_on_prefix_and_suffix_edits() {
+        // Remote prepend shifts cursor right by prepended byte length.
+        let (os, oe, ne) = diff_char_span("hello", "well, hello");
+        assert_eq!(map_offset_across_edit(0, os, oe, ne), 0);
+        assert_eq!(map_offset_across_edit(2, os, oe, ne), 8);
+        assert_eq!(map_offset_across_edit(5, os, oe, ne), 11);
+
+        // Remote append leaves earlier cursor untouched.
+        let (os, oe, ne) = diff_char_span("hello", "hello world");
+        assert_eq!(map_offset_across_edit(2, os, oe, ne), 2);
+        assert_eq!(map_offset_across_edit(5, os, oe, ne), 5);
+
+        // Multi-byte UTF-8 prepend shifts by exact UTF-8 bytes and lands on a
+        // valid char boundary.
+        let old = "aé";
+        let new = "🦀aé";
+        let (os, oe, ne) = diff_char_span(old, new);
+        let mapped = map_offset_across_edit(1, os, oe, ne);
+        assert_eq!(mapped, "🦀a".len());
+        assert!(new.is_char_boundary(mapped));
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn remote_edit_mapping_always_lands_on_valid_utf8_boundaries(tc: TestCase) {
+        let old = tc.draw(text());
+        let new = tc.draw(text());
+        let (os, oe, ne) = diff_char_span(&old, &new);
+        assert!(old.is_char_boundary(os));
+        assert!(old.is_char_boundary(oe));
+        assert!(new.is_char_boundary(os));
+        assert!(new.is_char_boundary(ne));
+        assert_eq!(&old[..os], &new[..os]);
+        assert_eq!(&old[oe..], &new[ne..]);
+
+        for (idx, _) in
+            old.char_indices().chain(std::iter::once((old.len(), '\0')))
+        {
+            let mapped = map_offset_across_edit(idx, os, oe, ne);
+            assert!(mapped <= new.len());
+            assert!(
+                new.is_char_boundary(mapped),
+                "mapped offset {mapped} not a char boundary in {new:?}"
+            );
+        }
     }
 }
