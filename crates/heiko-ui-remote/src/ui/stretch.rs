@@ -1,6 +1,6 @@
-//! Stretches of calls (ADR 0060): the calls between two things that are
-//! not calls, drawn as numbered steps on a spine under one head line
-//! that folds them.
+//! Stretches of calls (ADR 0060, ADR 0073): the calls between two
+//! things that are not calls, or from one heading of the plan to the
+//! next, drawn as a list under one head line that folds them.
 
 use heiko_ui_kit::theme::ToolKind;
 
@@ -27,8 +27,13 @@ pub struct Stretch {
 
 impl Stretch {
     /// The stretch the item at `index` is in, if it is in one: a call,
-    /// or what sits between two calls of one stretch.
-    pub fn around(items: &[Item], index: usize) -> Option<Self> {
+    /// or what sits between two calls of one stretch. A call that
+    /// `starts` a step of the plan is its stretch's first.
+    pub fn around(
+        items: &[Item],
+        index: usize,
+        starts: &dyn Fn(usize) -> bool,
+    ) -> Option<Self> {
         if !within(items.get(index)?) {
             return None;
         }
@@ -38,6 +43,9 @@ impl Stretch {
         loop {
             if is_call(at) {
                 first = Some(at);
+                if starts(at) {
+                    break;
+                }
             }
             match at.checked_sub(1) {
                 Some(before) if within(&items[before]) => at = before,
@@ -48,6 +56,9 @@ impl Stretch {
         let mut at = index;
         while at < items.len() && within(&items[at]) {
             if is_call(at) {
+                if at > index && starts(at) {
+                    break;
+                }
                 last = Some(at);
             }
             at += 1;
@@ -74,29 +85,18 @@ impl Stretch {
         self.calls(items).nth(1).is_some()
     }
 
-    /// Whether it starts folded: something not a call came after it,
-    /// and none of its calls is still going.
+    /// Whether it starts folded: something came after it, a call of the
+    /// plan's next step or what is not a call, and none of its calls is
+    /// still going.
     pub fn folds_by_default(&self, items: &[Item]) -> bool {
-        let followed = items[self.last + 1..].iter().any(|item| !within(item));
+        let followed = items[self.last + 1..]
+            .iter()
+            .any(|item| !within(item) || matches!(item, Item::Tool(_)));
         followed
             && self
                 .calls(items)
                 .all(|(_, card)| !matches!(card.state, ToolState::Running))
     }
-}
-
-/// The number of the call at `index`: how many calls there are since
-/// the person's last message, it included.
-pub fn step(items: &[Item], index: usize) -> usize {
-    if items.is_empty() {
-        return 0;
-    }
-    items[..=index.min(items.len() - 1)]
-        .iter()
-        .rev()
-        .take_while(|item| !matches!(item, Item::User(_)))
-        .filter(|item| matches!(item, Item::Tool(_)))
-        .count()
 }
 
 /// What the tool of `card` does: as its result says (a Luau plugin's
@@ -116,33 +116,6 @@ pub fn kind(card: &ToolCard) -> Option<ToolKind> {
 pub fn failed(card: &ToolCard) -> bool {
     matches!(card.state, ToolState::Failed(_) | ToolState::Blocked { .. })
         || card.data.result.as_ref().is_some_and(|result| result.error)
-}
-
-/// What a stretch's calls did, by tool, in the order each first came:
-/// `read · grep · edit ×2`, the first `shown` tools and how many more.
-pub fn verbs<'a>(
-    cards: impl Iterator<Item = &'a ToolCard>,
-    shown: usize,
-) -> String {
-    let mut counted: Vec<(&str, usize)> = Vec::new();
-    for card in cards {
-        match counted.iter_mut().find(|(tool, _)| *tool == card.tool) {
-            Some((_, n)) => *n += 1,
-            None => counted.push((&card.tool, 1)),
-        }
-    }
-    let mut said: Vec<String> = counted
-        .iter()
-        .take(shown)
-        .map(|(tool, n)| match n {
-            1 => (*tool).to_owned(),
-            n => format!("{tool} ×{n}"),
-        })
-        .collect();
-    if counted.len() > shown {
-        said.push(format!("{} more", counted.len() - shown));
-    }
-    said.join(" · ")
 }
 
 #[cfg(test)]
@@ -196,11 +169,11 @@ mod tests {
         let items = turn();
         let first = Stretch { first: 1, last: 5 };
         for index in 1..=5 {
-            assert_eq!(Stretch::around(&items, index), Some(first), "{index}");
+            assert_eq!(Stretch::around(&items, index, &|_| false), Some(first), "{index}");
         }
-        assert_eq!(Stretch::around(&items, 0), None);
-        assert_eq!(Stretch::around(&items, 6), None);
-        let lone = Stretch::around(&items, 7).unwrap();
+        assert_eq!(Stretch::around(&items, 0, &|_| false), None);
+        assert_eq!(Stretch::around(&items, 6, &|_| false), None);
+        let lone = Stretch::around(&items, 7, &|_| false).unwrap();
         assert_eq!(lone, Stretch { first: 7, last: 7 });
         assert!(first.headed(&items));
         assert!(!lone.headed(&items));
@@ -210,24 +183,29 @@ mod tests {
     #[test]
     fn what_trails_the_last_call_is_not_in_the_stretch() {
         let items = vec![done("read"), Item::TurnEnd { turn: 1 }];
-        assert_eq!(Stretch::around(&items, 1), None);
+        assert_eq!(Stretch::around(&items, 1, &|_| false), None);
         assert_eq!(
-            Stretch::around(&items, 0),
+            Stretch::around(&items, 0, &|_| false),
             Some(Stretch { first: 0, last: 0 })
         );
     }
 
+    /// A call that starts a step of the plan starts a stretch: the
+    /// calls before it are one stretch, it and those after another.
     #[test]
-    fn steps_count_from_the_persons_last_message() {
-        let mut items = turn();
-        let steps: Vec<usize> = [1, 4, 5, 7]
-            .into_iter()
-            .map(|index| step(&items, index))
-            .collect();
-        assert_eq!(steps, [1, 2, 3, 4]);
-        items.push(Item::User("again".into()));
-        items.push(done("ls"));
-        assert_eq!(step(&items, items.len() - 1), 1);
+    fn a_heading_splits_a_stretch() {
+        let items = turn();
+        let starts = |at: usize| at == 4;
+        let before = Stretch { first: 1, last: 1 };
+        let after = Stretch { first: 4, last: 5 };
+        assert_eq!(Stretch::around(&items, 1, &starts), Some(before));
+        assert_eq!(Stretch::around(&items, 4, &starts), Some(after));
+        assert_eq!(Stretch::around(&items, 5, &starts), Some(after));
+        // What sits between the two is in neither.
+        assert_eq!(Stretch::around(&items, 2, &starts), None);
+        assert_eq!(Stretch::around(&items, 3, &starts), None);
+        // The first folds once the next step's calls follow it.
+        assert!(before.folds_by_default(&items));
     }
 
     /// A finished stretch the model spoke after folds; the stretch at
@@ -240,19 +218,6 @@ mod tests {
         let mut going = turn();
         going[4] = call("grep", ToolState::Running);
         assert!(!Stretch { first: 1, last: 5 }.folds_by_default(&going));
-    }
-
-    #[test]
-    fn verbs_count_each_tool_in_the_order_it_came() {
-        let items = [done("read"), done("grep"), done("edit"), done("edit")];
-        let cards = || {
-            items.iter().filter_map(|item| match item {
-                Item::Tool(card) => Some(&**card),
-                _ => None,
-            })
-        };
-        assert_eq!(verbs(cards(), 4), "read · grep · edit ×2");
-        assert_eq!(verbs(cards(), 2), "read · grep · 1 more");
     }
 
     /// A Luau tool's result says its kind; heiko's own tools have theirs
@@ -275,33 +240,5 @@ mod tests {
         card.tool = "mcp__linear__create_issue".into();
         card.data = Arc::new(CallData::default());
         assert_eq!(kind(&card), Some(ToolKind::Reach));
-    }
-
-    #[test]
-    fn step_on_empty_items_returns_zero() {
-        assert_eq!(step(&[], 0), 0);
-        assert_eq!(step(&[], 42), 0);
-    }
-
-    #[hegel::test(test_cases = 200)]
-    fn step_never_panics_for_any_slice_and_index(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-
-        let len = tc.draw(gs::integers::<usize>().max_value(16));
-        let mut items = Vec::with_capacity(len);
-        for _ in 0..len {
-            let kind = tc.draw(gs::integers::<u8>().max_value(2));
-            items.push(match kind {
-                0 => Item::User("u".into()),
-                1 => done("read"),
-                _ => Item::Text("t".into()),
-            });
-        }
-        let index = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec![0usize, 1, len, len + 1, usize::MAX]),
-            gs::integers::<usize>().max_value(32),
-        ));
-        let count = step(&items, index);
-        assert!(count <= items.len());
     }
 }

@@ -110,7 +110,7 @@ impl Workspace {
             })
             .collect();
         let field = if compact {
-            // On a phone: the message in large type under the rule, then
+            // On a phone: the message at the answers' size under the rule, then
             // the model, the paperclip, stop while the run goes, and
             // Send.
             div()
@@ -119,7 +119,7 @@ impl Workspace {
                 .gap(sp(2.))
                 .child(
                     div()
-                        .typeset(Type::LEAD.sized(17.).leading(1.4))
+                        .typeset(Type::SUBTITLE.leading(1.5))
                         .py(sp(1.))
                         .child(self.composer.clone()),
                 )
@@ -167,7 +167,7 @@ impl Workspace {
                         .child(send),
                 )
         } else {
-            // On a desktop: the message in large type, then who it goes
+            // On a desktop: the message at the answers' size, then who it goes
             // to, what else the field takes, and Send.
             div()
                 .flex()
@@ -175,7 +175,7 @@ impl Workspace {
                 .gap(sp(2.5))
                 .child(
                     div()
-                        .typeset(Type::LEAD.sized(19.).leading(1.4))
+                        .typeset(Type::SUBTITLE.leading(1.5))
                         .py(sp(1.))
                         .child(self.composer.clone()),
                 )
@@ -188,13 +188,13 @@ impl Workspace {
                         .when_some(self.composer_target(), |row, target| {
                             row.child(
                                 div()
-                                    .typeset(Type::LEAD)
+                                    .typeset(Type::SMALL)
                                     .text_color(t.dim)
                                     .child("with"),
                             )
                             .child(
                                 self.model_chip(target, t, cx)
-                                    .typeset(Type::LEAD),
+                                    .typeset(Type::SMALL),
                             )
                         })
                         .child(div().flex_1())
@@ -230,11 +230,11 @@ impl Workspace {
             .children(self.slash_popover(compact, t, cx))
             // On a phone, in from the window's sides as the rest of
             // the screen is.
-            .px(sp(if compact { 4.5 } else { 6. }))
+            .w_full()
+            .max_w(ui::chat_width(compact))
+            .map(|bar| ui::chat_inset(bar, compact))
             .pt(sp(if compact { 2. } else { 3. }))
             .pb(sp(if compact { 4.5 } else { 6. }))
-            // On a desktop, the transcript's column.
-            .when(!compact, |bar| bar.w_full().max_w(rems(50.5)).mx_auto())
             .when_some(self.fork_banner(t, cx), |bar, banner| bar.child(banner))
             .when_some(self.composer_note(), |bar, text| {
                 bar.child(

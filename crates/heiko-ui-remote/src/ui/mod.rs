@@ -27,6 +27,45 @@ use crate::{
     view::{RunStatus, RunView},
 };
 
+/// How wide the chat's column is on a desktop (ADR 0073): its words,
+/// its calls and its composer.
+pub const CHAT_COLUMN: gpui::Rems = gpui::rems(53.75);
+
+/// How far the chat stands in from the sidebar and from the window's
+/// right edge on a desktop, as its header does, and from a phone's
+/// sides, in spacing steps.
+const CHAT_INSET: (f32, f32) = (13., 11.);
+const PHONE_INSET: f32 = 4.5;
+
+/// How wide something in the chat's column is at most, its insets
+/// counted: all the window, on a phone.
+pub fn chat_width(compact: bool) -> gpui::DefiniteLength {
+    use crate::theme::UNIT;
+    if compact {
+        return gpui::relative(1.);
+    }
+    let inset = (CHAT_INSET.0 + CHAT_INSET.1) * UNIT / 16.;
+    gpui::rems(CHAT_COLUMN.0 + inset).into()
+}
+
+/// `element` set in from the window's sides as the chat is.
+pub fn chat_inset(element: gpui::Div, compact: bool) -> gpui::Div {
+    use gpui::Styled as _;
+
+    use crate::theme::sp;
+    if compact {
+        element.px(sp(PHONE_INSET))
+    } else {
+        element.pl(sp(CHAT_INSET.0)).pr(sp(CHAT_INSET.1))
+    }
+}
+
+/// A full-width row of the chat, set in from the window's sides.
+pub fn chat_column(compact: bool) -> gpui::Div {
+    use gpui::{Styled as _, div};
+    chat_inset(div().w_full().flex(), compact)
+}
+
 /// The mark a run's status is shown with: working while it plans or
 /// runs, failing on an error, the limit it stopped at, and idle while it
 /// waits for the person.

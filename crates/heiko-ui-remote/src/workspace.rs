@@ -522,6 +522,12 @@ pub struct Workspace {
     /// Stretches of calls the person folded or opened, by their run and
     /// first call's id: whether each is folded (ADR 0060).
     stretch_folds: HashMap<RunId, HashMap<String, bool>>,
+    /// The step of the plan each call of the open run starts, if any, as
+    /// its plugin said this frame (ADR 0073), by call id: a stretch asks
+    /// for each of its calls, and so does every row of it.
+    step_heads: std::cell::RefCell<
+        HashMap<String, Option<heiko_ui_plugin::step::Heading>>,
+    >,
     pub(crate) kept_branch: Option<RunId>,
     /// Child runs on their way to landing, by run.
     landings: HashMap<RunId, LandingState>,
@@ -835,6 +841,7 @@ impl Workspace {
             open_cards: HashMap::new(),
             whole_cards: HashMap::new(),
             stretch_folds: HashMap::new(),
+            step_heads: std::cell::RefCell::new(HashMap::new()),
             kept_branch: None,
             landings: HashMap::new(),
             pushes: HashMap::new(),

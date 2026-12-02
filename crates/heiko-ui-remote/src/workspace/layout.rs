@@ -330,6 +330,7 @@ impl Workspace {
     /// laid out again every frame, so one that grows as it streams needs
     /// no telling.
     pub(super) fn sync_transcript(&mut self) {
+        self.step_heads.borrow_mut().clear();
         // One more row, past the items, for an open landing's card, a
         // landed chat's, a queued chat's, or a main chat's queue,
         // conflicts and push cards.
@@ -632,10 +633,8 @@ impl Workspace {
                             .flex_shrink_0()
                             .flex()
                             .flex_col()
-                            .when(!compact, |column| {
-                                column.max_w(rems(50.5)).mx_auto()
-                            })
-                            .px(sp(if compact { PHONE_GUTTER } else { 6. }))
+                            .max_w(ui::chat_width(compact))
+                            .map(|column| ui::chat_inset(column, compact))
                             .child(
                                 div()
                                     .flex()
@@ -657,10 +656,8 @@ impl Workspace {
                     .map(|tray| {
                         div()
                             .w_full()
-                            .when(!compact, |column| {
-                                column.max_w(rems(50.5)).mx_auto()
-                            })
-                            .px(sp(if compact { PHONE_GUTTER } else { 6. }))
+                            .max_w(ui::chat_width(compact))
+                            .map(|column| ui::chat_inset(column, compact))
                             .pb(sp(2.5))
                             .child(tray)
                     }),
@@ -683,10 +680,8 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .gap(sp(1.5))
-                            .when(!compact, |column| {
-                                column.max_w(rems(50.5)).mx_auto()
-                            })
-                            .px(sp(if compact { PHONE_GUTTER } else { 6. }))
+                            .max_w(ui::chat_width(compact))
+                            .map(|column| ui::chat_inset(column, compact))
                             .pb(sp(2.5))
                             .children(bands)
                     }),
@@ -720,9 +715,8 @@ impl Workspace {
                     // composer it stands in for.
                     (Some(instead), None) if !compact => div()
                         .w_full()
-                        .max_w(rems(50.5))
-                        .mx_auto()
-                        .px(sp(6.))
+                        .max_w(ui::chat_width(compact))
+                        .map(|column| ui::chat_inset(column, compact))
                         .pb(sp(5.))
                         .child(instead)
                         .into_any_element(),

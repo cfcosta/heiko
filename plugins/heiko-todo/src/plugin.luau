@@ -1,5 +1,6 @@
 -- heiko-todo: each chat's own ephemeral checklist, shown above the
--- composer while any step is left and folded into one line once done.
+-- composer while any step is left. Its steps head the calls made for
+-- them in the chat (ADR 0073).
 local heiko = require("heiko")
 local ui = heiko.ui
 local steps = require("steps")
@@ -20,31 +21,34 @@ local function check(done, label, current)
 	return ui.square(label or "", current and "outlined" or "quiet", "info")
 end
 
--- The line a list of steps leaves in the chat once all are done: how
--- many, a square for each, and the steps behind it.
-local function finished_line(call, list)
-	local inks, lines = {}, {}
-	for _, step in ipairs(list) do
-		table.insert(inks, "good")
-		table.insert(lines, ui.row({ ui.square("✓", "filled", "good"), ui.toned(step.text, "neutral") }))
+-- The step of the plan a call started, as the head its calls stand
+-- under in the chat (ADR 0073): done unless the list still has it to
+-- do. A call that left no step in progress ends the plan: its heading
+-- has no words.
+local function heading(model, call)
+	local text = (model.heads or {})[call]
+	-- The step the calls before it already stand under.
+	if text == false then
+		return nil
 	end
-	local count = heiko.count.plural(#list, "step")
-	return ui.section("steps-" .. call, "", lines, { small = true, lead = { ui.toned(count, "good", true), ui.pips(inks) } })
+	if text == nil then
+		return { text = "" }
+	end
+	for _, step in ipairs(model.steps or {}) do
+		if step.text == text and step.status ~= "done" then
+			return { text = text, done = false }
+		end
+	end
+	return { text = text, done = true }
 end
 
--- A call that set the run's steps draws nothing: they are over the
--- composer while any is left, and the call that finished a list is the
--- line it leaves.
+-- A call that set the run's steps has no line: it is the head of the
+-- calls made for the step it put in progress.
 local function folded(model)
 	local calls = nil
 	for _, call in ipairs(model.step_calls or {}) do
 		calls = calls or {}
-		calls[call] = { line = false }
-	end
-	for _, done in ipairs(model.finished or {}) do
-		if calls and calls[done.call] then
-			calls[done.call].body = finished_line(done.call, done.steps)
-		end
+		calls[call] = { line = false, heading = heading(model, call) }
 	end
 	return calls
 end
@@ -147,19 +151,16 @@ local tools = {
 			model.ended = nil
 			model.step_calls = model.step_calls or array({})
 			table.insert(model.step_calls, env.run.call)
-			-- A list all done leaves its line where this call is; sent
-			-- again, the line moves here.
-			if steps.done(list) == #list and #list > 0 then
-				model.finished = model.finished or array({})
-				local last = model.finished[#model.finished]
-				local same = last ~= nil and #last.steps == #list
-				for at, step in ipairs(list) do
-					same = same and last.steps[at].text == step.text
-				end
-				if same then
-					table.remove(model.finished)
-				end
-				table.insert(model.finished, { call = env.run.call, steps = list })
+			-- The step this call put in progress heads the calls after it.
+			local current = steps.current(list)
+			model.heads = model.heads or {}
+			if current == nil then
+				model.head = nil
+			elseif current.text == model.head then
+				model.heads[env.run.call] = false
+			else
+				model.heads[env.run.call] = current.text
+				model.head = current.text
 			end
 			return { steps = #list, done = steps.done(list) }
 		end,
@@ -181,6 +182,8 @@ return heiko.plugin({
 			model.steps = nil
 		end
 		model.ended = nil
+		-- A new message's calls stand under no step until one is set.
+		model.head = nil
 		return heiko.start({ instructions = PROMPT })
 	end,
 	run_end = function(_, model)

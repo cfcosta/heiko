@@ -14,9 +14,10 @@ use gpui::{
     rems,
 };
 use heiko_ui_kit::{
-    components::{STEP_ROW, SquareStyle, kind_ticks, spine, step_square},
+    components::{STEP_ROW, SquareStyle, step_square},
     syntax::Lang,
 };
+use heiko_ui_plugin::step::Heading;
 
 use super::{
     Material as _,
@@ -60,8 +61,6 @@ pub fn item(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let edge = sp(if compact { 4. } else { 7. });
-    // On a phone, the margin its header and composer keep: 18 px.
-    let side = sp(if compact { 4.5 } else { 6. });
     // Past the items, the landing card, while a landing is open, where
     // a landed chat's work went, or a main chat's card for its last push.
     if index == run.items.len() {
@@ -96,7 +95,6 @@ pub fn item(
                         .chain(super::push::card(ws, run, t, cx))
                         .map(|card| card.w_full()),
                 ),
-            side,
             compact,
         )
         .into_any_element();
@@ -118,14 +116,18 @@ pub fn item(
         } if text.is_empty() => folded_at(index + 1) == Some(Folded::Away),
         _ => false,
     };
-    if nothing && index + 1 < run.items.len() {
-        return div().into_any_element();
-    }
-    // The stretch of calls the item is in (ADR 0060), and whether it is
-    // folded to its head line: then only its head, and a call that waits
-    // on the person, show.
-    let stretch = Stretch::around(&run.items, index);
-    let headed = stretch.filter(|stretch| stretch.headed(&run.items));
+    // The stretch of calls the item is in (ADR 0060), the step of the
+    // plan it stands under (ADR 0073), and whether it is folded to its
+    // head line: then only its head, and a call that waits on the
+    // person, show.
+    let starts = |at: usize| match run.items.get(at) {
+        Some(Item::Tool(card)) => heading(ws, run, card).is_some(),
+        _ => false,
+    };
+    let stretch = Stretch::around(&run.items, index, &starts);
+    let plan = stretch.and_then(|stretch| plan_step(ws, run, stretch));
+    let headed = stretch
+        .filter(|stretch| plan.is_some() || stretch.headed(&run.items));
     let folded = headed.is_some_and(|stretch| {
         first_call(run, stretch).is_some_and(|first| {
             ws.stretch_folded(
@@ -135,9 +137,12 @@ pub fn item(
             )
         })
     });
-    let head = headed
-        .filter(|stretch| stretch.first == index)
-        .map(|stretch| stretch_head(ws, run, stretch, folded, t, cx));
+    let head = headed.filter(|stretch| stretch.first == index).map(|stretch| {
+        stretch_head(ws, run, stretch, plan.clone(), folded, t, cx)
+    });
+    if nothing && head.is_none() && index + 1 < run.items.len() {
+        return div().into_any_element();
+    }
     if folded && head.is_none() {
         let waits = matches!(item, Item::Tool(card) if waits(ws, run, card));
         if !waits {
@@ -171,20 +176,23 @@ pub fn item(
     };
     let body = match (folded, item) {
         (true, _) if head.is_some() => None,
-        (_, Item::Tool(card)) => Some(
-            tool(
-                ws,
-                run,
-                card,
-                stretch.map(|s| place(run, s, index)),
-                t,
-                compact,
-                cx,
-            )
-            .into_any_element(),
-        ),
+        _ if nothing => None,
+        (_, Item::Tool(card)) => {
+            Some(tool(ws, run, card, t, compact, cx).into_any_element())
+        }
         _ => Some(item_view(ws, run, index, item, t, compact, cx)),
     };
+    // Under a head, a stretch is a list set in behind a hairline.
+    let body = body.map(|body| match headed {
+        Some(_) => div()
+            .ml(sp(2.5))
+            .pl(sp(4.))
+            .border_l_1()
+            .border_color(t.border_strong)
+            .child(body)
+            .into_any_element(),
+        None => body,
+    });
     column(
         div()
             .w_full()
@@ -192,27 +200,36 @@ pub fn item(
             .when(index + 1 == run.items.len(), |item| item.pb(edge))
             .children(head)
             .children(body),
-        side,
         compact,
     )
     .into_any_element()
 }
 
-/// Where a call stands in its stretch: its step's number, and whether
-/// it is the stretch's first or last call.
-#[derive(Clone, Copy)]
-struct Place {
-    step: usize,
-    first: bool,
-    last: bool,
+/// The step of the plan the call of `card` starts, as its plugin says
+/// (ADR 0073). Each call is asked once a frame.
+fn heading(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Heading> {
+    ws.step_head(&card.call_id, || {
+        card_view(ws, run, card).and_then(|view| view.heading)
+    })
 }
 
-fn place(run: &RunView, stretch: Stretch, index: usize) -> Place {
-    Place {
-        step: super::stretch::step(&run.items, index),
-        first: index == stretch.first,
-        last: index == stretch.last,
-    }
+/// The step of the plan `stretch` stands under: the heading of its
+/// first call, or the last one given since the person's message. A
+/// heading with no words ends the plan: what follows stands under none.
+fn plan_step(
+    ws: &Workspace,
+    run: &RunView,
+    stretch: Stretch,
+) -> Option<Heading> {
+    run.items[..=stretch.first]
+        .iter()
+        .rev()
+        .take_while(|item| !matches!(item, Item::User(_)))
+        .find_map(|item| match item {
+            Item::Tool(card) => heading(ws, run, card),
+            _ => None,
+        })
+        .filter(|heading| !heading.text.is_empty())
 }
 
 /// The id of the stretch's first call, which names the stretch.
@@ -230,18 +247,6 @@ fn waits(ws: &Workspace, run: &RunView, card: &ToolCard) -> bool {
         && card_view(ws, run, card).is_some_and(|view| view.waits)
 }
 
-/// What the call of `card` does: as the plugin that draws it says, or
-/// as its result or name says.
-fn drawn_kind(
-    ws: &Workspace,
-    run: &RunView,
-    card: &ToolCard,
-) -> Option<heiko_ui_kit::theme::ToolKind> {
-    card_view(ws, run, card)
-        .and_then(|view| view.kind)
-        .or_else(|| super::stretch::kind(card))
-}
-
 /// How the plugin that draws the call of `card` draws it.
 fn card_view(
     ws: &Workspace,
@@ -254,39 +259,28 @@ fn card_view(
         .map(|(_, view)| view)
 }
 
-/// A stretch's head line (ADR 0060): a tick for each call in its kind's
-/// color, the steps' range, what they did, how many failed or are at
-/// work, and `fold` or `open`. Clicking it folds or opens the stretch.
+/// A stretch's head line (ADR 0073): the step of the plan it stands
+/// under, with its check square, or nothing but how many steps it has;
+/// then how many failed or are at work. Clicking it folds or opens the
+/// stretch.
 fn stretch_head(
     ws: &Workspace,
     run: &RunView,
     stretch: Stretch,
+    plan: Option<Heading>,
     folded: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
     let calls: Vec<&ToolCard> =
         stretch.calls(&run.items).map(|(_, card)| card).collect();
-    let ticks: Vec<(Hsla, bool)> = calls
-        .iter()
-        .map(|card| {
-            let color = if super::stretch::failed(card) {
-                t.red
-            } else {
-                drawn_kind(ws, run, card)
-                    .map_or(t.text, |kind| t.roles.kind(kind))
-            };
-            (color, matches!(card.state, ToolState::Running))
-        })
-        .collect();
-    let (from, to) = (
-        super::stretch::step(&run.items, stretch.first),
-        super::stretch::step(&run.items, stretch.last),
-    );
-    let steps = if folded {
-        format!("{} steps", calls.len())
-    } else {
-        format!("steps {from}–{to}")
+    // The call that gave the heading is the plan's, not a step of it.
+    let gave = calls
+        .first()
+        .is_some_and(|card| heading(ws, run, card).is_some());
+    let steps = match calls.len() - usize::from(gave) {
+        0 => None,
+        n => Some(heiko_ui_plugin::step::counted(n, "step")),
     };
     let failed = calls
         .iter()
@@ -298,59 +292,60 @@ fn stretch_head(
         .count();
     let first = first_call(run, stretch).unwrap_or_default().to_owned();
     let run_id = run.id.clone();
+    let quiet = |text: String, color: Hsla| {
+        mono(text, Type::CAPTION, color).flex_shrink_0()
+    };
     div()
         .id(SharedString::from(format!("stretch-{first}")))
         .flex()
         .items_center()
         .gap(sp(3.))
         .min_h(STEP_ROW)
-        .border_t_1()
-        .border_b_1()
-        .border_color(t.hairline)
         .cursor_pointer()
-        .child(kind_ticks(&ticks))
-        .child(mono(steps, Type::SMALL, t.text_soft).flex_shrink_0())
-        .child(
-            mono(
-                super::stretch::verbs(calls.iter().copied(), 4),
-                Type::SMALL,
-                t.dim,
-            )
-            .flex_1()
-            .min_w(rems(0.))
-            .truncate(),
-        )
+        .map(|row| match &plan {
+            Some(plan) => {
+                let (mark, style, ink) = if plan.done {
+                    ("✓", SquareStyle::Filled(t.green), t.text_soft)
+                } else {
+                    ("", SquareStyle::Outlined(t.blue), t.bright)
+                };
+                row.child(step_square(mark.to_owned(), style, t)).child(
+                    div()
+                        .flex_1()
+                        .min_w(rems(0.))
+                        .truncate()
+                        .typeset(Type::BODY)
+                        .text_color(ink)
+                        .child(plan.text.clone()),
+                )
+            }
+            None => row,
+        })
+        .children(steps.map(|steps| quiet(steps, t.dim)))
         .when(failed > 0, |row| {
-            row.child(
-                mono(format!("{failed} failed"), Type::SMALL, t.red)
-                    .flex_shrink_0(),
-            )
+            row.child(quiet(format!("{failed} failed"), t.red))
         })
         .when(working > 0, |row| {
-            row.child(
-                mono(format!("{working} at work"), Type::SMALL, t.green)
-                    .flex_shrink_0(),
-            )
+            row.child(quiet(format!("{working} at work"), t.green))
         })
-        .child(link_action(if folded { "open" } else { "fold" }, t))
+        .when(plan.is_none(), |row| row.child(div().flex_1()))
+        .child(
+            div()
+                .flex_shrink_0()
+                .typeset(Type::SMALL)
+                .text_color(t.dim)
+                .child(if folded { "open" } else { "fold" }),
+        )
         .on_click(cx.listener(move |ws, _, _, cx| {
             ws.toggle_stretch(&run_id, &first, folded, cx)
         }))
 }
 
-/// How wide the transcript's column is on a desktop: a reading measure,
-/// centered in whatever room the window gives.
-const COLUMN: gpui::Rems = rems(47.5);
-
-/// `content` in the transcript's column: centered and at most
-/// [`COLUMN`] wide on a desktop, edge to edge on a phone.
-fn column(content: Div, side: gpui::Rems, compact: bool) -> Div {
-    div()
-        .w_full()
-        .px(side)
-        .flex()
-        .justify_center()
-        .child(content.when(!compact, |content| content.max_w(COLUMN)))
+/// `content` in the chat's column (ADR 0073).
+fn column(content: Div, compact: bool) -> Div {
+    super::chat_column(compact).child(
+        content.when(!compact, |content| content.max_w(super::CHAT_COLUMN)),
+    )
 }
 
 fn item_view(
@@ -376,13 +371,13 @@ fn item_view(
             )
             .into_iter()
             .next()
-            .unwrap_or_else(|| user(text, t, compact).into_any_element()),
+            .unwrap_or_else(|| user(text, t).into_any_element()),
         Item::Pictures(pictures) => {
             self::pictures(ws, run, pictures, t, compact, cx).into_any_element()
         }
         Item::Text(text) => div()
             .w_full()
-            .typeset(Type::LEAD.leading(1.6))
+            .typeset(Type::SUBTITLE.leading(1.6))
             .text_color(t.text)
             .child(super::markdown(
                 &format!("{}-{index}", run.id.0),
@@ -402,7 +397,7 @@ fn item_view(
             turn_end(ws, run, *turn, t, compact, cx).into_any_element()
         }
         Item::Tool(card) => {
-            tool(ws, run, card, None, t, compact, cx).into_any_element()
+            tool(ws, run, card, t, compact, cx).into_any_element()
         }
         Item::Plugin(note) => {
             plugin_note(ws, run, index, note, t, compact, cx).into_any_element()
@@ -541,24 +536,22 @@ fn item_view(
     }
 }
 
-/// What the person wrote: large type between two hairlines, under a
-/// small `you`. Attached files show as their names, not their content.
-fn user(text: &str, t: &Theme, compact: bool) -> Div {
+/// What the person wrote (ADR 0073): the answers' size, in the bright
+/// ink, under a small `you`. Attached files show as their names, not
+/// their content.
+fn user(text: &str, t: &Theme) -> Div {
     let (said, files) = split_attachments(text);
-    let style = if compact {
-        Type::HEADING.leading(1.35)
-    } else {
-        Type::HEADLINE.sized(24.).leading(1.35)
-    };
-    super::bubble(t)
+    div()
         .w_full()
+        .pt(sp(2.5))
         .flex()
         .flex_col()
-        .gap(sp(1.5))
+        .gap(sp(0.5))
         .child(mono("you", Type::CAPTION, t.dim))
         .child(
             div()
-                .typeset(style)
+                .typeset(Type::SUBTITLE.leading(1.55))
+                .font_weight(weight::EMPHASIS)
                 .text_color(t.bright)
                 .child(rich(said, t.bright, t)),
         )
@@ -697,7 +690,7 @@ fn thinking(
         line.child(
             div()
                 .id(SharedString::from(format!("reasoning-{index}")))
-                .child(link_action(if open { "hide" } else { "show" }, t))
+                .child(link_action(if open { "fold" } else { "open" }, t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     ws.toggle_note(&run_id, index, cx)
                 })),
@@ -825,17 +818,18 @@ fn folded(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Folded> {
     Some(if under { Folded::Note } else { Folded::Away })
 }
 
-/// A tool call, as one line of the transcript: the tool's name in the
-/// color of its kind, its arguments, and what came back at the line's
-/// end, or under the line on a phone. Its body, when open, sits under
-/// it on a flat band. A refused call stands under a red rule, with what
-/// it proposed. A call whose step is lineless has no line: only what the
+/// A tool call, as one line of the transcript (ADR 0073): the tool's
+/// name and what it acted on. The line ends with nothing unless there
+/// is something to act on or to worry about: how much it changed, a
+/// stamp that warns, why it failed, that it waits, its action and its
+/// badges; on a phone those go under the line. Its body, when open,
+/// sits under it on a flat band. A refused call shows what it
+/// proposed. A call whose step is lineless has no line: only what the
 /// plugin draws under it shows.
 fn tool(
     ws: &Workspace,
     run: &RunView,
     card: &ToolCard,
-    place: Option<Place>,
     t: &Theme,
     compact: bool,
     cx: &mut Context<Workspace>,
@@ -877,20 +871,25 @@ fn tool(
     };
     let body_tree = part("body", body_node);
     let action = part("action", view.action.clone());
-    // The receipt's stamps and diffstat, as trees the plugin's own.
-    let shape = {
-        use heiko_ui_plugin::{step::Receipt, tree::Node};
+    // What the line ends with: how much the call changed, and the
+    // stamps that warn. Counts and measures are a click away.
+    let changed = view.receipt.iter().find_map(|receipt| match receipt {
+        heiko_ui_plugin::step::Receipt::Diff { .. } => Some(receipt.text()),
+        _ => None,
+    });
+    let warns = {
+        use heiko_ui_plugin::{
+            step::Receipt,
+            tree::{Ink, Node},
+        };
         let pieces: Vec<Node> = view
             .receipt
             .iter()
             .filter_map(|receipt| match receipt {
-                Receipt::Diff { added, removed, .. } => {
-                    Some(heiko_ui_plugin::step::diffstat(
-                        *added as usize,
-                        *removed as usize,
-                    ))
-                }
-                Receipt::Stamp { text, tone } => Some(Node::Stamp {
+                Receipt::Stamp {
+                    text,
+                    tone: tone @ (Ink::Warn | Ink::Bad),
+                } => Some(Node::Stamp {
                     label: text.clone(),
                     tone: *tone,
                 }),
@@ -901,16 +900,6 @@ fn tool(
             .then(|| part("shape", Some(Node::row(pieces))))
             .flatten()
     };
-    // The receipt's words: counts, measures and a diff's `+N −M`.
-    let words: Vec<String> = view
-        .receipt
-        .iter()
-        .filter(|receipt| {
-            !matches!(receipt, heiko_ui_plugin::step::Receipt::Stamp { .. })
-        })
-        .map(heiko_ui_plugin::step::Receipt::text)
-        .collect();
-    let receipt = (!words.is_empty()).then(|| words.join(" · "));
     let card_body = body_tree.map(|body| {
         let more = rest.map(|rest| {
             let (run_id, call_id) = (run.id.clone(), card.call_id.clone());
@@ -981,53 +970,52 @@ fn tool(
 
     let failed =
         view.failed.is_some() || matches!(card.state, ToolState::Failed(_));
+    let waits = view.waits;
+    // Color on a call means state: red for one that failed or was
+    // refused, orange for one that waits on the person.
     let name = if blocked || failed {
         t.red
+    } else if waits {
+        t.roles.live
     } else {
-        view.kind
-            .or_else(|| super::stretch::kind(card))
-            .map_or(t.text, |kind| t.roles.kind(kind))
+        t.text_soft
     };
-    let waits = view.waits;
-    // A result that failed is written in red.
-    let quiet = if view.failed.is_some() { t.red } else { t.dim };
+    // A body that folds starts closed; its line opens it.
+    let folds = folding && card_body.is_some();
+    let open = !folds || ws.card_open(&run.id, &card.call_id);
     let summary = {
         let subject = view.subject.clone().unwrap_or_default();
-        mono(subject, Type::SMALL, t.text_soft)
+        div()
             .flex_1()
             .min_w(rems(0.))
             .truncate()
+            .typeset(Type::SMALL)
+            .text_color(if folds && open { t.bright } else { t.dim })
+            .child(subject)
             .when(card.dropped == Some(Dropped::Call), |s| {
                 s.line_through().text_color(t.muted)
             })
             .into_any_element()
     };
-    // A body that folds starts closed; its line opens it.
-    let folds = folding && card_body.is_some();
-    let open = !folds || ws.card_open(&run.id, &card.call_id);
-    // A call that came back with nothing to say has no label.
-    let silent = view.failed.is_none()
-        && view.receipt.is_empty()
-        && matches!(card.state, ToolState::Done { summary: None });
-    // A failed call whose shape already stamps how it ended (`exit
-    // 100`) says it once: the shape stands for the failure.
-    let label = match &view.failed {
-        _ if silent => None,
-        _ if failed && !blocked && shape.is_some() => None,
-        Some(failure) => Some(stamp(failure.clone(), Tone::Danger, t)),
-        None if receipt.is_none() && shape.is_some() => None,
-        None => Some(match (&card.state, receipt) {
-            (ToolState::Done { .. }, Some(text)) => {
-                result_label(&text, quiet, t)
-            }
-            _ => state_label(card, quiet, t),
+    let label: Option<AnyElement> = match (&view.failed, &card.state) {
+        // A failed call whose stamp already says how it ended (`exit
+        // 100`) says it once.
+        (Some(failure), _) => (blocked || warns.is_none()).then(|| {
+            stamp(failure.clone(), Tone::Danger, t).into_any_element()
         }),
+        (None, ToolState::Done { .. }) => changed
+            .as_deref()
+            .map(|text| result_label(text, t.dim, t).into_any_element()),
+        (None, ToolState::Running) if waits => Some(
+            label("waits on you".into(), t.roles.live).into_any_element(),
+        ),
+        (None, _) => Some(state_label(card, t.dim, t).into_any_element()),
     };
     // What came back ends the line; on a phone it goes under the line,
     // so the arguments keep the line's width.
     let came: Vec<AnyElement> = label
-        .map(IntoElement::into_any_element)
         .into_iter()
+        .chain(warns)
         .chain(action)
         .chain(badges)
         .collect();
@@ -1045,43 +1033,21 @@ fn tool(
             .pb(sp(1.5))
             .children(under)
     });
-    // The step's square says how it stands (ADR 0060).
-    let square = place.map(|place| {
-        let style = if blocked || failed {
-            SquareStyle::Filled(t.red)
-        } else if waits {
-            SquareStyle::Outlined(t.roles.live)
-        } else if matches!(card.state, ToolState::Running) {
-            SquareStyle::Outlined(t.green)
-        } else if folds && open {
-            SquareStyle::Outlined(t.blue)
-        } else {
-            SquareStyle::Quiet
-        };
-        step_square(place.step.to_string(), style, t)
-    });
     let header = div()
         .id(SharedString::from(format!("tool-{}", card.call_id)))
         .flex()
         .items_center()
         .gap(sp(3.))
-        .min_h(if compact { rems(2.25) } else { STEP_ROW })
-        .children(square)
+        .min_h(if compact { rems(2.) } else { STEP_ROW })
         .child(
-            mono(card.tool.clone(), Type::SMALL, name)
+            div()
                 .flex_shrink_0()
-                .min_w(rems(if compact { 4. } else { 7. }))
-                .font_weight(weight::EMPHASIS),
-        )
-        .when_some(
-            card.from_plugin.clone().filter(|_| !compact),
-            |row, plugin| {
-                row.child(mono(plugin, Type::MICRO, t.dim).flex_shrink_0())
-            },
+                .min_w(rems(if compact { 6. } else { 9.5 }))
+                .typeset(Type::SMALL)
+                .text_color(name)
+                .child(card.tool.replace('_', " ")),
         )
         .child(summary)
-        // The call's stamp or diffstat, then what came back.
-        .children(shape.map(|shape| div().flex_shrink_0().child(shape)))
         .children(at_end)
         // The whole line opens and closes what folds under it.
         .when(folds, |row| {
@@ -1158,38 +1124,24 @@ fn tool(
             .children(body)
             .children(extras);
     }
-    // A step's spine runs down its row, unless it stepped off: refused,
-    // or waiting on the person. What is under its line sits past its
-    // square, under its name.
-    let spined = place
-        .filter(|place| !(place.first && place.last) && !blocked && !waits);
     let below = div()
         .flex()
         .flex_col()
-        .when(place.is_some(), |below| below.pl(STEP_INDENT))
         .children(under)
         .children(body)
         .children(cut)
         .children(extras);
     div()
-        .relative()
         .flex()
         .flex_col()
         .when(dropped, |card| card.opacity(0.7))
-        .when(blocked, |card| {
-            card.pt(sp(2.5)).border_t_2().border_color(t.red)
-        })
+        // The one thing with a rule of its own: a call that waits.
         .when(waits, |card| {
-            card.pt(sp(2.5)).border_t_2().border_color(t.roles.live)
+            card.mt(sp(2.)).pt(sp(2.)).border_t_2().border_color(t.roles.live)
         })
-        .children(spined.map(|place| spine(place.first, place.last, t)))
         .child(header)
         .child(below)
 }
-
-/// How far what is under a step's line sits in: past its square and the
-/// gap after it.
-const STEP_INDENT: gpui::Rems = rems(2.25);
 
 /// A child run's landing, in its parent's chat: what came, and what is
 /// left to resolve, under a rule. The child's title opens its closed
@@ -1272,20 +1224,19 @@ fn landed(
 }
 
 /// A message heiko sent to start a turn itself (ADR 0014): resolving what
-/// a landing or a merge left in conflict. Between two hairlines, as the
-/// person's messages are, under a small `heiko`.
+/// a landing or a merge left in conflict. As the person's messages are,
+/// under a small `heiko`.
 fn heiko_message(text: &str, t: &Theme) -> Div {
-    super::bubble(t)
+    div()
         .w_full()
+        .pt(sp(2.5))
         .flex()
         .flex_col()
-        .gap(sp(1.5))
+        .gap(sp(0.5))
         .child(mono("heiko", Type::CAPTION, t.blue))
-        .child(div().typeset(Type::LEAD).child(crate::ui::prose(
-            text,
-            t.text_soft,
-            t,
-        )))
+        .child(div().typeset(Type::SUBTITLE.leading(1.55)).child(
+            crate::ui::prose(text, t.text_soft, t),
+        ))
 }
 
 /// A finished fork, waiting in its parent's chat: what it is, and Land

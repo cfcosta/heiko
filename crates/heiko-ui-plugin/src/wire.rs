@@ -618,6 +618,12 @@ mod tests {
             }),
             waits: tc.draw(gs::booleans()),
             lineless: tc.draw(gs::booleans()),
+            heading: tc.draw(gs::booleans()).then(|| {
+                crate::step::Heading {
+                    text: word(&tc),
+                    done: tc.draw(gs::booleans()),
+                }
+            }),
         };
         wired_back(&card);
 

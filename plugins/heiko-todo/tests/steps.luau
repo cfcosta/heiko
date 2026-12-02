@@ -197,6 +197,8 @@ t.case("steps are open over the composer while any is left", function()
 	}, "c1")
 	local view = run:view()
 	away(view.calls.c1)
+	-- The step in progress heads the calls made after this one.
+	t.equal(view.calls.c1.heading, { text = "Check launch overhead", done = false })
 	local band = view.band
 	t.equal({ band.piece, band.small, band.open, band.title }, { "section", true, true, "" })
 	t.equal(band.lead[1], heiko.ui.pips({ "good", "warn", "neutral" }))
@@ -204,7 +206,7 @@ t.case("steps are open over the composer while any is left", function()
 	t.equal(#band.children, 3)
 end)
 
-t.case("steps all done stay over the composer until the next message, and leave one line where the last call is", function()
+t.case("steps all done stay over the composer until the next message", function()
 	local run = t.run({ id = "r1" })
 	local done = { { text = "read", status = "done" }, { text = "patch", status = "done" } }
 	run:tool("todo_write", { steps = { { text = "read", status = "done" }, { text = "patch", status = "in_progress" } } }, "c1")
@@ -214,22 +216,38 @@ t.case("steps all done stay over the composer until the next message, and leave 
 	t.equal(view.band.lead[1], heiko.ui.pips({ "good", "good" }))
 	t.equal(view.doing, nil)
 	away(view.calls.c1)
-	local line = view.calls.c2.body
-	t.equal(view.calls.c2.line, false)
-	t.equal({ line.piece, line.small, line.open }, { "section", true, false })
-	t.equal(line.lead[1].text, "2 steps")
-	t.equal(line.lead[2], heiko.ui.pips({ "good", "good" }))
-	t.equal(#line.children, 2)
-	-- Sent again, the line moves to the later call.
-	run:tool("todo_write", { steps = done }, "c3")
-	view = run:view()
 	away(view.calls.c2)
-	t.equal(view.calls.c3.body.lead[1].text, "2 steps")
-	-- The next message clears the band; the line in the transcript stays.
+	-- The next message clears the band.
 	run:start({ input = "thanks" })
+	t.equal(run:view().band, nil)
+end)
+
+-- ADR 0073: a step of the plan is the head of the calls made for it.
+t.case("the call that puts a step in progress gives it as a heading", function()
+	local run = t.run({ id = "r1" })
+	local list = function(first, second)
+		return { steps = { { text = "read", status = first }, { text = "patch", status = second } } }
+	end
+	run:tool("todo_write", list("in_progress", "pending"), "c1")
+	t.equal(run:view().calls.c1.heading, { text = "read", done = false })
+	-- The same step sent again starts nothing new.
+	run:tool("todo_write", list("in_progress", "pending"), "c2")
+	t.equal(run:view().calls.c2.heading, nil)
+	-- The next step starts its own; the one before it is done.
+	run:tool("todo_write", list("done", "in_progress"), "c3")
+	local view = run:view()
+	t.equal(view.calls.c1.heading, { text = "read", done = true })
+	t.equal(view.calls.c3.heading, { text = "patch", done = false })
+	-- A list with no step in progress ends the plan: a heading with no
+	-- words.
+	run:tool("todo_write", list("done", "done"), "c4")
 	view = run:view()
-	t.equal(view.band, nil)
-	t.equal(view.calls.c3.body.lead[1].text, "2 steps")
+	t.equal(view.calls.c3.heading, { text = "patch", done = true })
+	t.equal(view.calls.c4.heading, { text = "" })
+	-- After the next message the same step heads its calls again.
+	run:start({ input = "go on" })
+	run:tool("todo_write", list("done", "in_progress"), "c5")
+	t.equal(run:view().calls.c5.heading, { text = "patch", done = false })
 end)
 
 -- The steps' call says how far the list is, should a view leave it a line.

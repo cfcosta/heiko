@@ -609,7 +609,7 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::Ui { event, class_a });
             }
         }
-        cx.notify();
+        self.rows_changed(cx);
     }
 
     /// What a plugin's answer to an action says, for its UI.

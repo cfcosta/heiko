@@ -97,8 +97,8 @@ pub fn note(
             .flex_shrink_0()
             .w_full()
             // On a desktop, the transcript's column, as the composer.
-            .when(!compact, |note| note.max_w(rems(50.5)).mx_auto())
-            .px(sp(if compact { 3. } else { 6. }))
+            .max_w(super::chat_width(compact))
+            .map(|note| super::chat_inset(note, compact))
             .pt(sp(2.))
             .pb(sp(if compact { 4.5 } else { 6. }))
             .child(

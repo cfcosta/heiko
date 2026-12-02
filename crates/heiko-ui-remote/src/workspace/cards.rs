@@ -18,7 +18,33 @@ impl Workspace {
         if !self.open_notes.remove(&key) {
             self.open_notes.insert(key);
         }
+        self.rows_changed(cx);
+    }
+
+    /// Something a row of the chat draws changed its height: opened,
+    /// folded, shown whole. The transcript list keeps a row's height
+    /// until told, and only the rows in view are measured each frame.
+    pub fn rows_changed(&mut self, cx: &mut Context<Self>) {
+        let rows = self.transcript.item_count();
+        self.transcript.remeasure_items(0..rows);
         cx.notify();
+    }
+
+    /// The step of the plan the call `call_id` starts (ADR 0073): what
+    /// `ask` says, kept for the rest of the frame.
+    pub(crate) fn step_head(
+        &self,
+        call_id: &str,
+        ask: impl FnOnce() -> Option<heiko_ui_plugin::step::Heading>,
+    ) -> Option<heiko_ui_plugin::step::Heading> {
+        if let Some(known) = self.step_heads.borrow().get(call_id) {
+            return known.clone();
+        }
+        let head = ask();
+        self.step_heads
+            .borrow_mut()
+            .insert(call_id.to_owned(), head.clone());
+        head
     }
 
     pub fn note_open(&self, run: &RunId, index: usize) -> bool {
@@ -51,7 +77,7 @@ impl Workspace {
         } else if entry.is_empty() {
             self.open_cards.remove(run);
         }
-        cx.notify();
+        self.rows_changed(cx);
     }
 
     pub fn card_open(&self, run: &RunId, call_id: &str) -> bool {
@@ -73,7 +99,7 @@ impl Workspace {
         } else if entry.is_empty() {
             self.whole_cards.remove(run);
         }
-        cx.notify();
+        self.rows_changed(cx);
     }
 
     pub fn card_whole(&self, run: &RunId, call_id: &str) -> bool {
@@ -95,7 +121,7 @@ impl Workspace {
             .entry(run.clone())
             .or_default()
             .insert(first_call.to_owned(), !folded);
-        cx.notify();
+        self.rows_changed(cx);
     }
 
     /// Whether the stretch of calls starting at `first_call` is folded:

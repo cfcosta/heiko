@@ -127,9 +127,10 @@ pub(super) fn own_step(value: &Value, plugin: &str) -> Step {
 
 /// Lays what the first plugin by name whose view says it of the call
 /// `call_id` over `step`: `calls = { [call_id] = { subject, receipt,
-/// action, waits, line } }`, live; `action = false` takes the step's
-/// own away, and `line = false` leaves the call no line. None when no
-/// view says anything of it.
+/// action, waits, line, heading } }`, live; `action = false` takes the
+/// step's own away, `line = false` leaves the call no line, and
+/// `heading = { text, done }` starts a step of the plan at the call.
+/// None when no view says anything of it.
 pub(super) fn over_step(
     state: &State,
     call_id: &str,
@@ -143,7 +144,8 @@ pub(super) fn over_step(
             let call = plugin.view.get("calls")?.get(call_id)?;
             let field =
                 |key: &str| call.get(key).filter(|value| !value.is_null());
-            let keys = ["subject", "receipt", "action", "waits", "line"];
+            let keys =
+                ["subject", "receipt", "action", "waits", "line", "heading"];
             if !keys.iter().any(|key| field(key).is_some()) {
                 return None;
             }
@@ -166,6 +168,11 @@ pub(super) fn over_step(
             }
             if field("line").and_then(Value::as_bool) == Some(false) {
                 step.lineless = true;
+            }
+            if let Some(heading) = field("heading").and_then(|heading| {
+                serde_json::from_value(heading.clone()).ok()
+            }) {
+                step.heading = Some(heading);
             }
             Some(())
         })
