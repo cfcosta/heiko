@@ -294,7 +294,32 @@ t.case("the pass after a run reads only what the run added", function()
 	local off = run_with({ transcript = said, settings = { family = "luna", reasoning = "low", follow_chat = false, after_each_run = false } })
 	off:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
 	t.equal(#off.infers, 0)
+	local sub = run_with({ kind = "sub_agent", transcript = said, infer = infer })
+	sub:start({ input = "audit cache", context = {} })
+	sub:before_request({ model = "m", turn = 1, messages = 3, replies = 0 })
+	sub:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	t.equal(#sub.infers, 0, "sub-agents skip automatic run_end consolidation")
 end)
+
+t.property("run_end skips automatic consolidation iff after_each_run is off or kind is sub_agent", function(draw)
+	local kind = draw(g.sampled_from({ "main", "chat", "sub_agent" }))
+	local after = draw(g.booleans())
+	local said = {
+		{ index = 1, role = "user", text = "check latency" },
+		{ index = 2, role = "assistant", text = "found the bottleneck" },
+	}
+	local run = run_with({
+		kind = kind,
+		transcript = said,
+		infer = { { text = "nothing to save" } },
+		settings = { family = "luna", reasoning = "low", follow_chat = false, after_each_run = after },
+	})
+	run:start({ input = "check latency", context = {} })
+	run:before_request({ model = "m", turn = 1, messages = 1, replies = 0 })
+	run:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	local expected = (after and kind ~= "sub_agent") and 1 or 0
+	t.equal(#run.infers, expected)
+end, { cases = 40 })
 
 t.case("turn_end without a commit leaves state untouched", function()
 	local run = run_with({ now = "2026-12-01T10:00:00Z" })

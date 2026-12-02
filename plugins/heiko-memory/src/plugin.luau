@@ -856,7 +856,7 @@ local plugin = heiko.plugin({
 	},
 
 	run_end = function(_run, model, env)
-		if not env.settings.after_each_run then
+		if not env.settings.after_each_run or (env.run and env.run.kind == "sub_agent") then
 			return
 		end
 		-- Read only the head first to check for a rewrite, then slice
