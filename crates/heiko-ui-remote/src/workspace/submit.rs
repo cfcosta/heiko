@@ -91,6 +91,7 @@ impl Workspace {
                 images,
             });
             self.sync_placeholder(cx);
+            self.sync_composer_draft(cx);
             cx.notify();
             return;
         }

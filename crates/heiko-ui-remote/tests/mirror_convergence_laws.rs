@@ -333,3 +333,84 @@ fn host_and_phone_converge_across_disconnects_and_reordered_deltas() {
         }
     });
 }
+
+/// Regression: `apply_merkle_domain` updates only the reconciled Class B
+/// domain so a live `HostUpdate` to another domain is never clobbered.
+#[test]
+fn merkle_domain_apply_does_not_clobber_other_domains() {
+    let mut app = TestAppContext::single();
+    let (ws, mut cx) = open_workspace(&mut app);
+
+    let run = RunView::new(RunId("r-live".into()), "live run", "agent", "m");
+    ws.update(&mut cx, |ws, cx| {
+        ws.apply(HostUpdate::Run(Box::new(run)), cx);
+    });
+    cx.run_until_parked();
+
+    // Build an empty Merkle state (missing `r-live`) and apply ONLY `Views`.
+    let empty_merkle = heiko_ui_remote::class_b::ClassBMerkle::new();
+    ws.update(&mut cx, |ws, cx| {
+        ws.apply_merkle_domain(
+            heiko_crdt::sync::Domain::Views,
+            &empty_merkle,
+            cx,
+        )
+        .unwrap();
+    });
+    cx.run_until_parked();
+
+    // The live run in `Domain::Runs` MUST survive!
+    let runs = ws.read_with(&cx, |ws, _| ws.synced().runs);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, RunId("r-live".into()));
+}
+
+/// Regression: submitting a fork must sync `composer_draft_key_loaded` back
+/// to the run's draft key so subsequent typing updates `draft.run.<run>`
+/// instead of clobbering the stale fork key.
+#[test]
+fn fork_submit_syncs_composer_draft_key_back_to_run() {
+    let mut app = TestAppContext::single();
+    let (ws, mut cx) = open_workspace(&mut app);
+    let run_id = RunId("r-fork".into());
+    let mut run = RunView::new(run_id.clone(), "parent", "agent", "m");
+    run.turn = 1;
+    run.items
+        .push(heiko_ui_remote::view::Item::User("first".into()));
+    let mut catalog = Catalog::default();
+    catalog.repos.push(heiko_ui_remote::catalog::Repo {
+        name: "repo".into(),
+        main: Some(run_id.clone()),
+        ..Default::default()
+    });
+    catalog.open_repos.push("repo".into());
+
+    ws.update(&mut cx, |ws, cx| {
+        ws.apply(HostUpdate::Catalog(Box::new(catalog)), cx);
+        ws.apply(HostUpdate::Run(Box::new(run)), cx);
+        ws.navigate(heiko_ui_remote::route::Route::Run(run_id.clone()), cx);
+        ws.set_composer("parent draft", cx);
+        assert!(ws.start_fork_at(&run_id, 1, cx));
+        ws.submit_prompt("fork prompt".into(), cx);
+    });
+    cx.run_until_parked();
+
+    // After submitting the fork, the composer should have restored the parent
+    // run's draft (and typing now edits `draft.run.r-fork`, not `draft.fork`).
+    let shown = ws.read_with(&cx, |ws, cx| ws.composer_text(cx).to_owned());
+    assert_eq!(shown, "parent draft");
+
+    ws.update(&mut cx, |ws, cx| {
+        ws.set_composer("parent draft edited", cx);
+    });
+    cx.run_until_parked();
+
+    let crdt = ws.read_with(&cx, |ws, _| ws.crdt().clone());
+    assert_eq!(
+        crdt.draft_value(
+            heiko_ui_remote::class_a::COMPOSER_DRAFT_PLUGIN,
+            "draft.run.r-fork",
+        ),
+        Some(Some("parent draft edited"))
+    );
+}
