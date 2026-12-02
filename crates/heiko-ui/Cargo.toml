@@ -56,10 +56,17 @@ heiko-store.workspace = true
 heiko-sub-agents.workspace = true
 heiko-ui-kit.workspace = true
 heiko-ui-plugin.workspace = true
+heiko-remote.workspace = true
+qrcode.workspace = true
 # The interface it drives.
 heiko-ui-remote.workspace = true
 futures-util.workspace = true
-tokio = { workspace = true, features = ["fs", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = [
+  "fs",
+  "rt-multi-thread",
+  "signal",
+  "time",
+] }
 # A sub-agent's stop, as its plugins get it.
 tokio-util.workspace = true
 anyhow.workspace = true

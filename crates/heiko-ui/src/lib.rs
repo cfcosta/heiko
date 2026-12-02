@@ -17,6 +17,7 @@ pub mod host;
 pub mod hosted;
 pub mod mirror;
 pub mod notify;
+pub mod serve;
 
 // The interface's modules, by the paths the host has always used.
 use heiko_ui_remote::{

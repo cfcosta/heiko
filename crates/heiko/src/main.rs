@@ -52,6 +52,10 @@ use heiko_ui_remote::{
 
 const USAGE: &str = "\
 usage: heiko [options]
+       heiko serve [options]
+
+subcommands:
+  serve                 run heiko headlessly as a remote server (no display required)
 
 options:
   -h, --help            show this help message and exit
@@ -67,10 +71,32 @@ options:
   --stress <n>          play demo stress workload for n rounds
   --reduce-motion       disable looping motion and use plain fades";
 
+const SERVE_USAGE: &str = "\
+usage: heiko serve [options]
+
+Run heiko headlessly as a remote server for phones and remote clients.
+
+options:
+  -h, --help            show this help message and exit
+  --listen <ip[:port]>  bind address (default port: 7443)
+  --model <id>          default model id
+  --pair                open and display a pairing QR code on startup
+  --devices             list paired devices and exit";
+
 enum CliOutcome {
     Run(Args),
+    Serve(ServeArgs),
+    ServeHelp,
     Help,
     Version,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct ServeArgs {
+    listen: Option<(String, u16)>,
+    model: Option<String>,
+    pair: bool,
+    devices: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -126,7 +152,41 @@ fn parse_frame(raw: &str) -> Result<(f32, f32), String> {
     Ok((w, h))
 }
 
+fn parse_serve_args(raw: &[String]) -> Result<CliOutcome, String> {
+    let mut parsed = ServeArgs::default();
+    let mut i = 0;
+    while i < raw.len() {
+        let arg = raw[i].as_str();
+        let next = |flag: &str, idx: &mut usize| -> Result<String, String> {
+            *idx += 1;
+            raw.get(*idx)
+                .cloned()
+                .ok_or_else(|| format!("{flag} requires a value"))
+        };
+        match arg {
+            "-h" | "--help" => return Ok(CliOutcome::ServeHelp),
+            "--pair" => parsed.pair = true,
+            "--devices" => parsed.devices = true,
+            "--model" => parsed.model = Some(next("--model", &mut i)?),
+            "--listen" => {
+                let val = next("--listen", &mut i)?;
+                parsed.listen = Some(heiko_ui::serve::parse_listen(&val)?);
+            }
+            other => {
+                return Err(format!(
+                    "unknown argument '{other}' (run `heiko serve --help` for usage)"
+                ));
+            }
+        }
+        i += 1;
+    }
+    Ok(CliOutcome::Serve(parsed))
+}
+
 fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
+    if raw.first().map(String::as_str) == Some("serve") {
+        return parse_serve_args(&raw[1..]);
+    }
     let mut parsed = Args::default();
     let mut i = 0;
     while i < raw.len() {
@@ -251,6 +311,94 @@ fn acquire_instance_lock(
     }
 }
 
+fn run_serve(args: ServeArgs) {
+    let credentials = match Credentials::try_default_dir() {
+        Ok(creds) => creds,
+        Err(error) => {
+            eprintln!("heiko serve: {error}");
+            std::process::exit(1);
+        }
+    };
+    if args.devices {
+        match heiko_ui::serve::list_paired_devices(&credentials.dir) {
+            Ok(devices) if devices.is_empty() => {
+                println!("No paired devices.");
+            }
+            Ok(devices) => {
+                for device in devices {
+                    let seen = device.last_seen.as_deref().unwrap_or("never");
+                    println!(
+                        "{}\t{}\tpaired={}\tlast_seen={}",
+                        device.id, device.name, device.paired_at, seen
+                    );
+                }
+            }
+            Err(error) => {
+                eprintln!("heiko serve: {error:#}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    let data_dir = match HostConfig::try_data_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("heiko serve: {error}");
+            std::process::exit(1);
+        }
+    };
+    install_panic_hook(data_dir.clone());
+    let _ = heiko_ai::files::create_private_dir(&credentials.dir);
+
+    let _instance_lock = match acquire_instance_lock(&data_dir) {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("heiko serve: {error}");
+            std::process::exit(1);
+        }
+    };
+
+    heiko::install();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
+    if let Err(error) = heiko::load_built_in_plugins() {
+        eprintln!("heiko serve: could not load built-in plugins: {error:#}");
+        std::process::exit(1);
+    }
+
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let settings = credentials.dir.join("models.json");
+    let config = HostConfig {
+        model: args.model,
+        credentials,
+        store: data_dir.join("runs.db"),
+        repos: data_dir.join("repos"),
+        settings,
+        repo_list: data_dir.join("repos.json"),
+        home: home.clone(),
+        services: heiko::app_services(home.as_deref()),
+    };
+
+    let (host, events) = match Host::new(config) {
+        Ok(pair) => pair,
+        Err(error) => {
+            eprintln!("heiko serve: could not start host: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    let serve_config = heiko_ui::serve::ServeConfig {
+        listen: args.listen,
+        pair: args.pair,
+    };
+    if let Err(error) =
+        heiko_ui::serve::run_serve_blocking(host, events, serve_config)
+    {
+        eprintln!("heiko serve: {error:#}");
+        std::process::exit(1);
+    }
+}
+
 fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let args = match parse_args(&raw_args) {
@@ -258,8 +406,16 @@ fn main() {
             println!("{USAGE}");
             return;
         }
+        Ok(CliOutcome::ServeHelp) => {
+            println!("{SERVE_USAGE}");
+            return;
+        }
         Ok(CliOutcome::Version) => {
             println!("heiko {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Ok(CliOutcome::Serve(serve_args)) => {
+            run_serve(serve_args);
             return;
         }
         Ok(CliOutcome::Run(args)) => args,

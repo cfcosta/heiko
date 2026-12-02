@@ -31,7 +31,7 @@ pub struct Mirror {
 }
 
 /// What the window is asked, on its own thread.
-enum Ask {
+pub(crate) enum Ask {
     Mirrored(Option<Sink>),
     Snapshot(Reply),
     Event {
@@ -67,7 +67,7 @@ enum Ask {
 /// The window's half of a [`Mirror`]: what it was asked, and where what
 /// it applies goes.
 pub struct Mirrored {
-    asked: mpsc::UnboundedReceiver<Ask>,
+    pub(crate) asked: mpsc::UnboundedReceiver<Ask>,
 }
 
 impl Mirror {

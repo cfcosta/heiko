@@ -220,7 +220,7 @@ impl RunView {
     /// Like [`Self::fold`], returning the new folded state and every
     /// [`FoldEffect`] applied to this view so the computer can mirror
     /// them to pluginless phones.
-    pub(crate) fn fold_collecting(
+    pub fn fold_collecting(
         &mut self,
         plugin: &str,
         body: &Value,

@@ -5141,6 +5141,7 @@ dependencies = [
  "heiko-vcs",
  "heiko-vcs-host",
  "image",
+ "qrcode",
  "serde",
  "serde_json",
  "statig",

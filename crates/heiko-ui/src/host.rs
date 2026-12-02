@@ -761,6 +761,11 @@ impl Host {
         choice
     }
 
+    /// Handle to the host's Tokio runtime, used by [`crate::serve`].
+    pub(crate) fn runtime_handle(&self) -> tokio::runtime::Handle {
+        self.runtime.handle().clone()
+    }
+
     /// Whether runs have a model to run on now.
     pub fn signed_in(&self) -> bool {
         self.provider()
