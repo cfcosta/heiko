@@ -45,7 +45,7 @@ local function awaited(commands)
 		local attempts = (opts and opts.attempts) or 8
 		local copy = heiko.values.copy
 		for _ = 1, attempts do
-			local expect, pending, deleted = {}, {}, {}
+			local expect, pending, deleted, listed_cache = {}, {}, {}, {}
 			local tx = {}
 			function tx.get(key)
 				key = tostring(key)
@@ -71,7 +71,11 @@ local function awaited(commands)
 			end
 			function tx.list(prefix)
 				prefix = tostring(prefix or "")
-				local listed = store.list(prefix) or {}
+				local listed = listed_cache[prefix]
+				if listed == nil then
+					listed = store.list(prefix) or {}
+					listed_cache[prefix] = listed
+				end
 				local out, seen = array({}), {}
 				for _, entry in ipairs(listed) do
 					local key = entry.key
@@ -83,7 +87,7 @@ local function awaited(commands)
 						if pending[key] ~= nil then
 							table.insert(out, { key = key, value = copy(pending[key]) })
 						else
-							table.insert(out, { key = key, value = entry.value })
+							table.insert(out, { key = key, value = copy(entry.value) })
 						end
 					end
 				end
