@@ -40,7 +40,7 @@ use tokio::{
 use crate::{
     blobs::{BLOBS_DIR, BlobCache},
     class_a::PersistedClassA,
-    class_b::{ClassBMerkle, PersistedReplica},
+    class_b::PersistedReplica,
     pairing::{Computer, PairRequest, PairStep, PairingUpdate, Progress},
     phones::PhoneUp,
     update::HostUpdate,
@@ -115,9 +115,6 @@ struct State {
     /// What the person asked here that the computer has not taken: sent
     /// again on each connection, until it is.
     outbox: Outbox,
-    /// Active interactive BLAKE3 Merkle reconciliation replica (populated
-    /// whenever drift is detected via `RootHeartbeat`, ADR 0072 §6).
-    merkle: Option<ClassBMerkle>,
     /// A typed address and code, until the certificate is compared.
     typed: Option<(Address, PairingSecret)>,
     /// A pairing under way, to stop on Cancel.
@@ -189,10 +186,111 @@ impl<T: Clone + Send + Sync + 'static> CoalescedWriter<T> {
     }
 }
 
+trait UpSink: Send + 'static {
+    fn send_up(&self, up: heiko_remote::Up);
+}
+
+impl UpSink for Sender {
+    fn send_up(&self, up: heiko_remote::Up) {
+        let _ = self.send(up);
+    }
+}
+
+#[cfg(test)]
+impl UpSink for std::sync::mpsc::Sender<heiko_remote::Up> {
+    fn send_up(&self, up: heiko_remote::Up) {
+        let _ = self.send(up);
+    }
+}
+
+struct OutboxWrite<S: UpSink = Sender> {
+    snapshot: Outbox,
+    /// Frames transmitted ONLY after `snapshot` is durably persisted to
+    /// `outbox.cbor`, preventing counter reuse across a crash before flush.
+    then_send: Option<(S, Vec<heiko_remote::Up>)>,
+}
+
+struct OutboxWriter<S: UpSink = Sender> {
+    tx: Option<mpsc::UnboundedSender<OutboxWrite<S>>>,
+    done: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl<S: UpSink> Default for OutboxWriter<S> {
+    fn default() -> Self {
+        Self {
+            tx: None,
+            done: None,
+        }
+    }
+}
+
+impl<S: UpSink> OutboxWriter<S> {
+    fn start(runtime: &Runtime, dir: PathBuf) -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel::<OutboxWrite<S>>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        runtime.spawn(async move {
+            while let Some(first) = rx.recv().await {
+                let mut latest = first.snapshot;
+                let mut to_send = Vec::new();
+                if let Some(batch) = first.then_send {
+                    to_send.push(batch);
+                }
+                while let Ok(more) = rx.try_recv() {
+                    latest = more.snapshot;
+                    if let Some(batch) = more.then_send {
+                        to_send.push(batch);
+                    }
+                }
+                match latest.store_async(&dir).await {
+                    Ok(()) => {
+                        for (sender, frames) in to_send {
+                            for frame in frames {
+                                sender.send_up(frame);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("heiko: could not save outbox: {error}");
+                    }
+                }
+            }
+            let _ = done_tx.send(());
+        });
+        Self {
+            tx: Some(tx),
+            done: Some(done_rx),
+        }
+    }
+
+    fn save_and_send(
+        &self,
+        snapshot: Outbox,
+        then_send: Option<(S, Vec<heiko_remote::Up>)>,
+    ) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(OutboxWrite {
+                snapshot,
+                then_send,
+            });
+        } else if let Some((sender, frames)) = then_send {
+            for frame in frames {
+                sender.send_up(frame);
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        self.tx.take();
+        if let Some(done) = self.done.take() {
+            let _ = done.recv_timeout(Duration::from_secs(2));
+        }
+    }
+}
+
 #[derive(Default)]
 struct DiskSaver {
     replica: CoalescedWriter<PersistedReplica>,
-    outbox: CoalescedWriter<Outbox>,
+    outbox: OutboxWriter,
 }
 
 impl DiskSaver {
@@ -205,12 +303,7 @@ impl DiskSaver {
                     let _ = r.store_async(&dir).await;
                 }
             });
-        let outbox = CoalescedWriter::start(runtime, move |o: Outbox| {
-            let dir = dir.clone();
-            async move {
-                let _ = o.store_async(&dir).await;
-            }
-        });
+        let outbox = OutboxWriter::start(runtime, dir);
         Self { replica, outbox }
     }
 
@@ -219,7 +312,15 @@ impl DiskSaver {
     }
 
     fn save_outbox(&self, outbox: Outbox) {
-        self.outbox.save(outbox);
+        self.outbox.save_and_send(outbox, None);
+    }
+
+    fn save_outbox_and_send(
+        &self,
+        outbox: Outbox,
+        then_send: Option<(Sender, Vec<heiko_remote::Up>)>,
+    ) {
+        self.outbox.save_and_send(outbox, then_send);
     }
 
     fn flush(&mut self) {
@@ -388,7 +489,6 @@ pub fn connect(
         credentials: credentials.clone(),
         sender: None,
         outbox,
-        merkle: None,
         typed: None,
         pairing: None,
         session: None,
@@ -480,13 +580,13 @@ fn arrive(
             workspace.update(cx, |ws, cx| ws.update_pairing(update, cx))
         }
         News::Apply(HostUpdate::RootHeartbeat(host_root)) => {
-            let (local, local_root, crdt_snapshot) = {
+            let (local_root, crdt_snapshot) = {
                 let ws = workspace.read(cx);
                 let local = ws.class_b_merkle();
                 let root = local.root_digest(ws.crdt(), &DotContext::new());
                 let crdt = (root.crdt_state != host_root.crdt_state)
                     .then(|| ws.crdt().clone());
-                (local, root, crdt)
+                (root, crdt)
             };
             if let Some(crdt) = crdt_snapshot {
                 send(state, PhoneUp::SyncClassA(Box::new(crdt)));
@@ -501,32 +601,28 @@ fn arrive(
             if local_root.views != host_root.views {
                 probes.push(heiko_crdt::sync::Domain::Views);
             }
-            if !probes.is_empty() {
-                state.borrow_mut().merkle = Some(local);
-                for domain in probes {
-                    send(
-                        state,
-                        PhoneUp::MerkleProbe {
-                            domain,
-                            prefixes: vec![
-                                heiko_crdt::merkle::NibblePrefix::root(),
-                            ],
-                        },
-                    );
-                }
+            for domain in probes {
+                send(
+                    state,
+                    PhoneUp::MerkleProbe {
+                        domain,
+                        prefixes: vec![heiko_crdt::merkle::NibblePrefix::root()],
+                    },
+                );
             }
         }
         News::Apply(HostUpdate::MerkleReply { domain, answers }) => {
-            let step = {
-                let mut st = state.borrow_mut();
-                let merkle = st
-                    .merkle
-                    .get_or_insert_with(|| workspace.read(cx).class_b_merkle());
-                heiko_crdt::sync::reconcile_merkle_reply(
-                    merkle.map_mut(domain),
-                    &answers,
-                )
-            };
+            let mut merkle = workspace.read(cx).class_b_merkle();
+            let step = heiko_crdt::sync::reconcile_merkle_reply(
+                merkle.map_mut(domain),
+                &answers,
+            );
+            if !step.deleted_keys.is_empty() {
+                workspace.update(cx, |ws, cx| {
+                    let _ = ws.apply_merkle_domain(domain, &merkle, cx);
+                });
+                persist_replica(state, &workspace, cx);
+            }
             if !step.next_probes.is_empty() {
                 send(
                     state,
@@ -544,13 +640,6 @@ fn arrive(
                         keys: step.fetch_keys,
                     },
                 );
-            } else if !step.deleted_keys.is_empty()
-                && let Some(merkle) = state.borrow().merkle.clone()
-            {
-                workspace.update(cx, |ws, cx| {
-                    let _ = ws.apply_merkle_state(&merkle, cx);
-                });
-                persist_replica(state, &workspace, cx);
             }
         }
         News::Apply(HostUpdate::MerklePut {
@@ -558,16 +647,10 @@ fn arrive(
             entries,
             deleted,
         }) => {
-            let updated = {
-                let mut st = state.borrow_mut();
-                let merkle = st
-                    .merkle
-                    .get_or_insert_with(|| workspace.read(cx).class_b_merkle());
-                merkle.apply_put(domain, entries, &deleted);
-                merkle.clone()
-            };
+            let mut merkle = workspace.read(cx).class_b_merkle();
+            merkle.apply_put(domain, entries, &deleted);
             workspace.update(cx, |ws, cx| {
-                let _ = ws.apply_merkle_state(&updated, cx);
+                let _ = ws.apply_merkle_domain(domain, &merkle, cx);
             });
             persist_replica(state, &workspace, cx);
         }
@@ -606,7 +689,6 @@ fn arrive(
                 (switched, state.outbox.len())
             };
             if switched {
-                state.borrow_mut().merkle = None;
                 workspace.update(cx, |ws, _| ws.reset_crdt());
                 persist_replica(state, &workspace, cx);
             }
@@ -628,11 +710,14 @@ fn arrive(
                 let mut state = state.borrow_mut();
                 state.sender = Some(sender.clone());
                 state.outbox.acknowledge(&executed);
-                state.disk.save_outbox(state.outbox.clone());
-                // What the computer did not take yet, again, in order.
-                for up in state.outbox.pending() {
-                    let _ = sender.send(up);
-                }
+                // What the computer did not take yet, again, in order,
+                // transmitted only after `outbox.cbor` is durably persisted.
+                let pending: Vec<_> = state.outbox.pending().collect();
+                let then_send =
+                    (!pending.is_empty()).then_some((sender, pending));
+                state
+                    .disk
+                    .save_outbox_and_send(state.outbox.clone(), then_send);
                 state.outbox.len()
             };
             workspace.update(cx, |ws, cx| {
@@ -701,12 +786,13 @@ fn send(state: &Rc<RefCell<State>>, up: PhoneUp) {
         return;
     }
     let up = state.outbox.push(body);
-    state.disk.save_outbox(state.outbox.clone());
-    if let Some(sender) = &state.sender {
-        // A closed connection comes back through the session, which
-        // sends it again.
-        let _ = sender.send(up);
-    }
+    let then_send = state.sender.clone().map(|sender| (sender, vec![up]));
+    // Persist `outbox.cbor` before transmitting `up` on the wire so a crash
+    // before disk flush can never cause a counter already executed by the
+    // host to be reused offline on restart.
+    state
+        .disk
+        .save_outbox_and_send(state.outbox.clone(), then_send);
 }
 
 /// Says how many requests wait for the computer.
@@ -1135,5 +1221,53 @@ mod tests {
         writing.store(false, Ordering::SeqCst);
         writer.join().unwrap();
         assert_eq!(torn, 0, "a reader saw credentials half-written");
+    }
+
+    /// Regression: `OutboxWriter` must durably persist `outbox.cbor` BEFORE
+    /// delivering `Up::Up { id, .. }` to the network sender, so a crash right
+    /// after transmission can never reuse `id` on an offline restart.
+    #[test]
+    fn outbox_writer_persists_before_transmitting_up_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut writer = OutboxWriter::<
+            std::sync::mpsc::Sender<heiko_remote::Up>,
+        >::start(&runtime, dir.path().to_owned());
+        let mut outbox = Outbox::load(dir.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sender = tx;
+
+        for i in 1..=5u64 {
+            let body = heiko_remote::Payload::encode_wire(&i).unwrap();
+            let up = outbox.push(body);
+            writer.save_and_send(
+                outbox.clone(),
+                Some((sender.clone(), vec![up])),
+            );
+            let sent = rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("timed out waiting for Up");
+            let heiko_remote::Up::Up { id, .. } = sent else {
+                panic!("expected Up::Up");
+            };
+            assert_eq!(id, i);
+            // The moment `Up { id }` appears on the wire, a fresh reload from
+            // disk MUST already advance past `id`.
+            let mut reloaded = Outbox::load(dir.path());
+            let next = reloaded
+                .push(heiko_remote::Payload::encode_wire(&99u64).unwrap());
+            let heiko_remote::Up::Up { id: next_id, .. } = next else {
+                panic!("expected Up::Up");
+            };
+            assert!(
+                next_id > id,
+                "reloaded outbox reused counter {next_id} <= {id}"
+            );
+        }
+        writer.flush();
     }
 }

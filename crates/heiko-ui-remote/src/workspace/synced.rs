@@ -354,4 +354,26 @@ impl Workspace {
         self.replace_remote_views(views, cx);
         Ok(())
     }
+
+    /// Applies reconciled Class B BLAKE3 Merkle state for a single `domain`
+    /// without clobbering unrelated domains.
+    pub fn apply_merkle_domain(
+        &mut self,
+        domain: heiko_crdt::sync::Domain,
+        merkle: &crate::class_b::ClassBMerkle,
+        cx: &mut Context<Self>,
+    ) -> Result<(), heiko_crdt::canonical::CanonicalError> {
+        match domain {
+            heiko_crdt::sync::Domain::Views => {
+                let views = merkle.views_map()?;
+                self.replace_remote_views(views, cx);
+            }
+            heiko_crdt::sync::Domain::Catalog
+            | heiko_crdt::sync::Domain::Runs => {
+                let synced = merkle.to_synced(self.crdt.clone())?;
+                self.restore(synced, cx);
+            }
+        }
+        Ok(())
+    }
 }
