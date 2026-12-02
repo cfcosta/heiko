@@ -410,11 +410,6 @@ end
 -- The notes page's search input.
 M.SEARCH = "search"
 
--- The plugin's name, small and muted, at the end of a mark's first line.
-local function name()
-	return ui.toned("heiko-memory", "neutral", true)
-end
-
 -- A note's title on a slip that opens its page: the page of `repo`'s
 -- notes, or for an id of the person's (`user:<id>`), of theirs, as the
 -- page with no repository is. Without an id, or a repository for one of
@@ -430,9 +425,9 @@ local function note_slip(title, id, dashed, repo)
 end
 
 -- One of memory's marks in a transcript, of a log entry of a run in the
--- repository `repo`: the notes it started with, each on a slip; what it
--- saved, on dashed ones, each opening its note; what failed. Nil for
--- what shows none (a stale mark).
+-- repository `repo`, as a line of words (ADR 0073): the notes it started
+-- with or saved, each on a slip that opens its note once the line is
+-- opened; what failed. Nil for what shows none (a stale mark).
 function M.mark(entry, repo)
 	local title
 	local slips = {}
@@ -450,15 +445,11 @@ function M.mark(entry, repo)
 			end
 		end
 	elseif entry.kind == "error" then
-		return ui.row({ ui.mark("failing"), ui.text(entry.message), ui.spacer(), name() })
+		return { text = entry.message, tone = "bad" }
 	else
 		return nil
 	end
-	local body = { ui.row({ ui.heading(title), ui.spacer(), name() }) }
-	if #slips > 0 then
-		table.insert(body, ui.stack(slips))
-	end
-	return ui.row({ ui.kanji("憶", "teal"), ui.stack(body) })
+	return { text = title, body = #slips > 0 and ui.stack(slips) or nil }
 end
 
 -- The marks of a run's `log`, by key: `m0`, `m1`, … for those that show.

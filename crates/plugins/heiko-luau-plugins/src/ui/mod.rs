@@ -515,8 +515,13 @@ impl UiPlugin for LuauPluginsUi {
             })
             .contribute(points::TRANSCRIPT, |at: &AtAnchor, view| {
                 let (plugin, note) = view.state?.notes.get(&at.key)?.clone();
-                Some(Node::Card {
-                    children: vec![embed(&note, &plugin)],
+                // A note is a line of words (ADR 0073); a tree, as a
+                // plugin not yet moved to that draws, keeps its card.
+                Some(match run::note_line(&at.key, &note) {
+                    Some(line) => embed(&line, &plugin),
+                    None => Node::Card {
+                        children: vec![embed(&note, &plugin)],
+                    },
                 })
             })
             .contribute(points::USER_MESSAGE, |at: &AtMessage, view| {

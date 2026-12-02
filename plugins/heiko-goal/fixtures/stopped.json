@@ -328,11 +328,9 @@
             "text": "All tests in heiko-ai pass and cargo clippy is clean"
           },
           {
-            "piece": "spacer"
-          },
-          {
-            "label": "up to 2 continuations",
-            "piece": "stamp",
+            "mono": false,
+            "piece": "toned",
+            "text": "up to 2 continuations",
             "tone": "neutral"
           }
         ],
@@ -349,11 +347,9 @@
             "text": "All tests in heiko-ai pass and cargo clippy is clean"
           },
           {
-            "piece": "spacer"
-          },
-          {
-            "label": "up to 2 continuations",
-            "piece": "stamp",
+            "mono": false,
+            "piece": "toned",
+            "text": "up to 2 continuations",
             "tone": "neutral"
           }
         ],
@@ -370,161 +366,37 @@
     },
     "notes": {
       "g0": {
-        "children": [
-          {
-            "label": "✕",
-            "piece": "square",
-            "style": "outlined",
-            "tone": "bad"
-          },
-          {
-            "piece": "text",
-            "text": "the goal is not met yet"
-          },
-          {
-            "piece": "spacer"
-          },
-          {
-            "piece": "mono",
-            "text": "check 1 · turn 9 · p 0.12 · continuing 1 of 2"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "heiko-goal",
-            "tone": "neutral"
-          }
-        ],
-        "piece": "row"
+        "text": "the goal is not met yet · check 1 · turn 9 · p 0.12 · continuing 1 of 2"
       },
       "g1": {
-        "children": [
-          {
-            "label": "✕",
-            "piece": "square",
-            "style": "outlined",
-            "tone": "bad"
-          },
-          {
-            "piece": "text",
-            "text": "the goal is not met yet"
-          },
-          {
-            "piece": "spacer"
-          },
-          {
-            "piece": "mono",
-            "text": "check 2 · turn 11 · p 0.11 · continuing 2 of 2"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "heiko-goal",
-            "tone": "neutral"
-          }
-        ],
-        "piece": "row"
+        "text": "the goal is not met yet · check 2 · turn 11 · p 0.11 · continuing 2 of 2"
       },
       "g2": {
-        "children": [
-          {
-            "label": "✕",
-            "piece": "square",
-            "style": "outlined",
-            "tone": "bad"
-          },
-          {
-            "piece": "text",
-            "text": "the goal is not met yet"
-          },
-          {
-            "piece": "spacer"
-          },
-          {
-            "piece": "mono",
-            "text": "check 3 · turn 13 · p 0.11 · not continuing"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "heiko-goal",
-            "tone": "neutral"
-          }
-        ],
-        "piece": "row"
+        "text": "the goal is not met yet · check 3 · turn 13 · p 0.11 · not continuing"
       },
       "g3": {
-        "children": [
+        "actions": [
           {
-            "piece": "kanji",
-            "text": "的",
-            "tone": "bad"
+            "action": "act",
+            "args": {
+              "what": "keep_going"
+            },
+            "kind": "secondary",
+            "label": "raise the limit",
+            "piece": "button"
           },
           {
-            "children": [
-              {
-                "piece": "title",
-                "subtitle": null,
-                "text": "Goal stopped, not met",
-                "tone": "bad"
-              },
-              {
-                "children": [
-                  {
-                    "label": "✕",
-                    "piece": "square",
-                    "style": "outlined",
-                    "tone": "bad"
-                  },
-                  {
-                    "label": "✕",
-                    "piece": "square",
-                    "style": "outlined",
-                    "tone": "bad"
-                  },
-                  {
-                    "label": "✕",
-                    "piece": "square",
-                    "style": "outlined",
-                    "tone": "bad"
-                  },
-                  {
-                    "label": "■",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "bad"
-                  }
-                ],
-                "piece": "row"
-              },
-              {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "what": "keep_going"
-                    },
-                    "kind": "primary",
-                    "label": "raise the limit",
-                    "piece": "button"
-                  },
-                  {
-                    "action": "act",
-                    "args": {
-                      "what": "clear"
-                    },
-                    "kind": "secondary",
-                    "label": "clear",
-                    "piece": "button"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            "piece": "stack"
+            "action": "act",
+            "args": {
+              "what": "clear"
+            },
+            "kind": "secondary",
+            "label": "clear",
+            "piece": "button"
           }
         ],
-        "piece": "row"
+        "text": "Goal stopped, not met",
+        "tone": "bad"
       }
     },
     "row": {

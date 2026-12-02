@@ -26,44 +26,42 @@
   "view": {
     "notes": {
       "n0": {
-        "children": [
-          {
-            "piece": "kanji",
-            "text": "報",
-            "tone": "neutral"
-          },
-          {
-            "children": [
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision.",
-                "tone": "neutral"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "You knew this.",
-                    "tone": "neutral"
-                  },
-                  {
-                    "piece": "spacer"
-                  },
-                  {
-                    "label": "Heads up",
-                    "piece": "stamp",
-                    "tone": "neutral"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            "piece": "stack"
-          }
-        ],
-        "piece": "row"
+        "actions": {},
+        "body": {
+          "children": [
+            {
+              "piece": "text",
+              "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+            },
+            {
+              "piece": "rich",
+              "text": "**Queued forks now raise the tile badge**"
+            },
+            {
+              "items": [
+                {
+                  "piece": "text",
+                  "text": "A fork waiting in the queue counts as needing attention, even though it asks for no decision."
+                },
+                {
+                  "piece": "text",
+                  "text": "The repository tile can show a badge while every chat is only waiting to start."
+                },
+                {
+                  "piece": "text",
+                  "text": "Running a queued chat, or removing it, lowers the count again."
+                },
+                {
+                  "piece": "text",
+                  "text": "The change is in the sidebar's attention states, not in the chats themselves."
+                }
+              ],
+              "piece": "list"
+            }
+          ],
+          "piece": "stack"
+        },
+        "text": "Heads up: Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision. · you knew this"
       }
     },
     "status": {

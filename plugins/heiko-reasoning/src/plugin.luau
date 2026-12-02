@@ -82,18 +82,14 @@ end
 -- that decider could not score.
 local function note(entry, state)
 	if entry.kind == "failed" then
-		return ui.row({ ui.mark("failing"), ui.text(entry.message), ui.spacer(), ui.mono(entry.detail), ui.toned(NAME, "neutral", true) })
+		return { text = entry.message .. " · " .. entry.detail, tone = "bad" }
 	end
 	local choice = state.choices[entry.choice]
-	return ui.stack({
-		ui.row({
-			ui.heading("Reasoning: " .. (choice.runs_at or "default"), "warn"),
-			ui.spacer(),
-			ui.toned(NAME, "neutral", true),
-			ui.link("details", "luau-plugins", { plugin = "heiko-luau-plugins", params = { entry = NAME } }),
-		}),
-		scale(choice),
-	})
+	return {
+		text = "Reasoning effort " .. (choice.runs_at or "default"),
+		body = scale(choice),
+		actions = { ui.link("details", "luau-plugins", { plugin = "heiko-luau-plugins", params = { entry = NAME } }) },
+	}
 end
 
 -- Asks the decider for the effort of `state_for_decide`, of `levels_of`: the

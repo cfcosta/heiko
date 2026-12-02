@@ -259,11 +259,9 @@
             "text": "Every mutant in retry.rs is caught"
           },
           {
-            "piece": "spacer"
-          },
-          {
-            "label": "up to 10 continuations",
-            "piece": "stamp",
+            "mono": false,
+            "piece": "toned",
+            "text": "up to 10 continuations",
             "tone": "neutral"
           }
         ],
@@ -280,11 +278,9 @@
             "text": "Every mutant in retry.rs is caught"
           },
           {
-            "piece": "spacer"
-          },
-          {
-            "label": "up to 10 continuations",
-            "piece": "stamp",
+            "mono": false,
+            "piece": "toned",
+            "text": "up to 10 continuations",
             "tone": "neutral"
           }
         ],
@@ -297,70 +293,11 @@
     },
     "notes": {
       "g0": {
-        "children": [
-          {
-            "label": "✕",
-            "piece": "square",
-            "style": "outlined",
-            "tone": "bad"
-          },
-          {
-            "piece": "text",
-            "text": "the goal is not met yet"
-          },
-          {
-            "piece": "spacer"
-          },
-          {
-            "piece": "mono",
-            "text": "check 1 · turn 6 · p 0.20 · continuing 1 of 10"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "heiko-goal",
-            "tone": "neutral"
-          }
-        ],
-        "piece": "row"
+        "text": "the goal is not met yet · check 1 · turn 6 · p 0.20 · continuing 1 of 10"
       },
       "g1": {
-        "children": [
-          {
-            "piece": "kanji",
-            "text": "的",
-            "tone": "good"
-          },
-          {
-            "children": [
-              {
-                "piece": "title",
-                "subtitle": null,
-                "text": "Goal met",
-                "tone": "good"
-              },
-              {
-                "children": [
-                  {
-                    "label": "✕",
-                    "piece": "square",
-                    "style": "outlined",
-                    "tone": "bad"
-                  },
-                  {
-                    "label": "✓",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "good"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            "piece": "stack"
-          }
-        ],
-        "piece": "row"
+        "text": "Goal met",
+        "tone": "good"
       }
     },
     "row": {

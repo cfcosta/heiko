@@ -1059,7 +1059,8 @@ impl<'a> Draw<'a> {
                     .and_then(|ui| ui.get(&key))
                     .and_then(Value::as_bool)
                     .unwrap_or(*open);
-                let turn: &'static str = if open { "hide" } else { "show" };
+                // One wording opens and folds everything (ADR 0073).
+                let turn: &'static str = if open { "fold" } else { "open" };
                 let head = if *small {
                     div()
                         .w_full()

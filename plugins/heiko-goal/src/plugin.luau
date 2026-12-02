@@ -58,31 +58,30 @@ local function squares(checks, last)
 	return row
 end
 
--- Its name, small and muted: what ends a note of one line.
-local function by()
-	return ui.toned(NAME, "neutral", true)
+-- What a check says and how it went, in one sentence.
+local function said(entry)
+	if entry.detail == nil or entry.detail == "" then
+		return entry.text
+	end
+	return entry.text .. " · " .. entry.detail
 end
 
--- One of heiko-goal's notes: the goal met or stopped under its mark with
--- its checks, a check not met or not made in a line. `stopped` is
--- whether the goal still stands stopped by this note, so it can go on
--- from here.
-local function note_tree(entry, stopped)
+-- One of heiko-goal's notes, as a line of words (ADR 0073): the goal met
+-- or stopped, a check not met or not made. `stopped` is whether the goal
+-- still stands stopped by this note, so it can go on from here.
+local function note_of(entry, stopped)
 	if entry.kind == "met" then
-		return ui.row({ target("good"), ui.stack({ title("Goal met", "good"), ui.row(squares(entry.checks or {})) }) })
+		return { text = "Goal met", tone = "good" }
 	elseif entry.kind == "stopped" then
-		local body = {
-			title("Goal stopped, not met", "bad"),
-			ui.row(squares(entry.checks or {}, ui.square("■", "filled", "bad"))),
-		}
+		local actions = nil
 		if stopped then
-			table.insert(body, ui.row({ button("raise the limit", "primary", "keep_going"), button("clear", "secondary", "clear") }))
+			actions = { button("raise the limit", "secondary", "keep_going"), button("clear", "secondary", "clear") }
 		end
-		return ui.row({ target("bad"), ui.stack(body) })
+		return { text = "Goal stopped, not met", tone = "bad", actions = actions }
 	elseif entry.kind == "failed" then
-		return ui.row({ ui.mark("failing"), ui.text(entry.text), ui.spacer(), ui.mono(entry.detail), by() })
+		return { text = said(entry), tone = "bad" }
 	end
-	return ui.row({ ui.square("✕", "outlined", "bad"), ui.text(entry.text), ui.spacer(), ui.mono(entry.detail), by() })
+	return { text = said(entry) }
 end
 
 -- The person setting a goal: the condition, and how many times the goal
@@ -90,8 +89,7 @@ end
 local function goal_set(g, condition)
 	local line = { ui.mono("/goal"), ui.rich(condition) }
 	if g ~= nil and g.condition == condition then
-		table.insert(line, ui.spacer())
-		table.insert(line, ui.stamp("up to " .. g.max_continuations .. " continuations", "neutral"))
+		table.insert(line, ui.toned("up to " .. g.max_continuations .. " continuations", "neutral"))
 	end
 	return ui.row(line)
 end
@@ -108,7 +106,7 @@ local function message_tree(said, state)
 	end
 	local first = string.match(said.text, "^[^\n]*")
 	first = string.gsub(string.sub(first, #goal.CONTINUATION_PREFIX + 1), "%.+$", "")
-	return note_tree({ text = first, detail = "before_stop" }, false)
+	return ui.toned(said({ text = first, detail = "before_stop" }), "neutral")
 end
 
 -- Whether each of the goal's checks was met, oldest first.
@@ -507,7 +505,7 @@ return heiko.plugin({
 		end
 		local stopped = state.goal ~= nil and state.goal.status == "stopped"
 		for key, entry in pairs(state.notes or {}) do
-			notes[key] = note_tree(entry, stopped and key == "g" .. newest)
+			notes[key] = note_of(entry, stopped and key == "g" .. newest)
 		end
 		local messages = {}
 		for text, said in pairs(state.said or {}) do

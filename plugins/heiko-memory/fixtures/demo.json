@@ -3089,84 +3089,54 @@
       "view": {
         "notes": {
           "m0": {
-            "children": [
-              {
-                "piece": "kanji",
-                "text": "憶",
-                "tone": "teal"
-              },
-              {
-                "children": [
-                  {
-                    "children": [
-                      {
-                        "piece": "heading",
-                        "text": "Recalled 3 notes"
-                      },
-                      {
-                        "piece": "spacer"
-                      },
-                      {
-                        "mono": true,
-                        "piece": "toned",
-                        "text": "heiko-memory",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "row"
+            "body": {
+              "children": [
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "Retry policy honors server hints",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "retry-policy-honors-server-hints",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
                   },
-                  {
-                    "children": [
-                      {
-                        "dashed": false,
-                        "piece": "slip",
-                        "text": "Retry policy honors server hints",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "retry-policy-honors-server-hints",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      },
-                      {
-                        "dashed": false,
-                        "piece": "slip",
-                        "text": "429 vs 503 in the Responses API",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "429-vs-503-in-the-responses-api",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      },
-                      {
-                        "dashed": false,
-                        "piece": "slip",
-                        "text": "Tests use the fake OpenAI server",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "tests-use-the-fake-openai-server",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      }
-                    ],
-                    "piece": "stack"
-                  }
-                ],
-                "piece": "stack"
-              }
-            ],
-            "piece": "row"
+                  "tone": "teal"
+                },
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "429 vs 503 in the Responses API",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "429-vs-503-in-the-responses-api",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                },
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "Tests use the fake OpenAI server",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "tests-use-the-fake-openai-server",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                }
+              ],
+              "piece": "stack"
+            },
+            "text": "Recalled 3 notes"
           }
         },
         "status": {
@@ -3222,150 +3192,90 @@
       "view": {
         "notes": {
           "m0": {
-            "children": [
-              {
-                "piece": "kanji",
-                "text": "憶",
-                "tone": "teal"
-              },
-              {
-                "children": [
-                  {
-                    "children": [
-                      {
-                        "piece": "heading",
-                        "text": "Recalled 3 notes"
-                      },
-                      {
-                        "piece": "spacer"
-                      },
-                      {
-                        "mono": true,
-                        "piece": "toned",
-                        "text": "heiko-memory",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "row"
+            "body": {
+              "children": [
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "Retry policy honors server hints",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "retry-policy-honors-server-hints",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
                   },
-                  {
-                    "children": [
-                      {
-                        "dashed": false,
-                        "piece": "slip",
-                        "text": "Retry policy honors server hints",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "retry-policy-honors-server-hints",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      },
-                      {
-                        "dashed": false,
-                        "piece": "slip",
-                        "text": "429 vs 503 in the Responses API",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "429-vs-503-in-the-responses-api",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      },
-                      {
-                        "dashed": false,
-                        "piece": "slip",
-                        "text": "Tests use the fake OpenAI server",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "tests-use-the-fake-openai-server",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      }
-                    ],
-                    "piece": "stack"
-                  }
-                ],
-                "piece": "stack"
-              }
-            ],
-            "piece": "row"
+                  "tone": "teal"
+                },
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "429 vs 503 in the Responses API",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "429-vs-503-in-the-responses-api",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                },
+                {
+                  "dashed": false,
+                  "piece": "slip",
+                  "text": "Tests use the fake OpenAI server",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "tests-use-the-fake-openai-server",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                }
+              ],
+              "piece": "stack"
+            },
+            "text": "Recalled 3 notes"
           },
           "m1": {
-            "children": [
-              {
-                "piece": "kanji",
-                "text": "憶",
-                "tone": "teal"
-              },
-              {
-                "children": [
-                  {
-                    "children": [
-                      {
-                        "piece": "heading",
-                        "text": "Saved 2 notes"
-                      },
-                      {
-                        "piece": "spacer"
-                      },
-                      {
-                        "mono": true,
-                        "piece": "toned",
-                        "text": "heiko-memory",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "row"
+            "body": {
+              "children": [
+                {
+                  "dashed": true,
+                  "piece": "slip",
+                  "text": "Malformed retry-after falls back to backoff",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "malformed-retry-after-falls-back-to-backoff",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
                   },
-                  {
-                    "children": [
-                      {
-                        "dashed": true,
-                        "piece": "slip",
-                        "text": "Malformed retry-after falls back to backoff",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "malformed-retry-after-falls-back-to-backoff",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      },
-                      {
-                        "dashed": true,
-                        "piece": "slip",
-                        "text": "Cap applies to server hints too",
-                        "to": {
-                          "page": "notes",
-                          "params": {
-                            "note": "cap-applies-to-server-hints-too",
-                            "repo": "heiko-agent"
-                          },
-                          "plugin": null
-                        },
-                        "tone": "teal"
-                      }
-                    ],
-                    "piece": "stack"
-                  }
-                ],
-                "piece": "stack"
-              }
-            ],
-            "piece": "row"
+                  "tone": "teal"
+                },
+                {
+                  "dashed": true,
+                  "piece": "slip",
+                  "text": "Cap applies to server hints too",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "cap-applies-to-server-hints-too",
+                      "repo": "heiko-agent"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "teal"
+                }
+              ],
+              "piece": "stack"
+            },
+            "text": "Saved 2 notes"
           }
         },
         "status": {

@@ -571,15 +571,11 @@ return heiko.plugin({
 		end
 		-- Each pass where it rewrote the transcript.
 		for at, one in ipairs(passes) do
-			view.notes["pass-" .. at] = ui.stack({
-				ui.row({
-					ui.title("Pruned " .. heiko.count.tokens(math.max(one.before - one.after, 0)) .. " tokens"),
-					ui.spacer(),
-					ui.mono(NAME),
-					ledger_link(),
-				}),
-				before_after(one),
-			})
+			view.notes["pass-" .. at] = {
+				text = "Pruned " .. heiko.count.tokens(math.max(one.before - one.after, 0)) .. " tokens",
+				body = before_after(one),
+				actions = { ledger_link() },
+			}
 		end
 		-- What the last pass left of each call, on its card.
 		local kept = 0

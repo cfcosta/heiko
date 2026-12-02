@@ -133,134 +133,96 @@
   "view": {
     "notes": {
       "n0": {
-        "children": [
+        "actions": [
           {
-            "children": [
-              {
-                "piece": "heading",
-                "text": "Reasoning: medium",
-                "tone": "warn"
+            "label": "details",
+            "piece": "link",
+            "to": {
+              "page": "luau-plugins",
+              "params": {
+                "entry": "heiko-reasoning"
               },
-              {
-                "piece": "spacer"
-              },
-              {
-                "mono": true,
-                "piece": "toned",
-                "text": "heiko-reasoning",
-                "tone": "neutral"
-              },
-              {
-                "label": "details",
-                "piece": "link",
-                "to": {
-                  "page": "luau-plugins",
-                  "params": {
-                    "entry": "heiko-reasoning"
-                  },
-                  "plugin": "heiko-luau-plugins"
-                }
-              }
-            ],
-            "piece": "row"
-          },
-          {
-            "children": [
-              {
-                "label": "none",
-                "piece": "stamp",
-                "tone": "neutral"
-              },
-              {
-                "label": "low",
-                "piece": "stamp",
-                "tone": "neutral"
-              },
-              {
-                "label": "medium",
-                "piece": "stamp",
-                "tone": "warn"
-              },
-              {
-                "label": "high",
-                "piece": "stamp",
-                "tone": "neutral"
-              },
-              {
-                "label": "xhigh",
-                "piece": "stamp",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+              "plugin": "heiko-luau-plugins"
+            }
           }
         ],
-        "piece": "stack"
+        "body": {
+          "children": [
+            {
+              "label": "none",
+              "piece": "stamp",
+              "tone": "neutral"
+            },
+            {
+              "label": "low",
+              "piece": "stamp",
+              "tone": "neutral"
+            },
+            {
+              "label": "medium",
+              "piece": "stamp",
+              "tone": "warn"
+            },
+            {
+              "label": "high",
+              "piece": "stamp",
+              "tone": "neutral"
+            },
+            {
+              "label": "xhigh",
+              "piece": "stamp",
+              "tone": "neutral"
+            }
+          ],
+          "piece": "row"
+        },
+        "text": "Reasoning effort medium"
       },
       "n1": {
-        "children": [
+        "actions": [
           {
-            "children": [
-              {
-                "piece": "heading",
-                "text": "Reasoning: medium",
-                "tone": "warn"
+            "label": "details",
+            "piece": "link",
+            "to": {
+              "page": "luau-plugins",
+              "params": {
+                "entry": "heiko-reasoning"
               },
-              {
-                "piece": "spacer"
-              },
-              {
-                "mono": true,
-                "piece": "toned",
-                "text": "heiko-reasoning",
-                "tone": "neutral"
-              },
-              {
-                "label": "details",
-                "piece": "link",
-                "to": {
-                  "page": "luau-plugins",
-                  "params": {
-                    "entry": "heiko-reasoning"
-                  },
-                  "plugin": "heiko-luau-plugins"
-                }
-              }
-            ],
-            "piece": "row"
-          },
-          {
-            "children": [
-              {
-                "label": "none",
-                "piece": "stamp",
-                "tone": "neutral"
-              },
-              {
-                "label": "low",
-                "piece": "stamp",
-                "tone": "neutral"
-              },
-              {
-                "label": "medium",
-                "piece": "stamp",
-                "tone": "warn"
-              },
-              {
-                "label": "high",
-                "piece": "stamp",
-                "tone": "neutral"
-              },
-              {
-                "label": "xhigh",
-                "piece": "stamp",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+              "plugin": "heiko-luau-plugins"
+            }
           }
         ],
-        "piece": "stack"
+        "body": {
+          "children": [
+            {
+              "label": "none",
+              "piece": "stamp",
+              "tone": "neutral"
+            },
+            {
+              "label": "low",
+              "piece": "stamp",
+              "tone": "neutral"
+            },
+            {
+              "label": "medium",
+              "piece": "stamp",
+              "tone": "warn"
+            },
+            {
+              "label": "high",
+              "piece": "stamp",
+              "tone": "neutral"
+            },
+            {
+              "label": "xhigh",
+              "piece": "stamp",
+              "tone": "neutral"
+            }
+          ],
+          "piece": "row"
+        },
+        "text": "Reasoning effort medium"
       }
     },
     "page": {

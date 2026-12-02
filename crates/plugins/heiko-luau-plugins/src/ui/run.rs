@@ -178,6 +178,53 @@ pub(super) fn over_step(
         })
 }
 
+/// A plugin's note in the chat, as the line the host draws for it (ADR
+/// 0073): `{ text, tone, body, actions }` is its words in its tone, then
+/// its actions; with a body, a line that opens on the body and then the
+/// actions, so the words keep the line. None for a note that is a tree
+/// of its own.
+pub(super) fn note_line(key: &str, note: &Value) -> Option<Value> {
+    if note.get("piece").is_some() {
+        return None;
+    }
+    let text = note.get("text")?.as_str()?;
+    let given = |name: &str| note.get(name).filter(|value| !value.is_null());
+    let words = serde_json::json!({
+        "piece": "toned",
+        "text": text,
+        "tone": given("tone").cloned().unwrap_or_else(|| "neutral".into()),
+        "mono": false,
+    });
+    let actions = given("actions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Some(match given("body") {
+        Some(body) => {
+            let mut under = vec![body.clone()];
+            if !actions.is_empty() {
+                under.push(
+                    serde_json::json!({ "piece": "row", "children": actions }),
+                );
+            }
+            serde_json::json!({
+                "piece": "section",
+                "id": format!("note-{key}"),
+                "title": "",
+                "small": true,
+                "open": false,
+                "lead": [words],
+                "children": under,
+            })
+        }
+        None => {
+            let mut line = vec![words];
+            line.extend(actions);
+            serde_json::json!({ "piece": "row", "children": line })
+        }
+    })
+}
+
 pub(super) fn on_card(
     state: &State,
     call_id: &str,

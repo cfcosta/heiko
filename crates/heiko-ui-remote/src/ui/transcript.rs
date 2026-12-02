@@ -167,10 +167,28 @@ pub fn item(
                 && index.checked_sub(1).and_then(folded_at).is_none()
         }
     };
+    // What plugins and heiko say between the words are lines of one
+    // list too (ADR 0073).
+    let said = |item: &Item| {
+        matches!(
+            item,
+            Item::Anchor { .. }
+                | Item::Plugin(_)
+                | Item::Thinking { .. }
+                | Item::Rewrite { .. }
+                | Item::Retry { .. }
+        )
+    };
+    let after_said = index
+        .checked_sub(1)
+        .and_then(|at| run.items.get(at))
+        .is_some_and(said);
     let above = if index == 0 {
         edge
     } else if stacked {
         sp(0.)
+    } else if said(item) && after_said {
+        sp(1.)
     } else {
         sp(4.)
     };
@@ -329,13 +347,7 @@ fn stretch_head(
             row.child(quiet(format!("{working} at work"), t.green))
         })
         .when(plan.is_none(), |row| row.child(div().flex_1()))
-        .child(
-            div()
-                .flex_shrink_0()
-                .typeset(Type::SMALL)
-                .text_color(t.dim)
-                .child(if folded { "open" } else { "fold" }),
-        )
+        .child(link_action(if folded { "open" } else { "fold" }, t))
         .on_click(cx.listener(move |ws, _, _, cx| {
             ws.toggle_stretch(&run_id, &first, folded, cx)
         }))
@@ -471,7 +483,7 @@ fn item_view(
                 .next()
             })
             .unwrap_or_else(|| {
-                rewrite(plugin, *tokens, *idle, t, compact).into_any_element()
+                rewrite(plugin, *tokens, *idle, t).into_any_element()
             }),
         Item::Retry {
             attempt,
@@ -521,9 +533,7 @@ fn item_view(
                 .flex_wrap()
                 .items_center()
                 .gap(sp(2.5))
-                .pt(sp(2.5))
-                .border_t_1()
-                .border_color(t.hairline)
+                .typeset(Type::SMALL)
                 .child(mark(state, t))
                 .child(div().text_color(color).child(label))
                 .child(mono(
@@ -687,7 +697,7 @@ fn thinking(
         line
     } else {
         let run_id = run.id.clone();
-        line.child(
+        line.child(div().flex_1()).child(
             div()
                 .id(SharedString::from(format!("reasoning-{index}")))
                 .child(link_action(if open { "fold" } else { "open" }, t))
@@ -1162,9 +1172,6 @@ fn landed(
         .flex()
         .flex_col()
         .gap(sp(2.5))
-        .pt(sp(2.5))
-        .border_t_2()
-        .border_color(t.change)
         .child(
             div()
                 // A chat that goes on lands more than once (ADR 0034):
@@ -1189,7 +1196,7 @@ fn landed(
                         .flex_1()
                         .min_w(rems(0.))
                         .truncate()
-                        .typeset(Type::LEAD)
+                        .typeset(Type::SMALL)
                         .text_color(t.text)
                         .child(card.title.clone()),
                 )
@@ -1258,9 +1265,6 @@ fn fork_ready(
         .flex()
         .flex_col()
         .gap(sp(2.5))
-        .pt(sp(2.5))
-        .border_t_2()
-        .border_color(t.blue)
         .child(
             div()
                 .flex()
@@ -1272,7 +1276,7 @@ fn fork_ready(
                         .flex_1()
                         .min_w(rems(0.))
                         .truncate()
-                        .typeset(Type::LEAD)
+                        .typeset(Type::SMALL)
                         .text_color(t.text)
                         .child(view.title.clone()),
                 )
@@ -1505,16 +1509,8 @@ fn plugin_note(
     let said = div()
         .flex_1()
         .min_w(rems(0.))
-        .typeset(if warns {
-            Type::LEAD.leading(1.6)
-        } else {
-            Type::SMALL.leading(1.5)
-        })
-        .child(rich(
-            &note.text,
-            if warns { t.text } else { t.text_soft },
-            t,
-        ));
+        .typeset(Type::SMALL.leading(1.5))
+        .child(rich(&note.text, if warns { ink } else { t.dim }, t));
     let by = div()
         .flex()
         .items_baseline()
@@ -1545,24 +1541,19 @@ fn plugin_note(
         .when(compact, |note| note.flex_col())
         .when(!compact, |note| note.items_baseline())
         .gap(sp(if compact { 1.5 } else { 4. }))
-        .when(warns, |note| {
-            note.pt(sp(2.5)).border_t_2().border_color(ink)
-        })
         .child(said)
         .child(by)
 }
 
-/// A rewrite no plugin draws, on a hairline across the transcript: who
-/// rewrote the context, and what it saved when the run saw it. An idle
-/// chat's compaction says so, as Claude Code does.
+/// A rewrite no plugin draws, as a line of words: who rewrote the
+/// context, and what it saved when the run saw it. An idle chat's
+/// compaction says so, as Claude Code does.
 fn rewrite(
     plugin: &str,
     tokens_seen: Option<(u64, u64)>,
     idle: bool,
     t: &Theme,
-    compact: bool,
 ) -> Div {
-    let line = || div().flex_1().child(super::rule(t));
     let did = if idle {
         "compacted while idle, before the prompt cache expired"
     } else {
@@ -1570,20 +1561,11 @@ fn rewrite(
     };
     let what = match tokens_seen {
         Some((before, after)) => {
-            format!("{did}: {} to {}", tokens(before), tokens(after))
+            format!("{plugin} {did}: {} to {}", tokens(before), tokens(after))
         }
-        None => did.to_owned(),
+        None => format!("{plugin} {did}"),
     };
-    div()
-        .flex()
-        .items_center()
-        .gap(sp(3.))
-        .child(line())
-        .when(!compact, |row| {
-            row.child(mono(plugin.to_owned(), Type::CAPTION, t.blue))
-        })
-        .child(mono(what, Type::CAPTION, t.dim))
-        .child(line())
+    div().typeset(Type::SMALL).text_color(t.dim).child(what)
 }
 
 #[cfg(test)]

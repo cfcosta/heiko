@@ -863,52 +863,12 @@
       },
       "notes": {
         "c0": {
-          "children": [
-            {
-              "piece": "kanji",
-              "text": "返",
-              "tone": "yellow"
-            },
-            {
-              "children": [
-                {
-                  "piece": "title",
-                  "subtitle": null,
-                  "text": "Held, sent back",
-                  "tone": "yellow"
-                },
-                {
-                  "piece": "text",
-                  "text": "R6: The final answer names the tests that ran and their result."
-                },
-                {
-                  "children": [
-                    {
-                      "label": "1",
-                      "piece": "square",
-                      "style": "outlined",
-                      "tone": "yellow"
-                    },
-                    {
-                      "label": "2",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "yellow"
-                    },
-                    {
-                      "label": "3",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "yellow"
-                    }
-                  ],
-                  "piece": "row"
-                }
-              ],
-              "piece": "stack"
-            }
-          ],
-          "piece": "row"
+          "body": {
+            "piece": "text",
+            "text": "R6: The final answer names the tests that ran and their result."
+          },
+          "text": "Held, sent back under R6 · hold 1 of 3",
+          "tone": "warn"
         }
       },
       "status": {
@@ -1173,52 +1133,12 @@
       },
       "notes": {
         "c0": {
-          "children": [
-            {
-              "piece": "kanji",
-              "text": "返",
-              "tone": "yellow"
-            },
-            {
-              "children": [
-                {
-                  "piece": "title",
-                  "subtitle": null,
-                  "text": "Held, sent back",
-                  "tone": "yellow"
-                },
-                {
-                  "piece": "text",
-                  "text": "R6: The final answer names the tests that ran and their result."
-                },
-                {
-                  "children": [
-                    {
-                      "label": "1",
-                      "piece": "square",
-                      "style": "outlined",
-                      "tone": "yellow"
-                    },
-                    {
-                      "label": "2",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "yellow"
-                    },
-                    {
-                      "label": "3",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "yellow"
-                    }
-                  ],
-                  "piece": "row"
-                }
-              ],
-              "piece": "stack"
-            }
-          ],
-          "piece": "row"
+          "body": {
+            "piece": "text",
+            "text": "R6: The final answer names the tests that ran and their result."
+          },
+          "text": "Held, sent back under R6 · hold 1 of 3",
+          "tone": "warn"
         }
       },
       "status": {

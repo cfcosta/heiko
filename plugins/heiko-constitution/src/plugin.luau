@@ -219,36 +219,19 @@ local function shown_of(about)
 	return (heiko.text.prefix(checks.shown(fields, names), checks.SHOWN_CHARS))
 end
 
--- Its name, small and muted: what ends the first line of a note.
-local function by()
-	return ui.toned(NAME, "neutral", true)
-end
-
--- A note's title, in the display face; `ink` is the color it asks for.
-local function note_title(text, ink)
-	return ui.title(text, { tone = ink })
-end
-
--- One of its notes: a check the decider could not answer, or an answer held
--- under its mark: its title, the rule, and a square for each time it
--- may go back; or one flagged.
+-- One of its notes, as a line of words (ADR 0073): a check the decider
+-- could not answer, or an answer held or flagged under a rule, with how
+-- many times it may still go back; the rule's own words open under it.
 local function note_tree(note)
 	local held = note.held
 	if held == nil then
-		return ui.row({ ui.mark("failing"), ui.text(note.text), ui.spacer(), ui.mono(note.detail), by() })
+		return { text = note.text .. " · " .. note.detail, tone = "bad" }
 	end
-	local body = {
-		note_title(held.kind == "held" and "Held, sent back" or "Flagged for review", "yellow"),
-		ui.text(held.rule .. ": " .. held.text),
-	}
+	local text = (held.kind == "held" and "Held, sent back" or "Flagged for review") .. " under " .. held.rule
 	if held.hold and held.max_holds then
-		local squares = {}
-		for n = 1, held.max_holds do
-			table.insert(squares, ui.square(tostring(n), n <= held.hold and "outlined" or "quiet", "yellow"))
-		end
-		table.insert(body, ui.row(squares))
+		text ..= " · hold " .. held.hold .. " of " .. held.max_holds
 	end
-	return ui.row({ ui.kanji("返", "yellow"), ui.stack(body) })
+	return { text = text, tone = "warn", body = ui.text(held.rule .. ": " .. held.text) }
 end
 
 -- How many ticks a score's strip has.

@@ -27,157 +27,120 @@
     "band": {
       "children": [
         {
-          "piece": "kanji",
-          "text": "報",
-          "tone": "cyan"
+          "mono": false,
+          "piece": "toned",
+          "text": "Heads up: Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision.",
+          "tone": "info"
         },
         {
-          "children": [
-            {
-              "piece": "title",
-              "subtitle": null,
-              "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-            },
-            {
-              "children": [
-                {
-                  "action": "answer",
-                  "args": {
-                    "answer": "knew",
-                    "key": "n0",
-                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                  },
-                  "kind": "primary",
-                  "label": "knew this already",
-                  "piece": "button"
-                },
-                {
-                  "action": "answer",
-                  "args": {
-                    "answer": "learned",
-                    "key": "n0",
-                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                  },
-                  "kind": "secondary",
-                  "label": "learn more",
-                  "piece": "button"
-                },
-                {
-                  "action": "answer",
-                  "args": {
-                    "answer": "chatted",
-                    "key": "n0",
-                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                  },
-                  "kind": "secondary",
-                  "label": "chat about it",
-                  "piece": "button"
-                },
-                {
-                  "action": "answer",
-                  "args": {
-                    "answer": "dismissed",
-                    "key": "n0",
-                    "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                  },
-                  "kind": "secondary",
-                  "label": "dismiss",
-                  "piece": "button"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "label": "Heads up",
-                  "piece": "stamp",
-                  "tone": "cyan"
-                }
-              ],
-              "piece": "row"
-            }
-          ],
-          "piece": "stack"
+          "action": "answer",
+          "args": {
+            "answer": "knew",
+            "key": "n0",
+            "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+          },
+          "kind": "secondary",
+          "label": "knew this already",
+          "piece": "button"
+        },
+        {
+          "action": "answer",
+          "args": {
+            "answer": "chatted",
+            "key": "n0",
+            "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+          },
+          "kind": "secondary",
+          "label": "chat about it",
+          "piece": "button"
+        },
+        {
+          "action": "answer",
+          "args": {
+            "answer": "dismissed",
+            "key": "n0",
+            "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+          },
+          "kind": "secondary",
+          "label": "dismiss",
+          "piece": "button"
         }
       ],
       "piece": "row"
     },
     "notes": {
       "n0": {
-        "children": [
+        "actions": [
           {
-            "piece": "kanji",
-            "text": "報",
-            "tone": "cyan"
+            "action": "answer",
+            "args": {
+              "answer": "knew",
+              "key": "n0",
+              "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+            },
+            "kind": "secondary",
+            "label": "knew this already",
+            "piece": "button"
           },
           {
-            "children": [
-              {
-                "piece": "title",
-                "subtitle": null,
-                "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-              },
-              {
-                "children": [
-                  {
-                    "action": "answer",
-                    "args": {
-                      "answer": "knew",
-                      "key": "n0",
-                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                    },
-                    "kind": "primary",
-                    "label": "knew this already",
-                    "piece": "button"
-                  },
-                  {
-                    "action": "answer",
-                    "args": {
-                      "answer": "learned",
-                      "key": "n0",
-                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                    },
-                    "kind": "secondary",
-                    "label": "learn more",
-                    "piece": "button"
-                  },
-                  {
-                    "action": "answer",
-                    "args": {
-                      "answer": "chatted",
-                      "key": "n0",
-                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                    },
-                    "kind": "secondary",
-                    "label": "chat about it",
-                    "piece": "button"
-                  },
-                  {
-                    "action": "answer",
-                    "args": {
-                      "answer": "dismissed",
-                      "key": "n0",
-                      "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
-                    },
-                    "kind": "secondary",
-                    "label": "dismiss",
-                    "piece": "button"
-                  },
-                  {
-                    "piece": "spacer"
-                  },
-                  {
-                    "label": "Heads up",
-                    "piece": "stamp",
-                    "tone": "cyan"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            "piece": "stack"
+            "action": "answer",
+            "args": {
+              "answer": "chatted",
+              "key": "n0",
+              "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+            },
+            "kind": "secondary",
+            "label": "chat about it",
+            "piece": "button"
+          },
+          {
+            "action": "answer",
+            "args": {
+              "answer": "dismissed",
+              "key": "n0",
+              "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+            },
+            "kind": "secondary",
+            "label": "dismiss",
+            "piece": "button"
           }
         ],
-        "piece": "row"
+        "body": {
+          "children": [
+            {
+              "piece": "text",
+              "text": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
+            },
+            {
+              "piece": "rich",
+              "text": "**Queued forks now raise the tile badge**"
+            },
+            {
+              "items": [
+                {
+                  "piece": "text",
+                  "text": "A fork waiting in the queue counts as needing attention, even though it asks for no decision."
+                },
+                {
+                  "piece": "text",
+                  "text": "The repository tile can show a badge while every chat is only waiting to start."
+                },
+                {
+                  "piece": "text",
+                  "text": "Running a queued chat, or removing it, lowers the count again."
+                },
+                {
+                  "piece": "text",
+                  "text": "The change is in the sidebar's attention states, not in the chats themselves."
+                }
+              ],
+              "piece": "list"
+            }
+          ],
+          "piece": "stack"
+        },
+        "text": "Heads up: Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision.",
+        "tone": "info"
       }
     },
     "status": {

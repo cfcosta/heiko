@@ -310,82 +310,65 @@
       },
       "notes": {
         "pass-1": {
-          "children": [
+          "actions": [
             {
-              "children": [
+              "label": "ledger",
+              "piece": "link",
+              "to": {
+                "page": "luau-plugins",
+                "params": {
+                  "entry": "heiko-fast-compaction"
+                },
+                "plugin": "heiko-luau-plugins"
+              }
+            }
+          ],
+          "body": {
+            "head": [],
+            "piece": "table",
+            "rows": [
+              [
                 {
-                  "piece": "title",
-                  "subtitle": null,
-                  "text": "Pruned 91k tokens"
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "Before",
+                  "tone": "neutral"
                 },
                 {
-                  "piece": "spacer"
+                  "lit": 25,
+                  "marked": [24],
+                  "piece": "ticks",
+                  "tone": "neutral",
+                  "total": 40
                 },
                 {
                   "piece": "mono",
-                  "text": "heiko-fast-compaction"
-                },
-                {
-                  "label": "ledger",
-                  "piece": "link",
-                  "to": {
-                    "page": "luau-plugins",
-                    "params": {
-                      "entry": "heiko-fast-compaction"
-                    },
-                    "plugin": "heiko-luau-plugins"
-                  }
+                  "text": "172k"
                 }
               ],
-              "piece": "row"
-            },
-            {
-              "head": [],
-              "piece": "table",
-              "rows": [
-                [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "Before",
-                    "tone": "neutral"
-                  },
-                  {
-                    "lit": 25,
-                    "marked": [24],
-                    "piece": "ticks",
-                    "tone": "neutral",
-                    "total": 40
-                  },
-                  {
-                    "piece": "mono",
-                    "text": "172k"
-                  }
-                ],
-                [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "After",
-                    "tone": "neutral"
-                  },
-                  {
-                    "lit": 12,
-                    "marked": [24],
-                    "piece": "ticks",
-                    "tone": "info",
-                    "total": 40
-                  },
-                  {
-                    "piece": "mono",
-                    "text": "81k"
-                  }
-                ]
-              ],
-              "widths": [1, 8, 1]
-            }
-          ],
-          "piece": "stack"
+              [
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "After",
+                  "tone": "neutral"
+                },
+                {
+                  "lit": 12,
+                  "marked": [24],
+                  "piece": "ticks",
+                  "tone": "info",
+                  "total": 40
+                },
+                {
+                  "piece": "mono",
+                  "text": "81k"
+                }
+              ]
+            ],
+            "widths": [1, 8, 1]
+          },
+          "text": "Pruned 91k tokens"
         }
       },
       "page": {

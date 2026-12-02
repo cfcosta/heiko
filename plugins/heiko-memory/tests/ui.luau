@@ -387,8 +387,10 @@ t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
 			log = { { kind = "recalled", notes = { { id = "retry", title = "Retries" }, { id = "user:terse", title = "Terse" } } } },
 		},
 	})
-	local mark = run:view().notes.m0
-	t.equal(find(mark, "kanji").text, "憶")
+	-- A line of words (ADR 0073); its notes are under it, once opened.
+	local note = run:view().notes.m0
+	t.equal(note.text, "Recalled 2 notes")
+	local mark = note.body
 	t.equal(find(mark, "slip", "Retries").dashed, false)
 	-- Each opens its note: the repository's on its page, the person's
 	-- on theirs.
@@ -397,14 +399,12 @@ t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
 	t.equal(retries.params, { note = "retry", repo = "shop" })
 	t.equal(terse.page, "notes")
 	t.equal(terse.params, { note = "terse" })
-	-- The plugin's name ends the first line, small.
-	local named = find(mark, "toned", "heiko-memory")
-	t.equal(named ~= nil, true, "the plugin's name")
 
 	local saving = run_with({
 		state = { log = { { kind = "saved", calls = { { tool = "memory_write", details = { id = "retry", title = "Retries" } } } } } },
 	})
-	local saved = find(saving:view().notes.m0, "slip", "Retries")
+	t.equal(saving:view().notes.m0.text, "Saved 1 note")
+	local saved = find(saving:view().notes.m0.body, "slip", "Retries")
 	t.equal(saved.dashed, true)
 	t.equal(saved.to.params, { note = "retry", repo = "shop" })
 end)

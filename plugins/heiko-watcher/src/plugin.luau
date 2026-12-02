@@ -28,10 +28,7 @@ end
 local function actions(note)
 	local wanted = {}
 	if note.status == "new" or note.status == "learned" then
-		table.insert(wanted, { "knew this already", "knew", "primary" })
-	end
-	if note.status == "new" and note.explain then
-		table.insert(wanted, { "learn more", "learned" })
+		table.insert(wanted, { "knew this already", "knew" })
 	end
 	if note.status == "new" or note.status == "learned" then
 		table.insert(wanted, { "chat about it", "chatted" })
@@ -46,25 +43,34 @@ local function actions(note)
 	return buttons
 end
 
--- A note under the watcher's mark: its line as a title, the
--- explanation once the person asked for it, and what they can do about
--- it, its tag after them. Grey once answered.
+-- A note, as a line of words (ADR 0073): its tag and its line, what the
+-- person can do about it, and its explanation once the line is opened.
+-- Grey once answered.
 local function heads_up(note)
 	local muted = note.status == "knew" or note.status == "dismissed"
-	local ink = muted and "neutral" or "cyan"
-	-- A stack's own piece, so a long line wraps.
-	local children = { muted and ui.toned(note.line, "neutral") or ui.title(note.line) }
-	if note.status == "learned" and note.explain then
-		table.insert(children, ui.stack({ ui.rich("**" .. heiko.text.escape_rich(note.explain.title) .. "**"), ui.list(note.explain.bullets) }))
+	-- All of its line, which the chat's one line may cut, then what
+	-- explains it.
+	local under = { ui.text(note.line) }
+	if note.explain then
+		table.insert(under, ui.rich("**" .. heiko.text.escape_rich(note.explain.title) .. "**"))
+		table.insert(under, ui.list(note.explain.bullets))
 	end
-	local last = actions(note)
+	local body = ui.stack(under)
+	local text = note.tag .. ": " .. note.line
 	if note.status == "knew" then
-		table.insert(last, ui.toned("You knew this.", "neutral"))
+		text ..= " · you knew this"
 	end
-	table.insert(last, ui.spacer())
-	table.insert(last, ui.stamp(note.tag, ink))
-	table.insert(children, ui.row(last))
-	return ui.row({ ui.kanji("報", ink), ui.stack(children) })
+	return { text = text, tone = (not muted) and "info" or nil, body = body, actions = actions(note) }
+end
+
+-- The same note over the composer, where a tree is drawn: its line and
+-- what the person can do about it.
+local function heads_up_band(note)
+	local line = { ui.toned(note.tag .. ": " .. note.line, "info") }
+	for _, button in ipairs(actions(note)) do
+		table.insert(line, button)
+	end
+	return ui.row(line)
 end
 
 return heiko.plugin({
@@ -193,7 +199,7 @@ return heiko.plugin({
 		local text = watch.status(state)
 		return {
 			notes = notes,
-			band = band and heads_up(band) or nil,
+			band = band and heads_up_band(band) or nil,
 			status = text and ui.status(text) or nil,
 		}
 	end,
