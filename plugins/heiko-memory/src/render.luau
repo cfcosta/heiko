@@ -11,6 +11,10 @@ local M = {}
 -- shown to the memory request.
 local RESULT_CHARS = 2000
 
+-- Maximum serialized transcript size passed to a distillation request so
+-- long runs do not spend excessive tokens on memory extraction.
+local MAX_SERIALIZE_CHARS = 32000
+
 -- How both memory requests read the conversation they are shown:
 -- heiko-compaction's rules (`docs/reference/compaction.md`, "What the
 -- prompts add"), for notes.
@@ -20,7 +24,7 @@ M.FAITHFUL = "Weigh the user above everything else: when a note records somethin
 -- the end of a run. Notes of a run's progress crowded out what was
 -- learned (63 notes kept before the heiko rename were 56 cases, most of
 -- them "started", "landed" or "unresolved"), so the rules name them.
-M.WORTH = "Worth a note: what a later run would otherwise have to piece together again from reading or trying: a fact about this repository, a convention, a procedure (the steps a recurring task takes here, the files it touches and the check that confirms it), a command that builds or tests, a gotcha (symptom, cause, fix), a decision and why, or a preference the user stated. A rule spread over several files, or one a script checks, is worth a note even though the code holds it. Title it with the claim itself, as a sentence a reader can act on (`nix build` needs `path:` in a jj workspace), never with what the run did. Write it in full prose with exact versions, flags, paths and error strings.\n\nNot worth a note: what the run did or how far it got (started, delegated, planned, pending, landed, committed, passed), anything git log or the diff already records, plans and TODOs, and a run that ended before it found anything. A procedure or a case is how to do a task here that will come again, written as the way to do it; never the story of this run, its version numbers or what the user asked for this time.\n\nSearch first. When a note already has the problem this run worked on, record what the run tried with memory_attempt, as worked, failed or untested, with what showed it: a failed approach and why it failed is worth keeping. Update a note this run refined, supersede one it proved wrong, and write a new note only for a new idea.\n\n"
+M.WORTH = "Worth a note: what a later run would otherwise have to piece together again from reading or trying: a fact about this repository, a convention, a procedure (the steps a recurring task takes here, the files it touches and the check that confirms it), a command that builds or tests, a gotcha (symptom, cause, fix), a decision and why, or a preference the user stated. A rule spread over several files, or one a script checks, is worth a note even though the code holds it. Title it with the claim itself, as a sentence a reader can act on (`nix build` needs `path:` in a jj workspace), never with what the run did. Write it in full prose with exact versions, flags, paths and error strings.\n\nNot worth a note: what the run did or how far it got (started, delegated, planned, pending, landed, committed, passed), anything git log or the diff already records, plans and TODOs, a run that ended before it found anything, repository identity or working directory paths (`this checkout is X`), facts trivially visible from `ls`/`Cargo.toml`/`flake.nix`, and one-off conversational misunderstandings, jokes, or corrections specific to this chat. Reserve `scope: user` preferences strictly for lasting cross-project habits the user explicitly asks to keep across future sessions. Use `about` links only for repository file paths, never for note ids. A procedure or a case is how to do a task here that will come again, written as the way to do it; never the story of this run, its version numbers or what the user asked for this time.\n\nSearch first. When a note already has the problem this run worked on, record what the run tried with memory_attempt, as worked, failed or untested, with what showed it: a failed approach and why it failed is worth keeping. Update a note this run refined, supersede one it proved wrong, and write a new note only for a new idea.\n\n"
 	.. M.FAITHFUL
 
 -- What the model is told when compaction is about to drop the
@@ -203,7 +207,22 @@ function M.serialize(messages)
 			table.insert(out, "[result " .. (message.name or "") .. "]\n" .. result .. "\n\n")
 		end
 	end
-	return table.concat(out)
+	local joined = table.concat(out)
+	if #joined <= MAX_SERIALIZE_CHARS then
+		return joined
+	end
+	-- Keep the tail (most recent outcomes) within budget.
+	local keep = {}
+	local total = 0
+	for i = #out, 1, -1 do
+		local chunk = out[i]
+		if total + #chunk > MAX_SERIALIZE_CHARS and #keep > 0 then
+			break
+		end
+		table.insert(keep, 1, chunk)
+		total += #chunk
+	end
+	return "… (earlier messages omitted)\n\n" .. table.concat(keep)
 end
 
 return M

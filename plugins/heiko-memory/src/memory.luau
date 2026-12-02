@@ -66,15 +66,65 @@ M.FOLDER = "heiko-memory"
 local Memory = {}
 Memory.__index = Memory
 
+-- Per-(files, dir) cache keyed by directory fingerprint so repeated hook
+-- invocations (start, tool calls, edit stale checks) do not re-read every
+-- note and rebuild BM25 when nothing on disk changed.
+local open_cache = setmetatable({}, { __mode = "k" })
+
+local function collect_about_paths(notes)
+	local paths = {}
+	for _, n in ipairs(notes:list()) do
+		for _, path in ipairs(n.source and n.source.files or {}) do
+			paths[path] = true
+		end
+		for _, link in ipairs(note.all_links(n)) do
+			if link.type == "about" then
+				paths[link.to] = true
+			end
+		end
+	end
+	return paths
+end
+
+local function invalidate_cache(self)
+	local by_dir = open_cache[self.files]
+	if by_dir then
+		by_dir[self.dir] = nil
+	end
+end
+
 -- Reads the notes in `dir` and indexes them all: the index is derived,
--- and rebuilt from the files on every open.
+-- and cached by directory fingerprint while files are unchanged.
 function M.open(files, dir)
+	local fp = store.fingerprint(files, dir)
+	if fp ~= nil then
+		local by_dir = open_cache[files]
+		local cached = by_dir and by_dir[dir]
+		if cached and cached.fingerprint == fp then
+			return cached.scope
+		end
+	end
 	local notes = store.open(files, dir)
 	local index = bm25.new()
 	for _, n in ipairs(notes:list()) do
 		index:upsert(n.id, bm25.index_text(n))
 	end
-	return setmetatable({ notes = notes, index = index, dir = dir }, Memory)
+	local scope = setmetatable({
+		notes = notes,
+		index = index,
+		dir = dir,
+		files = files,
+		about_paths = collect_about_paths(notes),
+	}, Memory)
+	if fp ~= nil then
+		local by_dir = open_cache[files]
+		if by_dir == nil then
+			by_dir = {}
+			open_cache[files] = by_dir
+		end
+		by_dir[dir] = { fingerprint = fp, scope = scope }
+	end
+	return scope
 end
 
 -- The scope's index note, when one was written.
@@ -213,6 +263,8 @@ function Memory:write(draft, now)
 			self.index:upsert(old.id, bm25.index_text(old))
 		end
 	end
+	self.about_paths = collect_about_paths(self.notes)
+	invalidate_cache(self)
 	local nearest = {}
 	for _, hit in ipairs(recall.recall(self.notes, self.index, stored.title .. " " .. stored.description, M.NEAREST + 1)) do
 		if hit.id ~= target and #nearest < M.NEAREST then
@@ -259,6 +311,10 @@ function Memory:link(from, to, kind, why, now)
 	if not ok then
 		return failed(err)
 	end
+	if kind == "about" then
+		self.about_paths[to] = true
+	end
+	invalidate_cache(self)
 	return true
 end
 
@@ -316,12 +372,13 @@ function Memory:attempt(id, attempt, now)
 		return failed(err)
 	end
 	self.index:upsert(id, bm25.index_text(self.notes:get(id)))
+	invalidate_cache(self)
 	return number
 end
 
--- Up to `budget` hits for `query`.
-function Memory:search(query, budget)
-	return recall.recall(self.notes, self.index, query, budget)
+-- Up to `budget` hits for `query` (optionally dropping seeds below `min_score`).
+function Memory:search(query, budget, min_score)
+	return recall.recall(self.notes, self.index, query, budget, min_score)
 end
 
 -- A note, with the links into it: `{ note, backlinks }`, or nil.
@@ -336,6 +393,16 @@ end
 -- Marks the notes about any of `paths`, last written at or before
 -- `written_by`, as possibly stale.
 function Memory:mark_stale(paths, why, written_by, now)
+	local any_match = false
+	for _, path in ipairs(paths) do
+		if self.about_paths[path] then
+			any_match = true
+			break
+		end
+	end
+	if not any_match then
+		return {}
+	end
 	local marked, err = self.notes:mark_stale(paths, why, written_by, now)
 	if marked == nil then
 		return nil, err.message
@@ -343,6 +410,9 @@ function Memory:mark_stale(paths, why, written_by, now)
 	-- What a mark changed is searched as written now.
 	for _, id in ipairs(marked) do
 		self.index:upsert(id, bm25.index_text(self.notes:get(id)))
+	end
+	if #marked > 0 then
+		invalidate_cache(self)
 	end
 	return marked
 end
@@ -385,15 +455,15 @@ end
 
 -- Up to `limit` hits across both scopes: the repository's first, then
 -- the user's, each list best first, user ids prefixed.
-function M.search(scopes, query, limit)
+function M.search(scopes, query, limit, min_score)
 	local hits = {}
 	if scopes.repository then
-		for _, hit in ipairs(scopes.repository:search(query, limit)) do
+		for _, hit in ipairs(scopes.repository:search(query, limit, min_score)) do
 			table.insert(hits, hit)
 		end
 	end
 	if scopes.user then
-		for _, hit in ipairs(scopes.user:search(query, limit)) do
+		for _, hit in ipairs(scopes.user:search(query, limit, min_score)) do
 			hit.id = M.USER .. hit.id
 			if hit.via then
 				hit.via.from = M.USER .. hit.via.from

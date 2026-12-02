@@ -89,14 +89,40 @@ function M.snippet(body, query)
 	return line
 end
 
+-- Common English filler words stripped from automatic `start` recall
+-- queries so casual prompts do not pull in unrelated notes on weak
+-- stopword overlap.
+local STOPWORDS = {}
+for word in
+	string.gmatch(
+		"the and for are but not you all any can had her was one our out has his how its may now see way who did get let put say she too use that this with from they been have were what when will would could should there their about which these those just then than also into some only very more here your please thanks thank okay hello hey lol yes",
+		"%a+"
+	)
+do
+	STOPWORDS[word] = true
+end
+
+-- Filters stopwords and 1-character tokens from a raw user prompt for
+-- automatic `start` recall. Returns `""` when no content terms remain.
+function M.start_query(input)
+	local kept = {}
+	for _, word in ipairs(text.words(input or "")) do
+		if #word > 1 and not STOPWORDS[word] then
+			table.insert(kept, word)
+		end
+	end
+	return table.concat(kept, " ")
+end
+
 -- Up to `budget` notes for `query`: the best search hits (superseded ones
 -- weighed down), then the notes linked with them, one hop, in the seeds'
 -- order. A third of the budget is kept for linked notes; seeds fill
--- whatever links leave free. Each hit is `{ id, title, type,
--- description, snippet, superseded, stale, model, tried, via }`, `via`
--- `{ from, type }`, `tried` the count of attempts by outcome
--- for a note reached by a link.
-function M.recall(notes, index, query, budget)
+-- whatever links leave free. When `min_score` is given, seed hits below
+-- it are dropped so weak overlaps do not pollute automatic recall. Each
+-- hit is `{ id, title, type, description, snippet, superseded, stale,
+-- model, tried, via }`, `via` `{ from, type }`, `tried` the count of
+-- attempts by outcome for a note reached by a link.
+function M.recall(notes, index, query, budget, min_score)
 	if budget == 0 then
 		return {}
 	end
@@ -109,7 +135,9 @@ function M.recall(notes, index, query, budget)
 			if note.is_superseded(n) then
 				score = bm25.f32(score * M.SUPERSEDED_WEIGHT)
 			end
-			table.insert(seeds, { id = hit.id, score = score })
+			if min_score == nil or score >= min_score then
+				table.insert(seeds, { id = hit.id, score = score })
+			end
 		end
 	end
 	bm25.rank(seeds)

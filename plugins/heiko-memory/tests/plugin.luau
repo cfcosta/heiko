@@ -284,7 +284,7 @@ t.case("the pass after a run reads only what the run added", function()
 	run:start({ input = "and how do we fix it", context = {} })
 	run:before_request({ model = "m", turn = 1, messages = 3, replies = 0 })
 	run:before_request({ model = "m", turn = 2, messages = 4, replies = 1 })
-	run:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	run:run_end({ stop = "Stop", turns = 2, cost = 0, text = "" })
 	t.equal(#run.infers, 1)
 	t.equal(run.infers[1].instructions, render.CONSOLIDATE_PROMPT)
 	t.equal(contains(run.infers[1].task, "and how do we fix it"), true)
@@ -292,13 +292,59 @@ t.case("the pass after a run reads only what the run added", function()
 	t.equal(contains(run.infers[1].task, "why do lanes stall"), false)
 	t.equal(stored(run, "case", "fixed-lanes").source.by, "inferred")
 	local off = run_with({ transcript = said, settings = { family = "luna", reasoning = "low", follow_chat = false, after_each_run = false } })
-	off:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	off:run_end({ stop = "Stop", turns = 2, cost = 0, text = "" })
 	t.equal(#off.infers, 0)
 	local sub = run_with({ kind = "sub_agent", transcript = said, infer = infer })
 	sub:start({ input = "audit cache", context = {} })
 	sub:before_request({ model = "m", turn = 1, messages = 3, replies = 0 })
-	sub:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	sub:run_end({ stop = "Stop", turns = 2, cost = 0, text = "" })
 	t.equal(#sub.infers, 0, "sub-agents skip automatic run_end consolidation")
+end)
+
+t.case("run_end skips trivial one-turn chats without tool calls or durable signals", function()
+	local trivial = {
+		{ index = 1, role = "user", text = "lol, why would you think you are in heiko?" },
+		{ index = 2, role = "assistant", text = "My mistake, this is rust-dev-tools.nix." },
+	}
+	local run = run_with({ transcript = trivial, infer = { { text = "nothing" } } })
+	run:start({ input = trivial[1].text, context = {} })
+	run:before_request({ model = "m", turn = 1, messages = 1, replies = 0 })
+	run:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	t.equal(#run.infers, 0, "casual 1-turn chat with no tool calls skips distillation")
+
+	local with_tool = {
+		{ index = 1, role = "user", text = "check the build" },
+		{ index = 2, role = "assistant", text = "", calls = { { id = "c1", name = "bash", args = { command = "cargo test" } } } },
+		{ index = 3, role = "toolResult", text = "ok", call = "c1", name = "bash", ok = true },
+	}
+	local worked = run_with({ transcript = with_tool, infer = { { text = "nothing" } } })
+	worked:start({ input = "check the build", context = {} })
+	worked:before_request({ model = "m", turn = 1, messages = 1, replies = 0 })
+	worked:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	t.equal(#worked.infers, 1, "a run with non-memory tool calls still distills")
+
+	local pref = {
+		{ index = 1, role = "user", text = "Always run cargo nextest --release here." },
+		{ index = 2, role = "assistant", text = "Got it." },
+	}
+	local noted = run_with({ transcript = pref, infer = { { text = "nothing" } } })
+	noted:start({ input = pref[1].text, context = {} })
+	noted:before_request({ model = "m", turn = 1, messages = 1, replies = 0 })
+	noted:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	t.equal(#noted.infers, 1, "explicit durable preference signal still distills")
+end)
+
+t.case("start recall strips stopwords so casual prompts do not recall unrelated notes", function()
+	local run = run_with()
+	write(run, {
+		type = "fact",
+		title = "Retry reads the header",
+		description = "for this checkout",
+		body = "This is about retry-after headers for the client.",
+	})
+	local started = run:start({ input = "can you check this for me please?", context = {} })
+	t.equal(run.state.recalled, nil, "stopword-only prompt should not recall unrelated notes")
+	t.equal(contains(started.context[1], "retry-reads-the-header"), false, started.context[1])
 end)
 
 t.property("run_end skips automatic consolidation iff after_each_run is off or kind is sub_agent", function(draw)
@@ -316,7 +362,7 @@ t.property("run_end skips automatic consolidation iff after_each_run is off or k
 	})
 	run:start({ input = "check latency", context = {} })
 	run:before_request({ model = "m", turn = 1, messages = 1, replies = 0 })
-	run:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+	run:run_end({ stop = "Stop", turns = 2, cost = 0, text = "" })
 	local expected = (after and kind ~= "sub_agent") and 1 or 0
 	t.equal(#run.infers, expected)
 end, { cases = 40 })

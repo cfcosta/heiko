@@ -19,6 +19,7 @@ local host = require("host")
 local import = require("import")
 local memory = require("memory")
 local note = require("note")
+local recall = require("recall")
 local render = require("render")
 local ui_import = require("ui_import")
 local ui_notes = require("ui_notes")
@@ -27,6 +28,10 @@ local ui = heiko.ui
 
 -- Search hits put into a run's context at its start.
 local START_HITS = 3
+
+-- Minimum BM25 score required for automatic `start` recall so weak
+-- overlaps do not pollute a run's initial context.
+local START_MIN_SCORE = 0.25
 
 -- Rounds the model gets to search and then write.
 local MAX_ROUNDS = 4
@@ -608,8 +613,12 @@ local plugin = heiko.plugin({
 		end
 		local given = state.given or { notes = {} }
 		local hits = {}
+		local query = recall.start_query(plan.input or "")
 		-- A failed search still starts the run, with the index alone.
-		local ok, found = pcall(memory.search, scopes, plan.input or "", START_HITS)
+		local ok, found = false, {}
+		if query ~= "" then
+			ok, found = pcall(memory.search, scopes, query, START_HITS, START_MIN_SCORE)
+		end
 		for _, hit in ipairs(ok and found or {}) do
 			-- An index note goes in as the index, not as a hit too.
 			if hit.type ~= "index" and not table.find(given.notes, hit.id) then
@@ -855,7 +864,9 @@ local plugin = heiko.plugin({
 		end,
 	},
 
-	run_end = function(_run, model, env)
+	-- Signals that a short 1-turn user message without tool calls may still
+	-- carry a durable rule or preference worth distilling.
+	run_end = function(run, model, env)
 		if not env.settings.after_each_run or (env.run and env.run.kind == "sub_agent") then
 			return
 		end
@@ -870,6 +881,47 @@ local plugin = heiko.plugin({
 			end
 		end
 		local own = heiko.await(heiko.cmd.transcript({ from = from }))
+		if #own == 0 then
+			return
+		end
+		-- Gate automatic distillation so trivial 1-turn chats with no tool
+		-- calls do not pay for an extra LLM call or save noisy notes.
+		local non_memory_calls = 0
+		local user_messages = 0
+		local user_chars = 0
+		local durable_signal = false
+		for _, message in ipairs(own) do
+			if message.role == "user" then
+				-- Strip plugin-injected `<memory ...>...</memory>` context
+				-- blocks so only the user's own words count.
+				local raw = string.gsub(message.text or "", "<memory.-</memory>%s*", "")
+				if raw ~= "" then
+					user_messages += 1
+					local t = string.lower(raw)
+					user_chars += #t
+					if
+						string.find(t, "always", 1, true)
+						or string.find(t, "never", 1, true)
+						or string.find(t, "prefer", 1, true)
+						or string.find(t, "remember", 1, true)
+						or string.find(t, "convention", 1, true)
+						or string.find(t, "from now on", 1, true)
+					then
+						durable_signal = true
+					end
+				end
+			elseif message.role == "assistant" then
+				for _, call in ipairs(message.calls or {}) do
+					if not table.find(TOOLS, call.name) then
+						non_memory_calls += 1
+					end
+				end
+			end
+		end
+		local multi_turn = type(run) == "table" and (run.turns or 0) >= 2
+		if non_memory_calls == 0 and not multi_turn and not durable_signal and user_messages < 2 and user_chars < 240 then
+			return
+		end
 		distill(model, env, own, render.CONSOLIDATE_PROMPT, "inferred")
 	end,
 })

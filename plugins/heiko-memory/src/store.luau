@@ -63,22 +63,69 @@ local function entries(files, dir)
 	return found
 end
 
--- Reads every note under `dir`, through `files` (`host.files`).
-function M.open(files, dir)
-	local self = setmetatable({ files = files, dir = dir, notes = {}, unreadable = {} }, Notes)
+-- Lists every present note-type folder under `dir` (using `list_many` when
+-- available) and returns `{ { kind = ..., folder = ..., entries = ... }, ... }`.
+local function list_type_folders(files, dir)
 	local present = {}
 	for _, entry in ipairs(entries(files, dir)) do
 		if entry.dir then
 			present[entry.name] = true
 		end
 	end
+	local kinds, dirs = {}, {}
 	for _, kind in ipairs(note.TYPES) do
-		if not present[kind] then
-			continue
+		if present[kind] then
+			table.insert(kinds, kind)
+			table.insert(dirs, dir .. "/" .. kind)
 		end
-		local folder = dir .. "/" .. kind
+	end
+	local listed
+	if files.list_many and #dirs > 1 then
+		listed = files.list_many(dirs)
+	else
+		listed = {}
+		for i, folder in ipairs(dirs) do
+			listed[i] = entries(files, folder)
+		end
+	end
+	local out = {}
+	for i, kind in ipairs(kinds) do
+		out[i] = { kind = kind, folder = dirs[i], entries = listed[i] or {} }
+	end
+	return out
+end
+
+-- Returns a deterministic directory fingerprint for caching `memory.open`,
+-- or nil when the underlying `files` implementation omits `modified`
+-- timestamps (such as in-memory test doubles).
+function M.fingerprint(files, dir)
+	local folders = list_type_folders(files, dir)
+	local parts = {}
+	for _, f in ipairs(folders) do
+		local md = {}
+		for _, entry in ipairs(f.entries) do
+			local _, ext = split_name(entry.name)
+			if ext == "md" then
+				if type(entry.modified) ~= "number" then
+					return nil
+				end
+				table.insert(md, entry.name .. ":" .. tostring(entry.size or 0) .. ":" .. tostring(entry.modified))
+			end
+		end
+		table.sort(md)
+		table.insert(parts, f.kind .. "=" .. table.concat(md, ","))
+	end
+	return table.concat(parts, ";")
+end
+
+-- Reads every note under `dir`, through `files` (`host.files`).
+function M.open(files, dir)
+	local self = setmetatable({ files = files, dir = dir, notes = {}, unreadable = {} }, Notes)
+	local folders = list_type_folders(files, dir)
+	local specs = {}
+	for _, f in ipairs(folders) do
 		local names = {}
-		for _, entry in ipairs(entries(files, folder)) do
+		for _, entry in ipairs(f.entries) do
 			local _, ext = split_name(entry.name)
 			if ext == "md" then
 				table.insert(names, entry.name)
@@ -86,27 +133,45 @@ function M.open(files, dir)
 		end
 		table.sort(names)
 		for _, name in ipairs(names) do
-			local path = folder .. "/" .. name
-			local found, why = self:read_note(path, name)
-			if found == nil then
-				table.insert(self.unreadable, { path = path, why = why })
-			elseif found.type ~= kind then
-				table.insert(self.unreadable, { path = path, why = "a " .. found.type .. " note in the " .. kind .. " folder" })
-			elseif self.notes[found.id] then
-				table.insert(self.unreadable, { path = path, why = "a second note called " .. M.quoted(found.id) })
+			table.insert(specs, { kind = f.kind, name = name, path = f.folder .. "/" .. name })
+		end
+	end
+	local contents
+	if files.read_many and #specs > 1 then
+		contents = files.read_many(specs)
+	else
+		contents = {}
+		for i, spec in ipairs(specs) do
+			local ok, file = pcall(files.read, spec.path)
+			if ok then
+				contents[i] = { ok = true, text = file }
 			else
-				self.notes[found.id] = found
+				contents[i] = { ok = false, error = tostring(file) }
 			end
+		end
+	end
+	for i, spec in ipairs(specs) do
+		local res = contents[i]
+		local found, why
+		if not res or not res.ok then
+			found, why = nil, tostring(res and res.error or "read failed")
+		else
+			found, why = self:parse_note(res.text, spec.name)
+		end
+		if found == nil then
+			table.insert(self.unreadable, { path = spec.path, why = why })
+		elseif found.type ~= spec.kind then
+			table.insert(self.unreadable, { path = spec.path, why = "a " .. found.type .. " note in the " .. spec.kind .. " folder" })
+		elseif self.notes[found.id] then
+			table.insert(self.unreadable, { path = spec.path, why = "a second note called " .. M.quoted(found.id) })
+		else
+			self.notes[found.id] = found
 		end
 	end
 	return self
 end
 
-function Notes:read_note(path, name)
-	local ok, file = pcall(self.files.read, path)
-	if not ok then
-		return nil, tostring(file)
-	end
+function Notes:parse_note(file, name)
 	local found, why = note.parse(file)
 	if found == nil then
 		return nil, why
@@ -116,6 +181,14 @@ function Notes:read_note(path, name)
 		return nil, "the file is not named after its id " .. M.quoted(found.id)
 	end
 	return found
+end
+
+function Notes:read_note(path, name)
+	local ok, file = pcall(self.files.read, path)
+	if not ok then
+		return nil, tostring(file)
+	end
+	return self:parse_note(file, name)
 end
 
 function Notes:get(id)

@@ -286,7 +286,7 @@ end)
 -- which then writes, and a round of only writes ends it; its notes are
 -- inferred.
 t.loop("consolidation writes after it searched", {
-	prompt = "fix the flaky lane test",
+	prompt = "remember how we fixed the flaky lane test",
 	model = {
 		{ text = "fixed" },
 		{ tool = "memory_search", args = { query = "flaky lane test" } },
@@ -320,7 +320,7 @@ end)
 -- Each message of a chat is a run: the pass after it reads what that run
 -- added, from its message on, not the history it went on from.
 t.loop("the pass after a run reads only what the run added", {
-	prompt = "why do lanes stall",
+	prompt = "remember why lanes stall",
 	model = {
 		{ text = "the lanes stall on drain" },
 		-- The pass after the first run.
@@ -329,13 +329,13 @@ t.loop("the pass after a run reads only what the run added", {
 		-- The pass after the second.
 		{ text = "nothing to keep" },
 	},
-	["then"] = { { prompt = "and how do we fix it" } },
+	["then"] = { { prompt = "remember how we fix it" } },
 }, function(run)
 	t.equal(#run.requests, 4)
 	local after_first = first(run.requests[2])
-	t.equal(contains(after_first, "why do lanes stall"), true, after_first)
+	t.equal(contains(after_first, "remember why lanes stall"), true, after_first)
 	local after_second = first(run.requests[4])
-	t.equal(contains(after_second, "and how do we fix it"), true, after_second)
+	t.equal(contains(after_second, "remember how we fix it"), true, after_second)
 	t.equal(contains(after_second, "resend in full after a drain"), true, after_second)
-	t.equal(contains(after_second, "why do lanes stall"), false, after_second)
+	t.equal(contains(after_second, "remember why lanes stall"), false, after_second)
 end)
