@@ -78,6 +78,71 @@ const BEFORE_STEP: SetupStep = SetupStep::Plugin {
     step: "sign-in",
 };
 
+const SECOND_PROVIDER: &str = "stepper-provider";
+
+/// The step of [`SecondProvider`].
+const SECOND_PROVIDER_STEP: SetupStep = SetupStep::Plugin {
+    plugin: SECOND_PROVIDER,
+    step: "sign-in",
+};
+
+/// A second model provider whose setup step sits at [`SetupAt::Model`],
+/// shown while its data says so; its button ends it.
+struct SecondProvider;
+
+impl UiPlugin for SecondProvider {
+    type State = ();
+    type Data = bool;
+    type RepoData = ();
+    type Settings = ();
+
+    fn name(&self) -> &'static str {
+        SECOND_PROVIDER
+    }
+
+    fn declaration(&self) -> heiko_ui_plugin::Declaration {
+        heiko_ui_plugin::Declaration::new()
+    }
+
+    fn manifest(&self) -> Manifest<Self> {
+        Manifest::new().contribute(
+            points::SETUP,
+            |_: &AtSetup, view: &mut ViewCx<'_, Self>| {
+                (*view.data).then(|| SetupView {
+                    step: "sign-in",
+                    at: SetupAt::Model,
+                    title: "Google".into(),
+                    heading: "Connect Google".into(),
+                    detail: "Use your Google plan.".into(),
+                    body: Node::Button {
+                        label: "Continue with Google".into(),
+                        action: "done".into(),
+                        args: serde_json::Value::Null,
+                        kind: Kind::Primary,
+                        icon: None,
+                        size: Default::default(),
+                        wide: false,
+                        detail: None,
+                    },
+                    required: false,
+                    link: None,
+                })
+            },
+        )
+    }
+
+    fn on_action(
+        &self,
+        action: &str,
+        _: &serde_json::Value,
+        view: &mut ViewCx<'_, Self>,
+    ) {
+        if action == "done" {
+            view.handle.setup_done();
+        }
+    }
+}
+
 /// A plugin whose step comes before the repositories, as a sign-in's
 /// does, shown while its data says so; its button ends it.
 struct Before;
@@ -194,11 +259,16 @@ fn step(at: &AtSetup, view: &mut ViewCx<'_, Stepper>) -> Option<SetupView> {
     })
 }
 
-/// The app's plugins and the one above: a process has one registry.
+/// The app's plugins and the ones above: a process has one registry.
 fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        plugins::install(heiko_plugins::plugins().with(Stepper).with(Before))
+        plugins::install(
+            heiko_plugins::plugins()
+                .with(Stepper)
+                .with(Before)
+                .with(SecondProvider),
+        )
     });
 }
 
@@ -551,4 +621,127 @@ fn failed_repo_fetch_and_clones_can_retry_or_skip(cx: &mut TestAppContext) {
     }));
     click("setup-ready-skip", &mut cx);
     assert_eq!(route(&workspace, &mut cx), Route::NewRun);
+}
+
+/// When multiple model providers offer onboarding steps, they share one
+/// Model stage with a provider switcher; signing in and completing the
+/// first provider skips the remaining providers and advances straight to
+/// the next stage.
+#[gpui::test]
+fn completing_one_model_provider_skips_remaining_providers(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, _events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        let mut catalog = ws.catalog().clone();
+        catalog.plugin_data.insert(
+            SECOND_PROVIDER.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        catalog.plugin_data.insert(
+            BEFORE.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        ws.set_catalog(catalog, cx);
+        ws.set_setup(Setup::default(), cx);
+        ws.start_setup(SetupStep::Welcome, cx);
+        ws.start_setup_steps(cx);
+    });
+    assert_eq!(
+        stage_names(&workspace, &mut cx),
+        ["Model", "Sign in", "Repositories", "Ready"]
+    );
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(MODEL_STEP));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("setup-provider-heiko-chatgpt").is_some());
+    assert!(cx.debug_bounds("setup-provider-stepper-provider").is_some());
+
+    // Completing the first provider skips the second provider and lands
+    // directly on the forge step.
+    connect(&workspace, &mut cx);
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(BEFORE_STEP));
+}
+
+/// Switching to a second provider via the provider tabs does not push
+/// the first provider onto the back stack, and completing that provider
+/// advances directly to the next stage.
+#[gpui::test]
+fn switching_provider_tab_and_completing_second_provider_advances(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, _events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        let mut catalog = ws.catalog().clone();
+        catalog.plugin_data.insert(
+            SECOND_PROVIDER.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        catalog.plugin_data.insert(
+            BEFORE.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        ws.set_catalog(catalog, cx);
+        ws.set_setup(Setup::default(), cx);
+        ws.start_setup(SetupStep::Welcome, cx);
+        ws.start_setup_steps(cx);
+    });
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(MODEL_STEP));
+    click("setup-provider-stepper-provider", &mut cx);
+    assert_eq!(
+        route(&workspace, &mut cx),
+        Route::Setup(SECOND_PROVIDER_STEP)
+    );
+
+    // Going back returns to Welcome, not the previous provider tab.
+    workspace.update(&mut cx, |ws, cx| ws.back(cx));
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(SetupStep::Welcome));
+
+    // Re-entering and completing the second provider advances to the forge.
+    workspace.update(&mut cx, |ws, cx| ws.start_setup_steps(cx));
+    click("setup-provider-stepper-provider", &mut cx);
+    click("button:Continue with Google", &mut cx);
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(BEFORE_STEP));
+}
+
+/// Skipping a provider while signed out offers the next provider; once
+/// any provider is signed in, skipping advances past remaining providers.
+#[gpui::test]
+fn skipping_first_provider_offers_second_when_signed_out(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, _events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        let mut catalog = ws.catalog().clone();
+        catalog.plugin_data.insert(
+            SECOND_PROVIDER.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        catalog.plugin_data.insert(
+            BEFORE.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        ws.set_catalog(catalog, cx);
+        ws.set_setup(Setup::default(), cx);
+        ws.start_setup(MODEL_STEP, cx);
+        ws.skip_plugin_setup_step(heiko_chatgpt::NAME, cx);
+    });
+    assert_eq!(
+        route(&workspace, &mut cx),
+        Route::Setup(SECOND_PROVIDER_STEP)
+    );
+
+    // Skipping the last provider advances to the forge step.
+    click("setup-skip", &mut cx);
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(BEFORE_STEP));
+
+    // When a provider is already signed in, skipping the first provider
+    // bypasses the remaining providers and goes straight to the forge.
+    workspace.update(&mut cx, |ws, cx| {
+        let mut catalog = ws.catalog().clone();
+        catalog.models.access.signed_in = true;
+        ws.set_catalog(catalog, cx);
+        ws.start_setup(MODEL_STEP, cx);
+        ws.skip_plugin_setup_step(heiko_chatgpt::NAME, cx);
+    });
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(BEFORE_STEP));
 }

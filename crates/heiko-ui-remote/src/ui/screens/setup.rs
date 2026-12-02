@@ -1009,6 +1009,22 @@ fn repos(
         )
 }
 
+/// Label for a provider tab when multiple model providers offer an
+/// onboarding step.
+fn provider_tab_label(ws: &Workspace, plugin: &str, title: &str) -> String {
+    if !title.is_empty() && !title.eq_ignore_ascii_case("model") {
+        return title.to_owned();
+    }
+    if let Some(provider) =
+        ws.catalog().models.access.providers.iter().find(|p| {
+            p.id == plugin && !p.label.is_empty() && p.label != "signed out"
+        })
+    {
+        return provider.label.clone();
+    }
+    plugin.strip_prefix("heiko-").unwrap_or(plugin).to_owned()
+}
+
 /// A plugin's step: its headline and what it draws under it, and a way
 /// past it, which heiko draws.
 fn plugin_step(
@@ -1034,13 +1050,59 @@ fn plugin_step(
                 t,
             ))
             .on_click(cx.listener(move |ws, _, _, cx| {
-                ws.plugin_setup_step_done(plugin, cx)
+                ws.skip_plugin_setup_step(plugin, cx)
             })),
     );
     let Some(view) = view else {
         // The step has nothing to ask any more: only the way on.
         return div().flex().flex_col().child(skip);
     };
+    let model_steps: Vec<_> = (view.at == SetupAt::Model)
+        .then(|| {
+            ws.plugin_setup_steps()
+                .into_iter()
+                .filter(|(_, v)| v.at == SetupAt::Model)
+                .collect::<Vec<_>>()
+        })
+        .filter(|steps| steps.len() > 1)
+        .unwrap_or_default();
+    let provider_tabs = (!model_steps.is_empty()).then(|| {
+        div()
+            .mb(sp(6.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(sp(5.))
+            .pb(sp(3.))
+            .border_b_1()
+            .border_color(t.hairline)
+            .children(model_steps.into_iter().map(|(other, other_view)| {
+                let SetupStep::Plugin {
+                    plugin: other_plugin,
+                    ..
+                } = other
+                else {
+                    unreachable!("model_steps come from plugin_setup_steps");
+                };
+                let on = other_plugin == plugin;
+                let label =
+                    provider_tab_label(ws, other_plugin, &other_view.title);
+                let selector = format!("setup-provider-{other_plugin}");
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .cursor_pointer()
+                    .border_b_1()
+                    .border_color(if on { t.blue } else { t.slate })
+                    .typeset(Type::BODY)
+                    .text_color(if on { t.bright } else { t.text_soft })
+                    .when(on, |tab| tab.font_weight(weight::EMPHASIS))
+                    .child(label)
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.select_setup_step(other, cx)
+                    }))
+            }))
+    });
     let reads = crate::plugins::registry()
         .get(plugin)
         .map_or(&[][..], |erased| erased.reads());
@@ -1065,6 +1127,7 @@ fn plugin_step(
     div()
         .flex()
         .flex_col()
+        .children(provider_tabs)
         .child(headline(motion, (&view.heading, &view.detail), compact, t))
         .child(
             div()

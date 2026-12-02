@@ -24,40 +24,60 @@ pub enum SetupStep {
     Ready,
 }
 
-/// A stage of onboarding's step bar: its name, and the step it stands
-/// for.
+/// A stage of onboarding's step bar: its name, its leading step, and
+/// every step that belongs to it (multiple model providers share one
+/// stage).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stage {
     pub name: String,
     pub step: SetupStep,
+    pub steps: Vec<SetupStep>,
 }
 
 impl Stage {
+    /// Whether `step` belongs to this stage.
+    pub fn contains(&self, step: SetupStep) -> bool {
+        self.step == step || self.steps.contains(&step)
+    }
+
     /// heiko's stages around the plugins' `steps`, each a step, what the
-    /// bar calls it and where it sits: the plugins' model steps, the
-    /// plugins' before the repositories, Repositories, the plugins'
-    /// after them, then Ready; plugins' in the order given.
+    /// bar calls it and where it sits: the plugins' model steps (grouped
+    /// under one `"Model"` stage when more than one provider offers
+    /// setup), the plugins' before the repositories, Repositories, the
+    /// plugins' after them, then Ready; plugins' in the order given.
     pub fn all(
         steps: impl IntoIterator<Item = (SetupStep, String, SetupAt)>,
     ) -> Vec<Self> {
-        let stage = |name: &str, step| Self {
-            name: name.to_owned(),
+        let single = |name: String, step| Self {
+            name,
             step,
+            steps: vec![step],
         };
         let steps: Vec<_> = steps.into_iter().collect();
         let at = |place: SetupAt| {
-            steps.iter().filter(move |(_, _, at)| *at == place).map(
-                |(step, name, _)| Self {
-                    name: name.clone(),
-                    step: *step,
-                },
-            )
+            steps
+                .iter()
+                .filter(move |(_, _, at)| *at == place)
+                .map(move |(step, name, _)| single(name.clone(), *step))
         };
-        let mut stages: Vec<Self> = at(SetupAt::Model).collect();
+        let mut stages: Vec<Self> = Vec::new();
+        let models: Vec<_> = steps
+            .iter()
+            .filter(|(_, _, place)| *place == SetupAt::Model)
+            .collect();
+        match models.as_slice() {
+            [] => {}
+            [(step, name, _)] => stages.push(single(name.clone(), *step)),
+            [(first, _, _), ..] => stages.push(Self {
+                name: "Model".to_owned(),
+                step: *first,
+                steps: models.iter().map(|(step, _, _)| *step).collect(),
+            }),
+        }
         stages.extend(at(SetupAt::BeforeRepositories));
-        stages.push(stage("Repositories", SetupStep::Repos));
+        stages.push(single("Repositories".to_owned(), SetupStep::Repos));
         stages.extend(at(SetupAt::AfterRepositories));
-        stages.push(stage("Ready", SetupStep::Ready));
+        stages.push(single("Ready".to_owned(), SetupStep::Ready));
         stages
     }
 }
@@ -68,7 +88,7 @@ impl SetupStep {
     /// marks the repositories', where it would follow.
     pub fn stage(self, stages: &[Stage]) -> Option<usize> {
         let of =
-            |step: Self| stages.iter().position(|stage| stage.step == step);
+            |step: Self| stages.iter().position(|stage| stage.contains(step));
         match self {
             Self::Welcome => None,
             Self::Plugin { .. } => of(self).or_else(|| of(Self::Repos)),
@@ -431,6 +451,39 @@ mod tests {
         let gone = step("gone");
         assert_eq!(gone.stage(&stages), Some(2), "where it would follow");
         assert_eq!(Stage::all([]).len(), 2);
+    }
+
+    /// Multiple model providers share one `"Model"` stage in the step bar,
+    /// keeping both steps in order so either can be selected and both
+    /// mark stage 0.
+    #[test]
+    fn multiple_model_steps_share_one_model_stage() {
+        let chatgpt = SetupStep::Plugin {
+            plugin: "heiko-chatgpt",
+            step: "sign-in",
+        };
+        let google = SetupStep::Plugin {
+            plugin: "heiko-google",
+            step: "sign-in",
+        };
+        let forge = SetupStep::Plugin {
+            plugin: "heiko-github",
+            step: "sign-in",
+        };
+        let stages = Stage::all([
+            (chatgpt, "ChatGPT".to_owned(), SetupAt::Model),
+            (google, "Google".to_owned(), SetupAt::Model),
+            (forge, "Sign in".to_owned(), SetupAt::BeforeRepositories),
+        ]);
+        let names: Vec<&str> =
+            stages.iter().map(|stage| stage.name.as_str()).collect();
+        assert_eq!(names, ["Model", "Sign in", "Repositories", "Ready"]);
+        assert_eq!(stages[0].steps, [chatgpt, google]);
+        assert_eq!(chatgpt.stage(&stages), Some(0));
+        assert_eq!(google.stage(&stages), Some(0));
+        assert_eq!(forge.stage(&stages), Some(1));
+        assert_eq!(SetupStep::Repos.stage(&stages), Some(2));
+        assert_eq!(SetupStep::Ready.stage(&stages), Some(3));
     }
 
     /// What plugins' steps see: the picked repositories with their

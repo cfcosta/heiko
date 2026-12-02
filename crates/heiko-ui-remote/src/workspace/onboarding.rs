@@ -76,16 +76,6 @@ impl Workspace {
         )
     }
 
-    /// Setup's steps, in order: plugins' first (the model's), plugins'
-    /// before the repositories, the repositories, plugins' after them.
-    fn setup_sequence(&self) -> Vec<SetupStep> {
-        self.setup_stages()
-            .into_iter()
-            .map(|stage| stage.step)
-            .filter(|step| *step != SetupStep::Ready)
-            .collect()
-    }
-
     /// Whether the repositories' step has something to pick: repositories
     /// listed, a forge signed in to list them, or the person asked for it.
     fn repos_to_pick(&self) -> bool {
@@ -99,7 +89,35 @@ impl Workspace {
     /// none to pick, else to the end of setup. A plugin's step that is
     /// gone goes on from after the repositories.
     fn setup_next(&mut self, from: SetupStep, cx: &mut Context<Self>) {
-        let sequence = self.setup_sequence();
+        self.advance_setup(from, false, cx);
+    }
+
+    /// Advances onboarding from `from`. When `skip_remaining_models` is
+    /// set (a provider step completed) or a provider is already signed
+    /// in, remaining `SetupAt::Model` steps are skipped so the user is
+    /// not forced through every provider sequentially.
+    fn advance_setup(
+        &mut self,
+        from: SetupStep,
+        skip_remaining_models: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let plugin_steps = self.plugin_setup_steps();
+        let is_model = |step: SetupStep| {
+            plugin_steps.iter().any(|(found, view)| {
+                *found == step
+                    && view.at == heiko_ui_plugin::points::SetupAt::Model
+            })
+        };
+        let sequence: Vec<SetupStep> = Stage::all(
+            plugin_steps
+                .iter()
+                .map(|(step, view)| (*step, view.title.clone(), view.at)),
+        )
+        .into_iter()
+        .flat_map(|stage| stage.steps)
+        .filter(|step| *step != SetupStep::Ready)
+        .collect();
         let after_repos = sequence
             .iter()
             .position(|step| *step == SetupStep::Repos)
@@ -112,13 +130,34 @@ impl Workspace {
                 .map_or(after_repos, |n| n + 1),
         };
         let repos_to_pick = self.repos_to_pick();
-        let next = sequence
-            .into_iter()
-            .skip(start)
-            .find(|step| *step != SetupStep::Repos || repos_to_pick);
+        let skip_models =
+            skip_remaining_models || self.catalog.models.access.signed_in;
+        let next = sequence.into_iter().skip(start).find(|step| {
+            if *step == SetupStep::Repos && !repos_to_pick {
+                return false;
+            }
+            if skip_models && from != SetupStep::Welcome && is_model(*step) {
+                return false;
+            }
+            true
+        });
         match next {
             Some(step) => self.navigate(Route::Setup(step), cx),
             None => self.end_setup_steps(cx),
+        }
+    }
+
+    /// Switches to another onboarding step within the same stage (for
+    /// example, choosing a different model provider) without adding the
+    /// previous provider to the back stack.
+    pub fn select_setup_step(
+        &mut self,
+        step: SetupStep,
+        cx: &mut Context<Self>,
+    ) {
+        if self.route != Route::Setup(step) {
+            self.route = Route::Setup(step);
+            self.entered(cx);
         }
     }
 
@@ -139,8 +178,9 @@ impl Workspace {
         }
     }
 
-    /// Ends the plugin's step on screen, from the plugin
-    /// (`Request::SetupDone`) or the person skipping it: on to the next.
+    /// Ends the plugin's step on screen when the plugin reports it done
+    /// (`Request::SetupDone`): on to the next stage, skipping any
+    /// remaining provider steps once a provider step completes.
     pub fn plugin_setup_step_done(
         &mut self,
         plugin: &str,
@@ -150,7 +190,29 @@ impl Workspace {
             self.route
             && on == plugin
         {
-            self.setup_next(step, cx);
+            let is_model =
+                self.plugin_setup_steps().into_iter().any(|(found, view)| {
+                    found == step
+                        && view.at == heiko_ui_plugin::points::SetupAt::Model
+                });
+            self.advance_setup(step, is_model, cx);
+        }
+    }
+
+    /// Skips the plugin's step on screen when the person chooses "Skip
+    /// for now": if another provider is available and none is signed in
+    /// yet, offers the next provider; otherwise moves on to the next
+    /// stage.
+    pub fn skip_plugin_setup_step(
+        &mut self,
+        plugin: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Route::Setup(step @ SetupStep::Plugin { plugin: on, .. }) =
+            self.route
+            && on == plugin
+        {
+            self.advance_setup(step, false, cx);
         }
     }
 
