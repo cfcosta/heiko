@@ -82,12 +82,23 @@ return heiko.plugin({
 	start = function(_, model, env)
 		if env.run.kind == "main" then
 			model.from_main = true
+			if model.orchestrated then
+				return nil
+			end
+			model.orchestrated = true
 			return heiko.start({ context = { ORCHESTRATE } })
 		end
 		if model.from_main then
 			model.from_main = nil
+			model.orchestrated = nil
 			return heiko.start({ context = { FORKED } })
 		end
 		return nil
+	end,
+
+	rewritten = function(info, model)
+		if info.drops_conversation then
+			model.orchestrated = nil
+		end
 	end,
 })

@@ -9,6 +9,15 @@ t.case("only main chats receive orchestration context", function()
 	t.equal(string.find(out.context[1], "lead the work as an orchestrator", 1, true) ~= nil, true)
 	t.equal(string.find(out.context[1], "Handle simple requests directly", 1, true) ~= nil, true)
 	t.equal(heiko.values.opt(out.instructions), nil, "must stay out of instructions to preserve shared prompt cache")
+	-- Resuming main does not re-inject the orchestration prompt until a
+	-- conversation-dropping compaction clears it.
+	t.equal(main:start({ input = "follow up" }), nil, "resume does not duplicate orchestration context")
+	main:rewritten({ plugin = "compaction", before = 10, after = 2, drops_conversation = false })
+	t.equal(main:start({ input = "pruned only" }), nil, "non-dropping rewrite keeps orchestration context")
+	main:rewritten({ plugin = "compaction", before = 10, after = 2, drops_conversation = true })
+	local after = main:start({ input = "after summary" })
+	t.equal(type(after), "table")
+	t.equal(#after.context, 1)
 
 	for _, kind in ipairs({ "chat", "sub_agent" }) do
 		local other = t.run({ kind = kind })
@@ -47,6 +56,30 @@ t.property("forked runs get a one-time non-main reminder and standalone runs get
 			t.equal(string.find(out.context[1], "do not call `spawn`", 1, true) ~= nil, true)
 		else
 			t.equal(out, nil)
+		end
+	end
+end, { cases = 100 })
+
+t.property("main only re-emits orchestration context after a conversation-dropping rewrite", function(draw)
+	local g = t.gen
+	local main = t.run({ kind = "main" })
+	local steps = draw(g.integers({ min = 1, max = 6 }))
+	local needs_context = true
+	for n = 1, steps do
+		local out = main:start({ input = "step " .. n })
+		if needs_context then
+			t.equal(type(out), "table")
+			t.equal(#out.context, 1)
+			needs_context = false
+		else
+			t.equal(out, nil)
+		end
+		if draw(g.booleans()) then
+			local drops = draw(g.booleans())
+			main:rewritten({ plugin = "compaction", before = 10, after = 2, drops_conversation = drops })
+			if drops then
+				needs_context = true
+			end
 		end
 	end
 end, { cases = 100 })
