@@ -104,6 +104,9 @@ local function band(model)
 		return nil
 	end
 	local finished = steps.done(list) == #list
+	if finished and model.ended then
+		return nil
+	end
 	local inks, on = {}, nil
 	for at, step in ipairs(list) do
 		if step.status == "in_progress" then
@@ -119,13 +122,13 @@ local function band(model)
 		table.insert(lead, ui.toned((on or steps.done(list)) .. " of " .. #list, "warn", true))
 		table.insert(lead, on and ui.text(list[on].text) or ui.toned("Steps", "neutral"))
 	end
-	return ui.section("todo-band", "", step_lines(list), { small = true, open = true, lead = lead })
+	return ui.section("todo-band", "", step_lines(list), { small = true, open = not model.ended, lead = lead })
 end
 
 local tools = {
 	todo_write = {
 		kind = "change",
-		description = "Replace this chat's ephemeral todo checklist (current chat only). Each step has its text and a status, pending, in_progress or done; at most one is in progress. Send the whole list each time.",
+		description = "Replace this chat's ephemeral todo checklist (current chat only). Each step has its text (do not prefix with numbers) and a status, pending, in_progress or done; at most one is in progress. Send the whole list each time.",
 		parameters = object({
 			steps = {
 				type = "array",
@@ -141,6 +144,7 @@ local tools = {
 				error(why, 0)
 			end
 			model.steps = list
+			model.ended = nil
 			model.step_calls = model.step_calls or array({})
 			table.insert(model.step_calls, env.run.call)
 			-- A list all done leaves its line where this call is; sent
@@ -176,7 +180,11 @@ return heiko.plugin({
 		if #list > 0 and steps.done(list) == #list then
 			model.steps = nil
 		end
+		model.ended = nil
 		return heiko.start({ instructions = PROMPT })
+	end,
+	run_end = function(_, model)
+		model.ended = true
 	end,
 	view = function(model, env)
 		return { band = band(model), doing = doing(model), calls = folded(model) }

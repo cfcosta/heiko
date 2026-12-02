@@ -18,7 +18,7 @@
   "tools": [
     {
       "name": "todo_write",
-      "description": "Replace this chat's ephemeral todo checklist (current chat only). Each step has its text and a status, pending, in_progress or done; at most one is in progress. Send the whole list each time.",
+      "description": "Replace this chat's ephemeral todo checklist (current chat only). Each step has its text (do not prefix with numbers) and a status, pending, in_progress or done; at most one is in progress. Send the whole list each time.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -61,7 +61,7 @@
     "notify": false,
     "repo_data": false,
     "recover": false,
-    "run_end": false,
+    "run_end": true,
     "view": true,
     "settings_view": false,
     "app": false,

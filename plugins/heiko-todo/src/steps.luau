@@ -8,6 +8,17 @@ local steps = {}
 
 steps.STATUSES = { pending = true, in_progress = true, done = true }
 
+-- Strips a redundant leading list marker such as `"1. "` or `"2) "`
+-- (the UI already numbers each step in its badge). Leaves decimals like
+-- `"1.5x faster"` and bare numbers like `"2026 release"` alone.
+local function strip_prefix(text)
+	local stripped = string.gsub(text, "^%s*%d+[%.%)]%s+", "")
+	if stripped == "" then
+		return text
+	end
+	return stripped
+end
+
 -- `list` checked: every step a line and a status, one in progress at
 -- most. Gives the list, or nil and why not.
 function steps.check(list)
@@ -28,7 +39,7 @@ function steps.check(list)
 		if status == "in_progress" then
 			going += 1
 		end
-		table.insert(checked, { text = step.text, status = status })
+		table.insert(checked, { text = strip_prefix(step.text), status = status })
 	end
 	if going > 1 then
 		return nil, "at most one step is in progress; " .. going .. " are"

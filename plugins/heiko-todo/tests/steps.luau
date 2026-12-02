@@ -15,6 +15,80 @@ t.case("keeps the steps it is given, replaced whole", function()
 	t.equal(run.state.steps, { { text = "test", status = "pending" } })
 end)
 
+t.case("strips redundant leading step numbering while keeping decimals and years", function()
+	local run = t.run({})
+	run:tool("todo_write", {
+		steps = {
+			{ text = "1. First step", status = "done" },
+			{ text = "2) Second step", status = "in_progress" },
+			{ text = "1.5x faster build", status = "pending" },
+			{ text = "2026 release notes", status = "pending" },
+		},
+	})
+	t.equal(run.state.steps, {
+		{ text = "First step", status = "done" },
+		{ text = "Second step", status = "in_progress" },
+		{ text = "1.5x faster build", status = "pending" },
+		{ text = "2026 release notes", status = "pending" },
+	})
+end)
+
+t.case("run_end collapses incomplete steps and clears finished ones", function()
+	local run = t.run({ id = "r1" })
+	run:tool("todo_write", {
+		steps = {
+			{ text = "Read", status = "done" },
+			{ text = "Verify", status = "in_progress" },
+		},
+	}, "c1")
+	t.equal(run:view().band.open, true)
+	run:run_end({ stop = "Stop", turns = 2, cost = 0 })
+	t.equal(run:view().band.open, false)
+	-- Next turn reopens it.
+	run:start({ input = "continue" })
+	t.equal(run:view().band.open, true)
+	-- When all done, run_end clears the band completely.
+	run:tool("todo_write", {
+		steps = {
+			{ text = "Read", status = "done" },
+			{ text = "Verify", status = "done" },
+		},
+	}, "c2")
+	run:run_end({ stop = "Stop", turns = 3, cost = 0 })
+	t.equal(run:view().band, nil)
+end)
+
+t.property("leading numbering is stripped and run_end collapses or clears any step list", function(draw)
+	local count = draw(g.integers({ min = 1, max = 6 }))
+	local in_prog = draw(g.integers({ min = 0, max = count }))
+	local list = {}
+	for n = 1, count do
+		local prefix = draw(g.sampled_from({ "", n .. ". ", n .. ") ", "  " .. n .. ". " }))
+		local body = draw(g.sampled_from({ "Check CI", "Fix plan", "1.5x faster", "2026 release" }))
+		local status = n == in_prog and "in_progress" or draw(g.sampled_from({ "done", "pending" }))
+		table.insert(list, { text = prefix .. body, status = status })
+	end
+	local run = t.run({ id = "r1" })
+	run:tool("todo_write", { steps = list }, "c1")
+	local all_done = true
+	for _, kept in ipairs(run.state.steps) do
+		t.equal(string.match(kept.text, "^%s*%d+[%.%)]%s+") == nil, true, "no redundant number prefix: " .. kept.text)
+		if kept.status ~= "done" then
+			all_done = false
+		end
+	end
+	t.equal(run:view().band.open, true, "open while running")
+	run:run_end({ stop = "Stop", turns = 1, cost = 0 })
+	local after = run:view().band
+	if all_done then
+		t.equal(after, nil, "cleared when all done")
+	else
+		t.equal(after.open, false, "collapsed when incomplete")
+		run:start({ input = "continue" })
+		t.equal(run:view().band.open, true, "reopens on next turn")
+	end
+end, { cases = 200 })
+
 -- What the steps were before the call, kept when it is refused.
 local BEFORE = { { text = "earlier", status = "done" } }
 
