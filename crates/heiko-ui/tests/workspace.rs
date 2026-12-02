@@ -2489,7 +2489,14 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
             .listed_children(rows.runs[0])
             .map(|run| run.title.as_str())
             .collect();
-        assert_eq!(chats[0], "chat 6", "newest first");
+        assert_eq!(
+            chats,
+            [
+                "chat 5", "chat 3", "chat 1", "chat 6", "chat 4", "chat 2",
+                "chat 0"
+            ],
+            "active chats newest first, then finished chats newest first"
+        );
         ws.show_older_runs("hello", cx);
         let rows = ws.repo_rows("");
         assert_eq!((rows[0].main_children, rows[0].older), (None, 0));
