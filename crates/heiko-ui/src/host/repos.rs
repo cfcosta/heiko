@@ -229,8 +229,7 @@ pub(super) fn workspace_name(slug: &str) -> String {
 pub(super) fn clone_into_heiko(
     host: &Arc<Host>,
     name: &str,
-    workspace: &Entity<Workspace>,
-    cx: &mut App,
+    out: &super::driver::OutTx,
 ) {
     let report = |state| {
         SetupUpdate::Clone(RepoClone {
@@ -243,15 +242,10 @@ pub(super) fn clone_into_heiko(
         Some(forge) => format!("fetching from {}", forge.name()),
         None => "fetching".into(),
     };
-    workspace.update(cx, |ws, cx| {
-        ws.apply(
-            HostUpdate::Setup(report(CloneState::Cloning {
-                share: 0.3,
-                detail,
-            })),
-            cx,
-        )
-    });
+    super::driver::send_update(
+        out,
+        HostUpdate::Setup(report(CloneState::Cloning { share: 0.3, detail })),
+    );
     let job = {
         let name = name.to_owned();
         host.spawn(async move |cloner| {
@@ -261,33 +255,27 @@ pub(super) fn clone_into_heiko(
         })
     };
     let name = name.to_owned();
-    let workspace = workspace.downgrade();
-    cx.spawn(async move |cx| {
+    let out = out.clone();
+    host.runtime.spawn(async move {
         let cloned = match job.await {
             Ok(result) => result.map_err(|error| format!("{error:#}")),
             Err(error) => Err(error.to_string()),
         };
-        let Some(workspace) = workspace.upgrade() else {
-            return;
+        let (state, id) = match cloned {
+            Ok((repo, main)) => {
+                let main = main.map(Box::new);
+                let id = repo.id.clone();
+                super::driver::send_update(
+                    &out,
+                    HostUpdate::Repo { repo, main },
+                );
+                (CloneState::Ready, Some(id))
+            }
+            Err(error) => (CloneState::Failed(error), None),
         };
-        cx.update(|cx| {
-            let (state, id) = match cloned {
-                Ok((repo, main)) => {
-                    let main = main.map(Box::new);
-                    let id = repo.id.clone();
-                    workspace.update(cx, |ws, cx| {
-                        ws.apply(HostUpdate::Repo { repo, main }, cx)
-                    });
-                    (CloneState::Ready, Some(id))
-                }
-                Err(error) => (CloneState::Failed(error), None),
-            };
-            let update = SetupUpdate::Clone(RepoClone { name, state, id });
-            workspace
-                .update(cx, |ws, cx| ws.apply(HostUpdate::Setup(update), cx));
-        });
-    })
-    .detach();
+        let update = SetupUpdate::Clone(RepoClone { name, state, id });
+        super::driver::send_update(&out, HostUpdate::Setup(update));
+    });
 }
 
 impl Host {

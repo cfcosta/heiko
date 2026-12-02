@@ -283,45 +283,41 @@ impl Host {
 }
 
 /// Asks the forge about an opened pull request's checks until they are
-/// done, for half an hour at most, and shows each change.
+/// done, for half an hour at most, and emits each change.
 pub(super) async fn watch_checks(
     host: Arc<Host>,
     run: RunId,
-    workspace: gpui::WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncApp,
+    number: u64,
+    url: String,
+    out: super::driver::OutTx,
 ) {
     use crate::pull_request::Checks;
     for _ in 0..120 {
-        let job = {
-            let (checker, run) = (host.clone(), run.clone());
-            host.runtime
-                .spawn(async move { checker.pull_request_checks(&run).await })
-        };
-        let Ok(Ok(checks)) = job.await else {
+        let Ok(checks) = host.pull_request_checks(&run).await else {
             return;
         };
-        let updated = workspace.update(cx, |ws, cx| {
-            if let Some(pr) = ws.pull_request(&run).cloned()
-                && let PrState::Opened { number, url, .. } = pr.state
-            {
-                ws.apply(
-                    HostUpdate::PullRequestState {
-                        run: run.clone(),
-                        state: PrState::Opened {
-                            number,
-                            url,
-                            checks,
-                        },
+        if out
+            .send(super::driver::HostOut::Update(
+                HostUpdate::PullRequestState {
+                    run: run.clone(),
+                    state: PrState::Opened {
+                        number,
+                        url: url.clone(),
+                        checks,
                     },
-                    cx,
-                );
-            }
-        });
-        if updated.is_err() || checks != Checks::Running {
+                },
+            ))
+            .is_err()
+        {
             return;
         }
-        cx.background_executor()
-            .timer(std::time::Duration::from_secs(15))
-            .await;
+        if checks != Checks::Running {
+            return;
+        }
+        tokio::select! {
+            biased;
+            () = host.detach_token.cancelled() => return,
+            () = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
+        }
     }
 }

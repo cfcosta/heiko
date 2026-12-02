@@ -341,6 +341,7 @@ mod compare;
 mod config;
 mod conversations;
 mod crdt;
+mod driver;
 mod forecast;
 mod going;
 mod history;
@@ -361,6 +362,7 @@ mod uploads;
 
 pub use self::{
     config::HostConfig,
+    driver::{HostChannels, HostEventsTx, HostOut},
     history::history,
     landing::{LANDING_INTENT, LandingStep},
     lanes::{ConflictsHook, DrainReport, QUEUE_PLUGIN},
@@ -747,6 +749,16 @@ impl Host {
             Some(model) => model,
             None => self.models().default_for("coder").model,
         }
+    }
+
+    /// Default [`ModelChoice`] used when starting a run without an explicit
+    /// UI picker selection (e.g. plugin-initiated chats or headless mode).
+    pub(crate) fn default_choice(&self) -> ModelChoice {
+        let mut choice = self.models().default_for("coder");
+        if let Some(model) = self.config.model.clone() {
+            choice.model = model;
+        }
+        choice
     }
 
     /// Whether runs have a model to run on now.
@@ -2072,7 +2084,7 @@ pub fn branch_slug(prompt: &str) -> String {
 }
 
 /// A job the host is doing, counted by [`Host::busy`] until dropped.
-pub(crate) struct Job(Arc<std::sync::atomic::AtomicUsize>);
+pub struct Job(Arc<std::sync::atomic::AtomicUsize>);
 
 impl Drop for Job {
     fn drop(&mut self) {

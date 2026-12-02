@@ -666,18 +666,20 @@ impl Registered {
 pub(super) fn apply_push(
     host: &Arc<Host>,
     push: Push,
-    workspace: &Entity<Workspace>,
-    cx: &mut App,
+    out: &super::driver::OutTx,
 ) {
     match push {
-        Push::Record { run, plugin, body } => workspace.update(cx, |ws, cx| {
-            ws.apply(HostUpdate::PluginRecord { run, plugin, body }, cx)
-        }),
+        Push::Record { run, plugin, body } => super::driver::send_update(
+            out,
+            HostUpdate::PluginRecord { run, plugin, body },
+        ),
         Push::Catalog => host.catalog_changed(),
-        Push::Alert { title, message } => workspace.update(cx, |ws, cx| {
-            ws.apply(HostUpdate::alert(title, message), cx)
-        }),
-        Push::OpenUrl(url) => cx.open_url(&url),
+        Push::Alert { title, message } => {
+            super::driver::send_alert(out, title, message);
+        }
+        Push::OpenUrl(url) => {
+            let _ = out.send(super::driver::HostOut::OpenUrl(url));
+        }
     }
 }
 
