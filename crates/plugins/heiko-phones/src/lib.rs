@@ -100,6 +100,13 @@ pub enum Act {
     ListenOn {
         ip: String,
     },
+    /// Listen on this IP and port (used by headless `heiko serve`).
+    Listen {
+        ip: String,
+        port: u16,
+    },
+    /// Return the current [`PhonesData`] snapshot.
+    Status,
     ShowCode,
     HideCode,
     /// Refuse this phone's token and close its connection.

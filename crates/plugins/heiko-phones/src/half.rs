@@ -94,6 +94,11 @@ impl HostHalf for PhonesHost {
         _: &HostCx,
     ) -> anyhow::Result<Option<serde_json::Value>> {
         let act: Act = serde_json::from_value(action)?;
+        if matches!(act, Act::Status) {
+            let data =
+                host.phones.as_ref().map(Phones::data).unwrap_or_default();
+            return Ok(Some(serde_json::to_value(data)?));
+        }
         if let Some(phones) = &host.phones {
             phones.act(act).await;
         }

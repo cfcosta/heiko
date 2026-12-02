@@ -254,6 +254,20 @@ impl Phones {
                 }
                 self.save().await;
             }
+            Act::Listen { ip, port } => {
+                let allowed = {
+                    let mut state = self.state();
+                    state.settings.listen = Some(ip);
+                    state.settings.port = port;
+                    state.settings.allow
+                };
+                if allowed {
+                    self.stop();
+                    self.start();
+                }
+                self.save().await;
+            }
+            Act::Status => {}
             Act::ShowCode => self.show_code(),
             Act::HideCode => self.hide_code(),
             Act::Revoke { id } => {
