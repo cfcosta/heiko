@@ -290,7 +290,8 @@ impl AgentTool for ExecCommand {
                 ))
             },
         )?;
-        let result = report(&self.processes, &process, &ctx, window).await;
+        let result =
+            report(&self.processes, &process, &ctx, window, false).await;
         // Still kept: it goes on after this call.
         if args.notify.unwrap_or(false)
             && let Some(notifier) = self.notifier.clone()
@@ -397,6 +398,7 @@ impl AgentTool for WriteStdin {
             &process,
             &ctx,
             Duration::from_millis(window),
+            true,
         )
         .await
     }
@@ -413,6 +415,7 @@ async fn report(
     process: &Arc<Process>,
     ctx: &ToolCtx,
     window: Duration,
+    polled: bool,
 ) -> Result<ToolOutput, ToolError> {
     // One call at a time reads a process.
     let _turn = process.turn.lock().await;
@@ -471,7 +474,7 @@ async fn report(
         process.take_end();
         processes.remove(process.id);
     }
-    answer(process, seen, seq)
+    answer(process, seen, seq, polled)
 }
 
 /// The result of a call: the output cut to the model's limits, and how
@@ -480,6 +483,7 @@ fn answer(
     process: &Process,
     seen: Read,
     chunks: u64,
+    polled: bool,
 ) -> Result<ToolOutput, ToolError> {
     let Read {
         text,
@@ -521,6 +525,7 @@ fn answer(
         Some(exit) if exit.code != 0 => {
             Some(format!("Command exited with code {}", exit.code))
         }
+        Some(_) if polled => Some(format!("[process {id} exited with code 0]")),
         Some(_) => None,
     };
     let body = if content.is_empty() {

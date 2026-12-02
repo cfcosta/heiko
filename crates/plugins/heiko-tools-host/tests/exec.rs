@@ -177,8 +177,11 @@ async fn a_command_still_running_goes_on_in_the_background() {
         .call(json!({ "process_id": id }), ctx())
         .await
         .unwrap();
-    // What was read is not read again.
-    assert_eq!(text_of(&rest).replace("\r\n", "\n"), "finished");
+    // What was read is not read again, and clean exit is explicit.
+    assert_eq!(
+        text_of(&rest).replace("\r\n", "\n"),
+        format!("finished\n\n[process {id} exited with code 0]")
+    );
     assert_eq!(rest.structured.unwrap()["running"], false);
     assert!(t.processes.is_empty());
 
@@ -330,7 +333,7 @@ async fn a_cancelled_call_leaves_the_process_running() {
         .await
         .unwrap();
     let text = text_of(&rest).replace("\r\n", "\n");
-    assert_eq!(text, "before\nafter");
+    assert_eq!(text, "before\nafter\n\n[process 1 exited with code 0]");
 }
 
 /// Dropping a run's processes kills what still runs.
@@ -588,6 +591,31 @@ async fn a_killed_process_is_not_told_of() {
         .unwrap();
     t.processes.terminate_all();
     assert_eq!(told_once_watchers_end(t.exec, ended).await, []);
+}
+
+/// Polling a background process that exits cleanly with no output still
+/// says `[process <id> exited with code 0]` so the model does not poll
+/// it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn write_stdin_reports_clean_exit_explicitly() {
+    let t = tools();
+    let started = t
+        .exec
+        .call(json!({ "cmd": "sleep 0.4", "yield_time_ms": 250 }), ctx())
+        .await
+        .unwrap();
+    let id = process_of(&started);
+    let polled = t
+        .write
+        .call(json!({ "process_id": id, "yield_time_ms": 5000 }), ctx())
+        .await
+        .unwrap();
+    let text = text_of(&polled);
+    assert!(
+        text.contains(&format!("[process {id} exited with code 0]")),
+        "expected explicit exit footer, got: {text:?}"
+    );
+    assert_eq!(polled.structured.unwrap()["running"], json!(false));
 }
 
 /// Command output is the longest in-order run of chunks: updates that
