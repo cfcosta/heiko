@@ -66,7 +66,16 @@ end
 -- Reads every note under `dir`, through `files` (`host.files`).
 function M.open(files, dir)
 	local self = setmetatable({ files = files, dir = dir, notes = {}, unreadable = {} }, Notes)
+	local present = {}
+	for _, entry in ipairs(entries(files, dir)) do
+		if entry.dir then
+			present[entry.name] = true
+		end
+	end
 	for _, kind in ipairs(note.TYPES) do
+		if not present[kind] then
+			continue
+		end
 		local folder = dir .. "/" .. kind
 		local names = {}
 		for _, entry in ipairs(entries(files, folder)) do

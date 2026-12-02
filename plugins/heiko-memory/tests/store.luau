@@ -237,3 +237,73 @@ t.case("the store writes through the run's files", function()
 	t.equal(note.parse(run.files[path]).body, "second")
 	t.equal(note.parse(run.files["/r/heiko-memory/.history/retry-reads-the-header/0.md"]).body, "first")
 end)
+
+-- Opening a memory folder only lists category subfolders that actually
+-- exist, rather than probing all 8 types and recording failing reads.
+t.case("store.open does not probe missing category directories", function()
+	local base = drawn.files()
+	local notes = store.open(base, DIR)
+	local ok = notes:create({
+		id = "only-fact",
+		title = "Only fact",
+		description = "d",
+		type = "fact",
+		tags = {},
+		created = 1,
+		updated = 1,
+		valid_from = 1,
+		source = note.source("agent"),
+		links = {},
+		body = "b",
+	})
+	t.equal(ok, true)
+	local listed = {}
+	local spy = {
+		read = base.read,
+		write = base.write,
+		remove = base.remove,
+		list = function(path)
+			table.insert(listed, path)
+			return base.list(path)
+		end,
+	}
+	local reopened = store.open(spy, DIR)
+	t.equal(reopened:ids(), { "only-fact" })
+	t.equal(listed, { DIR, DIR .. "/fact" })
+end)
+
+t.property("store.open lists only the root and present category folders", function(draw)
+	local base = drawn.files()
+	local picked = draw(g.subsequences(note.TYPES))
+	local notes = store.open(base, DIR)
+	for _, kind in ipairs(picked) do
+		local ok = notes:create({
+			id = "n-" .. kind,
+			title = "Note " .. kind,
+			description = "d",
+			type = kind,
+			tags = {},
+			created = 1,
+			updated = 1,
+			valid_from = 1,
+			source = note.source("agent"),
+			links = {},
+			body = "b",
+		})
+		t.equal(ok, true)
+	end
+	local listed = {}
+	local spy = {
+		read = base.read,
+		write = base.write,
+		remove = base.remove,
+		list = function(path)
+			table.insert(listed, path)
+			return base.list(path)
+		end,
+	}
+	local reopened = store.open(spy, DIR)
+	t.equal(#reopened:ids(), #picked)
+	t.equal(#listed, 1 + #picked)
+	t.equal(listed[1], DIR)
+end, { cases = 60 })

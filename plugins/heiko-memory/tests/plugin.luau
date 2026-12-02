@@ -296,6 +296,19 @@ t.case("the pass after a run reads only what the run added", function()
 	t.equal(#off.infers, 0)
 end)
 
+t.case("turn_end without a commit leaves state untouched", function()
+	local run = run_with({ now = "2026-12-01T10:00:00Z" })
+	run:start({ input = "hello", context = {} })
+	local before = run.state.turn_since
+	run:at("2026-12-01T10:05:00Z")
+	run:turn_end({ turn = 1 })
+	t.equal(run.state.turn_since, before, "no commit should not mutate turn_since")
+	run:turn_end({ turn = 2, commit = { change = "abcdef123456", paths = {} } })
+	t.equal(run.state.turn_since, before, "empty commit paths should not mutate turn_since")
+	run:turn_end({ turn = 3, commit = { change = "abcdef123456", paths = { "src/lib.rs" } } })
+	t.equal(run.state.turn_since > before, true, "non-empty commit advances turn_since")
+end)
+
 -- The models of a plan, as `env.models` lists them.
 local MODELS = {
 	{ id = "gpt-6-sol", family = "sol", efforts = { "low", "medium", "high" } },

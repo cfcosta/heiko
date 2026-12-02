@@ -680,14 +680,16 @@ local plugin = heiko.plugin({
 	end,
 
 	-- A commit the turn left marks the notes about what it changed, those
-	-- last written before the turn began.
+	-- last written before the turn began. Turns with no commit leave
+	-- `state` untouched so `heiko-memory` does not re-persist its full
+	-- state snapshot on every idle turn.
 	turn_end = function(turn, state, env)
-		local written_by = state.turn_since or now_ms(env)
-		state.turn_since = now_ms(env)
 		local commit = turn.commit
 		if commit == nil or #(commit.paths or {}) == 0 then
 			return
 		end
+		local written_by = state.turn_since or now_ms(env)
+		state.turn_since = now_ms(env)
 		mark_stale(state, env, commit.paths, "commit " .. string.sub(commit.change, 1, 12) .. " changed it", written_by)
 	end,
 
