@@ -58,7 +58,7 @@ pub struct Device {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Stored {
+pub(crate) struct Stored {
     device: Device,
     /// The phone's stable replica identity, kept across re-pairings.
     replica: ReplicaId,
@@ -129,6 +129,12 @@ pub(crate) enum Undo {
     /// A new intent `dot` was recorded as taken in memory and must be
     /// removed if the save failed.
     Take { dot: Dot },
+    /// Device `stored` was revoked at `index` in `list` and must be restored
+    /// if the save failed.
+    Revoke { stored: Box<Stored>, index: usize },
+    /// Device `id` was renamed from `previous` and must be restored if the
+    /// save failed.
+    Rename { id: String, previous: String },
 }
 
 /// The devices, as the server keeps them, and their file: each change
@@ -159,6 +165,7 @@ impl DevicesFile {
 
     /// Writes the state as it is now, through tokio's files (ADR 0028).
     /// It holds token digests: only its owner may read it.
+    #[cfg(test)]
     pub(crate) async fn save(&self) -> Result<(), DevicesError> {
         let _turn = self.saving.lock().await;
         self.write().await
@@ -370,16 +377,33 @@ impl Devices {
             Undo::Take { dot } => {
                 self.executed.remove(dot);
             }
+            Undo::Revoke { stored, index } => {
+                if !self.list.iter().any(|s| s.device.id == stored.device.id) {
+                    let at = index.min(self.list.len());
+                    self.list.insert(at, *stored);
+                }
+            }
+            Undo::Rename { id, previous } => {
+                if let Some(stored) =
+                    self.list.iter_mut().find(|stored| stored.device.id == id)
+                {
+                    stored.device.name = previous;
+                }
+            }
         }
     }
 
     /// Forgets a device; its token is refused from now on, while its
     /// replica's executed intents remain recorded so re-pairing never
     /// duplicates an already-executed request.
-    pub(crate) fn revoke(&mut self, id: &str) -> bool {
-        let before = self.list.len();
-        self.list.retain(|stored| stored.device.id != id);
-        self.list.len() != before
+    pub(crate) fn revoke(&mut self, id: &str) -> Option<Undo> {
+        let index =
+            self.list.iter().position(|stored| stored.device.id == id)?;
+        let stored = self.list.remove(index);
+        Some(Undo::Revoke {
+            stored: Box::new(stored),
+            index,
+        })
     }
 
     /// Returns the paired [`Device`] for `id`, or `None` if revoked/unknown.
@@ -408,14 +432,15 @@ impl Devices {
         Some((taken, device))
     }
 
-    pub(crate) fn rename(&mut self, id: &str, name: &str) -> bool {
-        let Some(stored) =
-            self.list.iter_mut().find(|stored| stored.device.id == id)
-        else {
-            return false;
-        };
-        stored.device.name = name.trim().to_owned();
-        true
+    pub(crate) fn rename(&mut self, id: &str, name: &str) -> Option<Undo> {
+        let stored =
+            self.list.iter_mut().find(|stored| stored.device.id == id)?;
+        let previous =
+            std::mem::replace(&mut stored.device.name, name.trim().to_owned());
+        Some(Undo::Rename {
+            id: id.to_owned(),
+            previous,
+        })
     }
 }
 
@@ -500,11 +525,11 @@ mod tests {
         changed(dir.path(), |read| {
             assert_eq!(read.resume(&token, replica).unwrap().0.id, device.id);
             assert!(read.resume(&token, ReplicaId::random()).is_none());
-            assert!(read.rename(&device.id, "Pixel 9"));
+            assert!(read.rename(&device.id, "Pixel 9").is_some());
         });
         changed(dir.path(), |read| {
             assert_eq!(read.list()[0].name, "Pixel 9");
-            assert!(read.revoke(&device.id));
+            assert!(read.revoke(&device.id).is_some());
         });
         changed(dir.path(), |read| {
             assert!(read.resume(&token, replica).is_none());
@@ -533,7 +558,7 @@ mod tests {
                 "taken before the restart"
             );
             assert!(read.take(&device.id, Dot::new(replica, 8)).unwrap().0);
-            assert!(read.revoke(&device.id));
+            assert!(read.revoke(&device.id).is_some());
         });
         // Re-pair same replica: previously executed dots remain recorded!
         changed(dir.path(), |read| {
@@ -707,5 +732,40 @@ mod tests {
             std::fs::read(dir.path().join(format!("{FILE}.corrupt"))).unwrap(),
             b"corrupt-garbage"
         );
+    }
+
+    /// Regression: `revoke` and `rename` must roll back their in-memory
+    /// mutations when `save_or_undo` fails to persist `phones.cbor`.
+    #[test]
+    fn revoke_and_rename_roll_back_when_save_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let replica = ReplicaId::random();
+        let file =
+            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
+                .unwrap();
+        let (device, token) = {
+            let mut d = file.lock();
+            let secret = d.open_secret();
+            let (device, token, _) =
+                d.pair(secret.as_str(), "Pixel", replica).unwrap();
+            (device, token)
+        };
+        run(file.save()).unwrap();
+
+        // Replace `phones.cbor` with a non-empty directory so subsequent
+        // atomic renames onto it fail with an I/O error (`EISDIR` / `ENOTEMPTY`).
+        let path = dir.path().join(FILE);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("block"), b"x").unwrap();
+
+        let rename_undo = file.lock().rename(&device.id, "Broken").unwrap();
+        assert!(run(file.save_or_undo(rename_undo)).is_err());
+        assert_eq!(file.lock().list()[0].name, "Pixel");
+
+        let revoke_undo = file.lock().revoke(&device.id).unwrap();
+        assert!(run(file.save_or_undo(revoke_undo)).is_err());
+        assert_eq!(file.lock().list().len(), 1);
+        assert!(file.lock().resume(&token, replica).is_some());
     }
 }

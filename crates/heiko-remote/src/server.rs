@@ -234,13 +234,13 @@ impl ServerHandle {
 
     /// Forgets a phone: its token is refused, and its connections close.
     pub async fn revoke(&self, id: &str) -> Result<bool, DevicesError> {
-        let removed = self.devices().revoke(id);
-        if removed {
-            self.inner.devices.save().await?;
-            self.command(Command::Revoked(id.to_owned()));
-            self.changed();
-        }
-        Ok(removed)
+        let Some(undo) = self.devices().revoke(id) else {
+            return Ok(false);
+        };
+        self.inner.devices.save_or_undo(undo).await?;
+        self.command(Command::Revoked(id.to_owned()));
+        self.changed();
+        Ok(true)
     }
 
     pub async fn rename(
@@ -248,12 +248,12 @@ impl ServerHandle {
         id: &str,
         name: &str,
     ) -> Result<bool, DevicesError> {
-        let renamed = self.devices().rename(id, name);
-        if renamed {
-            self.inner.devices.save().await?;
-            self.changed();
-        }
-        Ok(renamed)
+        let Some(undo) = self.devices().rename(id, name) else {
+            return Ok(false);
+        };
+        self.inner.devices.save_or_undo(undo).await?;
+        self.changed();
+        Ok(true)
     }
 
     pub fn fingerprint(&self) -> Fingerprint {
@@ -310,6 +310,12 @@ enum Command {
 
 /// What a connection's task writes.
 enum Out {
+    /// Opening `Answer::Welcome`: transitions the connection out of the
+    /// pre-auth handshake phase and releases `handshake_permit`.
+    Welcome(Bytes),
+    /// Opening `Answer::Refused`: sent before closing the connection without
+    /// ever entering the authenticated `Up` loop.
+    Refuse(Bytes),
     Frame(Bytes),
     /// Missed frames replayed on reconnect: queued as one slot so a
     /// replay longer than [`CONN_QUEUE`] does not evict the resuming
@@ -331,7 +337,6 @@ struct Admitted {
     token: Option<String>,
     last: Option<FeedCursor>,
     executed: DotContext,
-    list: Vec<Device>,
     undo: Undo,
 }
 
@@ -474,6 +479,16 @@ impl State {
         if self.devices.save_or_undo(admitted.undo).await.is_err() {
             return close(&out);
         }
+        // Re-check device membership after awaiting disk persistence in case
+        // `ServerHandle::revoke` removed this device concurrently, and read
+        // a fresh device list for `DevicesChanged`.
+        let list = {
+            let devices = self.devices.lock();
+            if devices.device(&admitted.device.id).is_none() {
+                return refuse(&out, Refusal::UnknownToken);
+            }
+            devices.list()
+        };
         let joined = self.feed.join(id, admitted.last);
         let Some(welcome) = try_to_frame(&Answer::Welcome {
             version: VERSION,
@@ -488,7 +503,7 @@ impl State {
             self.feed.leave(id);
             return close(&out);
         };
-        if out.try_send(Out::Frame(welcome)).is_err() {
+        if out.try_send(Out::Welcome(welcome)).is_err() {
             self.feed.leave(id);
             return;
         }
@@ -510,7 +525,7 @@ impl State {
                 out,
             },
         );
-        let _ = self.events.send(ServerEvent::DevicesChanged(admitted.list));
+        let _ = self.events.send(ServerEvent::DevicesChanged(list));
         if joined == Joined::NeedSnapshot {
             let _ = self.events.send(ServerEvent::NeedSnapshot {
                 conn: id,
@@ -553,7 +568,6 @@ impl State {
             token,
             last,
             executed,
-            list: devices.list(),
             undo,
         })
     }
@@ -621,9 +635,10 @@ fn close(out: &mpsc::Sender<Out>) {
 
 fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
     if let Some(frame) = try_to_frame(&Answer::Refused { reason }) {
-        let _ = out.try_send(Out::Frame(frame));
+        let _ = out.try_send(Out::Refuse(frame));
+    } else {
+        close(out);
     }
-    close(out);
 }
 
 /// Refuses a client whose opening frame is not a readable v4 CBOR [`Hello`]
@@ -727,19 +742,45 @@ async fn serve(
         }
         _ => return,
     };
-    // Handshake complete; release the slot for other connecting clients.
-    drop(handshake_permit);
     let (out, mut outgoing) = mpsc::channel(CONN_QUEUE);
     if commands.send(Command::Hello { conn, hello, out }).is_err() {
         return;
     }
+    // Hold `handshake_permit` until `State::hello` authenticates the peer and
+    // we deliver `Welcome`, and never read `Up` frames before authentication.
+    match timeout(HANDSHAKE, outgoing.recv()).await {
+        Ok(Some(Out::Welcome(bytes))) => {
+            if !matches!(
+                timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
+                Ok(Ok(()))
+            ) {
+                let _ = commands.send(Command::Closed(conn));
+                return;
+            }
+        }
+        Ok(Some(Out::Refuse(bytes))) => {
+            let _ =
+                timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await;
+            let _ =
+                timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+            return;
+        }
+        _ => {
+            let _ =
+                timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+            let _ = commands.send(Command::Closed(conn));
+            return;
+        }
+    }
+    drop(handshake_permit);
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
     let mut heard = Instant::now();
+    let mut pending_replay = std::collections::VecDeque::<Bytes>::new();
     loop {
         tokio::select! {
-            out = outgoing.recv() => match out {
-                Some(Out::Frame(bytes)) => {
+            out = outgoing.recv(), if pending_replay.is_empty() => match out {
+                Some(Out::Frame(bytes) | Out::Welcome(bytes)) => {
                     if !matches!(
                         timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
                         Ok(Ok(()))
@@ -747,26 +788,28 @@ async fn serve(
                         break;
                     }
                 }
+                Some(Out::Refuse(bytes)) => {
+                    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await;
+                    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+                    break;
+                }
                 Some(Out::Frames(frames)) => {
-                    let mut failed = false;
-                    for bytes in frames {
-                        if !matches!(
-                            timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
-                            Ok(Ok(()))
-                        ) {
-                            failed = true;
-                            break;
-                        }
-                    }
-                    if failed {
-                        break;
-                    }
+                    pending_replay.extend(frames);
                 }
                 Some(Out::Close) | None => {
                     let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
                     break;
                 }
             },
+            () = std::future::ready(()), if !pending_replay.is_empty() => {
+                let bytes = pending_replay.pop_front().expect("checked non-empty");
+                if !matches!(
+                    timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
+                    Ok(Ok(()))
+                ) {
+                    break;
+                }
+            }
             frame = stream.next() => match frame {
                 Some(Ok(Message::Binary(bytes))) => {
                     heard = Instant::now();
@@ -927,7 +970,7 @@ mod tests {
                 pair_tx,
             )
             .await;
-        let Some(Out::Frame(welcome)) = pair_rx.recv().await else {
+        let Some(Out::Welcome(welcome)) = pair_rx.recv().await else {
             panic!("expected Welcome frame");
         };
         let Answer::Welcome {
@@ -964,7 +1007,7 @@ mod tests {
             state.conns.contains_key(&ConnId(2)),
             "resuming phone must stay registered when replay exceeds CONN_QUEUE"
         );
-        let Some(Out::Frame(welcome)) = resume_rx.recv().await else {
+        let Some(Out::Welcome(welcome)) = resume_rx.recv().await else {
             panic!("expected Welcome frame");
         };
         let Answer::Welcome { resumed: true, .. } =
