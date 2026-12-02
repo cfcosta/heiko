@@ -254,6 +254,13 @@ pub trait RunCx {
     /// Places the plugin's anchor `key` at the current point of the
     /// transcript. The plugin draws it at the transcript's point.
     fn transcript(&mut self, key: &str);
+    /// [`RunCx::transcript`], for a plugin that draws for others: `by`
+    /// names who says what stands there (a Luau package), and the chat
+    /// shows that name (ADR 0074).
+    fn transcript_by(&mut self, key: &str, by: &str) {
+        let _ = by;
+        self.transcript(key);
+    }
     /// Attaches the plugin's anchor `key` to the card of `call_id`; false
     /// when the run has no such card (yet).
     fn attach(&mut self, call_id: &str, key: &str) -> bool;

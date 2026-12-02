@@ -61,7 +61,7 @@ impl Fold for State {
                     let key = format!("note-{}", self.notes.len());
                     self.notes
                         .insert(key.clone(), (plugin.clone(), note.clone()));
-                    run.transcript(&key);
+                    run.transcript_by(&key, &plugin);
                 }
                 // Keyed notes: each goes where the run is when its key
                 // first comes, and is drawn again there as it changes.
@@ -79,7 +79,7 @@ impl Fold for State {
                     self.notes
                         .insert(anchor.clone(), (plugin.clone(), note.clone()));
                     if !placed {
-                        run.transcript(&anchor);
+                        run.transcript_by(&anchor, &plugin);
                     }
                 }
                 // A call its view marks shows so on its card, refused or

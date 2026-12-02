@@ -662,6 +662,7 @@ mod tests {
                 state: Some(value()),
                 effects: vec![crate::view::FoldEffect::Transcript {
                     key: secret.into(),
+                    by: None,
                 }],
             },
             _ => HostUpdate::Views {

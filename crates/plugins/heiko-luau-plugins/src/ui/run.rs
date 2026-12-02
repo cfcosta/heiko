@@ -189,12 +189,17 @@ pub(super) fn note_line(key: &str, note: &Value) -> Option<Value> {
     }
     let text = note.get("text")?.as_str()?;
     let given = |name: &str| note.get(name).filter(|value| !value.is_null());
-    let words = serde_json::json!({
-        "piece": "toned",
-        "text": text,
-        "tone": given("tone").cloned().unwrap_or_else(|| "neutral".into()),
-        "mono": false,
-    });
+    // Words in a tone say so; the rest read as a call's subject does
+    // (ADR 0074).
+    let words = match given("tone").filter(|tone| *tone != "neutral") {
+        Some(tone) => serde_json::json!({
+            "piece": "toned",
+            "text": text,
+            "tone": tone,
+            "mono": false,
+        }),
+        None => serde_json::json!({ "piece": "rich", "text": text }),
+    };
     let actions = given("actions")
         .and_then(Value::as_array)
         .cloned()

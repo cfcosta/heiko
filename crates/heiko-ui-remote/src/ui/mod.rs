@@ -27,9 +27,9 @@ use crate::{
     view::{RunStatus, RunView},
 };
 
-/// How wide the chat's column is on a desktop (ADR 0073): its words,
-/// its calls and its composer.
-pub const CHAT_COLUMN: gpui::Rems = gpui::rems(53.75);
+/// How wide the chat's column is on a desktop (ADR 0074): the turn's
+/// line, its rows and its composer. Its words keep a narrower measure.
+pub const CHAT_COLUMN: gpui::Rems = gpui::rems(56.25);
 
 /// How far the chat stands in from the sidebar and from the window's
 /// right edge on a desktop, as its header does, and from a phone's

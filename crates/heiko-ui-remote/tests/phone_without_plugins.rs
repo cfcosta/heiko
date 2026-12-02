@@ -344,6 +344,7 @@ fn phone_without_plugins_applies_host_fold_effects_and_keeps_atkey_indices(
                 effects: vec![
                     FoldEffect::Transcript {
                         key: "anchor-1".into(),
+                        by: None,
                     },
                     FoldEffect::Attach {
                         call_id: "c1".into(),
@@ -392,7 +393,7 @@ fn phone_without_plugins_applies_host_fold_effects_and_keeps_atkey_indices(
         );
         assert!(run.items.iter().any(|item| matches!(
             item,
-            Item::Anchor { plugin, key } if plugin == GOAL && key == "anchor-1"
+            Item::Anchor { plugin, key, .. } if plugin == GOAL && key == "anchor-1"
         )));
         assert!(run.items.iter().any(|item| matches!(
             item,

@@ -30,23 +30,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The step of the plan the call `call_id` starts (ADR 0073): what
-    /// `ask` says, kept for the rest of the frame.
-    pub(crate) fn step_head(
-        &self,
-        call_id: &str,
-        ask: impl FnOnce() -> Option<heiko_ui_plugin::step::Heading>,
-    ) -> Option<heiko_ui_plugin::step::Heading> {
-        if let Some(known) = self.step_heads.borrow().get(call_id) {
-            return known.clone();
-        }
-        let head = ask();
-        self.step_heads
-            .borrow_mut()
-            .insert(call_id.to_owned(), head.clone());
-        head
-    }
-
     pub fn note_open(&self, run: &RunId, index: usize) -> bool {
         self.open_notes.contains(&(run.clone(), index))
     }

@@ -158,7 +158,6 @@ impl Workspace {
             open_cards: _,
             whole_cards: _,
             stretch_folds: _,
-            step_heads: _,
             // Onboarding and pairing are each device's own.
             setup: _,
             pairing: _,

@@ -1,6 +1,5 @@
-//! Stretches of calls (ADR 0060, ADR 0073): the calls between two
-//! things that are not calls, or from one heading of the plan to the
-//! next, drawn as a list under one head line that folds them.
+//! Stretches of calls (ADR 0060, ADR 0074): the calls between two
+//! things that are not calls. A long one folds to its first calls.
 
 use heiko_ui_kit::theme::ToolKind;
 
@@ -27,13 +26,8 @@ pub struct Stretch {
 
 impl Stretch {
     /// The stretch the item at `index` is in, if it is in one: a call,
-    /// or what sits between two calls of one stretch. A call that
-    /// `starts` a step of the plan is its stretch's first.
-    pub fn around(
-        items: &[Item],
-        index: usize,
-        starts: &dyn Fn(usize) -> bool,
-    ) -> Option<Self> {
+    /// or what sits between two calls of one stretch.
+    pub fn around(items: &[Item], index: usize) -> Option<Self> {
         if !within(items.get(index)?) {
             return None;
         }
@@ -43,9 +37,6 @@ impl Stretch {
         loop {
             if is_call(at) {
                 first = Some(at);
-                if starts(at) {
-                    break;
-                }
             }
             match at.checked_sub(1) {
                 Some(before) if within(&items[before]) => at = before,
@@ -56,9 +47,6 @@ impl Stretch {
         let mut at = index;
         while at < items.len() && within(&items[at]) {
             if is_call(at) {
-                if at > index && starts(at) {
-                    break;
-                }
                 last = Some(at);
             }
             at += 1;
@@ -80,18 +68,10 @@ impl Stretch {
         )
     }
 
-    /// Whether it has a head line: it holds more than one call.
-    pub fn headed(&self, items: &[Item]) -> bool {
-        self.calls(items).nth(1).is_some()
-    }
-
-    /// Whether it starts folded: something came after it, a call of the
-    /// plan's next step or what is not a call, and none of its calls is
-    /// still going.
+    /// Whether it starts folded: something that is not a call came
+    /// after it, and none of its calls is still going.
     pub fn folds_by_default(&self, items: &[Item]) -> bool {
-        let followed = items[self.last + 1..]
-            .iter()
-            .any(|item| !within(item) || matches!(item, Item::Tool(_)));
+        let followed = items[self.last + 1..].iter().any(|item| !within(item));
         followed
             && self
                 .calls(items)
@@ -170,46 +150,26 @@ mod tests {
         let first = Stretch { first: 1, last: 5 };
         for index in 1..=5 {
             assert_eq!(
-                Stretch::around(&items, index, &|_| false),
+                Stretch::around(&items, index),
                 Some(first),
                 "{index}"
             );
         }
-        assert_eq!(Stretch::around(&items, 0, &|_| false), None);
-        assert_eq!(Stretch::around(&items, 6, &|_| false), None);
-        let lone = Stretch::around(&items, 7, &|_| false).unwrap();
+        assert_eq!(Stretch::around(&items, 0), None);
+        assert_eq!(Stretch::around(&items, 6), None);
+        let lone = Stretch::around(&items, 7).unwrap();
         assert_eq!(lone, Stretch { first: 7, last: 7 });
-        assert!(first.headed(&items));
-        assert!(!lone.headed(&items));
     }
 
     /// A turn's end with no call after it is not in a stretch.
     #[test]
     fn what_trails_the_last_call_is_not_in_the_stretch() {
         let items = vec![done("read"), Item::TurnEnd { turn: 1 }];
-        assert_eq!(Stretch::around(&items, 1, &|_| false), None);
+        assert_eq!(Stretch::around(&items, 1), None);
         assert_eq!(
-            Stretch::around(&items, 0, &|_| false),
+            Stretch::around(&items, 0),
             Some(Stretch { first: 0, last: 0 })
         );
-    }
-
-    /// A call that starts a step of the plan starts a stretch: the
-    /// calls before it are one stretch, it and those after another.
-    #[test]
-    fn a_heading_splits_a_stretch() {
-        let items = turn();
-        let starts = |at: usize| at == 4;
-        let before = Stretch { first: 1, last: 1 };
-        let after = Stretch { first: 4, last: 5 };
-        assert_eq!(Stretch::around(&items, 1, &starts), Some(before));
-        assert_eq!(Stretch::around(&items, 4, &starts), Some(after));
-        assert_eq!(Stretch::around(&items, 5, &starts), Some(after));
-        // What sits between the two is in neither.
-        assert_eq!(Stretch::around(&items, 2, &starts), None);
-        assert_eq!(Stretch::around(&items, 3, &starts), None);
-        // The first folds once the next step's calls follow it.
-        assert!(before.folds_by_default(&items));
     }
 
     /// A finished stretch the model spoke after folds; the stretch at

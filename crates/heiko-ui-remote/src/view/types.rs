@@ -159,6 +159,10 @@ pub enum Item {
     Anchor {
         plugin: String,
         key: String,
+        /// Who says what stands here, when the plugin draws for
+        /// another: a Luau package's name.
+        #[serde(default)]
+        by: Option<String>,
     },
     /// A child run's changes landed on this run (ADR 0009).
     Landed(LandedCard),

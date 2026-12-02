@@ -13,7 +13,11 @@ use super::{CardMark, Dropped, Item, OutputCut, RunView, ToolState};
 /// indices on live updates without running plugin code locally.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FoldEffect {
-    Transcript { key: String },
+    Transcript {
+        key: String,
+        #[serde(default)]
+        by: Option<String>,
+    },
     Attach { call_id: String, key: String },
     Mark { call_id: String, mark: CardMark },
     Dropped { call_id: String, dropped: Dropped },
@@ -32,18 +36,32 @@ pub(super) struct Folding<'a> {
     pub(super) effects: Vec<FoldEffect>,
 }
 
-impl heiko_ui_plugin::RunCx for Folding<'_> {
-    fn transcript(&mut self, key: &str) {
+impl Folding<'_> {
+    /// Places the plugin's anchor `key` at the transcript's end, said
+    /// `by` another when the plugin draws for it.
+    fn place(&mut self, key: &str, by: Option<String>) {
         if !self.anchors {
             return;
         }
         self.view.items.push(Item::Anchor {
             plugin: self.plugin.to_owned(),
             key: key.to_owned(),
+            by: by.clone(),
         });
         self.effects.push(FoldEffect::Transcript {
             key: key.to_owned(),
+            by,
         });
+    }
+}
+
+impl heiko_ui_plugin::RunCx for Folding<'_> {
+    fn transcript(&mut self, key: &str) {
+        self.place(key, None);
+    }
+
+    fn transcript_by(&mut self, key: &str, by: &str) {
+        self.place(key, Some(by.to_owned()));
     }
 
     /// A nested call's anchor lands on the card of the model's call it
@@ -304,7 +322,9 @@ impl RunView {
         };
         for effect in effects {
             match effect {
-                FoldEffect::Transcript { key } => folding.transcript(key),
+                FoldEffect::Transcript { key, by } => {
+                    folding.place(key, by.clone());
+                }
                 FoldEffect::Attach { call_id, key } => {
                     folding.attach(call_id, key);
                 }

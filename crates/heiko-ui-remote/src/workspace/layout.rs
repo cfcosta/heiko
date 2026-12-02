@@ -330,7 +330,6 @@ impl Workspace {
     /// laid out again every frame, so one that grows as it streams needs
     /// no telling.
     pub(super) fn sync_transcript(&mut self) {
-        self.step_heads.borrow_mut().clear();
         // One more row, past the items, for an open landing's card, a
         // landed chat's, a queued chat's, or a main chat's queue,
         // conflicts and push cards.
