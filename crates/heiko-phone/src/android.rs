@@ -26,6 +26,9 @@ const SCANNER: &str = "dev.cfcosta.heiko.HeikoScanner";
 /// What shows agents' notices as Android notifications.
 const NOTICES: &str = "dev.cfcosta.heiko.HeikoNotices";
 
+/// The NativeActivity subclass that tracks Android WindowInsets.
+const ACTIVITY: &str = "dev.gpui.mobile.GpuiInputActivity";
+
 /// Called by `android-activity` on its own thread once NativeActivity
 /// loads this library. Returns when the activity is gone.
 #[unsafe(no_mangle)]
@@ -105,21 +108,65 @@ fn keep_clear_of_system_bars(
     });
     workspace
         .update(cx, |ws, cx| ws.keep_clear_of_system_bars(system_bars, cx));
+    // Android may deliver initial WindowInsets (or updated insets after
+    // rotation) asynchronously after the first frame: trigger a redraw
+    // whenever `system_bars()` changes.
+    let workspace = workspace.downgrade();
+    cx.spawn(async move |cx| {
+        let mut last = system_bars();
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
+            let now = system_bars();
+            if now != last {
+                last = now;
+                if workspace.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        }
+    })
+    .detach();
 }
 
-/// Where the system's bars reach now, as the window last heard: they
-/// move as the phone turns.
+/// Where the system's bars reach now, combining `gpui-mobile`'s content-rect
+/// insets with Android's `WindowInsets` (status bar + display cutout + nav bar)
+/// so Android 15+ edge-to-edge always gets a solid black top/bottom bar.
 fn system_bars() -> SystemBars {
-    mobile::platform()
-        .and_then(|platform| platform.primary_window())
-        .map(|window| {
-            let insets = window.safe_area_insets_logical();
-            SystemBars {
-                top: insets.top,
-                bottom: insets.bottom,
-            }
+    let Some(window) =
+        mobile::platform().and_then(|platform| platform.primary_window())
+    else {
+        return SystemBars::default();
+    };
+    let safe = window.safe_area_insets_logical();
+    let (win_top, win_bottom) =
+        window_insets_logical(window.scale_factor()).unwrap_or((0.0, 0.0));
+    SystemBars {
+        top: safe.top.max(win_top),
+        bottom: safe.bottom.max(win_bottom),
+    }
+}
+
+/// Reads the physical pixel system-bar insets recorded by `GpuiInputActivity`
+/// and converts them to logical dp.
+fn window_insets_logical(scale_factor: f32) -> Option<(f32, f32)> {
+    let packed = mobile::with_env(|env| {
+        let class = mobile::find_app_class(env, ACTIVITY)?;
+        env.call_static_method(
+            &class,
+            jni::jni_str!("gpuiSystemBarInsetsPx"),
+            jni::jni_sig!("()J"),
+            &[],
+        )
+        .and_then(|value| value.j())
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
         })
-        .unwrap_or_default()
+    })
+    .ok()?;
+    Some(crate::unpack_system_bar_insets(packed, scale_factor))
 }
 
 /// Opens heiko's viewfinder and waits for the computer's pairing code in

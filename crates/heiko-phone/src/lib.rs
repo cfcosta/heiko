@@ -51,3 +51,30 @@ pub mod qr;
 
 #[cfg(target_os = "android")]
 mod android;
+
+/// Unpacks `(top_px << 32) | bottom_px` from `GpuiInputActivity.gpuiSystemBarInsetsPx()`
+/// into logical `(top, bottom)` dp using `scale_factor`.
+pub fn unpack_system_bar_insets(packed: i64, scale_factor: f32) -> (f32, f32) {
+    let bits = packed as u64;
+    let top_px = (bits >> 32) as u32 as f32;
+    let bottom_px = (bits & 0xFFFF_FFFF) as u32 as f32;
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    (top_px / scale, bottom_px / scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpack_system_bar_insets;
+
+    #[test]
+    fn unpacks_physical_system_bar_insets_into_logical_dp() {
+        let packed = ((120_i64) << 32) | 72_i64;
+        assert_eq!(unpack_system_bar_insets(packed, 3.0), (40.0, 24.0));
+        assert_eq!(unpack_system_bar_insets(0, 3.0), (0.0, 0.0));
+        assert_eq!(unpack_system_bar_insets(packed, 0.0), (120.0, 72.0));
+    }
+}

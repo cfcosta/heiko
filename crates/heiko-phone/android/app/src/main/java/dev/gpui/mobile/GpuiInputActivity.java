@@ -5,13 +5,18 @@ package dev.gpui.mobile;
 
 import android.app.NativeActivity;
 import android.content.pm.PackageManager;
+import android.graphics.Insets;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -21,8 +26,11 @@ import android.widget.EditText;
 
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
 public class GpuiInputActivity extends NativeActivity {
+    private static volatile int systemBarTopPx;
+    private static volatile int systemBarBottomPx;
     private InputProxy input;
 
+    @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle state) {
         // NativeActivity's dlopen alone does not register JNI native methods.
         try {
@@ -33,8 +41,48 @@ public class GpuiInputActivity extends NativeActivity {
             throw new IllegalStateException(error);
         }
         super.onCreate(state);
+        // heiko: keep system bars black with light icons and record the real
+        // WindowInsets (status bar + cutout + nav bar) on Android 15+ where
+        // edge-to-edge makes NativeActivity's contentRect span the full screen.
+        Window window = getWindow();
+        if (window != null) {
+            window.setStatusBarColor(0xFF000000);
+            window.setNavigationBarColor(0xFF000000);
+            WindowInsetsController ctl = window.getInsetsController();
+            if (ctl != null) {
+                ctl.setSystemBarsAppearance(
+                    0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
+            View decor = window.getDecorView();
+            decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                recordSystemBars(insets);
+                return view.onApplyWindowInsets(insets);
+            });
+            WindowInsets rootInsets = decor.getRootWindowInsets();
+            if (rootInsets != null) {
+                recordSystemBars(rootInsets);
+            }
+            decor.requestApplyInsets();
+        }
         // heiko: a tapped agent notice that started the app.
         dev.cfcosta.heiko.HeikoNotices.heard(getIntent());
+    }
+
+    private static void recordSystemBars(WindowInsets insets) {
+        Insets top = insets.getInsets(
+            WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()
+        );
+        Insets bottom = insets.getInsets(WindowInsets.Type.navigationBars());
+        systemBarTopPx = Math.max(0, top.top);
+        systemBarBottomPx = Math.max(0, bottom.bottom);
+    }
+
+    /** Packed `(topPx << 32) | (bottomPx & 0xFFFFFFFFL)` in physical pixels. */
+    public static long gpuiSystemBarInsetsPx() {
+        return (((long) systemBarTopPx) << 32) | (systemBarBottomPx & 0xFFFFFFFFL);
     }
 
     // heiko: a tapped agent notice that brought the app back.
