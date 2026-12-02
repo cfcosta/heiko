@@ -3,12 +3,6 @@
 
 use std::{fmt, io};
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use sha2::{Digest, Sha256};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-};
 use url::Url;
 
 use super::{
@@ -19,9 +13,10 @@ use super::{
     HostId,
     RESOURCE,
     SCOPES,
-    random_bytes,
     random_token,
 };
+use crate::oauth::LoopbackListener;
+pub use crate::oauth::Pkce;
 
 /// The callback path OpenAI redirects to. Only the port may vary.
 pub const CALLBACK_PATH: &str = "/auth/callback";
@@ -37,42 +32,6 @@ pub struct RedirectUri {
 impl fmt::Display for RedirectUri {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "http://127.0.0.1:{}{CALLBACK_PATH}", self.port)
-    }
-}
-
-/// A PKCE verifier and its S256 challenge.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Pkce {
-    pub verifier: String,
-    pub challenge: String,
-}
-
-impl fmt::Debug for Pkce {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Pkce")
-            .field("challenge", &self.challenge)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Pkce {
-    pub fn new() -> Self {
-        Self::from_verifier(URL_SAFE_NO_PAD.encode(random_bytes::<32>()))
-    }
-
-    pub fn from_verifier(verifier: String) -> Self {
-        let challenge =
-            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        Self {
-            verifier,
-            challenge,
-        }
-    }
-}
-
-impl Default for Pkce {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -331,28 +290,28 @@ pub fn read_callback(
 /// the browser.
 #[derive(Debug)]
 pub struct Loopback {
-    listener: TcpListener,
-    port: u16,
+    inner: LoopbackListener,
 }
 
 impl Loopback {
     /// Listens on `127.0.0.1:1455`, or on any free port if that is taken.
     pub async fn bind() -> io::Result<Self> {
-        match Self::bind_port(PREFERRED_PORT).await {
-            Ok(loopback) => Ok(loopback),
-            Err(_) => Self::bind_port(0).await,
-        }
+        Ok(Self {
+            inner: LoopbackListener::bind(PREFERRED_PORT).await?,
+        })
     }
 
     /// Listens on `127.0.0.1:port` (0 for any).
     pub async fn bind_port(port: u16) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", port)).await?;
-        let port = listener.local_addr()?.port();
-        Ok(Self { listener, port })
+        Ok(Self {
+            inner: LoopbackListener::bind_port(port).await?,
+        })
     }
 
     pub fn redirect_uri(&self) -> RedirectUri {
-        RedirectUri { port: self.port }
+        RedirectUri {
+            port: self.inner.port(),
+        }
     }
 
     /// Waits for the browser to come back for `sign_in`, answers it with
@@ -362,71 +321,15 @@ impl Loopback {
         &self,
         sign_in: &SignIn,
     ) -> Result<Callback, ChatGptError> {
-        loop {
-            let (mut socket, _) = self
-                .listener
-                .accept()
-                .await
-                .map_err(ChatGptError::Network)?;
-            let Some(target) = read_target(&mut socket).await else {
-                continue;
-            };
-            let path = target.split('?').next().unwrap_or("");
-            if path != CALLBACK_PATH {
-                let _ = reply(&mut socket, "404 Not Found", "Not found.").await;
-                continue;
-            }
-            let outcome = sign_in.callback(&target);
-            let (status, page) = match &outcome {
-                Ok(_) => (
-                    "200 OK",
-                    "Signed in with ChatGPT. You can close this window."
-                        .to_owned(),
-                ),
-                Err(error) => ("400 Bad Request", error.to_string()),
-            };
-            let _ = reply(&mut socket, status, &page).await;
-            return outcome;
-        }
+        self.inner
+            .wait_for_callback(
+                CALLBACK_PATH,
+                "Signed in with ChatGPT. You can close this window.",
+                |target| sign_in.callback(target),
+            )
+            .await
+            .map_err(ChatGptError::Network)?
     }
-}
-
-async fn read_target(socket: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut buffer = Vec::new();
-    let mut piece = [0; 4096];
-    while !buffer.windows(4).any(|w| w == b"\r\n\r\n") && buffer.len() < 16384 {
-        let read = socket.read(&mut piece).await.ok()?;
-        if read == 0 {
-            break;
-        }
-        buffer.extend_from_slice(&piece[..read]);
-    }
-    let line = buffer.split(|&b| b == b'\n').next()?;
-    let line = String::from_utf8_lossy(line);
-    let mut parts = line.split_whitespace();
-    (parts.next()? == "GET").then_some(())?;
-    parts.next().map(str::to_owned)
-}
-
-async fn reply(
-    socket: &mut tokio::net::TcpStream,
-    status: &str,
-    page: &str,
-) -> io::Result<()> {
-    let escaped = page
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    let body = format!(
-        "<!doctype html><meta charset=utf-8><title>heiko</title><p>{escaped}</p>"
-    );
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    socket.write_all(response.as_bytes()).await?;
-    socket.shutdown().await
 }
 
 #[cfg(test)]
@@ -435,6 +338,8 @@ async fn reply(
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
 
     #[test]

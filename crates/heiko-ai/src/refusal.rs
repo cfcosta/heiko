@@ -33,6 +33,67 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// Provider-neutral refusal constructor.
+    pub fn new(
+        recovery: Recovery,
+        status: Option<u16>,
+        code: Option<String>,
+        request_id: Option<String>,
+        body: String,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            recovery,
+            status,
+            code,
+            request_id,
+            body,
+            message: message.into(),
+        }
+    }
+
+    /// Credentials rejected or expired: the user must sign in again.
+    pub fn sign_in_again(message: impl Into<String>) -> Self {
+        Self::new(
+            Recovery::SignInAgain,
+            None,
+            None,
+            None,
+            String::new(),
+            message,
+        )
+    }
+
+    /// Provider usage/quota limit reached.
+    pub fn usage_limit(
+        status: Option<u16>,
+        code: Option<String>,
+        body: String,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(Recovery::UsageLimit, status, code, None, body, message)
+    }
+
+    /// Account, workspace, or region restricted from using this plan.
+    pub fn restricted(
+        status: Option<u16>,
+        code: Option<String>,
+        body: String,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(Recovery::Restricted, status, code, None, body, message)
+    }
+
+    /// Request rejected for an unsupported model, field, or route.
+    pub fn fix_request(
+        status: Option<u16>,
+        code: Option<String>,
+        body: String,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(Recovery::FixRequest, status, code, None, body, message)
+    }
+
     /// How the retry policy treats it: as [`crate::retry::classify`]
     /// does, so a code that says the input no longer fits overflows.
     pub fn class(&self) -> Class {
