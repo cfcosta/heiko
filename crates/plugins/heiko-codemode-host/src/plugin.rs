@@ -645,7 +645,14 @@ impl Plugin for Codemode {
             .map(|tool| entry(tool.as_ref(), &[]))
             .collect();
         if let Some(text) = context(&tools) {
-            plan.context.push(text);
+            let digest = context_digest(&text);
+            if last_context_digest(&records).as_deref() != Some(digest.as_str())
+            {
+                plan.context.push(text);
+                let _ = ctx
+                    .record(&json!({ "kind": "context", "digest": digest }))
+                    .await;
+            }
         }
         for name in crate::module_tools::NAMES {
             plan.add_tool(Arc::new(crate::module_tools::ModuleTool::new(
@@ -657,8 +664,52 @@ impl Plugin for Codemode {
                     .map(|repo| (repo.scope(), repo.key())),
             )));
         }
-        Ok(Box::new(()))
+        Ok(Box::new(CodemodeRun))
     }
+}
+
+/// Resets the recorded context digest after a conversation-dropping
+/// compaction so the next turn re-injects the `codemode` tool catalog.
+struct CodemodeRun;
+
+#[async_trait]
+impl PluginRun for CodemodeRun {
+    async fn rewritten(
+        &mut self,
+        _before: &[heiko_ai::message::Message],
+        rewrite: &heiko_agent::plugin::Rewrite,
+        ctx: &PluginCtx,
+    ) -> Result<(), PluginError> {
+        if rewrite.drops_conversation {
+            let _ = ctx
+                .record(&json!({ "kind": "context", "digest": Value::Null }))
+                .await;
+        }
+        Ok(())
+    }
+}
+
+fn context_digest(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("fnv1a64:{hash:016x}:{}", text.len())
+}
+
+fn last_context_digest(records: &[Value]) -> Option<String> {
+    records.iter().rev().find_map(|record| {
+        if record.get("kind").and_then(Value::as_str) != Some("context") {
+            return None;
+        }
+        Some(
+            record
+                .get("digest")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
+    })?
 }
 
 /// The run context listing `tools`' signatures within the budget, or

@@ -892,3 +892,43 @@ fn a_script_waits_for_the_servers_it_needs() {
         );
     });
 }
+
+/// Resuming or forking a run with the same direct tools does not
+/// re-inject the `codemode` signature catalog into `plan.context`.
+#[test]
+fn context_is_not_duplicated_on_resume_or_fork() {
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let scripted = ScriptedModel::new()
+            .turn(|t| t.text("first"))
+            .turn(|t| t.text("second"))
+            .turn(|t| t.text("forked"));
+        let agent = Agent::new(scripted.clone())
+            .tool(Echo::new("echo"))
+            .plugin(Codemode::new(None));
+        let first = agent.run("one", &store).await.unwrap();
+        let _resumed =
+            agent.resume(&first.run).run("two", &store).await.unwrap();
+        let _forked = agent
+            .fork(&first.checkpoint())
+            .run("three", &store)
+            .await
+            .unwrap();
+
+        let requests = scripted.requests();
+        assert_eq!(requests.len(), 3);
+        let heading_count = |req: &heiko_testing::scripted::Request| {
+            req.transcript
+                .iter()
+                .filter(|item| {
+                    serde_json::to_string(item)
+                        .unwrap_or_default()
+                        .contains(heiko_codemode_host::plugin::CONTEXT_HEADING)
+                })
+                .count()
+        };
+        assert_eq!(heading_count(&requests[0]), 1, "first turn has catalog");
+        assert_eq!(heading_count(&requests[1]), 1, "resume does not duplicate");
+        assert_eq!(heading_count(&requests[2]), 1, "fork does not duplicate");
+    });
+}

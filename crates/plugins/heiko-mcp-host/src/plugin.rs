@@ -658,8 +658,66 @@ impl Plugin for McpPlugin {
             }
         }
         if let Some(block) = self.shared.servers_block() {
-            plan.context.push(block);
+            let digest = mcp_context_digest(&block);
+            if last_mcp_context_digest(plan.records()).as_deref()
+                != Some(digest.as_str())
+            {
+                plan.context.push(block);
+                let _ = ctx
+                    .record(&serde_json::json!({
+                        "kind": "context",
+                        "digest": digest,
+                    }))
+                    .await;
+            }
         }
-        Ok(Box::new(()))
+        Ok(Box::new(McpRun))
     }
+}
+
+struct McpRun;
+
+#[async_trait]
+impl heiko_agent::plugin::PluginRun for McpRun {
+    async fn rewritten(
+        &mut self,
+        _before: &[heiko_ai::message::Message],
+        rewrite: &heiko_agent::plugin::Rewrite,
+        ctx: &PluginCtx,
+    ) -> Result<(), PluginError> {
+        if rewrite.drops_conversation {
+            let _ = ctx
+                .record(&serde_json::json!({
+                    "kind": "context",
+                    "digest": serde_json::Value::Null,
+                }))
+                .await;
+        }
+        Ok(())
+    }
+}
+
+fn mcp_context_digest(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("fnv1a64:{hash:016x}:{}", text.len())
+}
+
+fn last_mcp_context_digest(records: &[serde_json::Value]) -> Option<String> {
+    records.iter().rev().find_map(|record| {
+        if record.get("kind").and_then(serde_json::Value::as_str)
+            != Some("context")
+        {
+            return None;
+        }
+        Some(
+            record
+                .get("digest")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        )
+    })?
 }
