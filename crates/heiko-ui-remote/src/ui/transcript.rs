@@ -126,8 +126,8 @@ pub fn item(
     };
     let stretch = Stretch::around(&run.items, index, &starts);
     let plan = stretch.and_then(|stretch| plan_step(ws, run, stretch));
-    let headed = stretch
-        .filter(|stretch| plan.is_some() || stretch.headed(&run.items));
+    let headed =
+        stretch.filter(|stretch| plan.is_some() || stretch.headed(&run.items));
     let folded = headed.is_some_and(|stretch| {
         first_call(run, stretch).is_some_and(|first| {
             ws.stretch_folded(
@@ -137,9 +137,11 @@ pub fn item(
             )
         })
     });
-    let head = headed.filter(|stretch| stretch.first == index).map(|stretch| {
-        stretch_head(ws, run, stretch, plan.clone(), folded, t, cx)
-    });
+    let head = headed
+        .filter(|stretch| stretch.first == index)
+        .map(|stretch| {
+            stretch_head(ws, run, stretch, plan.clone(), folded, t, cx)
+        });
     if nothing && head.is_none() && index + 1 < run.items.len() {
         return div().into_any_element();
     }
@@ -1016,9 +1018,9 @@ fn tool(
         (None, ToolState::Done { .. }) => changed
             .as_deref()
             .map(|text| result_label(text, t.dim, t).into_any_element()),
-        (None, ToolState::Running) if waits => Some(
-            label("waits on you".into(), t.roles.live).into_any_element(),
-        ),
+        (None, ToolState::Running) if waits => {
+            Some(label("waits on you".into(), t.roles.live).into_any_element())
+        }
         (None, _) => Some(state_label(card, t.dim, t).into_any_element()),
     };
     // What came back ends the line; on a phone it goes under the line,
@@ -1147,7 +1149,10 @@ fn tool(
         .when(dropped, |card| card.opacity(0.7))
         // The one thing with a rule of its own: a call that waits.
         .when(waits, |card| {
-            card.mt(sp(2.)).pt(sp(2.)).border_t_2().border_color(t.roles.live)
+            card.mt(sp(2.))
+                .pt(sp(2.))
+                .border_t_2()
+                .border_color(t.roles.live)
         })
         .child(header)
         .child(below)
@@ -1241,9 +1246,11 @@ fn heiko_message(text: &str, t: &Theme) -> Div {
         .flex_col()
         .gap(sp(0.5))
         .child(mono("heiko", Type::CAPTION, t.blue))
-        .child(div().typeset(Type::SUBTITLE.leading(1.55)).child(
-            crate::ui::prose(text, t.text_soft, t),
-        ))
+        .child(
+            div()
+                .typeset(Type::SUBTITLE.leading(1.55))
+                .child(crate::ui::prose(text, t.text_soft, t)),
+        )
 }
 
 /// A finished fork, waiting in its parent's chat: what it is, and Land

@@ -169,7 +169,11 @@ mod tests {
         let items = turn();
         let first = Stretch { first: 1, last: 5 };
         for index in 1..=5 {
-            assert_eq!(Stretch::around(&items, index, &|_| false), Some(first), "{index}");
+            assert_eq!(
+                Stretch::around(&items, index, &|_| false),
+                Some(first),
+                "{index}"
+            );
         }
         assert_eq!(Stretch::around(&items, 0, &|_| false), None);
         assert_eq!(Stretch::around(&items, 6, &|_| false), None);
