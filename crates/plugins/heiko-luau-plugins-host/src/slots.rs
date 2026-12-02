@@ -281,22 +281,30 @@ impl ModelReach {
     }
 }
 
-/// The model `uses.model` names: a model by its id; a family by its name
-/// (`"luna"`), the plan's newest of it, else `fallback`; any other name
-/// as written. With no name, `fallback`.
+/// The model `uses.model` names: a model by its id; a semantic tier
+/// (`"fast"`, `"balanced"`, `"deep"`) or family by its name (`"luna"`),
+/// the plan's newest of it, else `fallback`; any other name as written.
+/// With no name, `fallback`.
 pub(crate) fn model_named(
     named: Option<&str>,
     fallback: Option<&str>,
 ) -> Option<String> {
     use heiko_ai::model::{family_version, find, models, plan_models};
+    use heiko_ui_plugin::provider::ModelTier;
     let Some(named) = named else {
         return fallback.map(str::to_owned);
     };
     if find(named).is_some() {
         return Some(named.to_owned());
     }
+    let resolved_family = match ModelTier::parse(named) {
+        Some(ModelTier::Fast) => "luna",
+        Some(ModelTier::Balanced) => "sol",
+        Some(ModelTier::Deep) => "astra",
+        None => named,
+    };
     let of_family = |id: &str| {
-        family_version(id).is_some_and(|(family, _)| family == named)
+        family_version(id).is_some_and(|(family, _)| family == resolved_family)
     };
     if let Some(newest) =
         plan_models().into_iter().find(|model| of_family(&model.id))

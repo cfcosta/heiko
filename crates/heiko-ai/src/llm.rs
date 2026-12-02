@@ -21,7 +21,10 @@ use crate::{
     client::{OpenAi, Session},
     event::AssistantEvent,
     message::{Message, Timestamp, Usage},
+};
+pub use crate::{
     responses::request::{ReasoningEffort, Settings},
+    ws::io::driver::CacheLapse,
 };
 
 /// The events of one response.

@@ -11,10 +11,13 @@ use std::{
 };
 
 use futures_util::future::BoxFuture;
-use heiko_ai::{
-    llm::{Llm, LlmError, LlmSession},
-    responses::request::{ReasoningEffort, Settings},
-    ws::io::driver::CacheLapse,
+use heiko_ai::llm::{
+    CacheLapse,
+    Llm,
+    LlmError,
+    LlmSession,
+    ReasoningEffort,
+    Settings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +37,25 @@ pub enum ModelTier {
     Balanced,
     /// Heavier reasoning model.
     Deep,
+}
+
+impl ModelTier {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "fast" => Some(Self::Fast),
+            "balanced" => Some(Self::Balanced),
+            "deep" => Some(Self::Deep),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Deep => "deep",
+        }
+    }
 }
 
 /// One model the picker can offer.

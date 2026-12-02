@@ -1311,17 +1311,47 @@ impl Loaded {
 }
 
 /// The models of the person's plan, newest of each family, as
-/// `ctx.models` lists them: `{ id, family, efforts }`.
+/// `ctx.models` lists them: `{ id, family, tier, efforts }`.
 pub fn plan_models() -> Value {
     Value::Array(
         heiko_ai::model::plan_models()
             .into_iter()
             .map(|model| {
+                let family = heiko_ai::model::family_version(&model.id)
+                    .map(|(family, _)| family);
+                let tier = match family {
+                    Some("luna") => "fast",
+                    Some("astra") => "deep",
+                    _ => "balanced",
+                };
                 json!({
                     "id": model.id,
-                    "family": heiko_ai::model::family_version(&model.id)
-                        .map(|(family, _)| family),
+                    "family": family,
+                    "tier": tier,
                     "efforts": model.efforts,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Converts provider-supplied [`ModelOption`]s into the `ctx.models` JSON
+/// array exposed to Luau plugins (`{ id, family, tier, provider, efforts }`).
+pub fn models_value(
+    options: &[heiko_ui_plugin::provider::ModelOption],
+) -> Value {
+    Value::Array(
+        options
+            .iter()
+            .map(|option| {
+                let family = heiko_ai::model::family_version(&option.id)
+                    .map(|(family, _)| family);
+                json!({
+                    "id": option.id,
+                    "family": family,
+                    "tier": option.tier.map(|t| t.as_str()),
+                    "provider": (!option.provider.is_empty()).then_some(option.provider.as_str()),
+                    "efforts": option.efforts,
                 })
             })
             .collect(),
