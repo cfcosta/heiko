@@ -7,7 +7,7 @@
     "infer": true,
     "network": [],
     "secrets": [],
-    "model": "luna",
+    "model": "fast",
     "store": true,
     "transcript": true,
     "archive": false,

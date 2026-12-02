@@ -6,8 +6,8 @@ local titles = require("titles")
 
 return heiko.plugin({
 	fills = { "heiko.title" },
-	-- A family: the plan's newest of it, else the run's own model.
-	uses = { infer = true, model = "luna" },
+	-- A semantic tier: the plan's fastest model, else the run's own model.
+	uses = { infer = true, model = "fast" },
 	settings = {
 		schema = {
 			type = "object",

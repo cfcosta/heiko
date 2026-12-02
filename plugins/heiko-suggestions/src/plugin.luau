@@ -8,8 +8,8 @@ local suggest = require("suggest")
 local cmd = heiko.cmd
 local ui = heiko.ui
 
--- The model family asked, at low effort, as titles are.
-local FAMILY = "luna"
+-- The semantic model tier asked, at low effort, as titles are.
+local FAMILY = "fast"
 
 -- How many to keep, from the settings.
 local function count_of(settings)

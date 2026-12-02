@@ -281,15 +281,15 @@ function suggest.mark(list, match, status)
 	return list, false
 end
 
--- The newest model of `family` the plan offers, from `env.models`, or the
--- family's name when it offers none.
-function suggest.model_of(models, family)
+-- The newest model of `wanted` (semantic tier like `"fast"` or family like
+-- `"luna"`) the plan offers, from `env.models`, or `wanted` when none match.
+function suggest.model_of(models, wanted)
 	for _, m in ipairs(models or {}) do
-		if m.family == family then
+		if m.tier == wanted or m.family == wanted or (wanted == "fast" and m.family == "luna") then
 			return m.id
 		end
 	end
-	return family
+	return wanted
 end
 
 return suggest

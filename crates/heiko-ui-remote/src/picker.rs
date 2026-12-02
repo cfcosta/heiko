@@ -310,12 +310,48 @@ impl Workspace {
             .next()
             .unwrap_or_else(|| "Auto leaves the effort to the model.".into());
         let models = &self.catalog.models;
-        // One list, in the account's order.
-        let rows: Vec<AnyElement> = models
-            .shown(&filter)
-            .into_iter()
-            .map(|option| model_row(option, &choice, phone, t, cx))
-            .collect();
+        // Group by provider when more than one provider offers models;
+        // single-provider setups keep one flat list.
+        let shown = models.shown(&filter);
+        let multi_provider = {
+            let mut first: Option<&str> = None;
+            shown.iter().any(|option| {
+                let p = option.provider_label.as_str();
+                if p.is_empty() {
+                    return false;
+                }
+                match first {
+                    None => {
+                        first = Some(p);
+                        false
+                    }
+                    Some(prev) => prev != p,
+                }
+            })
+        };
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(shown.len());
+        let mut current_provider: Option<&str> = None;
+        for option in shown {
+            if multi_provider
+                && !option.provider_label.is_empty()
+                && current_provider != Some(option.provider_label.as_str())
+            {
+                current_provider = Some(option.provider_label.as_str());
+                rows.push(
+                    div()
+                        .px(sp(3.5))
+                        .pt(sp(2.5))
+                        .pb(sp(1.))
+                        .child(ui::mono(
+                            option.provider_label.clone(),
+                            Type::MICRO,
+                            t.dim,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            rows.push(model_row(option, &choice, phone, t, cx));
+        }
         let empty = rows.is_empty();
         let offered = models.efforts(&choice.model);
         let columns = if phone { 4 } else { offered.len() as u16 };

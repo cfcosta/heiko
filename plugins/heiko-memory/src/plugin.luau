@@ -325,22 +325,12 @@ local LINK_SCHEMA = {
 -- What a note is written with: the model the settings name and its
 -- effort, or the run's own.
 local function writer(model_, env)
-	local settings = env.settings
-	local own = { model = nil, effort = model_.effort }
-	if settings.follow_chat then
-		return own
-	end
-	for _, model in ipairs(env.models or {}) do
-		if model.family == settings.family then
-			local effort = settings.reasoning
-			if effort == "auto" or not table.find(model.efforts or {}, effort) then
-				effort = nil
-			end
-			return { model = model.id, effort = effort }
-		end
+	local picked = ui_settings.model(env.settings, env.models)
+	if picked then
+		return picked
 	end
 	-- A family the plan lacks falls back on the run's model.
-	return own
+	return { model = nil, effort = model_.effort }
 end
 
 -- Asks the model, with only the memory tools and the conversation as

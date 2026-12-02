@@ -14,8 +14,18 @@ M.FAMILIES = { "sol", "luna", "astra", "terra" }
 -- The efforts it offers; `auto` leaves it to the model.
 M.EFFORTS = { "auto", "low", "medium", "high" }
 
+local FAMILY_TIER = { luna = "fast", sol = "balanced", astra = "deep" }
+
+local function matches_family(model, wanted)
+	if model.family == wanted or model.tier == wanted then
+		return true
+	end
+	local tier = FAMILY_TIER[wanted]
+	return tier ~= nil and model.tier == tier
+end
+
 -- The model notes are written with and its effort, of `settings` and the
--- plan's `models` (`{ id, family, efforts }`, newest of each family
+-- plan's `models` (`{ id, family, tier, efforts }`, newest of each family
 -- first): nil for the run's own. A family the plan does not offer falls
 -- back on the run's model, and an effort the model does not take on the
 -- model's default (nil).
@@ -24,7 +34,7 @@ function M.model(settings, models)
 		return nil
 	end
 	for _, model in ipairs(models or {}) do
-		if model.family == settings.family then
+		if matches_family(model, settings.family) then
 			local effort = settings.reasoning
 			if effort == "auto" or not table.find(model.efforts or {}, effort) then
 				effort = nil
