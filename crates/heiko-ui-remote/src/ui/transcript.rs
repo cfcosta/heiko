@@ -308,12 +308,20 @@ pub fn item(
         // The model asked and nothing back yet: it reasons.
         let open =
             matches!(run.items.last(), Some(Item::Thinking { secs: None, .. }));
+        // Under words it stands apart; under a row it is the next row.
+        let after_words = run
+            .items
+            .iter()
+            .rev()
+            .map(Kind::of)
+            .find(|kind| *kind != Kind::Gap)
+            == Some(Kind::Words);
         let waiting = ws.reasoning_for(&run.id).filter(|_| !open).map(|waited| {
             on_line(
                 reasoning("", None, Some(waited), Vec::new(), t, compact)
                     .into_any_element(),
                 Some(Point::Filled(t.green)),
-                sp(0.),
+                sp(if after_words { 7. } else { 0. }),
                 t,
                 compact,
             )
@@ -403,8 +411,8 @@ pub fn item(
         .map(|at| Kind::of(&run.items[at]))
         .find(|kind| *kind != Kind::Gap);
     let above = match (before, kind) {
-        (None, _) => edge,
         (_, Kind::Gap) | (Some(Kind::Row), Kind::Row) => sp(0.),
+        (None, _) => edge,
         (Some(Kind::Words), Kind::Words) => sp(4.),
         _ => sp(7.),
     };
@@ -458,7 +466,6 @@ pub fn item(
             .w_full()
             .flex()
             .flex_col()
-            .when(index + 1 == run.items.len(), |item| item.pb(edge))
             .children(drawn)
             .children(fold_row),
         compact,
