@@ -754,6 +754,26 @@ impl Host {
             .map(|(_, provider)| provider.clone())
     }
 
+    /// The signed-in provider that owns `model`, falling back to [`Self::provider`].
+    pub(crate) fn provider_for(
+        &self,
+        model: &str,
+    ) -> Option<Arc<dyn heiko_ui_plugin::provider::Provider>> {
+        let providers = self.providers();
+        if !model.is_empty()
+            && let Some((_, provider)) = providers
+                .iter()
+                .find(|(_, p)| p.llm().is_some() && p.owns_model(model))
+        {
+            return Some(provider.clone());
+        }
+        providers
+            .iter()
+            .find(|(_, provider)| provider.llm().is_some())
+            .or_else(|| providers.first())
+            .map(|(_, provider)| provider.clone())
+    }
+
     /// The model runs use when nothing else is chosen: the one the
     /// person said (`--model`), else the coder's default among the
     /// provider's models.

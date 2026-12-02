@@ -233,7 +233,8 @@ impl ModelReach {
             .as_ref()
             .ok_or("there is no model to ask: the person is signed out")?;
         let named = round.model.as_deref().or(self.named.as_deref());
-        let name = model_named(named, self.fallback.as_deref())
+        let offered = model.models();
+        let name = model_named_in(named, self.fallback.as_deref(), &offered)
             .ok_or("name the model `infer` asks in `uses.model`")?;
         let effort = effort_for(&name, round.effort);
         let settings = heiko_ui_plugin::AskSettings::new(name, effort)
@@ -261,7 +262,8 @@ impl ModelReach {
             .as_ref()
             .ok_or("there is no model to ask: the person is signed out")?;
         let named = request.model.as_deref().or(self.named.as_deref());
-        let name = model_named(named, self.fallback.as_deref())
+        let offered = model.models();
+        let name = model_named_in(named, self.fallback.as_deref(), &offered)
             .ok_or("name the model `infer` asks in `uses.model`")?;
         let effort = effort_for(&name, request.effort);
         let mut settings = heiko_ui_plugin::AskSettings::new(name, effort);
@@ -279,6 +281,47 @@ impl ModelReach {
         let text = crate::infer::answer_text(&answer)?;
         Ok(request.decode_answer(&text)?)
     }
+}
+
+/// Resolves `named` (a model id, semantic tier `"fast"`/`"balanced"`/`"deep"`,
+/// or family name `"luna"`) against live provider-offered `offered` models
+/// first, falling back to [`model_named`] when `offered` is empty.
+pub(crate) fn model_named_in(
+    named: Option<&str>,
+    fallback: Option<&str>,
+    offered: &[heiko_ui_plugin::provider::ModelOption],
+) -> Option<String> {
+    use heiko_ai::model::family_version;
+    use heiko_ui_plugin::provider::ModelTier;
+
+    if offered.is_empty() {
+        return model_named(named, fallback);
+    }
+    let Some(named) = named else {
+        return fallback.map(str::to_owned);
+    };
+    if let Some(exact) = offered.iter().find(|option| option.id == named) {
+        return Some(exact.id.clone());
+    }
+    if let Some(tier) = ModelTier::parse(named)
+        && let Some(by_tier) =
+            offered.iter().find(|option| option.tier == Some(tier))
+    {
+        return Some(by_tier.id.clone());
+    }
+    let tier_alias = match named {
+        "luna" => Some(ModelTier::Fast),
+        "sol" => Some(ModelTier::Balanced),
+        "astra" => Some(ModelTier::Deep),
+        _ => None,
+    };
+    if let Some(by_family) = offered.iter().find(|option| {
+        family_version(&option.id).is_some_and(|(family, _)| family == named)
+            || (tier_alias.is_some() && option.tier == tier_alias)
+    }) {
+        return Some(by_family.id.clone());
+    }
+    model_named(Some(named), fallback)
 }
 
 /// The model `uses.model` names: a model by its id; a semantic tier
@@ -1054,6 +1097,50 @@ mod tests {
         assert!(
             err.contains("output limit") || err.contains("cut off"),
             "expected length-limit refusal, got: {err}"
+        );
+    }
+
+    #[test]
+    fn model_named_in_resolves_tiers_and_aliases_against_non_openai_providers()
+    {
+        use heiko_ui_plugin::provider::{ModelOption, ModelTier};
+
+        let google = vec![
+            ModelOption {
+                id: "gemini-2.5-pro".into(),
+                name: Some("Gemini 2.5 Pro".into()),
+                context: 1_000_000,
+                reasoning: true,
+                efforts: Vec::new(),
+                provider: "heiko-google".into(),
+                provider_label: "Google AI".into(),
+                tier: Some(ModelTier::Balanced),
+            },
+            ModelOption {
+                id: "gemini-2.5-flash".into(),
+                name: Some("Gemini 2.5 Flash".into()),
+                context: 1_000_000,
+                reasoning: true,
+                efforts: Vec::new(),
+                provider: "heiko-google".into(),
+                provider_label: "Google AI".into(),
+                tier: Some(ModelTier::Fast),
+            },
+        ];
+
+        assert_eq!(
+            model_named_in(Some("fast"), Some("gemini-2.5-pro"), &google)
+                .as_deref(),
+            Some("gemini-2.5-flash")
+        );
+        assert_eq!(
+            model_named_in(Some("luna"), Some("gemini-2.5-pro"), &google)
+                .as_deref(),
+            Some("gemini-2.5-flash")
+        );
+        assert_eq!(
+            model_named_in(Some("gemini-2.5-pro"), None, &google).as_deref(),
+            Some("gemini-2.5-pro")
         );
     }
 }

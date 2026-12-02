@@ -1358,6 +1358,18 @@ pub fn models_value(
     )
 }
 
+/// Converts provider-supplied [`ModelOption`]s into `ctx.models`, falling back
+/// to the static [`plan_models`] table when `options` is empty.
+pub fn models_value_or_plan(
+    options: &[heiko_ui_plugin::provider::ModelOption],
+) -> Value {
+    if options.is_empty() {
+        plan_models()
+    } else {
+        models_value(options)
+    }
+}
+
 /// How long `rewrite_context` may run when it reaches the model or the decider.
 pub const REWRITE_LIMIT: Duration = Duration::from_secs(600);
 

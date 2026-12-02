@@ -162,12 +162,18 @@ impl Host {
         generation: u64,
         policy: IdlePolicy,
     ) -> Option<CacheLapse> {
-        let worth = {
+        let (model_id, worth) = {
             let idle = self.idle.lock().expect("not poisoned");
             let entry = idle.get(run)?;
-            let window = find(&entry.request.as_ref()?.model)?.context_window;
-            entry.generation == generation
-                && policy.worth_compacting(entry.tokens, window)
+            let model_id = entry.request.as_ref()?.model.clone();
+            let window = self
+                .models()
+                .find(&model_id)
+                .map(|m| m.context)
+                .or_else(|| find(&model_id).map(|m| m.context_window))?;
+            let worth = entry.generation == generation
+                && policy.worth_compacting(entry.tokens, window);
+            (model_id, worth)
         };
         if !worth
             || self.is_running(run)
@@ -175,7 +181,7 @@ impl Host {
         {
             return None;
         }
-        self.provider()?.cache_lapse(&run.0).await
+        self.provider_for(&model_id)?.cache_lapse(&run.0).await
     }
 
     /// Compacts `run`, an idle chat, in its own conversation, sent as its

@@ -76,6 +76,7 @@ type Reach = Arc<dyn Fn() -> Option<Arc<dyn Llm>> + Send + Sync>;
 #[derive(Clone)]
 pub struct Model {
     reach: Reach,
+    offered: Arc<dyn Fn() -> Vec<crate::provider::ModelOption> + Send + Sync>,
     store: Store,
     retry: RetryPolicy,
 }
@@ -89,9 +90,24 @@ impl Model {
     ) -> Self {
         Self {
             reach: Arc::new(reach),
+            offered: Arc::new(Vec::new),
             store,
             retry: RetryPolicy::default(),
         }
+    }
+
+    /// Supplies the live list of models offered across all signed-in
+    /// providers so plugins can resolve semantic tiers (`fast`/`balanced`/`deep`)
+    /// against non-OpenAI subscriptions as well.
+    pub fn with_models(
+        mut self,
+        offered: impl Fn() -> Vec<crate::provider::ModelOption>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.offered = Arc::new(offered);
+        self
     }
 
     /// Retries failed requests under `retry` instead of the default.
@@ -103,6 +119,11 @@ impl Model {
     /// Whether there is a model to ask now.
     pub fn signed_in(&self) -> bool {
         (self.reach)().is_some()
+    }
+
+    /// Models currently offered by all signed-in providers.
+    pub fn models(&self) -> Vec<crate::provider::ModelOption> {
+        (self.offered)()
     }
 
     /// The model as `plugin` asks it.
@@ -135,6 +156,11 @@ impl PluginModel {
     /// The plugin it asks for.
     pub fn plugin(&self) -> &str {
         &self.plugin
+    }
+
+    /// Models currently offered by all signed-in providers.
+    pub fn models(&self) -> Vec<crate::provider::ModelOption> {
+        self.model.models()
     }
 
     /// Asks the model once: a session of its own, offering `tools`,

@@ -72,6 +72,7 @@ impl Host {
     fn plugin_model(&self) -> heiko_ui_plugin::Model {
         let (slots, over) =
             (Arc::downgrade(&self.slots), self.provider_override.clone());
+        let (models_slots, models_over) = (slots.clone(), over.clone());
         heiko_ui_plugin::Model::new(
             move || {
                 if let Some(provider) = over.get().cloned() {
@@ -91,6 +92,32 @@ impl Host {
             },
             self.store.clone(),
         )
+        .with_models(move || {
+            if let Some(provider) = models_over.get().cloned() {
+                return provider.models();
+            }
+            let Some(slots) = models_slots.upgrade() else {
+                return Vec::new();
+            };
+            let providers = slots
+                .lock()
+                .expect("not poisoned")
+                .all(&heiko_ui_plugin::provider::PROVIDER);
+            let mut out = Vec::new();
+            for (id, provider) in providers {
+                let label = provider.label().unwrap_or_default();
+                for mut option in provider.models() {
+                    if option.provider.is_empty() {
+                        option.provider = id.clone();
+                    }
+                    if option.provider_label.is_empty() {
+                        option.provider_label = label.clone();
+                    }
+                    out.push(option);
+                }
+            }
+            out
+        })
     }
 
     /// What every plugin reaches of this host now.
