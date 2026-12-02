@@ -209,6 +209,38 @@ impl Fills {
             .downcast_ref::<Arc<T>>()
             .cloned()
     }
+
+    /// Every plugin filling `slot`, in priority order: the person's pick
+    /// first (when present), then the remaining candidates in `slot`'s
+    /// declared order.
+    pub fn all<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        slot: &Slot<T>,
+    ) -> Vec<(String, Arc<T>)> {
+        let Some(entries) = self.candidates.get(slot.name) else {
+            return Vec::new();
+        };
+        let mut names = self.candidates(slot.name);
+        if let Some(pick) = self.picks.get(slot.name)
+            && let Some(pos) = names.iter().position(|n| n == pick)
+            && pos > 0
+        {
+            let chosen = names.remove(pos);
+            names.insert(0, chosen);
+        }
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let filler = entries
+                    .iter()
+                    .find(|candidate| candidate.plugin == name)?
+                    .filler
+                    .downcast_ref::<Arc<T>>()?
+                    .clone();
+                Some((name, filler))
+            })
+            .collect()
+    }
 }
 
 impl std::fmt::Debug for Fills {
@@ -265,6 +297,12 @@ mod tests {
             );
             fills.pick(NAMED.name(), Some("third"));
             assert_eq!(fills.get(&NAMED).unwrap().name(), "third");
+            let all: Vec<&str> = fills
+                .all(&NAMED)
+                .into_iter()
+                .map(|(name, _)| Box::leak(name.into_boxed_str()) as &str)
+                .collect();
+            assert_eq!(all, ["third", "second", "first"]);
             fills.pick(NAMED.name(), Some("nobody"));
             assert_eq!(fills.get(&NAMED).unwrap().name(), "second");
         }

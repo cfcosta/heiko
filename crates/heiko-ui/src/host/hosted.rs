@@ -74,14 +74,20 @@ impl Host {
             (Arc::downgrade(&self.slots), self.provider_override.clone());
         heiko_ui_plugin::Model::new(
             move || {
-                let provider = over.get().cloned().or_else(|| {
-                    slots
-                        .upgrade()?
-                        .lock()
-                        .expect("not poisoned")
-                        .get(&heiko_ui_plugin::provider::PROVIDER)
-                })?;
-                provider.llm()
+                if let Some(provider) = over.get().cloned() {
+                    return provider.llm();
+                }
+                let slots = slots.upgrade()?;
+                let any_signed_in = slots
+                    .lock()
+                    .expect("not poisoned")
+                    .all(&heiko_ui_plugin::provider::PROVIDER)
+                    .into_iter()
+                    .any(|(_, provider)| provider.llm().is_some());
+                any_signed_in.then(|| {
+                    Arc::new(heiko_ui_plugin::provider::ProviderLlm::new(slots))
+                        as Arc<dyn heiko_ai::llm::Llm>
+                })
             },
             self.store.clone(),
         )

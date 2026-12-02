@@ -3217,5 +3217,8 @@ fn offered(id: &str) -> heiko_ui_plugin::provider::ModelOption {
         context: model.context_window,
         reasoning: model.reasoning,
         efforts: model.efforts.clone(),
+        provider: String::new(),
+        provider_label: String::new(),
+        tier: None,
     }
 }

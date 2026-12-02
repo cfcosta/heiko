@@ -1166,7 +1166,9 @@ fn ready(
         .access
         .signed_in
         .then(|| models.default_for("coder").model);
-    let on_plan = model.is_some();
+    let model_plan = model
+        .as_deref()
+        .map(|id| models.provider_label_for(id).to_owned());
     let composer = div()
         .w_full()
         .flex()
@@ -1194,15 +1196,13 @@ fn ready(
                     Type::CAPTION,
                     t.text_soft,
                 ))
-                .when(on_plan, |row| {
-                    // What runs use, as the provider says it.
+                .when_some(model_plan, |row, plan| {
+                    // What runs use, as the model's provider says it.
                     row.child(
-                        div().typeset(Type::CAPTION).text_color(t.green).child(
-                            format!(
-                                "on your {}",
-                                ws.catalog().models.access.label
-                            ),
-                        ),
+                        div()
+                            .typeset(Type::CAPTION)
+                            .text_color(t.green)
+                            .child(format!("on your {plan}")),
                     )
                 })
                 .child(div().flex_1())

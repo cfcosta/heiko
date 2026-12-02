@@ -729,16 +729,29 @@ impl Host {
         self
     }
 
-    /// What fills `heiko.provider` now, or a test's in its place.
+    /// Every plugin filling `heiko.provider` now (or a test's override alone).
+    pub(crate) fn providers(
+        &self,
+    ) -> Vec<(String, Arc<dyn heiko_ui_plugin::provider::Provider>)> {
+        if let Some(over) = self.provider_override.get().cloned() {
+            return vec![("override".to_owned(), over)];
+        }
+        self.slots
+            .lock()
+            .expect("not poisoned")
+            .all(&heiko_ui_plugin::provider::PROVIDER)
+    }
+
+    /// The primary provider: first signed-in provider, else first registered.
     pub(crate) fn provider(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::provider::Provider>> {
-        self.provider_override.get().cloned().or_else(|| {
-            self.slots
-                .lock()
-                .expect("not poisoned")
-                .get(&heiko_ui_plugin::provider::PROVIDER)
-        })
+        let providers = self.providers();
+        providers
+            .iter()
+            .find(|(_, provider)| provider.llm().is_some())
+            .or_else(|| providers.first())
+            .map(|(_, provider)| provider.clone())
     }
 
     /// The model runs use when nothing else is chosen: the one the
@@ -1089,8 +1102,8 @@ impl Host {
     ) -> anyhow::Result<(Agent, String)> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
-                "heiko has no ChatGPT plan to run on. Sign in with ChatGPT and \
-                 enable plan use on the Models screen."
+                "heiko has no model plan to run on. Sign in to a provider on \
+                 the Models screen and try again."
             );
         }
         let kind = if main {
@@ -2390,6 +2403,9 @@ mod tests {
                         ReasoningEffort::High,
                         ReasoningEffort::Xhigh,
                     ],
+                    provider: String::new(),
+                    provider_label: String::new(),
+                    tier: None,
                 },
                 heiko_ui_remote::models::ModelOption {
                     id: "model-mid".into(),
@@ -2401,6 +2417,9 @@ mod tests {
                         ReasoningEffort::Medium,
                         ReasoningEffort::High,
                     ],
+                    provider: String::new(),
+                    provider_label: String::new(),
+                    tier: None,
                 },
                 heiko_ui_remote::models::ModelOption {
                     id: "model-flat".into(),
@@ -2408,6 +2427,9 @@ mod tests {
                     context: 128_000,
                     reasoning: false,
                     efforts: Vec::new(),
+                    provider: String::new(),
+                    provider_label: String::new(),
+                    tier: None,
                 },
             ],
             ..Models::default()

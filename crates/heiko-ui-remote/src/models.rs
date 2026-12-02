@@ -177,14 +177,28 @@ impl ModelSettings {
     }
 }
 
+/// Status of one registered model provider subscription.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderAccess {
+    /// Plugin id of the provider (e.g. `heiko-chatgpt`, `heiko-google`).
+    pub id: String,
+    /// Human-readable plan label (e.g. `ChatGPT plan`, `Google AI`).
+    pub label: String,
+    /// Whether this provider currently has an active sign-in.
+    pub signed_in: bool,
+}
+
 /// How the host reaches models, for the picker's footer: what fills
 /// `heiko.provider` says (ADR 0045).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessInfo {
-    /// What runs use: `ChatGPT plan`, or `signed out`.
+    /// What runs use: `ChatGPT plan`, `ChatGPT plan + Google AI`, or `signed out`.
     pub label: String,
-    /// Runs have a model to run on.
+    /// Runs have at least one model provider to run on.
     pub signed_in: bool,
+    /// Per-provider status for multi-subscription setups.
+    #[serde(default)]
+    pub providers: Vec<ProviderAccess>,
 }
 
 /// Everything about models the interface shows.
@@ -200,6 +214,14 @@ pub struct Models {
 impl Models {
     pub fn find(&self, id: &str) -> Option<&ModelOption> {
         self.options.iter().find(|option| option.id == id)
+    }
+
+    /// Human-readable plan label for `model_id`, falling back to `access.label`.
+    pub fn provider_label_for(&self, model_id: &str) -> &str {
+        self.find(model_id)
+            .map(|option| option.provider_label.as_str())
+            .filter(|label| !label.is_empty())
+            .unwrap_or(&self.access.label)
     }
 
     /// The efforts `model` takes, as the provider offers it; every one
@@ -401,6 +423,9 @@ mod tests {
             context: 1_050_000,
             reasoning: true,
             efforts: vec![ReasoningEffort::Low, ReasoningEffort::High],
+            provider: String::new(),
+            provider_label: String::new(),
+            tier: None,
         }
     }
 
@@ -415,6 +440,9 @@ mod tests {
                 context: model.context_window,
                 reasoning: model.reasoning,
                 efforts: model.efforts.clone(),
+                provider: String::new(),
+                provider_label: String::new(),
+                tier: None,
             })
             .collect()
     }

@@ -6,37 +6,71 @@
 use super::*;
 
 impl Host {
-    /// Why the provider last stopped a run, in its words, while runs use
+    /// Why a provider last stopped a run, in its words, while runs use
     /// it: a usage limit, a sign-in it no longer takes, a restriction.
     pub fn stopped(&self) -> Option<heiko_ui_plugin::provider::Stopped> {
-        self.provider()?.stopped()
+        self.providers()
+            .into_iter()
+            .find_map(|(_, provider)| provider.stopped())
     }
 
     pub(super) fn access_label(&self) -> String {
-        self.provider()
-            .and_then(|provider| provider.label())
-            .unwrap_or_else(|| "signed out".to_owned())
+        let labels: Vec<String> = self
+            .providers()
+            .into_iter()
+            .filter_map(|(_, provider)| provider.label())
+            .collect();
+        if labels.is_empty() {
+            "signed out".to_owned()
+        } else {
+            labels.join(" + ")
+        }
     }
 
-    /// The models the picker offers, with what this sign-in can run, and
+    /// The models the picker offers across every signed-in provider, and
     /// the user's choices.
     pub fn models(&self) -> Models {
-        let provider = self.provider();
-        let label = provider
-            .as_ref()
-            .and_then(|provider| provider.label())
-            .unwrap_or_else(|| "signed out".to_owned());
-        let signed_in = provider
-            .as_ref()
-            .is_some_and(|provider| provider.llm().is_some());
+        let all = self.providers();
+        let mut options = Vec::new();
+        let mut providers = Vec::new();
+        let mut signed_in_labels = Vec::new();
+        let mut any_signed_in = false;
+        for (id, provider) in all {
+            let signed_in = provider.llm().is_some();
+            let label =
+                provider.label().unwrap_or_else(|| "signed out".to_owned());
+            if signed_in {
+                any_signed_in = true;
+                signed_in_labels.push(label.clone());
+            }
+            for mut option in provider.models() {
+                if option.provider.is_empty() {
+                    option.provider = id.clone();
+                }
+                if option.provider_label.is_empty() {
+                    option.provider_label = label.clone();
+                }
+                options.push(option);
+            }
+            providers.push(heiko_ui_remote::models::ProviderAccess {
+                id,
+                label,
+                signed_in,
+            });
+        }
+        let label = if signed_in_labels.is_empty() {
+            "signed out".to_owned()
+        } else {
+            signed_in_labels.join(" + ")
+        };
         Models {
-            // The provider's models, while there is one to run on.
-            options: provider
-                .as_ref()
-                .map(|provider| provider.models())
-                .unwrap_or_default(),
+            options,
             settings: self.settings.lock().expect("not poisoned").clone(),
-            access: AccessInfo { label, signed_in },
+            access: AccessInfo {
+                label,
+                signed_in: any_signed_in,
+                providers,
+            },
             agents: vec![(
                 "coder".into(),
                 "Runs you start from the composer.".into(),

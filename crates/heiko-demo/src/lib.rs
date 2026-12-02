@@ -1668,6 +1668,11 @@ pub fn models() -> heiko_ui_remote::models::Models {
         access: AccessInfo {
             label: "ChatGPT plan".into(),
             signed_in: true,
+            providers: vec![heiko_ui_remote::models::ProviderAccess {
+                id: heiko_chatgpt::NAME.into(),
+                label: "ChatGPT plan".into(),
+                signed_in: true,
+            }],
         },
         agents: vec![(
             "coder".into(),
