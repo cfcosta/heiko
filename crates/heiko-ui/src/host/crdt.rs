@@ -27,7 +27,11 @@ fn merge_incoming(
 ) -> ClassAState {
     match incoming {
         Some((stamp, Some(delta))) => {
-            persisted.hlc.receive(stamp, now_nanos());
+            let now = now_nanos();
+            persisted.hlc.receive(stamp, now);
+            if let Some(max) = delta.max_hlc() {
+                persisted.hlc.receive(max, now);
+            }
             persisted.state.join(delta.clone());
             delta
         }
@@ -57,13 +61,32 @@ impl Host {
         let path = Self::crdt_path(config);
         match tokio::fs::read(&path).await {
             Ok(bytes) => match canonical::decode::<PersistedClassA>(&bytes) {
-                Ok(persisted) => persisted,
+                Ok(persisted)
+                    if persisted.version
+                        == heiko_ui_remote::class_a::FORMAT_VERSION =>
+                {
+                    persisted
+                }
+                Ok(persisted) => {
+                    let error = format!(
+                        "unsupported crdt.cbor format version {}",
+                        persisted.version
+                    );
+                    heiko_ai::files::backup_corrupt_async(&path, &error).await;
+                    PersistedClassA::new(ReplicaId::random())
+                }
                 Err(error) => {
                     heiko_ai::files::backup_corrupt_async(&path, &error).await;
                     PersistedClassA::new(ReplicaId::random())
                 }
             },
-            Err(_) => PersistedClassA::new(ReplicaId::random()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                PersistedClassA::new(ReplicaId::random())
+            }
+            Err(error) => {
+                eprintln!("heiko-ui: cannot read {}: {error}", path.display());
+                PersistedClassA::new(ReplicaId::random())
+            }
         }
     }
 
@@ -84,7 +107,7 @@ impl Host {
             .save(
                 || self.crdt.lock().expect("not poisoned").clone(),
                 async move |persisted| {
-                    let bytes = canonical::encode(&persisted)?;
+                    let bytes = canonical::encode_wire(&persisted)?;
                     super::write_atomic(&path, &bytes).await
                 },
             )
@@ -297,7 +320,7 @@ impl Host {
             ..ClassAState::default()
         };
         delta.join(winner);
-        let won = prev_stamp.is_none() || new_stamp != prev_stamp;
+        let won = new_stamp.is_some() && new_stamp != prev_stamp;
         (won, delta)
     }
 
@@ -339,6 +362,17 @@ impl Host {
             {
                 let mut ui = self.ui_state.lock().expect("not poisoned");
                 joined.project_ui(&mut ui);
+            }
+            {
+                let mut slots = self.slots.lock().expect("not poisoned");
+                for ((plugin, key), value) in joined.ui.iter() {
+                    if plugin == heiko_ui_plugin::slots::PICKS {
+                        slots.pick(
+                            key,
+                            value.as_ref().and_then(serde_json::Value::as_str),
+                        );
+                    }
+                }
             }
             {
                 let mut settings = self.settings.lock().expect("not poisoned");

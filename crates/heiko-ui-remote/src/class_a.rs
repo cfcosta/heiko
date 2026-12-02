@@ -383,7 +383,7 @@ impl JoinSemilattice for ClassAState {
     }
 }
 
-const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 1;
 
 fn format_version() -> u32 {
     FORMAT_VERSION
