@@ -506,7 +506,7 @@ local plugin = heiko.plugin({
 	tools = {
 		memory_write = {
 			kind = "change",
-			description = "Save one idea to long-term memory, for later runs on this repository: a decision and why, a convention, a command, a gotcha (symptom, cause, fix), a case (how to do a task that comes again), or a preference the user stated. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, or what git log already records.",
+			description = "Save one durable, non-obvious idea to long-term memory for later runs on this repository: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -576,7 +576,7 @@ local plugin = heiko.plugin({
 		},
 		memory_link = {
 			kind = "change",
-			description = "Link two memory notes, typed: relates, refines, supersedes, contradicts or derived_from; or tie a note to a file, crate or symbol with about (the note is then flagged when that file changes). Links are how later searches reach a note that shares none of the query's words.",
+			description = "Link two memory notes, typed: relates, refines, supersedes, contradicts or derived_from; or tie a note to a repository file path with about (the note is then flagged when that file changes; never use about for note ids). Links are how later searches reach a note that shares none of the query's words.",
 			parameters = {
 				type = "object",
 				properties = {
