@@ -82,14 +82,16 @@ pub const MIN_POLL_MS: u64 = 5_000;
 pub const MAX_POLL_MS: u64 = 300_000;
 
 const EXEC_DESCRIPTION: &str = "Run a shell command in the working \
-directory, on a terminal. Waits up to `yield_time_ms` for it to end and \
-returns its output and exit code. A command still running then is kept \
-going in the background: the result says `process <id> is still running`, \
-and `write_stdin` with that id reads more of its output, or sends it \
-input. Output is cut to the last 2000 lines or 50KB per call. Set `tty` \
-to true for a command that reads input; otherwise its stdin is closed. Set \
-`notify` to true on a long command (a build, a test run) to be told when it \
-ends instead of polling.";
+directory, on a terminal. Waits up to `yield_time_ms` (default 10000ms; \
+leave it out for normal commands instead of passing short 1s yields) for \
+it to end and returns its output and exit code. A command still running \
+then is kept going in the background: the result says `process <id> is \
+still running`, and `write_stdin` with that id reads more of its output, \
+or sends it input. Output is cut to the last 2000 lines or 50KB per call. \
+Set `tty` to true for a command that reads input; otherwise its stdin is \
+closed. Set `notify` to true on a long command (a build, a test run, a CI \
+watch) to be told when it ends — do not run tight manual polling loops \
+while waiting on it.";
 
 const WRITE_DESCRIPTION: &str = "Send input to a process `exec_command` \
 left running, or read its new output. `chars` is written to its terminal \
