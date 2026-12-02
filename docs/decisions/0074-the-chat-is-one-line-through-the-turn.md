@@ -64,7 +64,7 @@ follow one another touch; there is no head over them.
 
 A stretch of calls has no head line: no step of the plan, no count, no
 check square. `Step::heading` and a Luau call's `heading` are removed.
-The plan is what its tool shows: a call like any other.
+The plan is what `heiko-todo` shows over the composer.
 
 A stretch of more than four calls, once something follows it and none
 of its calls is still going, shows its first three calls and one row

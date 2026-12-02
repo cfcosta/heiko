@@ -2150,8 +2150,7 @@ fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
             "4 items (1 done, 1 in progress)",
         ),
     ];
-    // The steps come first: the calls after them stand under the step
-    // in progress (ADR 0073).
+    // The steps come first, then the calls made for them.
     for n in [2, 0, 1] {
         let (tool, args, text) = calls[n].clone();
         let call = format!("call_todo_{}", n + 1);

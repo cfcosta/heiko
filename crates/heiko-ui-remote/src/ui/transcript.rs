@@ -466,7 +466,7 @@ pub fn item(
     .into_any_element()
 }
 
-/// `content` in the chat's column (ADR 0073).
+/// `content` in the chat's column.
 fn column(content: Div, compact: bool) -> Div {
     super::chat_column(compact).child(
         content.when(!compact, |content| content.max_w(super::CHAT_COLUMN)),

@@ -32,19 +32,6 @@ pub struct Step {
     /// The call has no line: only its body shows, a note in its place,
     /// or nothing.
     pub lineless: bool,
-    /// The step of the plan that starts with this call (ADR 0073): the
-    /// calls from here to the next heading stand under it.
-    pub heading: Option<Heading>,
-}
-
-/// A step of the run's plan, as the head of the calls made for it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Heading {
-    /// The step's own words.
-    pub text: String,
-    /// Whether the step is done now.
-    pub done: bool,
 }
 
 /// One part of a receipt.
@@ -620,10 +607,6 @@ mod tests {
             action: None,
             kind: Some(heiko_ui_data::theme::ToolKind::Search),
             lineless: false,
-            heading: Some(Heading {
-                text: "Add the tests".into(),
-                done: true,
-            }),
         };
         let json = serde_json::to_value(&step).unwrap();
         assert_eq!(serde_json::from_value::<Step>(json).unwrap(), step);
