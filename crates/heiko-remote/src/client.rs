@@ -217,29 +217,30 @@ async fn open(
     fingerprint: Fingerprint,
     hello: &Hello,
 ) -> Result<(Connection, Option<String>), ClientError> {
+    timeout(CONNECT, open_inner(address, fingerprint, hello))
+        .await
+        .map_err(|_| ClientError::Timeout {
+            address: address.clone(),
+        })?
+}
+
+async fn open_inner(
+    address: &Address,
+    fingerprint: Fingerprint,
+    hello: &Hello,
+) -> Result<(Connection, Option<String>), ClientError> {
     let stream = tls(address, &Pinned::expecting(fingerprint)).await?;
-    let (socket, _) = timeout(
-        CONNECT,
-        client_async_with_config(
-            format!("wss://{SERVER_NAME}/"),
-            stream,
-            Some(ws_config()),
-        ),
+    let (socket, _) = client_async_with_config(
+        format!("wss://{SERVER_NAME}/"),
+        stream,
+        Some(ws_config()),
     )
-    .await
-    .map_err(|_| ClientError::Timeout {
-        address: address.clone(),
-    })??;
+    .await?;
     let (mut sink, mut stream) = socket.split();
     sink.send(Message::Binary(wire::encode(hello)?.into()))
         .await?;
     let answer = loop {
-        let frame = timeout(CONNECT, stream.next()).await.map_err(|_| {
-            ClientError::Timeout {
-                address: address.clone(),
-            }
-        })?;
-        match frame {
+        match stream.next().await {
             Some(Ok(Message::Binary(bytes))) => {
                 break wire::decode::<Answer>(&bytes)?;
             }
@@ -253,6 +254,7 @@ async fn open(
     let (host_id, host, device, token, feed, resumed, executed) = match answer {
         Answer::Refused { reason } => return Err(reason.into()),
         Answer::Welcome {
+            version,
             host_id,
             host,
             device,
@@ -260,8 +262,14 @@ async fn open(
             feed,
             resumed,
             executed,
-            ..
-        } => (host_id, host, device, token, feed, resumed, executed),
+        } => {
+            if version != VERSION {
+                return Err(ClientError::Refused(Refusal::Version {
+                    speaks: version,
+                }));
+            }
+            (host_id, host, device, token, feed, resumed, executed)
+        }
     };
     let (sender, outgoing) = mpsc::unbounded_channel();
     tokio::spawn(write(sink, outgoing));
@@ -279,6 +287,8 @@ async fn open(
     Ok((connection, token))
 }
 
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Sends what the app gives it, until the app or the socket closes.
 async fn write(
     mut sink: SplitSink<Socket, Message>,
@@ -292,11 +302,15 @@ async fn write(
                 return;
             }
         };
-        if sink.send(Message::Binary(frame.into())).await.is_err() {
+        if !matches!(
+            timeout(WRITE_TIMEOUT, sink.send(Message::Binary(frame.into())))
+                .await,
+            Ok(Ok(()))
+        ) {
             return;
         }
     }
-    let _ = sink.send(Message::Close(None)).await;
+    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
 }
 
 /// A connection to a computer.
