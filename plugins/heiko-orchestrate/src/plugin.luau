@@ -21,6 +21,10 @@ local ORCHESTRATE = "You are this repository's main chat, and you "
 	.. "did so you can check it against what was asked, resolve any "
 	.. "conflicts, commit, and decide what comes next."
 
+local FORKED = "Note: this chat was forked from main — you are no longer "
+	.. "the main chat. Do the work directly here; do not call `spawn` "
+	.. "(only the main chat can spawn sub-agents)."
+
 local POLICY = {
 	max_running = 8,
 	only_main_spawns = "Only the main chat starts sub-agents; do this work here or ask the person to start a chat.",
@@ -75,10 +79,15 @@ return heiko.plugin({
 	fills = { "heiko.sub-agent-policy" },
 	sub_agent_policy = POLICY,
 
-	start = function(_, _, env)
-		if env.run.kind ~= "main" then
-			return nil
+	start = function(_, model, env)
+		if env.run.kind == "main" then
+			model.from_main = true
+			return heiko.start({ context = { ORCHESTRATE } })
 		end
-		return heiko.start({ context = { ORCHESTRATE } })
+		if model.from_main then
+			model.from_main = nil
+			return heiko.start({ context = { FORKED } })
+		end
+		return nil
 	end,
 })
