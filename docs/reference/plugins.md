@@ -600,23 +600,33 @@ heiko-luau-plugins the plugins repository.
   over the offset, a click carrying out its action with its arguments
   and the choice's `value` (`ui.segments(choices, picked, action,
   args)`, a choice a string or `{ label, value }`).
-  A tool call is a step on the spine (ADR 0060, ADR 0064): the tool's
+  A tool call is a line of the chat (ADR 0064, ADR 0073): the tool's
   plugin gives a `Step` (`points::CARD`, a Luau tool's `step`) with its
   `subject`, its `receipt` (counts, a diff's `+N −M`, stamps or a
   measure) and its `body`: one of the forms the host draws, folds and
   cuts short with `+ N more` (`Code`, `Matches`, `Diff`, `Names`,
   `Output`, `Record`), or a `Tree` the plugin draws itself for a body
-  the person works in. The host draws the verb, the square, the
-  number and the folding. A Luau plugin's view lays the same fields
-  over a call's step, live, with `calls[call_id] = { subject, receipt,
-  action, waits, line }` (`heiko-todo`'s receipt that says an issue was
-  undone, and its undo on the issue's last call), and draws `badge`
-  beside any call's line and `body` under it. `line = false` takes the
-  line away: only the `body` shows, a note in the call's place, and
-  with no `body` the call draws nothing at all, nor does reasoning
-  without words right before it (`heiko-todo`'s calls that set a run's
-  steps, which show over the composer instead). A call that was
-  refused, flagged, dropped or given a badge keeps its line. A
+  the person works in. The host draws the tool's name, the subject and
+  the folding. Of the receipt the line shows a diff's size and a stamp
+  in a warning or danger tone; counts, measures and stamps that say all
+  is well are not drawn there. A Luau plugin's view lays the same
+  fields over a call's step, live, with `calls[call_id] = { subject,
+  receipt, action, waits, line, heading }` (`heiko-todo`'s receipt that
+  says an issue was undone, and its undo on the issue's last call), and
+  draws `badge` beside any call's line and `body` under it. `line =
+  false` takes the line away: only the `body` shows, a note in the
+  call's place, and with no `body` the call draws nothing at all, nor
+  does reasoning without words right before it. `heading = { text,
+  done }` makes the call the start of a step of the run's plan: the
+  calls from it to the next heading, or the person's next message, are
+  listed under the step's words and its check square, and a heading
+  with no words ends the plan (`heiko-todo`'s calls that set a run's
+  steps). A view's `notes[key]` is what the plugin says in the chat
+  where the run was when the key first appeared: `{ text, tone, body,
+  actions }` is drawn as one dim line of words, in its tone when it
+  warns or failed, which opens on its `body` and then its `actions`; a
+  note that is a tree is drawn in a card, as before ADR 0073. A call
+  that was refused, flagged, dropped or given a badge keeps its line. A
   button, a switch, an input's Enter or a key in one of its trees
   names one of the plugin's actions, which the interface hands to
   `UiPlugin::on_action` with its arguments and a `ViewCx` made again

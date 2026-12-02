@@ -152,9 +152,16 @@ are measured again.
 
 ## Steps
 
+All done on 2026-12-02.
+
 1. The host's own drawing: sizes, the column, a call's line, a
    stretch's head, the list told of height changes.
 2. The heading: `Step::heading`, the Luau overlay, heiko-todo.
 3. Notes as lines: the contract, the host's own items, and the built-in
    plugins.
 4. The phone, the demo, the screenshots and the reference pages.
+
+Left for later: the cards after a chat's last item (a landing, the
+queue, conflicts on main, a push, an interrupted run) keep their rules
+and titles, and a note's open state is still kept by its place in the
+chat, not by what it is.
