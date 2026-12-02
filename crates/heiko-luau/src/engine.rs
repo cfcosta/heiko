@@ -2269,8 +2269,9 @@ async fn run_parallel(
     .await?))
 }
 
-/// Maps a dense, marked array with at most `concurrency` running callbacks.
-/// Each callback thread is created only when its buffered future is polled.
+/// Maps a dense array (plain Luau list or marked `array(...)`) with at
+/// most `concurrency` running callbacks. Each callback thread is created
+/// only when its buffered future is polled.
 async fn run_map(
     lua: &Lua,
     state: &Arc<State>,
@@ -2280,11 +2281,10 @@ async fn run_map(
     let Some(LuaValue::Table(items)) = args.next() else {
         return Ok(Err("map: items must be an array".into()));
     };
-    if !items
-        .metatable()
-        .is_some_and(|meta| meta == lua.array_metatable())
+    if let Some(meta) = items.metatable()
+        && meta != lua.array_metatable()
     {
-        return Ok(Err("map: items must be a marked array".into()));
+        return Ok(Err("map: items must be a plain or marked array".into()));
     }
     let Some(LuaValue::Function(callback)) = args.next() else {
         return Ok(Err("map: fn must be a function".into()));

@@ -168,11 +168,72 @@ async fn empty_array_round_trips_and_callback_values_are_explicit() {
 }
 
 #[tokio::test]
+async fn accepts_plain_luau_lists_and_empty_tables() {
+    let host = host();
+    let outcome = script(
+        &host,
+        r#"local a = map({ 10, 20, 30 }, function(x, i) return x + i end)
+           local b = map({}, function(x) return x end)
+           return { a = a, b = b }"#,
+    )
+    .await;
+    assert_eq!(outcome.failure, None);
+    let value: Value = serde_json::from_str(&texts(&outcome)[0]).unwrap();
+    assert_eq!(
+        value,
+        json!({
+            "a": [
+                {"ok": true, "value": 11},
+                {"ok": true, "value": 22},
+                {"ok": true, "value": 33},
+            ],
+            "b": []
+        })
+    );
+}
+
+/// Property: `map` on a plain Luau list produces the exact same ordered
+/// result as `map` on `array(...)` for any list of integers and concurrency.
+#[hegel::test(test_cases = 30)]
+fn map_matches_between_plain_list_and_marked_array(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    let nums: Vec<i64> = tc.draw(
+        gs::vecs(gs::integers::<i64>().min_value(-50).max_value(50))
+            .max_size(12),
+    );
+    let concurrency = tc.draw(gs::integers::<u8>().min_value(1).max_value(8));
+    let literal = nums
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let code = format!(
+        r#"local plain = map({{ {literal} }}, function(x, i) return x * 2 + i end, {concurrency})
+           local marked = map(array({{ {literal} }}), function(x, i) return x * 2 + i end, {concurrency})
+           return {{ plain = plain, marked = marked }}"#
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let outcome = rt.block_on(script(&host(), &code));
+    assert_eq!(outcome.failure, None);
+    let v: Value = serde_json::from_str(&texts(&outcome)[0]).unwrap();
+    assert_eq!(v["plain"], v["marked"]);
+}
+
+#[tokio::test]
 async fn rejects_invalid_collection_and_concurrency_before_calls() {
     let host = host();
     for (code, expected) in [
-        ("map({}, function() end)", "marked array"),
+        (
+            "map(setmetatable({1}, {}), function() end)",
+            "plain or marked array",
+        ),
         ("map(3, function() end)", "must be an array"),
+        ("map({1, [3] = 3}, function() end)", "dense array"),
+        ("map({1, named = 2}, function() end)", "dense array"),
         ("map(array({1, [3] = 3}), function() end)", "dense array"),
         ("map(array({1, named = 2}), function() end)", "dense array"),
         ("map(array({1}), 3)", "fn must be a function"),
