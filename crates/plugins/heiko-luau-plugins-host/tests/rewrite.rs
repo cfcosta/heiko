@@ -300,3 +300,53 @@ fn the_last_message_and_its_call_are_never_dropped_or_rewritten() {
         json!({ "keep": [1, 2], "texts": [{ "index": 3, "text": "cut" }] });
     assert_eq!(rebuild(&transcript, &cut, "p", 0).unwrap(), None);
 }
+
+/// `transcript_slice` returns the exact 1-based slice of `summary`,
+/// preserving each message's original 1-based `index`.
+#[test]
+fn transcript_slice_preserves_original_indices() {
+    use heiko_luau_plugins_host::rewrite::transcript_slice;
+
+    let messages = vec![user("one"), user("two"), user("three"), user("four")];
+    let head = transcript_slice(&messages, Some(1), Some(1));
+    assert_eq!(head.as_array().unwrap().len(), 1);
+    assert_eq!(head[0]["index"], 1);
+    assert_eq!(head[0]["text"], "one");
+
+    let tail = transcript_slice(&messages, Some(3), None);
+    assert_eq!(tail.as_array().unwrap().len(), 2);
+    assert_eq!(tail[0]["index"], 3);
+    assert_eq!(tail[0]["text"], "three");
+    assert_eq!(tail[1]["index"], 4);
+    assert_eq!(tail[1]["text"], "four");
+
+    let past = transcript_slice(&messages, Some(99), Some(5));
+    assert_eq!(past.as_array().unwrap().len(), 0);
+}
+
+/// Property: `transcript_slice(messages, from, limit)` always equals the
+/// corresponding slice of `summary(messages)` with original indices intact.
+#[hegel::test(test_cases = 100)]
+fn transcript_slice_matches_full_summary_slice(tc: hegel::TestCase) {
+    use heiko_luau_plugins_host::rewrite::{summary, transcript_slice};
+
+    let len = tc.draw(gs::integers::<usize>().min_value(0).max_value(10));
+    let messages: Vec<Message> =
+        (0..len).map(|i| user(&format!("msg-{i}"))).collect();
+    let from = tc.draw(gs::optional(
+        gs::integers::<usize>().min_value(0).max_value(12),
+    ));
+    let limit = tc.draw(gs::optional(
+        gs::integers::<usize>().min_value(0).max_value(12),
+    ));
+
+    let full = summary(&messages);
+    let full_arr = full.as_array().unwrap();
+    let start = from.unwrap_or(1).saturating_sub(1).min(len);
+    let end = match limit {
+        Some(n) => start.saturating_add(n).min(len),
+        None => len,
+    };
+    let sliced = transcript_slice(&messages, from, limit);
+    assert_eq!(sliced.as_array().unwrap(), &full_arr[start..end]);
+}

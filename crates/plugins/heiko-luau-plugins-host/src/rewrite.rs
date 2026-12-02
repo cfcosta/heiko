@@ -28,92 +28,109 @@ use serde_json::{Value, json};
 /// (a Luau table keeps none), and `json`, the arguments as the model
 /// wrote them; a result has its call, name and whether it went well.
 pub fn summary(transcript: &[Message]) -> Value {
-    let messages: Vec<Value> = transcript
-        .iter()
-        .enumerate()
-        .map(|(at, message)| {
-            let (mut out, images) = match message {
-                Message::User(user) => (
-                    json!({ "text": user.content.text() }),
-                    match &user.content {
-                        UserContent::Text(_) => 0,
-                        UserContent::Blocks(blocks) => images(blocks),
-                    },
-                ),
-                Message::Assistant(assistant) => {
-                    let mut out = json!({
-                        "text": assistant.text(),
-                        "calls": assistant
-                            .tool_calls()
-                            .map(|call| json!({
-                                "id": call.id,
-                                "name": call.name,
-                                "args": call.arguments,
-                                "order": call.arguments.keys().collect::<Vec<_>>(),
-                                "json": Value::Object(call.arguments.clone()).to_string(),
-                            }))
-                            .collect::<Vec<_>>(),
-                    });
-                    let thinking: Vec<&str> = assistant
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            AssistantBlock::Thinking(thinking) => {
-                                Some(thinking.thinking.as_str())
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    if !thinking.is_empty() {
-                        out["thinking"] = json!(thinking.join("\n"));
-                        // Where the thinking sits among the text.
-                        out["parts"] = json!(
-                            assistant
-                                .content
-                                .iter()
-                                .filter_map(|block| match block {
-                                    AssistantBlock::Text(text) => {
-                                        Some(json!({ "text": text.text }))
-                                    }
-                                    AssistantBlock::Thinking(thinking) => Some(
-                                        json!({ "thinking": thinking.thinking }),
-                                    ),
-                                    AssistantBlock::ToolCall(_) => None,
-                                })
-                                .collect::<Vec<_>>()
-                        );
-                    }
-                    (out, 0)
-                }
-                Message::ToolResult(result) => (
-                    json!({
-                        "text": text_of(&result.content),
-                        "call": result.tool_call_id,
-                        "name": result.tool_name,
-                        "ok": !result.is_error,
-                    }),
-                    images(&result.content),
-                ),
-            };
-            let size = out["text"].as_str().map_or(0, str::len);
-            out["index"] = json!(at + 1);
-            out["role"] = json!(message.role());
-            out["size"] = json!(size);
-            out["tokens"] = json!(estimate_message_tokens(message));
-            if images > 0 {
-                out["images"] = json!(images);
-                out["parts"] = json!(parts(message));
-            }
-            out
-        })
-        .collect();
-    Value::Array(messages)
+    transcript_slice(transcript, None, None)
 }
 
 /// `transcript` whole, as `ctx.transcript()` gives it: as
 /// `rewrite_context` reads it ([`summary`]).
 pub fn transcript(transcript: &[Message]) -> Value {
-    summary(transcript)
+    transcript_slice(transcript, None, None)
+}
+
+/// A slice of `transcript` starting at 1-based `from` (default 1) and
+/// taking at most `limit` messages, preserving each message's 1-based
+/// `index` in the full transcript.
+pub fn transcript_slice(
+    transcript: &[Message],
+    from: Option<usize>,
+    limit: Option<usize>,
+) -> Value {
+    let start = from.unwrap_or(1).saturating_sub(1).min(transcript.len());
+    let end = match limit {
+        Some(n) => start.saturating_add(n).min(transcript.len()),
+        None => transcript.len(),
+    };
+    let messages: Vec<Value> = transcript[start..end]
+        .iter()
+        .enumerate()
+        .map(|(offset, message)| summarize_message(start + offset, message))
+        .collect();
+    Value::Array(messages)
+}
+
+fn summarize_message(at: usize, message: &Message) -> Value {
+    let (mut out, images) = match message {
+        Message::User(user) => (
+            json!({ "text": user.content.text() }),
+            match &user.content {
+                UserContent::Text(_) => 0,
+                UserContent::Blocks(blocks) => images(blocks),
+            },
+        ),
+        Message::Assistant(assistant) => {
+            let mut out = json!({
+                "text": assistant.text(),
+                "calls": assistant
+                    .tool_calls()
+                    .map(|call| json!({
+                        "id": call.id,
+                        "name": call.name,
+                        "args": call.arguments,
+                        "order": call.arguments.keys().collect::<Vec<_>>(),
+                        "json": Value::Object(call.arguments.clone()).to_string(),
+                    }))
+                    .collect::<Vec<_>>(),
+            });
+            let thinking: Vec<&str> = assistant
+                .content
+                .iter()
+                .filter_map(|block| match block {
+                    AssistantBlock::Thinking(thinking) => {
+                        Some(thinking.thinking.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !thinking.is_empty() {
+                out["thinking"] = json!(thinking.join("\n"));
+                // Where the thinking sits among the text.
+                out["parts"] = json!(
+                    assistant
+                        .content
+                        .iter()
+                        .filter_map(|block| match block {
+                            AssistantBlock::Text(text) => {
+                                Some(json!({ "text": text.text }))
+                            }
+                            AssistantBlock::Thinking(thinking) =>
+                                Some(json!({ "thinking": thinking.thinking }),),
+                            AssistantBlock::ToolCall(_) => None,
+                        })
+                        .collect::<Vec<_>>()
+                );
+            }
+            (out, 0)
+        }
+        Message::ToolResult(result) => (
+            json!({
+                "text": text_of(&result.content),
+                "call": result.tool_call_id,
+                "name": result.tool_name,
+                "ok": !result.is_error,
+            }),
+            images(&result.content),
+        ),
+    };
+    let size = out["text"].as_str().map_or(0, str::len);
+    out["index"] = json!(at + 1);
+    out["role"] = json!(message.role());
+    out["size"] = json!(size);
+    out["tokens"] = json!(estimate_message_tokens(message));
+    if images > 0 {
+        out["images"] = json!(images);
+        out["parts"] = json!(parts(message));
+    }
+    out
 }
 
 /// A message's blocks in order, `{ text }` or `{ image = true }`: where

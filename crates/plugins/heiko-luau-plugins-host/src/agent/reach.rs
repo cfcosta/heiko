@@ -219,8 +219,18 @@ impl Reach for RunReach {
         if let ("transcript", Some(transcript)) =
             (call.name.as_str(), &self.transcript)
         {
-            return Ok(ToolReply::success(crate::rewrite::transcript(
-                transcript,
+            let from = call
+                .args
+                .get("from")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize);
+            let limit = call
+                .args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize);
+            return Ok(ToolReply::success(crate::rewrite::transcript_slice(
+                transcript, from, limit,
             )));
         }
         if let ("measure", Some(transcript)) =

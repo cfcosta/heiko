@@ -174,8 +174,8 @@ cmd.decide = {
 	end,
 }
 
-function cmd.transcript()
-	return command("transcript")
+function cmd.transcript(opts)
+	return command("transcript", opts)
 end
 
 function cmd.measure(rewrite)

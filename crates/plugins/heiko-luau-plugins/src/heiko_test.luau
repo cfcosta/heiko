@@ -1064,10 +1064,24 @@ function test.run(spec)
 		table.insert(interfaces_asked, { action = args.action, args = args.args or {} })
 		return json.null
 	end
-	-- The conversation `ctx.transcript()` gives: `spec.transcript`.
+	-- The conversation `ctx.transcript()` gives: `spec.transcript`,
+	-- optionally sliced by 1-based `{ from, limit }`.
 	if plugin.uses and plugin.uses.transcript then
-		fakes.transcript = function()
-			return spec.transcript or array({})
+		fakes.transcript = function(args)
+			local all = spec.transcript or array({})
+			if type(args) ~= "table" or (args.from == nil and args.limit == nil) then
+				return all
+			end
+			local from = math.max(1, math.floor(args.from or 1))
+			local limit = args.limit and math.max(0, math.floor(args.limit)) or nil
+			local out = array({})
+			for i = from, #all do
+				if limit ~= nil and #out >= limit then
+					break
+				end
+				table.insert(out, all[i])
+			end
+			return out
 		end
 	end
 	local run = {

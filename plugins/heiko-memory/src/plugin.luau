@@ -647,7 +647,7 @@ local plugin = heiko.plugin({
 		if model.own_from ~= nil then
 			return nil
 		end
-		local head = head_of(heiko.await(heiko.cmd.transcript()))
+		local head = head_of(heiko.await(heiko.cmd.transcript({ from = 1, limit = 1 })))
 		-- Another request may have set it while the transcript came.
 		if model.own_from ~= nil then
 			return nil
@@ -859,17 +859,17 @@ local plugin = heiko.plugin({
 		if not env.settings.after_each_run then
 			return
 		end
-		local messages = heiko.await(heiko.cmd.transcript())
-		local own = {}
-		-- A rewrite since, even one whose hook failed, starts it over: read
-		-- once the transcript is here.
+		-- Read only the head first to check for a rewrite, then slice
+		-- from `from` so resuming a long chat never re-journals the
+		-- entire transcript on every turn.
 		local from = model.own_from or 1
-		if model.own_head ~= nil and model.own_head ~= head_of(messages) then
-			from = 1
+		if model.own_head ~= nil then
+			local first = heiko.await(heiko.cmd.transcript({ from = 1, limit = 1 }))
+			if model.own_head ~= head_of(first) then
+				from = 1
+			end
 		end
-		for i = from, #messages do
-			table.insert(own, messages[i])
-		end
+		local own = heiko.await(heiko.cmd.transcript({ from = from }))
 		distill(model, env, own, render.CONSOLIDATE_PROMPT, "inferred")
 	end,
 })
