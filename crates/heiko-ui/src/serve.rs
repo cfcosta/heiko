@@ -26,7 +26,7 @@ use heiko_ui_remote::{
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
-const PHONES_PLUGIN: &str = "heiko-phones";
+const DEFAULT_PHONES_PLUGIN: &str = "phones";
 
 #[derive(Debug, Default, Deserialize)]
 struct PhonesStatus {
@@ -54,13 +54,25 @@ use crate::{
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Configuration for running `heiko serve`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ServeConfig {
+    /// Plugin name carrying the remote server (supplied by the app binary).
+    pub phones_plugin: String,
     /// Optional explicit `(ip, port)` listener address override.
     pub listen: Option<(String, u16)>,
     /// Open and display a pairing QR code on startup even if phones are
     /// already paired.
     pub pair: bool,
+}
+
+impl Default for ServeConfig {
+    fn default() -> Self {
+        Self {
+            phones_plugin: DEFAULT_PHONES_PLUGIN.to_owned(),
+            listen: None,
+            pair: false,
+        }
+    }
 }
 
 /// Pure-Rust, GPUI-free replicated workspace state maintained by `heiko serve`
@@ -668,11 +680,14 @@ fn print_pairing_code(code: &ShownCode) {
     println!();
 }
 
-async fn phones_status(host: &Host) -> anyhow::Result<PhonesStatus> {
+async fn phones_status(
+    host: &Host,
+    plugin: &str,
+) -> anyhow::Result<PhonesStatus> {
     let reply = host
-        .plugin_act(PHONES_PLUGIN, serde_json::json!({ "act": "status" }))
+        .plugin_act(plugin, serde_json::json!({ "act": "status" }))
         .await?
-        .ok_or_else(|| anyhow::anyhow!("heiko-phones did not return status"))?;
+        .ok_or_else(|| anyhow::anyhow!("{plugin} did not return status"))?;
     Ok(serde_json::from_value(reply)?)
 }
 
@@ -731,38 +746,39 @@ pub fn run_serve_blocking(
     runtime.block_on(serve(host, events, config))
 }
 
-/// Runs `host` headlessly until `Ctrl-C` / `SIGTERM`, listening for phones via
-/// `heiko-phones` and mirroring state through [`run_headless_mirror`].
+/// Runs `host` headlessly until `Ctrl-C` / `SIGTERM`, listening for phones and
+/// mirroring state through [`run_headless_mirror`].
 pub async fn serve(
     host: Host,
     events: mpsc::UnboundedReceiver<RunEvent>,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
+    let plugin = config.phones_plugin;
     let (host, channels) = host.drive(events);
     let closed = channels.closed.clone();
     let mirror_task = run_headless_mirror(host.clone(), channels);
 
     if let Some((ip, port)) = config.listen {
         host.plugin_act(
-            PHONES_PLUGIN,
+            &plugin,
             serde_json::json!({ "act": "listen", "ip": ip, "port": port }),
         )
         .await?;
     }
     host.plugin_act(
-        PHONES_PLUGIN,
+        &plugin,
         serde_json::json!({ "act": "allow", "allow": true }),
     )
     .await?;
 
     // Wait briefly for the TLS WebSocket listener to bind.
-    let mut status = phones_status(&host).await?;
+    let mut status = phones_status(&host, &plugin).await?;
     for _ in 0..40 {
         if status.listening.is_some() || status.error.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-        status = phones_status(&host).await?;
+        status = phones_status(&host, &plugin).await?;
     }
 
     if let Some(error) = &status.error {
@@ -776,12 +792,9 @@ pub async fn serve(
     println!("Paired devices: {}", status.paired.len());
 
     if config.pair || status.paired.is_empty() {
-        host.plugin_act(
-            PHONES_PLUGIN,
-            serde_json::json!({ "act": "show-code" }),
-        )
-        .await?;
-        let with_code = phones_status(&host).await?;
+        host.plugin_act(&plugin, serde_json::json!({ "act": "show-code" }))
+            .await?;
+        let with_code = phones_status(&host, &plugin).await?;
         if let Some(code) = &with_code.code {
             print_pairing_code(code);
         }
