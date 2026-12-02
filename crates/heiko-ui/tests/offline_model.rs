@@ -429,7 +429,27 @@ impl Heiko {
                                  {text:?}; made {history:?}"
                             );
                         }
+                        let fresh_creations = history
+                            .iter()
+                            .filter(|(_, v)| {
+                                v.as_str().is_some_and(|s| {
+                                    s.split_whitespace().count() == 1
+                                })
+                            })
+                            .count();
+                        if !had_clear {
+                            assert!(
+                                !seen.is_empty(),
+                                "{reg:?}: non-cleared draft became empty; \
+                                 made {history:?}"
+                            );
+                        }
+                        // Within a single creation epoch, Eg-walker merges all
+                        // concurrent edits so the latest word is never lost.
+                        // Concurrent fresh creations from empty have distinct
+                        // epochs and resolve by later creation HLC.
                         if !had_clear
+                            && fresh_creations <= 1
                             && let Some(latest_word) = last
                                 .as_str()
                                 .and_then(|s| s.split_whitespace().last())

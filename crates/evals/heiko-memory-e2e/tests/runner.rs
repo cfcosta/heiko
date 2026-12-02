@@ -141,8 +141,14 @@ fn first_run(arm: Arm) -> ScriptedModel {
         Arm::Memory => model
             .turn(move |t| t.tool_call("memory_write", note))
             .turn(|t| t.text("done")),
-        // The run itself saves nothing; the pass after it does.
+        // The run itself does work without saving; the pass after it saves.
         Arm::MemoryConsolidate => model
+            .turn(|t| {
+                t.tool_call(
+                    "exec_command",
+                    json!({"cmd": "HARBOR_MODE=test ./test.sh"}),
+                )
+            })
             .turn(|t| t.text("done"))
             .turn(move |t| t.tool_call("memory_write", note)),
     }
@@ -203,11 +209,12 @@ fn the_second_run_starts_with_what_its_arm_carries_over() {
             arm.name()
         );
     }
-    // Consolidation asked once more, after each run, and only in its arm.
+    // Consolidation asked once more after the multi-turn first run, and was
+    // gated off on the trivial 1-turn no-tool second run.
     let asked =
         |arm, stage| scripts.get(arm, Variant::Stable, stage).requests().len();
-    assert_eq!(asked(Arm::MemoryConsolidate, Stage::First), 2);
-    assert_eq!(asked(Arm::MemoryConsolidate, Stage::Second), 2);
+    assert_eq!(asked(Arm::MemoryConsolidate, Stage::First), 3);
+    assert_eq!(asked(Arm::MemoryConsolidate, Stage::Second), 1);
     assert_eq!(asked(Arm::Memory, Stage::Second), 1);
 }
 

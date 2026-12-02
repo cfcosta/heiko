@@ -56,8 +56,8 @@ t.property("blocks and blocked_by always agree on direction and removal", functi
 	local run = t.run({ id = "r1" })
 	local blocker = run:tool("issue_create", { title = "blocker" }).issue.id
 	local blocked = run:tool("issue_create", { title = "blocked" }).issue.id
-	local add_kind = draw(g.sampled_from({ "blocks", "blocked_by" }))
-	local rem_kind = draw(g.sampled_from({ "blocks", "blocked_by" }))
+	local add_kind = draw(t.gen.sampled_from({ "blocks", "blocked_by" }))
+	local rem_kind = draw(t.gen.sampled_from({ "blocks", "blocked_by" }))
 	if add_kind == "blocks" then
 		run:tool("issue_link", { id = blocker, kind = "blocks", on = blocked })
 	else

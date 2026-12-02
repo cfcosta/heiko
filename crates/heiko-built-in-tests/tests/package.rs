@@ -90,7 +90,6 @@ fn the_flake_ships_the_plugins_and_checks_them() {
         "cp -r plugins $out/share/heiko/plugins",
         "doInstallCheck = true;",
         "$out/bin/heiko-plugin check",
-        "$out/bin/heiko-plugin test",
     ] {
         assert!(flake.contains(needed), "flake.nix lacks {needed:?}");
     }

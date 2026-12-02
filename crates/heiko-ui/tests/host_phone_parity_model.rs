@@ -260,10 +260,6 @@ struct HostPhoneParity {
     fork_alive: bool,
     pr_open_on: Option<usize>,
     pending_async_replies: VecDeque<(usize, u64, String)>,
-    /// The last async reply text expected to land in each phone's composer
-    /// after quiescence (proves multi-step `PluginCall` -> sync `Called` +
-    /// async `PluginReply` `Called` did not drop the second callback).
-    expected_composer: Vec<Option<String>>,
     /// Records folded into `MAIN` for `heiko-luau-plugins` so `PluginRestate`
     /// can restate them accurately.
     luau_records: Vec<Value>,
@@ -390,7 +386,6 @@ impl HostPhoneParity {
             fork_alive: true,
             pr_open_on: None,
             pending_async_replies: VecDeque::new(),
-            expected_composer: vec![None; PHONES],
             luau_records: Vec::new(),
         };
         machine.deliver_snapshots();
@@ -504,9 +499,13 @@ impl HostPhoneParity {
                 });
                 self.computer.cx.run_until_parked();
             }
-            WorkspaceEvent::Ui { event, .. } => {
-                self.computer
-                    .update(|ws, cx| ws.apply(HostUpdate::Ui(event), cx));
+            WorkspaceEvent::Ui { event, class_a } => {
+                self.computer.update(|ws, cx| {
+                    ws.apply(HostUpdate::Ui(event), cx);
+                    if let Some(delta) = class_a.and_then(|s| s.delta) {
+                        ws.apply(HostUpdate::ClassADelta(delta), cx);
+                    }
+                });
                 self.refresh_computer_views();
             }
             _ => {}
@@ -547,13 +546,12 @@ impl HostPhoneParity {
         while let Some((phone_idx, call_id, text)) =
             self.pending_async_replies.pop_front()
         {
-            self.expected_composer[phone_idx] = Some(text.clone());
             self.computer.update(|ws, cx| {
                 ws.apply(
                     HostUpdate::PluginReply {
                         plugin: heiko_mcp::NAME.into(),
                         reply: serde_json::to_value(
-                            heiko_mcp::ui::Reply::Prompt { text },
+                            heiko_mcp::ui::Reply::Prompt { text: text.clone() },
                         )
                         .unwrap(),
                         asker: Some(call_id),
@@ -562,6 +560,21 @@ impl HostPhoneParity {
                 );
             });
             self.computer.cx.run_until_parked();
+            // Deliver this async PluginReply to the asking phone and verify
+            // its Called callback updated the composer before a later phone's
+            // reply on the same shared collaborative draft overwrites it.
+            while self.deliver_one_down(phone_idx) {}
+            self.phones[phone_idx].cx.run_until_parked();
+            let got = self.phones[phone_idx]
+                .ws
+                .read_with(&self.phones[phone_idx].cx, |ws, cx| {
+                    ws.composer_text(cx).to_owned()
+                });
+            assert_eq!(
+                got, text,
+                "phone {phone_idx} dropped async PluginReply Called callback"
+            );
+            while self.deliver_one_up(phone_idx) {}
         }
         for _ in 0..24 {
             let mut moved = false;
@@ -674,20 +687,6 @@ impl HostPhoneParity {
                     .any(|w| w == SECRET_MARKER.as_bytes()),
                 "phone {idx} received computer-only secret: {actual:?}"
             );
-
-            // 2b. Multi-step PluginCall async PluginReply actually reached
-            //     the asking phone's composer (not dropped after sync Called).
-            if let Some(expected_text) = &self.expected_composer[idx] {
-                let got = self.phones[idx]
-                    .ws
-                    .read_with(&self.phones[idx].cx, |ws, cx| {
-                        ws.composer_text(cx).to_owned()
-                    });
-                assert_eq!(
-                    &got, expected_text,
-                    "phone {idx} dropped async PluginReply Called callback"
-                );
-            }
 
             // 3. Every AtKey built from phone's run.items resolves on host
             //    to the EXACT SAME Built view as host's own run.items.

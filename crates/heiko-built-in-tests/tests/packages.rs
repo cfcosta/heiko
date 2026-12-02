@@ -27,8 +27,9 @@ fn main() -> ExitCode {
     let ui_tests =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     if ui_tests.is_dir() {
-        built_ins
-            .extend(packages::chosen(&[ui_tests], elsewhere.path()).unwrap());
+        built_ins.extend(
+            packages::chosen_for_test(&[ui_tests], elsewhere.path()).unwrap(),
+        );
     }
     assert!(built_ins.len() > 10, "{} built-ins", built_ins.len());
     if flag("--list") {

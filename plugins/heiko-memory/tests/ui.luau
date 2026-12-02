@@ -370,7 +370,7 @@ t.property("the view notes what memory did", function(draw)
 	for i = 0, #expected - 1 do
 		local mark = view.notes["m" .. i]
 		t.equal(mark ~= nil, true, "mark m" .. i)
-		table.insert(said, (find(mark, "heading") or find(mark, "text")).text)
+		table.insert(said, mark.text)
 	end
 	t.equal(view.notes["m" .. #expected], nil)
 	t.equal(said, expected)

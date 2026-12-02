@@ -165,17 +165,15 @@ fn test_says_how_a_folder_s_tests_went() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(text(&output).contains("0/1"), "{}", text(&output));
 
-    fs::remove_file(dir.join("heiko.toml")).unwrap();
-    let output = run();
+    // A folder with neither `heiko.toml` nor a standalone `tests/` suite
+    // is rejected.
+    let empty = tempfile::tempdir().unwrap();
+    let output =
+        heiko_plugin(&["test", empty.path().to_str().unwrap()], &source());
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(text(&output).contains("heiko.toml"), "{}", text(&output));
 
     // Run in the package's folder, it takes that one.
-    fs::write(
-        dir.join("heiko.toml"),
-        "name = \"greet\"\nversion = \"0.1.0\"\ndescription = \"Greets.\"\n",
-    )
-    .unwrap();
     let here = Command::new(HEIKO_PLUGIN)
         .args(["test", "--verbose"])
         .current_dir(&dir)

@@ -437,6 +437,9 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
         .build()
         .unwrap();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    // `heiko-fast-compaction` is opt-in by default; enable all built-in Luau
+    // plugins for this pruning test before starting the host.
+    crate::common::enable_all_luau_plugins(data.path());
     let config = HostConfig {
         credentials: Credentials::new(data.path().join("config")),
         model: Some("gpt-6-luna".into()),

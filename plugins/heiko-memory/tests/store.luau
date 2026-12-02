@@ -274,7 +274,12 @@ end)
 
 t.property("store.open lists only the root and present category folders", function(draw)
 	local base = drawn.files()
-	local picked = draw(g.subsequences(note.TYPES))
+	local picked = {}
+	for _, kind in ipairs(note.TYPES) do
+		if draw(g.booleans()) then
+			table.insert(picked, kind)
+		end
+	end
 	local notes = store.open(base, DIR)
 	for _, kind in ipairs(picked) do
 		local ok = notes:create({

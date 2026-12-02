@@ -341,17 +341,29 @@ impl Store {
                 on,
                 remove,
             } => {
-                let mut issue = self.get(id)?;
-                let other = self.get(on)?;
+                // `id blocks on` is stored on `on` as `{ id, kind: "blocks" }`;
+                // `id blocked_by on` is stored on `id` as `{ id: on, kind: "blocks" }`.
+                let (target_id, other_id, stored_kind) = match kind.as_str() {
+                    "blocks" => (on, id, "blocks"),
+                    "blocked_by" => (id, on, "blocks"),
+                    other => (id, on, other),
+                };
+                let mut issue = self.get(target_id)?;
+                let other = self.get(other_id)?;
                 let mut links = Self::links(&issue);
-                let link = (on.clone(), kind.clone());
+                let link = (other_id.clone(), stored_kind.to_owned());
                 let at = links.iter().position(|l| *l == link);
                 if *remove {
                     links.remove(at.ok_or(())?);
                 } else if at.is_none() {
-                    match kind.as_str() {
+                    match stored_kind {
                         "blocks" => {
-                            if on == id || self.reaches(id, on, &mut Vec::new())
+                            if other_id == target_id
+                                || self.reaches(
+                                    target_id,
+                                    other_id,
+                                    &mut Vec::new(),
+                                )
                             {
                                 return Err(());
                             }
@@ -364,7 +376,7 @@ impl Store {
                             }
                         }
                         _ => {
-                            if on == id {
+                            if other_id == target_id {
                                 return Err(());
                             }
                         }
