@@ -303,6 +303,13 @@ impl Agents {
         }
     }
 
+    /// Live models offered by signed-in providers.
+    pub(crate) fn live_models(
+        &self,
+    ) -> Vec<heiko_ui_plugin::provider::ModelOption> {
+        self.0.env.models()
+    }
+
     /// The active `heiko.agent-policy` provider, or a fail-closed error when
     /// none is bound (ADR 0070).
     pub(crate) fn policy(&self) -> Result<Arc<dyn AgentPolicy>, String> {
@@ -1103,12 +1110,13 @@ impl Agents {
                 return false;
             }
         };
+        let live_models = self.live_models();
         let started = conversations
             .turn(Turn {
                 repo: agent.to_owned(),
                 text: formatted.message,
                 by: By::Heiko,
-                model: settings.model(),
+                model: settings.model_in(&live_models),
                 effort: settings.effort().to_owned(),
             })
             .await;
@@ -1147,6 +1155,7 @@ impl Agents {
         let open = self.0.streams.open().await;
         let watching = self.0.resources.open().await;
         let policy = self.policy();
+        let live_models = self.live_models();
         let mut agents = Vec::new();
         for (name, read) in self.0.registry.agents().await {
             let settings = self.0.env.settings(&name);
@@ -1294,11 +1303,19 @@ impl Agents {
                 cap_today: cap,
                 queued: kept.queue.len(),
                 last: kept.last.clone(),
-                model: settings.model(),
+                model: settings.model_in(&live_models),
                 effort: settings.effort().to_owned(),
             });
         }
-        Overview { agents }
+        let models: Vec<String> =
+            live_models.iter().map(|m| m.id.clone()).collect();
+        let default_model = (!live_models.is_empty())
+            .then(|| heiko_agents::default_model_in(&live_models));
+        Overview {
+            agents,
+            models,
+            default_model,
+        }
     }
 
     /// Carries out what the interface asked.
@@ -1457,12 +1474,13 @@ impl Agents {
                 servers.join(", ")
             ));
         }
+        let live_models = self.live_models();
         conversations
             .turn(Turn {
                 repo: name.to_owned(),
                 text,
                 by: By::Person,
-                model: settings.model(),
+                model: settings.model_in(&live_models),
                 effort: settings.effort().to_owned(),
             })
             .await

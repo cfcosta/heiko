@@ -638,6 +638,37 @@ impl Registry {
         model.signed_in().then(|| model.of(plugin))
     }
 
+    /// Live models offered by all signed-in providers; empty when no
+    /// host model is wired.
+    pub(crate) fn live_models(
+        &self,
+    ) -> Vec<heiko_ui_plugin::provider::ModelOption> {
+        self.0
+            .model
+            .as_ref()
+            .map(|model| model.models())
+            .unwrap_or_default()
+    }
+
+    /// The `models` table passed into Luau hook environments, backed by
+    /// live providers with a static fallback when none are signed in.
+    pub(crate) fn models_env(&self) -> serde_json::Value {
+        crate::runtime::models_value_or_plan(&self.live_models())
+    }
+
+    /// Reasoning efforts supported by `model`, checking live providers
+    /// first and falling back to the static OpenAI table.
+    pub(crate) fn efforts_for(
+        &self,
+        model: &str,
+    ) -> Vec<heiko_ai::llm::ReasoningEffort> {
+        let live = self.live_models();
+        if let Some(found) = live.iter().find(|option| option.id == model) {
+            return found.efforts.clone();
+        }
+        heiko_ai::model::efforts(model)
+    }
+
     /// The registry, asking `decide` for `decide` in hooks outside any run
     /// (ADR 0067).
     pub fn with_decide(self, decide: Arc<dyn heiko_decide::Decider>) -> Self {
@@ -2052,7 +2083,7 @@ impl Registry {
             "run": context.run,
             "now": context.now,
             "settings": context.settings,
-            "models": crate::runtime::plan_models(),
+            "models": self.models_env(),
         });
         let (ended, kept) = mailbox
             .call_kept(
@@ -2105,7 +2136,7 @@ impl Registry {
                 "run": context.run,
                 "now": crate::agent::now(),
                 "settings": context.settings,
-                "models": crate::runtime::plan_models(),
+                "models": self.models_env(),
             });
             match mailbox
                 .draw(

@@ -248,6 +248,11 @@ impl Host {
             heiko_ui_plugin::RunKind::Chat
         };
         let registered = self.registered(&repo).await;
+        let window = self
+            .models()
+            .find(&choice.model)
+            .map(|option| option.context)
+            .or_else(|| find(&choice.model).map(|model| model.context_window));
         // The run's own instructions, so it reads the run's prompt cache.
         let agent = {
             let base = self
@@ -257,6 +262,7 @@ impl Host {
             for_model(
                 base,
                 &choice,
+                window,
                 HostRecord {
                     repo: repo.name.clone(),
                     ..HostRecord::default()

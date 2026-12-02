@@ -60,8 +60,9 @@ impl HostHalf for AgentsHost {
         repo: &RepoCtx,
     ) -> Option<ModelPick> {
         let settings = host.settings_of(&host.agent_at(&repo.checkout)?);
+        let live_models = host.live_models();
         Some(ModelPick {
-            model: settings.model(),
+            model: settings.model_in(&live_models),
             effort: settings.effort().to_owned(),
         })
     }

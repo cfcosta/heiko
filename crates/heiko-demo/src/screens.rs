@@ -1454,6 +1454,7 @@ fn agents(
                 )
             },
         ],
+        ..Overview::default()
     };
     let mut catalog = ws.catalog().clone();
     let agent_entries: Vec<heiko_ui_plugin::CatalogEntry> = overview

@@ -140,6 +140,12 @@ pub trait Env: Send + Sync {
     fn agent_policy(&self) -> Option<Arc<dyn AgentPolicy>> {
         None
     }
+
+    /// Live models offered by signed-in providers; empty when none are
+    /// wired.
+    fn models(&self) -> Vec<heiko_ui_plugin::provider::ModelOption> {
+        Vec::new()
+    }
 }
 
 /// The host's [`Env`], over what it gives every plugin.
@@ -198,6 +204,13 @@ impl Env for HostEnv {
 
     fn agent_policy(&self) -> Option<Arc<dyn AgentPolicy>> {
         self.agent_policy.get().cloned()
+    }
+
+    fn models(&self) -> Vec<heiko_ui_plugin::provider::ModelOption> {
+        self.cx
+            .model(NAME)
+            .map(|model| model.models())
+            .unwrap_or_default()
     }
 
     fn settings(&self, agent: &str) -> Settings {

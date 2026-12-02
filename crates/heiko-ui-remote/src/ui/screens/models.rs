@@ -66,12 +66,39 @@ pub fn render(
         .child("model")
         .when(!compact, |row| row.child("context"))
         .child(div().flex().justify_end().child("in the picker"));
-    let rows = models
-        .options
-        .iter()
-        .map(|option| {
-            let hidden = models.settings.is_hidden(&option.id);
-            let id = option.id.clone();
+    let mut distinct_providers: Vec<&str> = Vec::new();
+    for option in &models.options {
+        let label = option.provider_label.as_str();
+        if !label.is_empty() && !distinct_providers.contains(&label) {
+            distinct_providers.push(label);
+        }
+    }
+    let group_by_provider = distinct_providers.len() > 1;
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut current_provider: Option<&str> = None;
+    for option in &models.options {
+        if group_by_provider
+            && !option.provider_label.is_empty()
+            && current_provider != Some(option.provider_label.as_str())
+        {
+            current_provider = Some(option.provider_label.as_str());
+            rows.push(
+                div()
+                    .pt(sp(4.))
+                    .pb(sp(1.5))
+                    .border_b_1()
+                    .border_color(t.slate)
+                    .child(mono(
+                        option.provider_label.clone(),
+                        Type::CAPTION,
+                        t.dim,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let hidden = models.settings.is_hidden(&option.id);
+        let id = option.id.clone();
+        rows.push(
             columns(div())
                 .min_h(rems(2.5))
                 .border_b_1()
@@ -94,8 +121,9 @@ pub fn render(
                             })),
                     ),
                 )
-        })
-        .collect::<Vec<_>>();
+                .into_any_element(),
+        );
+    }
 
     let section = |title: &'static str| {
         div().pt(sp(8.)).child(ui::section_header(title, None, t))

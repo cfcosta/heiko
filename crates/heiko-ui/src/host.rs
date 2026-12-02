@@ -133,11 +133,16 @@ impl Saving {
 /// A repository's main chat's title.
 pub const MAIN_TITLE: &str = "main";
 
-/// `base` on `choice`: its model and effort (auto leaves it to a
-/// plugin, such as heiko-reasoning), recording how it started (`start`,
-/// whose effort is `choice`'s).
-fn for_model(base: Agent, choice: &ModelChoice, start: HostRecord) -> Agent {
-    let mut agent = base.model(&choice.model);
+/// `base` on `choice`: its model, context window, and effort (auto leaves
+/// it to a plugin, such as heiko-reasoning), recording how it started
+/// (`start`, whose effort is `choice`'s).
+fn for_model(
+    base: Agent,
+    choice: &ModelChoice,
+    window: Option<u64>,
+    start: HostRecord,
+) -> Agent {
+    let mut agent = base.model(&choice.model).context_window(window);
     if let Some(effort) = choice.effort.reasoning() {
         agent = agent.reasoning(effort);
     }
@@ -1132,24 +1137,30 @@ impl Host {
             heiko_ui_plugin::RunKind::Chat
         };
         let registered = self.registered(repo).await;
-        // What hangs on the model: its effort. A sub-agent can run on
-        // another model than its caller.
+        // What hangs on the model: its effort, context window, and
+        // provider label. A sub-agent can run on another model than its
+        // caller.
         let for_model = {
             let base = self
                 .base
                 .clone()
                 .instructions(registered.instructions(kind));
-            let start = HostRecord {
-                repo: repo.name.clone(),
-                access: Some(self.access_label().to_owned()),
-                ..HostRecord::default()
-            };
+            let models = self.models();
+            let repo_name = repo.name.clone();
             move |choice: &ModelChoice, workspace: &dyn RunWorkspace| {
+                let window = models
+                    .find(&choice.model)
+                    .map(|option| option.context)
+                    .or_else(|| find(&choice.model).map(|m| m.context_window));
                 let start = HostRecord {
+                    repo: repo_name.clone(),
+                    access: Some(
+                        models.provider_label_for(&choice.model).to_owned(),
+                    ),
                     workspace: Some(workspace.dir().display().to_string()),
-                    ..start.clone()
+                    ..HostRecord::default()
                 };
-                for_model(base.clone(), choice, start)
+                for_model(base.clone(), choice, window, start)
             }
         };
         let repository = repo.repository().await?;
@@ -1872,8 +1883,13 @@ impl Host {
         for (plugin, body) in self.starting(&run).await {
             view.fold(&plugin, &body);
         }
+        let models = self.models();
+        let window = models
+            .find(&choice.model)
+            .map(|option| option.context)
+            .or_else(|| find(&choice.model).map(|model| model.context_window));
         view.context = ContextWindow {
-            window: find(&choice.model).map(|model| model.context_window),
+            window,
             ..ContextWindow::default()
         };
         let workspace = self.session_of(&view.id).workspace;
@@ -1887,7 +1903,7 @@ impl Host {
         view.set_base_plan(
             &choice.model,
             choice.effort.label(),
-            &self.access_label(),
+            models.provider_label_for(&choice.model),
             dir.as_deref().or(workspace.as_ref().map(|_| "")),
         );
         view

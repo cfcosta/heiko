@@ -299,6 +299,7 @@ struct AgentInner {
     llm: Arc<dyn Llm>,
     name: Arc<str>,
     model: String,
+    context_window: Option<u64>,
     instructions: Option<String>,
     reasoning: Option<ReasoningEffort>,
     /// Each tool, with the index of the plugin that added it.
@@ -343,6 +344,7 @@ impl Agent {
             llm: Arc::new(llm),
             name: "agent".into(),
             model: "gpt-5.5".into(),
+            context_window: None,
             instructions: None,
             reasoning: None,
             tools: Vec::new(),
@@ -377,6 +379,13 @@ impl Agent {
 
     pub fn reasoning(self, effort: ReasoningEffort) -> Self {
         self.with(|a| a.reasoning = Some(effort))
+    }
+
+    /// Sets the model's context window (in tokens) when the provider supplies
+    /// it, so compaction and overflow checks work for non-OpenAI models not
+    /// listed in `heiko_ai::model`.
+    pub fn context_window(self, window: Option<u64>) -> Self {
+        self.with(|a| a.context_window = window)
     }
 
     pub fn tool(self, tool: impl AgentTool) -> Self {
@@ -829,6 +838,7 @@ impl Resumed {
             warmup: false,
             idle: true,
             turns_before: u32::try_from(record.turns).unwrap_or(u32::MAX),
+            context_window: agent.0.context_window,
         };
         Ok(agent
             .0
@@ -1331,6 +1341,7 @@ async fn run_task(
         warmup: agent.0.warmup,
         idle: false,
         turns_before,
+        context_window: agent.0.context_window,
     };
     let result = match agent
         .0

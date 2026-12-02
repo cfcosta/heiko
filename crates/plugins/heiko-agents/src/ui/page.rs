@@ -423,12 +423,17 @@ pub(super) fn new_agent(view: &mut ViewCx<'_, AgentsUi>) -> Node {
         view.data.agent(&name).is_some()
             && form.making.as_deref() != Some(name.as_str())
     };
-    new_agent_tree(&form, &servers, taken)
+    new_agent_tree(&form, &servers, taken, view.data)
 }
 
 /// The form's tree: `servers` are the person's MCP servers, and `taken`
 /// whether an agent has the name it would take.
-pub fn new_agent_tree(form: &Form, servers: &[String], taken: bool) -> Node {
+fn new_agent_tree(
+    form: &Form,
+    servers: &[String],
+    taken: bool,
+    overview: &crate::Overview,
+) -> Node {
     // A choice: the one chosen outlined, the others a click away.
     let set = |label: &str, on: bool, key: &str, value: Value| {
         if on {
@@ -506,13 +511,13 @@ pub fn new_agent_tree(form: &Form, servers: &[String], taken: bool) -> Node {
         secret: false,
         focus: None,
     });
-    let default_model = crate::default_model();
+    let default_model = overview.default_model();
     page.push(label("Model"));
     page.push(Node::Row {
-        children: heiko_ai::model::plan_models()
+        children: overview
+            .available_models()
             .into_iter()
-            .map(|plan| {
-                let id = plan.id.to_owned();
+            .map(|id| {
                 let on = form.model.as_deref().unwrap_or(&default_model) == id;
                 let pick = if id == default_model {
                     Value::Null

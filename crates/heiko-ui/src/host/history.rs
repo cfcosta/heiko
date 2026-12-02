@@ -283,6 +283,16 @@ pub(super) fn started(created_at: &str) -> String {
 }
 
 impl Host {
+    /// Fills a rebuilt run's context window from live providers when the
+    /// static OpenAI table did not know the run's model.
+    fn fill_context_window(&self, view: &mut RunView, models: &Models) {
+        if view.context.window.is_none()
+            && let Some(option) = models.find(&view.model)
+        {
+            view.context.window = Some(option.context);
+        }
+    }
+
     /// Runs from earlier sessions, newest first, rebuilt from the store.
     /// The view of `repo`'s main chat, as history shows it.
     pub async fn main_view(
@@ -293,12 +303,21 @@ impl Host {
             return Ok(None);
         };
         match self.store.run(&main.0).await? {
-            Some(record) => Ok(Some(stored_view(&self.store, &record).await?)),
+            Some(record) => {
+                let mut view = stored_view(&self.store, &record).await?;
+                self.fill_context_window(&mut view, &self.models());
+                Ok(Some(view))
+            }
             None => Ok(None),
         }
     }
 
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
-        history(&self.store, &self.mains()).await
+        let mut views = history(&self.store, &self.mains()).await?;
+        let models = self.models();
+        for view in &mut views {
+            self.fill_context_window(view, &models);
+        }
+        Ok(views)
     }
 }

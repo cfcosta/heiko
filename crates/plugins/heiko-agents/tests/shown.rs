@@ -178,6 +178,7 @@ fn every_command_trigger_is_a_composer_command() {
                 })],
             ),
         ],
+        ..Overview::default()
     };
     let listed: Vec<(String, String, String)> = commands(&overview)
         .into_iter()
@@ -391,6 +392,7 @@ fn an_agent_is_its_main_chat_only() {
             main: Some("its-main".into()),
             ..agent("pr-triage", Vec::new())
         }],
+        ..Overview::default()
     };
     assert!(overview.agent_of_main("pr-triage", "its-main").is_some());
     // A sub-agent or chat in its repository is not the agent.
@@ -398,6 +400,7 @@ fn an_agent_is_its_main_chat_only() {
     // Before the host names its main chat, no run is the agent.
     let unnamed = Overview {
         agents: vec![agent("pr-triage", Vec::new())],
+        ..Overview::default()
     };
     assert!(unnamed.agent_of_main("pr-triage", "its-main").is_none());
 }

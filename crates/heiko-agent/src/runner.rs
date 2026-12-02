@@ -186,6 +186,9 @@ pub(crate) struct Runner {
     /// Turns the run took before this start: a resumed run keeps
     /// counting. Limits apply to the turns of this start alone.
     pub turns_before: u32,
+    /// Context window supplied by the provider for the run's model, when
+    /// known; falls back to `heiko_ai::model::find` when `None`.
+    pub context_window: Option<u64>,
 }
 
 /// How a run ended: only [`driver::BegunRun::end`] makes one.

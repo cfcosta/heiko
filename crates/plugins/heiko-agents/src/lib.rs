@@ -64,6 +64,23 @@ pub fn default_model() -> String {
         .map_or_else(|| "gpt-6-luna".to_owned(), |model| model.id.clone())
 }
 
+/// The model a new agent starts on given live provider `models`: prefers
+/// the first [`heiko_ui_plugin::provider::ModelTier::Fast`] model, then
+/// the first available model, falling back to [`default_model`] when no
+/// live models are reported.
+pub fn default_model_in(
+    models: &[heiko_ui_plugin::provider::ModelOption],
+) -> String {
+    models
+        .iter()
+        .find(|model| {
+            model.tier == Some(heiko_ui_plugin::provider::ModelTier::Fast)
+        })
+        .or_else(|| models.first())
+        .map(|model| model.id.clone())
+        .unwrap_or_else(default_model)
+}
+
 /// The effort a new agent starts at.
 pub const DEFAULT_EFFORT: &str = "low";
 
@@ -315,9 +332,34 @@ pub struct SecretState {
 pub struct Overview {
     /// By name.
     pub agents: Vec<Agent>,
+    /// Model IDs offered by signed-in providers; empty falls back to
+    /// the static OpenAI plan list.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Default model for new agents from live providers; `None` falls
+    /// back to [`default_model`].
+    #[serde(default)]
+    pub default_model: Option<String>,
 }
 
 impl Overview {
+    /// Models the agent UI offers to pick from: live provider models when
+    /// reported, else the static plan list.
+    pub fn available_models(&self) -> Vec<String> {
+        if !self.models.is_empty() {
+            return self.models.clone();
+        }
+        heiko_ai::model::plan_models()
+            .into_iter()
+            .map(|plan| plan.id.clone())
+            .collect()
+    }
+
+    /// Default model for a new agent in the UI.
+    pub fn default_model(&self) -> String {
+        self.default_model.clone().unwrap_or_else(default_model)
+    }
+
     pub fn agent(&self, name: &str) -> Option<&Agent> {
         self.agents.iter().find(|agent| agent.name == name)
     }
@@ -370,6 +412,17 @@ impl Settings {
     /// The model it runs on.
     pub fn model(&self) -> String {
         self.model.clone().unwrap_or_else(default_model)
+    }
+
+    /// The model it runs on, resolving an unset model against live
+    /// provider `models`.
+    pub fn model_in(
+        &self,
+        models: &[heiko_ui_plugin::provider::ModelOption],
+    ) -> String {
+        self.model
+            .clone()
+            .unwrap_or_else(|| default_model_in(models))
     }
 
     /// The effort it runs at.
@@ -445,4 +498,57 @@ pub enum Act {
         #[serde(default)]
         from: Option<String>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::provider::{ModelOption, ModelTier};
+
+    use super::*;
+
+    #[test]
+    fn default_model_in_prefers_live_fast_provider_model() {
+        let google_models = vec![
+            ModelOption {
+                id: "gemini-2.5-pro".into(),
+                name: Some("Gemini 2.5 Pro".into()),
+                reasoning: true,
+                context: 1_000_000,
+                efforts: Vec::new(),
+                provider: "heiko-google".into(),
+                provider_label: "Google AI".into(),
+                tier: Some(ModelTier::Deep),
+            },
+            ModelOption {
+                id: "gemini-2.5-flash".into(),
+                name: Some("Gemini 2.5 Flash".into()),
+                reasoning: true,
+                context: 1_000_000,
+                efforts: Vec::new(),
+                provider: "heiko-google".into(),
+                provider_label: "Google AI".into(),
+                tier: Some(ModelTier::Fast),
+            },
+        ];
+        assert_eq!(default_model_in(&google_models), "gemini-2.5-flash");
+        let settings = Settings::default();
+        assert_eq!(settings.model_in(&google_models), "gemini-2.5-flash");
+
+        let explicit = Settings {
+            model: Some("gemini-2.5-pro".into()),
+            ..Settings::default()
+        };
+        assert_eq!(explicit.model_in(&google_models), "gemini-2.5-pro");
+
+        let overview = Overview {
+            models: vec!["gemini-2.5-pro".into(), "gemini-2.5-flash".into()],
+            default_model: Some("gemini-2.5-flash".into()),
+            ..Overview::default()
+        };
+        assert_eq!(
+            overview.available_models(),
+            ["gemini-2.5-pro", "gemini-2.5-flash"]
+        );
+        assert_eq!(overview.default_model(), "gemini-2.5-flash");
+    }
 }

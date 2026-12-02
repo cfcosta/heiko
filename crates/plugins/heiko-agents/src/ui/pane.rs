@@ -24,12 +24,12 @@ const WINDOWS: [(u64, &str); 4] =
 
 /// The pane; a choice saves the settings it holds, in the scope shown.
 pub(super) fn render(view: &mut ViewCx<'_, AgentsUi>) -> Node {
-    pane(view.settings)
+    pane(view.settings, view.data)
 }
 
 /// The pane's tree: a row for each setting, its choices at the end, the
 /// one chosen outlined.
-pub fn pane(settings: &Settings) -> Node {
+fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
     let choice = |label: String, on: bool, next: Settings| {
         if on {
             return Node::Stamp {
@@ -63,11 +63,14 @@ pub fn pane(settings: &Settings) -> Node {
         row.extend(choices);
         Node::Row { children: row }
     };
-    let model = settings.model();
-    let models = heiko_ai::model::plan_models()
+    let model = settings
+        .model
+        .clone()
+        .unwrap_or_else(|| overview.default_model());
+    let models = overview
+        .available_models()
         .into_iter()
-        .map(|plan| {
-            let id = plan.id.to_owned();
+        .map(|id| {
             choice(
                 id.clone(),
                 model == id,

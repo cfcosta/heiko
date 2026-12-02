@@ -71,6 +71,7 @@ fn overview() -> Overview {
                 )
             },
         ],
+        ..Overview::default()
     }
 }
 

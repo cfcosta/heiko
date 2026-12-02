@@ -416,13 +416,17 @@ impl Plugin for LuauPlugins {
                 + heiko_agent::output::estimate_tokens(
                     plan.instructions.as_deref().unwrap_or_default(),
                 );
+            let efforts = self.0.dispatch.as_ref().map_or_else(
+                || heiko_ai::model::efforts(plan.model()),
+                |dispatch| dispatch.registry.efforts_for(plan.model()),
+            );
             let mut input = json!({
                 "input": plan.input,
                 "context": plan.context,
                 "instructions": plan.instructions,
                 "model": plan.model(),
                 // The efforts the run's model takes, lowest first.
-                "efforts": heiko_ai::model::efforts(plan.model())
+                "efforts": efforts
                     .into_iter()
                     .map(ReasoningEffort::as_str)
                     .collect::<Vec<_>>(),

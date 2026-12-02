@@ -279,11 +279,17 @@ impl Inner {
                 ));
             }
         };
+        let models = self
+            .dispatch
+            .as_ref()
+            .map_or_else(crate::runtime::plan_models, |dispatch| {
+                dispatch.registry.models_env()
+            });
         let env = json!({
             "run": context.run,
             "now": context.now,
             "settings": context.settings,
-            "models": crate::runtime::plan_models(),
+            "models": models,
         });
         let limit = hook.limit_for(&active.loaded.declaration);
         if hook.draws() {
@@ -613,6 +619,10 @@ impl Inner {
             let active_ref = self.active.clone();
             let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
+            let registry = self
+                .dispatch
+                .as_ref()
+                .map(|dispatch| dispatch.registry.clone());
             mailbox = mailbox.drawing(Hook::View.path(), move || {
                 let mut run = run_base.clone();
                 run.insert(
@@ -626,11 +636,15 @@ impl Inner {
                     .find(|item| item.loaded.declaration.name == plugin_name)
                     .map(|item| item.settings.clone())
                     .unwrap_or_else(|| fallback_settings.clone());
+                let models = registry.as_ref().map_or_else(
+                    crate::runtime::plan_models,
+                    crate::registry::Registry::models_env,
+                );
                 json!({
                     "run": Value::Object(run),
                     "now": now(),
                     "settings": settings,
-                    "models": crate::runtime::plan_models(),
+                    "models": models,
                 })
             });
         }

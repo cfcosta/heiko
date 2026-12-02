@@ -266,6 +266,7 @@ fn agent_with(
             notices,
             scheduled: Vec::new(),
         }],
+        ..heiko_agents::Overview::default()
     }
 }
 

@@ -190,7 +190,10 @@ fn alerts_follow_what_is_new_since_each_agent_was_last_seen(
             now.insert(*name, (look.notices.clone(), look.at_cap));
         }
         seen = now;
-        let waits = waiting(&Overview { agents });
+        let waits = waiting(&Overview {
+            agents,
+            ..Overview::default()
+        });
         assert_eq!(watch.observe(&[(NAME, waits)]), expected);
     }
 }

@@ -152,8 +152,10 @@ impl Runner {
     ) -> Result<Result<Compacted, Failures>, StoreError> {
         let initial_tokens = estimate_context_tokens(transcript);
         let mut tokens = initial_tokens;
-        let window = model::find(&self.session.settings().model)
-            .map(|model| model.context_window);
+        let window = self.context_window.or_else(|| {
+            model::find(&self.session.settings().model)
+                .map(|model| model.context_window)
+        });
         let mut failures: Failures = Vec::new();
         let mut last_plugin: Option<Arc<str>> = None;
 
