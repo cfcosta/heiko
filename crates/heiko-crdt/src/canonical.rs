@@ -207,7 +207,10 @@ pub mod bytes {
             self,
             mut seq: A,
         ) -> Result<Vec<u8>, A::Error> {
-            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            // Cap initial allocation so a malformed CBOR array length header
+            // cannot trigger an OOM allocation bomb.
+            let cap = seq.size_hint().unwrap_or(0).min(4096);
+            let mut out = Vec::with_capacity(cap);
             while let Some(byte) = seq.next_element::<u8>()? {
                 out.push(byte);
             }

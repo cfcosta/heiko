@@ -151,8 +151,23 @@ impl<K: Ord + Clone, V: Clone + PartialEq> CausalLwwMap<K, V> {
 
     /// Retains only entries whose key satisfies `keep` (used for stripping
     /// computer-only plugin entries before crossing to phones).
+    ///
+    /// Also removes dropped entries' dots from `context` so the stripped
+    /// view is causally unaware of stripped keys instead of fabricating
+    /// causal deletions when joined back into the host.
     pub fn retain_keys(&mut self, keep: impl Fn(&K) -> bool) {
-        self.inner.store.0.retain(|k, _| keep(k));
+        let mut dropped_dots = Vec::new();
+        self.inner.store.0.retain(|k, fun| {
+            if keep(k) {
+                true
+            } else {
+                dropped_dots.extend(fun.0.keys().copied());
+                false
+            }
+        });
+        for dot in dropped_dots {
+            self.inner.context.remove(dot);
+        }
     }
 
     /// Joins an incoming delta (or full state) into `self`.

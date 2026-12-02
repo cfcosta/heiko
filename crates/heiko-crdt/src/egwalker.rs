@@ -935,16 +935,20 @@ impl DraftSlot {
             (None, Some(d), Some(a)) if d == a => true,
             (
                 Some(Self {
-                    active: Some(ab), ..
+                    cleared_at: cb,
+                    active: Some(ab),
                 }),
                 Some(Self {
                     cleared_at: None,
                     active: Some(ad),
                 }),
                 Some(Self {
-                    active: Some(aa), ..
+                    cleared_at: ca,
+                    active: Some(aa),
                 }),
-            ) if ab.epoch == ad.epoch
+            ) if cb == ca
+                && ca.is_none_or(|c| ad.last_edit > c)
+                && ab.epoch == ad.epoch
                 && ad.epoch == aa.epoch
                 && ad.text.roots_match(&ab.text.frontier()) =>
             {
@@ -970,15 +974,23 @@ impl DraftSlot {
                 true
             }
             (
-                Some(Self { active: ab, .. }),
+                Some(Self {
+                    cleared_at: cb,
+                    active: ab,
+                }),
                 Some(Self {
                     cleared_at: None,
                     active: Some(ad),
                 }),
                 Some(Self {
-                    active: Some(aa), ..
+                    cleared_at: ca,
+                    active: Some(aa),
                 }),
-            ) if ab.as_ref().is_none_or(|a| ad.epoch > a.epoch) && ad == aa => {
+            ) if cb == ca
+                && ca.is_none_or(|c| ad.last_edit > c)
+                && ab.as_ref().is_none_or(|a| ad.epoch > a.epoch)
+                && ad == aa =>
+            {
                 true
             }
             _ => false,

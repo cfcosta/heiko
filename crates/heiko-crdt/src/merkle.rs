@@ -27,18 +27,28 @@ use crate::canonical::{
 /// A sequence of 4-bit nibbles (`0..16`) identifying a node inside a
 /// [`MerkleMap`]. Max length is 64 (32-byte BLAKE3 key hash).
 #[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize,
 )]
 pub struct NibblePrefix(#[serde(with = "cbor_bytes::vec")] pub Vec<u8>);
+
+impl<'de> Deserialize<'de> for NibblePrefix {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let bytes = cbor_bytes::vec::deserialize(deserializer)?;
+        if bytes.len() > 64 {
+            return Err(serde::de::Error::custom(
+                "nibble prefix exceeds 64 nibbles",
+            ));
+        }
+        if bytes.iter().any(|&n| n >= 16) {
+            return Err(serde::de::Error::custom(
+                "nibble prefix contains value >= 16",
+            ));
+        }
+        Ok(Self(bytes))
+    }
+}
 
 impl NibblePrefix {
     pub fn root() -> Self {
@@ -247,6 +257,9 @@ impl TrieNode {
     }
 
     fn get_prefix(&self, prefix: &[u8]) -> &TrieNode {
+        if prefix.len() > 64 || prefix.iter().any(|&n| n >= 16) {
+            return &EMPTY_NODE;
+        }
         let mut node = self;
         for &nibble in prefix {
             match node {

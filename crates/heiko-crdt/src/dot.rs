@@ -160,19 +160,35 @@ impl Dot {
 /// - Always canonical: two contexts representing the same set of dots are
 ///   structurally equal (`==`) and produce identical canonical CBOR & BLAKE3
 ///   hashes.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct DotContext {
     pub intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
+}
+
+impl<'de> Deserialize<'de> for DotContext {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let mut intervals = BTreeMap::new();
+        for (replica, ranges) in raw.intervals {
+            let mut canonical = Vec::new();
+            for (start, end) in ranges {
+                if start == 0 || start > end {
+                    continue;
+                }
+                insert_interval(&mut canonical, (start, end));
+            }
+            if !canonical.is_empty() {
+                intervals.insert(replica, canonical);
+            }
+        }
+        Ok(Self { intervals })
+    }
 }
 
 impl DotContext {
@@ -460,21 +476,25 @@ impl HlcClock {
         self.last.replica
     }
 
-    /// Generates a fresh local stamp strictly greater than `self.last()`.
+    /// Generates a fresh local stamp strictly greater than `self.last()`
+    /// (saturating at `(u64::MAX, u32::MAX)` rather than wrapping backwards).
     pub fn tick(&mut self, wall_millis: u64) -> Hlc {
         let replica = self.last.replica;
         let next = if wall_millis > self.last.millis {
             Hlc::new(wall_millis, 0, replica)
         } else if let Some(logical) = self.last.logical.checked_add(1) {
             Hlc::new(self.last.millis, logical, replica)
+        } else if let Some(millis) = self.last.millis.checked_add(1) {
+            Hlc::new(millis, 0, replica)
         } else {
-            Hlc::new(self.last.millis.saturating_add(1), 0, replica)
+            Hlc::new(u64::MAX, u32::MAX, replica)
         };
         self.last = next;
         next
     }
 
-    /// Advances the local clock past both `self.last()` and `remote`.
+    /// Advances the local clock past both `self.last()` and `remote`
+    /// (saturating at `(u64::MAX, u32::MAX)` rather than wrapping backwards).
     pub fn receive(&mut self, remote: Hlc, wall_millis: u64) -> Hlc {
         let replica = self.last.replica;
         let max_millis = wall_millis.max(self.last.millis).max(remote.millis);
@@ -493,8 +513,10 @@ impl HlcClock {
                 };
                 if let Some(logical) = max_logical.checked_add(1) {
                     Hlc::new(max_millis, logical, replica)
+                } else if let Some(millis) = max_millis.checked_add(1) {
+                    Hlc::new(millis, 0, replica)
                 } else {
-                    Hlc::new(max_millis.saturating_add(1), 0, replica)
+                    Hlc::new(u64::MAX, u32::MAX, replica)
                 }
             };
         self.last = next;

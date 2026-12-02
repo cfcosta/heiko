@@ -122,11 +122,19 @@ pub fn reconcile_merkle_reply(
                 let local_by_nibble: std::collections::BTreeMap<u8, Hash> =
                     local_children.into_iter().collect();
                 let host_by_nibble: std::collections::BTreeMap<u8, Hash> =
-                    host_children.iter().copied().collect();
+                    host_children
+                        .iter()
+                        .copied()
+                        .filter(|&(n, _)| n < 16)
+                        .collect();
+
+                if prefix.depth() >= 64 {
+                    continue;
+                }
 
                 // Any local nibble absent on host: prune immediately!
                 for &nibble in local_by_nibble.keys() {
-                    if !host_by_nibble.contains_key(&nibble) {
+                    if nibble < 16 && !host_by_nibble.contains_key(&nibble) {
                         let child_prefix = prefix.push(nibble);
                         for key in phone_map.keys_under(&child_prefix) {
                             if phone_map.remove(&key) {
@@ -156,8 +164,14 @@ pub fn reconcile_merkle_reply(
                     ..
                 },
             ) => {
-                let host_nibbles: BTreeSet<u8> =
-                    host_children.iter().map(|(n, _)| *n).collect();
+                if prefix.depth() >= 64 {
+                    continue;
+                }
+                let host_nibbles: BTreeSet<u8> = host_children
+                    .iter()
+                    .map(|(n, _)| *n)
+                    .filter(|&n| n < 16)
+                    .collect();
                 if let NodeSummary::Leaf {
                     path,
                     key: local_key,
@@ -177,6 +191,9 @@ pub fn reconcile_merkle_reply(
                     }
                 }
                 for &(nibble, _) in host_children {
+                    if nibble >= 16 {
+                        continue;
+                    }
                     let child_prefix = prefix.push(nibble);
                     if seen_probes.insert(child_prefix.clone()) {
                         step.next_probes.push(child_prefix);

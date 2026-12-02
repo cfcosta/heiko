@@ -1365,3 +1365,153 @@ fn cbor_binary_types_encode_as_byte_strings() {
     let encoded_large = canonical::encode_wire(&large).unwrap();
     assert_eq!(canonical::decode::<ByteBuf>(&encoded_large).unwrap(), large);
 }
+
+/// Regression: a CBOR array header claiming a huge length must fail cleanly
+/// with a decode error rather than OOM-aborting in `Vec::with_capacity`.
+#[test]
+fn byte_buf_rejects_cbor_array_length_allocation_bomb() {
+    // CBOR major type 4 (array), additional info 26 (u32 length = 0xffff_ffff),
+    // followed by EOF.
+    let bomb = [0x9a, 0xff, 0xff, 0xff, 0xff];
+    assert!(canonical::decode::<canonical::bytes::ByteBuf>(&bomb).is_err());
+}
+
+/// Regression: malformed `NibblePrefix` (nibble >= 16 or len > 64) and
+/// out-of-range `NodeSummary::Branch` nibbles never panic.
+#[test]
+fn merkle_rejects_malformed_nibble_prefix_and_branch_without_panicking() {
+    use heiko_crdt::{
+        merkle::{MerkleMap, NibblePrefix, NodeSummary},
+        sync::reconcile_merkle_reply,
+    };
+
+    // Wire-encoded NibblePrefix with nibble 16 or length 65 fails decode.
+    let bad_nibble =
+        canonical::encode_wire(&canonical::bytes::ByteBuf::new(vec![0, 16]))
+            .unwrap();
+    assert!(canonical::decode::<NibblePrefix>(&bad_nibble).is_err());
+    let too_long =
+        canonical::encode_wire(&canonical::bytes::ByteBuf::new(vec![0; 65]))
+            .unwrap();
+    assert!(canonical::decode::<NibblePrefix>(&too_long).is_err());
+
+    // Even if constructed in memory, `reconcile_merkle_reply` never panics
+    // on bad child nibbles or depth >= 64.
+    let mut map = MerkleMap::new();
+    map.insert(b"k1".to_vec(), vec![1; 32]);
+    let answers = vec![
+        (
+            NibblePrefix::root(),
+            NodeSummary::Branch {
+                children: vec![(99, [2; 32])],
+                node_hash: [3; 32],
+            },
+        ),
+        (
+            NibblePrefix(vec![0; 64]),
+            NodeSummary::Branch {
+                children: vec![(1, [4; 32])],
+                node_hash: [5; 32],
+            },
+        ),
+    ];
+    let step = reconcile_merkle_reply(&mut map, &answers);
+    assert!(step.next_probes.is_empty());
+}
+
+/// Regression + property: `CausalLwwMap::retain_keys` must remove dropped
+/// entries' dots from `context` so joining the stripped view back into the
+/// host never deletes the stripped keys.
+#[hegel::test(test_cases = 100)]
+fn retain_keys_does_not_fabricate_causal_deletions_on_round_trip(tc: TestCase) {
+    let mut host = CausalLwwMap::<u8, i32>::new();
+    let r = replicas()[0];
+    let mut clock = HlcClock::new(r);
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+    for _ in 0..count {
+        let k = tc.draw(gs::integers::<u8>().max_value(7));
+        let v = tc.draw(gs::integers::<i32>().min_value(-10).max_value(10));
+        let stamp = clock.tick(100);
+        host.set(k, v, r, stamp);
+    }
+    let snapshot_before = host.clone();
+    let mut stripped = host.clone();
+    stripped.retain_keys(|k| k % 2 == 0);
+    // Phone edits an even key, then syncs back to host.
+    let stamp = clock.tick(200);
+    stripped.set(0, 999, replicas()[1], stamp);
+    host.join(stripped);
+    // Every odd key that existed on the host before stripping MUST survive!
+    for (k, v) in snapshot_before.iter() {
+        if k % 2 == 1 {
+            assert_eq!(
+                host.get(k),
+                Some(v),
+                "odd key {k} was fabricated as deleted by retain_keys!"
+            );
+        }
+    }
+    assert_eq!(host.get(&0), Some(&999));
+}
+
+/// Regression: `DraftSlot::is_linear_extension` must return `false` when
+/// `before.cleared_at` supersedes a stale incoming linear edit.
+#[test]
+fn draft_slot_is_linear_extension_respects_cleared_at() {
+    use heiko_crdt::egwalker::DraftSlot;
+
+    let r1 = replicas()[0];
+    let r2 = replicas()[1];
+    let mut slot = DraftSlot::default();
+    let t1 = Hlc::new(100, 0, r1);
+    let d1 = slot.edit_to("hello", r1, t1);
+    let _ = d1;
+    let t2 = Hlc::new(200, 0, r1);
+    let mut peer = slot.clone();
+    // Host clears at t3 = 300.
+    let t3 = Hlc::new(300, 0, r1);
+    slot.clear(r1, t3);
+    // Peer (unaware of clear) makes a linear edit at t2 = 200.
+    let stale_delta = peer.edit_to("hello!", r2, t2).unwrap();
+    let mut after = slot.clone();
+    after.join(stale_delta.clone());
+    assert!(
+        !DraftSlot::is_linear_extension(
+            Some(&slot),
+            Some(&stale_delta),
+            Some(&after),
+        ),
+        "stale edit against a cleared slot must not be treated as linear extension"
+    );
+}
+
+/// Regression: `HlcClock::tick` and `receive` never wrap backwards at
+/// `(u64::MAX, u32::MAX)`.
+#[test]
+fn hlc_clock_saturates_monotonically_at_max_bounds() {
+    let r1 = replicas()[0];
+    let r2 = replicas()[1];
+    let max_hlc = Hlc::new(u64::MAX, u32::MAX, r1);
+    let mut clock = HlcClock::from_last(max_hlc);
+    let t1 = clock.tick(0);
+    assert!(t1 >= max_hlc);
+    let t2 = clock.receive(Hlc::new(u64::MAX, u32::MAX, r2), 0);
+    assert!(t2 >= t1);
+}
+
+/// Regression: `DotContext` deserialization canonicalizes unsorted,
+/// overlapping, zero, and inverted intervals.
+#[test]
+fn dot_context_deserialization_canonicalizes_malformed_intervals() {
+    let r = replicas()[0];
+    let mut raw_map = std::collections::BTreeMap::new();
+    raw_map.insert(r, vec![(0, 5), (10, 8), (5, 7), (2, 4), (3, 6)]);
+    #[derive(serde::Serialize)]
+    struct Raw {
+        intervals: std::collections::BTreeMap<ReplicaId, Vec<(u64, u64)>>,
+    }
+    let bytes = canonical::encode_wire(&Raw { intervals: raw_map }).unwrap();
+    let ctx: DotContext = canonical::decode(&bytes).unwrap();
+    assert_dot_context_well_formed(&ctx);
+    assert_eq!(ctx.intervals.get(&r), Some(&vec![(2, 7)]));
+}
