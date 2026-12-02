@@ -240,6 +240,9 @@ pub struct Outcome {
     /// The settings its last request went with: what an idle compaction
     /// sends with ([`Resumed::compact_idle`]), to read its prompt cache.
     pub request: Settings,
+    /// Reports plugins emitted during `finish`, after `RunEnd` went out
+    /// on the event stream (e.g., clearing a band or updating a view).
+    pub finish_reports: Vec<(Arc<str>, serde_json::Value)>,
 }
 
 impl Outcome {
@@ -1347,6 +1350,7 @@ async fn run_task(
         usage: result.usage,
         last_seq: result.last_seq,
         request: result.request,
+        finish_reports: result.finish_reports,
     })
 }
 

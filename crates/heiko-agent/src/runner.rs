@@ -202,6 +202,9 @@ pub struct RunResult {
     pub last_seq: i64,
     /// The settings the run's last request went with.
     pub request: Settings,
+    /// Reports plugins emitted during [`PluginRun::finish`], after
+    /// `RunEnd` already went out on the event stream.
+    pub finish_reports: Vec<(Arc<str>, Value)>,
 }
 
 /// Where a run's turns are: what [`Runner::begin`] gives and each
@@ -505,6 +508,8 @@ impl Runner {
         // as a plugin's failing `finish` loses its work, and the run
         // keeps its result.
         let _ = self.save_charged().await;
+        let finish_reports =
+            std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
         let usage = self.total(&own);
         Ok(RunResult {
             transcript,
@@ -513,6 +518,7 @@ impl Runner {
             text,
             last_seq: self.last_seq.load(Ordering::SeqCst),
             request: self.session.settings().clone(),
+            finish_reports,
         })
     }
 

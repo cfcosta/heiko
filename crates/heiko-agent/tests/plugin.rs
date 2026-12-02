@@ -2318,3 +2318,130 @@ fn rewrite_context_falls_through_on_overflow_when_still_over_window() {
         assert_eq!(*p2_called.lock().unwrap(), 1);
     });
 }
+
+/// Reports emitted during `PluginRun::finish` (after `RunEnd` already
+/// went out on the event stream) are returned on `Outcome::finish_reports`
+/// without breaking the `RunStart ... RunEnd` event grammar.
+#[test]
+fn finish_reports_are_returned_on_outcome_without_breaking_event_grammar() {
+    struct FinishReporter;
+
+    #[async_trait]
+    impl Plugin for FinishReporter {
+        fn name(&self) -> &str {
+            "finish-reporter"
+        }
+
+        async fn start(
+            &self,
+            _plan: &mut RunPlan,
+            _ctx: &PluginCtx,
+        ) -> Result<Box<dyn PluginRun>, PluginError> {
+            Ok(Box::new(FinishReporterRun))
+        }
+    }
+
+    struct FinishReporterRun;
+
+    #[async_trait]
+    impl PluginRun for FinishReporterRun {
+        async fn finish(&mut self, _run: &FinishedRun<'_>, ctx: &PluginCtx) {
+            ctx.report(json!({ "kind": "view", "band": null }));
+        }
+    }
+
+    block_on(async {
+        use futures_util::StreamExt as _;
+
+        let model = ScriptedModel::new().turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let mut run =
+            Agent::new(model).plugin(FinishReporter).start("go", &store);
+        let events: Vec<RunEvent> = run.events().collect().await;
+        assert_grammar(&events);
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(
+            outcome.finish_reports,
+            vec![(
+                Arc::from("finish-reporter"),
+                json!({ "kind": "view", "band": null }),
+            )]
+        );
+    });
+}
+
+/// Property: for any number of plugins each emitting 0..=3 reports in
+/// `PluginRun::finish`, every report is preserved in exact plugin/call
+/// order on `Outcome::finish_reports` and the `RunEvent` stream never
+/// emits anything after `RunEnd`.
+#[hegel::test(test_cases = 30)]
+fn finish_reports_preserve_order_and_event_grammar(tc: hegel::TestCase) {
+    use futures_util::StreamExt as _;
+    use hegel::generators as gs;
+
+    struct BatchReporter {
+        name: String,
+        bodies: Vec<Value>,
+    }
+
+    #[async_trait]
+    impl Plugin for BatchReporter {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        async fn start(
+            &self,
+            _plan: &mut RunPlan,
+            _ctx: &PluginCtx,
+        ) -> Result<Box<dyn PluginRun>, PluginError> {
+            Ok(Box::new(BatchReporterRun {
+                bodies: self.bodies.clone(),
+            }))
+        }
+    }
+
+    struct BatchReporterRun {
+        bodies: Vec<Value>,
+    }
+
+    #[async_trait]
+    impl PluginRun for BatchReporterRun {
+        async fn finish(&mut self, _run: &FinishedRun<'_>, ctx: &PluginCtx) {
+            for body in &self.bodies {
+                ctx.report(body.clone());
+            }
+        }
+    }
+
+    let plugin_count =
+        tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
+    let mut specs = Vec::with_capacity(plugin_count);
+    let mut expected = Vec::new();
+    for p in 0..plugin_count {
+        let name = format!("p-{p}");
+        let report_count =
+            tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
+        let mut bodies = Vec::with_capacity(report_count);
+        for r in 0..report_count {
+            let body = json!({ "plugin": p, "seq": r });
+            expected.push((Arc::from(name.as_str()), body.clone()));
+            bodies.push(body);
+        }
+        specs.push(BatchReporter { name, bodies });
+    }
+
+    block_on(async {
+        let model = ScriptedModel::new().turn(|t| t.text("ok"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let mut agent = Agent::new(model);
+        for plugin in specs {
+            agent = agent.plugin(plugin);
+        }
+        let mut run = agent.start("go", &store);
+        let events: Vec<RunEvent> = run.events().collect().await;
+        assert_grammar(&events);
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(outcome.finish_reports, expected);
+    });
+}

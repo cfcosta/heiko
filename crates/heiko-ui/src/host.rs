@@ -1717,6 +1717,7 @@ impl Host {
             .expect("not poisoned")
             .insert(id.clone(), Going::live(run.control()));
         let events = self.events.clone();
+        let pushes = self.pushes.clone();
         let runs = self.runs.clone();
         let settled = self.settled.clone();
         let idle = self.idle.clone();
@@ -1768,6 +1769,13 @@ impl Host {
             }
             match outcome {
                 Ok(outcome) => {
+                    for (plugin, body) in outcome.finish_reports {
+                        let _ = pushes.send(heiko_ui_plugin::Push::Record {
+                            run: id.clone(),
+                            plugin: plugin.to_string(),
+                            body,
+                        });
+                    }
                     Host::run_ended(&idle, &id, outcome.request);
                 }
                 Err(error) => {
