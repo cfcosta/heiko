@@ -15,10 +15,19 @@ use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     agent::{Agent, AgentError},
-    error::ToolError,
+    error::{PluginError, ToolError},
+    plugin::{
+        ContextView,
+        Plugin,
+        PluginCtx,
+        PluginRun,
+        Rewrite,
+        RunPlan,
+        Trigger,
+    },
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::Message;
+use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_store::{Entry, Status};
 use heiko_testing::{
     block_on_io,
@@ -27,6 +36,7 @@ use heiko_testing::{
 };
 use serde_json::{Value, json};
 use sqlx::Connection;
+use tokio_util::sync::CancellationToken;
 
 static CASE: AtomicUsize = AtomicUsize::new(0);
 
@@ -569,5 +579,233 @@ fn faulty_store_op_targeting_surfaces_exact_error_variants() {
         assert_eq!(faulty.injected_faults(), 0);
         assert!(faulty.calls().contains(&StoreOp::ReopenRun));
         assert!(faulty.calls().contains(&StoreOp::FinishRun));
+    });
+}
+
+/// Minimal idle-compaction plugin that asks the model and rewrites the
+/// transcript with the summary.
+#[derive(Clone)]
+struct IdleCompactor;
+
+#[async_trait]
+impl Plugin for IdleCompactor {
+    fn name(&self) -> &str {
+        "idle-compactor"
+    }
+
+    async fn start_idle(
+        &self,
+        _plan: &RunPlan,
+        _ctx: &PluginCtx,
+    ) -> Result<Option<Box<dyn PluginRun>>, PluginError> {
+        Ok(Some(Box::new(self.clone())))
+    }
+}
+
+#[async_trait]
+impl PluginRun for IdleCompactor {
+    async fn rewrite_context(
+        &mut self,
+        view: &ContextView<'_>,
+        ctx: &PluginCtx,
+    ) -> Result<Option<Rewrite>, PluginError> {
+        if view.trigger != Trigger::Idle {
+            return Ok(None);
+        }
+        let (last, before) = view.transcript.split_last().unwrap();
+        let mut input = before.to_vec();
+        input.push(Message::User(UserMessage {
+            content: UserContent::Text("summarize".into()),
+            timestamp: ctx.now(),
+        }));
+        let answer = view
+            .conversation
+            .ask(&input, ctx)
+            .await
+            .map_err(PluginError::other)?;
+        let summary = Message::User(UserMessage {
+            content: UserContent::Text(answer.text()),
+            timestamp: ctx.now(),
+        });
+        Ok(Some(Rewrite {
+            messages: vec![summary, last.clone()],
+            details: json!({}),
+            drops_conversation: true,
+        }))
+    }
+}
+
+/// Injecting a store fault at any call index during `compact_idle`
+/// (`Run`, `Transcript`, `Records`, `AppendIdle`) with either `Database`
+/// or `StillRunning` never mutates the run's transcript, status, or
+/// plugin costs, and never emits `ContextRewritten` if persistence failed.
+#[hegel::test(test_cases = 40)]
+fn store_fault_during_idle_compaction_preserves_run_and_costs(tc: TestCase) {
+    let turns = tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
+    let fault_at = tc.draw(gs::integers::<usize>().max_value(5));
+    let sticky = tc.draw(gs::booleans());
+    let still_running = tc.draw(gs::booleans());
+
+    let mut llm = ScriptedModel::new();
+    for i in 0..turns {
+        llm = llm
+            .turn(move |t| t.tool_call("echo", json!({ "i": i })).usage(50, 5));
+    }
+    llm = llm.turn(|t| t.text("parent done").usage(50, 5));
+    llm = llm.turn(|t| t.text("compacted summary").cost(0.25).usage(40, 4));
+
+    block_on_io(async {
+        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(llm)
+            .tool(Echo(json!({"type": "object"})))
+            .plugin(IdleCompactor);
+        let parent = agent.run("seed", &inner).await.unwrap();
+
+        let transcript_before = inner.transcript(&parent.run.0).await.unwrap();
+        let record_before = inner.run(&parent.run.0).await.unwrap().unwrap();
+        let costs_before = inner.plugin_costs(&parent.run.0).await.unwrap();
+
+        let kind = if still_running {
+            FaultKind::StillRunning(parent.run.0.to_string())
+        } else {
+            FaultKind::database("injected idle compaction fault")
+        };
+        let faulty = if sticky {
+            FaultyStore::wrap(inner.clone()).fail_from(fault_at, kind)
+        } else {
+            FaultyStore::wrap(inner.clone()).fail_at(fault_at, kind)
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+
+        let result = agent
+            .resume(&parent.run)
+            .compact_idle(
+                parent.request.clone(),
+                &faulty.as_store(),
+                Some(tx),
+                CancellationToken::new(),
+            )
+            .await;
+
+        let mut events = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            events.push(ev);
+        }
+
+        if faulty.injected_faults() > 0 {
+            assert!(
+                matches!(result, Err(AgentError::Store(_))),
+                "injected idle compaction fault (at={fault_at}, sticky={sticky}, calls={:?}) must return AgentError::Store, got {result:?}",
+                faulty.calls()
+            );
+            assert!(
+                !events.iter().any(|e| matches!(
+                    e,
+                    heiko_agent::event::RunEvent::ContextRewritten { .. }
+                )),
+                "ContextRewritten must not fire when store persistence failed: {events:?}"
+            );
+            assert_eq!(
+                inner.transcript(&parent.run.0).await.unwrap(),
+                transcript_before
+            );
+            assert_eq!(
+                inner.run(&parent.run.0).await.unwrap().unwrap(),
+                record_before
+            );
+            assert_eq!(
+                inner.plugin_costs(&parent.run.0).await.unwrap(),
+                costs_before
+            );
+        } else {
+            assert!(
+                result.unwrap().is_some(),
+                "unfaulted idle compaction should succeed"
+            );
+            let record_after = inner.run(&parent.run.0).await.unwrap().unwrap();
+            assert_eq!(record_after.status, Status::Done);
+            assert!(record_after.cost_usd > record_before.cost_usd);
+        }
+    });
+}
+
+/// Injecting a store fault at any call index while a parent agent spawns
+/// child sub-agents (forking or fresh) never panics, never hangs, and
+/// always leaves the parent's persisted transcript with whole turns and
+/// matching token/turn totals.
+#[hegel::test(test_cases = 30)]
+fn store_fault_during_subagent_spawn_never_corrupts_parent(tc: TestCase) {
+    let child_count =
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
+    let forking = tc.draw(gs::booleans());
+    let fault_at =
+        tc.draw(gs::integers::<usize>().max_value(child_count * 4 + 3));
+    let sticky = tc.draw(gs::booleans());
+
+    let mut child_llm = ScriptedModel::new();
+    for i in 0..child_count {
+        child_llm = child_llm
+            .turn(move |t| t.text(format!("child {i} done")).usage(30, 3));
+    }
+    let child_agent = Agent::new(child_llm).name("worker");
+    let child_tool = child_agent.as_tool("child", "run a child sub-agent");
+    let child_tool = if forking {
+        child_tool.forking()
+    } else {
+        child_tool
+    };
+
+    let parent_llm = ScriptedModel::new()
+        .turn(move |mut t| {
+            for i in 0..child_count {
+                t = t.tool_call(
+                    "child",
+                    json!({ "input": format!("task {i}") }),
+                );
+            }
+            t.usage(100, 10)
+        })
+        .turn(|t| t.text("parent finished").usage(100, 10));
+
+    block_on_io(async {
+        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let kind = FaultKind::database("injected subagent store fault");
+        let faulty = if sticky {
+            FaultyStore::wrap(inner.clone()).fail_from(fault_at, kind)
+        } else {
+            FaultyStore::wrap(inner.clone()).fail_at(fault_at, kind)
+        };
+        let store = faulty.as_store();
+
+        let parent_agent = Agent::new(parent_llm).tool(child_tool);
+        let run = parent_agent.start("coordinate", &store);
+        let id = run.id();
+        let outcome = run.outcome().await;
+
+        if sticky && faulty.injected_faults() > 0 {
+            assert!(
+                matches!(outcome, Err(AgentError::Store(_))),
+                "sticky fault must fail parent with AgentError::Store, got {outcome:?}"
+            );
+        } else if let Err(ref err) = outcome {
+            assert!(
+                matches!(err, AgentError::Store(_)),
+                "unexpected non-store error: {err:?}"
+            );
+        }
+
+        if let Some(record) = inner.run(&id.0).await.unwrap() {
+            let entries = inner.transcript(&id.0).await.unwrap();
+            let stored_turns = assert_whole_turns(&entries, &[child_count]);
+            assert_eq!(record.turns, stored_turns as i64);
+            assert_eq!(record.output_tokens, 10 * stored_turns as i64);
+            if !sticky {
+                assert!(
+                    matches!(record.status, Status::Done | Status::Failed),
+                    "parent run left in unexpected status {:?}",
+                    record.status
+                );
+            }
+        }
     });
 }

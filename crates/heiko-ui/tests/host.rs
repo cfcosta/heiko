@@ -3229,3 +3229,87 @@ fn offered(id: &str) -> heiko_ui_plugin::provider::ModelOption {
         tier: None,
     }
 }
+
+/// Injecting a store fault at any Hegel-drawn call index during
+/// `Host::start` (one-shot or sticky) never panics, never leaves the
+/// run stuck in `host.is_running`, and allows subsequent runs to
+/// succeed once storage recovers.
+#[hegel::test(test_cases = 12)]
+fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    use heiko_testing::store::{FaultKind, FaultyStore};
+
+    let fault_at = tc.draw(gs::integers::<usize>().max_value(6));
+    let sticky = tc.draw(gs::booleans());
+
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("first reply"))
+        .turn(|t| t.text("recovered reply"));
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let inner = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let faulty = FaultyStore::wrap(inner.clone());
+    let root = tempfile::tempdir().unwrap();
+    let (host, _events) =
+        host_over(runtime, faulty.as_store(), llm, root.path());
+
+    // Arm the fault right before starting the run so host construction
+    // itself is exercised cleanly first.
+    faulty.reset_counts();
+    let kind = FaultKind::database("injected host store fault");
+    if sticky {
+        faulty.arm_from(fault_at, kind);
+    } else {
+        faulty.arm_at(fault_at, kind);
+    }
+
+    let first = host.block_on(host.start("hi", &ModelChoice::default(), REPO));
+    if let Ok(ref view) = first {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while host.is_running(&view.id) && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !host.is_running(&view.id),
+            "run stayed stuck in host.is_running after store fault (at={fault_at}, sticky={sticky}, calls={:?})",
+            faulty.calls()
+        );
+    }
+
+    // Reading history while storage may still be faulted must never panic.
+    let history_res = host.block_on(host.history());
+    if sticky && faulty.injected_faults() > 0 {
+        assert!(
+            history_res.is_err(),
+            "sticky store fault must surface error from host.history()"
+        );
+    }
+
+    // Once storage recovers, a fresh run through the same Host must
+    // complete and persist `Status::Done`.
+    faulty.clear_fault();
+    let recovered = host
+        .block_on(host.start("recover", &ModelChoice::default(), REPO))
+        .expect("host must recover after store fault clears");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while host.is_running(&recovered.id) && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !host.is_running(&recovered.id),
+        "recovered run did not finish within deadline"
+    );
+    let record = host
+        .block_on(inner.run(&recovered.id.0))
+        .unwrap()
+        .expect("recovered run persisted");
+    assert_eq!(record.status, heiko_store::Status::Done);
+
+    host.cancel_all();
+    host.detach();
+}
