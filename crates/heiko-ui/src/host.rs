@@ -16,7 +16,7 @@
 //! runs come back from the store under theirs.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -229,6 +229,10 @@ pub struct Host {
     sub_agents: Mutex<HashMap<String, SubAgents>>,
     /// What each run going on was steered with and has not read yet.
     unread: Arc<Mutex<HashMap<RunId, Vec<Prompt>>>>,
+    /// Per-run sequential follow-up queue for bursts of `Say` events arriving
+    /// while an idle run is starting/resuming (such as an offline phone
+    /// replaying multiple queued messages on reconnect).
+    follow_ups: Mutex<FollowUpState>,
     /// New chats the interface has no view of yet, with their events
     /// that came before it: [`Host::start`] answers once a chat's message
     /// is stored, and the chat may have said more by then.
@@ -659,6 +663,7 @@ impl Host {
             settled: Arc::default(),
             sub_agents: Mutex::default(),
             unread: Arc::default(),
+            follow_ups: Mutex::default(),
             events,
             hosted: Vec::new(),
             slots: Arc::default(),
@@ -1522,6 +1527,10 @@ impl Host {
     ) -> anyhow::Result<()> {
         let resolving = resumer == Resumer::Resolving;
         self.keep_uploads(&prompt.images).await;
+        // A run whose `RunEnd` already went by may still be finishing its
+        // teardown in `self.runs`; wait for it to settle before checking
+        // whether it is still running.
+        self.settle(run).await;
         if self.is_running(run) {
             anyhow::bail!("The run is still going; steer it instead");
         }
@@ -1956,6 +1965,71 @@ impl Host {
             .or_default()
             .push(prompt);
         Ok(Delivery::Steered)
+    }
+
+    /// Decides whether `WorkspaceEvent::Say` should execute immediately or
+    /// queue behind an in-flight resume/burst for `run`.
+    ///
+    /// Returns `true` if the caller should proceed with `steer`/`resume`, or
+    /// `false` if `(prompt, model)` was enqueued to run sequentially once the
+    /// active turn finishes.
+    pub(super) fn begin_or_queue_say(
+        &self,
+        run: &RunId,
+        prompt: Prompt,
+        model: ModelChoice,
+    ) -> bool {
+        let mut state = self.follow_ups.lock().expect("not poisoned");
+        if state.starting.contains(run)
+            || state.queues.get(run).is_some_and(|q| !q.is_empty())
+        {
+            state
+                .queues
+                .entry(run.clone())
+                .or_default()
+                .push_back((prompt, model));
+            return false;
+        }
+        if !self.is_running(run) {
+            state.starting.insert(run.clone());
+        }
+        true
+    }
+
+    /// Marks the startup phase of a `Say`-initiated resume as finished.
+    pub(super) fn finish_starting_say(&self, run: &RunId) {
+        self.follow_ups
+            .lock()
+            .expect("not poisoned")
+            .starting
+            .remove(run);
+    }
+
+    /// Pops the next queued sequential follow-up for `run`, marking `run` as
+    /// starting again so any further burst messages queue behind it.
+    pub(super) fn take_next_follow_up(
+        &self,
+        run: &RunId,
+    ) -> Option<(Prompt, ModelChoice)> {
+        let mut state = self.follow_ups.lock().expect("not poisoned");
+        let next = state.queues.get_mut(run).and_then(VecDeque::pop_front);
+        if state.queues.get(run).is_some_and(VecDeque::is_empty) {
+            state.queues.remove(run);
+        }
+        if next.is_some() {
+            state.starting.insert(run.clone());
+        } else {
+            state.starting.remove(run);
+        }
+        next
+    }
+
+    /// Drops any pending follow-ups for `run` (e.g., on user cancellation or
+    /// resume failure).
+    pub(super) fn clear_follow_ups(&self, run: &RunId) {
+        let mut state = self.follow_ups.lock().expect("not poisoned");
+        state.starting.remove(run);
+        state.queues.remove(run);
     }
 
     /// `run` read `text` it was steered with: the message, with its
@@ -2645,4 +2719,15 @@ enum Resumer {
     /// heiko's turn resolving what a landing left in conflict on a main
     /// chat, whose stop is held once while conflicts remain.
     Resolving,
+}
+
+/// Per-run sequential follow-up state for `Say` bursts on idle chats.
+#[derive(Default)]
+struct FollowUpState {
+    /// Runs currently in the middle of starting a `Say`-initiated resume
+    /// (between receiving `WorkspaceEvent::Say` and `Host::resume`
+    /// registering the run in `Host::runs`).
+    starting: HashSet<RunId>,
+    /// FIFO queue of follow-up messages waiting for the current turn to end.
+    queues: HashMap<RunId, VecDeque<(Prompt, ModelChoice)>>,
 }

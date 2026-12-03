@@ -3313,3 +3313,163 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
     host.cancel_all();
     host.detach();
 }
+
+/// Helper: runs an idle chat through `Host::drive`, blasts `messages`
+/// back-to-back into `events_tx` (simulating an offline phone replaying
+/// queued `Outbox` `Say` events on reconnect), and asserts every message
+/// completes sequentially with zero alerts or `ResumeFailed` updates.
+fn assert_sequential_say_burst(messages: &[String]) {
+    use heiko_ai::message::{Message, UserContent};
+    use heiko_store::Entry;
+    use heiko_ui::host::HostOut;
+    use heiko_ui_remote::{WorkspaceEvent, update::HostUpdate};
+
+    let mut llm = ScriptedModel::new().turn(|t| t.text("seed reply"));
+    for (idx, _) in messages.iter().enumerate() {
+        llm = llm.turn(move |t| t.text(format!("reply-{idx}")));
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = host_over(runtime, store.clone(), llm, root.path());
+    let (host, mut channels) = host.drive(events);
+
+    // Seed an initial finished chat so it is idle before the burst arrives.
+    let seed = host
+        .block_on(host.start("seed prompt", &ModelChoice::default(), REPO))
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while host.is_running(&seed.id) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!host.is_running(&seed.id), "seed run did not finish");
+
+    // Blast all queued messages back-to-back into the host driver loop.
+    for text in messages {
+        channels.events_tx.send(WorkspaceEvent::Say {
+            run: seed.id.clone(),
+            text: text.clone(),
+            model: ModelChoice::default(),
+            images: Vec::new(),
+            class_a: None,
+        });
+    }
+
+    // Drain HostOut until all `messages.len()` follow-up turns have ended,
+    // asserting zero alerts and zero `ResumeFailed` updates.
+    let mut completed_turns = 0usize;
+    let mut alerts = Vec::new();
+    let mut resume_failures = 0usize;
+    let target_turns = 1 + messages.len();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        match host.block_on(async {
+            tokio::time::timeout(
+                Duration::from_millis(50),
+                channels.updates_rx.recv(),
+            )
+            .await
+        }) {
+            Ok(Some((HostOut::Streamed(RunEvent::RunEnd { run, .. }), _)))
+                if run == seed.id =>
+            {
+                completed_turns += 1;
+                if completed_turns >= target_turns {
+                    break;
+                }
+            }
+            Ok(Some((
+                HostOut::Update(HostUpdate::Alert { title, message }),
+                _,
+            ))) => {
+                alerts.push(format!("{title}: {message}"));
+            }
+            Ok(Some((HostOut::Update(HostUpdate::ResumeFailed(_)), _))) => {
+                resume_failures += 1;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(_) => {
+                // Check if all turns already landed in the store (e.g. seed
+                // RunEnd arrived before we entered the drain loop).
+                let turns = host
+                    .block_on(store.run(&seed.id.0))
+                    .unwrap()
+                    .map(|r| r.turns)
+                    .unwrap_or(0);
+                if turns >= target_turns as i64 && !host.is_running(&seed.id) {
+                    break;
+                }
+            }
+        }
+    }
+
+    assert!(alerts.is_empty(), "unexpected host alerts: {alerts:?}");
+    assert_eq!(resume_failures, 0, "unexpected ResumeFailed updates");
+
+    let entries = host.block_on(store.transcript(&seed.id.0)).unwrap();
+    let user_texts: Vec<String> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Message { role, body } if role == "user" => {
+                match serde_json::from_str::<Message>(body).unwrap() {
+                    Message::User(u) => match u.content {
+                        UserContent::Text(t) => Some(t),
+                        UserContent::Blocks(blocks) => {
+                            blocks.into_iter().find_map(|b| match b {
+                                heiko_ai::message::InputBlock::Text(t) => {
+                                    Some(t.text)
+                                }
+                                _ => None,
+                            })
+                        }
+                    },
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    // Skip the seed turn's prompt (which may include injected repo/skill
+    // prelude blocks) and verify every queued burst message landed in exact
+    // FIFO order.
+    assert_eq!(
+        &user_texts[1..],
+        messages,
+        "all burst messages must be processed sequentially in FIFO order"
+    );
+
+    let record = host.block_on(store.run(&seed.id.0)).unwrap().unwrap();
+    assert_eq!(record.status, heiko_store::Status::Done);
+    assert_eq!(record.turns, target_turns as i64);
+
+    channels.closed.cancel();
+    drop(channels);
+    host.cancel_all();
+    host.detach();
+}
+
+#[test]
+fn back_to_back_say_on_idle_chat_runs_sequentially_without_error() {
+    assert_sequential_say_burst(&[
+        "first offline msg".to_owned(),
+        "second offline msg".to_owned(),
+        "third offline msg".to_owned(),
+    ]);
+}
+
+#[hegel::test(test_cases = 12)]
+fn offline_say_burst_on_idle_chat_processes_all_messages_in_order(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+
+    let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+    let messages: Vec<String> =
+        (0..count).map(|i| format!("offline-msg-{i}")).collect();
+    assert_sequential_say_burst(&messages);
+}

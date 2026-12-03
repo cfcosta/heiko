@@ -265,11 +265,13 @@ fn go_on(
     let (job_run, job_prompt, job_model) =
         (run.clone(), prompt.clone(), model.clone());
     let (run, failed_run) = (run.clone(), run.clone());
+    let finisher = host.clone();
     spawn_host_job(
         host,
         out,
         async move |host| {
             host.resume(&job_run, job_prompt, &job_model).await?;
+            host.finish_starting_say(&job_run);
             // A message opens a closed conversation again unless a newer
             // `CloseRun` won in the Class A CRDT.
             if host.crdt_state().is_closed(&job_run) != Some(true) {
@@ -284,6 +286,7 @@ fn go_on(
             }
         },
         move |error, out| {
+            finisher.clear_follow_ups(&failed_run);
             send_update(out, HostUpdate::ResumeFailed(failed_run));
             send_alert(out, "Could not go on with the run", error);
         },
@@ -1206,15 +1209,21 @@ fn handle_workspace_event(
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
             }
             let said = Prompt::new(text).images(images.clone());
+            if !handler.begin_or_queue_say(run, said.clone(), model.clone()) {
+                return;
+            }
             let (job_run, job_said) = (run.clone(), said.clone());
             let (run, text, model) = (run.clone(), text.clone(), model.clone());
             let goer = handler.clone();
+            let err_host = handler.clone();
+            let err_run = run.clone();
             spawn_host_job(
                 handler,
                 out,
                 async move |host| host.steer(&job_run, job_said).await,
                 move |delivery, out| match delivery {
                     Delivery::Steered => {
+                        goer.finish_starting_say(&run);
                         send_update(out, HostUpdate::Steered { run, text });
                     }
                     Delivery::GoOn => {
@@ -1225,6 +1234,7 @@ fn handle_workspace_event(
                         text,
                         steered,
                     } => {
+                        goer.finish_starting_say(&run);
                         send_alert(
                             out,
                             "Sent to main",
@@ -1241,7 +1251,10 @@ fn handle_workspace_event(
                         }
                     }
                 },
-                alert_handler("Could not send the message"),
+                move |error, out| {
+                    err_host.clear_follow_ups(&err_run);
+                    send_alert(out, "Could not send the message", error);
+                },
             );
         }
         WorkspaceEvent::ResumeCutOff { run } => heiko_turn(
@@ -1704,9 +1717,22 @@ impl Host {
                         RunEvent::RunEnd { .. } if is_sub_agent => None,
                         RunEvent::RunEnd { run, stop, .. } => {
                             let unread = host_ref.take_unread(run);
-                            (*stop != StopReason::Cancelled
-                                && !unread.is_empty())
-                            .then(|| (run.clone(), joined(unread)))
+                            if *stop == StopReason::Cancelled {
+                                host_ref.clear_follow_ups(run);
+                                None
+                            } else if !unread.is_empty() {
+                                Some((
+                                    run.clone(),
+                                    joined(unread),
+                                    host_ref.choice_of(run),
+                                ))
+                            } else {
+                                host_ref.take_next_follow_up(run).map(
+                                    |(prompt, model)| {
+                                        (run.clone(), prompt, model)
+                                    },
+                                )
+                            }
                         }
                         _ => None,
                     };
@@ -1739,8 +1765,7 @@ impl Host {
                     if let Some(stopped) = stopped {
                         send_update(&out, HostUpdate::Stopped(stopped));
                     }
-                    if let Some((run, text)) = unread {
-                        let model = host_ref.choice_of(&run);
+                    if let Some((run, text, model)) = unread {
                         go_on(&host_ref, &run, &text, &model, &out);
                     }
                     if let Some((child, unread)) = sub_agent_ended {
