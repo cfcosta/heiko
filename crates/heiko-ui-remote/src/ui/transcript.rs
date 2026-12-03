@@ -153,9 +153,10 @@ fn on_line(
                         .size(rems(POINT));
                     match point {
                         Point::Filled(color) => dot.bg(color),
-                        Point::Hollow => {
-                            dot.bg(t.bg).border_1().border_color(t.border_strong)
-                        }
+                        Point::Hollow => dot
+                            .bg(t.bg)
+                            .border_1()
+                            .border_color(t.border_strong),
                     }
                 })),
         )
@@ -316,16 +317,17 @@ pub fn item(
             .map(Kind::of)
             .find(|kind| *kind != Kind::Gap)
             == Some(Kind::Words);
-        let waiting = ws.reasoning_for(&run.id).filter(|_| !open).map(|waited| {
-            on_line(
-                reasoning("", None, Some(waited), Vec::new(), t, compact)
-                    .into_any_element(),
-                Some(Point::Filled(t.green)),
-                sp(if after_words { 7. } else { 0. }),
-                t,
-                compact,
-            )
-        });
+        let waiting =
+            ws.reasoning_for(&run.id).filter(|_| !open).map(|waited| {
+                on_line(
+                    reasoning("", None, Some(waited), Vec::new(), t, compact)
+                        .into_any_element(),
+                    Some(Point::Filled(t.green)),
+                    sp(if after_words { 7. } else { 0. }),
+                    t,
+                    compact,
+                )
+            });
         let cards: Vec<Div> = queue
             .into_iter()
             .chain(card)
@@ -427,13 +429,9 @@ pub fn item(
     };
     let drawn = match line {
         // Before the person's first message there is no line yet.
-        Line::Beside(content, _) if !turn_before => Some(
-            div()
-                .w_full()
-                .pl(gutter(compact))
-                .pt(above)
-                .child(content),
-        ),
+        Line::Beside(content, _) if !turn_before => {
+            Some(div().w_full().pl(gutter(compact)).pt(above).child(content))
+        }
         Line::Beside(content, point) => {
             Some(on_line(content, point, above, t, compact))
         }
@@ -511,7 +509,8 @@ fn item_line(
                 words,
             ),
         Item::Pictures(pictures) => words(
-            self::pictures(ws, run, pictures, t, compact, cx).into_any_element(),
+            self::pictures(ws, run, pictures, t, compact, cx)
+                .into_any_element(),
         ),
         Item::Text(text) => words(
             div()
@@ -531,16 +530,20 @@ fn item_line(
             let live = (secs.is_none() && index + 1 == run.items.len())
                 .then(|| ws.reasoning_for(&run.id))
                 .flatten();
-            let point = if live.is_some() { t.green } else { t.border_strong };
+            let point = if live.is_some() {
+                t.green
+            } else {
+                t.border_strong
+            };
             Line::Beside(
                 thinking(ws, run, index, text, *secs, live, t, compact, cx)
                     .into_any_element(),
                 Some(Point::Filled(point)),
             )
         }
-        Item::TurnEnd { turn } => words(
-            turn_end(ws, run, *turn, t, compact, cx).into_any_element(),
-        ),
+        Item::TurnEnd { turn } => {
+            words(turn_end(ws, run, *turn, t, compact, cx).into_any_element())
+        }
         Item::Tool(card) => {
             let (call, point) = tool(ws, run, card, t, compact, cx);
             Line::Beside(call.into_any_element(), point)
@@ -572,7 +575,10 @@ fn item_line(
                 return Line::Nothing;
             }
             let by = by.as_deref().unwrap_or(plugin);
-            Line::Beside(said_by(by, said, t, compact).into_any_element(), quiet)
+            Line::Beside(
+                said_by(by, said, t, compact).into_any_element(),
+                quiet,
+            )
         }
         Item::Landed(card) if card.recovered => Line::Beside(
             div()
@@ -671,10 +677,8 @@ fn item_line(
             ..
         } => {
             let (color, label) = stop_look(stop, t);
-            let failed = !matches!(
-                stop,
-                heiko_agent::event::StopReason::Cancelled
-            );
+            let failed =
+                !matches!(stop, heiko_agent::event::StopReason::Cancelled);
             Line::Beside(
                 row(
                     "run",
@@ -743,15 +747,17 @@ fn user(text: &str, t: &Theme, compact: bool) -> Div {
                 .child(rich(said, t.bright, t)),
         )
         .when(!files.is_empty(), |said| {
-            said.child(div().flex().flex_wrap().gap(sp(2.)).pt(sp(1.5)).children(
-                files.into_iter().map(|name| {
-                    mono(name.to_owned(), Type::CAPTION, t.text_soft)
-                        .px(sp(2.5))
-                        .py(sp(0.75))
-                        .border_1()
-                        .border_color(t.border_strong)
-                }),
-            ))
+            said.child(
+                div().flex().flex_wrap().gap(sp(2.)).pt(sp(1.5)).children(
+                    files.into_iter().map(|name| {
+                        mono(name.to_owned(), Type::CAPTION, t.text_soft)
+                            .px(sp(2.5))
+                            .py(sp(0.75))
+                            .border_1()
+                            .border_color(t.border_strong)
+                    }),
+                ),
+            )
         })
 }
 
@@ -1091,7 +1097,9 @@ fn tool(
         (!pieces.is_empty())
             .then(|| part("shape", Some(Node::row(pieces))))
             .flatten()
-            .map(|stamps| div().flex_shrink_0().child(stamps).into_any_element())
+            .map(|stamps| {
+                div().flex_shrink_0().child(stamps).into_any_element()
+            })
     };
     let card_body = body_tree.map(|body| {
         let more = rest.map(|rest| {
@@ -1255,11 +1263,7 @@ fn tool(
         ),
         ToolState::Flagged { .. } => None,
         _ => card_body.filter(|_| open).map(|body| {
-            div()
-                .w_full()
-                .mb(sp(3.))
-                .child(body)
-                .into_any_element()
+            div().w_full().mb(sp(3.)).child(body).into_any_element()
         }),
     };
 
@@ -1327,7 +1331,9 @@ fn tool(
         .when(dropped, |card| card.opacity(0.7))
         // The one loud thing: a call that waits stands on a raised
         // ground.
-        .when(waits, |card| card.my(sp(2.)).px(sp(4.)).py(sp(1.5)).bg(t.raised))
+        .when(waits, |card| {
+            card.my(sp(2.)).px(sp(4.)).py(sp(1.5)).bg(t.raised)
+        })
         .child(header)
         .child(below);
     (call, Some(Point::Filled(point)))

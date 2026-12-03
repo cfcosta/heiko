@@ -165,6 +165,15 @@ fn primary(label: &str, what: Do) -> Node {
 
 fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
     let data = &view.data;
+    // Hide the Google onboarding step until OAuth client credentials are
+    // configured (or an account/sign-in state already exists) so fresh
+    // installs do not show an unusable env-var prompt.
+    if !data.configured
+        && data.accounts.is_empty()
+        && matches!(data.sign_in, SignIn::None)
+    {
+        return None;
+    }
     let (heading, detail, link, body) = match &data.sign_in {
         SignIn::None => {
             let mut nodes = Vec::new();

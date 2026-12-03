@@ -713,6 +713,14 @@ fn skipping_first_provider_offers_second_when_signed_out(
     workspace.update(&mut cx, |ws, cx| {
         let mut catalog = ws.catalog().clone();
         catalog.plugin_data.insert(
+            "heiko-google".into(),
+            PluginValue::from_json(serde_json::json!({
+                "sign_in": { "state": "none" },
+                "accounts": [],
+                "configured": true
+            })),
+        );
+        catalog.plugin_data.insert(
             SECOND_PROVIDER.into(),
             PluginValue::from_json(serde_json::json!(true)),
         );

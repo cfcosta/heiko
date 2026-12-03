@@ -18,11 +18,25 @@ pub enum FoldEffect {
         #[serde(default)]
         by: Option<String>,
     },
-    Attach { call_id: String, key: String },
-    Mark { call_id: String, mark: CardMark },
-    Dropped { call_id: String, dropped: Dropped },
-    Cut { call_id: String, cut: OutputCut },
-    Rewrite { key: String },
+    Attach {
+        call_id: String,
+        key: String,
+    },
+    Mark {
+        call_id: String,
+        mark: CardMark,
+    },
+    Dropped {
+        call_id: String,
+        dropped: Dropped,
+    },
+    Cut {
+        call_id: String,
+        cut: OutputCut,
+    },
+    Rewrite {
+        key: String,
+    },
 }
 
 /// A run as a plugin's fold reaches it. With `anchors`, the plugin's
