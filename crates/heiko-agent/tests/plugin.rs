@@ -2445,3 +2445,219 @@ fn finish_reports_preserve_order_and_event_grammar(tc: hegel::TestCase) {
         assert_eq!(outcome.finish_reports, expected);
     });
 }
+
+/// Invariant 3: Multiple competing plugins (mixing `before_tool` denials,
+/// `after_tool` observation, `Entry::Plugin` records, model charges, and
+/// `Trigger::TurnEnd` context rewrites) compose deterministically across
+/// identical runs, never lose plugin records or costs, and always emit a
+/// valid event grammar.
+#[hegel::test(test_cases = 40)]
+fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
+    tc: hegel::TestCase,
+) {
+    use futures_util::StreamExt as _;
+    use hegel::generators as gs;
+
+    #[derive(Clone)]
+    struct ComposedPlugin {
+        name: String,
+        deny_even: bool,
+        rewrite: bool,
+        charge: bool,
+    }
+
+    #[async_trait]
+    impl Plugin for ComposedPlugin {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        async fn start(
+            &self,
+            _plan: &mut RunPlan,
+            _ctx: &PluginCtx,
+        ) -> Result<Box<dyn PluginRun>, PluginError> {
+            Ok(Box::new(ComposedRun {
+                name: self.name.clone(),
+                deny_even: self.deny_even,
+                rewrite: self.rewrite,
+                charge: self.charge,
+                did_rewrite: false,
+            }))
+        }
+    }
+
+    struct ComposedRun {
+        name: String,
+        deny_even: bool,
+        rewrite: bool,
+        charge: bool,
+        did_rewrite: bool,
+    }
+
+    #[async_trait]
+    impl PluginRun for ComposedRun {
+        async fn before_tool(
+            &mut self,
+            call: &mut ToolCall,
+            ctx: &PluginCtx,
+        ) -> Result<Decision, PluginError> {
+            ctx.record(&json!({ "phase": "before", "tool": call.name }))
+                .await
+                .map_err(PluginError::other)?;
+            if self.deny_even
+                && call
+                    .args
+                    .get("i")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|i| i % 2 == 0)
+            {
+                return Ok(Decision::Block(format!(
+                    "{} denied even call",
+                    self.name
+                )));
+            }
+            Ok(Decision::Allow)
+        }
+
+        async fn rewrite_context(
+            &mut self,
+            view: &heiko_agent::plugin::ContextView<'_>,
+            ctx: &PluginCtx,
+        ) -> Result<Option<heiko_agent::plugin::Rewrite>, PluginError> {
+            if view.trigger != heiko_agent::plugin::Trigger::TurnEnd {
+                return Ok(None);
+            }
+            ctx.record(
+                &json!({ "phase": "turn_end", "len": view.transcript.len() }),
+            )
+            .await
+            .map_err(PluginError::other)?;
+            if !self.rewrite || self.did_rewrite || view.transcript.len() < 2 {
+                return Ok(None);
+            }
+            self.did_rewrite = true;
+            let text = if self.charge {
+                let prompt =
+                    vec![Message::User(heiko_ai::message::UserMessage {
+                        content: UserContent::Text(format!(
+                            "summarize for {}",
+                            self.name
+                        )),
+                        timestamp: ctx.now(),
+                    })];
+                view.conversation
+                    .ask(&prompt, ctx)
+                    .await
+                    .map_err(PluginError::other)?
+                    .text()
+            } else {
+                format!("summary by {}", self.name)
+            };
+            let summary = Message::User(heiko_ai::message::UserMessage {
+                content: UserContent::Text(text),
+                timestamp: ctx.now(),
+            });
+            let last = view.transcript.last().unwrap().clone();
+            let messages = if matches!(last, Message::Assistant(_)) {
+                vec![summary, last]
+            } else {
+                vec![summary]
+            };
+            Ok(Some(heiko_agent::plugin::Rewrite {
+                messages,
+                details: json!({ "by": self.name }),
+                drops_conversation: true,
+            }))
+        }
+    }
+
+    let plugin_count =
+        tc.draw(gs::integers::<usize>().min_value(2).max_value(3));
+    let mut specs = Vec::with_capacity(plugin_count);
+    for p in 0..plugin_count {
+        let rewrite = tc.draw(gs::booleans());
+        let charge = rewrite && tc.draw(gs::booleans());
+        specs.push(ComposedPlugin {
+            name: format!("comp-{p}"),
+            deny_even: tc.draw(gs::booleans()),
+            rewrite,
+            charge,
+        });
+    }
+    let tool_turns = tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
+    let calls_per_turn =
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
+
+    let run_once = || {
+        let specs = specs.clone();
+        block_on(async move {
+            // Build enough turns for main loop + any plugin `conversation.ask`
+            // side-calls (which pull from the same ScriptedModel queue).
+            let mut llm = ScriptedModel::new();
+            for turn in 0..tool_turns {
+                llm = llm.turn(move |mut t| {
+                    for i in 0..calls_per_turn {
+                        t = t.tool_call(
+                            "echo",
+                            json!({ "text": format!("t{turn}-{i}"), "i": i }),
+                        );
+                    }
+                    t.usage(50, 5)
+                });
+                // Extra reply slots in case plugins ask during TurnEnd.
+                for p in &specs {
+                    if p.charge {
+                        llm = llm.turn(|t| {
+                            t.text("plugin summary").cost(0.10).usage(20, 2)
+                        });
+                    }
+                }
+            }
+            llm = llm.turn(|t| t.text("final answer").usage(50, 5));
+            for p in &specs {
+                if p.charge {
+                    llm = llm.turn(|t| {
+                        t.text("plugin summary end").cost(0.10).usage(20, 2)
+                    });
+                }
+            }
+
+            let store = heiko_store_sqlite::memory().await.unwrap();
+            let mut agent = Agent::new(llm.clone())
+                .clock(std::sync::Arc::new(|| 1_700_000_000_000))
+                .tool(Echo::new());
+            for p in &specs {
+                agent = agent.plugin(p.clone());
+            }
+            let mut run = agent.start("go", &store);
+            let id = run.id();
+            let events: Vec<RunEvent> = run.events().collect().await;
+            assert_grammar(&events);
+            let _outcome = run.outcome().await.unwrap();
+
+            let transcript = store.transcript(&id.0).await.unwrap();
+            let mut records = Vec::new();
+            for p in &specs {
+                let recs = store.records(&id.0, &p.name).await.unwrap();
+                assert!(
+                    !recs.is_empty(),
+                    "plugin {} lost all records under composition",
+                    p.name
+                );
+                records.push((p.name.clone(), recs));
+            }
+            let costs = store.plugin_costs(&id.0).await.unwrap();
+            let request_lens: Vec<usize> =
+                llm.requests().iter().map(|r| r.transcript.len()).collect();
+            (transcript, records, costs, request_lens)
+        })
+    };
+
+    let first = run_once();
+    let second = run_once();
+    assert_eq!(
+        first, second,
+        "multi-plugin composition must be deterministic"
+    );
+}
