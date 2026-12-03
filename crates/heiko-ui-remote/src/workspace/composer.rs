@@ -17,225 +17,172 @@ impl Workspace {
                 .update(cx, |input, cx| input.move_vertical(rows, cx))
     }
 
+    /// The model and effort a message goes to, as two words of the
+    /// composer's sentence that open the picker.
+    pub(crate) fn sentence(
+        &self,
+        target: PickerTarget,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<ui::Phrase> {
+        let mut parts = vec![ui::Phrase::Said("with".into())];
+        parts.extend(self.model_words(target, t, cx));
+        parts
+    }
+
+    /// The composer's "@" and "/": attach a file, and start a command.
+    pub(super) fn composer_hints(
+        &self,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        vec![
+            ui::icon_box_button("attach", "@", t)
+                .on_click(cx.listener(|ws, _, _, cx| ws.pick_attachments(cx)))
+                .into_any_element(),
+            ui::icon_box_button("command", "/", t)
+                .on_click(
+                    cx.listener(|ws, _, window, cx| {
+                        ws.start_command(window, cx)
+                    }),
+                )
+                .into_any_element(),
+        ]
+    }
+
+    /// Starts a command in an empty composer: a slash, which opens the
+    /// list of commands, and the keys.
+    pub(crate) fn start_command(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer.read(cx).text().trim().is_empty() {
+            self.set_composer("/", cx);
+        }
+        self.composer.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// What is attached, above the composer: an image shows itself, a
+    /// file its name, each with a way to take it off.
+    pub(super) fn attached(
+        &self,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        if self.attachments.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(sp(2.))
+                .children(self.attachments.iter().enumerate().map(
+                    |(n, file)| {
+                        let picture = match &file.content {
+                            crate::attach::Attached::Image {
+                                shown, ..
+                            } => Some(
+                                gpui::img(shown.clone())
+                                    .h(size::MENU_ROW)
+                                    .max_w(size::TILE)
+                                    .rounded(crate::theme::radius::TAG)
+                                    .object_fit(gpui::ObjectFit::Cover),
+                            ),
+                            crate::attach::Attached::Text(_) => None,
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(sp(1.5))
+                            .children(picture)
+                            .child(ui::tool_chip(file.name.clone(), t))
+                            .child(
+                                div()
+                                    .id(("detach", n))
+                                    .cursor_pointer()
+                                    .child(ui::icon(
+                                        Icon::Close,
+                                        IconSize::SMALL,
+                                        t.dim,
+                                    ))
+                                    .on_click(cx.listener(
+                                        move |ws, _, _, cx| {
+                                            ws.remove_attachment(n, cx)
+                                        },
+                                    )),
+                            )
+                    },
+                )),
+        )
+    }
+
+    /// The composer under a run's chat (`.composer`): the message, then
+    /// who it goes to as a sentence of words that change, "@" and "/",
+    /// and Send.
     pub(super) fn composer(
         &self,
         compact: bool,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // On New Run the message starts a run, whatever the open run does.
-        let live = self.route != Route::NewRun && self.is_live();
         let queued = self
             .shown_run()
             .and_then(|run| self.queued.get(&run.id))
             .map(|texts| texts.join(" · "));
+        let label = if self.forking.is_some() {
+            "Fork"
+        } else {
+            "Send"
+        };
         let send = div()
             .id("send")
-            .on_click(cx.listener(|ws, _, _, cx| ws.submit_from_button(cx)));
-        let send = if compact {
-            // The phone's one printed block, as tall as a finger needs.
-            send.child(
-                div().id("phone-send").child(
-                    ui::primary_block(
-                        if self.forking.is_some() {
-                            "Fork"
-                        } else {
-                            "Send"
-                        },
-                        ui::BlockSize::Large,
-                        t,
-                    )
-                    .h(control::LARGE),
-                ),
-            )
-        } else {
-            // The one printed block of the chat. The field's placeholder
-            // says what sending does.
-            send.child(
-                ui::primary_block(
-                    if self.forking.is_some() {
-                        "Fork"
-                    } else {
-                        "Send"
-                    },
-                    ui::BlockSize::Medium,
-                    t,
-                )
-                .child(ui::mono(
-                    "\u{21b5}",
-                    Type::CAPTION,
-                    t.roles.on_primary,
-                )),
-            )
-        };
-        // What is attached, a ruled row each: an image shows itself, a
-        // file its name.
-        let attached: Vec<_> = self
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(n, file)| {
-                let picture = match &file.content {
-                    crate::attach::Attached::Image { shown, .. } => Some(
-                        gpui::img(shown.clone())
-                            .h(rems(2.25))
-                            .max_w(rems(4.))
-                            .object_fit(gpui::ObjectFit::Cover),
-                    ),
-                    crate::attach::Attached::Text(_) => None,
-                };
+            .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(sp(3.5))
-                    .py(sp(2.5))
-                    .border_b_1()
-                    .border_color(t.hairline)
-                    .children(picture)
-                    .child(
-                        ui::mono(file.name.clone(), Type::SMALL, t.text)
-                            .flex_1()
-                            .min_w(rems(0.))
-                            .truncate(),
-                    )
-                    .child(
-                        div()
-                            .id(("detach", n))
-                            .typeset(Type::SMALL)
-                            .child(ui::link_action("remove", t))
-                            .on_click(cx.listener(move |ws, _, _, cx| {
-                                ws.remove_attachment(n, cx)
-                            })),
-                    )
-            })
-            .collect();
-        let field = if compact {
-            // On a phone: the message at the answers' size under the rule, then
-            // the model, the paperclip, stop while the run goes, and
-            // Send.
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(2.))
-                .child(
-                    div()
-                        .typeset(Type::SUBTITLE.leading(1.5))
-                        .py(sp(1.))
-                        .child(self.composer.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(sp(3.))
-                        .when_some(self.composer_target(), |row, target| {
-                            row.child(self.model_chip(target, t, cx))
-                        })
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .id("attach")
-                                .size(control::LARGE)
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .child(ui::icon(
-                                    Icon::Paperclip,
-                                    IconSize::LARGE,
-                                    t.muted,
-                                ))
-                                .on_click(cx.listener(|ws, _, _, cx| {
-                                    ws.pick_attachments(cx)
-                                })),
-                        )
-                        .when(live, |row| {
-                            row.child(
-                                ui::square_button(
-                                    "phone-cancel",
-                                    Icon::Stop,
-                                    t.red,
-                                    Some(t.red_border),
-                                    t,
-                                )
-                                .on_click(
-                                    cx.listener(|ws, _, _, cx| ws.cancel(cx)),
-                                ),
-                            )
-                        })
-                        .child(send),
-                )
-        } else {
-            // On a desktop: the message at the answers' size, then who it goes
-            // to, what else the field takes, and Send.
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(2.5))
-                .child(
-                    div()
-                        .typeset(Type::SUBTITLE.leading(1.5))
-                        .py(sp(1.))
-                        .child(self.composer.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(sp(2.))
-                        // The model and effort, as Home words them.
-                        .when_some(self.composer_target(), |row, target| {
-                            row.child(
-                                div()
-                                    .typeset(Type::SMALL)
-                                    .text_color(t.dim)
-                                    .child("with"),
-                            )
-                            .child(
-                                self.model_chip(target, t, cx)
-                                    .typeset(Type::SMALL),
-                            )
-                        })
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .id("attach")
-                                .cursor_pointer()
-                                .child(ui::mono("@ file", Type::CAPTION, t.dim))
-                                .on_click(cx.listener(|ws, _, _, cx| {
-                                    ws.pick_attachments(cx)
-                                })),
-                        )
-                        .child(ui::mono("· / command", Type::CAPTION, t.dim))
-                        .child(div().pl(sp(2.)).child(send)),
-                )
-        };
-
-        div()
-            .relative()
-            .flex_shrink_0()
+                    .id(if compact { "phone-send" } else { "send-button" })
+                    .child(ui::btn_with(
+                        None,
+                        label,
+                        (!compact).then(|| {
+                            ui::kbd_on("\u{21b5}", t).into_any_element()
+                        }),
+                        ui::BtnKind::Primary,
+                        ui::BtnSize::Base,
+                        t,
+                    )),
+            )
+            .on_click(cx.listener(|ws, _, _, cx| ws.submit_from_button(cx)))
+            .into_any_element();
+        let actions = vec![send];
+        let sentence = self
+            .composer_target()
+            .map(|target| self.sentence(target, t, cx))
+            .unwrap_or_default();
+        let shell = ui::composer_shell(
+            self.composer.clone(),
+            ui::with_sentence(sentence, t),
+            // A phone keeps the one that has no key: attaching a file.
+            self.composer_hints(t, cx)
+                .into_iter()
+                .take(if compact { 1 } else { 2 })
+                .collect(),
+            actions,
+            if compact {
+                ui::ComposerLook::Phone
+            } else {
+                ui::ComposerLook::Run
+            },
+            t,
+        );
+        let above = div()
             .flex()
             .flex_col()
             .gap(sp(2.))
-            // Files dropped on it are attached: images as images.
-            .on_drop(cx.listener(|ws, paths: &gpui::ExternalPaths, _, cx| {
-                for path in paths.paths() {
-                    ws.attach_path(path, cx);
-                }
-            }))
-            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| {
-                style.opacity(0.7)
-            })
             .children(self.slash_popover(compact, t, cx))
-            // On a phone, in from the window's sides as the rest of
-            // the screen is.
-            .w_full()
-            .max_w(ui::chat_width(compact))
-            .map(|bar| ui::chat_inset(bar, compact))
-            .pt(sp(if compact { 2. } else { 3. }))
-            .pb(sp(if compact { 4.5 } else { 6. }))
-            .when_some(self.fork_banner(t, cx), |bar, banner| bar.child(banner))
+            .children(self.fork_banner(t, cx))
             .when_some(self.composer_note(), |bar, text| {
                 bar.child(
                     div()
@@ -244,7 +191,7 @@ impl Workspace {
                         .items_center()
                         .gap(sp(2.))
                         .typeset(Type::CAPTION)
-                        .child(ui::mark(crate::assets::State::Met, t))
+                        .child(ui::status_icon(crate::assets::State::Met, t))
                         .child(
                             div()
                                 .flex_1()
@@ -261,7 +208,12 @@ impl Workspace {
                         .items_baseline()
                         .gap(sp(2.5))
                         .typeset(Type::CAPTION)
-                        .child(ui::mono("steer queued", Type::CAPTION, t.blue))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(t.accent_text)
+                                .child("Queued"),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -273,18 +225,28 @@ impl Workspace {
                         ),
                 )
             })
-            .child(
-                // A heavy rule, not a box, sets the composer off from
-                // the transcript.
-                div()
-                    .flex()
-                    .flex_col()
-                    .pt(sp(2.))
-                    .border_t_2()
-                    .border_color(t.rule)
-                    .children(attached)
-                    .child(div().pt(sp(1.5)).child(field)),
-            )
+            .children(self.attached(t, cx));
+        ui::thread_row(
+            div()
+                .relative()
+                .w_full()
+                .flex()
+                .flex_col()
+                // Files dropped on it are attached: images as images.
+                .on_drop(cx.listener(
+                    |ws, paths: &gpui::ExternalPaths, _, cx| {
+                        for path in paths.paths() {
+                            ws.attach_path(path, cx);
+                        }
+                    },
+                ))
+                .drag_over::<gpui::ExternalPaths>(|style, _, _, _| {
+                    style.opacity(0.7)
+                })
+                .child(above)
+                .child(shell),
+            compact,
+        )
     }
 
     /// Above the composer while it writes a fork: the turn it forks
@@ -298,49 +260,41 @@ impl Workspace {
         let run = self.run(run)?;
         let last = Self::last_fork_turn(run).max(1);
         let step = |id: &'static str, glyph: Icon, delta: i32, on: bool| {
-            div()
-                .id(id)
-                .size(rems(1.375))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(on, |button| button.cursor_pointer())
-                .child(ui::icon(
-                    glyph,
-                    IconSize::COMPACT,
-                    if on { t.blue } else { t.dim },
-                ))
+            ui::icon_box_button_with(id, glyph, t)
+                .when(!on, |button| button.opacity(0.4))
                 .on_click(
                     cx.listener(move |ws, _, _, cx| ws.step_fork(delta, cx)),
                 )
         };
+        let earlier = step("fork-earlier", Icon::Back, -1, *turn > 1);
+        let later = step("fork-later", Icon::Chevron, 1, *turn < last);
+        let mut parts = vec![
+            ui::Phrase::Said(format!("Fork {} after turn", run.title).into()),
+            ui::Phrase::Word(earlier.into_any_element()),
+            ui::Phrase::Said(format!("{turn} of {last}").into()),
+            ui::Phrase::Word(later.into_any_element()),
+        ];
+        parts.extend(self.sentence(PickerTarget::Fork, t, cx));
         Some(
             div()
                 .flex()
                 .items_center()
                 .gap(sp(2.))
-                .pb(sp(1.5))
-                .typeset(Type::CAPTION)
-                .child(ui::mono("fork", Type::CAPTION, t.blue))
                 .child(
                     div()
-                        .text_color(t.text_soft)
-                        .child(format!("{} after turn", run.title)),
+                        .flex_1()
+                        .min_w(size::NONE)
+                        .child(ui::with_sentence(parts, t).items_center()),
                 )
-                .child(step("fork-earlier", Icon::Back, -1, *turn > 1))
-                .child(ui::mono(
-                    format!("{turn} of {last}"),
-                    Type::CAPTION,
-                    t.text,
-                ))
-                .child(step("fork-later", Icon::Chevron, 1, *turn < last))
-                .child(div().text_color(t.text_soft).child("with"))
-                .child(self.model_chip(PickerTarget::Fork, t, cx))
-                .child(div().flex_1())
                 .child(
                     div()
                         .id("fork-cancel")
-                        .child(ui::link_action("cancel", t))
+                        .child(ui::btn(
+                            "Cancel",
+                            ui::BtnKind::Ghost,
+                            ui::BtnSize::Small,
+                            t,
+                        ))
                         .on_click(
                             cx.listener(|ws, _, _, cx| ws.cancel_fork(cx)),
                         ),

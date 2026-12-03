@@ -30,7 +30,6 @@ use gpui::{
     div,
     prelude::*,
     px,
-    rems,
 };
 use heiko_agent::{
     event::{RunEvent, StopReason},
@@ -55,10 +54,9 @@ use crate::{
         PHONE_MAX,
         Theme,
         Type,
-        control,
+        size,
         sp,
         theme,
-        weight,
     },
     ui::{
         self,
@@ -559,9 +557,6 @@ pub struct Workspace {
     pub(crate) all_runs: HashSet<String>,
     /// Runs whose forks and sub-agents the sidebar folds away.
     pub(crate) folded: HashSet<RunId>,
-    /// The repository whose name, at the head of its tree, is under
-    /// the pointer: it shows the way to its menu.
-    pub(crate) hovered_repo: Option<String>,
     /// The repository whose menu is open.
     pub(crate) repo_menu: Option<String>,
     /// Why an onboarding step was opened from the app, if it was: once
@@ -820,7 +815,7 @@ impl Workspace {
             model_search,
             run_models: HashMap::new(),
             inspector_shown: false,
-            details_open: false,
+            details_open: true,
             pictures: std::cell::RefCell::new(HashMap::new()),
             blob_cache: None,
             pane_open: HashSet::new(),
@@ -856,7 +851,6 @@ impl Workspace {
             open_repos: HashSet::new(),
             all_runs: HashSet::new(),
             folded: HashSet::new(),
-            hovered_repo: None,
             repo_menu: None,
             setup_goal: None,
             setup_finished: false,

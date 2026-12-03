@@ -44,10 +44,9 @@ pub fn render(
                         .text_color(t.text_soft)
                         .child(what.clone()),
                 )
-                .child(ws.model_chip(
-                    PickerTarget::Default(agent.clone()),
+                .child(ui::with_sentence(
+                    ws.model_words(PickerTarget::Default(agent.clone()), t, cx),
                     t,
-                    cx,
                 ))
         })
         .collect::<Vec<_>>();

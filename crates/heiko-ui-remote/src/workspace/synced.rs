@@ -173,7 +173,6 @@ impl Workspace {
             open_repos: _,
             all_runs: _,
             folded: _,
-            hovered_repo: _,
             repo_menu: _,
             setup_goal: _,
             setup_finished: _,

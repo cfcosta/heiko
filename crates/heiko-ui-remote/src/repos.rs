@@ -117,6 +117,16 @@ impl Workspace {
             .or_else(|| self.catalog.listed().next().map(|repo| &*repo.name))
     }
 
+    /// The repository the sidebar is about: the one the screen is on,
+    /// else the one new runs start in. An agent's screen keeps the
+    /// selected one.
+    pub fn open_repo(&self) -> Option<String> {
+        match self.tree_of() {
+            Some(TreeOf::Repo(name)) => Some(name),
+            _ => self.selected_repo().map(str::to_owned),
+        }
+    }
+
     /// What the sidebar's tree shows. A kind's page shows its
     /// repositories; a screen about a repository or one of its runs
     /// shows that repository's; any other shows the selected one's.
@@ -604,25 +614,6 @@ impl Workspace {
         self.repo = Some(name.to_owned());
         self.repo_menu = None;
         self.start_new_run(window, cx);
-    }
-
-    pub fn hover_repo(
-        &mut self,
-        name: &str,
-        hovered: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let now = if hovered {
-            Some(name.to_owned())
-        } else if self.hovered_repo.as_deref() == Some(name) {
-            None
-        } else {
-            return;
-        };
-        if self.hovered_repo != now {
-            self.hovered_repo = now;
-            cx.notify();
-        }
     }
 
     pub fn toggle_repo_menu(&mut self, name: &str, cx: &mut Context<Self>) {

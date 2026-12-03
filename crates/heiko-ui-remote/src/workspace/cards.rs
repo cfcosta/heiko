@@ -145,7 +145,7 @@ impl Workspace {
         self.query_result.as_ref()
     }
 
-    pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn cancel(&mut self, cx: &mut Context<Self>) {
         if let Some(run) = self.current() {
             cx.emit(WorkspaceEvent::Cancel {
                 run: run.id.clone(),

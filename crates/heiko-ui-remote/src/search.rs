@@ -266,13 +266,7 @@ impl Workspace {
                     Pick::Run(run) => {
                         let state = self
                             .run(run)
-                            .and_then(|run| {
-                                self.run_marks(run, false)
-                                    .shown()
-                                    .into_iter()
-                                    .next()
-                            })
-                            .map_or(State::Idle, |(_, state)| state);
+                            .map_or(State::Idle, |run| self.run_state(run));
                         ui::mark(state, t).into_any_element()
                     }
                     _ => ui::icon(

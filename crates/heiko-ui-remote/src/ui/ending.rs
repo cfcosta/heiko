@@ -1,27 +1,24 @@
 //! A chat that ended for good, by landing or by being dropped: its
 //! screen is read-only. The transcript ends on where its work went, and
-//! a note under a heavy rule takes the composer's place, with a way to a
-//! new chat.
+//! a card takes the composer's place, with a way to a new run.
 
-use gpui::{Context, Div, div, prelude::*, rems};
+use gpui::{Context, Div, div, prelude::*};
 
 use crate::{
-    assets::State,
+    attention::count,
     route::Route,
-    theme::{Design as _, Theme, Type, sp, weight},
-    ui,
+    theme::Theme,
+    ui::{BtnKind, BtnSize, Hang, btn, end_card},
     view::{Ending, RunView},
     workspace::Workspace,
 };
 
-/// What the read-only tag in the header says.
-pub const READ_ONLY: &str = "read-only";
-
 /// The card at the end of a landed chat: where it landed, how many
-/// changes, and a link there. `None` for a chat that did not land.
+/// changes, and the way there. `None` for a chat that did not land.
 pub fn landed_card(
     ws: &Workspace,
     run: &RunView,
+    hang: Hang,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
@@ -31,50 +28,30 @@ pub fn landed_card(
     let target = ws
         .run(on)
         .map_or_else(|| "main".to_owned(), |view| view.title.clone());
-    let count = match changes {
-        1 => "1 change".to_owned(),
-        n => format!("{n} changes"),
-    };
     let on = on.clone();
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(sp(2.5))
-            .pt(sp(2.5))
-            .border_t_2()
-            .border_color(t.green)
-            .child(ui::mark(State::Met, t))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(rems(0.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(sp(1.))
-                    .child("Landed on")
-                    .child(
-                        div()
-                            .font_weight(weight::STRONG)
-                            .text_color(t.bright)
-                            .child(target.clone()),
-                    )
-                    .child(format!("· {count}")),
-            )
-            .child(
-                div()
-                    .id("open-landed-on")
-                    .typeset(Type::SMALL)
-                    .child(ui::link_action(format!("open {target}"), t))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.navigate(Route::Run(on.clone()), cx)
-                    })),
-            ),
-    )
+    let open = div()
+        .id("open-landed-on")
+        .child(btn(
+            format!("Open {target}"),
+            BtnKind::Plain,
+            BtnSize::Medium,
+            t,
+        ))
+        .on_click(cx.listener(move |ws, _, _, cx| {
+            ws.navigate(Route::Run(on.clone()), cx)
+        }));
+    Some(end_card(
+        format!("Landed on {target}"),
+        vec![open.into_any_element()],
+        vec![count(*changes, "change").into()],
+        false,
+        hang,
+        t,
+    ))
 }
 
-/// What takes the composer's place in a chat that ended: why it takes
-/// no more messages, and a new chat from main.
+/// What takes the composer's place in a chat that ended: that it takes
+/// no more messages, and a new run in its repository.
 pub fn note(
     run: &RunView,
     compact: bool,
@@ -82,58 +59,25 @@ pub fn note(
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
     let why = match run.ending.as_ref()? {
-        Ending::Landed { .. } => {
-            "This chat landed, so it no longer takes messages. Its work is \
-             on main."
-        }
-        Ending::Dropped => {
-            "This chat was dropped, so it no longer takes messages. Its \
-             changes were abandoned."
-        }
+        Ending::Landed { .. } => "This run landed. It takes no more messages.",
+        Ending::Dropped => "This run was dropped. It takes no more messages.",
     };
     let repo = run.repo.clone();
-    Some(
-        div()
-            .flex_shrink_0()
-            .w_full()
-            // On a desktop, the transcript's column, as the composer.
-            .max_w(super::chat_width(compact))
-            .map(|note| super::chat_inset(note, compact))
-            .pt(sp(2.))
-            .pb(sp(if compact { 4.5 } else { 6. }))
-            .child(
-                div()
-                    .flex()
-                    .when(compact, |note| note.flex_col())
-                    .when(!compact, |note| note.items_center())
-                    .gap(sp(if compact { 3. } else { 5. }))
-                    .pt(sp(3.5))
-                    .border_t_2()
-                    .border_color(t.rule)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rems(0.))
-                            .text_color(t.muted)
-                            .line_height(gpui::relative(1.5))
-                            .child(why),
-                    )
-                    .child(
-                        div().flex().child(
-                            div()
-                                .id("new-chat-from-main")
-                                .child(ui::primary_block(
-                                    "New chat from main",
-                                    ui::BlockSize::Medium,
-                                    t,
-                                ))
-                                .on_click(cx.listener(
-                                    move |ws, _, window, cx| {
-                                        ws.new_run_in(&repo, window, cx)
-                                    },
-                                )),
-                        ),
-                    ),
-            ),
-    )
+    let new = div()
+        .id("new-chat-from-main")
+        .child(btn("New run", BtnKind::Primary, BtnSize::Medium, t))
+        .on_click(cx.listener(move |ws, _, window, cx| {
+            ws.new_run_in(&repo, window, cx)
+        }));
+    Some(super::thread_row(
+        div().w_full().pb(crate::theme::sp(5.)).child(end_card(
+            why,
+            vec![new.into_any_element()],
+            Vec::new(),
+            false,
+            Hang::Flush,
+            t,
+        )),
+        compact,
+    ))
 }

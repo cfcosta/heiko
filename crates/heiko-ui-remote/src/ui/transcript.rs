@@ -1,35 +1,57 @@
-//! The chat: messages, tool calls as lines, and what plugins say in
-//! between.
+//! The chat as a feed (ADR 0074, in the look of ADR 0075): the
+//! person's messages, tool calls as rows on the turn's line with their
+//! cards under them, what the agent says between them, and the cards a
+//! run ends on.
 
 use gpui::{
     AnyElement,
     Context,
     Div,
-    Hsla,
     IntoElement,
     SharedString,
-    Stateful,
     div,
     prelude::*,
-    rems,
 };
-use heiko_ui_kit::syntax::Lang;
+use heiko_agent::event::StopReason;
+use heiko_ui_kit::{syntax::Lang, theme::ToolKind};
+use heiko_ui_plugin::step::{Body, Match, Receipt, Rest, Step, peek};
 
 use super::{
-    Material as _,
-    link,
-    link_action,
-    mark,
-    mono,
+    BtnKind,
+    BtnSize,
+    Hang,
+    OutputLook,
+    brand_mark,
+    btn,
+    card_foot,
+    change_counts,
+    end_card,
+    feed_card,
+    feed_icon,
+    feed_line,
+    feed_row,
+    feed_row_of,
+    feed_row_saying,
+    feed_said,
+    feed_under,
+    file_head,
+    icon,
+    match_line,
+    message_box,
+    more_link,
+    num,
+    output_line,
+    refusal_card,
     rich,
-    stamp,
-    stop_look,
-    stretch::Stretch,
+    status_icon,
+    stretch::{self, Shown, Stretch},
+    title_block,
+    tool_icon,
 };
 use crate::{
-    assets::State,
+    assets::{Icon, State},
     route::Route,
-    theme::{Design as _, Theme, Type, sp, weight},
+    theme::{Design as _, IconSize, Theme, Type, size, sp},
     view::{
         Dropped,
         Item,
@@ -45,56 +67,20 @@ use crate::{
     workspace::Workspace,
 };
 
-/// How many calls a folded stretch shows before the row that stands
-/// for the rest (ADR 0074).
-const SHOWN: usize = 3;
-
-/// How wide the name of a row is on a desktop, in rems.
-const NAME: f32 = 10.5;
-
-/// The measure of the chat's words, on a desktop.
-const MEASURE: gpui::Rems = rems(45.);
-
-/// Where the turn's line runs, from the left of its gutter, and how big
-/// a row's point on it is, in rems.
-const LINE: f32 = 0.59375;
-const POINT: f32 = 0.4375;
-
-/// How tall a row of the line is.
-fn row_height(compact: bool) -> gpui::Rems {
-    rems(if compact { 2.25 } else { 2.625 })
+/// How far a card hangs in from the turn's line.
+fn hang(compact: bool) -> Hang {
+    if compact { Hang::Phone } else { Hang::Feed }
 }
 
-/// How wide the gutter the line runs in is.
-fn gutter(compact: bool) -> gpui::Rems {
-    sp(if compact { 6. } else { 12. })
-}
-
-/// Where a row meets the turn's line (ADR 0074).
-#[derive(Clone, Copy)]
-enum Point {
-    /// A square in the row's state's color.
-    Filled(Hsla),
-    /// A row that stands for hidden rows.
-    Hollow,
-}
-
-/// How an item of the run stands to the turn's line.
-enum Line {
-    /// Beside the line; a row has a point on it, words have none.
-    Beside(AnyElement, Option<Point>),
-    /// Across it: the person's message breaks the line.
-    Across(AnyElement),
-    /// Nothing to draw.
-    Nothing,
-}
-
-/// What an item is, for the room above it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What an item is, for the room above it and for the turn's line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
-    /// What the person or the agent said.
-    Words,
-    /// What the agent did, or what was said of it: a row of the line.
+    /// What the person wrote, or heiko in their place: it breaks the
+    /// line.
+    Message,
+    /// What the agent said: beside the line.
+    Said,
+    /// What the agent did, or what was said of it: a row on the line.
     Row,
     /// What draws nothing of its own.
     Gap,
@@ -103,64 +89,59 @@ enum Kind {
 impl Kind {
     fn of(item: &Item) -> Self {
         match item {
-            Item::User(_)
-            | Item::Heiko(_)
-            | Item::Text(_)
-            | Item::Pictures(_) => Self::Words,
+            Item::User(_) | Item::Heiko(_) | Item::Pictures(_) => Self::Message,
+            Item::Text(_) => Self::Said,
             Item::TurnEnd { .. }
             | Item::Stop {
-                stop: heiko_agent::event::StopReason::Stop,
+                stop: StopReason::Stop,
                 ..
             } => Self::Gap,
             _ => Self::Row,
         }
     }
+
+    /// Whether the turn's line runs beside it.
+    fn on_line(self) -> bool {
+        matches!(self, Self::Said | Self::Row)
+    }
 }
 
-/// `content` beside the turn's line, `above` under what came before:
-/// the line runs down the gutter, through the room above too, and
-/// `point` sits where the content's first row meets it.
+/// The room between an item and the one before it: rows that follow one
+/// another touch, what is said stands apart from rows, and a message
+/// stands apart from everything.
+fn room(before: Option<Kind>, kind: Kind) -> gpui::Rems {
+    match (before, kind) {
+        (None, _) | (_, Kind::Gap) | (Some(Kind::Row), Kind::Row) => sp(0.),
+        (Some(Kind::Message), _) | (_, Kind::Message) => sp(5.),
+        _ => sp(3.5),
+    }
+}
+
+/// `content` on the turn's line, `above` under what came before.
+/// `joined` runs the line up through the room above, to the item
+/// before; else it starts at the content's first icon.
 fn on_line(
     content: AnyElement,
-    point: Option<Point>,
     above: gpui::Rems,
+    joined: bool,
     t: &Theme,
-    compact: bool,
 ) -> Div {
-    let top = rems(above.0 + (row_height(compact).0 - POINT) / 2.);
-    div()
-        .w_full()
-        .flex()
-        .child(
+    if joined {
+        div()
+            .relative()
+            .w_full()
+            .pt(above)
+            .child(feed_line(true, t))
+            .child(content)
+    } else {
+        div().w_full().pt(above).child(
             div()
                 .relative()
-                .flex_shrink_0()
-                .w(gutter(compact))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(rems(LINE))
-                        .w(gpui::px(1.))
-                        .bg(t.border_strong),
-                )
-                .children(point.map(|point| {
-                    let dot = div()
-                        .absolute()
-                        .left(rems(LINE + 0.03125 - POINT / 2.))
-                        .top(top)
-                        .size(rems(POINT));
-                    match point {
-                        Point::Filled(color) => dot.bg(color),
-                        Point::Hollow => dot
-                            .bg(t.bg)
-                            .border_1()
-                            .border_color(t.border_strong),
-                    }
-                })),
+                .w_full()
+                .child(feed_line(false, t))
+                .child(content),
         )
-        .child(div().flex_1().min_w(rems(0.)).pt(above).child(content))
+    }
 }
 
 /// A plugin's name as a row says it: `heiko-memory` is `memory`.
@@ -168,117 +149,75 @@ fn short(plugin: &str) -> String {
     plugin.strip_prefix("heiko-").unwrap_or(plugin).to_owned()
 }
 
-/// The name a row starts with (ADR 0074): a tool's, a plugin's, or what
-/// heiko calls the row, in the code face.
-fn row_name(name: impl Into<SharedString>, ink: Hsla, compact: bool) -> Div {
-    div()
-        .flex_shrink_0()
-        .min_w(rems(if compact { 6. } else { NAME }))
-        .max_w(rems(if compact { 11. } else { 18. }))
-        .truncate()
-        .typeset(Type::SMALL.mono())
-        .font_weight(weight::EMPHASIS)
-        .text_color(ink)
-        .child(name.into())
-}
-
-/// A row of the line: its name, what it `says`, which may take more
-/// than one line, and what it ends with.
-fn row(
-    name: impl Into<SharedString>,
-    ink: Hsla,
-    says: impl IntoElement,
-    ends: Vec<AnyElement>,
-    t: &Theme,
-    compact: bool,
-) -> Div {
-    // One line of words stands in the middle of the row's height.
-    let pad = rems((row_height(compact).0 - 1.21875) / 2.);
-    div()
-        .w_full()
-        .flex()
-        .items_baseline()
-        .gap(sp(4.))
-        .py(pad)
-        .child(row_name(name, ink, compact))
-        .child(
-            div()
-                .flex_1()
-                .min_w(rems(0.))
-                .typeset(Type::SMALL.leading(1.5))
-                .text_color(t.text_soft)
-                .child(says),
-        )
-        .children(ends)
-}
-
-/// How a stretch of more than a few calls shows (ADR 0074).
-struct Fold {
-    /// Whether it shows only its first calls, and the ones that are
-    /// loud.
-    folded: bool,
-    /// Whether it folds when the person has not said.
-    default: bool,
-    /// How many of its calls a fold hides.
-    hidden: usize,
-    /// Its first call's id, which names it.
-    first: String,
-}
-
-/// Whether the call of `card` shows in a folded stretch whatever its
-/// place: it failed, was refused or flagged, or is still going.
-fn loud(card: &ToolCard) -> bool {
-    super::stretch::failed(card)
-        || matches!(card.state, ToolState::Running | ToolState::Flagged { .. })
-}
-
-/// How `stretch` folds, when it is long enough to.
-fn fold(ws: &Workspace, run: &RunView, stretch: Stretch) -> Option<Fold> {
-    let calls: Vec<&ToolCard> =
-        stretch.calls(&run.items).map(|(_, card)| card).collect();
-    let hidden = calls.iter().skip(SHOWN).filter(|card| !loud(card)).count();
-    if calls.len() <= SHOWN + 1 || hidden == 0 {
-        return None;
+/// How a call stands, as its row's icon says it: none while it is an
+/// ordinary call that ended.
+pub fn call_state(card: &ToolCard, step: &Step) -> Option<State> {
+    let failed = step.failed.is_some()
+        || matches!(
+            card.state,
+            ToolState::Failed(_) | ToolState::Blocked { .. }
+        );
+    if failed {
+        Some(State::Failing)
+    } else if step.waits {
+        Some(State::Asks)
+    } else if matches!(card.state, ToolState::Flagged { .. }) {
+        Some(State::Flagged)
+    } else if matches!(card.state, ToolState::Running) {
+        Some(State::Working)
+    } else {
+        None
     }
-    let first = calls.first()?.call_id.clone();
-    let default = stretch.folds_by_default(&run.items);
-    Some(Fold {
-        folded: ws.stretch_folded(&run.id, &first, default),
-        default,
-        hidden,
-        first,
+}
+
+/// A row's receipt: its parts side by side, and a chevron when the row
+/// is open.
+fn receipt(
+    mut parts: Vec<AnyElement>,
+    open: bool,
+    t: &Theme,
+) -> Option<AnyElement> {
+    if open {
+        parts.push(icon(Icon::Up, IconSize::BASE, t.dim).into_any_element());
+    }
+    (!parts.is_empty()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(sp(2.5))
+            .children(parts)
+            .into_any_element()
     })
 }
 
-/// The row a long stretch ends with: how many calls its fold hides,
-/// or the way to fold it again.
-fn fold_row(
-    run: &RunView,
-    fold: &Fold,
-    t: &Theme,
-    compact: bool,
-    cx: &mut Context<Workspace>,
-) -> Stateful<Div> {
-    let (run_id, first, folded) =
-        (run.id.clone(), fold.first.clone(), fold.folded);
-    let says = if folded {
-        format!("{} more", fold.hidden)
-    } else {
-        "fewer".to_owned()
-    };
+/// A quiet word of a receipt, cut when it is long.
+fn said(text: impl Into<SharedString>) -> AnyElement {
     div()
-        .id(SharedString::from(format!("stretch-{first}")))
-        .min_h(row_height(compact))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .typeset(Type::SMALL)
-        .text_color(t.muted)
-        .hover(|style| style.underline())
-        .child(says)
-        .on_click(cx.listener(move |ws, _, _, cx| {
-            ws.toggle_stretch(&run_id, &first, folded, cx)
-        }))
+        .max_w(size::END_LINE)
+        .truncate()
+        .child(text.into())
+        .into_any_element()
+}
+
+/// The run's page head, above its chat: its name in a tag and its
+/// title. Step 6 of the redesign draws the issue here: its id, title
+/// and description, then its runs as tabs.
+pub fn head(run: &RunView, t: &Theme, compact: bool) -> AnyElement {
+    super::thread_row(
+        div()
+            .w_full()
+            .pt(sp(if compact { 4. } else { 7. }))
+            .pb(sp(3.5))
+            .child(title_block(
+                (!compact).then(|| super::run_name(run).into()),
+                run.title.clone(),
+                None,
+                compact,
+                t,
+            )),
+        compact,
+    )
+    .into_any_element()
 }
 
 /// The run's item at `index`, as the transcript lays it out (ADR 0074):
@@ -294,72 +233,9 @@ pub fn item(
     compact: bool,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let edge = sp(if compact { 4. } else { 7. });
-    // Past the items, the landing card, while a landing is open, where
-    // a landed chat's work went, or a main chat's card for its last push.
+    // Past the items, the cards the run ends on.
     if index == run.items.len() {
-        let card = match run.ending {
-            Some(_) => super::ending::landed_card(ws, run, t, cx),
-            None => super::interrupted::card(run, t, cx)
-                .or_else(|| super::landing::card(ws, run, t, cx)),
-        };
-        // A main chat's: what waits to land on it, and conflicts left
-        // on it.
-        let queue = super::queue::cards(ws, run, t, cx);
-        // The model asked and nothing back yet: it reasons.
-        let open =
-            matches!(run.items.last(), Some(Item::Thinking { secs: None, .. }));
-        // Under words it stands apart; under a row it is the next row.
-        let after_words = run
-            .items
-            .iter()
-            .rev()
-            .map(Kind::of)
-            .find(|kind| *kind != Kind::Gap)
-            == Some(Kind::Words);
-        let waiting =
-            ws.reasoning_for(&run.id).filter(|_| !open).map(|waited| {
-                on_line(
-                    reasoning("", None, Some(waited), Vec::new(), t, compact)
-                        .into_any_element(),
-                    Some(Point::Filled(t.green)),
-                    sp(if after_words { 7. } else { 0. }),
-                    t,
-                    compact,
-                )
-            });
-        let cards: Vec<Div> = queue
-            .into_iter()
-            .chain(card)
-            .chain(super::push::card(ws, run, t, cx))
-            .map(|card| card.w_full())
-            .collect();
-        let cards = (!cards.is_empty()).then(|| {
-            let cards = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(sp(4.))
-                .children(cards)
-                .into_any_element();
-            // An empty chat has no line for its cards to stand on.
-            if run.items.is_empty() {
-                div().w_full().pt(sp(3.)).child(cards)
-            } else {
-                on_line(cards, None, sp(7.), t, compact)
-            }
-        });
-        return column(
-            div()
-                .pb(edge)
-                .w_full()
-                .flex()
-                .flex_col()
-                .children(waiting)
-                .children(cards),
-            compact,
-        )
-        .into_any_element();
+        return end(ws, run, t, compact, cx);
     }
     let Some(item) = run.items.get(index) else {
         return div().into_any_element();
@@ -378,108 +254,165 @@ pub fn item(
         } if text.is_empty() => folded_at(index + 1) == Some(Folded::Away),
         _ => false,
     };
-    // The stretch of calls the item is in, and how it folds: a long
-    // one shows its first calls, the loud ones, and a row for the rest.
-    let stretch = Stretch::around(&run.items, index);
-    let fold = stretch.and_then(|stretch| fold(ws, run, stretch));
-    let hidden = match (stretch, &fold) {
-        (Some(stretch), Some(fold)) if fold.folded => {
-            let shown = stretch.calls(&run.items).nth(SHOWN - 1);
-            shown.is_some_and(|(last_shown, _)| index > last_shown)
-                && !matches!(item, Item::Tool(card) if loud(card))
-        }
-        _ => false,
-    };
-    let fold_row = fold
-        .filter(|fold| {
-            stretch.is_some_and(|stretch| stretch.last == index)
-                && (fold.folded || fold.default)
-        })
-        .map(|fold| {
-            on_line(
-                fold_row(run, &fold, t, compact, cx).into_any_element(),
-                Some(Point::Hollow),
-                sp(0.),
-                t,
-                compact,
-            )
-        });
-    // Rows that follow one another touch; words stand apart from rows
-    // and from one another. What draws nothing takes no room.
+    // What the feed shows here: the item, unless its stretch is folded
+    // over it, and the row that stands for a long stretch's rest.
+    let shown = stretch::shown_at(&run.items, index, &|stretch, default| {
+        let first = stretch
+            .calls(&run.items)
+            .next()
+            .map_or("", |(_, card)| card.call_id.as_str());
+        ws.stretch_folded(&run.id, first, default)
+    });
     let kind = Kind::of(item);
     let before = (0..index)
         .rev()
         .filter(|at| folded_at(*at) != Some(Folded::Away))
         .map(|at| Kind::of(&run.items[at]))
         .find(|kind| *kind != Kind::Gap);
-    let above = match (before, kind) {
-        (_, Kind::Gap) | (Some(Kind::Row), Kind::Row) => sp(0.),
-        (None, _) => edge,
-        (Some(Kind::Words), Kind::Words) => sp(4.),
-        _ => sp(7.),
-    };
-    // The line starts under the person's first message.
-    let turn_before = run.items[..index]
-        .iter()
-        .any(|item| matches!(item, Item::User(_)));
-    let line = if nothing || hidden {
-        Line::Nothing
-    } else {
-        item_line(ws, run, index, item, t, compact, cx)
-    };
-    let drawn = match line {
-        // Before the person's first message there is no line yet.
-        Line::Beside(content, _) if !turn_before => {
-            Some(div().w_full().pl(gutter(compact)).pt(above).child(content))
+    let above = room(before, kind);
+    let joined = before.is_some_and(Kind::on_line);
+    let mut drawn: Vec<AnyElement> = Vec::new();
+    for part in shown {
+        match part {
+            Shown::Item(_) if nothing => {}
+            Shown::Item(_) => {
+                let Some(content) =
+                    content(ws, run, index, item, t, compact, cx)
+                else {
+                    continue;
+                };
+                drawn.push(if kind.on_line() {
+                    on_line(content, above, joined, t).into_any_element()
+                } else {
+                    div().w_full().pt(above).child(content).into_any_element()
+                });
+            }
+            Shown::More {
+                stretch,
+                hidden,
+                folded,
+            } => drawn.push(
+                on_line(
+                    more_row(run, stretch, hidden, folded, t, cx),
+                    sp(0.),
+                    true,
+                    t,
+                )
+                .into_any_element(),
+            ),
         }
-        Line::Beside(content, point) => {
-            Some(on_line(content, point, above, t, compact))
-        }
-        // The line runs through the room above the message, then stops
-        // at it.
-        Line::Across(block) => Some(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .when(turn_before, |message| {
-                    message.child(on_line(
-                        div().into_any_element(),
-                        None,
-                        sp(9.),
-                        t,
-                        compact,
-                    ))
-                })
-                .when(!turn_before, |message| message.pt(above))
-                .child(block),
-        ),
-        Line::Nothing => None,
-    };
-    if drawn.is_none() && fold_row.is_none() {
+    }
+    if drawn.is_empty() {
         return div().into_any_element();
     }
-    column(
+    super::thread_row(div().w_full().flex().flex_col().children(drawn), compact)
+        .into_any_element()
+}
+
+/// The row a long stretch ends with: how many calls its fold hides, or
+/// the way to fold it again.
+fn more_row(
+    run: &RunView,
+    stretch: Stretch,
+    hidden: usize,
+    folded: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let first = stretch
+        .calls(&run.items)
+        .next()
+        .map_or_else(String::new, |(_, card)| card.call_id.clone());
+    let run_id = run.id.clone();
+    let says = if folded {
+        format!("{hidden} more")
+    } else {
+        "Fewer".to_owned()
+    };
+    let glyph = if folded { Icon::Down } else { Icon::Up };
+    div()
+        .id(SharedString::from(format!("stretch-{first}")))
+        .child(feed_row_of(
+            feed_icon(glyph, t),
+            more_link(says, t),
+            None,
+            t,
+        ))
+        .on_click(cx.listener(move |ws, _, _, cx| {
+            ws.toggle_stretch(&run_id, &first, folded, cx)
+        }))
+        .into_any_element()
+}
+
+/// The end of the chat: the model reasoning before its first word, then
+/// the cards the run ends on: what waits to land on a main chat and
+/// conflicts left on it, where a landed chat's work went, a run heiko's
+/// closing cut off, an open landing, and a main chat's last push.
+fn end(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    compact: bool,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let hang = hang(compact);
+    let before = run
+        .items
+        .iter()
+        .rev()
+        .map(Kind::of)
+        .find(|kind| *kind != Kind::Gap);
+    let joined = before.is_some_and(Kind::on_line);
+    // The model asked and nothing back yet: it reasons.
+    let open =
+        matches!(run.items.last(), Some(Item::Thinking { secs: None, .. }));
+    let waiting = ws.reasoning_for(&run.id).filter(|_| !open).map(|waited| {
+        on_line(
+            reasoning_row("", None, Some(waited), None, false, t),
+            room(before, Kind::Row),
+            joined,
+            t,
+        )
+    });
+    let card = match run.ending {
+        Some(_) => super::ending::landed_card(ws, run, hang, t, cx),
+        None => super::interrupted::card(run, hang, t, cx)
+            .or_else(|| super::landing::card(ws, run, hang, t, cx)),
+    };
+    let cards: Vec<Div> = super::queue::cards(ws, run, hang, t, cx)
+        .into_iter()
+        .chain(card)
+        .chain(super::push::card(ws, run, hang, t, cx))
+        .collect();
+    let cards = (!cards.is_empty()).then(|| {
+        let cards = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .children(cards)
+            .into_any_element();
+        // An empty chat has no line for its cards to stand on.
+        if run.items.is_empty() {
+            div().w_full().child(cards)
+        } else {
+            on_line(cards, sp(1.5), joined || waiting.is_some(), t)
+        }
+    });
+    super::thread_row(
         div()
             .w_full()
             .flex()
             .flex_col()
-            .children(drawn)
-            .children(fold_row),
+            .pb(sp(if compact { 4. } else { 7. }))
+            .children(waiting)
+            .children(cards),
         compact,
     )
     .into_any_element()
 }
 
-/// `content` in the chat's column.
-fn column(content: Div, compact: bool) -> Div {
-    super::chat_column(compact).child(
-        content.when(!compact, |content| content.max_w(super::CHAT_COLUMN)),
-    )
-}
-
-/// How `item` draws, and how it stands to the turn's line.
-fn item_line(
+/// What `item` draws, if anything.
+fn content(
     ws: &Workspace,
     run: &RunView,
     index: usize,
@@ -487,10 +420,9 @@ fn item_line(
     t: &Theme,
     compact: bool,
     cx: &mut Context<Workspace>,
-) -> Line {
-    let quiet = Some(Point::Filled(t.border_strong));
-    let words = |words: AnyElement| Line::Beside(words, None);
-    match item {
+) -> Option<AnyElement> {
+    let hang = hang(compact);
+    Some(match item {
         // A plugin that reads the message as its own draws it.
         Item::User(text) => ws
             .drawn(
@@ -504,61 +436,27 @@ fn item_line(
             )
             .into_iter()
             .next()
-            .map_or_else(
-                || Line::Across(user(text, t, compact).into_any_element()),
-                words,
-            ),
-        Item::Pictures(pictures) => words(
-            self::pictures(ws, run, pictures, t, compact, cx)
-                .into_any_element(),
-        ),
-        Item::Text(text) => words(
-            div()
-                .w_full()
-                .when(!compact, |words| words.max_w(MEASURE))
-                .typeset(Type::TITLE.leading(1.7))
-                .text_color(t.text)
-                .child(super::markdown(
-                    &format!("{}-{index}", run.id.0),
-                    text,
-                    t.text,
-                    t,
-                ))
-                .into_any_element(),
-        ),
+            .unwrap_or_else(|| user(text, t).into_any_element()),
+        Item::Pictures(pictures) => {
+            self::pictures(ws, run, pictures, t, compact, cx).into_any_element()
+        }
+        Item::Text(text) => feed_said(
+            super::markdown(&format!("{}-{index}", run.id.0), text, t.text, t),
+            compact,
+            t,
+        )
+        .into_any_element(),
         Item::Thinking { text, secs } => {
             let live = (secs.is_none() && index + 1 == run.items.len())
                 .then(|| ws.reasoning_for(&run.id))
                 .flatten();
-            let point = if live.is_some() {
-                t.green
-            } else {
-                t.border_strong
-            };
-            Line::Beside(
-                thinking(ws, run, index, text, *secs, live, t, compact, cx)
-                    .into_any_element(),
-                Some(Point::Filled(point)),
-            )
+            thinking(ws, run, index, text, *secs, live, t, compact, cx)
         }
         Item::TurnEnd { turn } => {
-            words(turn_end(ws, run, *turn, t, compact, cx).into_any_element())
+            turn_end(ws, run, *turn, t, compact, cx).into_any_element()
         }
-        Item::Tool(card) => {
-            let (call, point) = tool(ws, run, card, t, compact, cx);
-            Line::Beside(call.into_any_element(), point)
-        }
-        Item::Plugin(note) => {
-            let point = match note.tone {
-                Tone::Danger | Tone::Warn => t.tone(note.tone),
-                _ => t.border_strong,
-            };
-            Line::Beside(
-                plugin_note(ws, run, index, note, t, compact, cx)
-                    .into_any_element(),
-                Some(Point::Filled(point)),
-            )
-        }
+        Item::Tool(card) => tool(ws, run, card, t, compact, cx),
+        Item::Plugin(note) => plugin_note(ws, run, index, note, t, cx),
         Item::Anchor { plugin, key, by } => {
             let at = heiko_ui_plugin::points::AtAnchor {
                 run: run.info(),
@@ -572,37 +470,16 @@ fn item_line(
                 cx,
             );
             if said.is_empty() {
-                return Line::Nothing;
+                return None;
             }
-            let by = by.as_deref().unwrap_or(plugin);
-            Line::Beside(
-                said_by(by, said, t, compact).into_any_element(),
-                quiet,
-            )
+            said_by(by.as_deref().unwrap_or(plugin), said, t)
         }
-        Item::Landed(card) if card.recovered => Line::Beside(
-            div()
-                .flex()
-                .flex_col()
-                .child(super::interrupted::finished_landing(&card.title, t))
-                .child(landed(ws, run, card, t, compact, cx))
-                .into_any_element(),
-            quiet,
-        ),
-        Item::Landed(card) => Line::Beside(
-            landed(ws, run, card, t, compact, cx).into_any_element(),
-            quiet,
-        ),
-        Item::ForkReady { fork } => {
-            match fork_ready(ws, run, fork, t, compact, cx) {
-                Some(fork) => Line::Beside(fork.into_any_element(), quiet),
-                None => Line::Nothing,
-            }
-        }
+        Item::Landed(card) => landed(ws, run, card, hang, t, cx),
+        Item::ForkReady { fork } => fork_ready(ws, run, fork, hang, t, cx)?,
         // heiko's own message, unless a plugin reads it as its own (an
         // agent's events).
-        Item::Heiko(text) => words(
-            ws.drawn(
+        Item::Heiko(text) => ws
+            .drawn(
                 heiko_ui_plugin::points::USER_MESSAGE,
                 &heiko_ui_plugin::points::AtMessage {
                     run: run.info(),
@@ -613,10 +490,7 @@ fn item_line(
             )
             .into_iter()
             .next()
-            .unwrap_or_else(|| {
-                heiko_message(text, t, compact).into_any_element()
-            }),
-        ),
+            .unwrap_or_else(|| heiko_message(text, t).into_any_element()),
         // The plugin that named its rewrite draws it.
         Item::Rewrite {
             plugin,
@@ -639,130 +513,160 @@ fn item_line(
                 .into_iter()
                 .next()
             });
-            let rewrite = match drawn {
-                Some(drawn) => said_by(plugin, vec![drawn], t, compact),
-                None => rewrite(plugin, *tokens, *idle, t, compact),
-            };
-            Line::Beside(rewrite.into_any_element(), quiet)
+            match drawn {
+                Some(drawn) => said_by(plugin, vec![drawn], t),
+                None => rewrite(plugin, *tokens, *idle, t),
+            }
         }
         Item::Retry {
             attempt,
             delay,
             error,
-        } => Line::Beside(
-            row(
-                "retry",
-                t.roles.live,
-                format!(
-                    "attempt {attempt} in {:.1} s · {error}",
+        } => feed_row(
+            feed_icon(Icon::Clock, t),
+            "retry",
+            error.clone(),
+            false,
+            receipt(
+                vec![said(format!(
+                    "attempt {attempt} in {:.1} s",
                     delay.as_secs_f32()
-                ),
-                Vec::new(),
+                ))],
+                false,
                 t,
-                compact,
-            )
-            .into_any_element(),
-            Some(Point::Filled(t.roles.live)),
-        ),
+            ),
+            t,
+        )
+        .into_any_element(),
         // A conversation that stopped by itself waits for the next
         // message: nothing to say.
         Item::Stop {
-            stop: heiko_agent::event::StopReason::Stop,
+            stop: StopReason::Stop,
             ..
-        } => Line::Nothing,
+        } => return None,
         Item::Stop {
             stop,
             turns,
             tokens: used,
             ..
-        } => {
-            let (color, label) = stop_look(stop, t);
-            let failed =
-                !matches!(stop, heiko_agent::event::StopReason::Cancelled);
-            Line::Beside(
-                row(
-                    "run",
-                    if failed { color } else { t.text },
-                    div().text_color(color).child(label),
-                    vec![
-                        mono(
-                            format!("{turns} turns · {} tokens", tokens(*used)),
-                            Type::CAPTION,
-                            t.muted,
-                        )
-                        .flex_shrink_0()
-                        .into_any_element(),
-                    ],
-                    t,
-                    compact,
-                )
-                .into_any_element(),
-                Some(Point::Filled(if failed {
-                    color
-                } else {
-                    t.border_strong
-                })),
-            )
-        }
-    }
+        } => stopped(
+            ws,
+            run,
+            stop,
+            *turns,
+            *used,
+            index + 1 == run.items.len(),
+            hang,
+            t,
+            cx,
+        ),
+    })
 }
 
-/// What a plugin drew for the chat, as a row under its name.
-fn said_by(
-    plugin: &str,
-    said: Vec<AnyElement>,
+/// A run that stopped short. At the chat's end it is the card the run
+/// ends on, with what to do next; further up it is a row.
+#[allow(clippy::too_many_arguments)]
+fn stopped(
+    ws: &Workspace,
+    run: &RunView,
+    stop: &StopReason,
+    turns: u32,
+    used: u64,
+    last: bool,
+    hang: Hang,
     t: &Theme,
-    compact: bool,
-) -> Div {
-    row(
-        short(plugin),
-        t.text,
-        div().flex().flex_col().gap(sp(2.)).children(said),
-        Vec::new(),
-        t,
-        compact,
-    )
-}
-
-/// What the person wrote (ADR 0074): a raised block across the turn's
-/// line, their words at the answers' size in the bright ink, under a
-/// small `you`. Attached files show as their names, not their content.
-fn user(text: &str, t: &Theme, compact: bool) -> Div {
-    let (said, files) = split_attachments(text);
-    div()
-        .w_full()
-        .bg(t.raised)
-        .pl(gutter(compact))
-        .pr(sp(if compact { 4. } else { 6. }))
-        .py(sp(4.5))
-        .flex()
-        .flex_col()
-        .gap(sp(1.5))
-        .child(mono("you", Type::CAPTION, t.blue))
-        .child(
-            div()
-                .when(!compact, |said| said.max_w(MEASURE))
-                .typeset(Type::TITLE.leading(1.6))
-                .text_color(t.bright)
-                .child(rich(said, t.bright, t)),
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let (line, detail) = match stop {
+        StopReason::Cancelled => ("You stopped the run".to_owned(), None),
+        StopReason::Limit(kind) => (
+            format!("The run reached its limit of {}", kind.name()),
+            None,
+        ),
+        StopReason::Error(error) => {
+            ("The run failed".to_owned(), Some(error.clone()))
+        }
+        StopReason::Stop => (String::new(), None),
+    };
+    let spent = format!("{turns} turns, {} tokens", tokens(used));
+    let bad = !matches!(stop, StopReason::Cancelled);
+    if !last {
+        return feed_row(
+            status_icon(State::Failing, t),
+            "run",
+            detail.unwrap_or(line),
+            false,
+            receipt(vec![said(spent)], false, t),
+            t,
         )
-        .when(!files.is_empty(), |said| {
-            said.child(
-                div().flex().flex_wrap().gap(sp(2.)).pt(sp(1.5)).children(
-                    files.into_iter().map(|name| {
-                        mono(name.to_owned(), Type::CAPTION, t.text_soft)
-                            .px(sp(2.5))
-                            .py(sp(0.75))
-                            .border_1()
-                            .border_color(t.border_strong)
-                    }),
-                ),
+        .into_any_element();
+    }
+    let fork = ws.can_fork(run).then(|| {
+        div()
+            .id("fork-from-here")
+            .child(btn("Fork from here", BtnKind::Plain, BtnSize::Medium, t))
+            .on_click(
+                cx.listener(|ws, _, window, cx| ws.start_fork(window, cx)),
             )
-        })
+            .into_any_element()
+    });
+    end_card(
+        line,
+        fork.into_iter().collect(),
+        detail
+            .into_iter()
+            .chain(std::iter::once(spent))
+            .map(SharedString::from)
+            .collect(),
+        bad,
+        hang,
+        t,
+    )
+    .into_any_element()
 }
 
-/// How tall a picture the person sent is drawn in the transcript.
-const PICTURE: f32 = 12.;
+/// What a plugin drew for the chat, as a row of the same shape as a
+/// call's: its name, then what it drew.
+fn said_by(plugin: &str, said: Vec<AnyElement>, t: &Theme) -> AnyElement {
+    let lead = if plugin.contains("memory") {
+        Icon::Note
+    } else {
+        Icon::Spark
+    };
+    feed_row_saying(
+        feed_icon(lead, t),
+        short(plugin),
+        div().flex().flex_col().gap(sp(2.)).children(said),
+        None,
+        t,
+    )
+    .into_any_element()
+}
+
+/// What the person wrote (`.cm`): their mark on the line, then their
+/// words in a box. Attached files show as their names, not their
+/// content.
+fn user(text: &str, t: &Theme) -> Div {
+    let (said, files) = split_attachments(text);
+    let names = (!files.is_empty()).then(|| {
+        div().flex().flex_wrap().gap(sp(2.)).pt(sp(2.)).children(
+            files
+                .into_iter()
+                .map(|name| super::tool_chip(name.to_owned(), t)),
+        )
+    });
+    div()
+        .flex()
+        .items_start()
+        .gap(sp(3.))
+        .child(super::avatar("Y", t).mt(size::AVATAR_DROP))
+        .child(
+            message_box(t)
+                .flex_1()
+                .child(rich(said, t.text, t))
+                .children(names),
+        )
+}
 
 /// The images the person sent with the message above, under it: each
 /// as the window has it, fetched from the host the first time.
@@ -774,15 +678,23 @@ fn pictures(
     compact: bool,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    let height = rems(if compact { PICTURE * 0.75 } else { PICTURE });
-    div().flex().flex_wrap().gap(sp(4.)).pb(sp(1.)).children(
-        pictures.iter().map(|picture| {
-            let frame = div().h(height).bg(t.card).lifted(t);
+    let height = if compact { sp(36.) } else { sp(48.) };
+    let widest = if compact { sp(72.) } else { sp(112.) };
+    feed_under(hang(compact))
+        .flex_row()
+        .flex_wrap()
+        .gap(sp(4.))
+        .children(pictures.iter().map(|picture| {
+            let frame = div()
+                .h(height)
+                .rounded(crate::theme::radius::BOX)
+                .overflow_hidden()
+                .bg(t.card);
             match ws.picture(&run.id, picture, cx) {
                 crate::pictures::Shown::Ready(image) => frame.child(
                     gpui::img(image)
                         .h(height)
-                        .max_w(rems(if compact { 18. } else { 28. }))
+                        .max_w(widest)
                         .object_fit(gpui::ObjectFit::Contain),
                 ),
                 crate::pictures::Shown::Waiting(_) => frame
@@ -790,23 +702,21 @@ fn pictures(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(mono("image", Type::MICRO, t.dim)),
+                    .typeset(Type::MICRO)
+                    .text_color(t.dim)
+                    .child("image"),
                 crate::pictures::Shown::Failed(why) => frame
                     .w(height)
                     .flex()
                     .items_center()
                     .justify_center()
                     .p(sp(2.))
-                    .child(
-                        div()
-                            .typeset(Type::MICRO)
-                            .text_color(t.muted)
-                            .text_center()
-                            .child(format!("Not available: {why}")),
-                    ),
+                    .typeset(Type::MICRO)
+                    .text_color(t.dim)
+                    .text_center()
+                    .child(format!("Not available: {why}")),
             }
-        }),
-    )
+        }))
 }
 
 /// A message's own words, and the names of the files attached after
@@ -845,9 +755,9 @@ fn turn_end(
                 .group(group.clone())
                 .absolute()
                 .right_0()
-                .top(rems(-0.625))
-                .h(rems(1.25))
-                .w(rems(15.))
+                .top(-size::BUTTON_SMALL / 2.)
+                .h(size::BUTTON_SMALL)
+                .w(size::METER)
                 .flex()
                 .items_center()
                 .justify_end()
@@ -856,7 +766,12 @@ fn turn_end(
                         .id(SharedString::from(format!("fork-at-{turn}")))
                         .opacity(0.)
                         .group_hover(group, |style| style.opacity(1.))
-                        .child(link(format!("Fork from turn {turn}"), t))
+                        .child(btn(
+                            format!("Fork from turn {turn}"),
+                            BtnKind::Plain,
+                            BtnSize::Small,
+                            t,
+                        ))
                         .on_click(cx.listener(move |ws, _, window, cx| {
                             ws.fork_from(&id, turn, window, cx)
                         })),
@@ -865,8 +780,8 @@ fn turn_end(
     })
 }
 
-/// The model's reasoning, as a row of the line with a way to read it;
-/// open, its words under the row.
+/// The model's reasoning, as a row with a way to read it; open, its
+/// words in a card under the row.
 #[allow(clippy::too_many_arguments)]
 fn thinking(
     ws: &Workspace,
@@ -878,91 +793,79 @@ fn thinking(
     t: &Theme,
     compact: bool,
     cx: &mut Context<Workspace>,
-) -> Div {
-    let open = ws.note_open(&run.id, index);
-    let ends = if text.trim().is_empty() {
-        Vec::new()
-    } else {
-        let run_id = run.id.clone();
-        vec![
-            div()
-                .id(SharedString::from(format!("reasoning-{index}")))
-                .flex_shrink_0()
-                .typeset(Type::SMALL)
-                .child(link_action(if open { "fold" } else { "open" }, t))
-                .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.toggle_note(&run_id, index, cx)
-                }))
-                .into_any_element(),
-        ]
-    };
-    // While it goes, its latest line shows under the fold.
+) -> AnyElement {
+    let reads = !text.trim().is_empty();
+    let open = reads && ws.note_open(&run.id, index);
+    // While it goes, its latest line is what the row says.
     let latest = live
         .filter(|_| !open)
         .and_then(|_| {
             text.lines().map(str::trim).rfind(|line| !line.is_empty())
         })
         .map(|line| line.chars().take(400).collect::<String>());
-    let under = |words: String, ink: Hsla| {
-        div()
-            .pl(rems(if compact { 0. } else { NAME + 1. }))
-            .pb(sp(2.5))
-            .typeset(Type::SMALL.leading(1.6))
-            .text_color(ink)
-            .child(words)
-    };
+    let run_id = run.id.clone();
+    let row = div()
+        .id(SharedString::from(format!("reasoning-{index}")))
+        .child(reasoning_row(text, secs, live, latest, open, t))
+        .when(reads, |row| {
+            row.cursor_pointer()
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.toggle_note(&run_id, index, cx)
+                }))
+        });
     div()
         .flex()
         .flex_col()
-        .child(reasoning(text, secs, live, ends, t, compact))
-        .when_some(latest, |fold, line| {
-            fold.child(under(line, t.muted).truncate())
-        })
+        .child(row)
         .when(open, |fold| {
-            fold.child(under(text.trim().to_owned(), t.text_soft))
+            fold.child(
+                feed_card(false, hang(compact), t).child(
+                    div()
+                        .px(sp(3.5))
+                        .py(sp(2.5))
+                        .typeset(Type::SMALL.leading(1.6))
+                        .text_color(t.text_soft)
+                        .child(text.trim().to_owned()),
+                ),
+            )
         })
+        .into_any_element()
 }
 
 /// The reasoning's row: while it goes (`live`, how long it has), the
-/// working mark, the seconds and the words so far; once it ended, how
-/// long it took and how many words it had.
-fn reasoning(
+/// working icon, and its `latest` line or how long it has gone; once it
+/// ended, how long it took, and how many words it had as its receipt.
+fn reasoning_row(
     text: &str,
     secs: Option<u64>,
     live: Option<std::time::Duration>,
-    ends: Vec<AnyElement>,
+    latest: Option<String>,
+    open: bool,
     t: &Theme,
-    compact: bool,
-) -> Div {
-    let words = text.split_whitespace().count();
-    let mut parts = vec![
-        if live.is_some() {
-            "Reasoning"
-        } else {
-            "Reasoned"
-        }
-        .to_owned(),
-    ];
-    if let Some(secs) = live.map(|waited| waited.as_secs()).or(secs) {
-        parts.push(duration(secs));
-    }
-    match words {
-        0 => {}
-        1 => parts.push("1 word".to_owned()),
-        _ => parts.push(format!("{words} words")),
-    }
-    let said = match parts.split_first() {
-        Some((word, [])) => word.clone(),
-        Some((word, rest)) => format!("{word} {}", rest.join(" · ")),
-        None => String::new(),
+) -> AnyElement {
+    let words = match text.split_whitespace().count() {
+        0 => None,
+        1 => Some("1 word".to_owned()),
+        n => Some(format!("{n} words")),
     };
-    let says = div()
-        .flex()
-        .items_center()
-        .gap(sp(2.5))
-        .when(live.is_some(), |says| says.child(mark(State::Working, t)))
-        .child(said);
-    row("reasoning", t.text, says, ends, t, compact)
+    let took = live.map(|waited| waited.as_secs()).or(secs).map(duration);
+    let (lead, says, parts) = match live {
+        Some(_) => (
+            status_icon(State::Working, t).into_any_element(),
+            latest.unwrap_or_default(),
+            took.into_iter().map(said).collect(),
+        ),
+        None => (
+            feed_icon(Icon::Spark, t).into_any_element(),
+            match took {
+                Some(took) => format!("Reasoned for {took}"),
+                None => "Reasoned".to_owned(),
+            },
+            words.into_iter().map(said).collect(),
+        ),
+    };
+    feed_row(lead, "reasoning", says, false, receipt(parts, open, t), t)
+        .into_any_element()
 }
 
 /// `secs` for a person: `18 s`, `2 m 05 s`.
@@ -984,9 +887,8 @@ enum Folded {
 }
 
 /// Whether the call `card` has no line of its own, and what is left of
-/// it: its plugin's step is lineless. A call that was
-/// refused, flagged or dropped, or that a plugin put a badge on, keeps
-/// its line.
+/// it: its plugin's step is lineless. A call that was refused, flagged
+/// or dropped, or that a plugin put a badge on, keeps its line.
 fn folded(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Folded> {
     use heiko_ui_plugin::points;
     if card.dropped.is_some()
@@ -1015,14 +917,197 @@ fn folded(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Folded> {
     Some(if under { Folded::Note } else { Folded::Away })
 }
 
-/// A tool call, as a row of the line (ADR 0074), and its point: the
-/// tool's name as the model called it, and what it acted on. The line ends with nothing unless there
-/// is something to act on or to worry about: how much it changed, a
-/// stamp that warns, why it failed, that it waits, its action and its
-/// badges; on a phone those go under the line. Its body, when open,
-/// sits under it on a flat band. A refused call shows what it
-/// proposed. A call whose step is lineless has no line: only what the
-/// plugin draws under it shows.
+/// What a call's receipt says of what came back, as data: counts, a
+/// diff's lines added and removed, how it ended.
+fn receipt_parts(step: &Step, card: &ToolCard, t: &Theme) -> Vec<AnyElement> {
+    use heiko_ui_plugin::tree::Ink;
+    let mut parts: Vec<AnyElement> = step
+        .receipt
+        .iter()
+        .map(|part| match part {
+            Receipt::Diff {
+                added,
+                removed,
+                new: false,
+            } => change_counts(*added as usize, *removed as usize, t)
+                .into_any_element(),
+            Receipt::Stamp {
+                text,
+                tone: Ink::Bad | Ink::Warn,
+            } => super::text(text.clone(), Type::LABEL, t.red)
+                .flex_shrink_0()
+                .into_any_element(),
+            other => said(other.text()),
+        })
+        .collect();
+    // A failed call whose stamp already says how it ended (`exit 100`)
+    // says it once.
+    let stamped = step.receipt.iter().any(|part| {
+        matches!(
+            part,
+            Receipt::Stamp {
+                tone: Ink::Bad | Ink::Warn,
+                ..
+            }
+        )
+    });
+    match (&step.failed, &card.state) {
+        (Some(failure), _) if !stamped => parts.push(
+            super::text(failure.clone(), Type::LABEL, t.red)
+                .max_w(size::END_LINE)
+                .truncate()
+                .into_any_element(),
+        ),
+        (None, ToolState::Failed(error)) => parts.push(
+            super::text(error.clone(), Type::LABEL, t.red)
+                .max_w(size::END_LINE)
+                .truncate()
+                .into_any_element(),
+        ),
+        (
+            None,
+            ToolState::Done {
+                summary: Some(summary),
+            },
+        ) if parts.is_empty() && !summary.is_empty() => {
+            parts.push(said(summary.clone()));
+        }
+        _ => {}
+    }
+    parts
+}
+
+/// A form's lines, down to its peek unless `whole`: how many show, and
+/// what is left.
+fn cut(
+    len: usize,
+    peek: usize,
+    whole: bool,
+    noun: &str,
+) -> (usize, Option<Rest>) {
+    let rest = len.saturating_sub(peek);
+    if whole || rest == 0 {
+        (len, None)
+    } else {
+        (
+            len - rest,
+            Some(Rest {
+                n: rest,
+                noun: noun.to_owned(),
+            }),
+        )
+    }
+}
+
+/// The lines a search found, each file's under its name, what matched
+/// on a wash.
+fn match_lines(lines: &[Match], t: &Theme) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    let mut path: Option<&str> = None;
+    for line in lines {
+        if path != Some(line.path.as_str()) {
+            out.push(
+                file_head(line.path.clone(), None, path.is_none(), t)
+                    .into_any_element(),
+            );
+            path = Some(&line.path);
+        }
+        // A span is its first and last byte, from 1.
+        let ranges: Vec<std::ops::Range<usize>> = line
+            .spans
+            .iter()
+            .map(|(first, last)| {
+                (*first as usize).saturating_sub(1)..*last as usize
+            })
+            .collect();
+        out.push(
+            match_line(
+                u32::try_from(line.number).unwrap_or(u32::MAX),
+                &line.text.replace('\t', "    "),
+                if line.matched { &ranges } else { &[] },
+                t,
+            )
+            .into_any_element(),
+        );
+    }
+    out
+}
+
+/// What a card of a call holds, from its step's body: matches by file,
+/// a diff, or output, drawn with the feed's own pieces; any other form
+/// as its plugin's tree. With them, what the peek left out.
+fn body_lines(
+    body: &Body,
+    whole: bool,
+    failed: bool,
+    compact: bool,
+    tree: &mut dyn FnMut(heiko_ui_plugin::tree::Node) -> Option<AnyElement>,
+    t: &Theme,
+) -> (Vec<AnyElement>, Option<Rest>) {
+    match body {
+        Body::Matches { lines } => {
+            let (shown, rest) = cut(lines.len(), peek::MATCHES, whole, "line");
+            (match_lines(&lines[..shown], t), rest)
+        }
+        Body::Diff { text, path } => {
+            let lines = heiko_ui_kit::diff::parse(text);
+            let (shown, rest) = cut(lines.len(), peek::DIFF, whole, "line");
+            let lang = path.as_deref().and_then(Lang::of_path);
+            let mut out = Vec::new();
+            if let Some(path) = path {
+                out.push(
+                    file_head(path.clone(), None, true, t).into_any_element(),
+                );
+            }
+            out.push(
+                heiko_ui_kit::diff::view(&lines[..shown], lang, t)
+                    .into_any_element(),
+            );
+            (out, rest)
+        }
+        Body::Output { lines } => {
+            // A program's last lines say how it ended.
+            let (shown, rest) = cut(lines.len(), peek::OUTPUT, whole, "line");
+            let look = if failed {
+                OutputLook::Bad
+            } else {
+                OutputLook::Plain
+            };
+            let left = rest.as_ref().map(|rest| {
+                output_line(
+                    &format!("[{} lines omitted]", rest.n),
+                    OutputLook::Dim,
+                    t,
+                )
+                .into_any_element()
+            });
+            (
+                left.into_iter()
+                    .chain(lines[lines.len() - shown..].iter().map(|line| {
+                        output_line(line, look, t).into_any_element()
+                    }))
+                    .collect(),
+                rest,
+            )
+        }
+        other => {
+            let drawn = other.draw(whole, compact);
+            let padded = tree(drawn.node).map(|tree| {
+                div().px(sp(3.)).py(sp(2.)).child(tree).into_any_element()
+            });
+            (padded.into_iter().collect(), drawn.rest)
+        }
+    }
+}
+
+/// A tool call (ADR 0074): one row on the turn's line, with its icon,
+/// the tool's name as the model called it, what it acted on, and what
+/// came back as its receipt. Its state is its icon: a call still going
+/// has the working icon and Stop, one that failed or was refused the
+/// pink cross, one that waits on the person the question mark. Open,
+/// its body is a card under the row. A refused call's card shows what
+/// it proposed and why. A call whose step is lineless has no row: only
+/// what the plugin draws under it shows.
 fn tool(
     ws: &Workspace,
     run: &RunView,
@@ -1030,101 +1115,56 @@ fn tool(
     t: &Theme,
     compact: bool,
     cx: &mut Context<Workspace>,
-) -> (Div, Option<Point>) {
+) -> AnyElement {
+    use heiko_ui_plugin::points;
+    let hang = hang(compact);
     let dropped = card.dropped.is_some();
     let card_origin = crate::plugins::Origin {
         run: Some(run.id.clone()),
         params: std::collections::BTreeMap::new(),
     };
-    // The tool's own plugin draws the card; a call a rewrite dropped
-    // shows only its arguments.
-    let (drew, view) = ws
-        .card_contributions(heiko_ui_plugin::points::CARD, run, card)
+    // The tool's own plugin describes the call; a call a rewrite
+    // dropped shows only its arguments.
+    let (drew, step) = ws
+        .card_contributions(points::CARD, run, card)
         .into_iter()
         .next()
         .filter(|_| !dropped)
-        .map_or((None, Default::default()), |(plugin, view)| {
-            (Some(plugin), view)
+        .map_or((None, Step::default()), |(plugin, step)| {
+            (Some(plugin), step)
         });
-    // The card's trees, drawn with the plugin that gave them.
+    // The step's trees, drawn with the plugin that gave them.
     let mut part = |name: &str, node: Option<heiko_ui_plugin::tree::Node>| {
         let (plugin, node) = (drew?, node?);
         let id = format!("{plugin}-card-{}-{name}", card.call_id);
         Some(ws.plugin_tree(plugin, &id, &node, card_origin.clone(), cx))
     };
-    let headless = view.lineless;
-    // A form shows its peek until the person asks for all of it.
-    let whole = ws.card_whole(&run.id, &card.call_id);
-    let drawn = view
-        .body
-        .as_ref()
-        .map(|body| (body.draw(whole, compact), body.folds(), body.inset()));
-    let (folding, inset) = drawn
-        .as_ref()
-        .map_or((false, false), |(_, folds, inset)| (*folds, *inset));
-    let (body_node, rest) = match drawn {
-        Some((drawn, ..)) => (Some(drawn.node), drawn.rest),
-        None => (None, None),
-    };
-    let body_tree = part("body", body_node);
-    let action = part("action", view.action.clone());
-    // What the line ends with: how much the call changed, and the
-    // stamps that warn. Counts and measures are a click away.
-    let changed = view.receipt.iter().find_map(|receipt| match receipt {
-        heiko_ui_plugin::step::Receipt::Diff { .. } => Some(receipt.text()),
-        _ => None,
-    });
-    let warns = {
-        use heiko_ui_plugin::{
-            step::Receipt,
-            tree::{Ink, Node},
-        };
-        let pieces: Vec<Node> = view
-            .receipt
-            .iter()
-            .filter_map(|receipt| match receipt {
-                Receipt::Stamp {
-                    text,
-                    tone: tone @ (Ink::Warn | Ink::Bad),
-                } => Some(Node::Stamp {
-                    label: text.clone(),
-                    tone: *tone,
-                }),
-                _ => None,
-            })
-            .collect();
-        // A row of pieces takes the width it is given: here, its own.
-        (!pieces.is_empty())
-            .then(|| part("shape", Some(Node::row(pieces))))
-            .flatten()
-            .map(|stamps| {
-                div().flex_shrink_0().child(stamps).into_any_element()
-            })
-    };
-    let card_body = body_tree.map(|body| {
-        let more = rest.map(|rest| {
-            let (run_id, call_id) = (run.id.clone(), card.call_id.clone());
-            div()
-                .id(SharedString::from(format!("more-{}", card.call_id)))
-                .pt(sp(1.5))
-                .cursor_pointer()
-                .hover(|style| style.underline())
-                .child(mono(rest.label(), Type::SMALL, t.blue))
-                .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.toggle_card_whole(&run_id, &call_id, cx)
-                }))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .child(body)
-            .children(more)
-            .into_any_element()
-    });
-    let badges =
-        ws.draw_card_point(heiko_ui_plugin::points::CARD_BADGE, run, card, cx);
+    let state = call_state(card, &step);
+    let failed = state == Some(State::Failing);
     let blocked = matches!(card.state, ToolState::Blocked { .. });
-    let lineless = headless
+    let running = matches!(card.state, ToolState::Running) && !step.waits;
+    // A form shows its peek until the person asks for all of it. A
+    // body that folds starts closed; its row opens it.
+    let whole = ws.card_whole(&run.id, &card.call_id);
+    let folds = step.body.as_ref().is_some_and(Body::folds);
+    let open =
+        step.body.is_some() && (!folds || ws.card_open(&run.id, &card.call_id));
+    let inset = step.body.as_ref().is_some_and(Body::inset);
+    let plain = matches!(step.body, Some(Body::Tree { .. }));
+    let (lines, rest) = match step.body.as_ref().filter(|_| open && !blocked) {
+        Some(body) => body_lines(
+            body,
+            whole,
+            failed,
+            compact,
+            &mut |node| part("body", Some(node)),
+            t,
+        ),
+        None => (Vec::new(), None),
+    };
+    let action = part("action", step.action.clone());
+    let badges = ws.draw_card_point(points::CARD_BADGE, run, card, cx);
+    let lineless = step.lineless
         && badges.is_empty()
         && !blocked
         && !matches!(card.state, ToolState::Flagged { .. });
@@ -1135,11 +1175,7 @@ fn tool(
     let (mut why, mut measure) = (Vec::new(), Vec::new());
     if blocked {
         use heiko_ui_plugin::tree::Node;
-        let found = ws.card_contributions(
-            heiko_ui_plugin::points::CARD_BODY,
-            run,
-            card,
-        );
+        let found = ws.card_contributions(points::CARD_BODY, run, card);
         for (n, (plugin, node)) in found.into_iter().enumerate() {
             let mut draw = |name: usize, node: &Node| {
                 let id =
@@ -1161,92 +1197,49 @@ fn tool(
             }
         }
     } else {
-        extras = ws.draw_card_point(
-            heiko_ui_plugin::points::CARD_BODY,
-            run,
-            card,
-            cx,
-        );
+        extras = ws.draw_card_point(points::CARD_BODY, run, card, cx);
     }
 
-    let failed =
-        view.failed.is_some() || matches!(card.state, ToolState::Failed(_));
-    let waits = view.waits;
-    // A body that folds starts closed; its line opens it.
-    let folds = folding && card_body.is_some();
-    let open = !folds || ws.card_open(&run.id, &card.call_id);
-    // Color on a call means state: red for one that failed or was
-    // refused, orange for one that waits on the person. Its point says
-    // the same, and is bright while its body is open.
-    let (name, point) = if blocked || failed {
-        (t.red, t.red)
-    } else if waits {
-        (t.roles.live, t.roles.live)
-    } else if folds && open {
-        (t.bright, t.bright)
+    // The row's receipt: what came back, the step's own button, what
+    // plugins pin on the call, and Stop while it runs.
+    let mut parts = if blocked {
+        Vec::new()
     } else {
-        (t.text, t.border_strong)
+        receipt_parts(&step, card, t)
     };
-    let summary = {
-        let subject = view.subject.clone().unwrap_or_default();
-        div()
-            .flex_1()
-            .min_w(rems(0.))
-            .truncate()
-            .typeset(Type::SMALL)
-            .text_color(if folds && open { t.bright } else { t.text_soft })
-            .child(subject)
-            .when(card.dropped == Some(Dropped::Call), |s| {
-                s.line_through().text_color(t.muted)
-            })
-            .into_any_element()
+    parts.extend(action);
+    parts.extend(badges);
+    if running {
+        parts.push(
+            div()
+                .id(SharedString::from(format!("stop-{}", card.call_id)))
+                .child(btn("Stop", BtnKind::Plain, BtnSize::Small, t))
+                .on_click(cx.listener(|ws, _, _, cx| {
+                    cx.stop_propagation();
+                    ws.cancel(cx)
+                }))
+                .into_any_element(),
+        );
+    }
+    let kind = step.kind.or_else(|| stretch::kind(card));
+    let lead = match state {
+        Some(state) => status_icon(state, t).into_any_element(),
+        None => feed_icon(tool_icon(&card.tool, kind), t).into_any_element(),
     };
-    let label: Option<AnyElement> = match (&view.failed, &card.state) {
-        // A failed call whose stamp already says how it ended (`exit
-        // 100`) says it once.
-        (Some(failure), _) => (blocked || warns.is_none()).then(|| {
-            stamp(failure.clone(), Tone::Danger, t).into_any_element()
-        }),
-        (None, ToolState::Done { .. }) => changed
-            .as_deref()
-            .map(|text| result_label(text, t.muted, t).into_any_element()),
-        (None, ToolState::Running) if waits => {
-            Some(label("waits on you".into(), t.roles.live).into_any_element())
-        }
-        (None, _) => Some(state_label(card, t.muted, t).into_any_element()),
-    };
-    // What came back ends the line; on a phone it goes under the line,
-    // so the arguments keep the line's width.
-    let came: Vec<AnyElement> = label
-        .into_iter()
-        .chain(warns)
-        .chain(action)
-        .chain(badges)
-        .collect();
-    let (at_end, under) = if compact {
-        (Vec::new(), came)
-    } else {
-        (came, Vec::new())
-    };
-    let under = (!under.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(sp(3.))
-            .pb(sp(1.5))
-            .children(under)
-    });
-    let header = div()
+    let row = div()
         .id(SharedString::from(format!("tool-{}", card.call_id)))
-        .flex()
-        .items_center()
-        .gap(sp(4.))
-        .min_h(row_height(compact))
-        .child(row_name(card.tool.clone(), name, compact))
-        .child(summary)
-        .children(at_end)
-        // The whole line opens and closes what folds under it.
+        .child(feed_row(
+            lead,
+            card.tool.clone(),
+            step.subject.clone().unwrap_or_default(),
+            !matches!(kind, None | Some(ToolKind::People)),
+            receipt(parts, folds && open, t),
+            t,
+        ))
+        .when(card.dropped == Some(Dropped::Call), |row| {
+            row.line_through()
+        })
+        // The whole row opens and closes what folds under it.
         .when(folds, |row| {
             let run_id = run.id.clone();
             let call_id = card.call_id.clone();
@@ -1256,443 +1249,298 @@ fn tool(
                 }))
         });
 
+    // What the card ends with: what a peek left out, and the file that
+    // holds the whole output, which opens with the system's application.
+    let more = rest.map(|rest| {
+        let (run_id, call_id) = (run.id.clone(), card.call_id.clone());
+        div()
+            .id(SharedString::from(format!("more-{}", card.call_id)))
+            .child(btn(rest.label(), BtnKind::Plain, BtnSize::Small, t))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                ws.toggle_card_whole(&run_id, &call_id, cx)
+            }))
+            .into_any_element()
+    });
+    let archive = card.cut.as_ref().filter(|_| !dropped && !inset).map(|cut| {
+        let path = std::path::PathBuf::from(&cut.archive);
+        (
+            num(cut.label(), t).into_any_element(),
+            div()
+                .id(SharedString::from(format!("archive-{}", card.call_id)))
+                .child(btn(
+                    "Read the full output",
+                    BtnKind::Plain,
+                    BtnSize::Small,
+                    t,
+                ))
+                .on_click(
+                    cx.listener(move |_, _, _, cx| cx.open_with_system(&path)),
+                )
+                .into_any_element(),
+        )
+    });
+    let (facts, actions): (Vec<AnyElement>, Vec<AnyElement>) = match archive {
+        Some((fact, action)) => {
+            (vec![fact], more.into_iter().chain([action]).collect())
+        }
+        None => (Vec::new(), more.into_iter().collect()),
+    };
+    let foot = (!facts.is_empty() || !actions.is_empty())
+        .then(|| card_foot(facts, actions, failed, t));
     let body: Option<AnyElement> = match &card.state {
         ToolState::Blocked { reason, .. } => Some(
-            blocked_body(card, reason, why, measure, t, compact)
+            refused(card, reason, why, measure, hang, compact, t)
                 .into_any_element(),
         ),
         ToolState::Flagged { .. } => None,
-        _ => card_body.filter(|_| open).map(|body| {
-            div().w_full().mb(sp(3.)).child(body).into_any_element()
-        }),
-    };
-
-    // What a plugin cut from the result, and the file that holds the
-    // whole output, which opens with the system's application; unless
-    // the body says it itself.
-    let cut = card.cut.as_ref().filter(|_| !dropped && !inset).map(|cut| {
-        let path = std::path::PathBuf::from(&cut.archive);
-        div()
-            .flex()
-            .items_center()
-            .gap(sp(2.))
-            .min_w(rems(0.))
-            .pb(sp(1.5))
-            .child(
-                mono(
-                    format!("{} · full output", cut.label()),
-                    Type::MICRO,
-                    t.dim,
-                )
-                .flex_shrink_0(),
-            )
-            .when(!compact, |row| {
-                row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "archive-{}",
-                            card.call_id
-                        )))
-                        .flex_1()
-                        .min_w(rems(0.))
-                        .cursor_pointer()
-                        .hover(|style| style.underline())
-                        .child(
-                            mono(cut.archive.clone(), Type::MICRO, t.blue)
-                                .truncate(),
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.open_with_system(&path)
-                        })),
-                )
-            })
-    });
-
-    if lineless {
-        let note = div()
-            .flex()
-            .flex_col()
-            .gap(sp(2.))
-            .py(sp(2.))
-            .children(body)
-            .children(extras);
-        return (note, None);
-    }
-    let below = div()
-        .flex()
-        .flex_col()
-        .children(under)
-        .children(body)
-        .children(cut)
-        .children(extras);
-    let call = div()
-        .flex()
-        .flex_col()
-        .when(dropped, |card| card.opacity(0.7))
-        // The one loud thing: a call that waits stands on a raised
-        // ground.
-        .when(waits, |card| {
-            card.my(sp(2.)).px(sp(4.)).py(sp(1.5)).bg(t.raised)
-        })
-        .child(header)
-        .child(below);
-    (call, Some(Point::Filled(point)))
-}
-
-/// A child run's landing, in its parent's chat: a row that says what
-/// came, and what is left to resolve under it. The child's title opens
-/// its closed chat.
-fn landed(
-    ws: &Workspace,
-    run: &RunView,
-    card: &LandedCard,
-    t: &Theme,
-    compact: bool,
-    cx: &mut Context<Workspace>,
-) -> Div {
-    let from = card.from.clone();
-    let count = match card.changes.len() {
-        1 => "1 change".to_owned(),
-        n => format!("{n} changes"),
-    };
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                // A chat that goes on lands more than once (ADR 0034):
-                // each card by its newest change.
-                .id(SharedString::from(format!(
-                    "landed-{}-{}",
-                    card.from.0,
-                    card.changes
-                        .first()
-                        .map_or("", |change| change.commit_id.as_str())
-                )))
-                .cursor_pointer()
-                .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.navigate(Route::Run(from.clone()), cx)
-                }))
-                .child(row(
-                    "landed",
-                    t.text,
-                    div().text_color(t.bright).child(card.title.clone()),
-                    vec![
-                        mono(count, Type::CAPTION, t.muted)
-                            .flex_shrink_0()
-                            .into_any_element(),
-                    ],
-                    t,
-                    compact,
-                )),
-        )
-        .when(
-            !card.changes.is_empty() || !card.conflicts.is_empty(),
-            |note| {
-                let at = heiko_ui_plugin::points::AtChanges {
-                    run: run.info(),
-                    changes: card.changes.clone(),
-                };
-                note.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(sp(2.))
-                        .pl(rems(if compact { 0. } else { NAME + 1. }))
-                        .pb(sp(3.))
-                        .children(ws.drawn(
-                            heiko_ui_plugin::points::CHANGES,
-                            &at,
-                            cx,
-                        ))
-                        .when(!card.conflicts.is_empty(), |body| {
-                            body.child(div().text_color(t.red).child(format!(
-                                "Conflicts in {}: the next turn resolves them.",
-                                card.conflicts.join(", ")
-                            )))
-                        }),
-                )
-            },
-        )
-}
-
-/// A message heiko sent to start a turn itself (ADR 0014): resolving what
-/// a landing or a merge left in conflict. As the person's messages are,
-/// under a small `heiko`.
-fn heiko_message(text: &str, t: &Theme, compact: bool) -> Div {
-    div()
-        .w_full()
-        .when(!compact, |message| message.max_w(MEASURE))
-        .flex()
-        .flex_col()
-        .gap(sp(1.))
-        .child(mono("heiko", Type::CAPTION, t.blue))
-        .child(
-            div()
-                .typeset(Type::SUBTITLE.leading(1.6))
-                .child(crate::ui::prose(text, t.text_soft, t)),
-        )
-}
-
-/// A finished fork, waiting in its parent's chat: a row that says what
-/// it is, and Land or Drop under it. A closed fork (landed or dropped)
-/// shows nothing.
-fn fork_ready(
-    ws: &Workspace,
-    run: &RunView,
-    fork: &heiko_agent::tool::RunId,
-    t: &Theme,
-    compact: bool,
-    cx: &mut Context<Workspace>,
-) -> Option<Div> {
-    let view = ws.run(fork).filter(|_| !ws.is_closed(fork))?;
-    let (open, compare) = (fork.clone(), fork.clone());
-    let main = run.id.clone();
-    let under = || {
-        div()
-            .pl(rems(if compact { 0. } else { NAME + 1. }))
-            .pb(sp(2.5))
-    };
-    let fork = div()
-        .flex()
-        .flex_col()
-        .child(row(
-            "fork",
-            t.text,
-            div().text_color(t.bright).child(view.title.clone()),
-            vec![
-                mono(
-                    format!("finished · turn {}", view.turn),
-                    Type::CAPTION,
-                    t.muted,
-                )
-                .flex_shrink_0()
+        // A body its plugin draws to be worked in stands by itself.
+        _ if plain && !lines.is_empty() => Some(
+            feed_under(hang)
+                .pb(sp(1.))
+                .children(lines)
+                .children(foot)
                 .into_any_element(),
-            ],
-            t,
-            compact,
-        ))
-        .children(
-            super::landing::controls(ws, view, t, cx)
-                .map(|controls| under().child(controls)),
-        )
-        .child(
-            under()
-                .flex()
-                .gap(sp(4.))
-                .typeset(Type::SMALL)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("fork-chat-{fork}")))
-                        .child(link_action("open its chat", t))
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.navigate(Route::Run(open.clone()), cx)
-                        })),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("fork-compare-{fork}")))
-                        .child(link_action("compare", t))
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.navigate(
-                                Route::Compare {
-                                    main: main.clone(),
-                                    fork: compare.clone(),
-                                },
-                                cx,
-                            )
-                        })),
-                ),
-        );
-    Some(fork)
-}
-
-/// What came back, at the end of a call's line.
-fn label(text: String, color: Hsla) -> Div {
-    mono(text, Type::SMALL, color)
-        .flex_shrink_0()
-        .max_w(rems(16.25))
-        .truncate()
-}
-
-/// A result at the end of a call's line: its counts of lines added
-/// (`+3`) in green and removed (`−1`) in red, the rest in `quiet`.
-fn result_label(text: &str, quiet: Hsla, t: &Theme) -> Div {
-    let count = |word: &str, signs: &[char]| {
-        word.strip_prefix(signs).is_some_and(|digits| {
-            !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
-        })
+        ),
+        _ if !lines.is_empty() || foot.is_some() => Some(
+            feed_card(failed, hang, t)
+                .children(lines)
+                .children(foot)
+                .into_any_element(),
+        ),
+        _ => None,
     };
+    let under = (!extras.is_empty())
+        .then(|| feed_under(hang).gap(sp(2.)).pb(sp(1.)).children(extras));
     div()
         .flex()
-        .items_baseline()
-        .flex_shrink_0()
-        .gap(sp(1.5))
-        .max_w(rems(16.25))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .children(text.split_whitespace().map(|word| {
-            let color = if count(word, &['+']) {
-                t.green
-            } else if count(word, &['−', '-']) {
-                t.red
-            } else {
-                quiet
-            };
-            mono(word.to_owned(), Type::SMALL, color).flex_shrink_0()
-        }))
+        .flex_col()
+        .when(dropped, |call| call.opacity(0.7))
+        .when(!lineless, |call| call.child(row))
+        .children(body)
+        .children(under)
+        .into_any_element()
 }
 
-/// How a call stands, at the end of its line, when its plugin says
-/// nothing else there.
-fn state_label(card: &ToolCard, quiet: Hsla, t: &Theme) -> Div {
-    match &card.state {
-        ToolState::Running => label("running".into(), t.roles.live),
-        ToolState::Done { summary } => {
-            result_label(summary.as_deref().unwrap_or_default(), quiet, t)
-        }
-        ToolState::Failed(error) => label(error.clone(), t.red),
-        ToolState::Blocked { plugin, .. } => {
-            label(format!("✕ refused by {}", short(plugin)), t.red)
-        }
-        ToolState::Flagged { .. } => {
-            label("ran · flagged for review".into(), t.roles.live)
-        }
-    }
-}
-
-/// Under a refused call's line: what the model proposed on a flat
-/// dark-red band, then why. The plugin that refused it says `why` and
-/// draws its `measure` beside that; when it draws nothing, the reason
-/// the model got back stands there. On a phone they go one under the
-/// other.
-fn blocked_body(
+/// A refused call's card: what the model proposed, then why. The plugin
+/// that refused it says why and draws its measure beside that; when it
+/// draws nothing, the reason the model got back stands there.
+fn refused(
     card: &ToolCard,
     reason: &str,
     why: Vec<AnyElement>,
     measure: Vec<AnyElement>,
-    t: &Theme,
+    hang: Hang,
     compact: bool,
+    t: &Theme,
 ) -> Div {
-    let proposed = proposed_text(card.args()).join("\n");
-    let lang = card
-        .args()
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .and_then(Lang::of_path);
-    let went = || {
-        div()
-            .typeset(Type::SMALL)
-            .text_color(t.dim)
-            .child("The reason went back to the model.")
-    };
-    let said = div()
-        .when(!compact, |column| column.flex_1())
-        .min_w(rems(0.))
-        .flex()
-        .flex_col()
-        .gap(sp(1.))
-        .when(why.is_empty(), |column| {
-            column.child(
-                div()
-                    .typeset(Type::LEAD.leading(1.6))
-                    .text_color(t.text)
-                    .child(rich(reason, t.text, t)),
-            )
+    let proposed = proposed_text(card.args())
+        .into_iter()
+        .flat_map(|text| {
+            text.lines()
+                .map(|line| format!("+ {line}"))
+                .collect::<Vec<_>>()
         })
-        .children(why)
-        .when(!compact, |column| column.child(went()));
-    let measured = (!measure.is_empty()).then(|| {
+        .collect::<Vec<_>>()
+        .join("\n");
+    let reason = if why.is_empty() {
+        reason.to_owned()
+    } else {
+        String::new()
+    };
+    let meter = (!measure.is_empty()).then(|| {
         div()
-            .flex_shrink_0()
-            .when(!compact, |column| column.w(rems(13.125)))
             .flex()
             .flex_col()
             .gap(sp(1.5))
             .children(measure)
+            .into_any_element()
     });
+    refusal_card(
+        &proposed,
+        div().flex().flex_col().gap(sp(1.)).children(why),
+        reason,
+        meter,
+        hang,
+        compact,
+        t,
+    )
+}
+
+/// A child run's landing, in its parent's chat: a row that says what
+/// came, and what is left to resolve under it. The row opens the
+/// child's closed chat.
+fn landed(
+    ws: &Workspace,
+    run: &RunView,
+    card: &LandedCard,
+    hang: Hang,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let from = card.from.clone();
+    let count = crate::attention::count(card.changes.len(), "change");
+    // A landing heiko finished at its next start says so.
+    let title = if card.recovered {
+        format!("{}, finished when heiko started", card.title)
+    } else {
+        card.title.clone()
+    };
+    let row = div()
+        // A chat that goes on lands more than once (ADR 0034): each
+        // card by its newest change.
+        .id(SharedString::from(format!(
+            "landed-{}-{}",
+            card.from.0,
+            card.changes
+                .first()
+                .map_or("", |change| change.commit_id.as_str())
+        )))
+        .cursor_pointer()
+        .child(feed_row(
+            feed_icon(Icon::Land, t),
+            "landed",
+            title,
+            false,
+            receipt(vec![said(count)], false, t),
+            t,
+        ))
+        .on_click(cx.listener(move |ws, _, _, cx| {
+            ws.navigate(Route::Run(from.clone()), cx)
+        }));
+    let under =
+        (!card.changes.is_empty() || !card.conflicts.is_empty()).then(|| {
+            let at = heiko_ui_plugin::points::AtChanges {
+                run: run.info(),
+                changes: card.changes.clone(),
+            };
+            feed_under(hang)
+                .gap(sp(2.))
+                .pb(sp(1.5))
+                .children(ws.drawn(heiko_ui_plugin::points::CHANGES, &at, cx))
+                .when(!card.conflicts.is_empty(), |body| {
+                    body.child(super::error_line(
+                        format!(
+                            "Conflicts in {}: the next turn resolves them.",
+                            card.conflicts.join(", ")
+                        ),
+                        t,
+                    ))
+                })
+        });
     div()
         .flex()
         .flex_col()
-        .when(!proposed.is_empty(), |body| {
-            body.child(offending(&proposed, lang, t))
-        })
-        .child(
-            div()
-                .flex()
-                .when(compact, |row| row.flex_col())
-                .when(!compact, |row| row.items_start())
-                .gap(sp(if compact { 3. } else { 7. }))
-                .pt(sp(3.))
-                .child(said)
-                .children(measured)
-                .when(compact, |row| row.child(went())),
-        )
+        .child(row)
+        .children(under)
+        .into_any_element()
 }
 
-/// The code a refused call proposed, each line marked as an addition,
-/// on a flat dark-red band. Lines do not wrap.
-fn offending(text: &str, lang: Option<Lang>, t: &Theme) -> Div {
-    let marks = vec!["+"; text.lines().count().max(1)].join("\n");
-    let parts = lang
-        .filter(|_| !text.is_empty())
-        .map(|lang| heiko_ui_kit::syntax::highlight_cached(lang, text));
-    let code = heiko_ui_kit::syntax::styled(
-        text,
-        parts.as_deref().map(Vec::as_slice),
-        t.removed_text,
-        &t.syntax,
-    );
+/// A message heiko sent to start a turn itself (ADR 0014): resolving
+/// what a landing or a merge left in conflict. As the person's messages
+/// are, under heiko's mark.
+fn heiko_message(text: &str, t: &Theme) -> Div {
     div()
         .flex()
-        .gap(sp(2.))
-        .mt(sp(2.))
-        .px(sp(3.5))
-        .py(sp(2.25))
-        .bg(t.danger_surface)
-        .typeset(Type::SMALL.mono().leading(1.55))
-        .text_color(t.removed_text)
-        .child(div().flex_shrink_0().child(marks))
+        .items_start()
+        .gap(sp(3.))
+        .child(brand_mark(t).size(size::AVATAR).mt(size::AVATAR_DROP))
         .child(
-            div()
+            message_box(t)
                 .flex_1()
-                .min_w(rems(0.))
-                .whitespace_nowrap()
-                .overflow_x_hidden()
-                .child(code),
+                .child(crate::ui::prose(text, t.text, t)),
         )
 }
 
-/// A plugin's note, as a row of the line (ADR 0074): the plugin's
-/// name, what it says, then its detail in small print and the way to
-/// the plugin's page. One that warns says so in its tone.
+/// A finished fork, waiting in its parent's chat: a row that says what
+/// it is, its landing under it, and the ways to its chat and to the
+/// comparison. A closed fork (landed or dropped) shows nothing.
+fn fork_ready(
+    ws: &Workspace,
+    run: &RunView,
+    fork: &heiko_agent::tool::RunId,
+    hang: Hang,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Option<AnyElement> {
+    let view = ws.run(fork).filter(|_| !ws.is_closed(fork))?;
+    let (open, compare) = (fork.clone(), fork.clone());
+    let main = run.id.clone();
+    let ghost =
+        |label: &'static str| btn(label, BtnKind::Ghost, BtnSize::Small, t);
+    let ways = vec![
+        div()
+            .id(SharedString::from(format!("fork-chat-{fork}")))
+            .child(ghost("Open"))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                cx.stop_propagation();
+                ws.navigate(Route::Run(open.clone()), cx)
+            }))
+            .into_any_element(),
+        div()
+            .id(SharedString::from(format!("fork-compare-{fork}")))
+            .child(ghost("Compare"))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                cx.stop_propagation();
+                ws.navigate(
+                    Route::Compare {
+                        main: main.clone(),
+                        fork: compare.clone(),
+                    },
+                    cx,
+                )
+            }))
+            .into_any_element(),
+    ];
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .child(feed_row(
+                status_icon(ws.run_state(view), t),
+                "fork",
+                view.title.clone(),
+                false,
+                receipt(ways, false, t),
+                t,
+            ))
+            .children(super::landing::controls(ws, view, hang, t, cx))
+            .into_any_element(),
+    )
+}
+
+/// A plugin's note, as a row (ADR 0074): the plugin's name, what it
+/// says, then its detail and the way to the plugin's page. One that
+/// warns has the icon of what it warns of.
 fn plugin_note(
     ws: &Workspace,
     run: &RunView,
     index: usize,
     note: &PluginNote,
     t: &Theme,
-    compact: bool,
     cx: &mut Context<Workspace>,
-) -> Stateful<Div> {
-    let warns = matches!(note.tone, Tone::Danger | Tone::Warn);
-    let ink = if warns { t.tone(note.tone) } else { t.text };
-    let said = rich(&note.text, if warns { ink } else { t.text_soft }, t);
-    let ends = note
+) -> AnyElement {
+    let lead = match note.tone {
+        Tone::Danger => status_icon(State::Failing, t).into_any_element(),
+        Tone::Warn => status_icon(State::Flagged, t).into_any_element(),
+        _ => feed_icon(
+            if note.plugin.contains("memory") {
+                Icon::Note
+            } else {
+                Icon::Spark
+            },
+            t,
+        )
+        .into_any_element(),
+    };
+    let parts: Vec<AnyElement> = note
         .detail
         .clone()
-        .map(|detail| {
-            mono(detail, Type::CAPTION, t.muted)
-                .flex_shrink_0()
-                .into_any_element()
-        })
+        .map(said)
         .into_iter()
         .chain(ws.plugin_route_named(&note.plugin, &run.id).map(|route| {
             div()
                 .id(SharedString::from(format!("details-{index}")))
-                .flex_shrink_0()
-                .typeset(Type::SMALL)
-                .child(link_action("details", t))
+                .child(btn("Details", BtnKind::Ghost, BtnSize::Small, t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     cx.stop_propagation();
                     ws.navigate(route.clone(), cx)
@@ -1702,7 +1550,14 @@ fn plugin_note(
         .collect();
     div()
         .id(SharedString::from(format!("note-{index}")))
-        .child(row(short(&note.plugin), ink, said, ends, t, compact))
+        .child(feed_row_saying(
+            lead,
+            short(&note.plugin),
+            rich(&note.text, t.text_soft, t),
+            receipt(parts, false, t),
+            t,
+        ))
+        .into_any_element()
 }
 
 /// A rewrite no plugin draws, as a row: who rewrote the context, and
@@ -1713,26 +1568,30 @@ fn rewrite(
     tokens_seen: Option<(u64, u64)>,
     idle: bool,
     t: &Theme,
-    compact: bool,
-) -> Div {
+) -> AnyElement {
     let did = if idle {
         "Compacted while idle, before the prompt cache expired"
     } else {
         "Rewrote the context"
     };
-    let what = match tokens_seen {
-        Some((before, after)) => {
-            format!("{did}: {} to {}", tokens(before), tokens(after))
-        }
-        None => did.to_owned(),
-    };
-    row(short(plugin), t.text, what, Vec::new(), t, compact)
+    let saved = tokens_seen.map(|(before, after)| {
+        said(format!("{} to {}", tokens(before), tokens(after)))
+    });
+    feed_row(
+        feed_icon(Icon::Spark, t),
+        short(plugin),
+        did,
+        false,
+        receipt(saved.into_iter().collect(), false, t),
+        t,
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]
 mod line_tests {
-    use super::{Kind, short};
-    use crate::view::Item;
+    use super::{Kind, room, short};
+    use crate::{theme::sp, view::Item};
 
     #[test]
     fn a_row_says_a_plugins_name_without_heikos() {
@@ -1740,24 +1599,37 @@ mod line_tests {
         assert_eq!(short("linear"), "linear");
     }
 
-    /// Words stand apart, what the agent did is a row, and what draws
-    /// nothing takes no room.
+    /// The person's message breaks the line, what the agent said and
+    /// did is on it, and what draws nothing takes no room.
     #[test]
-    fn items_are_words_rows_or_gaps() {
-        assert!(Kind::of(&Item::User("go".into())) == Kind::Words);
-        assert!(Kind::of(&Item::Text("done".into())) == Kind::Words);
-        assert!(Kind::of(&Item::TurnEnd { turn: 1 }) == Kind::Gap);
+    fn items_are_messages_words_rows_or_gaps() {
+        assert_eq!(Kind::of(&Item::User("go".into())), Kind::Message);
+        assert_eq!(Kind::of(&Item::Text("done".into())), Kind::Said);
+        assert_eq!(Kind::of(&Item::TurnEnd { turn: 1 }), Kind::Gap);
         let reasoning = Item::Thinking {
             text: String::new(),
             secs: Some(1),
         };
-        assert!(Kind::of(&reasoning) == Kind::Row);
+        assert_eq!(Kind::of(&reasoning), Kind::Row);
         let anchor = Item::Anchor {
             plugin: "luau-plugins".into(),
             key: "note-0".into(),
             by: Some("heiko-goal".into()),
         };
-        assert!(Kind::of(&anchor) == Kind::Row);
+        assert_eq!(Kind::of(&anchor), Kind::Row);
+        assert!(!Kind::Message.on_line());
+        assert!(Kind::Said.on_line() && Kind::Row.on_line());
+    }
+
+    /// Rows that follow one another touch; anything else stands apart.
+    #[test]
+    fn rows_touch_and_words_stand_apart() {
+        assert_eq!(room(Some(Kind::Row), Kind::Row), sp(0.));
+        assert_eq!(room(Some(Kind::Said), Kind::Row), sp(3.5));
+        assert_eq!(room(Some(Kind::Row), Kind::Said), sp(3.5));
+        assert_eq!(room(Some(Kind::Message), Kind::Row), sp(5.));
+        assert_eq!(room(Some(Kind::Row), Kind::Message), sp(5.));
+        assert_eq!(room(None, Kind::Message), sp(0.));
     }
 }
 

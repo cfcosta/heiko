@@ -578,7 +578,7 @@ fn branch(
                     )
                 }),
         )
-        .children(landing::controls(ws, run, t, cx))
+        .children(landing::controls(ws, run, ui::Hang::Flush, t, cx))
 }
 
 /// What a plugin says of `card` for the branch (`CARD_STAT`): the

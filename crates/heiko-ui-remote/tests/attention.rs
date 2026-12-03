@@ -149,69 +149,72 @@ fn attention_is_the_most_pressing_state_the_facts_allow(tc: TestCase) {
     );
 }
 
-/// Each state's line under the title, as the canvas words it.
-#[test]
-fn each_state_reads_as_the_design_words_it() {
-    let line = |attention: Attention| attention.line();
-    assert_eq!(
-        line(Attention::Working { turn: 7 }).as_deref(),
-        Some("Working · turn 7")
-    );
-    assert_eq!(
-        line(Attention::Asks {
-            question: "Keep them?".into()
-        })
-        .as_deref(),
-        Some("Asks you a question")
-    );
-    assert_eq!(
-        line(Attention::ReadyToLand { changes: 2 }).as_deref(),
-        Some("Ready to land · 2 changes")
-    );
-    assert_eq!(
-        line(Attention::ReadyToLand { changes: 1 }).as_deref(),
-        Some("Ready to land · 1 change")
-    );
-    assert_eq!(
-        line(Attention::WouldConflict {
-            files: vec!["a.rs".into(), "b.rs".into()]
-        })
-        .as_deref(),
-        Some("Would conflict in 2 files")
-    );
-    assert_eq!(
-        line(Attention::Interrupted).as_deref(),
-        Some("Interrupted · heiko closed")
-    );
-    assert_eq!(
-        line(Attention::ConflictsOnMain {
-            files: vec!["a.rs".into(), "b.rs".into()]
-        })
-        .as_deref(),
-        Some("Conflicts on main · 2 files")
-    );
-    let queued = |needs_confirmation| {
-        Attention::Queued(Queued {
-            position: 1,
-            needs_confirmation,
-        })
+/// Whatever a run's facts and status, its row has one icon, and the
+/// icon agrees with what the run needs: a run that needs the person
+/// never shows the quiet check or the working icon, a live run never
+/// shows a stopped one, and a run that landed shows the quiet check.
+#[hegel::test(test_cases = 500)]
+fn every_run_has_one_icon_that_agrees_with_its_attention(tc: TestCase) {
+    use heiko_agent::event::{LimitKind, StopReason};
+    use heiko_ui_kit::{assets::State, theme::Tone};
+    use heiko_ui_remote::{attention::run_state, view::RunStatus};
+
+    let facts = tc.draw(facts().print_as_debug());
+    let status = match facts.status {
+        Status::Live => tc.draw(
+            gs::sampled_from(vec![RunStatus::Planning, RunStatus::Running])
+                .print_as_debug(),
+        ),
+        Status::Interrupted => RunStatus::Interrupted,
+        Status::Failed => RunStatus::Finished(StopReason::Error("x".into())),
+        Status::Stopped => RunStatus::Finished(
+            tc.draw(
+                gs::sampled_from(vec![
+                    StopReason::Stop,
+                    StopReason::Cancelled,
+                    StopReason::Limit(LimitKind::Turns),
+                    StopReason::Limit(LimitKind::Tokens),
+                ])
+                .print_as_debug(),
+            ),
+        ),
     };
-    assert_eq!(
-        line(queued(false)).as_deref(),
-        Some("Queued · lands after main's turn")
+    let goal = tc.draw(
+        gs::sampled_from(vec![
+            None,
+            Some(Tone::Good),
+            Some(Tone::Danger),
+            Some(Tone::Warn),
+        ])
+        .print_as_debug(),
     );
-    assert_eq!(
-        line(queued(true)).as_deref(),
-        Some("Queued · needs confirmation")
-    );
-    for quiet in [
-        Attention::Failed,
-        Attention::Landed,
-        Attention::Dropped,
-        Attention::Idle,
-    ] {
-        assert_eq!(line(quiet), None);
+    let attention = Attention::of(&facts);
+    let icon = run_state(&attention, &status, goal);
+    if attention.needs_you() {
+        assert!(
+            matches!(icon, State::Asks | State::ReadyToLand | State::Failing),
+            "{attention:?} shows {icon:?}"
+        );
     }
+    if facts.ending.is_none() && facts.status == Status::Live {
+        assert!(
+            matches!(icon, State::Working | State::Asks),
+            "a live run shows {icon:?}"
+        );
+    } else {
+        assert_ne!(icon, State::Working, "{attention:?} is not at work");
+    }
+    if attention == Attention::Landed {
+        assert_eq!(icon, State::Idle);
+    }
+    // The states a row never shows: they belong to rules and goals.
+    assert!(
+        !matches!(
+            icon,
+            State::Cap | State::Held | State::Flagged | State::Goal
+        ),
+        "{icon:?}"
+    );
 }
 
 /// A run's status says where it is: a cut-off run by its own status, and

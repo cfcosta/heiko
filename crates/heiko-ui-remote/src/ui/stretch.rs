@@ -79,6 +79,97 @@ impl Stretch {
     }
 }
 
+/// How many calls a folded stretch shows before the row that stands
+/// for the rest (ADR 0074).
+pub const SHOWN: usize = 3;
+
+/// Whether the call of `card` shows in a folded stretch whatever its
+/// place: it failed, was refused or flagged, or is still going, which a
+/// call that waits on the person is.
+pub fn loud(card: &ToolCard) -> bool {
+    failed(card)
+        || matches!(card.state, ToolState::Running | ToolState::Flagged { .. })
+}
+
+impl Stretch {
+    /// How many of its calls a fold hides: those after its first
+    /// [`SHOWN`] that are not [`loud`]. None when it has too few calls
+    /// to fold, or a fold would hide none.
+    pub fn hidden(&self, items: &[Item]) -> Option<usize> {
+        let calls = self.calls(items).count();
+        let hidden = self
+            .calls(items)
+            .skip(SHOWN)
+            .filter(|(_, card)| !loud(card))
+            .count();
+        (calls > SHOWN + 1 && hidden > 0).then_some(hidden)
+    }
+
+    /// Whether a fold of it hides the item at `index`: it comes after
+    /// the last call shown, and is not a loud call.
+    pub fn hides(&self, items: &[Item], index: usize) -> bool {
+        let shown = self.calls(items).nth(SHOWN - 1);
+        shown.is_some_and(|(last_shown, _)| index > last_shown)
+            && index <= self.last
+            && !matches!(items.get(index), Some(Item::Tool(card)) if loud(card))
+    }
+}
+
+/// One thing the feed draws of a run's items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// The item at this index.
+    Item(usize),
+    /// The row that ends a long stretch: how many calls its fold hides,
+    /// and whether it is folded now.
+    More {
+        stretch: Stretch,
+        hidden: usize,
+        folded: bool,
+    },
+}
+
+/// What the feed draws of the item at `index` (ADR 0074): the item,
+/// unless its stretch is folded over it, and after a long stretch's
+/// last call the row that opens or folds it. `folded` says whether a
+/// stretch is folded, given whether it folds by default.
+pub fn shown_at(
+    items: &[Item],
+    index: usize,
+    folded: &impl Fn(Stretch, bool) -> bool,
+) -> Vec<Shown> {
+    let Some(stretch) = Stretch::around(items, index) else {
+        return vec![Shown::Item(index)];
+    };
+    let Some(hidden) = stretch.hidden(items) else {
+        return vec![Shown::Item(index)];
+    };
+    let default = stretch.folds_by_default(items);
+    let is_folded = folded(stretch, default);
+    let mut shown = Vec::new();
+    if !(is_folded && stretch.hides(items, index)) {
+        shown.push(Shown::Item(index));
+    }
+    if stretch.last == index && (is_folded || default) {
+        shown.push(Shown::More {
+            stretch,
+            hidden,
+            folded: is_folded,
+        });
+    }
+    shown
+}
+
+/// Everything the feed draws of `items`, in order.
+pub fn shown(
+    items: &[Item],
+    folded: impl Fn(Stretch, bool) -> bool,
+) -> Vec<Shown> {
+    (0..items.len())
+        .flat_map(|index| shown_at(items, index, &folded))
+        .collect()
+}
+
 /// What the tool of `card` does: as its result says (a Luau plugin's
 /// tool), or as heiko knows its own.
 pub fn kind(card: &ToolCard) -> Option<ToolKind> {

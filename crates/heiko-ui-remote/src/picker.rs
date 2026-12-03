@@ -5,10 +5,8 @@
 use gpui::{
     AnyElement,
     Context,
-    Div,
     Focusable as _,
     SharedString,
-    Stateful,
     Window,
     div,
     prelude::*,
@@ -235,42 +233,46 @@ impl Workspace {
 
     // Views.
 
-    /// A picker's choice, as two underlined words that open it: the
+    /// A picker's choice, as two words of a sentence that open it: the
     /// model, and its effort.
-    pub(crate) fn model_chip(
+    pub(crate) fn model_words(
         &self,
         target: PickerTarget,
         t: &Theme,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Vec<crate::ui::Phrase> {
         let choice = self.choice_for(&target);
-        let id = SharedString::from(format!("model-chip-{target:?}"));
-        let word = |text: String, color| {
-            div()
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(t.slate)
-                .text_color(color)
-                .hover(|style| style.text_color(t.bright))
-                .child(text)
+        // A word is never empty: with no model chosen yet, it says so.
+        let model = if choice.model.is_empty() {
+            "a model".to_owned()
+        } else {
+            choice.model.clone()
         };
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(sp(2.))
-            .flex_shrink_0()
-            .min_h(control::SMALL)
-            .cursor_pointer()
-            .child(word(choice.model.clone(), t.blue))
-            .child(word(choice.effort.label().to_owned(), t.text))
-            .on_click(cx.listener(move |ws, _, window, cx| {
-                if ws.picker.as_ref() == Some(&target) {
-                    ws.close_picker(cx);
-                } else {
-                    ws.open_picker(target.clone(), window, cx);
-                }
-            }))
+        let words = [
+            ("model", model),
+            ("effort", choice.effort.label().to_owned()),
+        ];
+        words
+            .into_iter()
+            .map(|(part, text)| {
+                let target = target.clone();
+                let id = SharedString::from(format!("{part}-word-{target:?}"));
+                crate::ui::Phrase::Word(
+                    div()
+                        .id(id)
+                        .flex_shrink_0()
+                        .child(crate::ui::word(text, t))
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            if ws.picker.as_ref() == Some(&target) {
+                                ws.close_picker(cx);
+                            } else {
+                                ws.open_picker(target.clone(), window, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                )
+            })
+            .collect()
     }
 
     /// What floats over the app for models: the open picker, or the note

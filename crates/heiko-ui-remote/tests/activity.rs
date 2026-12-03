@@ -1,7 +1,7 @@
-//! The status bar under the desktop: the jobs plugins run, each with its
-//! progress, opening the page it names when clicked; several collapse to
-//! a count; and what a plugin adds there from its data
-//! (`points::ACTIVITY`).
+//! What is going on, above the sidebar's foot: the jobs plugins run, each
+//! with its progress, opening the page it names when clicked; several
+//! collapse to a count; and what a plugin adds there from its data
+//! (`points::ACTIVITY`). With nothing going on there is no line at all.
 
 use std::sync::Once;
 
@@ -28,12 +28,12 @@ const NAME: &str = "worker";
 const REPO: &str = "heiko-agent";
 
 /// A plugin that runs jobs, has a review page and a page of its own, and
-/// says in the status bar what its data holds.
+/// says among the activity what its data holds.
 struct Worker;
 
 impl UiPlugin for Worker {
     type State = ();
-    /// What it has to say in the status bar, if anything.
+    /// What it has to say there, if anything.
     type Data = String;
     type RepoData = ();
     type Settings = ();
@@ -137,7 +137,8 @@ fn route(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Route {
     workspace.read_with(cx, |ws, _| ws.route().clone())
 }
 
-/// A running job shows in the bar; clicking it opens the page it names.
+/// A running job shows above the sidebar's foot; clicking it opens the
+/// page it names.
 #[gpui::test]
 fn a_running_job_shows_and_opens_its_page(cx: &mut TestAppContext) {
     let page = Link::page("review").param("repo", REPO);
@@ -204,13 +205,15 @@ fn a_cancelled_job_shows_as_stopping(cx: &mut TestAppContext) {
     );
 }
 
-/// What a plugin adds to the bar from its data shows; with nothing to
-/// say and no jobs, there is no bar to show it in.
+/// What a plugin adds there from its data shows; with nothing to say and
+/// no jobs, there is no line to show it in.
 #[gpui::test]
 fn a_plugin_s_activity_shows_from_its_data(cx: &mut TestAppContext) {
     let (_, mut cx) = open(Vec::new(), "3 notes to review", cx);
     assert!(cx.debug_bounds("link:3 notes to review").is_some());
+    assert!(cx.debug_bounds("activity").is_some());
 
     let (_, mut cx) = open(Vec::new(), "", &mut cx);
     assert!(cx.debug_bounds("link:3 notes to review").is_none());
+    assert!(cx.debug_bounds("activity").is_none());
 }

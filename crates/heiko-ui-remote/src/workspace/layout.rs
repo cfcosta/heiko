@@ -1,38 +1,72 @@
-//! Drawing the workspace: Home, the run screen, the desktop and phone
-//! layouts, and the transcript.
+//! Drawing the workspace (ADR 0075): the window's ground with the
+//! sidebar and the one content panel on it, the panel's top bar, Home,
+//! the run screen, the phone's layout, and the transcript.
 
 use super::*;
 use crate::attention::{Happened, Sign};
 
-/// The desktop sidebar's width, its rail and its tree: wider on a wide
-/// window.
-pub(super) fn sidebar_width(wide: bool) -> gpui::Rems {
-    rems(if wide { 19. } else { 17. })
-}
-
-/// How far a desktop screen stands in from the sidebar, and from the
-/// window's right edge, in spacing steps.
-const INSET: (f32, f32) = (13., 11.);
-
-/// How far a desktop pane's bar and body stand in from its left edge,
-/// in spacing steps.
-const PANE_INSET: f32 = 7.;
-
-/// How far a phone's screen stands in from the window's sides, in
-/// spacing steps: 18 px, as its header and lists do.
-const PHONE_GUTTER: f32 = 4.5;
-
 impl Workspace {
-    /// How wide a screen beside the sidebar is drawn: the window less
-    /// the sidebar, or the whole window on a phone.
+    /// How wide a screen beside the sidebar is drawn: the content
+    /// panel, or the whole window on a phone.
     pub fn screen_width(&self) -> gpui::Pixels {
         if self.compact() {
             self.width
         } else {
             let rem = px(16. * self.zoom);
             self.width
-                - sidebar_width(self.width / self.zoom >= NARROW_MAX)
-                    .to_pixels(rem)
+                - crate::theme::size::SIDEBAR.to_pixels(rem)
+                - sp(2.).to_pixels(rem)
+        }
+    }
+
+    /// Where the open screen is, as the top bar's crumbs say it: the
+    /// repository, then the screen or the thing. Step 5 of the redesign
+    /// puts the project first, and step 6 the issue before its run.
+    pub fn crumbs(&self) -> Vec<gpui::SharedString> {
+        let repo = |name: Option<String>| {
+            name.or_else(|| self.open_repo())
+                .map(gpui::SharedString::from)
+        };
+        let of_run = |id: &RunId| {
+            let run = self.run(id);
+            let mut path: Vec<gpui::SharedString> =
+                repo(run.map(|run| self.repo_of(run).to_owned()))
+                    .into_iter()
+                    .collect();
+            path.push(
+                run.map_or_else(|| "Run".to_owned(), |run| run.title.clone())
+                    .into(),
+            );
+            path
+        };
+        let under = |id: &RunId, what: &'static str| {
+            let mut path = of_run(id);
+            path.push(what.into());
+            path
+        };
+        match &self.route {
+            Route::Home | Route::NewRun => repo(None)
+                .into_iter()
+                .chain(std::iter::once("New run".into()))
+                .collect(),
+            Route::Run(id) => of_run(id),
+            Route::Compare { main, .. } => under(main, "Compare"),
+            Route::Plan(id) => under(id, "Plan"),
+            Route::PullRequest(id) => under(id, "Pull request"),
+            Route::History => vec!["History".into()],
+            Route::Plugins => vec!["Plugins".into()],
+            Route::Models => vec!["Models and accounts".into()],
+            Route::Repo(name) => vec![name.clone().into(), "Repository".into()],
+            Route::Plugin { params, .. } => params
+                .get("repo")
+                .filter(|name| !name.is_empty())
+                .map(|name| gpui::SharedString::from(name.clone()))
+                .into_iter()
+                .chain(std::iter::once(self.route_title().into()))
+                .collect(),
+            Route::Setup(_) | Route::Pair(_) => {
+                vec![self.route_title().into()]
+            }
         }
     }
 }
@@ -133,6 +167,7 @@ impl Render for Workspace {
                         .overflow_hidden()
                         .border_1()
                         .border_color(t.border_strong)
+                        .rounded(crate::theme::radius::DEVICE)
                         .bg(t.bg)
                         .child(body),
                 )
@@ -146,7 +181,7 @@ impl Render for Workspace {
                         .w(px(width))
                         .h(px(height))
                         .overflow_hidden()
-                        .bg(t.bg)
+                        .bg(t.panel)
                         .child(body),
                 )
                 .into_any_element()
@@ -161,7 +196,7 @@ impl Render for Workspace {
                     .debug_selector(move || id.to_owned())
                     .flex_shrink_0()
                     .h(px(height))
-                    .bg(gpui::black())
+                    .bg(crate::theme::system_bar())
             };
             div()
                 .size_full()
@@ -233,10 +268,11 @@ impl Render for Workspace {
                 ws.switch_tab(route::Tab::Plugins, cx)
             }))
             .size_full()
-            .bg(t.bg)
-            .text_color(t.text)
+            // The window's ground: the one content panel sits on it.
+            .bg(t.panel)
+            .text_color(t.text_soft)
             .font_family(crate::theme::SANS)
-            .typeset(if phone { Type::PHONE } else { Type::SMALL })
+            .typeset(if phone { Type::BASE_PHONE } else { Type::BASE })
             .child(body)
     }
 }
@@ -252,25 +288,31 @@ impl Workspace {
             return div()
                 .id("transcript")
                 .flex_1()
-                .min_h(rems(0.))
+                .min_h(size::NONE)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(sp(3.))
-                .text_color(t.muted)
-                .child(ui::logo(t, 40.))
+                .text_color(t.dim)
+                .child(ui::brand_mark(t))
                 .child("A new run. Describe the task below.")
                 .into_any_element();
         }
         let theme = t.clone();
+        // The list's first row is the run's page head; its items follow.
         let list = gpui::list(
             self.transcript.clone(),
             cx.processor(move |ws, index: usize, _, cx| {
                 let Some(run) = ws.shown_run() else {
                     return div().into_any_element();
                 };
-                transcript::item(ws, run, index, &theme, compact, cx)
+                match index.checked_sub(1) {
+                    None => transcript::head(run, &theme, compact),
+                    Some(index) => {
+                        transcript::item(ws, run, index, &theme, compact, cx)
+                    }
+                }
             }),
         )
         .size_full();
@@ -278,7 +320,7 @@ impl Workspace {
         // ctrl+c to copy.
         div()
             .flex_1()
-            .min_h(rems(0.))
+            .min_h(size::NONE)
             .child(heiko_ui_kit::select::selection_scope(
                 "transcript-text",
                 t.blue_soft,
@@ -330,9 +372,10 @@ impl Workspace {
     /// laid out again every frame, so one that grows as it streams needs
     /// no telling.
     pub(super) fn sync_transcript(&mut self) {
-        // One more row, past the items, for an open landing's card, a
-        // landed chat's, a queued chat's, or a main chat's queue,
-        // conflicts and push cards.
+        // One row before the items, for the run's page head. One more
+        // past them, for an open landing's card, a landed chat's, a
+        // queued chat's, or a main chat's queue, conflicts and push
+        // cards.
         let now = self.shown_run().map(|run| {
             let pushed = self
                 .main_repo(&run.id)
@@ -352,7 +395,7 @@ impl Workspace {
                         .is_some_and(|c| !c.dismissed)
                     || pushed,
             );
-            (run.id.clone(), run.items.len() + card)
+            (run.id.clone(), 1 + run.items.len() + card)
         });
         match (&now, &self.listed) {
             (Some((run, count)), Some((listed, before))) if run == listed => {
@@ -376,83 +419,29 @@ impl Workspace {
         }
     }
 
-    /// Land on the parent: among the header's actions, for a finished
-    /// chat (ADR 0014). It opens the landing card at the end of the chat.
-    pub(super) fn land_button(
-        &self,
-        run: &RunView,
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        let target = ui::landing::target(self, run)?;
-        // A queued chat's card says where it waits instead.
-        if run.status.is_live()
-            || self.closed.contains(&run.id)
-            || self.queued(&run.id).is_some()
-        {
-            return None;
-        }
-        let label = format!("land on {target}");
-        let id = run.id.clone();
-        Some(div().id("land").child(ui::link_action(label, t)).on_click(
-            cx.listener(move |ws, _, _, cx| {
-                ws.follow = true;
-                ws.preview_landing(&id, cx)
-            }),
-        ))
-    }
-
-    /// A chat's header: its name, its state in words, how full its
-    /// context is, then what can be done with it, Push first; over a
-    /// heavy rule.
-    pub(super) fn run_header(
+    /// What can be done with the open run, at the top bar's right:
+    /// today's actions (compare, pull request, land, a plugin's pane),
+    /// then Fork, Details, Cancel while it runs, and Push for a main
+    /// chat ahead of the forge. A chat that ended is read-only, and
+    /// says so.
+    fn run_actions(
         &self,
         t: &Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let name = |title: &str, color| {
-            div()
-                .min_w(rems(0.))
-                .truncate()
-                .typeset(Type::PAGE_TITLE)
-                .text_color(color)
-                .child(title.to_owned())
+    ) -> Vec<AnyElement> {
+        let Some(run) = self
+            .shown_run()
+            .filter(|_| matches!(self.route, Route::Run(_)))
+        else {
+            return Vec::new();
         };
-        let Some(run) = self.shown_run() else {
-            return header(t).child(name("New run", t.bright));
-        };
-        // A chat that ended is read-only: its title, and a stamp saying
-        // so.
         if run.ending.is_some() {
-            return header(t).child(name(&run.title, t.muted)).child(
-                ui::stamp(ui::ending::READ_ONLY, crate::theme::Tone::Quiet, t),
-            );
+            return vec![ui::pill("Read-only", t).into_any_element()];
         }
-        let live = run.status.is_live();
-        let (color, state): (gpui::Hsla, gpui::SharedString) = if live {
-            (t.green, self.working_words(run).into())
-        } else {
-            ui::status_look(&run.status, t)
+        let ghost = |label: gpui::SharedString| {
+            ui::btn(label, ui::BtnKind::Ghost, ui::BtnSize::Base, t)
         };
-        // With the run's pane open the header has half the width: the
-        // context's size goes.
-        let paned = self.pane_title.is_some() && self.pane_is_open(&run.id);
-        let context = run
-            .context
-            .window
-            .filter(|window| *window > 0 && !paned)
-            .map(|window| {
-                format!(
-                    "{} of {}",
-                    crate::view::tokens(run.context.used),
-                    crate::view::tokens(window)
-                )
-            });
-        // A main chat pushes to the forge instead (ADR 0023).
-        let done = self.catalog.pull_requests
-            && run.status == RunStatus::Finished(StopReason::Stop)
-            && !self.is_main(&run.id);
-        let id = run.id.clone();
+        let mut actions: Vec<AnyElement> = Vec::new();
         let compare = run
             .children
             .iter()
@@ -466,486 +455,336 @@ impl Workspace {
                 _ => None,
             })
             .map(|(main, fork)| Route::Compare { main, fork });
-        let actions = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(sp(3.5))
-            .children(ui::push::header(self, run, t, cx))
-            .children(compare.map(|route| {
+        if let Some(route) = compare {
+            actions.push(
                 div()
                     .id("compare")
-                    .child(ui::link_action("compare forks", t))
+                    .child(ghost("Compare".into()))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.navigate(route.clone(), cx)
                     }))
-            }))
-            .when(done, |actions| {
-                actions.child(
-                    div()
-                        .id("pull-request")
-                        .child(ui::link_action("pull request", t))
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.open_pull_request(&id, cx)
-                        })),
-                )
-            })
-            .children(self.land_button(run, t, cx))
-            .when(self.can_fork(run), |actions| {
-                actions.child(
-                    div()
-                        .id("fork")
-                        .child(ui::link_action("fork", t))
-                        .on_click(cx.listener(|ws, _, window, cx| {
-                            ws.start_fork(window, cx)
-                        })),
-                )
-            })
-            // What a plugin shows in the run's pane, in the inspector's
-            // place; the pane's own bar closes it.
-            .children(self.pane_title.clone().filter(|_| !paned).map(|title| {
+                    .into_any_element(),
+            );
+        }
+        // A main chat pushes to the forge instead (ADR 0023).
+        let done = self.catalog.pull_requests
+            && run.status == RunStatus::Finished(StopReason::Stop)
+            && !self.is_main(&run.id);
+        if done {
+            let id = run.id.clone();
+            actions.push(
+                div()
+                    .id("pull-request")
+                    .child(ghost("Pull request".into()))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.open_pull_request(&id, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // Land on the parent, for a finished chat (ADR 0014): it opens
+        // the landing card at the end of the chat. A queued chat's card
+        // says where it waits instead.
+        let lands = ui::landing::target(self, run).filter(|_| {
+            !run.status.is_live()
+                && !self.closed.contains(&run.id)
+                && self.queued(&run.id).is_none()
+        });
+        if let Some(target) = lands {
+            let id = run.id.clone();
+            actions.push(
+                div()
+                    .id("land")
+                    .child(ghost(format!("Land on {target}").into()))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.follow = true;
+                        ws.preview_landing(&id, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // What a plugin shows in the run's pane, in the panel's place;
+        // the pane's own bar closes it.
+        let paned = self.pane_title.is_some() && self.pane_is_open(&run.id);
+        if let Some(title) = self.pane_title.clone().filter(|_| !paned) {
+            actions.push(
                 div()
                     .id("pane")
-                    .child(ui::link_action(title.to_lowercase(), t))
+                    .child(ghost(title.into()))
                     .on_click(cx.listener(|ws, _, _, cx| ws.toggle_pane(cx)))
-            }))
-            // The run's details beside the transcript: its plugins,
-            // limits and events.
-            .when(self.width / self.zoom >= NARROW_MAX, |actions| {
-                actions.child(
-                    div()
-                        .id("details")
-                        .child(ui::link_action(
-                            if self.details_open && !paned {
-                                "hide details"
-                            } else {
-                                "details"
-                            },
-                            t,
-                        ))
-                        .on_click(
-                            cx.listener(|ws, _, _, cx| ws.toggle_details(cx)),
-                        ),
-                )
-            })
-            .when(live, |actions| {
-                actions.child(
-                    div()
-                        .id("cancel")
-                        .child(ui::link_action("cancel", t).border_color(t.red))
-                        .on_click(cx.listener(|ws, _, _, cx| ws.cancel(cx))),
-                )
-            });
-        header(t)
-            .child(name(&run.title, t.bright))
-            // Small print sits on the title's baseline, not its middle.
-            .child(
+                    .into_any_element(),
+            );
+        }
+        if self.can_fork(run) {
+            actions.push(
                 div()
-                    .flex_shrink_0()
-                    .pt(sp(1.))
-                    .text_color(color)
-                    .child(state),
-            )
-            .children(context.map(|context| {
-                ui::mono(context, Type::CAPTION, t.dim)
-                    .flex_shrink_0()
-                    .pt(sp(1.))
-            }))
-            .child(div().flex_1())
-            .child(actions)
+                    .id("fork")
+                    .child(ghost("Fork".into()))
+                    .on_click(cx.listener(|ws, _, window, cx| {
+                        ws.start_fork(window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // The run's panel beside the chat: where it stands, its
+        // context, limits and plugins.
+        if self.width / self.zoom >= NARROW_MAX {
+            actions.push(
+                div()
+                    .id("details")
+                    .child(ghost("Details".into()))
+                    .on_click(cx.listener(|ws, _, _, cx| ws.toggle_details(cx)))
+                    .into_any_element(),
+            );
+        }
+        if run.status.is_live() {
+            actions.push(
+                div()
+                    .id("cancel")
+                    .child(ghost("Cancel".into()))
+                    .on_click(cx.listener(|ws, _, _, cx| ws.cancel(cx)))
+                    .into_any_element(),
+            );
+        }
+        actions.extend(
+            ui::push::header(self, run, t, cx)
+                .map(IntoElement::into_any_element),
+        );
+        actions
     }
 
+    /// The run's panel (`.props`), at the content panel's right: its
+    /// groups, which scroll, over the row that opens the event log.
     pub(super) fn inspector(
         &self,
         t: &Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Div {
         let run = self.current();
         div()
-            .flex_1()
+            .w(size::PROPS)
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .min_h(rems(0.))
+            .min_h(size::NONE)
             .border_l_1()
-            .border_color(t.hairline)
-            // As tall as the chat's header, so its heavy rule goes on
-            // across the panel.
-            .child(
-                div()
-                    .h(rems(4.75))
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .mx(sp(4.))
-                    .pb(sp(3.))
-                    .border_b_2()
-                    .border_color(t.rule)
-                    .children(run.map(|run| inspector::header(self, run, t))),
-            )
+            .border_color(t.border)
             .child(
                 div()
                     .id("inspector")
                     .flex_1()
-                    .min_h(rems(0.))
+                    .min_h(size::NONE)
                     .overflow_y_scroll()
-                    .p(sp(4.))
-                    .children(
-                        run.map(|run| inspector::content(self, run, t, cx)),
-                    ),
+                    .children(run.map(|run| {
+                        ui::prop_panel(inspector::groups(self, run, t, cx), t)
+                            .border_l_0()
+                            .max_w_full()
+                    })),
             )
             .children(run.map(|run| inspector::events(self, run, t, cx)))
     }
 
-    /// The run screen: its header, transcript and composer.
+    /// The run screen: its chat, with its page head as the first thing
+    /// in it, and its composer.
     pub(super) fn run_screen(
         &self,
         compact: bool,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let at = self
+            .shown_run()
+            .map(|run| heiko_ui_plugin::points::AtRun { run: run.info() });
+        // What plugins put above the transcript.
+        let banners = at
+            .as_ref()
+            .map(|at| self.drawn(heiko_ui_plugin::points::RUN_BANNER, at, cx))
+            .filter(|banners| !banners.is_empty())
+            .map(|banners| {
+                ui::thread_row(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .pt(sp(4.))
+                        .pb(sp(3.))
+                        .border_b_1()
+                        .border_color(t.border)
+                        .children(banners),
+                    compact,
+                )
+            });
+        // A main chat's crew, docked above its composer.
+        let crew = self
+            .shown_run()
+            .and_then(|run| ui::crew::tray(self, run, compact, t, cx))
+            .map(|tray| ui::thread_row(tray, compact).pt(sp(2.)));
+        // What plugins put between the transcript and the composer.
+        let bands = at
+            .as_ref()
+            .map(|at| {
+                self.drawn(heiko_ui_plugin::points::COMPOSER_BAND, at, cx)
+            })
+            .filter(|bands| !bands.is_empty())
+            .map(|bands| {
+                ui::thread_row(
+                    div().flex().flex_col().gap(sp(1.5)).children(bands),
+                    compact,
+                )
+                .pt(sp(2.))
+            });
+        // A plugin that needs the person's input more than a message
+        // draws in the composer's place, taking the keys as it comes
+        // back there; once none does, the composer takes them back.
+        self.tree_widgets.borrow_mut().composer_anew =
+            !self.composer_replaced.get();
+        let instead = at.as_ref().and_then(|at| {
+            self.drawn(heiko_ui_plugin::points::COMPOSER, at, cx)
+                .into_iter()
+                .next()
+        });
+        self.tree_widgets.borrow_mut().composer_anew = false;
+        if self.composer_replaced.replace(instead.is_some())
+            && instead.is_none()
+        {
+            self.composer_back.set(true);
+        }
+        // A chat that ended takes no more messages.
+        let ended = self
+            .shown_run()
+            .and_then(|run| ui::ending::note(run, compact, t, cx));
+        let composer = match (instead, ended) {
+            (_, Some(note)) => note.into_any_element(),
+            // In the chat's column, as the composer it stands in for.
+            (Some(instead), None) => ui::thread_row(instead, compact)
+                .py(sp(5.))
+                .into_any_element(),
+            (None, None) => self.composer(compact, t, cx).into_any_element(),
+        };
         div()
             .flex_1()
-            .min_w(rems(0.))
-            .min_h(rems(0.))
+            .min_w(size::NONE)
+            .min_h(size::NONE)
             .flex()
             .flex_col()
-            .when(!compact, |screen| screen.child(self.run_header(t, cx)))
-            .map(|screen| {
-                // What plugins put above the transcript.
-                let banners = self
-                    .shown_run()
-                    .map(|run| {
-                        self.drawn(
-                            heiko_ui_plugin::points::RUN_BANNER,
-                            &heiko_ui_plugin::points::AtRun { run: run.info() },
-                            cx,
-                        )
-                    })
-                    .unwrap_or_default();
-                // In the transcript's column on a desktop; on a phone,
-                // in from the window's sides.
-                screen.when(!banners.is_empty(), |screen| {
-                    screen.child(
-                        div()
-                            .w_full()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .max_w(ui::chat_width(compact))
-                            .map(|column| ui::chat_inset(column, compact))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .pt(sp(4.))
-                                    .pb(sp(3.))
-                                    .border_b_1()
-                                    .border_color(t.hairline)
-                                    .children(banners),
-                            ),
-                    )
-                })
-            })
+            .children(banners)
             .child(self.transcript(compact, t, cx))
-            // A main chat's crew, docked above its composer.
-            .children(
-                self.shown_run()
-                    .and_then(|run| ui::crew::tray(self, run, compact, t, cx))
-                    .map(|tray| {
-                        div()
-                            .w_full()
-                            .max_w(ui::chat_width(compact))
-                            .map(|column| ui::chat_inset(column, compact))
-                            .pb(sp(2.5))
-                            .child(tray)
-                    }),
-            )
-            // What plugins put between the transcript and the composer.
-            .children(
-                self.shown_run()
-                    .map(|run| {
-                        self.drawn(
-                            heiko_ui_plugin::points::COMPOSER_BAND,
-                            &heiko_ui_plugin::points::AtRun { run: run.info() },
-                            cx,
-                        )
-                    })
-                    .filter(|bands| !bands.is_empty())
-                    .map(|bands| {
-                        div()
-                            .w_full()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap(sp(1.5))
-                            .max_w(ui::chat_width(compact))
-                            .map(|column| ui::chat_inset(column, compact))
-                            .pb(sp(2.5))
-                            .children(bands)
-                    }),
-            )
-            .child({
-                // A plugin that needs the person's input more than a
-                // message draws in the composer's place, taking the keys
-                // as it comes back there; once none does, the composer
-                // takes them back.
-                self.tree_widgets.borrow_mut().composer_anew =
-                    !self.composer_replaced.get();
-                let instead = self.shown_run().and_then(|run| {
-                    let at = heiko_ui_plugin::points::AtRun { run: run.info() };
-                    self.drawn(heiko_ui_plugin::points::COMPOSER, &at, cx)
-                        .into_iter()
-                        .next()
-                });
-                self.tree_widgets.borrow_mut().composer_anew = false;
-                if self.composer_replaced.replace(instead.is_some())
-                    && instead.is_none()
-                {
-                    self.composer_back.set(true);
-                }
-                // A chat that ended takes no more messages.
-                let ended = self
-                    .shown_run()
-                    .and_then(|run| ui::ending::note(run, compact, t, cx));
-                match (instead, ended) {
-                    (_, Some(note)) => note.into_any_element(),
-                    // On a desktop, in the transcript's column, as the
-                    // composer it stands in for.
-                    (Some(instead), None) if !compact => div()
-                        .w_full()
-                        .max_w(ui::chat_width(compact))
-                        .map(|column| ui::chat_inset(column, compact))
-                        .pb(sp(5.))
-                        .child(instead)
-                        .into_any_element(),
-                    // On a phone, in from the window's sides as the
-                    // rest of the screen is.
-                    (Some(instead), None) => div()
-                        .w_full()
-                        .flex_shrink_0()
-                        .px(sp(PHONE_GUTTER))
-                        .pb(sp(4.5))
-                        .child(instead)
-                        .into_any_element(),
-                    (None, None) => {
-                        self.composer(compact, t, cx).into_any_element()
-                    }
-                }
-            })
+            .children(crew)
+            .children(bands)
+            .child(composer)
     }
 
-    /// Home, on a desktop: a new run's composer over what plugins list
-    /// of its repository, beside what happened since the person last
-    /// looked. A narrow window stacks them.
+    /// Home, on a desktop, until the inbox takes its place (step 7 of
+    /// the redesign): a new run's composer, what plugins list of its
+    /// repository, and what happened since the person last looked.
     pub(super) fn home(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let start = div()
-            .flex()
-            .flex_col()
-            .gap(sp(13.))
-            .child(self.new_run(t, cx))
-            .children(self.home_lists(t, cx));
-        let page = div()
-            .flex()
-            .pl(sp(INSET.0))
-            .pr(sp(INSET.1))
-            .pt(sp(13.5))
-            .pb(sp(11.));
-        let page = if self.width / self.zoom >= NARROW_MAX {
-            page.items_start()
-                .gap(sp(14.5))
-                .child(start.w(rems(26.875)).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(rems(0.))
-                        .child(self.since_list(t, cx)),
-                )
-        } else {
-            page.flex_col()
-                .gap(sp(13.))
-                .child(start)
-                .child(self.since_list(t, cx))
-        };
         div()
             .id("home")
             .flex_1()
-            .min_h(rems(0.))
+            .min_h(size::NONE)
             .overflow_y_scroll()
-            .child(page)
+            .child(
+                ui::thread(false).pt(sp(24.)).pb(sp(8.)).child(
+                    ui::thread_column()
+                        .flex_none()
+                        .gap(sp(7.))
+                        .child(ui::page_title(
+                            "What should this run do?",
+                            false,
+                            t,
+                        ))
+                        .child(self.new_run(t, cx))
+                        .children(self.home_lists(t, cx))
+                        .child(self.since_list(t, cx)),
+                ),
+            )
             .into_any_element()
     }
 
-    /// A new run's composer, on Home: what to do, large, between two
-    /// rules; then where it starts and on what, as words that open what
-    /// changes them, and Start.
-    fn new_run(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let repo = self.selected_repo().map(str::to_owned);
-        let branch = repo.as_deref().map(|repo| {
-            self.repo_named(repo)
+    /// The sentence under a new run's composer: where it starts and on
+    /// what, the words that can change opening what changes them.
+    /// Step 6 of the redesign starts it with the issue the run is for.
+    fn new_run_sentence(
+        &self,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<ui::Phrase> {
+        let mut parts = Vec::new();
+        if let Some(repo) = self.selected_repo().map(str::to_owned) {
+            // A run starts from its repository's trunk.
+            let branch = self
+                .repo_named(&repo)
                 .trunk
                 .clone()
-                .unwrap_or_else(|| "main".to_owned())
-        });
-        let choice = self.choice_for(&PickerTarget::Next);
-        let quiet = |text: &'static str| {
-            div().flex_shrink_0().text_color(t.dim).child(text)
-        };
-        // A word the person can change: underlined, in its color.
-        let word = |id: &'static str, text: String, color: gpui::Hsla| {
-            div()
-                .id(id)
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(t.slate)
-                .text_color(color)
-                .cursor_pointer()
-                .hover(|style| style.text_color(t.bright))
-                .child(text)
-        };
-        let pick =
-            |ws: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                if ws.picker == Some(PickerTarget::Next) {
-                    ws.close_picker(cx)
-                } else {
-                    ws.open_picker(PickerTarget::Next, window, cx)
-                }
-            };
-        let words = div()
-            .flex_1()
-            .min_w(rems(0.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(sp(2.))
+                .unwrap_or_else(|| "main".to_owned());
+            parts.push(ui::Phrase::Said("in".into()));
             // The repository: search lists the others.
-            .when_some(repo, |row, repo| {
-                row.child(quiet("in")).child(
-                    word("home-repo", repo, t.text).on_click(cx.listener(
-                        |ws, _, window, cx| ws.open_search(window, cx),
-                    )),
-                )
-            })
-            // A run starts from its repository's trunk.
-            .when_some(branch, |row, branch| {
-                row.child(quiet("from")).child(
-                    div()
-                        .flex_shrink_0()
-                        .border_b_1()
-                        .border_color(t.slate)
-                        .text_color(t.roles.branch)
-                        .child(branch),
-                )
-            })
-            .child(quiet("with"))
-            .child(word("home-model", choice.model.clone(), t.blue).on_click(
-                cx.listener(move |ws, _, window, cx| pick(ws, window, cx)),
-            ))
-            .child(
-                word("home-effort", choice.effort.label().to_owned(), t.text)
-                    .on_click(cx.listener(move |ws, _, window, cx| {
-                        pick(ws, window, cx)
-                    })),
-            );
-        // The words wrap among themselves; Start keeps the row's end.
-        let words = div()
-            .flex()
-            .items_center()
-            .gap(sp(4.))
-            .pt(sp(3.5))
-            .border_t_1()
-            .border_color(t.hairline)
-            .typeset(Type::LEAD)
-            .child(words)
-            .child(
+            parts.push(ui::Phrase::Word(
                 div()
-                    .id("send")
+                    .id("home-repo")
                     .flex_shrink_0()
-                    .child(
-                        ui::primary_block("Start", ui::BlockSize::Large, t)
-                            .child(ui::mono(
-                                "\u{21b5}",
-                                Type::CAPTION,
-                                t.roles.on_primary,
-                            )),
-                    )
-                    .on_click(
-                        cx.listener(|ws, _, _, cx| ws.submit_from_button(cx)),
-                    ),
-            );
+                    .child(ui::word(repo, t))
+                    .on_click(cx.listener(|ws, _, window, cx| {
+                        ws.open_search(window, cx)
+                    }))
+                    .into_any_element(),
+            ));
+            parts.push(ui::Phrase::Said(format!("from {branch}").into()));
+        }
+        parts.extend(self.sentence(PickerTarget::Next, t, cx));
+        parts
+    }
+
+    /// A new run's composer, on Home (`.composer.new`): what to do,
+    /// large; then its sentence, "@" and "/", and Start.
+    fn new_run(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let start = div()
+            .id("send")
+            .child(ui::btn_with(
+                None,
+                "Start",
+                Some(ui::kbd_on("\u{21b5}", t).into_any_element()),
+                ui::BtnKind::Primary,
+                ui::BtnSize::Base,
+                t,
+            ))
+            .on_click(cx.listener(|ws, _, _, cx| ws.submit_from_button(cx)));
+        let shell = ui::composer_shell(
+            div().min_h(size::COMPOSER_NEW).child(self.composer.clone()),
+            ui::with_sentence(self.new_run_sentence(t, cx), t),
+            self.composer_hints(t, cx),
+            vec![start.into_any_element()],
+            ui::ComposerLook::New,
+            t,
+        )
+        .mb(sp(0.));
         div()
             .flex()
             .flex_col()
+            .gap(sp(2.5))
             // Files dropped on it are attached: images as images.
             .on_drop(cx.listener(|ws, paths: &gpui::ExternalPaths, _, cx| {
                 for path in paths.paths() {
                     ws.attach_path(path, cx);
                 }
             }))
-            .child(ui::section_header("New run", Some("ctrl n".into()), t))
-            .child(
-                div()
-                    .min_h(rems(9.375))
-                    .pt(sp(4.5))
-                    .pb(sp(3.))
-                    .typeset(Type::HEADLINE.sized(23.))
-                    .leading(1.35)
-                    .text_color(t.bright)
-                    .child(self.composer.clone()),
-            )
-            .when(!self.attachments.is_empty(), |column| {
-                column.child(
-                    div().flex().flex_wrap().gap(sp(3.5)).pb(sp(3.)).children(
-                        self.attachments.iter().enumerate().map(|(n, file)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(sp(1.5))
-                                .child(ui::mono(
-                                    file.name.clone(),
-                                    Type::CAPTION,
-                                    t.text_soft,
-                                ))
-                                .child(
-                                    div()
-                                        .id(("detach", n))
-                                        .cursor_pointer()
-                                        .child(ui::icon(
-                                            Icon::Close,
-                                            IconSize::SMALL,
-                                            t.dim,
-                                        ))
-                                        .on_click(cx.listener(
-                                            move |ws, _, _, cx| {
-                                                ws.remove_attachment(n, cx)
-                                            },
-                                        )),
-                                )
-                        }),
-                    ),
-                )
-            })
+            .child(shell)
+            .children(self.attached(t, cx))
             .when_some(self.composer_note(), |column, note| {
                 column.child(
                     div()
                         .id("composer-note")
-                        .pb(sp(3.))
                         .text_color(t.green)
                         .child(note.to_owned()),
                 )
             })
-            .child(words)
             // The commands a slash opens, under what is written.
-            .children(
-                self.slash_popover(true, t, cx)
-                    .map(|popover| div().pt(sp(4.)).child(popover)),
-            )
+            .children(self.slash_popover(true, t, cx))
     }
 
     /// What plugins list on Home of the selected repository
-    /// ([`heiko_ui_plugin::points::HOME`]): each list with rows a titled
-    /// section of ruled rows, a row its id, its title and its small
-    /// print. None while no plugin lists anything.
+    /// ([`heiko_ui_plugin::points::HOME`]): each list with rows a quiet
+    /// heading over a card of rows, a row its id, its title and its
+    /// small print. None while no plugin lists anything.
     fn home_lists(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let Some(repo) = self.selected_repo().map(str::to_owned) else {
             return Vec::new();
@@ -959,37 +798,21 @@ impl Workspace {
                 let rows = list.rows.into_iter().enumerate().map(|(n, row)| {
                     let (repo, action) = (repo.clone(), row.action);
                     let selector = format!("home-row:{}", row.id);
+                    let detail = (!row.detail.is_empty())
+                        .then(|| ui::pill(row.detail, t).into_any_element());
                     div()
                         .id(gpui::SharedString::from(format!(
                             "home-row-{nth}-{n}"
                         )))
                         .debug_selector(move || selector.clone())
-                        .flex()
-                        .items_baseline()
-                        .gap(sp(3.))
-                        .py(sp(2.75))
-                        .border_b_1()
-                        .border_color(t.hairline)
-                        .typeset(Type::BODY)
-                        .text_color(t.text)
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(t.bright))
-                        .child(
-                            ui::mono(row.id, Type::CAPTION, t.dim)
-                                .min_w(rems(3.75))
-                                .flex_shrink_0(),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(rems(0.))
-                                .truncate()
-                                .child(row.title),
-                        )
-                        .child(
-                            ui::mono(row.detail, Type::CAPTION, t.dim)
-                                .flex_shrink_0(),
-                        )
+                        .child(ui::change_row(
+                            row.id,
+                            row.title,
+                            detail,
+                            n == 0,
+                            false,
+                            t,
+                        ))
                         .on_click(cx.listener(move |ws, _, window, cx| {
                             ws.home_act(plugin, &repo, &action, window, cx)
                         }))
@@ -998,15 +821,21 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
+                    .gap(sp(2.5))
                     .child(
-                        ui::section_header(
-                            list.title,
-                            list.meta.map(Into::into),
-                            t,
-                        )
-                        .debug_selector(move || section.clone()),
+                        div()
+                            .debug_selector(move || section.clone())
+                            .flex()
+                            .items_baseline()
+                            .gap(sp(2.5))
+                            .child(ui::sub_heading(list.title, t))
+                            .children(
+                                list.meta.map(|meta| ui::row_meta(meta, t)),
+                            ),
                     )
-                    .children(rows)
+                    .child(
+                        ui::feed_card(false, ui::Hang::Flush, t).children(rows),
+                    )
             })
             .collect()
     }
@@ -1038,15 +867,12 @@ impl Workspace {
         }
     }
 
-    /// What happened across runs and agents, on Home: a ruled list,
-    /// each thing with when, its mark, whose it is, one line and the one
-    /// thing to do about it.
+    /// What happened across runs and agents, on Home: a list, each
+    /// thing with its icon, whose it is, when, and one line. Choosing
+    /// one does the one thing there is to do about it.
     fn since_list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let list = self.since();
         let waiting = list.iter().filter(|happened| happened.hot).count();
-        let meta = (waiting > 0).then(|| {
-            gpui::SharedString::from(format!("{waiting} waiting on you"))
-        });
         // As far back as the oldest thing listed.
         let oldest = list
             .iter()
@@ -1064,18 +890,31 @@ impl Workspace {
             Some(("Earlier", _)) => "Earlier".to_owned(),
             Some((day, _)) => format!("Since {day}"),
         };
+        let none = list.is_empty();
         div()
             .flex()
             .flex_col()
-            .child(ui::section_header(title, meta, t))
-            .when(list.is_empty(), |column| {
-                column.child(ui::empty("Nothing yet.", t))
-            })
-            .children(
-                list.into_iter()
-                    .enumerate()
-                    .map(|(n, happened)| happened_row(n, happened, t, cx)),
+            .gap(sp(2.5))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(sp(2.5))
+                    .child(ui::sub_heading(title, t))
+                    .when(waiting > 0, |head| {
+                        head.child(ui::badge(waiting.to_string(), true, t))
+                    }),
             )
+            .when(none, |column| column.child(ui::empty("Nothing yet.", t)))
+            .when(!none, |column| {
+                column.child(
+                    ui::feed_card(false, ui::Hang::Flush, t).children(
+                        list.into_iter().enumerate().map(|(n, happened)| {
+                            happened_row(n, happened, t, cx)
+                        }),
+                    ),
+                )
+            })
     }
 
     /// Any screen but a run's.
@@ -1134,73 +973,74 @@ impl Workspace {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        // As a screen's header: on a desktop as tall as the chat's, so
-        // the two heavy rules meet; on a phone as its other headers.
-        let bar = div()
+        let close = div()
+            .id("pane-close")
             .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(sp(3.))
-            .border_b_2()
-            .border_color(t.rule)
-            .when(compact, |bar| {
-                bar.min_h(rems(3.5)).mx(sp(PHONE_GUTTER)).pt(sp(2.))
-            })
-            .when(!compact, |bar| {
-                bar.min_h(rems(4.75))
-                    .ml(sp(PANE_INSET))
-                    .mr(sp(INSET.1))
-                    .pt(sp(6.))
-                    .pb(sp(2.5))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(rems(0.))
-                    .truncate()
-                    .typeset(if compact {
-                        Type::PAGE_TITLE.sized(19.)
-                    } else {
-                        Type::SECTION
-                    })
-                    .text_color(t.bright)
-                    .child(pane.title),
+            .on_click(cx.listener(|ws, _, _, cx| ws.toggle_pane(cx)));
+        let bar = if compact {
+            ui::phone_top_bar(
+                close.child(ui::phone_back("Back", t)),
+                Some(
+                    div()
+                        .min_w(size::NONE)
+                        .truncate()
+                        .child(pane.title)
+                        .into_any_element(),
+                ),
+                Vec::new(),
+                t,
             )
-            .child(
-                div()
-                    .id("pane-close")
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .when(compact, |close| close.min_h(control::LARGE))
-                    .child(ui::text_link("close", Type::SMALL, t))
-                    .on_click(cx.listener(|ws, _, _, cx| ws.toggle_pane(cx))),
-            );
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(sp(3.))
+                .min_h(size::TOP_BAR)
+                .pl(sp(4.5))
+                .pr(sp(3.5))
+                .border_b_1()
+                .border_color(t.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(size::NONE)
+                        .truncate()
+                        .typeset(Type::CONTROL)
+                        .text_color(t.text)
+                        .child(pane.title),
+                )
+                .child(close.child(ui::btn(
+                    "Close",
+                    ui::BtnKind::Ghost,
+                    ui::BtnSize::Base,
+                    t,
+                )))
+        };
         div()
             .flex()
             .flex_col()
-            .min_w(rems(0.))
-            .min_h(rems(0.))
+            .min_w(size::NONE)
+            .min_h(size::NONE)
             .bg(t.bg)
-            .when(!compact, |pane| pane.border_l_1().border_color(t.hairline))
+            .when(!compact, |pane| pane.border_l_1().border_color(t.border))
             .child(bar)
             .child(
                 div()
                     .flex_1()
-                    .min_h(rems(0.))
+                    .min_h(size::NONE)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    // On a phone, in from the window's sides as the
-                    // screen it covers is; on a desktop, under its bar.
-                    .when(compact, |body| body.px(sp(PHONE_GUTTER)))
-                    .when(!compact, |body| {
-                        body.pl(sp(PANE_INSET)).pr(sp(INSET.1))
-                    })
+                    .px(sp(if compact { 4. } else { 4.5 }))
                     .child(pane.body),
             )
     }
 
+    /// The desktop: the sidebar on the window's ground, and beside it
+    /// the one content panel: its top bar with the crumbs and the
+    /// screen's actions, then the screen, with a run's pane or panel at
+    /// its right.
     pub(super) fn desktop(
         &self,
         wide: bool,
@@ -1211,59 +1051,47 @@ impl Workspace {
         // Setup and pairing take the whole window; a pull request keeps
         // the sidebar.
         if self.route.is_focused(false) {
-            return self.focused(false, t, cx);
+            return div()
+                .size_full()
+                .bg(t.bg)
+                .child(self.focused(false, t, cx))
+                .into_any_element();
         }
-        // An open pane takes the inspector's place.
+        // An open pane takes the panel's place.
         let details = self.details_open
             && pane.is_none()
             && matches!(self.route, Route::Run(_));
-        div()
-            .size_full()
+        let bar = ui::top_bar(t)
+            .child(ui::crumbs(None, &self.crumbs(), t))
+            .child(ui::bar_actions(self.run_actions(t, cx)));
+        let body = div()
             .flex()
-            .flex_col()
+            .flex_1()
+            .min_h(size::NONE)
             .child(
                 div()
                     .flex_1()
-                    .min_h(rems(0.))
+                    .min_w(size::NONE)
                     .flex()
-                    .child(
-                        chrome::sidebar(self, t, cx)
-                            .w(sidebar_width(wide))
-                            .flex_shrink_0(),
-                    )
-                    // The screen: a flat plane, with the one hairline
-                    // the sidebar draws between them.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rems(0.))
-                            .flex()
-                            .flex_col()
-                            .bg(t.bg)
-                            .child(self.screen(false, t, cx)),
-                    )
-                    .when_some(pane, |row, pane| {
-                        // Beside the transcript, with a little less of the
-                        // width than it.
-                        row.child(
-                            self.pane(pane, false, t, cx)
-                                .w(self.screen_width() * 0.45)
-                                .min_w(rems(24.))
-                                .flex_shrink_0(),
-                        )
-                    })
-                    .when(wide && details, |row| {
-                        row.child(
-                            div()
-                                .w(rems(20.5))
-                                .flex_shrink_0()
-                                .flex()
-                                .flex_col()
-                                .child(self.inspector(t, cx)),
-                        )
-                    }),
+                    .flex_col()
+                    .child(self.screen(false, t, cx)),
             )
-            .children(chrome::status_bar(self, t, cx))
+            .when_some(pane, |row, pane| {
+                // Beside the chat, with a little less of the width
+                // than it.
+                row.child(
+                    self.pane(pane, false, t, cx)
+                        .w(self.screen_width() * 0.45)
+                        .min_w(size::SEARCH)
+                        .flex_shrink_0(),
+                )
+            })
+            .when(wide && details, |row| row.child(self.inspector(t, cx)));
+        div()
+            .size_full()
+            .flex()
+            .child(chrome::sidebar(self, t, cx))
+            .child(ui::content_panel(t).child(bar).child(body))
             .into_any_element()
     }
 
@@ -1285,17 +1113,20 @@ impl Workspace {
         }
     }
 
+    /// The phone: one column on the panel's own ground. A run under its
+    /// top bar; the list of runs and the other top-level screens
+    /// between the top bar and the bar of places at the bottom.
     pub(super) fn phone(
         &self,
         pane: Option<super::DrawnPane>,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let screen = div().size_full().relative().flex().flex_col().bg(t.bg);
         // On a phone a pull request takes it too.
         if self.route.is_focused(true) {
-            return self.focused(true, t, cx);
+            return screen.child(self.focused(true, t, cx)).into_any_element();
         }
-        let screen = div().size_full().relative().flex().flex_col();
         match (&self.route, self.current()) {
             (Route::Run(_), Some(run)) => screen
                 .child(chrome::phone_run_bar(
@@ -1329,7 +1160,7 @@ impl Workspace {
                 .child(
                     div()
                         .flex_1()
-                        .min_h(rems(0.))
+                        .min_h(size::NONE)
                         .flex()
                         .flex_col()
                         .child(self.screen(true, t, cx)),
@@ -1341,6 +1172,8 @@ impl Workspace {
         }
     }
 
+    /// A run's details on a phone: its panel's groups in a sheet from
+    /// the bottom, over what can be done with the run.
     pub(super) fn sheet(
         &self,
         run: &RunView,
@@ -1357,6 +1190,63 @@ impl Workspace {
             .filter(|repo| self.unpushed(repo).is_some())
             .map(str::to_owned);
         let id = run.id.clone();
+        let big = |label: String, kind: ui::BtnKind| {
+            ui::btn(label, kind, ui::BtnSize::Touch, t).flex_1()
+        };
+        let mut actions: Vec<AnyElement> = Vec::new();
+        if self.can_fork(run) {
+            actions.push(
+                div()
+                    .id("sheet-fork")
+                    .flex()
+                    .flex_1()
+                    .child(big("Fork".into(), ui::BtnKind::Plain))
+                    .on_click(cx.listener(|ws, _, window, cx| {
+                        ws.start_fork(window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if let Some(repo) = push {
+            actions.push(
+                div()
+                    .id("sheet-push")
+                    .flex()
+                    .flex_1()
+                    .child(big(
+                        format!("Push to {}", self.catalog.forge_name()),
+                        ui::BtnKind::Primary,
+                    ))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.push(&repo, false, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if done {
+            actions.push(
+                div()
+                    .id("sheet-pull-request")
+                    .flex()
+                    .flex_1()
+                    .child(big("Pull request".into(), ui::BtnKind::Plain))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.open_pull_request(&id, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if live {
+            actions.push(
+                div()
+                    .id("sheet-cancel")
+                    .flex()
+                    .flex_1()
+                    .child(big("Cancel".into(), ui::BtnKind::Plain))
+                    .on_click(cx.listener(|ws, _, _, cx| ws.cancel(cx)))
+                    .into_any_element(),
+            );
+        }
         div()
             .absolute()
             .inset_0()
@@ -1375,123 +1265,40 @@ impl Workspace {
                     .h(gpui::relative(0.72))
                     .flex()
                     .flex_col()
-                    .gap(sp(4.))
-                    .px(sp(4.5))
-                    .pb(sp(6.))
                     .bg(t.panel)
-                    .border_t_2()
-                    .border_color(t.rule)
-                    .pt(sp(4.))
-                    .child(inspector::header(self, run, t))
+                    .border_t_1()
+                    .border_color(t.border_strong)
+                    .rounded_t(crate::theme::radius::SHEET)
+                    .overflow_hidden()
                     .child(
                         div()
                             .id("sheet-body")
                             .flex_1()
-                            .min_h(rems(0.))
+                            .min_h(size::NONE)
                             .overflow_y_scroll()
-                            .child(inspector::content(self, run, t, cx)),
+                            .child(
+                                ui::prop_panel(
+                                    inspector::groups(self, run, t, cx),
+                                    t,
+                                )
+                                .border_l_0()
+                                .max_w_full(),
+                            ),
                     )
                     .child(inspector::events(self, run, t, cx))
-                    .child(
-                        div()
-                            .grid()
-                            .grid_cols(
-                                (usize::from(self.can_fork(run))
-                                    + usize::from(live || done)
-                                    + usize::from(push.is_some()))
-                                .max(1) as u16,
-                            )
-                            .gap(sp(2.))
-                            .when(self.can_fork(run), |row| {
-                                row.child(
-                                    div()
-                                        .id("sheet-fork")
-                                        .child(ui::big_button(
-                                            "fork here",
-                                            None,
-                                            ButtonKind::Secondary,
-                                            t,
-                                        ))
-                                        .on_click(cx.listener(
-                                            |ws, _, window, cx| {
-                                                ws.start_fork(window, cx)
-                                            },
-                                        )),
-                                )
-                            })
-                            .when_some(push, |row, repo| {
-                                row.child(
-                                    div()
-                                        .id("sheet-push")
-                                        .child(ui::big_button(
-                                            format!(
-                                                "Push to {}",
-                                                self.catalog.forge_name()
-                                            ),
-                                            None,
-                                            ButtonKind::Primary,
-                                            t,
-                                        ))
-                                        .on_click(cx.listener(
-                                            move |ws, _, _, cx| {
-                                                ws.push(&repo, false, cx)
-                                            },
-                                        )),
-                                )
-                            })
-                            .when(done, |row| {
-                                row.child(
-                                    div()
-                                        .id("sheet-pull-request")
-                                        .child(ui::big_button(
-                                            "pull request",
-                                            None,
-                                            ButtonKind::Secondary,
-                                            t,
-                                        ))
-                                        .on_click(cx.listener(
-                                            move |ws, _, _, cx| {
-                                                ws.open_pull_request(&id, cx)
-                                            },
-                                        )),
-                                )
-                            })
-                            .when(live, |row| {
-                                row.child(
-                                    div()
-                                        .id("sheet-cancel")
-                                        .child(ui::big_button(
-                                            "cancel run",
-                                            None,
-                                            ButtonKind::Danger,
-                                            t,
-                                        ))
-                                        .on_click(cx.listener(
-                                            |ws, _, _, cx| ws.cancel(cx),
-                                        )),
-                                )
-                            }),
-                    ),
+                    .when(!actions.is_empty(), |sheet| {
+                        sheet.child(
+                            div()
+                                .flex()
+                                .gap(sp(2.))
+                                .px(sp(4.))
+                                .pt(sp(2.))
+                                .pb(sp(5.))
+                                .children(actions),
+                        )
+                    }),
             )
     }
-}
-
-/// A screen's header on a desktop: one row over a heavy rule, standing
-/// in from the sidebar as the screen under it does.
-fn header(t: &Theme) -> gpui::Div {
-    div()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(sp(3.5))
-        .min_h(rems(4.75))
-        .ml(sp(INSET.0))
-        .mr(sp(INSET.1))
-        .pt(sp(6.))
-        .pb(sp(2.5))
-        .border_b_2()
-        .border_color(t.rule)
-        .typeset(Type::BODY)
 }
 
 /// The part of the day a time of day (`19:02`) is in, as a title says
@@ -1505,9 +1312,9 @@ fn part_of_day(when: &str) -> Option<&'static str> {
     })
 }
 
-/// One thing that happened, in Home's list: when, its mark, whose it
-/// is, what happened, and its one action; the loud one when it waits on
-/// the person.
+/// One thing that happened, in Home's list: its icon, whose it is,
+/// when, and what happened. One that waits on the person is lit; the
+/// others are quiet. Choosing it does its one action.
 fn happened_row(
     n: usize,
     happened: Happened,
@@ -1515,58 +1322,26 @@ fn happened_row(
     cx: &mut Context<Workspace>,
 ) -> gpui::Stateful<gpui::Div> {
     let sign = match happened.sign {
-        Sign::State(state) => ui::mark(state, t).into_any_element(),
-        Sign::Note => div()
-            .size(rems(0.875))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(ui::dot(t.roles.agent, 6.))
-            .into_any_element(),
-        Sign::Push => {
-            ui::icon(Icon::Push, IconSize::BASE, t.blue).into_any_element()
+        Sign::State(state) => ui::status_icon(state, t).into_any_element(),
+        Sign::Note => {
+            ui::icon(Icon::Note, IconSize::BASE, t.text_soft).into_any_element()
         }
-    };
-    let action = if happened.hot {
-        ui::hot_action(happened.action, t)
-    } else {
-        ui::link_action(happened.action, t)
+        Sign::Push => ui::icon(Icon::Push, IconSize::BASE, t.accent_text)
+            .into_any_element(),
     };
     let act = happened.act;
     div()
         .id(("since", n))
-        .flex()
-        .items_start()
-        .gap(sp(3.))
-        .py(sp(2.75))
-        .border_b_1()
-        .border_color(t.hairline)
-        .typeset(Type::BODY)
-        .leading(1.5)
-        .child(
-            ui::mono(happened.when, Type::CAPTION, t.dim)
-                .w(rems(2.625))
-                .flex_shrink_0()
-                .pt(sp(0.5)),
-        )
-        .child(div().flex_shrink_0().pt(sp(0.75)).child(sign))
-        .child(
-            div()
-                .w(rems(8.75))
-                .flex_shrink_0()
-                .truncate()
-                .font_weight(weight::STRONG)
-                .text_color(t.bright)
-                .child(happened.name),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(rems(0.))
-                .text_color(t.text_soft)
-                .child(happened.line),
-        )
-        .child(div().id("act").flex_shrink_0().child(action).on_click(
-            cx.listener(move |ws, _, _, cx| ws.act_on(act.clone(), cx)),
+        .child(ui::item_row(
+            sign,
+            happened.name,
+            (!happened.when.is_empty()).then(|| happened.when.into()),
+            happened.line,
+            ui::ItemLook {
+                answered: !happened.hot,
+                ..ui::ItemLook::default()
+            },
+            t,
         ))
+        .on_click(cx.listener(move |ws, _, _, cx| ws.act_on(act.clone(), cx)))
 }

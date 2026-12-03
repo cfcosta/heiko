@@ -1,12 +1,13 @@
 //! Every integration test of heiko-ui-remote, in one binary: linking one
 //! rather than one per file is most of what building the tests
 //! costs (docs/reference/testing.md, "One binary per crate").
-
+mod activity;
 mod agents;
 mod attention;
 mod composer_hint;
 mod core_names_no_plugin;
 mod design;
+mod feed_laws;
 mod fresh_main;
 mod home_list;
 mod landed_itself;
@@ -22,8 +23,8 @@ mod remote_window;
 mod repo_actions;
 mod repo_model;
 mod setup_steps;
+mod shell;
 mod sidebar;
-mod status_bar;
 mod system_bars;
 mod table_layout;
 mod terminal;

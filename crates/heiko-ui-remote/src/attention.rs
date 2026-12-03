@@ -12,9 +12,8 @@
 //! turn left on it ([`RunView::main_conflicts`]). All of them travel in a snapshot, so a
 //! phone shows the same states.
 //!
-//! A row shows its state with [`Marks`] alone, packed at its right
-//! edge in one order; Home lists what happened across runs and agents
-//! ([`Workspace::since`]), each with the one thing to do about it.
+//! A row shows its state with one icon ([`run_state`]); Home lists what
+//! happened across runs and agents ([`Workspace::since`]), each with the one thing to do about it.
 
 use heiko_agent::event::StopReason;
 use heiko_ui_plugin::points;
@@ -204,35 +203,6 @@ impl Attention {
         )
     }
 
-    /// What the state adds to its row's marks: a chat ready to land
-    /// is met, one whose landing conflicts is failing by as many files,
-    /// and one queued behind a conflict to confirm asks.
-    pub fn marks(&self) -> Marks {
-        let none = Marks::default();
-        match self {
-            Self::Working { .. } => Marks { working: 1, ..none },
-            Self::Asks { .. }
-            | Self::Queued(Queued {
-                needs_confirmation: true,
-                ..
-            }) => Marks { asks: 1, ..none },
-            Self::ReadyToLand { .. } => Marks { met: 1, ..none },
-            Self::WouldConflict { files } | Self::ConflictsOnMain { files } => {
-                Marks {
-                    failing: files.len().max(1),
-                    ..none
-                }
-            }
-            Self::Failed => Marks { failing: 1, ..none },
-            Self::Queued(_)
-            | Self::Interrupted
-            | Self::Landed
-            | Self::Dropped
-            | Self::Idle => none,
-        }
-    }
-
-    /// The line under the run's title, if it has one.
     /// One word for it, as a list shows it: `running`, `to land`. Empty
     /// for a run that waits on nothing.
     pub fn word(&self) -> &'static str {
@@ -251,70 +221,50 @@ impl Attention {
             Self::Idle => "",
         }
     }
-
-    pub fn line(&self) -> Option<String> {
-        Some(match self {
-            Self::Working { turn } => format!("Working · turn {turn}"),
-            Self::Asks { .. } => "Asks you a question".to_owned(),
-            Self::ReadyToLand { changes } => {
-                format!("Ready to land · {}", count(*changes, "change"))
-            }
-            Self::WouldConflict { files } => {
-                format!("Would conflict in {}", count(files.len(), "file"))
-            }
-            Self::ConflictsOnMain { files } => {
-                format!("Conflicts on main · {}", count(files.len(), "file"))
-            }
-            Self::Queued(Queued {
-                needs_confirmation: true,
-                ..
-            }) => "Queued · needs confirmation".to_owned(),
-            Self::Queued(_) => "Queued · lands after main's turn".to_owned(),
-            Self::Interrupted => "Interrupted · heiko closed".to_owned(),
-            Self::Failed | Self::Landed | Self::Dropped | Self::Idle => {
-                return None;
-            }
-        })
-    }
 }
 
-/// How many of the things a row stands for are in each state its
-/// marks show.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Marks {
-    pub met: usize,
-    pub working: usize,
-    pub limit: usize,
-    pub failing: usize,
-    pub asks: usize,
-}
-
-impl Marks {
-    /// The marks a row packs at its right edge, in their one order:
-    /// met, working, limit, failing, asks. A state nothing is in has
-    /// no mark, and a count shows only above one.
-    pub fn shown(&self) -> Vec<(usize, State)> {
-        [
-            (self.met, State::Met),
-            (self.working, State::Working),
-            (self.limit, State::Limit),
-            (self.failing, State::Failing),
-            (self.asks, State::Asks),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .collect()
-    }
-
-    /// These and `other`'s, as a row over both shows them.
-    pub fn and(self, other: Self) -> Self {
-        Self {
-            met: self.met + other.met,
-            working: self.working + other.working,
-            limit: self.limit + other.limit,
-            failing: self.failing + other.failing,
-            asks: self.asks + other.asks,
+/// The one icon a run's row shows (ADR 0075, "Marks say state"): at work,
+/// asking, ready to land, stopped, or done. `status` decides for a run
+/// that waits on nothing, with what a plugin says of it at rest as
+/// `goal`: a goal met, or stopped short. Never a word.
+pub fn run_state(
+    attention: &Attention,
+    status: &RunStatus,
+    goal: Option<Tone>,
+) -> State {
+    match attention {
+        Attention::Working { .. } => State::Working,
+        Attention::Asks { .. }
+        | Attention::Queued(Queued {
+            needs_confirmation: true,
+            ..
+        }) => State::Asks,
+        Attention::ReadyToLand { .. } | Attention::Queued(_) => {
+            State::ReadyToLand
         }
+        Attention::WouldConflict { .. }
+        | Attention::ConflictsOnMain { .. }
+        | Attention::Interrupted
+        | Attention::Failed
+        | Attention::Dropped => State::Failing,
+        Attention::Landed => State::Idle,
+        Attention::Idle => rest_state(status, goal),
+    }
+}
+
+/// The icon of a status alone: a run nothing else is known of, or one
+/// that waits on nothing.
+pub fn rest_state(status: &RunStatus, goal: Option<Tone>) -> State {
+    match status {
+        RunStatus::Planning | RunStatus::Running => State::Working,
+        RunStatus::Finished(StopReason::Limit(_)) => State::Limit,
+        RunStatus::Finished(StopReason::Error(_) | StopReason::Cancelled)
+        | RunStatus::Interrupted => State::Failing,
+        RunStatus::Finished(StopReason::Stop) => match goal {
+            Some(Tone::Good) => State::Met,
+            Some(Tone::Danger) => State::Failing,
+            _ => State::Idle,
+        },
     }
 }
 
@@ -454,6 +404,22 @@ impl Workspace {
         }
     }
 
+    /// The one icon `run`'s row shows ([`run_state`]).
+    pub fn run_state(&self, run: &RunView) -> State {
+        let rests = run.ending.is_none() && !run.status.is_live();
+        let goal = rests
+            .then(|| self.run_rows(run).first().map(|note| note.tone))
+            .flatten();
+        run_state(&self.attention(run), &run.status, goal)
+    }
+
+    /// How many things wait on the person in the open repository: what
+    /// the sidebar's Inbox counts. Until the inbox holds items of its
+    /// own, the chats that need the person.
+    pub fn inbox_count(&self) -> usize {
+        self.open_repo().map_or(0, |repo| self.need_you(&repo))
+    }
+
     /// How many of `repo`'s open chats need the person
     /// ([`Attention::needs_you`]).
     pub fn need_you(&self, repo: &str) -> usize {
@@ -507,28 +473,6 @@ impl Workspace {
             .map(|group| group.items.len())
             .sum();
         chats + left + self.catalog.yours_need_you()
-    }
-
-    /// The marks of `run`'s row: its state's, a square when it stopped
-    /// at a limit, and what a plugin says of it at rest (a goal met, or
-    /// stopped short). With its crew `folded` under it, the sub-agents
-    /// at work count as working too.
-    pub fn run_marks(&self, run: &RunView, folded: bool) -> Marks {
-        let mut marks = self.attention(run).marks();
-        if run.ending.is_none() && !run.status.is_live() {
-            if matches!(run.status, RunStatus::Finished(StopReason::Limit(_))) {
-                marks.limit = 1;
-            }
-            match self.run_rows(run).first().map(|note| note.tone) {
-                Some(Tone::Good) => marks.met = marks.met.max(1),
-                Some(Tone::Danger) => marks.limit = marks.limit.max(1),
-                _ => {}
-            }
-        }
-        if folded {
-            marks.working += self.working_crew(&run.id);
-        }
-        marks
     }
 
     /// What happened across runs and agents, as Home lists it: the

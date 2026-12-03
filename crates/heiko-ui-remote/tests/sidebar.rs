@@ -200,18 +200,18 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
     // Asking, ready to land and would conflict need the person.
     let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(REPO));
     assert_eq!(need_you, 3);
-    // Each row says it with marks alone, and Home lists the three as
-    // waiting on the person.
+    // Each row says it with one icon, the Inbox counts the three that
+    // need the person, and Home lists them as waiting on the person.
     workspace.update(&mut cx, |ws, _| {
         use heiko_ui_kit::assets::State;
-        let marks = |name: &str| {
-            ws.run_marks(ws.run(&id(name)).unwrap(), false).shown()
-        };
-        assert_eq!(marks("working"), [(1, State::Working)]);
-        assert_eq!(marks("asks"), [(1, State::Asks)]);
-        assert_eq!(marks("ready"), [(1, State::Met)]);
-        assert_eq!(marks("conflict"), [(2, State::Failing)]);
-        assert!(marks("main").is_empty());
+        let icon = |name: &str| ws.run_state(ws.run(&id(name)).unwrap());
+        assert_eq!(icon("working"), State::Working);
+        assert_eq!(icon("asks"), State::Asks);
+        assert_eq!(icon("ready"), State::ReadyToLand);
+        assert_eq!(icon("conflict"), State::Failing);
+        assert_eq!(icon("interrupted"), State::Failing);
+        assert_eq!(icon("main"), State::Idle);
+        assert_eq!(ws.inbox_count(), 3);
         assert_eq!(ws.need_you_everywhere(), 3);
         let since = ws.since();
         let hot: Vec<(&str, &str)> = since
@@ -732,101 +732,100 @@ fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
     });
 }
 
-/// A row says where its run stands with marks alone, packed in one
-/// order: met, working, limit, failing, asks. A state nothing is in
-/// has no mark.
+/// The switcher's squares tell repositories apart: one letter, and two
+/// where names start alike.
 #[test]
-fn tiles_whose_names_start_alike_show_two_letters() {
-    let letters = heiko_ui_remote::ui::chrome::tile_letters(
+fn squares_whose_names_start_alike_show_two_letters() {
+    let letters = heiko_ui_remote::ui::chrome::switcher_letters(
         ["heiko-agent", "docbert", "homelab.nix", "heiko-design", "…"]
             .into_iter(),
     );
     let shown = |name: &str| letters[name].as_str();
-    assert_eq!(shown("docbert"), "d");
+    assert_eq!(shown("docbert"), "D");
     // The first pair none before it took.
-    assert_eq!(shown("heiko-agent"), "he");
-    assert_eq!(shown("homelab.nix"), "ho");
-    assert_eq!(shown("heiko-design"), "hi");
+    assert_eq!(shown("heiko-agent"), "He");
+    assert_eq!(shown("homelab.nix"), "Ho");
+    assert_eq!(shown("heiko-design"), "Hi");
     assert_eq!(shown("…"), "?");
 }
 
+/// A row says where its run stands with one icon (ADR 0075): at work,
+/// asking, ready to land, stopped, or done. Each state has exactly one.
 #[test]
-fn a_row_says_where_its_run_stands_with_marks() {
-    use heiko_ui_kit::assets::State;
-    use heiko_ui_remote::attention::{Marks, Queued};
+fn a_row_says_where_its_run_stands_with_one_icon() {
+    use heiko_agent::event::{LimitKind, StopReason};
+    use heiko_ui_kit::{assets::State, theme::Tone};
+    use heiko_ui_remote::{
+        attention::{Queued, rest_state, run_state},
+        view::RunStatus,
+    };
 
-    let shown = |attention: &Attention| attention.marks().shown();
+    let done = RunStatus::Finished(StopReason::Stop);
+    let icon = |attention: Attention| run_state(&attention, &done, None);
+    assert_eq!(icon(Attention::Working { turn: 1 }), State::Working);
     assert_eq!(
-        shown(&Attention::Working { turn: 1 }),
-        [(1, State::Working)]
-    );
-    assert_eq!(
-        shown(&Attention::Asks {
+        icon(Attention::Asks {
             question: "?".into()
         }),
-        [(1, State::Asks)]
+        State::Asks
     );
-    // Ready to land is met; a landing that would conflict fails by as
-    // many files.
     assert_eq!(
-        shown(&Attention::ReadyToLand { changes: 3 }),
-        [(1, State::Met)]
+        icon(Attention::ReadyToLand { changes: 3 }),
+        State::ReadyToLand
     );
-    let conflict = Attention::WouldConflict {
-        files: vec!["a".into(), "b".into()],
-    };
-    assert_eq!(shown(&conflict), [(2, State::Failing)]);
-    let on_main = Attention::ConflictsOnMain {
-        files: vec!["a".into()],
-    };
-    assert_eq!(shown(&on_main), [(1, State::Failing)]);
-    assert_eq!(shown(&Attention::Failed), [(1, State::Failing)]);
-    // Queued, it waits on nothing, unless a conflict is to confirm.
     let queued = |needs_confirmation| {
         Attention::Queued(Queued {
-            position: 2,
+            position: 1,
             needs_confirmation,
         })
     };
-    assert!(shown(&queued(false)).is_empty());
-    assert_eq!(shown(&queued(true)), [(1, State::Asks)]);
-    for at_rest in [
-        Attention::Idle,
+    // Queued, it waits to land; queued behind conflicts the person did
+    // not confirm, it waits on them.
+    assert_eq!(icon(queued(false)), State::ReadyToLand);
+    assert_eq!(icon(queued(true)), State::Asks);
+    for stopped in [
+        Attention::WouldConflict {
+            files: vec!["a.rs".into()],
+        },
+        Attention::ConflictsOnMain {
+            files: vec!["a.rs".into()],
+        },
         Attention::Interrupted,
-        Attention::Landed,
+        Attention::Failed,
         Attention::Dropped,
     ] {
-        assert!(shown(&at_rest).is_empty(), "{at_rest:?}");
+        assert_eq!(icon(stopped.clone()), State::Failing, "{stopped:?}");
     }
-    // Together they keep the one order, and a count shows what is
-    // under the row.
-    let all = Marks {
-        met: 1,
-        working: 2,
-        limit: 1,
-        failing: 3,
-        asks: 4,
+    assert_eq!(icon(Attention::Landed), State::Idle);
+    // A run that waits on nothing says how it stopped.
+    let rests = |status: RunStatus, goal| {
+        assert_eq!(
+            run_state(&Attention::Idle, &status, goal),
+            rest_state(&status, goal)
+        );
+        rest_state(&status, goal)
     };
+    assert_eq!(rests(done.clone(), None), State::Idle);
+    assert_eq!(rests(done.clone(), Some(Tone::Good)), State::Met);
+    assert_eq!(rests(done, Some(Tone::Danger)), State::Failing);
     assert_eq!(
-        all.shown(),
-        [
-            (1, State::Met),
-            (2, State::Working),
-            (1, State::Limit),
-            (3, State::Failing),
-            (4, State::Asks),
-        ]
+        rests(RunStatus::Finished(StopReason::Cancelled), None),
+        State::Failing
     );
-    let both = Marks {
-        working: 1,
-        ..Marks::default()
-    }
-    .and(Marks {
-        working: 1,
-        asks: 2,
-        ..Marks::default()
-    });
-    assert_eq!(both.shown(), [(2, State::Working), (2, State::Asks)]);
+    assert_eq!(
+        rests(RunStatus::Finished(StopReason::Error("x".into())), None),
+        State::Failing
+    );
+    assert_eq!(
+        rests(
+            RunStatus::Finished(StopReason::Limit(LimitKind::Turns)),
+            None
+        ),
+        State::Limit
+    );
+    assert_eq!(rests(RunStatus::Interrupted, None), State::Failing);
+    assert_eq!(rests(RunStatus::Running, None), State::Working);
+    assert_eq!(rests(RunStatus::Planning, None), State::Working);
 }
 
 /// A repository menu's entry does what it says, not what the row drawn

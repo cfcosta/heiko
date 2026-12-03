@@ -22,48 +22,40 @@ use heiko_agent::event::StopReason;
 pub use heiko_ui_kit::prose::*;
 
 use crate::{
-    attention::Attention,
     theme::Theme,
     view::{RunStatus, RunView},
 };
 
-/// How wide the chat's column is on a desktop (ADR 0074): the turn's
-/// line, its rows and its composer. Its words keep a narrower measure.
-pub const CHAT_COLUMN: gpui::Rems = gpui::rems(56.25);
+/// A row of the chat's column (`.thread` and `.col`): `content` in
+/// from the panel's sides, and on a desktop at most 720 px wide in the
+/// middle. The transcript's items, the composer and what plugins put
+/// around them all sit in it.
+pub fn thread_row(content: impl gpui::IntoElement, compact: bool) -> gpui::Div {
+    use gpui::{ParentElement as _, Styled as _, div};
 
-/// How far the chat stands in from the sidebar and from the window's
-/// right edge on a desktop, as its header does, and from a phone's
-/// sides, in spacing steps.
-const CHAT_INSET: (f32, f32) = (13., 11.);
-const PHONE_INSET: f32 = 4.5;
-
-/// How wide something in the chat's column is at most, its insets
-/// counted: all the window, on a phone.
-pub fn chat_width(compact: bool) -> gpui::DefiniteLength {
-    use crate::theme::UNIT;
+    use crate::theme::{size, sp};
+    let row = div().w_full().flex_shrink_0();
     if compact {
-        return gpui::relative(1.);
-    }
-    let inset = (CHAT_INSET.0 + CHAT_INSET.1) * UNIT / 16.;
-    gpui::rems(CHAT_COLUMN.0 + inset).into()
-}
-
-/// `element` set in from the window's sides as the chat is.
-pub fn chat_inset(element: gpui::Div, compact: bool) -> gpui::Div {
-    use gpui::Styled as _;
-
-    use crate::theme::sp;
-    if compact {
-        element.px(sp(PHONE_INSET))
+        row.px(sp(4.)).child(content)
     } else {
-        element.pl(sp(CHAT_INSET.0)).pr(sp(CHAT_INSET.1))
+        row.px(sp(6.))
+            .child(div().w_full().max_w(size::THREAD).mx_auto().child(content))
     }
 }
 
-/// A full-width row of the chat, set in from the window's sides.
-pub fn chat_column(compact: bool) -> gpui::Div {
-    use gpui::{Styled as _, div};
-    chat_inset(div().w_full().flex(), compact)
+/// A run's short name, for its tag: its id, or the start of a long
+/// one. Step 6 of the redesign shows the run's issue id there.
+pub fn run_name(run: &RunView) -> String {
+    /// The longest id a tag shows whole.
+    const WHOLE: usize = 24;
+    /// How much of a longer one it shows.
+    const SHORT: usize = 8;
+    let id: &str = &run.id.0;
+    if id.chars().count() <= WHOLE {
+        id.to_owned()
+    } else {
+        id.chars().take(SHORT).collect()
+    }
 }
 
 /// The mark a run's status is shown with: working while it plans or
@@ -90,15 +82,6 @@ pub fn status_look(status: &RunStatus, t: &Theme) -> (Hsla, SharedString) {
     }
 }
 
-/// The color and words `run` reads as: its status, or read-only for a
-/// chat that landed or was dropped.
-pub fn run_look(run: &RunView, t: &Theme) -> (Hsla, SharedString) {
-    match run.ending {
-        Some(_) => (t.dim, ending::READ_ONLY.into()),
-        None => status_look(&run.status, t),
-    }
-}
-
 pub fn stop_look(stop: &StopReason, t: &Theme) -> (Hsla, SharedString) {
     match stop {
         // A conversation that stopped is not over: it waits for the user.
@@ -108,21 +91,5 @@ pub fn stop_look(stop: &StopReason, t: &Theme) -> (Hsla, SharedString) {
         }
         StopReason::Cancelled => (t.muted, "cancelled".into()),
         StopReason::Error(_) => (t.red, "error".into()),
-    }
-}
-
-/// The color of a run's line for what it needs: its mark's.
-pub fn attention_color(attention: &Attention, t: &Theme) -> Hsla {
-    match attention {
-        Attention::Asks { .. } => t.roles.live,
-        Attention::ReadyToLand { .. } => t.green,
-        Attention::WouldConflict { .. }
-        | Attention::ConflictsOnMain { .. }
-        | Attention::Failed => t.red,
-        Attention::Queued(_) => t.accent,
-        Attention::Landed | Attention::Dropped => t.dim,
-        Attention::Working { .. }
-        | Attention::Interrupted
-        | Attention::Idle => t.muted,
     }
 }

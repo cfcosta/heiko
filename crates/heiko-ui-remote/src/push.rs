@@ -45,10 +45,3 @@ pub enum PushState {
         ahead: u32,
     },
 }
-
-impl Pushed {
-    /// A commit id as the cards show it: its first seven digits.
-    pub fn short(id: &str) -> &str {
-        id.get(..7).unwrap_or(id)
-    }
-}
