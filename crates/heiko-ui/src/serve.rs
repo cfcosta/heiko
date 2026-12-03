@@ -1199,4 +1199,262 @@ mod tests {
             );
         }
     }
+
+    #[hegel::test(test_cases = 50)]
+    fn headless_state_syncs_per_device_views_and_merkle_probes_to_multiple_phones(
+        tc: hegel::TestCase,
+    ) {
+        use std::sync::{Arc, Mutex};
+
+        use hegel::generators as gs;
+        use heiko_agent::tool::RunId;
+        use heiko_crdt::{
+            NibblePrefix,
+            sync::{Domain, reconcile_merkle_reply},
+        };
+        use heiko_ui_plugin::wire::{Layout, View};
+        use heiko_ui_remote::view::RunView;
+
+        let mut headless = HeadlessState {
+            synced: Synced::default(),
+            hlc: HlcClock::new(ReplicaId::random()),
+            phone_views: HashMap::new(),
+            devices: BTreeSet::new(),
+            sink: None,
+        };
+        let feeds: Arc<Mutex<Vec<Feed>>> = Arc::new(Mutex::new(Vec::new()));
+        let feeds_sink = feeds.clone();
+        let events_tx = crate::host::HostEventsTx::disconnected();
+        headless.handle_ask(
+            Ask::Mirrored(Some(Arc::new(move |feed| {
+                feeds_sink.lock().unwrap().push(feed);
+            }))),
+            &events_tx,
+        );
+
+        let make_key = |page: &str| ViewKey {
+            view: View::Title {
+                plugin: "heiko-goal".into(),
+                page: page.into(),
+                params: BTreeMap::new(),
+            },
+            layout: Layout::of(true, 400.),
+        };
+        let key_a = make_key("a-only");
+        let key_b = make_key("b-only");
+        let key_shared = make_key("shared");
+        let all_keys = [key_a.clone(), key_b.clone(), key_shared.clone()];
+
+        let mut sub_a: BTreeSet<ViewKey> = BTreeSet::new();
+        let mut sub_b: BTreeSet<ViewKey> = BTreeSet::new();
+
+        let steps = tc.draw(gs::integers::<usize>().min_value(3).max_value(18));
+        for step in 0..steps {
+            match tc.draw(gs::integers::<u8>().max_value(5)) {
+                0 => {
+                    // Phone A or B subscribes to a key.
+                    let is_a = tc.draw(gs::booleans());
+                    let key = if is_a {
+                        if tc.draw(gs::booleans()) {
+                            key_a.clone()
+                        } else {
+                            key_shared.clone()
+                        }
+                    } else if tc.draw(gs::booleans()) {
+                        key_b.clone()
+                    } else {
+                        key_shared.clone()
+                    };
+                    let device = if is_a {
+                        sub_a.insert(key.clone());
+                        "phone-a"
+                    } else {
+                        sub_b.insert(key.clone());
+                        "phone-b"
+                    };
+                    headless.handle_ask(
+                        Ask::Views {
+                            device: device.to_owned(),
+                            keys: vec![key],
+                        },
+                        &events_tx,
+                    );
+                }
+                1 => {
+                    // Phone A or B drops a subscribed key.
+                    let is_a = tc.draw(gs::booleans());
+                    let key = all_keys
+                        [tc.draw(gs::integers::<usize>().max_value(2))]
+                    .clone();
+                    let device = if is_a {
+                        sub_a.remove(&key);
+                        "phone-a"
+                    } else {
+                        sub_b.remove(&key);
+                        "phone-b"
+                    };
+                    headless.handle_ask(
+                        Ask::DropViews {
+                            device: device.to_owned(),
+                            keys: vec![key],
+                        },
+                        &events_tx,
+                    );
+                }
+                2 => {
+                    // Host updates view contents.
+                    let key = all_keys
+                        [tc.draw(gs::integers::<usize>().max_value(2))]
+                    .clone();
+                    let built = Built::Title {
+                        title: format!("v-{step}"),
+                    };
+                    headless.apply(&HostUpdate::Views {
+                        answers: vec![(key, built)],
+                    });
+                }
+                3 => {
+                    // Host adds or updates a run.
+                    let id = RunId(format!("run-{}", step % 3).into());
+                    let mut rv = RunView::new(id, "coder", "repo", "gpt-5");
+                    rv.title = format!("title-{step}");
+                    headless.apply(&HostUpdate::Run(Box::new(rv)));
+                }
+                4 => {
+                    // Phone disconnects and clears its subscriptions.
+                    if tc.draw(gs::booleans()) {
+                        sub_a.clear();
+                        headless.handle_ask(
+                            Ask::Left("phone-a".into()),
+                            &events_tx,
+                        );
+                    } else {
+                        sub_b.clear();
+                        headless.handle_ask(
+                            Ask::Left("phone-b".into()),
+                            &events_tx,
+                        );
+                    }
+                }
+                _ => {
+                    // Phone reconnects.
+                    let device = if tc.draw(gs::booleans()) {
+                        "phone-a"
+                    } else {
+                        "phone-b"
+                    };
+                    headless.handle_ask(Ask::Seen(device.into()), &events_tx);
+                }
+            }
+
+            // Per-device view isolation invariant: phone-a never sees b-only,
+            // phone-b never sees a-only.
+            let views_a = headless.phone_views_for("phone-a");
+            let views_b = headless.phone_views_for("phone-b");
+            assert!(
+                !views_a.contains_key(&key_b),
+                "step {step}: phone-a leaked b-only view"
+            );
+            assert!(
+                !views_b.contains_key(&key_a),
+                "step {step}: phone-b leaked a-only view"
+            );
+            assert_eq!(views_a.keys().cloned().collect::<BTreeSet<_>>(), sub_a);
+            assert_eq!(views_b.keys().cloned().collect::<BTreeSet<_>>(), sub_b);
+        }
+
+        // Ensure both phones are registered, then sync each phone from empty
+        // via HeadlessState::handle_ask MerkleProbe/MerkleFetch and verify
+        // convergence against HeadlessState::root_digests().
+        headless.handle_ask(Ask::Seen("phone-a".into()), &events_tx);
+        headless.handle_ask(Ask::Seen("phone-b".into()), &events_tx);
+        let digests: HashMap<String, heiko_crdt::merkle::RootDigest> =
+            headless.root_digests().into_iter().collect();
+
+        for device in ["phone-a", "phone-b"] {
+            let mut phone = ClassBMerkle::default();
+            for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+                let mut probes = vec![NibblePrefix::root()];
+                let mut rounds = 0usize;
+                while !probes.is_empty() {
+                    rounds += 1;
+                    assert!(
+                        rounds <= 32,
+                        "Merkle sync did not terminate for {device}/{domain:?}"
+                    );
+                    feeds.lock().unwrap().clear();
+                    headless.handle_ask(
+                        Ask::MerkleProbe {
+                            device: device.to_owned(),
+                            domain,
+                            prefixes: probes,
+                        },
+                        &events_tx,
+                    );
+                    let mut next_probes = Vec::new();
+                    let mut fetch_keys = Vec::new();
+                    let emitted = std::mem::take(&mut *feeds.lock().unwrap());
+                    for feed in emitted {
+                        assert_eq!(
+                            feed.target.as_deref(),
+                            Some(device),
+                            "MerkleReply leaked to wrong device"
+                        );
+                        let update: HostUpdate =
+                            heiko_crdt::canonical::decode(&feed.body).unwrap();
+                        if let HostUpdate::MerkleReply { domain: d, answers } =
+                            update
+                        {
+                            assert_eq!(d, domain);
+                            let step = reconcile_merkle_reply(
+                                phone.map_mut(domain),
+                                &answers,
+                            );
+                            next_probes.extend(step.next_probes);
+                            fetch_keys.extend(step.fetch_keys);
+                        }
+                    }
+                    if !fetch_keys.is_empty() {
+                        feeds.lock().unwrap().clear();
+                        headless.handle_ask(
+                            Ask::MerkleFetch {
+                                device: device.to_owned(),
+                                domain,
+                                keys: fetch_keys,
+                            },
+                            &events_tx,
+                        );
+                        let emitted =
+                            std::mem::take(&mut *feeds.lock().unwrap());
+                        for feed in emitted {
+                            assert_eq!(
+                                feed.target.as_deref(),
+                                Some(device),
+                                "MerklePut leaked to wrong device"
+                            );
+                            let update: HostUpdate =
+                                heiko_crdt::canonical::decode(&feed.body)
+                                    .unwrap();
+                            if let HostUpdate::MerklePut {
+                                domain: d,
+                                entries,
+                                deleted,
+                            } = update
+                            {
+                                assert_eq!(d, domain);
+                                phone.apply_put(domain, entries, &deleted);
+                            }
+                        }
+                    }
+                    probes = next_probes;
+                }
+            }
+
+            let expected =
+                digests.get(device).expect("device present in root_digests");
+            assert_eq!(phone.catalog.root(), expected.catalog);
+            assert_eq!(phone.runs.root(), expected.runs);
+            assert_eq!(phone.views.root(), expected.views);
+        }
+    }
 }

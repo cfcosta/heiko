@@ -51,6 +51,15 @@ impl HostEventsTx {
         let guard = self.host.upgrade().map(|h| h.job());
         let _ = self.tx.send((event, guard));
     }
+
+    #[cfg(test)]
+    pub(crate) fn disconnected() -> Self {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        Self {
+            tx,
+            host: std::sync::Weak::new(),
+        }
+    }
 }
 
 /// Channels connecting a frontend to a running [`Host::drive`] loop.

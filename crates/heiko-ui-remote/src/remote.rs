@@ -1323,4 +1323,252 @@ mod tests {
             assert_eq!(actual_pending, expected_pending);
         }
     }
+
+    #[hegel::test(test_cases = 60)]
+    fn multi_phone_outbox_and_crdt_converge_under_drops_duplicates_and_reordering(
+        tc: hegel::TestCase,
+    ) {
+        use std::collections::BTreeMap;
+
+        use hegel::generators as gs;
+        use heiko_crdt::{
+            HlcClock,
+            JoinSemilattice,
+            NibblePrefix,
+            dot::{Dot, DotContext, ReplicaId},
+            sync::{Domain, reconcile_merkle_reply},
+        };
+        use heiko_remote::outbox::Outbox;
+
+        use crate::{class_a::ClassAState, class_b::ClassBMerkle};
+
+        let phone_count =
+            tc.draw(gs::integers::<usize>().min_value(2).max_value(3));
+        let host_id = ReplicaId::random();
+        let mut host_crdt = ClassAState::new();
+        let mut host_executed = DotContext::new();
+        let mut host_class_b = ClassBMerkle::default();
+        let mut execution_counts: BTreeMap<(ReplicaId, u64), usize> =
+            BTreeMap::new();
+
+        struct PhoneSim {
+            outbox: Outbox,
+            clock: HlcClock,
+            crdt: ClassAState,
+            class_b: ClassBMerkle,
+            pushed_ids: Vec<u64>,
+        }
+
+        let mut phones: Vec<PhoneSim> = (0..phone_count)
+            .map(|_| {
+                let replica = ReplicaId::random();
+                let mut outbox = Outbox::with_replica(replica);
+                outbox.bind_host(host_id);
+                PhoneSim {
+                    outbox,
+                    clock: HlcClock::new(replica),
+                    crdt: ClassAState::new(),
+                    class_b: ClassBMerkle::default(),
+                    pushed_ids: Vec::new(),
+                }
+            })
+            .collect();
+
+        // Adversarial in-flight network bags.
+        let mut up_bag: Vec<(ReplicaId, u64, Vec<u8>)> = Vec::new();
+        let mut ack_bag: Vec<(usize, DotContext)> = Vec::new();
+        let mut crdt_bag: Vec<(Option<usize>, ClassAState)> = Vec::new();
+
+        let steps = tc.draw(gs::integers::<usize>().min_value(5).max_value(25));
+        for step in 0..steps {
+            match tc.draw(gs::integers::<u8>().max_value(4)) {
+                0 | 1 => {
+                    // A phone submits a new Outbox command and edits a Class A
+                    // CRDT key concurrently.
+                    let p = tc.draw(
+                        gs::integers::<usize>().max_value(phone_count - 1),
+                    );
+                    let key = format!("k{}", step % 4);
+                    let val = serde_json::json!(format!("p{p}-s{step}"));
+                    let replica = phones[p].outbox.replica();
+                    let ts = phones[p].clock.tick(1_000 + step as u64);
+                    phones[p].crdt.set_ui(
+                        "heiko-goal",
+                        &key,
+                        Some(val),
+                        replica,
+                        ts,
+                    );
+                    let body = heiko_remote::Payload::encode_wire(&(
+                        p as u64,
+                        step as u64,
+                    ))
+                    .unwrap();
+                    let heiko_remote::Up::Up { id, body } =
+                        phones[p].outbox.push(body)
+                    else {
+                        panic!("expected Up::Up");
+                    };
+                    phones[p].pushed_ids.push(id);
+                    // Possibly duplicate or drop in-flight.
+                    let copies = tc.draw(gs::integers::<usize>().max_value(2));
+                    for _ in 0..copies {
+                        up_bag.push((replica, id, body.as_ref().to_vec()));
+                    }
+                    if tc.draw(gs::booleans()) {
+                        let snap = phones[p].crdt.clone();
+                        crdt_bag.push((None, snap));
+                    }
+                }
+                2 if !up_bag.is_empty() => {
+                    // Deliver a random (reordered) Up frame to the host.
+                    let idx = tc.draw(
+                        gs::integers::<usize>().max_value(up_bag.len() - 1),
+                    );
+                    let (replica, id, bytes) = up_bag.remove(idx);
+                    let dot = Dot {
+                        replica,
+                        counter: id,
+                    };
+                    if !host_executed.contains(dot) {
+                        host_executed.insert(dot);
+                        *execution_counts.entry((replica, id)).or_insert(0) +=
+                            1;
+                        // Reflect the executed command in Class B Runs domain.
+                        let run_key = format!("{replica:?}-{id}");
+                        host_class_b.runs.insert(run_key.into_bytes(), bytes);
+                    }
+                    // Queue an ack (maybe duplicated or dropped later).
+                    if let Some(p_idx) = phones
+                        .iter()
+                        .position(|ph| ph.outbox.replica() == replica)
+                        && tc.draw(gs::booleans())
+                    {
+                        ack_bag.push((p_idx, host_executed.clone()));
+                    }
+                }
+                3 if !ack_bag.is_empty() => {
+                    // Deliver a random (reordered/stale) ack to a phone.
+                    let idx = tc.draw(
+                        gs::integers::<usize>().max_value(ack_bag.len() - 1),
+                    );
+                    let (p_idx, executed) = ack_bag.remove(idx);
+                    phones[p_idx].outbox.acknowledge(&executed);
+                }
+                4 if !crdt_bag.is_empty() => {
+                    // Deliver a reordered Class A CRDT delta to host or a phone.
+                    let idx = tc.draw(
+                        gs::integers::<usize>().max_value(crdt_bag.len() - 1),
+                    );
+                    let (target, delta) = crdt_bag.remove(idx);
+                    match target {
+                        None => {
+                            host_crdt.join(delta);
+                            let snap = host_crdt.clone();
+                            for p_idx in 0..phone_count {
+                                if tc.draw(gs::booleans()) {
+                                    crdt_bag.push((Some(p_idx), snap.clone()));
+                                }
+                            }
+                        }
+                        Some(p_idx) => {
+                            phones[p_idx].crdt.join(delta);
+                        }
+                    }
+                }
+                _ => {
+                    // Randomly drop an in-flight frame to simulate packet loss.
+                    if !up_bag.is_empty() {
+                        up_bag.pop();
+                    }
+                }
+            }
+
+            // At-most-once execution invariant holds at every step.
+            for (&dot_key, &count) in &execution_counts {
+                assert_eq!(
+                    count, 1,
+                    "command {dot_key:?} executed {count} times under duplicates/reordering"
+                );
+            }
+        }
+
+        // Quiescence phase: every phone replays its durable pending outbox
+        // and syncs Class A + Class B with the host.
+        for phone in &mut phones {
+            let replica = phone.outbox.replica();
+            for frame in phone.outbox.pending() {
+                if let heiko_remote::Up::Up { id, body } = frame {
+                    let dot = Dot {
+                        replica,
+                        counter: id,
+                    };
+                    if !host_executed.contains(dot) {
+                        host_executed.insert(dot);
+                        *execution_counts.entry((replica, id)).or_insert(0) +=
+                            1;
+                        let run_key = format!("{replica:?}-{id}");
+                        host_class_b.runs.insert(
+                            run_key.into_bytes(),
+                            body.as_ref().to_vec(),
+                        );
+                    }
+                }
+            }
+            phone.outbox.acknowledge(&host_executed);
+            assert!(
+                phone.outbox.pending().next().is_none(),
+                "phone still had pending outbox entries after ack"
+            );
+            host_crdt.join(phone.crdt.clone());
+        }
+
+        // Verify exact-once execution for every pushed command across all phones.
+        for phone in &phones {
+            let replica = phone.outbox.replica();
+            for &id in &phone.pushed_ids {
+                assert_eq!(
+                    execution_counts.get(&(replica, id)),
+                    Some(&1),
+                    "pushed command ({replica:?}, {id}) not executed exactly once"
+                );
+            }
+        }
+
+        // Broadcast converged Class A and sync Class B via Merkle probes to
+        // every phone, verifying convergence and bounded termination.
+        for phone in &mut phones {
+            phone.crdt.join(host_crdt.clone());
+            assert_eq!(phone.crdt, host_crdt);
+
+            for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+                let mut probes = vec![NibblePrefix::root()];
+                let mut rounds = 0usize;
+                while !probes.is_empty() {
+                    rounds += 1;
+                    assert!(
+                        rounds <= 32,
+                        "Merkle sync oscillated on {domain:?}"
+                    );
+                    let answers = host_class_b.answer_probe(domain, &probes);
+                    let step = reconcile_merkle_reply(
+                        phone.class_b.map_mut(domain),
+                        &answers,
+                    );
+                    if !step.fetch_keys.is_empty() {
+                        let (entries, deleted) =
+                            host_class_b.answer_fetch(domain, &step.fetch_keys);
+                        phone.class_b.apply_put(domain, entries, &deleted);
+                    }
+                    probes = step.next_probes;
+                }
+            }
+            assert_eq!(
+                phone.class_b.catalog.root(),
+                host_class_b.catalog.root()
+            );
+            assert_eq!(phone.class_b.runs.root(), host_class_b.runs.root());
+            assert_eq!(phone.class_b.views.root(), host_class_b.views.root());
+        }
+    }
 }
