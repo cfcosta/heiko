@@ -1347,63 +1347,55 @@ impl Host {
             .iter()
             .map(|model| model.id.clone())
             .collect();
-        // Main's sub-agents, and every other run's refusing `spawn`, in
-        // the same place, so all declare the same tools (ADR 0022).
+        // Any non-sub-agent run (top-level or forked) can spawn sub-agents
+        // (ADR 0076); sub-agents still get RefusingSpawn so they cannot nest.
         let sub_policy = self.sub_agent_policy();
-        let agent = if main {
-            let agents = self.sub_agents_of(&repo.name);
-            let child_services = services_of.clone();
-            let registered = registered.clone();
-            let caller = choice.clone();
-            let offered = offered.clone();
-            let refused = models.clone();
-            let child_notes = notes.clone();
-            let child_policy = sub_policy.clone();
-            let spawn = Spawn::with_policy(
-                workspace.clone(),
-                agents,
-                &notes,
-                &models,
-                &sub_policy,
-                move |child, asked| {
-                    let choice = match child_choice(&offered, &caller, asked) {
-                        Ok(choice) => choice,
-                        Err(error) => {
-                            return Box::pin(std::future::ready(Err(error)));
-                        }
+        let agents = self.sub_agents_of(&repo.name);
+        let child_services = services_of.clone();
+        let registered_for_spawn = registered.clone();
+        let caller = choice.clone();
+        let offered = offered.clone();
+        let refused = models.clone();
+        let child_notes = notes.clone();
+        let child_policy = sub_policy.clone();
+        let spawn = Spawn::with_policy(
+            workspace.clone(),
+            agents,
+            &notes,
+            &models,
+            &sub_policy,
+            move |child, asked| {
+                let choice = match child_choice(&offered, &caller, asked) {
+                    Ok(choice) => choice,
+                    Err(error) => {
+                        return Box::pin(std::future::ready(Err(error)));
+                    }
+                };
+                let agent = for_model(&choice, child.as_ref(), None).tool(
+                    RefusingSpawn::with_policy(
+                        &child_notes,
+                        &refused,
+                        &child_policy,
+                    ),
+                );
+                // A sub-agent is not woken: it ends and lands.
+                let services = child_services(child.as_ref(), None, None);
+                let registered = registered_for_spawn.clone();
+                Box::pin(async move {
+                    let kind = heiko_ui_plugin::RunKind::SubAgent;
+                    let built = async {
+                        let run = registered.run(kind, &choice, services, &[]);
+                        let agent = registered
+                            .on_workspace(agent, child.as_ref(), &run)
+                            .await?;
+                        let agent = registered.with_context(agent, kind, None);
+                        registered.agent_plugins(agent, &run).await
                     };
-                    // A sub-agent is the main chat's, which works on no
-                    // issue (ADR 0075).
-                    let agent = for_model(&choice, child.as_ref(), None).tool(
-                        RefusingSpawn::with_policy(
-                            &child_notes,
-                            &refused,
-                            &child_policy,
-                        ),
-                    );
-                    // A sub-agent is not woken: it ends and lands.
-                    let services = child_services(child.as_ref(), None, None);
-                    let registered = registered.clone();
-                    Box::pin(async move {
-                        let kind = heiko_ui_plugin::RunKind::SubAgent;
-                        let built = async {
-                            let run =
-                                registered.run(kind, &choice, services, &[]);
-                            let agent = registered
-                                .on_workspace(agent, child.as_ref(), &run)
-                                .await?;
-                            let agent =
-                                registered.with_context(agent, kind, None);
-                            registered.agent_plugins(agent, &run).await
-                        };
-                        built.await.map_err(|error| format!("{error:#}").into())
-                    })
-                },
-            );
-            agent.tool(spawn)
-        } else {
-            agent.tool(RefusingSpawn::with_policy(&notes, &models, &sub_policy))
-        };
+                    built.await.map_err(|error| format!("{error:#}").into())
+                })
+            },
+        );
+        let agent = agent.tool(spawn);
         // heiko's turn resolving a landing's conflicts on main stops only
         // once they are resolved, or after one more try (ADR 0024).
         let hold = (main && resolving).then(|| lanes::ResolveHold {
@@ -1563,9 +1555,9 @@ impl Host {
         Ok(view)
     }
 
-    /// [`Host::start`], on the issue with the id `issue` (ADR 0075);
-    /// with none, on the one the plugin that keeps the project's issues
-    /// makes for it.
+    /// Starts a top-level (`RunKind::Root`) run on `repo` and all sibling
+    /// repositories of its project (ADR 0076), with no synthetic `"main"`
+    /// parent run.
     pub async fn start_on(
         &self,
         prompt: impl Into<Prompt>,
@@ -1577,22 +1569,76 @@ impl Host {
         let repo = self
             .slot(repo)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        let main = self.main_of(&repo.name).await?;
-        // A chat started now would fork conflicted code.
-        self.refuse_fork_of(&main).await?;
-        let (source, seq, turn) = match self.fork_point(&main, None).await? {
-            Some((source, seq, link)) => (source, seq, link.turn),
-            None => (main, -1, 0),
-        };
-        let on = issues::On::Issue(issue);
-        self.fork_at(&repo, source, seq, turn, &prompt, choice, on)
-            .await
+        self.keep_uploads(&prompt.images).await;
+        let state = self.repo_state(&repo.name);
+        let starting = state.starting.lock().await;
+        let choice = &self.models().fit(choice.clone());
+        let name = workspace_name(&branch_slug(&prompt.text));
+        let others: Vec<RepoSlot> = self
+            .project_ctx_of(&repo)
+            .repos
+            .into_iter()
+            .filter(|other| other.id != repo.id)
+            .filter_map(|other| self.slot(&other.name))
+            .collect();
+        let (naming, named) = issues::Naming::new();
+        let built = self
+            .agent_for_run(
+                choice,
+                &repo,
+                name,
+                false,
+                false,
+                &others,
+                Some(named),
+            )
+            .await?;
+        let running = built.agent.start(
+            Input::new(&prompt.text).images(prompt.images.clone()),
+            &self.store,
+        );
+        {
+            let mut unshown = self.unshown.lock().expect("not poisoned");
+            unshown.insert(running.id(), Vec::new());
+            self.unshown_count
+                .store(unshown.len(), std::sync::atomic::Ordering::Release);
+        }
+        let (id, mut started) =
+            self.track(running, built.tracked(), choice, &repo.name);
+        drop(starting);
+        if let Err(error) = started.stored().await {
+            self.take_unshown(&id);
+            return Err(error);
+        }
+        naming.say(
+            self.name_issue(&id, &repo, issues::On::Issue(issue), &prompt.text)
+                .await,
+        );
+        let starting_records = self
+            .starting(&self.run_ctx(
+                heiko_ui_plugin::RunKind::Chat,
+                &repo,
+                choice,
+                &others,
+            ))
+            .await;
+        let mut view = self.view(id, &prompt, &repo).await;
+        for hosted in &self.hosted {
+            let name = hosted.plugin.name();
+            let records: Vec<serde_json::Value> = starting_records
+                .iter()
+                .filter(|(plugin, _)| plugin == name)
+                .map(|(_, body)| body.clone())
+                .collect();
+            if !records.is_empty() {
+                view.restate(name, &records);
+            }
+        }
+        Ok(view)
     }
 
-    /// Forks `run` after `turn` (its latest turn when `None`): a new run
-    /// on `prompt` that has the run's conversation up to that turn and
-    /// works on that turn's code, in a workspace of its own, on the
-    /// issue `run` works on (ADR 0075).
+    /// Forks `run` after `turn` (its latest turn when `None`): any
+    /// non-sub-agent run (top-level or forked) can be forked (ADR 0076).
     pub async fn fork(
         &self,
         run: &RunId,
@@ -1602,13 +1648,13 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         let prompt = prompt.into();
         let repo = self.slot_of_run(run).await?;
-        // Runs nest one level (ADR 0016): only a main chat has runs
-        // under it.
-        if !self.is_main(run) {
-            anyhow::bail!(
-                "Only a repository's main chat can be forked: a chat under \
-                 it, like a sub-agent, has nothing under it"
-            );
+        if self.is_sub_agent(run)
+            || matches!(
+                self.store.run(&run.0).await?.map(|record| record.kind),
+                Some(heiko_store::RunKind::Subagent { .. })
+            )
+        {
+            anyhow::bail!("A sub-agent cannot be forked");
         }
         self.refuse_fork_of(run).await?;
         let (source, seq, link) = self

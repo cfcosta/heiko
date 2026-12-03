@@ -35,7 +35,7 @@ pub fn tray(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
-    if !ws.is_main(&run.id) {
+    if matches!(run.origin, crate::view::Origin::SubAgent { .. }) {
         return None;
     }
     let mut crew = ws.crew(run);

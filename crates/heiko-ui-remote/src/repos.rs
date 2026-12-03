@@ -457,18 +457,12 @@ impl Workspace {
         mains.into_iter().chain(others)
     }
 
-    /// Whether `run`'s project is hidden, or its home repository was
-    /// removed from its project: the sidebar, search and Home leave it
-    /// out, and History lists it.
+    /// Whether `run`'s project is hidden: the sidebar, search and Home
+    /// leave it out, and History lists it.
     pub fn in_removed_repo(&self, run: &RunView) -> bool {
         self.catalog
             .project(self.project_of(run))
             .is_some_and(|project| project.hidden)
-            || run.repos.first().is_some_and(|home| {
-                self.catalog
-                    .repo_by_id(home)
-                    .is_some_and(|repo| repo.hidden)
-            })
     }
 
     /// The sidebar's tree. A filter keeps projects whose name matches,

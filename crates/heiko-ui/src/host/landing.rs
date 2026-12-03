@@ -473,17 +473,171 @@ impl Host {
             .any(|record| *record.from == *child.0 && !record.kept))
     }
 
-    /// Where `child` lands: its parent first, in its home, then the
-    /// main chat of each other repository it works in.
+    /// All-or-nothing multi-repo landing (ADR 0076):
+    ///
+    /// 1. Skips untouched repositories (no unique commits).
+    /// 2. Conflict-checks EVERY touched repository before advancing any
+    ///    target (`main` bookmark for top-level runs or orphaned forks;
+    ///    parent run's workspace for stacked forks).
+    /// 3. If any touched repository has unconfirmed conflicts, aborts
+    ///    without modifying any target.
+    /// 4. Once all touched repositories are clean (or confirmed), lands
+    ///    them together.
+    pub async fn land_all_atomic(
+        &self,
+        child: &RunId,
+        confirmed: &[String],
+    ) -> anyhow::Result<Vec<(RepoId, Landing)>> {
+        self.settle(child).await;
+        if self.is_running(child) {
+            anyhow::bail!("{} is still running; land once it stops", child.0);
+        }
+        let repo_ids = self.repos_of(child).await?;
+        if repo_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let child_workspace = self.workspace_of(child).await?;
+        // Stacked fork targets its parent run while parent is still open;
+        // top-level Root runs (or orphaned forks) target each repo's trunk.
+        let stacked_parent = match self.parent_of(child).await {
+            Ok(parent) if self.ending_of(&parent).await?.is_none() => {
+                self.settle(&parent).await;
+                if self.is_running(&parent) {
+                    anyhow::bail!(
+                        "{} is still running; land once it stops",
+                        parent.0
+                    );
+                }
+                Some(parent)
+            }
+            _ => None,
+        };
+
+        // Phase 1: check every mounted repo for changes and conflicts BEFORE
+        // advancing any target.
+        struct Prepared {
+            repo_id: RepoId,
+            repo_name: String,
+            repository: Arc<dyn heiko_ui_plugin::vcs::Repository>,
+            parent_workspace: String,
+            child_head: String,
+            onto: heiko_ui_plugin::vcs::Onto,
+        }
+        let mut prepared = Vec::new();
+        let mut conflicting: Vec<(String, Vec<String>)> = Vec::new();
+        for repo_id in &repo_ids {
+            let Some(name) = self.name_of(repo_id) else {
+                continue;
+            };
+            let Some(slot) = self.slot(&name) else {
+                continue;
+            };
+            let repository = slot.repository().await?;
+            let child_head = match repository
+                .newest(child, &child_workspace)
+                .await?
+            {
+                Newest::Commit(head) => head,
+                Newest::Uncommitted => anyhow::bail!(
+                    "{name} has uncommitted or oversized untracked files; \
+                     commit or recover before landing"
+                ),
+            };
+            let (parent_workspace, onto) = match &stacked_parent {
+                Some(parent) => (
+                    self.workspace_of(parent).await?,
+                    heiko_ui_plugin::vcs::Onto::Run(parent.clone()),
+                ),
+                None => {
+                    let main_ws = repository.main_workspace().to_owned();
+                    repository.catch_up(&main_ws).await?;
+                    (main_ws, heiko_ui_plugin::vcs::Onto::Trunk)
+                }
+            };
+            let preview = repository
+                .land(heiko_ui_plugin::vcs::Land {
+                    child: child_head.clone(),
+                    workspace: parent_workspace.clone(),
+                    onto: onto.clone(),
+                    confirm: false,
+                })
+                .await?;
+            if preview.changes.is_empty() {
+                // Untouched repo: skip.
+                continue;
+            }
+            let unconfirmed: Vec<String> = preview
+                .conflicts
+                .into_iter()
+                .filter(|file| !confirmed.contains(file))
+                .collect();
+            if !unconfirmed.is_empty() {
+                conflicting.push((name, unconfirmed));
+            } else {
+                prepared.push(Prepared {
+                    repo_id: repo_id.clone(),
+                    repo_name: name,
+                    repository,
+                    parent_workspace,
+                    child_head,
+                    onto,
+                });
+            }
+        }
+        if !conflicting.is_empty() {
+            let detail: Vec<String> = conflicting
+                .into_iter()
+                .map(|(repo, files)| format!("{repo}: {}", files.join(", ")))
+                .collect();
+            anyhow::bail!(
+                "Landing would conflict ({}); no repository was advanced",
+                detail.join("; ")
+            );
+        }
+
+        // Phase 2: all touched repositories are clean (or confirmed) — land
+        // them together.
+        let mut results = Vec::with_capacity(prepared.len());
+        for item in prepared {
+            item.repository
+                .ready_workspace(&item.parent_workspace)
+                .await?;
+            let landing = item
+                .repository
+                .land(heiko_ui_plugin::vcs::Land {
+                    child: item.child_head,
+                    workspace: item.parent_workspace,
+                    onto: item.onto,
+                    confirm: true,
+                })
+                .await?;
+            let _ = item
+                .repository
+                .forget_workspaces(vec![child_workspace.clone()])
+                .await;
+            let _ = item.repository.forget_run(child).await;
+            self.note_landed(child, &item.repo_name).await;
+            results.push((item.repo_id, landing));
+        }
+        self.tell_landed().await;
+        Ok(results)
+    }
+
+    /// Where `child` lands: its parent when stacked and open, else each
+    /// mounted repository's trunk (ADR 0076).
     pub async fn landing_targets(
         &self,
         child: &RunId,
     ) -> anyhow::Result<Vec<LandingTarget>> {
         let home = self.slot_of_run(child).await?;
+        let parent = match self.parent_of(child).await {
+            Ok(parent) => parent,
+            Err(_) => self.main_of(&home.name).await?,
+        };
         let mut targets = vec![LandingTarget {
             repo: home.id.clone(),
             name: home.name.clone(),
-            on: self.parent_of(child).await?,
+            on: parent,
             home: true,
         }];
         for other in self.others_of(child, &home).await {

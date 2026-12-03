@@ -621,10 +621,7 @@ fn run_row(
     // Live sub-agents are stopped from the crew's tray; finished ones
     // close like any other finished chat.
     let sub_agent = matches!(run.origin, Origin::SubAgent { .. });
-    let closes = hovered
-        && !ended
-        && !ws.is_main(&run.id)
-        && !(sub_agent && run.status.is_live());
+    let closes = hovered && !ended && !(sub_agent && run.status.is_live());
     let (hover_id, close_id, fold_id) =
         (run.id.clone(), run.id.clone(), run.id.clone());
     let close = closes.then(|| {

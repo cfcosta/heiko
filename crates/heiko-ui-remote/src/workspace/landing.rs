@@ -99,9 +99,9 @@ impl Workspace {
             return;
         };
         let parent = match &child.origin {
-            Origin::Fork { from, .. } => from.clone(),
-            Origin::SubAgent { parent } => parent.clone(),
-            Origin::Root => return,
+            Origin::Fork { from, .. } => Some(from.clone()),
+            Origin::SubAgent { parent } => Some(parent.clone()),
+            Origin::Root => None,
         };
         let home = child.repos.first().cloned();
         let card = LandedCard::from_record(LandingRecord {
@@ -113,7 +113,9 @@ impl Workspace {
             repo: None,
         });
         let changes = card.changes.len();
-        if let Some(view) = self.runs.iter_mut().find(|view| view.id == parent)
+        if let Some(parent) = &parent
+            && let Some(view) =
+                self.runs.iter_mut().find(|view| &view.id == parent)
         {
             view.items.retain(
                 |item| !matches!(item, Item::ForkReady { fork } if fork == run),
@@ -133,7 +135,7 @@ impl Workspace {
         }
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
             view.ending = Some(Ending::Landed {
-                on: parent.clone(),
+                on: parent.clone().unwrap_or_else(|| run.clone()),
                 changes,
             });
         }
@@ -149,7 +151,10 @@ impl Workspace {
         }
         // Asked for from the inbox, the inbox stays.
         if asked && !matches!(self.route, Route::Inbox { .. }) {
-            self.navigate(Route::Run(parent), cx);
+            match parent {
+                Some(parent) => self.navigate(Route::Run(parent), cx),
+                None => self.navigate(Route::inbox(), cx),
+            }
         }
     }
 

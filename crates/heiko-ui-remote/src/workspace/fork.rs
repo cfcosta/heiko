@@ -42,11 +42,10 @@ impl Workspace {
         Self::last_fork_turn(run)
     }
 
-    /// Whether `run` can be forked at all. Runs nest one level (ADR
-    /// 0016): a repository's main chat has chats under it, and those,
-    /// like sub-agents, have nothing under them.
+    /// Whether `run` can be forked at all (ADR 0076): any non-sub-agent
+    /// run (top-level or forked) can be forked.
     pub fn can_fork(&self, run: &RunView) -> bool {
-        self.is_main(&run.id)
+        !matches!(run.origin, crate::view::Origin::SubAgent { .. })
     }
 
     /// Whether a fork can start after `turn` of `run`: the run can be

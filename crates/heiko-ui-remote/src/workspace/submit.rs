@@ -129,17 +129,6 @@ impl Workspace {
             return;
         };
         let issue = self.start_issue();
-        if let Some(repo) = self.selected_repo().map(str::to_owned)
-            && let Some(main) =
-                self.fresh_main(&repo).filter(|_| issue.is_none())
-        {
-            // The model picked for the new run.
-            self.run_models
-                .insert(main.clone(), self.next_model.clone());
-            self.navigate(Route::Run(main.clone()), cx);
-            self.say_with(&main, text, images, cx);
-            return;
-        }
         cx.emit(WorkspaceEvent::NewRun {
             prompt: text,
             model: self.next_model.clone(),
