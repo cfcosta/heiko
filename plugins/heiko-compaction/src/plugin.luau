@@ -44,6 +44,7 @@ local function rewrite(view, plan, summary, files, model, env)
 		insert = { { before = plan.kept_from, text = compaction.message(summary) } },
 		drops_conversation = true,
 		details = record,
+		says = "Summarized the conversation so far",
 	})
 end
 

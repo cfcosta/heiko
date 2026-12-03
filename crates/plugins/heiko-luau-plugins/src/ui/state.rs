@@ -22,6 +22,10 @@ pub struct State {
     /// What calls asked the person to allow, by call id.
     #[serde(default)]
     pub asks: BTreeMap<String, crate::Ask>,
+    /// The rewrites its packages made, by the name each was given in
+    /// the run: the package, and what it says it did.
+    #[serde(default)]
+    pub rewrites: BTreeMap<String, (String, Option<String>)>,
 }
 
 /// One plugin's part in a run, as its records leave it.
@@ -153,6 +157,9 @@ impl Fold for State {
                 self.of(plugin).flags.insert(call_id, reason);
             }
             Record::Off { plugin, why } => self.of(plugin).off = Some(why),
+            Record::Rewrote { plugin, says } => {
+                self.rewrote(plugin, says, run);
+            }
             Record::Asked {
                 plugin,
                 call_id,
@@ -183,9 +190,32 @@ impl Fold for State {
             | Record::Quiet { .. } => {}
         }
     }
+
+    /// A stored rewrite of one of its packages is named as a live one
+    /// was, from what its details keep.
+    fn rewritten(&mut self, details: Value, run: &mut dyn RunCx) {
+        let Some(plugin) = details["plugin"].as_str() else {
+            return;
+        };
+        let says = details["says"].as_str().map(str::to_owned);
+        self.rewrote(plugin.to_owned(), says, run);
+    }
 }
 
 impl State {
+    /// Names the rewrite `plugin` made, saying `says`, for the run to
+    /// draw it.
+    fn rewrote(
+        &mut self,
+        plugin: String,
+        says: Option<String>,
+        run: &mut dyn RunCx,
+    ) {
+        let key = format!("rewrite-{}", self.rewrites.len());
+        self.rewrites.insert(key.clone(), (plugin, says));
+        run.rewrite(&key);
+    }
+
     fn of(&mut self, plugin: String) -> &mut PluginState {
         self.plugins.entry(plugin).or_default()
     }

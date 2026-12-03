@@ -149,8 +149,23 @@ pub enum Body {
         #[serde(default = "Body::name_noun")]
         noun: String,
     },
-    /// A program's lines, as the model got them.
-    Output { lines: Vec<String> },
+    /// A program's lines, as the model got them (`.ol`). `bad` are the
+    /// indexes of those that say a failure (`.ol.bad`), when the plugin
+    /// knows them; else a failed call's lines all do. `quiet` are those
+    /// that are not the program's own: how many lines were left out
+    /// (`.ol.dim`). `foot` says how it ended (`exit 100`, `4.4 s`), and
+    /// `copy` puts a button there that copies the lines.
+    Output {
+        lines: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bad: Option<Vec<usize>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        quiet: Vec<usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        foot: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy: bool,
+    },
     /// Keys and their values.
     Record { pairs: Vec<KeyValue> },
     /// A body the person works in, drawn by the plugin: it folds only
@@ -233,11 +248,21 @@ impl Body {
         "name".into()
     }
 
+    /// A program's lines and nothing more said of them.
+    pub fn output(lines: Vec<String>) -> Self {
+        Self::Output {
+            lines,
+            bad: None,
+            quiet: Vec::new(),
+            foot: Vec::new(),
+            copy: false,
+        }
+    }
+
     /// Whether it starts closed, its line opening it.
     pub fn folds(&self) -> bool {
         match self {
             Self::Tree { folds, .. } => *folds,
-            Self::Output { .. } => false,
             _ => true,
         }
     }
@@ -305,7 +330,7 @@ impl Body {
                     rest,
                 }
             }
-            Self::Output { lines } => {
+            Self::Output { lines, .. } => {
                 // A program's last lines say how it ended.
                 let (shown, rest) = cut(lines.len(), peek::OUTPUT, "line");
                 Drawn {
@@ -501,7 +526,7 @@ mod tests {
             if text == "l1\nl2\nl3\nl4"));
         assert_eq!(code.draw(true, false).rest, None);
 
-        let output = Body::Output { lines: text };
+        let output = Body::output(text);
         let Node::Code { text, .. } = output.draw(false, false).node else {
             panic!("code");
         };

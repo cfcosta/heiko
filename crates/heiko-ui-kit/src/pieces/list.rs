@@ -337,6 +337,10 @@ pub fn change_row(
         div()
             .flex()
             .items_center()
+            // Beside other pieces in a row it is no wider than the row:
+            // what ends it is cut at its edge.
+            .min_w(size::NONE)
+            .max_w_full()
             .gap(sp(3.))
             .min_h(size::CHANGE_ROW)
             .py(sp(1.5))

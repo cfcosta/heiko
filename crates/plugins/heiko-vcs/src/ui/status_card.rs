@@ -1,8 +1,8 @@
-//! The `vcs_status` card, as a view tree (ADR 0045). Its header names
-//! `@` and its parents and counts the files `@` changes; its body is
-//! those files, each on a row with its kind and the lines it adds and
-//! removes, after the files that hold conflict markers and the new ones
-//! left out for their size.
+//! The `vcs_status` card, as a view tree (ADR 0045). Its row is the
+//! tool alone, unless a file is in conflict or left out; its body is
+//! the files `@` changes, each on a row with its kind and the lines it
+//! adds and removes, after the files that hold conflict markers and the
+//! new ones left out for their size.
 
 use heiko_ui_plugin::{
     step::Receipt,
@@ -21,21 +21,6 @@ pub fn warning(status: &ChangeStatus) -> Option<Receipt> {
     } else {
         None
     }
-}
-
-/// The header: `@ ourtwkkx on onvkmqwo`.
-pub fn summary(status: &ChangeStatus) -> String {
-    let parents = status
-        .parents
-        .iter()
-        .map(|parent| parent.short_id().to_owned())
-        .collect::<Vec<_>>()
-        .join(" + ");
-    let mut text = format!("@ {}", status.working_copy.short_id());
-    if !parents.is_empty() {
-        text.push_str(&format!(" on {parents}"));
-    }
-    text
 }
 
 /// What `@` holds: the conflicts its files do not list, the files left

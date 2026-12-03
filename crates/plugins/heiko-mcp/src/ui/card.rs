@@ -130,9 +130,9 @@ pub fn body(data: &CallData, shown: &Shown) -> Option<Body> {
     if data.result.is_none()
         && let Some(partial) = &data.partial
     {
-        return Some(Body::Output {
-            lines: partial.lines().map(str::to_owned).collect(),
-        });
+        return Some(Body::output(
+            partial.lines().map(str::to_owned).collect(),
+        ));
     }
     let pairs: Vec<KeyValue> = data
         .args

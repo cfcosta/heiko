@@ -741,6 +741,22 @@ impl PluginRun for LuauRun {
         ctx: &PluginCtx,
     ) -> Result<(), PluginError> {
         let inner = &self.plugins.0;
+        // A rewrite of one of its packages is drawn under that package's
+        // name, saying what it says it did: the record comes before the
+        // run shows the rewrite.
+        let by = rewrite.details["plugin"].as_str();
+        if let Some(by) = by.filter(|by| {
+            inner.active().iter().any(|active| {
+                let declaration = &active.loaded.declaration;
+                declaration.name == *by && declaration.hooks.rewrite_context
+            })
+        }) {
+            ctx.publish(&Record::Rewrote {
+                plugin: by.to_owned(),
+                says: rewrite.details["says"].as_str().map(str::to_owned),
+            })
+            .await;
+        }
         let input = json!({
             "plugin": rewrite.details["plugin"],
             "before": replaced.len(),

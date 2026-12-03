@@ -76,10 +76,12 @@ pub fn card(
             .into(),
         );
     }
+    // What it spent before it stopped short; the person who stopped it
+    // knows (the board `tool-states`).
     let spent = run.items.iter().rev().find_map(|item| match item {
         Item::Stop {
             stop, turns, tokens: used, ..
-        } if *stop != StopReason::Stop => {
+        } if !matches!(stop, StopReason::Stop | StopReason::Cancelled) => {
             Some(format!("{turns} turns, {} tokens", crate::view::tokens(*used)))
         }
         _ => None,

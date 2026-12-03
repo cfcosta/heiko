@@ -68,3 +68,13 @@ t.screen_property("random click walks never panic or break layout", function(dra
 		app:assert_layout_clean()
 	end
 end, { cases = 20 })
+
+-- A walk found it: "open folder" on the skills page asked the platform to
+-- reveal a path, which a headless one cannot, and heiko panicked. A
+-- folder opens by its link now.
+t.screen("opening a skill's folder opens it by its link", function(app)
+	app:resize(1440, 900)
+	app:open("skills")
+	app:click("open folder")
+	app:assert_layout_clean()
+end)

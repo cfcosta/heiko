@@ -154,26 +154,22 @@ An `exec_command` or `write_stdin` result with `term` details (see [tools.md](to
   result's details.
 - Results without `term` details keep the plain lines.
 
-`ui/term_card.rs` keeps one `TerminalView` per card that has been shown:
-
-- A running card's view is live. It is fed from the model as events
-  arrive (`Workspace::apply_event`), and the cursor is shown.
-- A finished card's view is frozen. A stream replay is written and then
-  frozen. A snapshot replay (for output over 4 MiB) replaces the live
-  view.
-- A card first seen finished, such as one from history, is built
-  frozen from its replay.
-
 The call is a line of the transcript like any other: the tool, the
-command, and how it stands as a stamp at the line's end (`running`,
-`exit 0`, `exit 100`). Its body, under the line (`term_card::body`):
+command, and what came back at the line's end. A test run says its
+summary there (`2 failed` in red, or `4,391 passed, 88.5 s`); any other
+command says `exit 100` when it failed, else how many lines it wrote.
+A failed command's mark is the red cross. Its body, under the line
+(`heiko-tools`' `ui/output_card.rs`, the board `tool-states` of ADR
+0075), is a card of plain lines, red when it failed:
 
-- the screen, flat, in a Ghostty-like palette (`Theme::term`). A long
-  output folds to its last rows, and the person opens it;
-- `copy`, which copies the command's text without the terminal's
-  colors and moves;
-- when fast compaction pruned the output, two tabs:
-  - `terminal · N lines`;
-  - `model saw · K lines`: the text the model got, with each run of
-    omitted lines and the header and footer as quiet lines;
-  - an `open full output` link, which opens the archive.
+- the lines the model got, each cut at the card's edge. A line the
+  program wrote starting in red (`FAIL`, `error:`) is red; when fast
+  compaction pruned the output, each run of omitted lines is a quiet
+  `[N lines omitted]`, and its header and footer are left out. A long
+  output shows its last lines, and the person asks for the rest;
+- a foot: `exit N` and how long it ran (unless the line says it), and
+  `Copy`, which copies the lines; a pruned output has `Read the full
+  output` in its place, which opens the archive.
+
+The interface no longer draws a command's terminal screen in the
+chat.

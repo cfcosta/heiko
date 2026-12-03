@@ -288,7 +288,7 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
     assert_eq!(draft.commits[0].title, "feat: add c");
     assert_eq!((draft.commits[0].added, draft.commits[0].removed), (1, 0));
     assert!(
-        draft.summary.contains("changed 1 file"),
+        draft.summary.starts_with("1 file over "),
         "{}",
         draft.summary
     );

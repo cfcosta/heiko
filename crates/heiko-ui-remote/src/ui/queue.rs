@@ -146,54 +146,50 @@ fn conflicts_card(
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
     let conflicts = run.main_conflicts.as_ref().filter(|c| !c.dismissed)?;
-    let from = conflicts.from.as_ref().map(|from| {
-        let id = heiko_agent::tool::RunId(from.as_str().into());
-        ws.run(&id)
-            .map_or_else(|| "a run".to_owned(), |view| view.title.clone())
-    });
     let line = match conflicts.files.len() {
-        1 => "1 file conflicts on main".to_owned(),
-        n => format!("{n} files conflict on main"),
+        1 => "1 file conflicts with main".to_owned(),
+        n => format!("{n} files conflict with main"),
     };
-    let mut details: Vec<SharedString> =
+    let details: Vec<SharedString> =
         conflicts.files.iter().cloned().map(Into::into).collect();
-    if let Some(title) = &from {
-        details.push(format!("Left by the turn that resolved {title}.").into());
-    }
-    details.push("Nothing lands or forks until main is clean.".into());
-    let (again, dismiss) = (run.id.clone(), run.id.clone());
+    let resolve = run.id.clone();
+    let shown = ws
+        .main_repo(&run.id)
+        .and_then(|repo| ws.catalog.repo(repo))
+        .zip(conflicts.files.first())
+        .map(|(repo, file)| std::path::Path::new(&repo.path).join(file));
     // While heiko's turn resolves them there is nothing to press.
-    let actions: Vec<AnyElement> =
-        if run.status.is_live() {
-            Vec::new()
-        } else {
-            vec![
-                div()
-                    .id("resolve-again")
-                    .child(btn(
-                        "Resolve again",
-                        BtnKind::Primary,
-                        BtnSize::Medium,
-                        t,
-                    ))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.resolve_again(&again, cx)
-                    }))
-                    .into_any_element(),
-                div()
-                    .id("write-to-main")
-                    .child(btn(
-                        "I'll write to main",
-                        BtnKind::Plain,
-                        BtnSize::Medium,
-                        t,
-                    ))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.dismiss_conflicts(&dismiss, cx)
-                    }))
-                    .into_any_element(),
-            ]
-        };
+    let actions: Vec<AnyElement> = if run.status.is_live() {
+        Vec::new()
+    } else {
+        let resolve_button = div()
+            .id("resolve-again")
+            .child(btn(
+                "Resolve in this run",
+                BtnKind::Primary,
+                BtnSize::Medium,
+                t,
+            ))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                ws.resolve_again(&resolve, cx)
+            }))
+            .into_any_element();
+        let show = shown.map(|path| {
+            div()
+                .id("show-conflict")
+                .child(btn(
+                    "Show the conflict",
+                    BtnKind::Plain,
+                    BtnSize::Medium,
+                    t,
+                ))
+                .on_click(
+                    cx.listener(move |_, _, _, cx| super::open_file(&path, cx)),
+                )
+                .into_any_element()
+        });
+        std::iter::once(resolve_button).chain(show).collect()
+    };
     Some(end_card(line, actions, details, true, hang, t))
 }
 

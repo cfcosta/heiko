@@ -61,6 +61,26 @@ pub fn pill(label: impl Into<SharedString>, t: &Theme) -> Div {
     )
 }
 
+/// A [`pill`] with a state's icon before its word (`.pill` with an
+/// `.ic`): a sub-agent at the end of the row that spawned it, at work
+/// or done.
+pub fn state_pill(
+    state: impl IntoElement,
+    label: impl Into<SharedString>,
+    t: &Theme,
+) -> Div {
+    let label = label.into();
+    probed(
+        pill_box(t)
+            .gap(sp(1.))
+            .hover(|pill| pill.bg(t.card))
+            .child(state)
+            .child(pill_label(label.clone())),
+        "pill",
+        &label,
+    )
+}
+
 /// A [`pill`] holding a code: a priority (`P1`), in the code face.
 pub fn mono_pill(label: impl Into<SharedString>, t: &Theme) -> Div {
     pill(label, t).typeset(Type::LABEL.mono())

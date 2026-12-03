@@ -515,8 +515,9 @@ fn a_run_folds_its_children_away(cx: &mut TestAppContext) {
 }
 
 /// A main chat's crew tray shows only sub-agents still working; finished
-/// sub-agents disappear from the tray immediately while staying listed
-/// under main in the sidebar (and counting toward the chats shown).
+/// sub-agents disappear from the tray immediately. Its children list
+/// them all, newest first; the sidebar has no row for any, and marks
+/// main for them.
 #[gpui::test]
 fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
     use std::sync::Arc;
@@ -588,24 +589,25 @@ fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
             .map(|run| run.title.as_str())
             .collect();
         assert_eq!(listed, ["working", "new", "old"]);
-        // Sub-agents at work do not count toward the chats shown.
+        // No sub-agent counts toward the chats shown.
         let rows = ws.project_rows("");
         assert_eq!(rows[0].older, 0);
         assert_eq!(rows[0].main_children, None);
-        assert_eq!(rows[0].total, 3, "main and the two that ended");
+        assert_eq!(rows[0].total, 1, "main alone");
         for run in ["working", "new"] {
             let view = ws.run(&id(run)).unwrap();
-            assert_eq!(ws.listed_as(view), &id(run));
+            assert_eq!(ws.listed_as(view), &id("main"));
         }
     });
 }
 
-/// A sub-agent's chat is listed under the run that spawned it as soon
-/// as it starts, working; choosing its row opens its chat. It stays
-/// there once it ends, saying how: one that finished and one that
-/// landed are done, one that failed is dropped.
+/// A sub-agent has no row in the sidebar (the board `tool-states`): the
+/// row of the call that spawned it shows it, and the sidebar marks the
+/// run that spawned it. It still says how it stands once it ends: one
+/// that finished and one that landed are done, one that failed is
+/// dropped; its chat still opens.
 #[gpui::test]
-fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
+fn a_spawned_sub_agent_has_no_row_of_its_own(cx: &mut TestAppContext) {
     use std::sync::Arc;
 
     use heiko_agent::{event::RunEvent, tool::ToolOutput};
@@ -685,14 +687,7 @@ fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
                 cx,
             );
         }
-        let sub =
-            |title: &str| (title.to_owned(), 1, Some(Route::Run(id(title))));
-        let listed = [
-            ("main".to_owned(), 0, Some(Route::Run(id("main")))),
-            sub("works"),
-            sub("fails"),
-            sub("lands"),
-        ];
+        let listed = [("main".to_owned(), 0, Some(Route::Run(id("main"))))];
         assert_eq!(tree(ws), listed, "listed as they start");
         for run in ["lands", "fails", "works"] {
             let view = ws.run(&id(run)).unwrap();
@@ -733,7 +728,7 @@ fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
         assert_eq!(said("lands"), Attention::Landed);
         for run in ["lands", "fails", "works"] {
             let view = ws.run(&id(run)).unwrap();
-            assert_eq!(ws.listed_as(view), &id(run), "{run} marks its own row");
+            assert_eq!(ws.listed_as(view), &id("main"), "main stands for {run}");
         }
         // Its row opens its chat.
         ws.navigate(Route::Run(id("lands")), cx);
@@ -918,11 +913,10 @@ fn install_plugins() {
     });
 }
 
-/// Active/live chats always appear above finished chats in the sidebar tree,
-/// and landed/dropped chats sink below finished ones, preserving newest-first
-/// within each tier.
+/// A run's chats are listed newest first, whatever each one's state, as
+/// every board of ADR 0075 lists them.
 #[gpui::test]
-fn finished_chats_sort_below_active_ones_in_tree(cx: &mut TestAppContext) {
+fn chats_are_listed_newest_first(cx: &mut TestAppContext) {
     install_plugins();
     cx.update(heiko_ui_remote::init);
 
@@ -961,11 +955,11 @@ fn finished_chats_sort_below_active_ones_in_tree(cx: &mut TestAppContext) {
         assert_eq!(
             ordered,
             [
-                "active-mid",
-                "active-old",
                 "landed-newest",
                 "finished-new",
+                "active-mid",
                 "finished-old",
+                "active-old",
             ]
         );
     });

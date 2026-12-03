@@ -6,11 +6,15 @@ use heiko_ui_kit::theme::ToolKind;
 use crate::view::{Item, ToolCard, ToolState};
 
 /// Whether `item` keeps a stretch going: a call, or what sits between
-/// two of a model's calls (a turn's end, its reasoning).
+/// two of a model's calls (a turn's end, its reasoning, a rewrite of
+/// its context).
 fn within(item: &Item) -> bool {
     matches!(
         item,
-        Item::Tool(_) | Item::TurnEnd { .. } | Item::Thinking { .. }
+        Item::Tool(_)
+            | Item::TurnEnd { .. }
+            | Item::Thinking { .. }
+            | Item::Rewrite { .. }
     )
 }
 
@@ -69,9 +73,12 @@ impl Stretch {
     }
 
     /// Whether it starts folded: something that is not a call came
-    /// after it, and none of its calls is still going.
+    /// after it, and none of its calls is still going. A run that ended
+    /// on its calls, stopped among them, leaves them open.
     pub fn folds_by_default(&self, items: &[Item]) -> bool {
-        let followed = items[self.last + 1..].iter().any(|item| !within(item));
+        let followed = items[self.last + 1..]
+            .iter()
+            .any(|item| !within(item) && !matches!(item, Item::Stop { .. }));
         followed
             && self
                 .calls(items)

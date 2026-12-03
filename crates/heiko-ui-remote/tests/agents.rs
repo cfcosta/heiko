@@ -169,8 +169,11 @@ fn an_agent_s_row_opens_its_conversation(cx: &mut TestAppContext) {
     });
 }
 
+/// An agent's conversation is its row; its crew is not listed under it,
+/// as no sub-agent is (the board `tool-states`): the row of the call
+/// that spawned one shows it.
 #[gpui::test]
-fn an_agent_s_tree_lists_its_crew(cx: &mut TestAppContext) {
+fn an_agent_s_tree_lists_no_crew(cx: &mut TestAppContext) {
     let (workspace, mut cx, _) = open(cx);
     workspace.update(&mut cx, |ws, _| {
         let rows = ws.rows_named(AGENT).unwrap();
@@ -182,7 +185,7 @@ fn an_agent_s_tree_lists_its_crew(cx: &mut TestAppContext) {
                 TreeRow::Child { .. } => None,
             })
             .collect();
-        assert_eq!(crew, ["pr-triage", "Review #409"]);
+        assert_eq!(crew, ["pr-triage"]);
     });
 }
 

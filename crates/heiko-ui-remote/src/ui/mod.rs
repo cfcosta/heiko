@@ -96,3 +96,12 @@ pub fn stop_look(stop: &StopReason, t: &Theme) -> (Hsla, SharedString) {
         StopReason::Error(_) => (t.red, "error".into()),
     }
 }
+
+/// Opens the file at `path` with the system's application for it, or
+/// a folder in the file manager, by its `file://` link, as the platform
+/// opens a link.
+pub fn open_file(path: &std::path::Path, cx: &mut gpui::App) {
+    if let Ok(link) = url::Url::from_file_path(path) {
+        cx.open_url(link.as_str());
+    }
+}

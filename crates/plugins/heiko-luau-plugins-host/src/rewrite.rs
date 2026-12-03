@@ -162,8 +162,10 @@ fn images(blocks: &[InputBlock]) -> usize {
 }
 
 /// The rewrite `answer` asks of `transcript`: `{ keep, insert,
-/// drop_calls, texts, drops_conversation, details }`, as `heiko.rewrite`
-/// makes it. `None` when it keeps everything and changes nothing.
+/// drop_calls, texts, drops_conversation, details, says }`, as
+/// `heiko.rewrite` makes it. `None` when it keeps everything and changes
+/// nothing. Its details keep the plugin's name, its own details and what
+/// it says it did.
 ///
 /// `drop_calls` names calls that go with their results: an answer left
 /// with neither text nor a call goes too. `texts`, each `{ index, text }`,
@@ -230,7 +232,11 @@ pub fn rebuild(
         drops_conversation: answer["drops_conversation"]
             .as_bool()
             .unwrap_or(false),
-        details: json!({ "plugin": plugin, "details": answer["details"] }),
+        details: json!({
+            "plugin": plugin,
+            "details": answer["details"],
+            "says": answer["says"].as_str(),
+        }),
     }))
 }
 

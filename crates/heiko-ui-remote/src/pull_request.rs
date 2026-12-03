@@ -42,9 +42,9 @@ pub struct PullRequest {
     pub base: String,
     /// Whether the head merges into the base cleanly.
     pub mergeable: bool,
-    /// One sentence on the run it comes from.
+    /// What the run it comes from did: `3 files over 6 turns`.
     pub summary: String,
-    /// The tests the run passed, in words: `14 tests passed`.
+    /// The tests the run passed, in words: `14 tests passed, 4 new`.
     pub tests: Option<String>,
     pub title: String,
     /// The description, written from the run.

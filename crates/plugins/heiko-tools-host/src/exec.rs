@@ -24,13 +24,15 @@
 //!
 //! ```json
 //! {"term": {"cols": 120, "rows": 40, "status": "running",
-//!           "exitCode": null, "process": 3, "chunks": 3,
+//!           "exitCode": null, "elapsedMs": 4400, "process": 3,
+//!           "chunks": 3,
 //!           "outputBytes": 5120, "replay": "stream",
 //!           "bytes": "<base64>"}}
 //! ```
 //!
 //! `status` is `running` or `exited`; `exitCode` is the exit code (128
-//! + N for signal N) once it exited.
+//! + N for signal N) once it exited; `elapsedMs` how long the process
+//! has run, until this call saw it.
 
 pub mod clean;
 pub mod processes;
@@ -555,6 +557,7 @@ fn answer(
             "rows": process.size.rows,
             "status": if running { "running" } else { "exited" },
             "exitCode": exit.map(|exit| exit.code),
+            "elapsedMs": process.started.elapsed().as_millis() as u64,
             "process": id,
             "chunks": chunks,
             "outputBytes": output_bytes,

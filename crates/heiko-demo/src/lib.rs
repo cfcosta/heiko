@@ -1039,8 +1039,8 @@ pub fn pull_request() -> PullRequest {
         head: "heiko/retry-after-3f2a91".into(),
         base: "main".into(),
         mergeable: true,
-        summary: "retry-after changed 3 files over 6 turns.".into(),
-        tests: Some("14 tests passed".into()),
+        summary: "3 files over 6 turns".into(),
+        tests: Some("14 tests passed, 4 new".into()),
         title: "Honor retry-after on 429 and 503".into(),
         body: "The retry loop ignored `retry-after`. It now overrides the \
                backoff on\n429 and 503, as seconds or an HTTP date, capped at \
@@ -2053,6 +2053,29 @@ impl Script {
         for body in records {
             self.report(heiko_luau_plugins::NAME, body);
         }
+    }
+
+    /// fast-compaction's rewrite at the turn's end, as the run reports
+    /// it: its name and what it did, then the rewrite.
+    fn rewrote(&mut self, before: u64, after: u64) {
+        let record = heiko_luau_plugins::Record::Rewrote {
+            plugin: heiko_luau_plugins::names::FAST_COMPACTION.into(),
+            says: Some("Rewrote the context at the end of the turn".into()),
+        };
+        self.report(
+            heiko_luau_plugins::NAME,
+            serde_json::to_value(record).expect("plain JSON"),
+        );
+        self.event(
+            0,
+            RunEvent::ContextRewritten {
+                run: self.run.clone(),
+                plugin: Arc::from(heiko_luau_plugins::NAME),
+                tokens_before: before,
+                tokens_after: after,
+                trigger: heiko_agent::plugin::Trigger::TurnEnd,
+            },
+        );
     }
 
     /// What a plugin charged to the run, as the run emits it.
@@ -3211,16 +3234,7 @@ pub fn script() -> Vec<Step> {
     // rewrite, as a run reports them.
     s.charged(heiko_luau_plugins::NAME, 0.0011);
     s.fast_compaction(2);
-    s.event(
-        700,
-        RunEvent::ContextRewritten {
-            run: run.clone(),
-            plugin: Arc::from(heiko_luau_plugins::NAME),
-            tokens_before: 172_000,
-            tokens_after: 81_000,
-            trigger: heiko_agent::plugin::Trigger::TurnEnd,
-        },
-    );
+    s.rewrote(172_000, 81_000);
     s.at(
         0,
         RunUpdate::Plugins(plugins([
@@ -3418,8 +3432,9 @@ pub fn script() -> Vec<Step> {
 /// The demo run as the board `tool-states` draws it: at its third
 /// turn, a sub-agent at work, an edit, a status, a test run that fails
 /// and one that passes with its output pruned, two reads and
-/// fast-compaction's rewrite, then the person stopped it.
-pub fn tool_states_script() -> Vec<Step> {
+/// fast-compaction's rewrite, then the person stopped it; with
+/// `stopped` false, it and its sub-agent end by themselves.
+pub fn tool_states_script(stopped: bool) -> Vec<Step> {
     let mut s = Script::new();
     let run = s.run.clone();
     s.event(
@@ -3533,25 +3548,21 @@ pub fn tool_states_script() -> Vec<Step> {
         json!({ "path": "crates/heiko-testing/src/fake_openai.rs" }),
         lines(402),
     );
-    s.event(
-        0,
-        RunEvent::ContextRewritten {
-            run: run.clone(),
-            plugin: Arc::from(heiko_luau_plugins::NAME),
-            tokens_before: 172_000,
-            tokens_after: 81_000,
-            trigger: heiko_agent::plugin::Trigger::TurnEnd,
-        },
-    );
+    s.rewrote(172_000, 81_000);
     s.end_turn(21_000, 2_400, 0.063);
     // Stopping the run stops its sub-agent with it.
-    for (stopped, parent) in [(reviewer, Some(run.clone())), (run, None)] {
+    let stop = if stopped {
+        StopReason::Cancelled
+    } else {
+        StopReason::Stop
+    };
+    for (ended, parent) in [(reviewer, Some(run.clone())), (run, None)] {
         s.event(
             0,
             RunEvent::RunEnd {
-                run: stopped,
+                run: ended,
                 parent,
-                stop: StopReason::Cancelled,
+                stop: stop.clone(),
                 cost: 0.0,
             },
         );

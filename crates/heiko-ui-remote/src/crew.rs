@@ -74,12 +74,12 @@ impl Workspace {
         })
     }
 
-    /// The run the sidebar marks for `run`: a sub-agent closed with no
-    /// ending is not listed, and its main chat stands for it; any other
-    /// run is marked itself.
+    /// The run the sidebar marks for `run`: a sub-agent has no row of
+    /// its own, and the run that spawned it stands for it; any other run
+    /// is marked itself.
     pub fn listed_as<'a>(&self, run: &'a RunView) -> &'a RunId {
         match &run.origin {
-            Origin::SubAgent { parent } if !self.is_listed_child(run) => parent,
+            Origin::SubAgent { parent } => parent,
             _ => &run.id,
         }
     }

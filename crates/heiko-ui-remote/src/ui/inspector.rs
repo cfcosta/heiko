@@ -255,13 +255,20 @@ fn standing(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
     prop_group(None, rows, t).into_any_element()
 }
 
-/// The run's turn, model and mode.
+/// The run's turn, model and mode: the effort its plan chose, else the
+/// one its next message goes with, as the composer says it (`auto`).
 fn turn_rows(ws: &Workspace, run: &RunView, t: &Theme) -> Vec<AnyElement> {
     let effort = ws
         .run_plan(run)
         .into_iter()
         .find(|field| field.name == "reasoning")
-        .map(|field| field.value.clone());
+        .map(|field| field.value.clone())
+        .unwrap_or_else(|| {
+            ws.choice_for(&crate::workspace::PickerTarget::Run(run.id.clone()))
+                .effort
+                .label()
+                .to_owned()
+        });
     let turn = match run.limits.max_turns {
         Some(max) => format!("{} of {max}", run.turn),
         None => run.turn.to_string(),
@@ -270,9 +277,7 @@ fn turn_rows(ws: &Workspace, run: &RunView, t: &Theme) -> Vec<AnyElement> {
         row("Turn", turn, t),
         row("Model", pill(run.model.clone(), t), t),
     ];
-    if let Some(effort) = effort {
-        rows.push(row("Mode", pill(effort, t), t));
-    }
+    rows.push(row("Mode", pill(effort, t), t));
     rows
 }
 
@@ -308,12 +313,12 @@ fn this_run(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
     prop_group(Some("This run".into()), rows, t).into_any_element()
 }
 
-/// The repositories the run works in, its home first, each with what
-/// the run changed in it once that is worked out, and opening the
-/// project's Repositories screen. With `forge`, a main chat's also
-/// says its branch and what the forge lacks; an issue's page leaves
-/// those to the Repositories screen, which says both of each
-/// repository.
+/// The repositories of the run's project, those it works in first, its
+/// home first, each with what the run changed in it once that is known
+/// (the boards `issue` and `tool-states`), and opening the project's
+/// Repositories screen. With `forge`, a main chat's also says its branch
+/// and what the forge lacks; an issue's page leaves those to the
+/// Repositories screen, which says both of each repository.
 fn repositories(
     ws: &Workspace,
     run: &RunView,
@@ -322,7 +327,8 @@ fn repositories(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     // Each repository the run works in, its home first; a run the host
-    // said nothing of shows where it would start.
+    // said nothing of shows where it would start. Then the project's
+    // others, which it may ask to work in.
     let mut names: Vec<String> = run
         .repos
         .iter()
@@ -332,10 +338,21 @@ fn repositories(
     if names.is_empty() {
         names.push(ws.repo_of(run).to_owned());
     }
+    for repo in ws.catalog.repos_of(ws.project_of(run)) {
+        if !names.contains(&repo.name) {
+            names.push(repo.name.clone());
+        }
+    }
     let name = names[0].clone();
-    // What a run that works in several changed in each.
+    // What a run that works in several changed in each; one that works
+    // in its home alone, what its calls changed.
     let changed = |name: &str| {
         let id = &ws.catalog.repo(name)?.id;
+        if run.landings.is_empty() {
+            return (run.repos.first() == Some(id) || *name == names[0])
+                .then(|| ws.lines_changed(run))
+                .flatten();
+        }
         run.landings
             .iter()
             .find(|landing| &landing.repo == id)

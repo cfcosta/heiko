@@ -1,7 +1,7 @@
 //! heiko-vcs's UI (ADR 0017): the cards of its tools in a run's
 //! transcript (`vcs_status`, `vcs_diff`, `vcs_show`, `vcs_log`,
 //! `vcs_commit`, the tools that only confirm, each a line with its
-//! result's word, and `spawn` with the way to the sub-agent's chat), and
+//! result's word, and `spawn`, which says its task), and
 //! the pieces heiko's landings draw changes with.
 //!
 //! The host builds the plugin's tools with the run's workspace, which
@@ -27,10 +27,10 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtCard},
     step::{Body, Receipt, Step},
-    tree::{self, Kind, Node, Tone, open_key},
+    tree::{self, Node, Tone, open_key},
     vcs::{LAND, spawned},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use self::{
     change_diff::{ChangeDiff, FileDiff},
@@ -57,9 +57,6 @@ pub struct VcsUi;
 /// null value clearing it. A log's rows pick their change with it, and
 /// a diff's files open with it.
 const SET: &str = "set";
-/// The action that opens a sub-agent's chat: `{"run": …}`.
-const OPEN_RUN: &str = "open-run";
-
 /// The UI state key holding the change picked in a log card, as its
 /// full change id.
 pub fn pick_key(run: &RunId, call_id: &str) -> String {
@@ -113,19 +110,6 @@ fn working_copy(details: &Value) -> Option<Change> {
     let info: ChangeInfo =
         serde_json::from_value(details.get("working_copy")?.clone()).ok()?;
     Some(Change::new(info))
-}
-
-/// A button that opens `child`'s chat.
-pub fn open_child(child: &RunId) -> Node {
-    Node::Button {
-        label: "Open the sub-agent's chat".into(),
-        action: OPEN_RUN.into(),
-        args: json!({ "run": &*child.0 }),
-        kind: Kind::Plain,
-        icon: Some("sub-agent".into()),
-        size: Default::default(),
-        wide: false,
-    }
 }
 
 /// A change's first line, or that it has none.
@@ -315,29 +299,21 @@ impl UiPlugin for VcsUi {
             .contribute(points::CHANGES, landed::changes)
     }
 
-    /// What a card's buttons ask: a log's pick, a diff's file opened,
-    /// or a sub-agent's chat.
+    /// What a card's buttons ask: a log's pick, a diff's file opened.
     fn on_action(
         &self,
         action: &str,
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        match action {
-            SET => {
-                let Some(key) = args.get("key").and_then(Value::as_str) else {
-                    return;
-                };
-                let value = args.get("value").filter(|value| !value.is_null());
-                view.handle.set_ui(key, value.cloned());
-            }
-            OPEN_RUN => {
-                if let Some(run) = args.get("run").and_then(Value::as_str) {
-                    view.handle.open_run(&RunId(run.into()));
-                }
-            }
-            _ => {}
+        if action != SET {
+            return;
         }
+        let Some(key) = args.get("key").and_then(Value::as_str) else {
+            return;
+        };
+        let value = args.get("value").filter(|value| !value.is_null());
+        view.handle.set_ui(key, value.cloned());
     }
 }
 
@@ -364,11 +340,13 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, VcsUi>) -> Option<Step> {
         .map(str::to_owned);
     let said = |text: String| vec![Receipt::measure(text)];
     match at.tool.as_str() {
+        // The interface draws the sub-agent it started at the row's
+        // end; the row says its task.
         details::SPAWN => {
-            let child = spawned(data)?;
+            spawned(data)?;
+            let task = data.args.get("title").or_else(|| data.args.get("task"));
             Some(Step {
-                receipt: vec![Receipt::stamp("started", Tone::Good)],
-                body: tree(open_child(&child)),
+                subject: task.and_then(Value::as_str).map(str::to_owned),
                 ..Step::default()
             })
         }
@@ -383,13 +361,16 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, VcsUi>) -> Option<Step> {
         }
         change_status::TOOL => {
             let status = details(data).and_then(ChangeStatus::parse)?;
+            // The row is the tool alone, as the board `tool-states`
+            // draws it, unless a file is in conflict or left out; its
+            // files open under it.
             Some(Step {
-                subject: Some(status_card::summary(&status)),
-                receipt: status_card::warning(&status)
-                    .into_iter()
-                    .chain([Receipt::measure(status.summary())])
-                    .collect(),
-                body: status_card::body(&status).and_then(tree),
+                receipt: status_card::warning(&status).into_iter().collect(),
+                body: status_card::body(&status).map(|node| Body::Tree {
+                    node: Box::new(node),
+                    folds: true,
+                    inset: false,
+                }),
                 ..Step::default()
             })
         }

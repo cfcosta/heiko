@@ -886,6 +886,87 @@ mod cases {
         assert_eq!((parts.fixed, parts.conversation), (0, 100));
     }
 
+    /// The names of `plugin`'s rewrites in `view`, in order.
+    fn rewrite_keys(view: &RunView, plugin: &str) -> Vec<Option<String>> {
+        view.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rewrite {
+                    plugin: by, key, ..
+                } if by == plugin => Some(key.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn unnamed(plugin: &str) -> Item {
+        Item::Rewrite {
+            plugin: plugin.into(),
+            tokens: None,
+            key: None,
+            idle: false,
+        }
+    }
+
+    /// History placed `rewrites` of the plugin among another's, then
+    /// folds `names` of them oldest first: each name goes to the oldest
+    /// not named yet, the other plugin's are left alone, and a name with
+    /// no rewrite left waits for the next one the run makes.
+    #[hegel::test(test_cases = 200)]
+    fn stored_rewrites_are_named_oldest_first(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let mut view = view();
+        let order: Vec<bool> = tc.draw(gs::vecs(gs::booleans()).max_size(8));
+        for ours in &order {
+            view.items.push(unnamed(if *ours { "ours" } else { "theirs" }));
+        }
+        let rewrites = order.iter().filter(|ours| **ours).count();
+        let names: usize = tc.draw(gs::integers().max_value(rewrites + 2));
+        for n in 0..names {
+            view.apply_fold_effects(
+                "ours",
+                None,
+                &[FoldEffect::Rewrite {
+                    key: format!("rewrite-{n}"),
+                }],
+            );
+        }
+        let keys = rewrite_keys(&view, "ours");
+        for (n, key) in keys.iter().enumerate() {
+            let expected = (n < names).then(|| format!("rewrite-{n}"));
+            assert_eq!(key, &expected, "{keys:?}");
+        }
+        assert!(
+            rewrite_keys(&view, "theirs").iter().all(Option::is_none),
+            "another plugin's rewrites keep no name"
+        );
+        let pending = view.pending_rewrites.get("ours").cloned();
+        let expected = (names > rewrites).then(|| format!("rewrite-{}", names - 1));
+        assert_eq!(pending, expected);
+    }
+
+    /// Pin the bug: two stored rewrites of one plugin, folded oldest
+    /// first, took each other's names, the second name waiting for a
+    /// rewrite that never came.
+    #[test]
+    fn two_stored_rewrites_keep_their_own_names() {
+        let mut view = view();
+        view.items.push(unnamed("ours"));
+        view.items.push(unnamed("ours"));
+        for key in ["rewrite-0", "rewrite-1"] {
+            view.apply_fold_effects(
+                "ours",
+                None,
+                &[FoldEffect::Rewrite { key: key.into() }],
+            );
+        }
+        assert_eq!(
+            rewrite_keys(&view, "ours"),
+            [Some("rewrite-0".into()), Some("rewrite-1".into())]
+        );
+        assert!(view.pending_rewrites.is_empty());
+    }
+
     /// Pin: event log lines show tokens and stop reason, never dollar
     /// amounts (subscription plan invariant).
     #[test]

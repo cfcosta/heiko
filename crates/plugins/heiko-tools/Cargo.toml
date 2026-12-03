@@ -7,13 +7,6 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-# `exec_command` and `write_stdin` cards draw their output as the view
-# tree's terminal, which the interface draws
-# (docs/decisions/0010-terminal-rendering.md). Off, they show its last
-# lines.
-terminal = []
-
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true

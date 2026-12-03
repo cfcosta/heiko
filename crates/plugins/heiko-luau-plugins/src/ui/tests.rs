@@ -2053,3 +2053,40 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
         "no run is the plugins repository's by name"
     );
 }
+
+/// A package's rewrite is named for the run, live as its record comes
+/// and stored from its details, each with its own name, and draws as a
+/// row under the package's name: what it says it did, and the context
+/// before and after.
+#[test]
+fn a_packages_rewrite_names_itself() {
+    use heiko_ui_plugin::{Fold as _, testing::FakeRun};
+    let mut state = State::default();
+    let mut run = FakeRun::default();
+    state.apply(
+        Record::Rewrote {
+            plugin: "heiko-fast-compaction".into(),
+            says: Some("Rewrote the context at the end of the turn".into()),
+        },
+        &mut run,
+    );
+    state.rewritten(
+        json!({ "plugin": "heiko-compaction", "details": null, "says": null }),
+        &mut run,
+    );
+    assert_eq!(run.rewrites, ["rewrite-0", "rewrite-1"]);
+    assert_eq!(
+        state.rewrites["rewrite-0"],
+        (
+            "heiko-fast-compaction".to_owned(),
+            Some("Rewrote the context at the end of the turn".to_owned())
+        )
+    );
+    assert_eq!(
+        state.rewrites["rewrite-1"],
+        ("heiko-compaction".to_owned(), None)
+    );
+    // Details of a rewrite no package made name nothing.
+    state.rewritten(json!({ "summary": "x" }), &mut run);
+    assert_eq!(run.rewrites.len(), 2);
+}

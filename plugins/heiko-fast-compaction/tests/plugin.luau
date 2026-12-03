@@ -162,6 +162,9 @@ t.case("a pass marks what it drops on the calls' cards", function()
 	t.equal(#run.state.decisions, 3)
 	t.equal(rewrite.rewrite.details.stats.calls_dropped, 1)
 	t.equal(rewrite.rewrite.details.stats.results_dropped, 1)
+	-- Its row in the chat says what it did, under its own name: this
+	-- pass made the context fit the window.
+	t.equal(rewrite.rewrite.says, "Rewrote the context to fit the window")
 end)
 
 -- The ledger keeps a call's short argument, not its input as JSON, and

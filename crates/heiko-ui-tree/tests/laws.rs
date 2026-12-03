@@ -1041,6 +1041,32 @@ fn bars_of_nothing_overfull_and_huge() {
 
 const ENDLESS: &str = "verylongunbrokentokenwithoutanyspacesatall1234567890";
 
+/// Pinned: a change row in a row, with a short title and one endless
+/// word at its end, stays inside a phone's width (the resize law found
+/// it running to 452 of 360).
+#[test]
+fn a_change_row_keeps_an_endless_trailing_word_inside_its_width() {
+    let mut harness = Harness::new(360.);
+    harness.show(
+        Node::Row {
+            children: vec![Node::Change {
+                id: None,
+                title: "ok".to_owned(),
+                mono: false,
+                named: false,
+                trailing: vec![Node::Text {
+                    text: ENDLESS.to_owned(),
+                }],
+                to: None,
+                action: None,
+                args: serde_json::Value::Null,
+            }],
+        },
+        360.,
+    );
+    harness.assert_layout_clean(360.);
+}
+
 /// Pinned: a header's small print that is one endless word wraps inside
 /// the head, and does not run out of a phone's width.
 #[test]

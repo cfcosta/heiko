@@ -143,27 +143,26 @@ impl heiko_ui_plugin::RunCx for Folding<'_> {
         ok
     }
 
-    /// History placed the rewrite before its details were folded; live,
-    /// the plugin names it before making it.
+    /// History placed the rewrites before their details were folded,
+    /// oldest first: each name goes to the plugin's oldest rewrite not
+    /// named yet. Live, the plugin names it before making it, every one
+    /// before it named already.
     fn rewrite(&mut self, key: &str) {
         if !self.anchors {
             return;
         }
         let plugin = self.plugin;
-        let placed =
-            self.view
-                .items
-                .iter_mut()
-                .rev()
-                .find_map(|item| match item {
-                    Item::Rewrite {
-                        plugin: by, key, ..
-                    } if by == plugin => Some(key),
-                    _ => None,
-                });
+        let placed = self.view.items.iter_mut().find_map(|item| match item {
+            Item::Rewrite {
+                plugin: by,
+                key: unnamed @ None,
+                ..
+            } if by == plugin => Some(unnamed),
+            _ => None,
+        });
         match placed {
-            Some(unnamed @ None) => *unnamed = Some(key.to_owned()),
-            _ => {
+            Some(unnamed) => *unnamed = Some(key.to_owned()),
+            None => {
                 self.view
                     .pending_rewrites
                     .insert(plugin.to_owned(), key.to_owned());

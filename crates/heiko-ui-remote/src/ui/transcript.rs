@@ -13,7 +13,7 @@ use gpui::{
     prelude::*,
 };
 use heiko_agent::event::StopReason;
-use heiko_ui_kit::{syntax::Lang, theme::ToolKind};
+use heiko_ui_kit::theme::ToolKind;
 use heiko_ui_plugin::step::{Body, Match, Receipt, Rest, Step, peek};
 
 use super::{
@@ -42,6 +42,7 @@ use super::{
     output_line,
     refusal_card,
     rich,
+    state_pill,
     status_icon,
     stretch::{self, Shown, Stretch},
     title_block,
@@ -52,6 +53,7 @@ use crate::{
     route::Route,
     theme::{Design as _, IconSize, Theme, Type, size, sp},
     view::{
+        ChildKind,
         Dropped,
         Item,
         LandedCard,
@@ -406,6 +408,13 @@ fn end(
         .into_iter()
         .chain(super::queue::cards(ws, run, hang, t, cx))
         .chain(ended.into_iter().flatten())
+        .chain(
+            Some(run)
+                .filter(|run| !run.status.is_live())
+                .and_then(|run| {
+                    super::ending::pull_request_card(ws, run, hang, t, cx)
+                }),
+        )
         .chain(super::push::card(ws, run, hang, t, cx))
         // What the run proposes for its issue, last: after what it
         // says happened.
@@ -573,30 +582,60 @@ fn content(
             .into_iter()
             .next()
             .unwrap_or_else(|| heiko_message(text, t).into_any_element()),
-        // The plugin that named its rewrite draws it.
+        // The plugin that named its rewrite draws it: a row under the
+        // name it gives (one of a Luau plugin's packages), or its own
+        // words under its name.
         Item::Rewrite {
             plugin,
             tokens,
             key,
             idle,
         } => {
-            let drawn = key.as_ref().and_then(|key| {
-                ws.drawn_of(
-                    plugin,
-                    heiko_ui_plugin::points::REWRITE,
-                    &heiko_ui_plugin::points::AtRewrite {
-                        run: run.info(),
-                        key: key.clone(),
-                        tokens: *tokens,
-                        index,
-                    },
-                    cx,
-                )
-                .into_iter()
-                .next()
+            use heiko_ui_plugin::{points, tree::Node};
+            let at = key.as_ref().map(|key| points::AtRewrite {
+                run: run.info(),
+                key: key.clone(),
+                tokens: *tokens,
+                index,
             });
-            match drawn {
-                Some(drawn) => said_by(plugin, vec![drawn], t),
+            let named = at.as_ref().and_then(|at| {
+                ws.contributions_of(plugin, points::REWRITE, at)
+                    .into_iter()
+                    .next()
+            });
+            match named {
+                Some(Node::Step {
+                    tool,
+                    subject,
+                    receipt: saved,
+                    ..
+                }) => feed_row(
+                    feed_icon(Icon::Spark, t),
+                    short(&tool),
+                    subject,
+                    false,
+                    receipt(
+                        (!saved.is_empty())
+                            .then(|| said(saved))
+                            .into_iter()
+                            .collect(),
+                        false,
+                        t,
+                    ),
+                    t,
+                )
+                .into_any_element(),
+                Some(_) => {
+                    let drawn = at.as_ref().and_then(|at| {
+                        ws.drawn_of(plugin, points::REWRITE, at, cx)
+                            .into_iter()
+                            .next()
+                    });
+                    match drawn {
+                        Some(drawn) => said_by(plugin, vec![drawn], t),
+                        None => rewrite(plugin, *tokens, *idle, t),
+                    }
+                }
                 None => rewrite(plugin, *tokens, *idle, t),
             }
         }
@@ -961,9 +1000,15 @@ fn folded(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Folded> {
     Some(if under { Folded::Note } else { Folded::Away })
 }
 
-/// What a call's receipt says of what came back, as data: counts, a
-/// diff's lines added and removed, how it ended.
-fn receipt_parts(step: &Step, card: &ToolCard, t: &Theme) -> Vec<AnyElement> {
+/// What a call's row says came back: its step's receipt, and how it
+/// failed. A call no plugin `described` says the result's own summary
+/// (`7 lines`); one a plugin did says what its step says, or nothing.
+fn receipt_parts(
+    step: &Step,
+    card: &ToolCard,
+    described: bool,
+    t: &Theme,
+) -> Vec<AnyElement> {
     use heiko_ui_plugin::tree::Tone as Said;
     let mut parts: Vec<AnyElement> = step
         .receipt
@@ -1013,7 +1058,7 @@ fn receipt_parts(step: &Step, card: &ToolCard, t: &Theme) -> Vec<AnyElement> {
             ToolState::Done {
                 summary: Some(summary),
             },
-        ) if parts.is_empty() && !summary.is_empty() => {
+        ) if !described && parts.is_empty() && !summary.is_empty() => {
             parts.push(said(summary.clone()));
         }
         _ => {}
@@ -1093,29 +1138,33 @@ fn body_lines(
             let (shown, rest) = cut(lines.len(), peek::MATCHES, whole, "line");
             (match_lines(&lines[..shown], t), rest)
         }
-        Body::Diff { text, path } => {
+        // The row names the file; its lines are plain (`.dl`).
+        Body::Diff { text, .. } => {
             let lines = heiko_ui_kit::diff::parse(text);
             let (shown, rest) = cut(lines.len(), peek::DIFF, whole, "line");
-            let lang = path.as_deref().and_then(Lang::of_path);
-            let mut out = Vec::new();
-            if let Some(path) = path {
-                out.push(
-                    file_head(path.clone(), None, true, t).into_any_element(),
-                );
-            }
-            out.push(
-                heiko_ui_kit::diff::view(&lines[..shown], lang, t)
-                    .into_any_element(),
-            );
-            (out, rest)
+            (
+                vec![
+                    heiko_ui_kit::diff::view(&lines[..shown], None, t)
+                        .into_any_element(),
+                ],
+                rest,
+            )
         }
-        Body::Output { lines } => {
+        Body::Output {
+            lines, bad, quiet, ..
+        } => {
             // A program's last lines say how it ended.
             let (shown, rest) = cut(lines.len(), peek::OUTPUT, whole, "line");
-            let look = if failed {
-                OutputLook::Bad
-            } else {
-                OutputLook::Plain
+            let first = lines.len() - shown;
+            let look = |at: usize| {
+                if quiet.contains(&at) {
+                    OutputLook::Dim
+                } else if bad.as_ref().map_or(failed, |bad| bad.contains(&at))
+                {
+                    OutputLook::Bad
+                } else {
+                    OutputLook::Plain
+                }
             };
             let left = rest.as_ref().map(|rest| {
                 output_line(
@@ -1127,9 +1176,12 @@ fn body_lines(
             });
             (
                 left.into_iter()
-                    .chain(lines[lines.len() - shown..].iter().map(|line| {
-                        output_line(line, look, t).into_any_element()
-                    }))
+                    .chain(lines[first..].iter().enumerate().map(
+                        |(n, line)| {
+                            output_line(line, look(first + n), t)
+                                .into_any_element()
+                        },
+                    ))
                     .collect(),
                 rest,
             )
@@ -1268,7 +1320,7 @@ fn tool(
     let mut parts = if blocked {
         Vec::new()
     } else {
-        receipt_parts(&step, card, t)
+        receipt_parts(&step, card, drew.is_some(), t)
     };
     parts.extend(action);
     parts.extend(badges);
@@ -1284,9 +1336,45 @@ fn tool(
                 .into_any_element(),
         );
     }
+    // A sub-agent the call started: a pill at the row's end with where
+    // it stands, which opens its chat (the board `tool-states`). While
+    // it works, so does the call, in the color of what the person may
+    // look in on.
+    let child = run
+        .children
+        .iter()
+        .filter(|child| child.kind == ChildKind::SubAgent)
+        .find(|child| child.call.as_deref() == Some(card.call_id.as_str()))
+        .map(|child| (child, ws.run(&child.id)));
+    let child_works = child.as_ref().is_some_and(|(child, view)| {
+        view.map_or(child.status.is_live(), |view| view.status.is_live())
+    });
+    if let Some((child, view)) = &child {
+        let (state, name) = match view {
+            Some(view) => (ws.run_state(view), view.agent.clone()),
+            None => (State::Idle, child.title.clone()),
+        };
+        let id = child.id.clone();
+        parts.insert(
+            0,
+            div()
+                .id(SharedString::from(format!("sub-agent-{}", card.call_id)))
+                .cursor_pointer()
+                .child(state_pill(status_icon(state, t), name, t))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    cx.stop_propagation();
+                    ws.navigate(Route::Run(id.clone()), cx)
+                }))
+                .into_any_element(),
+        );
+    }
     let kind = step.kind.or_else(|| stretch::kind(card));
     let lead = match state {
         Some(state) => status_icon(state, t).into_any_element(),
+        None if child_works => {
+            super::status_icon_in(State::Working, t.accent_text)
+                .into_any_element()
+        }
         None => feed_icon(tool_icon(&card.tool, kind), t).into_any_element(),
     };
     let row = div()
@@ -1324,30 +1412,68 @@ fn tool(
             }))
             .into_any_element()
     });
-    let archive = card.cut.as_ref().filter(|_| !dropped && !inset).map(|cut| {
-        let path = std::path::PathBuf::from(&cut.archive);
-        (
-            num(cut.label(), t).into_any_element(),
-            div()
-                .id(SharedString::from(format!("archive-{}", card.call_id)))
-                .child(btn(
-                    "Read the full output",
-                    BtnKind::Plain,
-                    BtnSize::Small,
-                    t,
-                ))
-                .on_click(
-                    cx.listener(move |_, _, _, cx| cx.open_with_system(&path)),
-                )
-                .into_any_element(),
-        )
-    });
-    let (facts, actions): (Vec<AnyElement>, Vec<AnyElement>) = match archive {
-        Some((fact, action)) => {
-            (vec![fact], more.into_iter().chain([action]).collect())
-        }
-        None => (Vec::new(), more.into_iter().collect()),
+    // An output says itself how it ended, and copies its lines.
+    let (said, copy) = match step.body.as_ref().filter(|_| open) {
+        Some(Body::Output {
+            lines, foot, copy, ..
+        }) => (
+            Some(foot.clone()),
+            copy.then(|| lines.join("\n")),
+        ),
+        _ => (None, None),
     };
+    // A closed body's foot closes with it.
+    let archive = card
+        .cut
+        .as_ref()
+        .filter(|_| !dropped && !inset && (open || step.body.is_none()))
+        .map(|cut| {
+            let path = std::path::PathBuf::from(&cut.archive);
+            (
+                num(cut.label(), t).into_any_element(),
+                div()
+                    .id(SharedString::from(format!(
+                        "archive-{}",
+                        card.call_id
+                    )))
+                    .child(btn(
+                        "Read the full output",
+                        BtnKind::Plain,
+                        BtnSize::Small,
+                        t,
+                    ))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        super::open_file(&path, cx)
+                    }))
+                    .into_any_element(),
+            )
+        });
+    let copy = copy.filter(|_| archive.is_none()).map(|text| {
+        div()
+            .id(SharedString::from(format!("copy-{}", card.call_id)))
+            .debug_selector(|| "button:Copy".to_owned())
+            .child(btn("Copy", BtnKind::Plain, BtnSize::Small, t))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                    text.clone(),
+                ))
+            }))
+            .into_any_element()
+    });
+    let (mut facts, mut actions): (Vec<AnyElement>, Vec<AnyElement>) =
+        match archive {
+            Some((fact, action)) => {
+                (vec![fact], more.into_iter().chain([action]).collect())
+            }
+            None => (Vec::new(), more.into_iter().collect()),
+        };
+    if let Some(said) = said.filter(|said| !said.is_empty()) {
+        facts = said
+            .into_iter()
+            .map(|fact| num(fact, t).into_any_element())
+            .collect();
+    }
+    actions.extend(copy);
     let foot = (!facts.is_empty() || !actions.is_empty())
         .then(|| card_foot(facts, actions, failed, t));
     let body: Option<AnyElement> = match &card.state {

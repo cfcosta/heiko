@@ -825,6 +825,36 @@ impl Workspace {
         Built::Outs { outs }
     }
 
+    /// The lines `run`'s calls added and removed, as their steps' diff
+    /// receipts say; none while no call changed a line.
+    pub fn lines_changed(&self, run: &RunView) -> Option<(usize, usize)> {
+        let (mut added, mut removed) = (0, 0);
+        for item in &run.items {
+            let crate::view::Item::Tool(card) = item else {
+                continue;
+            };
+            if card.data.result.is_none() {
+                continue;
+            }
+            let steps =
+                self.card_contributions(heiko_ui_plugin::points::CARD, run, card);
+            for (_, step) in steps.into_iter().take(1) {
+                for part in step.receipt {
+                    if let heiko_ui_plugin::step::Receipt::Diff {
+                        added: more,
+                        removed: fewer,
+                        ..
+                    } = part
+                    {
+                        added += more as usize;
+                        removed += fewer as usize;
+                    }
+                }
+            }
+        }
+        (added + removed > 0).then_some((added, removed))
+    }
+
     /// Contributions at a tool-card `point`, building [`AtCard`] only for
     /// plugins subscribed to `point` (and reading the remote view directly on
     /// phones without allocating `AtCard`).

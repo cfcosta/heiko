@@ -200,6 +200,7 @@ done when the call returns keeps running, and a second tool reads it.
       "rows": 40,
       "status": "running",
       "exitCode": null,
+      "elapsedMs": 4400,
       "process": 3,
       "chunks": 12,
       "outputBytes": 5120,
@@ -211,10 +212,11 @@ done when the call returns keeps running, and a second tool reads it.
   ```
 
   `status` is `running` or `exited`; `exitCode` is the exit code once
-  it exited. `bytes` is the raw output this call read, the newest 4 MiB
+  it exited; `elapsedMs` is how long the process has run, until this
+  call saw it. `bytes` is the raw output this call read, the newest 4 MiB
   of it (`lost` says some was dropped), and `outputBytes` counts all the
-  process wrote so far. heiko-ui draws it as the card's terminal screen
-  ([terminal.md](terminal.md), "In heiko-ui: the command card").
+  process wrote so far. heiko-ui reads which lines started in red from
+  it ([terminal.md](terminal.md), "In heiko-ui: the command card").
 
 ### Processes
 

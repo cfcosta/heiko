@@ -2612,10 +2612,11 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
         assert_eq!(
             chats,
             [
-                "chat 5", "chat 3", "chat 1", "chat 6", "chat 4", "chat 2",
+                "chat 6", "chat 5", "chat 4", "chat 3", "chat 2", "chat 1",
                 "chat 0"
             ],
-            "active chats newest first, then finished chats newest first"
+            "newest first, whatever each one's state, as the boards of ADR \
+             0075 list them"
         );
         ws.show_older_runs(&"hello".into(), cx);
         let rows = ws.project_rows("");

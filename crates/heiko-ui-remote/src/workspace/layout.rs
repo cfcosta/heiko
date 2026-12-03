@@ -475,6 +475,7 @@ impl Workspace {
             || several
             || matches!(run.ending, Some(Ending::Landed { .. }))
             || ui::stopped::stopped(self, run)
+            || (!run.status.is_live() && self.pull_request(&run.id).is_some())
             || self.reasoning_for(&run.id).is_some()
             || self.queued(&run.id).is_some()
             || !run.landing_queue.is_empty()

@@ -28,20 +28,38 @@ function M.pr_title(prompt: string): string
 	return title
 end
 
--- `"14 tests passed"`, from an answer that says how many passed.
+-- The count written as a word of `words` at `i`, its punctuation
+-- aside, or nil.
+local function count_at(words, i)
+	local digits = (string.gsub(words[i] or "", "^[^0-9]+", ""))
+	digits = (string.gsub(digits, "[^0-9]+$", ""))
+	if digits == "" or not string.match(digits, "^[0-9]+$") then
+		return nil
+	end
+	local count = tonumber(digits)
+	if count == nil or count > 4294967295 then
+		return nil
+	end
+	return math.floor(count)
+end
+
+-- `"14 tests passed"`, from an answer that says how many passed, and
+-- `"14 tests passed, 4 new"` when it says how many of them are new
+-- right after (`14 passed, 4 new`).
 function M.tests_passed(answer: string): string?
 	local words = {}
 	for word in string.gmatch(answer, "%S+") do
 		table.insert(words, word)
 	end
 	for i = 1, #words - 1 do
-		local digits = (string.gsub(words[i], "^[^0-9]+", ""))
-		digits = (string.gsub(digits, "[^0-9]+$", ""))
-		if digits ~= "" and string.match(digits, "^[0-9]+$") then
-			local count = tonumber(digits)
-			if count and count <= 4294967295 and string.sub(words[i + 1], 1, 6) == "passed" then
-				return tostring(math.floor(count)) .. " tests passed"
+		local count = count_at(words, i)
+		if count ~= nil and string.sub(words[i + 1], 1, 6) == "passed" then
+			local said = tostring(count) .. " tests passed"
+			local new = count_at(words, i + 2)
+			if new ~= nil and string.sub(words[i + 3] or "", 1, 3) == "new" then
+				said = said .. ", " .. tostring(new) .. " new"
 			end
+			return said
 		end
 	end
 	return nil
@@ -64,12 +82,9 @@ function M.compose(input: { [string]: any }): { [string]: any }
 		head = head,
 		title = M.pr_title(prompt),
 		body = answer .. "\n\n---\nMade with heiko from run `" .. run_id .. "`.",
-		summary = run_title
-			.. " changed "
-			.. heiko.count.plural(changed, "file")
-			.. " over "
-			.. heiko.count.plural(turns, "turn")
-			.. ".",
+		-- What the run did, as the pull request's end card says it under
+		-- its branch (the board `tool-states` of ADR 0075).
+		summary = heiko.count.plural(changed, "file") .. " over " .. heiko.count.plural(turns, "turn"),
 		tests = M.tests_passed(answer),
 		draft = true,
 		keep_pushing = true,

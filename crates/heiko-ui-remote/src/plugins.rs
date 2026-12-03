@@ -603,8 +603,11 @@ impl Workspace {
             Request::Refresh => {}
             Request::OpenRun(run) => self.navigate(Route::Run(run), cx),
             Request::OpenUrl(url) => cx.open_url(&url),
-            Request::Reveal(path) => cx.reveal_path(&path),
-            Request::Open(path) => cx.open_with_system(&path),
+            // A folder opens in the file manager, a file in its
+            // application, both by their links.
+            Request::Reveal(path) | Request::Open(path) => {
+                crate::ui::open_file(&path, cx)
+            }
             Request::Copy(text) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text))
             }

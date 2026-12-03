@@ -155,19 +155,50 @@ pub static SCREENS: &[(&str, Screen)] = &[
     // More of a call's states, and the card a run the person stopped
     // ends on, as the board `tool-states` draws them: the demo run's
     // script stops, and the board's steps play at once.
-    ("tool-states", |ws, _, cx| {
+    ("tool-states", |ws, _, cx| tool_states(ws, true, cx)),
+    // The other cards that board stacks under the feed, one at a time:
+    // a fork that landed, with Push and Compare; the run's pull request;
+    // and the conflict a turn left on main.
+    ("end-landed", |ws, _, cx| {
         issue_day(ws);
-        ws.stop_replays();
-        for (_, update) in crate::tool_states_script() {
-            ws.update_run(&run_id(), update, cx);
-        }
-        ws.navigate(Route::Run(run_id()), cx);
-        // Its calls open, as the board has them.
-        let run = run_id();
-        ws.toggle_stretch(&run, "c10", true, cx);
-        for call in ["c10", "c7"] {
-            ws.toggle_card(&run, call, cx);
-        }
+        let run = fork_id();
+        let landing = Ok(landing_preview(false));
+        ws.apply(
+            HostUpdate::Landed {
+                run: run.clone(),
+                landing,
+            },
+            cx,
+        );
+        ws.navigate(Route::Run(run), cx);
+    }),
+    ("end-pr", |ws, _, cx| {
+        tool_states(ws, false, cx);
+        ws.apply(
+            HostUpdate::PullRequest {
+                run: run_id(),
+                pr: Box::new(pull_request()),
+            },
+            cx,
+        );
+    }),
+    ("end-conflict", |ws, _, cx| {
+        tool_states(ws, false, cx);
+        let conflicts = heiko_ui_remote::queue::MainConflicts {
+            files: vec!["crates/heiko-ai/src/retry.rs".into()],
+            from: None,
+            prompt: "Resolve the conflict in crates/heiko-ai/src/retry.rs."
+                .into(),
+            dismissed: false,
+        };
+        ws.apply(
+            HostUpdate::LandingQueue {
+                main: run_id(),
+                queue: Vec::new(),
+                conflicts: Some(conflicts),
+            },
+            cx,
+        );
     }),
     ("issue-empty", |ws, _, cx| {
         issue_day(ws);
@@ -856,6 +887,21 @@ fn inbox_item_titled(
 
 /// Sets the workspace's clock to the day heiko-issues' demo book was
 /// made on, so its issues read as made today.
+/// The demo run as the board `tool-states` draws it, its calls open as
+/// the board has them; `stopped` by the person, or ended by itself.
+fn tool_states(ws: &mut Workspace, stopped: bool, cx: &mut Context<Workspace>) {
+    issue_day(ws);
+    ws.stop_replays();
+    let run = run_id();
+    for (_, update) in crate::tool_states_script(stopped) {
+        ws.update_run(&run, update, cx);
+    }
+    ws.navigate(Route::Run(run.clone()), cx);
+    for call in ["c10", "c11", "c7"] {
+        ws.toggle_card(&run, call, cx);
+    }
+}
+
 fn issue_day(ws: &mut Workspace) {
     /// 2026-11-05 12:00 UTC, in nanoseconds since the epoch.
     const NOON: u64 = 1_793_880_000 * 1_000_000_000;

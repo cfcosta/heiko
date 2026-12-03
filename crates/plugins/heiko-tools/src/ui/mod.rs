@@ -1,7 +1,7 @@
 //! heiko-tools' UI (ADR 0017): the cards of its tools in a run's
 //! transcript, each a view tree (ADR 0045). `exec_command` and
-//! `write_stdin` show their terminal, or the last lines of their output,
-//! and how the command stands as a stamp; `read`, the lines the model
+//! `write_stdin` show the lines the model got of their output, and how
+//! the command ended in their foot; `read`, the lines the model
 //! got; `edit` and `write`, the diff they made; `ls`, the directory;
 //! `find`, the paths; `grep`, the matching lines under their files, what
 //! it looked for marked in them;
@@ -12,9 +12,8 @@
 
 pub mod listing;
 pub mod listing_card;
+pub mod output_card;
 pub mod term;
-#[cfg(feature = "terminal")]
-pub mod term_card;
 
 use std::collections::BTreeMap;
 
@@ -593,34 +592,17 @@ impl UiPlugin for ToolsUi {
             })
     }
 
-    /// What its trees' buttons ask: the inspector's previews, the rest
-    /// of a card's result, and a terminal's full output or its text.
+    /// What its trees' buttons ask: the inspector's previews.
     fn on_action(
         &self,
         action: &str,
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        match action {
-            ACT => {
-                if let Ok(act) = serde_json::from_value::<Action>(args.clone())
-                {
-                    view.handle.act(act);
-                }
-            }
-            #[cfg(feature = "terminal")]
-            term_card::OPEN => {
-                if let Some(path) = args.get("path").and_then(Value::as_str) {
-                    view.handle.open(path);
-                }
-            }
-            #[cfg(feature = "terminal")]
-            term_card::COPY => {
-                if let Some(text) = args.get("text").and_then(Value::as_str) {
-                    view.handle.copy(text);
-                }
-            }
-            _ => {}
+        if action == ACT
+            && let Ok(act) = serde_json::from_value::<Action>(args.clone())
+        {
+            view.handle.act(act);
         }
     }
 }
@@ -763,28 +745,11 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, ToolsUi>) -> Option<Step> {
     };
     match at.tool.as_str() {
         "exec_command" | "write_stdin" => {
-            let receipt: Vec<Receipt> = outcome(data)
-                .into_iter()
-                .chain(command_label(&at.tool, data))
-                .collect();
-            #[cfg(feature = "terminal")]
-            if let Some(term) = term::TermOutput::of(data, at.cut.is_some()) {
-                let id = format!("{}-{}", at.run.id.0, at.call_id);
-                return Some(Step {
-                    receipt,
-                    failed: term.failure(),
-                    body: Some(Body::Tree {
-                        node: Box::new(term_card::body(&id, &term, at.cut.as_ref())),
-                        folds: false,
-                        inset: true,
-                    }),
-                    ..step
-                });
-            }
-            let lines = output_lines(data);
+            let card = output_card::card(&at.tool, data, at.cut.is_some());
             Some(Step {
-                receipt,
-                body: (!lines.is_empty()).then_some(Body::Output { lines }),
+                receipt: card.receipt,
+                failed: card.failed,
+                body: card.body,
                 ..step
             })
         }

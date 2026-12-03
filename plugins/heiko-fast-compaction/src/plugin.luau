@@ -19,6 +19,13 @@ local decide = require("decide")
 local ledger = require("ledger")
 local output = require("output")
 
+-- What a rewrite's row says it did, by what offered it.
+local SAYS = {
+	turn_end = "Rewrote the context at the end of the turn",
+	start = "Rewrote the context before the run",
+	overflow = "Rewrote the context to fit the window",
+}
+
 local NAME = "heiko-fast-compaction"
 
 -- What the status line says without a TypeSafe key.
@@ -525,6 +532,10 @@ return heiko.plugin({
 			end
 			heiko.log(why)
 			return nil
+		end
+		-- What the run's row says of it, under the plugin's name.
+		if rewritten ~= nil then
+			rewritten.rewrite.says = SAYS[trigger]
 		end
 		return rewritten
 	end,

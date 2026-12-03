@@ -25,11 +25,12 @@ use heiko_ui_plugin::{
         AtCard,
         AtMessage,
         AtProject,
+        AtRewrite,
         AtRun,
         AtSetup,
     },
     step::{Body, Step},
-    tree::{Node, Tone},
+    tree::{Node, StepState, Tone},
 };
 use serde_json::{Value, json};
 
@@ -523,6 +524,29 @@ impl UiPlugin for LuauPluginsUi {
                     None => Node::Card {
                         children: vec![embed(&note, &plugin)],
                     },
+                })
+            })
+            // A package's rewrite, as a row under its own name: what it
+            // says it did, and the context before and after.
+            .contribute(points::REWRITE, |at: &AtRewrite, view| {
+                let (plugin, says) = view.state?.rewrites.get(&at.key)?;
+                Some(Node::Step {
+                    tool: plugin.clone(),
+                    kind: None,
+                    subject: says
+                        .clone()
+                        .unwrap_or_else(|| "Rewrote the context".into()),
+                    receipt: at
+                        .tokens
+                        .map(|(before, after)| {
+                            format!(
+                                "{} to {}",
+                                heiko_ui_data::format::tokens(before),
+                                heiko_ui_data::format::tokens(after)
+                            )
+                        })
+                        .unwrap_or_default(),
+                    state: StepState::Done,
                 })
             })
             .contribute(points::USER_MESSAGE, |at: &AtMessage, view| {

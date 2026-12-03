@@ -607,7 +607,7 @@ type Heiko = {
 	rewrite_args: (args: { [string]: any }) -> { decision: "rewrite", args: { [string]: any } },
 	start: (plan: { context: { string }?, instructions: string?, effort: string?, input: string? }) -> { [string]: any },
 	fail: (why: string) -> { fail: string },
-	rewrite: (rewrite: { keep: { number }?, insert: { { before: number, text: string } }?, drops_conversation: boolean?, details: any?, drop_calls: { string }?, texts: { { index: number, text: string } }? }) -> { rewrite: { [string]: any } },
+	rewrite: (rewrite: { keep: { number }?, insert: { { before: number, text: string } }?, drops_conversation: boolean?, details: any?, drop_calls: { string }?, texts: { { index: number, text: string } }?, says: string? }) -> { rewrite: { [string]: any } },
 	result: (text: string, options: { flag: boolean?, details: any? }?) -> { text: string, flag: boolean, details: any? },
 	effort: (level: string) -> { effort: string },
 	continue: (message: string) -> { decision: "continue", message: string },

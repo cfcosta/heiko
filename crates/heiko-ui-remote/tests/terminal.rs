@@ -271,10 +271,11 @@ fn the_model_text_marks_what_was_left_out() {
     );
 }
 
-/// Drawn in the workspace, a finished card's terminal copies its text,
-/// and live chunks reach its screen.
+/// Drawn in the workspace, a finished command's card, opened, copies
+/// its lines from its foot (the board `tool-states`), and live chunks
+/// reach its terminal.
 #[gpui::test]
-fn the_workspace_draws_and_copies_a_terminal(cx: &mut TestAppContext) {
+fn the_workspace_draws_and_copies_a_commands_output(cx: &mut TestAppContext) {
     install_plugins();
     cx.update(heiko_ui_remote::init);
     let mut view = started();
@@ -305,6 +306,7 @@ fn the_workspace_draws_and_copies_a_terminal(cx: &mut TestAppContext) {
             },
             cx,
         );
+        ws.toggle_card(&run(), "c1", cx);
     });
     cx.run_until_parked();
     // The card's copy button copies the command's text.

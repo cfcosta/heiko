@@ -1071,6 +1071,13 @@ clock and no randomness; time is `env.now`. The return protocols
 `heiko.allow`, `heiko.ask` and `heiko.answer` with their "then" actions) are
 what a hook returns, as before.
 
+A rewrite names itself in the chat: `heiko.rewrite{ ..., says = "Rewrote
+the context at the end of the turn" }` draws the rewrite's row under the
+package's own name (`fast-compaction`), saying that, with the context's
+tokens before and after (the board `tool-states` of ADR 0075). Without
+`says` the row says "Rewrote the context". The host keeps `says` in the
+rewrite's details, so a run read back from the store draws the same row.
+
 ```luau
 before_stop = function(stop, model)
   local asked = model.goal

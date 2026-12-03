@@ -317,26 +317,30 @@ impl Workspace {
         })
     }
 
-    /// `run`'s forks and sub-agents the sidebar lists under it: active
-    /// (live) chats first, then finished chats, then landed/dropped chats
-    /// at the bottom, preserving newest-first within each tier.
+    /// `run`'s forks and sub-agents, newest first, as every board of ADR
+    /// 0075 lists them whatever each one's state: while each is open,
+    /// and once it landed or was dropped.
     pub fn listed_children<'a>(
         &'a self,
         run: &'a RunView,
     ) -> impl Iterator<Item = &'a RunView> {
-        let mut children: Vec<&'a RunView> = self
-            .runs
-            .iter()
-            .filter(move |view| {
-                view.origin.parent() == Some(&run.id)
-                    && self.is_listed_child(view)
-            })
-            .collect();
-        children.sort_by_key(|view| self.tree_tier(view));
-        children.into_iter()
+        self.runs.iter().filter(move |view| {
+            view.origin.parent() == Some(&run.id) && self.is_listed_child(view)
+        })
     }
 
-    /// Sort tier for a chat in the sidebar tree: active/live chats first
+    /// The runs the sidebar lists under `run`: its forks
+    /// ([`Self::listed_children`]). A sub-agent is not listed: the row
+    /// of the call that spawned it shows it, and opens it.
+    pub fn sidebar_children<'a>(
+        &'a self,
+        run: &'a RunView,
+    ) -> impl Iterator<Item = &'a RunView> {
+        self.listed_children(run)
+            .filter(|view| !matches!(view.origin, Origin::SubAgent { .. }))
+    }
+
+    /// Sort tier for a root run in the sidebar: active/live chats first
     /// (`0`), finished and ended chats below them (`1`).
     fn tree_tier(&self, run: &RunView) -> u8 {
         if !self.has_ended(run) && run.status.is_live() {
@@ -351,14 +355,6 @@ impl Workspace {
     /// dropped.
     pub fn is_listed_child(&self, run: &RunView) -> bool {
         !self.closed.contains(&run.id) || run.ending.is_some()
-    }
-
-    /// Whether `run` is a sub-agent at work: listed whatever the limit
-    /// on the chats shown under its main chat.
-    fn is_working_sub_agent(&self, run: &RunView) -> bool {
-        matches!(run.origin, Origin::SubAgent { .. })
-            && run.status.is_live()
-            && run.ending.is_none()
     }
 
     /// Whether `run` ended for good: it landed, was dropped, or was
@@ -405,7 +401,7 @@ impl Workspace {
         flat: bool,
     ) {
         // A fork is a conversation of its own: it opens like one.
-        let children: Vec<&RunView> = self.listed_children(run).collect();
+        let children: Vec<&RunView> = self.sidebar_children(run).collect();
         let others: Vec<&ChildRun> = run
             .children
             .iter()
@@ -425,15 +421,8 @@ impl Workspace {
         if !has || folded {
             return;
         }
-        // Sub-agents at work are all listed, outside the limit.
-        let mut shown = limit.unwrap_or(usize::MAX);
-        for child in children {
-            if !self.is_working_sub_agent(child) {
-                if shown == 0 {
-                    continue;
-                }
-                shown -= 1;
-            }
+        let shown = limit.unwrap_or(usize::MAX);
+        for child in children.into_iter().take(shown) {
             self.tree_rows(tree, child, depth + 1, None, false);
         }
         for child in others {
@@ -554,14 +543,9 @@ impl Workspace {
             .filter(|run| run.status.is_live())
             .count();
         let everything = self.all_runs.contains(id);
-        // With a main chat, the chats under it are what gets long; its
-        // sub-agents at work are listed whatever the limit.
+        // With a main chat, the chats under it are what gets long.
         let mains = self.mains_of(id);
-        let chats_of = |main: &RunView| {
-            self.listed_children(main)
-                .filter(|run| !self.is_working_sub_agent(run))
-                .count()
-        };
+        let chats_of = |main: &RunView| self.sidebar_children(main).count();
         let chats: usize = mains.iter().map(|main| chats_of(main)).sum();
         let total = all.len() + chats;
         let named = project.name.to_lowercase().contains(filter);
@@ -820,7 +804,7 @@ impl Workspace {
         self.project_menu = None;
         self.repo_row_menu = None;
         if !path.is_empty() {
-            cx.reveal_path(&expand_home(&path));
+            crate::ui::open_file(&expand_home(&path), cx);
         }
         cx.notify();
     }

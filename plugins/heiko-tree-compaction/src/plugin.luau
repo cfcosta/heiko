@@ -126,6 +126,7 @@ local function compact(view, model, env)
 		-- The folded messages leave the context: only zoom reaches them.
 		drops_conversation = true,
 		details = { view = array(history.view), entries = #history.entries, tokens_before = view.tokens },
+		says = "Folded older messages into the tree",
 	})
 end
 
