@@ -482,4 +482,27 @@ fn square_in_row_keeps_long_text_beside_not_below() {
         360.,
     );
     harness.assert_layout_clean(360.);
+    let probed = harness.probed();
+    let sq = probed
+        .iter()
+        .find(|el| el.kind == "square")
+        .expect("square must be probed");
+    let text = probed
+        .iter()
+        .find(|el| el.kind == "row-rest")
+        .expect("row body beside square must be probed");
+    let sq_right: f32 =
+        f32::from(sq.bounds.origin.x) + f32::from(sq.bounds.size.width);
+    let sq_bottom: f32 =
+        f32::from(sq.bounds.origin.y) + f32::from(sq.bounds.size.height);
+    let text_x: f32 = text.bounds.origin.x.into();
+    let text_y: f32 = text.bounds.origin.y.into();
+    assert!(
+        text_x >= sq_right - 1.0,
+        "text must sit beside square (text_x={text_x:.1} < sq_right={sq_right:.1})"
+    );
+    assert!(
+        text_y < sq_bottom,
+        "text must not wrap below square (text_y={text_y:.1} >= sq_bottom={sq_bottom:.1})"
+    );
 }

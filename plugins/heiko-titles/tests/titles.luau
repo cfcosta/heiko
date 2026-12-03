@@ -75,7 +75,7 @@ t.property("a clean title is short and single spaced", function(draw)
 	local clean = titles.clean(raw)
 	if clean ~= nil then
 		t.equal(utf8.len(clean) <= titles.MAX_CHARS, true, clean)
-		t.equal(heiko.text.trim(clean) == clean or string.match(clean, "%s$") ~= nil, true, "no white space before it")
+		t.equal(string.match(clean, "^%s"), nil, "no white space before it")
 		t.equal(string.find(clean, "  ", 1, true), nil, "no runs of spaces")
 	end
 end, { cases = 300 })

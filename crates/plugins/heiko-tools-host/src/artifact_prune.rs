@@ -436,6 +436,13 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(retained_roots(&store, "repo").await.is_err());
+        let err = retained_roots(&store, "repo")
+            .await
+            .expect_err("malformed artifact_grant must abort root inventory");
+        assert!(
+            err.to_string().contains("artifact_grant")
+                || err.to_string().contains("missing field"),
+            "unexpected error: {err}"
+        );
     }
 }

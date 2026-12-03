@@ -70,15 +70,21 @@ fn a_closed_window_leaves_the_computer(cx: &mut TestAppContext) {
             break;
         }
     }
+    let mut paired = false;
     for _ in 0..200 {
         phone_cx.run_until_parked();
         if workspace.read_with(&phone_cx, |ws, _| {
             ws.route() == &Route::Pair(PairStep::Paired)
         }) {
+            paired = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(
+        paired,
+        "phone workspace never reached Route::Pair(PairStep::Paired)"
+    );
 
     // The app closes: its window, and with it the phone's connection.
     phone_cx.update(|window, _| window.remove_window());

@@ -726,9 +726,19 @@ mod tests {
     fn a_header_with_a_line_break_is_refused() {
         let url = Url::parse("https://auth.openai.com/oauth/token").unwrap();
         let lone = Request::get(url.clone()).header("A", "\r");
-        assert!(lone.head().is_err());
+        let err = lone.head().expect_err("lone CR must be refused");
+        assert!(
+            err.to_string().contains("line break")
+                || err.to_string().contains("header"),
+            "unexpected error: {err}"
+        );
         let injected = Request::get(url).bearer("tok\r\nX-Evil: 1");
-        assert!(injected.head().is_err());
+        let err = injected.head().expect_err("CRLF injection must be refused");
+        assert!(
+            err.to_string().contains("line break")
+                || err.to_string().contains("header"),
+            "unexpected error: {err}"
+        );
     }
 
     /// A header as a caller might pass it: a name and a value, either of

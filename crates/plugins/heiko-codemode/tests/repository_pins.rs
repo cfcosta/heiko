@@ -156,7 +156,15 @@ fn definition_digest_matches_independent_canonical_hash(tc: TestCase) {
     let mut tampered = serde_json::to_value(&pin).unwrap();
     tampered["versions"][actual.version()]["source"] = json!("return 999");
     let corrupt: RepositoryPin = serde_json::from_value(tampered).unwrap();
-    assert!(corrupt.verify().is_err());
+    let err = corrupt
+        .verify()
+        .expect_err("tampered module source must fail digest verification");
+    assert!(
+        err.contains("digest")
+            || err.contains("hash")
+            || err.contains("version"),
+        "unexpected error: {err}"
+    );
 }
 
 #[test]
@@ -182,7 +190,14 @@ fn corrupt_owned_pin_fails_without_falling_back_to_inherited_pin() {
         serde_json::to_value(store::Record::RepositoryPin(parent)).unwrap(),
         corrupt,
     ];
-    assert!(modules::pin_for_run(&records, "child").is_err());
+    let err = modules::pin_for_run(&records, "child")
+        .expect_err("corrupt owned pin must fail instead of falling back");
+    assert!(
+        err.contains("digest")
+            || err.contains("hash")
+            || err.contains("version"),
+        "unexpected error: {err}"
+    );
 }
 
 #[test]

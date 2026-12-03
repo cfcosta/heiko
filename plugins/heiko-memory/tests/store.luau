@@ -312,3 +312,115 @@ t.property("store.open lists only the root and present category folders", functi
 	t.equal(#listed, 1 + #picked)
 	t.equal(listed[1], DIR)
 end, { cases = 60 })
+
+-- `memory.open` caches parsed notes & BM25 indexes by `store.fingerprint`
+-- whenever `files.list` returns `modified` timestamps; any internal or
+-- external mutation must keep cached `memory.open` identical to a fresh
+-- uncached `store.open`.
+t.machine("memory.open open_cache stays coherent across internal and external mutations", {
+	init = function()
+		local memory = require("memory")
+		local clock = 1000
+		local tree = {}
+		local function tick()
+			clock += 1
+			return clock
+		end
+		local files = {}
+		function files.read(path)
+			local entry = tree[path]
+			if entry == nil then
+				error("missing " .. path, 0)
+			end
+			return entry.text
+		end
+		function files.write(path, text)
+			tree[path] = { text = text, modified = tick(), size = #text }
+		end
+		function files.remove(path)
+			tree[path] = nil
+		end
+		function files.list(dir)
+			local prefix = dir .. "/"
+			local dirs, out = {}, {}
+			for path, entry in pairs(tree) do
+				if string.sub(path, 1, #prefix) == prefix then
+					local rest = string.sub(path, #prefix + 1)
+					local slash = string.find(rest, "/", 1, true)
+					if slash then
+						local sub = string.sub(rest, 1, slash - 1)
+						if not dirs[sub] then
+							dirs[sub] = true
+							table.insert(out, { name = sub, dir = true, size = 0, modified = 0 })
+						end
+					else
+						table.insert(out, { name = rest, dir = false, size = entry.size, modified = entry.modified })
+					end
+				end
+			end
+			table.sort(out, function(a, b)
+				return a.name < b.name
+			end)
+			return out
+		end
+		return { memory = memory, files = files, tree = tree, next_n = 0 }
+	end,
+	rules = {
+		write_note = function(m, draw)
+			m.next_n += 1
+			local kind = draw(g.sampled_from({ "fact", "gotcha", "decision" }))
+			local id = "note-" .. draw(g.integers({ min = 1, max = 4 }))
+			local scope = m.memory.open(m.files, DIR)
+			local existing = scope.notes:get(id)
+			if existing then
+				scope:write({
+					id = id,
+					type = existing.type,
+					title = "Updated " .. m.next_n,
+					description = "desc " .. m.next_n,
+					body = "body " .. m.next_n,
+				}, m.next_n)
+			else
+				scope:write({
+					id = id,
+					type = kind,
+					title = "Note " .. m.next_n,
+					description = "desc " .. m.next_n,
+					body = "body " .. m.next_n,
+				}, m.next_n)
+			end
+		end,
+		external_edit = function(m, draw)
+			local id = "note-" .. draw(g.integers({ min = 1, max = 4 }))
+			local path = DIR .. "/fact/" .. id .. ".md"
+			if m.tree[path] ~= nil then
+				m.next_n += 1
+				local updated = string.gsub(m.tree[path].text, "body %d+", "body " .. m.next_n)
+				m.files.write(path, updated)
+			end
+		end,
+		external_delete = function(m, draw)
+			local id = "note-" .. draw(g.integers({ min = 1, max = 4 }))
+			for _, kind in ipairs({ "fact", "gotcha", "decision" }) do
+				local path = DIR .. "/" .. kind .. "/" .. id .. ".md"
+				if m.tree[path] ~= nil then
+					m.files.remove(path)
+					return
+				end
+			end
+		end,
+		non_md_noise = function(m)
+			m.next_n += 1
+			m.files.write(DIR .. "/fact/ignore-" .. m.next_n .. ".tmp", "noise")
+		end,
+	},
+	invariant = function(m)
+		local cached = m.memory.open(m.files, DIR)
+		local fresh = store.open(m.files, DIR)
+		t.equal(cached.notes:ids(), fresh:ids(), "cached ids match fresh store.open")
+		for _, id in ipairs(fresh:ids()) do
+			t.equal(cached.notes:get(id).body, fresh:get(id).body, "cached body matches fresh for " .. id)
+		end
+	end,
+	steps = 20,
+}, { cases = 40 })

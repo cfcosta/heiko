@@ -64,6 +64,7 @@ t.screen_property("constitution page lays out cleanly for arbitrary rule sets an
 		app:take_tree_actions()
 		app:click("add a rule")
 		local actions = app:take_tree_actions()
-		t.equal(#actions >= 1, true, "clicking add a rule emits a tree action")
+		t.equal(#actions, 1, "clicking add a rule emits one tree action")
+		t.equal(actions[1].action, "luau/plugin/open", "add a rule emits the open action")
 	end
 end, { cases = 20 })

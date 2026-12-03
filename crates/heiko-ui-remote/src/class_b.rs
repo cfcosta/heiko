@@ -618,4 +618,126 @@ mod tests {
             "runs Merkle sync fetched unchanged runs"
         );
     }
+
+    /// Multi-domain (`Catalog`, `Runs`, `Views`) incremental Merkle sync with
+    /// inserts, updates, deletions, duplicated/reordered replies, and
+    /// `PersistedReplica` crash/reload converges to identical digests and
+    /// never exposes computer-only plugin views.
+    #[hegel::test(test_cases = 100)]
+    fn multi_domain_merkle_sync_handles_deletions_reordering_and_persistence(
+        tc: TestCase,
+    ) {
+        let make_key = |plugin: &str, page: &str| ViewKey {
+            view: View::Title {
+                plugin: plugin.into(),
+                page: page.into(),
+                params: BTreeMap::new(),
+            },
+            layout: Layout::of(true, 400.),
+        };
+        let make_view = |label: &str| Built::Title {
+            title: label.to_owned(),
+        };
+
+        let mut base = Synced::default();
+        base.catalog.agent = "coder".into();
+        base.catalog.open_repos.push("repo-a".into());
+        for i in 0..4 {
+            base.runs.push(sample_run(&format!("run-{i}"), "init"));
+        }
+        let mut base_views = BTreeMap::new();
+        base_views.insert(make_key("heiko-issues", "board"), make_view("v0"));
+        base_views.insert(make_key("heiko-memory", "notes"), make_view("m0"));
+
+        let mut host_synced = base.clone();
+        let mut host_views = base_views.clone();
+
+        // Random mutations across Runs (add/edit/delete), Catalog (add/remove
+        // open_repos), and Views (edit/delete/add).
+        if tc.draw(gs::booleans()) {
+            let rm = tc.draw(gs::integers::<usize>().max_value(3));
+            host_synced.runs.remove(rm);
+        }
+        if tc.draw(gs::booleans()) && !host_synced.runs.is_empty() {
+            let idx = tc.draw(
+                gs::integers::<usize>().max_value(host_synced.runs.len() - 1),
+            );
+            host_synced.runs[idx]
+                .items
+                .push(Item::Text("edited".into()));
+        }
+        if tc.draw(gs::booleans()) {
+            host_synced.runs.push(sample_run("run-added", "new"));
+        }
+        if tc.draw(gs::booleans()) {
+            host_synced.catalog.open_repos.push("repo-b".into());
+        }
+        if tc.draw(gs::booleans()) {
+            host_views.remove(&make_key("heiko-memory", "notes"));
+        }
+        if tc.draw(gs::booleans()) {
+            host_views
+                .insert(make_key("heiko-issues", "board"), make_view("v1"));
+        }
+        let phone_host_views = strip_views_for_phones(&host_views);
+
+        let host = ClassBMerkle::from_synced(&host_synced, &phone_host_views);
+        let mut phone = ClassBMerkle::from_synced(&base, &base_views);
+
+        // Reconcile all 3 domains, reversing reply order and applying puts twice
+        // (idempotence under duplicate delivery).
+        for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+            let mut probes = vec![NibblePrefix::root()];
+            let mut rounds = 0;
+            while !probes.is_empty() {
+                rounds += 1;
+                assert!(
+                    rounds <= 32,
+                    "probe loop did not terminate for {domain:?}"
+                );
+                let mut answers = host.answer_probe(domain, &probes);
+                if tc.draw(gs::booleans()) {
+                    answers.reverse();
+                }
+                let step =
+                    reconcile_merkle_reply(phone.map_mut(domain), &answers);
+                if !step.fetch_keys.is_empty() {
+                    let (entries, deleted) =
+                        host.answer_fetch(domain, &step.fetch_keys);
+                    phone.apply_put(domain, entries.clone(), &deleted);
+                    if tc.draw(gs::booleans()) {
+                        // Duplicate delivery must be idempotent.
+                        phone.apply_put(domain, entries, &deleted);
+                    }
+                }
+                probes = step.next_probes;
+            }
+        }
+
+        assert_eq!(
+            phone.root_digest(&ClassAState::new(), &DotContext::new()),
+            host.root_digest(&ClassAState::new(), &DotContext::new()),
+        );
+        let synced_out = phone.to_synced(ClassAState::new()).unwrap();
+        let views_out = phone.views_map().unwrap();
+        assert_eq!(synced_out, host_synced);
+        assert_eq!(views_out, phone_host_views);
+
+        // Crash/reload through PersistedReplica preserves exact root hash.
+        let dir = tempfile::tempdir().unwrap();
+        let replica = ReplicaId::from_bytes([7; 16]);
+        let persisted = PersistedReplica {
+            version: REPLICA_FORMAT_VERSION,
+            hlc: HlcClock::new(replica),
+            synced: synced_out,
+            views: views_out,
+        };
+        persisted.store(dir.path()).unwrap();
+        let loaded = PersistedReplica::load(dir.path(), replica).unwrap();
+        assert_eq!(
+            loaded.root_digest(&DotContext::new()).root_hash(),
+            host.root_digest(&ClassAState::new(), &DotContext::new())
+                .root_hash(),
+        );
+    }
 }

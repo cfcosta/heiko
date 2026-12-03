@@ -1499,8 +1499,9 @@ mod tests {
     }
 
     /// Pin: zero-capability plugins cannot invoke privileged kernel actions
-    /// (`start`, `send`, `steer`, `cancel`, `open_url`, `copy.url`,
-    /// `setup_done`), and URL host spoofing is rejected.
+    /// (`start`, `send`, `steer`, `open_url`, `copy.url`, `setup_done`),
+    /// `cancel` remains allowed without extra capabilities, and URL host
+    /// spoofing is rejected.
     #[test]
     fn privileged_interface_actions_require_declared_capabilities() {
         let bare = Declaration::default();

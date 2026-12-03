@@ -347,13 +347,37 @@ t.case("start recall strips stopwords so casual prompts do not recall unrelated 
 	t.equal(contains(started.context[1], "retry-reads-the-header"), false, started.context[1])
 end)
 
-t.property("run_end skips automatic consolidation iff after_each_run is off or kind is sub_agent", function(draw)
+t.property("run_end distillation gate enforces all 5 gating factors and strips injected memory tags", function(draw)
 	local kind = draw(g.sampled_from({ "main", "chat", "sub_agent" }))
 	local after = draw(g.booleans())
+	local turns = draw(g.integers({ min = 1, max = 3 }))
+	local has_work_tool = draw(g.booleans())
+	local has_memory_tool = draw(g.booleans())
+	local user_messages = draw(g.integers({ min = 1, max = 2 }))
+	local has_durable_word = draw(g.booleans())
+	local long_user = draw(g.booleans())
+	local injected_has_durable = draw(g.booleans())
+
+	local prefix = injected_has_durable and "<memory>always prefer this rule</memory>\n" or ""
+	local base_text = has_durable_word and "remember this convention" or "check latency"
+	if long_user then
+		base_text = base_text .. " " .. string.rep("x", 240)
+	end
+	local calls = {}
+	if has_work_tool then
+		table.insert(calls, { name = "exec_command" })
+	end
+	if has_memory_tool then
+		table.insert(calls, { name = "memory_search" })
+	end
 	local said = {
-		{ index = 1, role = "user", text = "check latency" },
-		{ index = 2, role = "assistant", text = "found the bottleneck" },
+		{ index = 1, role = "user", text = prefix .. base_text },
+		{ index = 2, role = "assistant", text = "done", calls = calls },
 	}
+	if user_messages == 2 then
+		table.insert(said, { index = 3, role = "user", text = "thanks" })
+		table.insert(said, { index = 4, role = "assistant", text = "ok" })
+	end
 	local run = run_with({
 		kind = kind,
 		transcript = said,
@@ -362,10 +386,13 @@ t.property("run_end skips automatic consolidation iff after_each_run is off or k
 	})
 	run:start({ input = "check latency", context = {} })
 	run:before_request({ model = "m", turn = 1, messages = 1, replies = 0 })
-	run:run_end({ stop = "Stop", turns = 2, cost = 0, text = "" })
-	local expected = (after and kind ~= "sub_agent") and 1 or 0
-	t.equal(#run.infers, expected)
-end, { cases = 40 })
+	run:run_end({ stop = "Stop", turns = turns, cost = 0, text = "" })
+
+	local should_distill = after
+		and kind ~= "sub_agent"
+		and (has_work_tool or turns >= 2 or has_durable_word or user_messages >= 2 or long_user)
+	t.equal(#run.infers, should_distill and 1 or 0)
+end, { cases = 100 })
 
 t.case("turn_end without a commit leaves state untouched", function()
 	local run = run_with({ now = "2026-12-01T10:00:00Z" })

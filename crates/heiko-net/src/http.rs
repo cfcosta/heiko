@@ -635,13 +635,70 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shared_client_is_reusable_without_rebuilding_tls() {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "tokio::test entry point for loopback HTTP reuse test"
+    )]
+    #[tokio::test]
+    async fn shared_client_reuses_connection_pool_and_disables_redirects() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_bg = accepts.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                accepts_bg.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = sock.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let resp = if req.starts_with("GET /redir ") {
+                            "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"
+                        } else {
+                            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+                        };
+                        if sock.write_all(resp.as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
         let first = client();
         let second = client();
-        // Both handles are built and usable across calls; formatting
-        // confirms both are valid configured clients.
-        assert!(!format!("{first:?}").is_empty());
-        assert!(!format!("{second:?}").is_empty());
+        let r1 = first
+            .get(format!("http://{addr}/one"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), 200);
+        assert_eq!(r1.text().await.unwrap(), "ok");
+
+        // Second `client()` handle must reuse the shared connection pool
+        // (1 TCP accept total) and must not follow 302 redirects.
+        let r2 = second
+            .get(format!("http://{addr}/redir"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), 302);
+        assert_eq!(
+            accepts.load(Ordering::SeqCst),
+            1,
+            "shared client() handles must reuse the same connection pool"
+        );
+        server.abort();
     }
 }

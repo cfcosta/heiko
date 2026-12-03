@@ -47,7 +47,15 @@ t.machine_of("a goal goes as its status lets it", machine, {
 		model.before = after
 	end,
 	invariant = function(state)
-		t.equal(#state.checks >= 0, true)
+		t.equal(state.spent >= 0, true, "spent is non-negative")
+		t.equal(state.budget >= 0, true, "budget is non-negative")
+		t.equal(state.continuations >= 0, true, "continuations is non-negative")
+		if state.status ~= "stopped" then
+			t.equal(state.exhausted, nil, "exhausted only on stopped goal")
+		end
+		if state.status ~= "active" then
+			t.equal(state.error, nil, "check error only on active goal")
+		end
 	end,
 })
 

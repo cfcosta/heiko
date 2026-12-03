@@ -1477,6 +1477,10 @@ mod tests {
         )
         .await
         .expect("prompt must not deadlock on current_thread runtime");
-        assert!(outcome.is_err());
+        let err = outcome.expect_err("missing prompt must fail");
+        assert!(
+            err.contains("missing") || err.contains("no prompt"),
+            "unexpected error: {err}"
+        );
     }
 }

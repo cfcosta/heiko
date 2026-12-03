@@ -363,6 +363,64 @@ t.property("store.transact matches a pure table oracle across reads, in-place ed
 	end
 end, { cases = 60 })
 
+t.case("store.transact handles tx.delete before tx.get and errors when attempts exhaust", function()
+	local run = t.run({ store = { k = 10 } })
+	-- Deleting a key before reading it in the same transaction sees nil and
+	-- deletes it on commit.
+	local saw = run:call(function()
+		return heiko.store.transact(function(tx)
+			tx.delete("k")
+			return tx.get("k")
+		end)
+	end)
+	t.equal(saw, nil)
+	t.equal(run:call(function()
+		return heiko.store.get("k")
+	end), nil)
+
+	-- Exhausting attempts raises a clear conflict error.
+	local ok, err = pcall(function()
+		run:call(function()
+			local orig_commit = heiko.store.commit
+			-- Use a custom hook that always conflicts via opts.attempts = 2
+			-- by writing directly through the underlying store inside fn.
+			return heiko.store.transact(function(tx)
+				local cur = tx.get("race") or 0
+				-- Simulate a concurrent writer advancing `race` before commit.
+				heiko.store.put("race", cur + 100)
+				tx.put("race", cur + 1)
+			end, { attempts = 2 })
+		end)
+	end)
+	t.equal(ok, false, "must fail when CAS attempts exhaust")
+	t.equal(string.find(tostring(err), "conflicted after 2 attempts", 1, true) ~= nil, true, tostring(err))
+end)
+
+t.hooks("concurrent store.bump calls are linearizable under interleaving", {
+	run = {
+		decide = {
+			ask = function()
+				return {}, 0
+			end,
+		},
+	},
+	hooks = {
+		bump = function(run, _, world)
+			run:call(function()
+				heiko.store.bump("n", 1)
+			end)
+			world.bumps = (world.bumps or 0) + 1
+		end,
+	},
+	invariant = function(world)
+		local n = world.run:call(function()
+			return heiko.store.get("n")
+		end) or 0
+		t.equal(n, world.bumps or 0, "final counter equals total completed bumps")
+	end,
+	steps = 15,
+}, { cases = 40 })
+
 t.case("heiko.try, heiko.files, heiko.http, heiko.time, and heiko.now_ms work end-to-end", function()
 	local run = t.run({
 		now = "2026-11-15T10:00:00Z",

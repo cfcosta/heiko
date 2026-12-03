@@ -53,5 +53,6 @@ t.screen_property("ask panel lays out cleanly and Decline emits an action across
 	app:take_tree_actions()
 	app:click("Decline")
 	local actions = app:take_tree_actions()
-	t.equal(#actions >= 1, true, "clicking Decline emits a tree action")
+	t.equal(#actions, 1, "clicking Decline emits one tree action")
+	t.equal(actions[1].action, "luau/plugin/decline", "Decline emits the decline action")
 end, { cases = 15 })

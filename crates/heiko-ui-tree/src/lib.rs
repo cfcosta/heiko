@@ -949,6 +949,16 @@ impl<'a> Draw<'a> {
                 } else {
                     rest.child(row.children(drawn))
                 };
+                let rest = if leading_square {
+                    heiko_ui_kit::probe::attach(
+                        rest,
+                        format!("{path}:row-rest"),
+                        "row-rest",
+                        "",
+                    )
+                } else {
+                    rest
+                };
                 div()
                     .w_full()
                     .min_w(rems(0.))
@@ -1763,7 +1773,7 @@ impl<'a> Draw<'a> {
                         args: args.clone(),
                     })
                 });
-                match click {
+                let sq = match click {
                     Some(click) => square
                         .id(SharedString::from(format!("{path}:square")))
                         .debug_selector(selector("square", label))
@@ -1771,7 +1781,14 @@ impl<'a> Draw<'a> {
                         .on_click(click)
                         .into_any_element(),
                     None => square.into_any_element(),
-                }
+                };
+                heiko_ui_kit::probe::attach(
+                    div().flex_shrink_0().child(sq),
+                    format!("square:{label}"),
+                    "square",
+                    label.clone(),
+                )
+                .into_any_element()
             }
             Node::Step {
                 label,

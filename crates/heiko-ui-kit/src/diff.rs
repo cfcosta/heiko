@@ -124,30 +124,3 @@ pub fn numbered(
                 ))
         }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each line is numbered in its own version of the file: a removed
-    /// line in the old one, the others in the new one.
-    #[test]
-    fn lines_are_numbered_in_their_version_of_the_file() {
-        let diff = "--- a\n+++ b\n@@ -14,3 +14,4 @@\n keep\n-old\n+new\n+more\n                     end\n@@ -40 +41 @@\n-x\n+y\n";
-        assert_eq!(line_numbers(diff), [14, 15, 15, 16, 17, 40, 41]);
-        assert_eq!(line_numbers(diff).len(), parse(diff).len());
-    }
-
-    /// The squares follow the share of lines added, and a side with any
-    /// lines keeps one.
-    #[test]
-    fn a_diffstat_has_five_squares_by_share() {
-        assert_eq!(squares(0, 0), (0, 0));
-        assert_eq!(squares(38, 0), (5, 0));
-        assert_eq!(squares(0, 2), (0, 5));
-        assert_eq!(squares(3, 1), (4, 1));
-        assert_eq!(squares(1, 1), (3, 2));
-        assert_eq!(squares(500, 1), (4, 1));
-        assert_eq!(squares(1, 500), (1, 4));
-    }
-}

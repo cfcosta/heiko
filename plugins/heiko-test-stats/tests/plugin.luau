@@ -44,4 +44,34 @@ t.case("ignores non-exec_command tools and caps retained stats", function()
 		text = "10 tests run: 10 passed",
 	})
 	t.equal(run:view(), {})
+
+	-- Duplicate call id updates in place without duplicating entries, and
+	-- retaining more than 256 calls evicts the oldest entries FIFO.
+	for i = 1, 260 do
+		run:after_tool_result({
+			id = "c" .. i,
+			name = "exec_command",
+			args = {},
+			ok = true,
+			text = string.format("Summary [0.1s] %d tests run: %d passed, 0 skipped", i, i),
+		})
+	end
+	run:after_tool_result({
+		id = "c260",
+		name = "exec_command",
+		args = {},
+		ok = false,
+		text = "Summary [0.1s] 10 tests run: 7 passed, 0 skipped",
+	})
+	local calls = run:view().calls
+	local count = 0
+	for _ in pairs(calls) do
+		count += 1
+	end
+	t.equal(count, 256, "caps retained stats at 256")
+	t.equal(calls.c1, nil, "oldest entry evicted")
+	t.equal(calls.c4, nil, "4th oldest entry evicted")
+	t.equal(calls.c5 ~= nil, true, "5th entry retained")
+	t.equal(calls.c260.stat.state, "7 / 10", "duplicate call id updated in place")
+	t.equal(calls.c260.stat.tone, "bad")
 end)
