@@ -1,10 +1,9 @@
-//! Embeds the brand marks in `assets/brand/` when they are there.
+//! Embeds the brand marks in `assets/brand/` when they are present.
 //!
-//! OpenAI's ChatGPT mark, Google's mark, and GitHub's mark are their owners'
-//! artwork: heiko does not ship or redraw them. Dropping the approved files in
-//! as `assets/brand/chatgpt-mark.svg`, `assets/brand/google-mark.svg`, and
-//! `assets/brand/github-mark.svg` puts them on the onboarding buttons and
-//! tiles; without them, a neutral placeholder stands in.
+//! `assets/brand/chatgpt-mark.svg`, `assets/brand/google-mark.svg`, and
+//! `assets/brand/github-mark.svg` are embedded into `brand.rs` for onboarding
+//! tiles; if any file is absent, `Brand::svg` is `None` and a fallback icon
+//! stands in.
 
 use std::{env, fs, path::Path};
 

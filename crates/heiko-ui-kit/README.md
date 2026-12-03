@@ -430,9 +430,9 @@ highlighting covers Bash, Go, JavaScript, JSON, Luau, Nix, Python, Rust,
 TOML, TSX and TypeScript; the Luau highlight query is in
 `queries/luau.scm`.
 
-`build.rs` embeds OpenAI's, Google's and GitHub's marks when their
-approved files are in `assets/brand/`. heiko does not ship them. Without
-them, `Brand::svg` is `None` and a neutral placeholder stands in.
+`build.rs` embeds the monochrome brand marks in `assets/brand/`
+(`chatgpt-mark.svg`, `google-mark.svg`, `github-mark.svg`). If any file
+is absent, `Brand::svg` is `None` and a fallback icon stands in.
 
 ## Testing
 

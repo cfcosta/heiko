@@ -32,7 +32,7 @@ use gpui::{
 };
 
 use crate::{
-    assets::Icon,
+    assets::{Brand, Icon},
     input::TextInput,
     prose::prose,
     theme::{
@@ -203,6 +203,15 @@ pub fn icon(icon: Icon, size: IconSize, color: Hsla) -> Svg {
     svg()
         .path(icon.path())
         .size(rems((size.0) / 16.))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+/// A third-party brand mark at `size` px, tinted with `color`.
+pub fn brand_icon(brand: Brand, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(brand.path())
+        .size(rems(size / 16.))
         .flex_shrink_0()
         .text_color(color)
 }

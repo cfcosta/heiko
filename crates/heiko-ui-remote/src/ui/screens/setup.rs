@@ -27,7 +27,7 @@ use gpui::{
 use heiko_ui_plugin::points::{LinkState, SetupAt, SetupView};
 
 use crate::{
-    assets::Icon,
+    assets::{Brand, Icon},
     motion::{Frame, Link, Scene, SetupMotion, entrance},
     setup::{CloneState, SetupStep, Stage},
     theme::{Design as _, IconSize, Theme, Type, sp, weight},
@@ -36,6 +36,7 @@ use crate::{
         Material as _,
         SquareStyle,
         State,
+        brand_icon,
         checkbox,
         icon,
         icon_button,
@@ -342,10 +343,10 @@ fn heiko_block(side: f32, t: &Theme) -> Div {
 }
 
 /// A service in a diagram: an outlined square `side` px wide, dashed
-/// while heiko is not connected to it, holding `label` when it has one.
+/// while heiko is not connected to it, holding `content` when it has one.
 fn service_square(
     side: f32,
-    label: Option<&'static str>,
+    content: Option<AnyElement>,
     dashed: bool,
     t: &Theme,
 ) -> Div {
@@ -359,7 +360,28 @@ fn service_square(
         .border_1()
         .border_color(t.rule)
         .when(dashed, |square| square.border_dashed())
-        .children(label.map(|label| mono(label, Type::LEAD, t.rule)))
+        .children(content)
+}
+
+/// The glyph inside a service square: the brand's embedded SVG when one
+/// exists for `service` or `plugin`, otherwise a neutral plug icon.
+fn service_glyph(
+    service: &str,
+    plugin: &str,
+    side: f32,
+    t: &Theme,
+) -> AnyElement {
+    let brand = Brand::named(service)
+        .or_else(|| Brand::named(plugin))
+        .filter(|brand| brand.svg().is_some());
+    match brand {
+        Some(brand) => {
+            brand_icon(brand, side * 0.44, t.text).into_any_element()
+        }
+        None => {
+            icon(Icon::Plug, IconSize(side * 0.4), t.dim).into_any_element()
+        }
+    }
 }
 
 /// A 1 px line across, in `color`; dashed while not connected.
@@ -404,9 +426,24 @@ fn welcome_picture(t: &Theme) -> Div {
         .child(line(SIDE, 190., 102., 1.))
         .child(line(160. + BLOCK, 190., 102., 1.))
         .child(at(160., 140.).child(heiko_block(BLOCK, t)))
-        .child(at(181., 0.).child(service_square(SIDE, Some("3"), false, t)))
-        .child(at(0., 161.).child(service_square(SIDE, Some("2"), false, t)))
-        .child(at(362., 161.).child(service_square(SIDE, Some("1"), false, t)))
+        .child(at(181., 0.).child(service_square(
+            SIDE,
+            Some(mono("3", Type::LEAD, t.rule).into_any_element()),
+            false,
+            t,
+        )))
+        .child(at(0., 161.).child(service_square(
+            SIDE,
+            Some(mono("2", Type::LEAD, t.rule).into_any_element()),
+            false,
+            t,
+        )))
+        .child(at(362., 161.).child(service_square(
+            SIDE,
+            Some(mono("1", Type::LEAD, t.rule).into_any_element()),
+            false,
+            t,
+        )))
         .child(at(251., 21.).child(mono("repositories", Type::CAPTION, t.dim)))
         .child(name(29., 229., "forge", t.dim))
         .child(name(391., 229., "your plan", t.dim))
@@ -424,6 +461,7 @@ fn link_picture(
     link: Option<Link>,
     words: Words,
     service: impl Into<SharedString>,
+    plugin: &str,
     compact: bool,
     t: &Theme,
 ) -> Div {
@@ -471,6 +509,7 @@ fn link_picture(
             .justify_center()
             .child(mono(text, Type::CAPTION, color))
     };
+    let service: SharedString = service.into();
     div()
         .flex()
         .flex_col()
@@ -496,7 +535,7 @@ fn link_picture(
                 )
                 .child(service_square(
                     block,
-                    None,
+                    Some(service_glyph(&service, plugin, block, t)),
                     link.is_some_and(|link| link != Link::Connected),
                     t,
                 )),
@@ -506,7 +545,7 @@ fn link_picture(
                 .flex()
                 .justify_between()
                 .child(name("heiko".into(), t.text))
-                .child(name(service.into(), t.text)),
+                .child(name(service, t.text)),
         )
 }
 
@@ -523,7 +562,7 @@ fn picture(
     match step {
         SetupStep::Welcome => (!compact).then(|| welcome_picture(t)),
         SetupStep::Repos | SetupStep::Ready => None,
-        SetupStep::Plugin { .. } => {
+        SetupStep::Plugin { plugin, .. } => {
             let view = view?;
             match &view.link {
                 // The provider's sign-in.
@@ -534,6 +573,7 @@ fn picture(
                         link.below.clone().map(SharedString::from),
                     ),
                     view.title.clone(),
+                    plugin,
                     compact,
                     t,
                 )),
@@ -542,6 +582,7 @@ fn picture(
                         None,
                         (None, None),
                         view.title.clone(),
+                        plugin,
                         compact,
                         t,
                     ))

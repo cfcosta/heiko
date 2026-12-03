@@ -300,10 +300,8 @@ mod brand {
 }
 
 /// Another company's mark, shown where heiko signs in to it. The files are
-/// their owners' approved artwork, dropped into `assets/brand/` and
-/// embedded at build time (see `build.rs`); heiko never draws its own
-/// version. Without the file, [`Brand::svg`] is `None` and a neutral
-/// placeholder stands in.
+/// monochrome SVGs in `assets/brand/` embedded at build time (see `build.rs`).
+/// Without a file, [`Brand::svg`] is `None` and a fallback icon stands in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Brand {
     ChatGpt,
@@ -313,6 +311,17 @@ pub enum Brand {
 
 impl Brand {
     const ALL: [Self; 3] = [Self::ChatGpt, Self::Google, Self::GitHub];
+
+    /// Looks up a brand mark by service title or plugin name
+    /// (case-insensitive).
+    pub fn named(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "chatgpt" | "openai" | "heiko-chatgpt" => Some(Self::ChatGpt),
+            "google" | "gemini" | "heiko-google" => Some(Self::Google),
+            "github" | "heiko-github" => Some(Self::GitHub),
+            _ => None,
+        }
+    }
 
     pub fn path(self) -> &'static str {
         match self {
@@ -428,10 +437,27 @@ mod tests {
     }
 
     #[test]
-    fn brand_marks_are_served_only_when_present() {
+    fn brand_marks_are_embedded_and_served() {
         for mark in Brand::ALL {
-            let served = Assets.load(mark.path()).unwrap();
-            assert_eq!(served.is_some(), mark.svg().is_some(), "{mark:?}");
+            let bytes = Assets.load(mark.path()).unwrap().expect("brand mark");
+            assert_eq!(Some(bytes.as_ref()), mark.svg(), "{mark:?}");
+            let svg = std::str::from_utf8(&bytes).unwrap();
+            assert!(svg.starts_with("<svg"), "{mark:?}");
+            let listed = Assets.list("brand/").unwrap();
+            assert!(listed.contains(&mark.path().into()), "{mark:?}");
         }
+    }
+
+    #[test]
+    fn brand_named_matches_service_titles() {
+        assert_eq!(Brand::named("GitHub"), Some(Brand::GitHub));
+        assert_eq!(Brand::named("heiko-github"), Some(Brand::GitHub));
+        assert_eq!(Brand::named("ChatGPT"), Some(Brand::ChatGpt));
+        assert_eq!(Brand::named("OpenAI"), Some(Brand::ChatGpt));
+        assert_eq!(Brand::named("heiko-chatgpt"), Some(Brand::ChatGpt));
+        assert_eq!(Brand::named("Google"), Some(Brand::Google));
+        assert_eq!(Brand::named("Gemini"), Some(Brand::Google));
+        assert_eq!(Brand::named("heiko-google"), Some(Brand::Google));
+        assert_eq!(Brand::named("Memories"), None);
     }
 }

@@ -964,7 +964,7 @@ impl Workspace {
             switcher_open: false,
             repo_word_open: false,
             repo_row_menu: None,
-            adding_to: AddTo::Own,
+            adding_to: AddTo::New(String::new()),
             project_name,
             all_runs: HashSet::new(),
             folded: HashSet::new(),

@@ -761,3 +761,29 @@ fn skipping_first_provider_offers_second_when_signed_out(
     });
     assert_eq!(route(&workspace, &mut cx), Route::Setup(BEFORE_STEP));
 }
+
+/// Completing the forge sign-in step during first-run onboarding opens the
+/// New project screen (with the project name input above repositories)
+/// rather than the plain Pick repositories screen.
+#[gpui::test]
+fn forge_sign_in_opens_new_project_screen(cx: &mut TestAppContext) {
+    let (workspace, mut cx, _events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        let mut catalog = ws.catalog().clone();
+        catalog.pull_requests = true;
+        catalog.plugin_data.insert(
+            BEFORE.into(),
+            PluginValue::from_json(serde_json::json!(true)),
+        );
+        ws.set_catalog(catalog, cx);
+        ws.set_setup(Setup::default(), cx);
+        ws.start_setup(BEFORE_STEP, cx);
+        ws.plugin_setup_step_done(BEFORE, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(SetupStep::Repos));
+    assert!(
+        cx.debug_bounds("project-name").is_some(),
+        "New project name input should be visible after forge sign-in"
+    );
+}

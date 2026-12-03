@@ -21,6 +21,8 @@ impl Workspace {
     /// is done.
     pub fn start_setup(&mut self, step: SetupStep, cx: &mut Context<Self>) {
         self.back_stack.clear();
+        self.project_name.update(cx, |input, cx| input.clear(cx));
+        self.adding_to = AddTo::New(String::new());
         self.route = Route::Setup(step);
         self.entered(cx);
     }
