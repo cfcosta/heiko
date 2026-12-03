@@ -125,11 +125,13 @@ impl Workspace {
         images: Vec<heiko_ai::message::ImageContent>,
         cx: &mut Context<Self>,
     ) {
-        let repo = self.selected_repo().unwrap_or_default().to_owned();
+        let Some(project) = self.selected_project().cloned() else {
+            return;
+        };
         let issue = self.start_issue();
-        // A run on an issue there already is a chat of its own, which
-        // the host records the issue on.
-        if let Some(main) = self.fresh_main(&repo).filter(|_| issue.is_none())
+        if let Some(repo) = self.selected_repo().map(str::to_owned)
+            && let Some(main) =
+                self.fresh_main(&repo).filter(|_| issue.is_none())
         {
             // The model picked for the new run.
             self.run_models
@@ -138,14 +140,10 @@ impl Workspace {
             self.say_with(&main, text, images, cx);
             return;
         }
-        let Some(project) = self.selected_project().cloned() else {
-            return;
-        };
         cx.emit(WorkspaceEvent::NewRun {
             prompt: text,
             model: self.next_model.clone(),
             project,
-            repo,
             images,
             issue,
         });

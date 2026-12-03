@@ -56,7 +56,6 @@ pub use types::{
     Origin,
     Picture,
     PluginNote,
-    RepoAsk,
     RepoLanding,
     RunStatus,
     RunUpdate,
@@ -143,11 +142,6 @@ pub struct RunView {
     /// on.
     #[serde(default)]
     pub forecast: Option<crate::attention::Forecast>,
-    /// What the run asks the person before it works in another
-    /// repository of its project (ADR 0075), until they answer or its
-    /// turn ends.
-    #[serde(default)]
-    pub repo_ask: Option<RepoAsk>,
     /// A run that works in several repositories: where it stands in
     /// each as far as landing goes, in the order of [`Self::repos`].
     /// Empty for a run of one repository.

@@ -319,7 +319,7 @@ impl Todo {
     }
 
     /// The person starts a chat in `repo`, of the issues' project.
-    fn start_in(&mut self, repo: &str) {
+    fn start_in(&mut self, _repo: &str) {
         self.next += 1;
         let mark = format!("«chat {}»", self.next);
         let device = &mut self.net.computer;
@@ -335,7 +335,6 @@ impl Todo {
                 prompt: asked,
                 model,
                 project,
-                repo: repo.into(),
                 images: Vec::new(),
                 issue: None,
             })

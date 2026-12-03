@@ -416,14 +416,10 @@ fn end(
             vec![stopped, landing]
         }
     };
-    // A run's ask stands right under its row (`.ask`), the cards it
-    // ends on apart from the feed.
-    let ask = super::landing::repository_ask(ws, run, hang, compact, t, cx);
-    let asks = ask.is_some();
-    let cards: Vec<Div> =
-        ask.into_iter()
-            .chain(super::queue::cards(ws, run, hang, t, cx))
-            .chain(ended.into_iter().flatten())
+    let asks = false;
+    let cards: Vec<Div> = super::queue::cards(ws, run, hang, t, cx)
+        .into_iter()
+        .chain(ended.into_iter().flatten())
             .chain(Some(run).filter(|run| !run.status.is_live()).and_then(
                 |run| super::ending::pull_request_card(ws, run, hang, t, cx),
             ))
@@ -1272,27 +1268,6 @@ fn tool(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     use heiko_ui_plugin::points;
-    // The run's ask to work in another repository (ADR 0075) is an ask,
-    // not a call to stop: its card under it has the answers while it
-    // waits, and the row keeps the question once it was answered.
-    if card.tool == heiko_ui_plugin::ENTER_REPOSITORY {
-        let waits = run.repo_ask.is_some()
-            && matches!(card.state, ToolState::Running);
-        let question = card.data.args["reason"]
-            .as_str()
-            .filter(|_| !waits)
-            .unwrap_or_default()
-            .to_owned();
-        let mark = if waits {
-            status_icon(State::Asks, t)
-        } else {
-            super::status_icon_in(State::Asks, t.dim)
-        };
-        // What the person answered, at its end, once the host says.
-        let answer = repository_answer(card).map(said);
-        return feed_row(mark, "ask", question, false, answer, t)
-            .into_any_element();
-    }
     let hang = hang(compact);
     let dropped = card.dropped.is_some();
     let card_origin = crate::plugins::Origin {

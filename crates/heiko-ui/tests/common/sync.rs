@@ -1002,7 +1002,7 @@ impl Net {
         &mut self,
         who: Who,
         id: &ProjectId,
-        repo: &str,
+        _repo: &str,
         text: String,
     ) {
         let device = self.device(who);
@@ -1010,7 +1010,6 @@ impl Net {
             .workspace
             .update_in(&mut device.cx, |ws, window, cx| {
                 ws.new_run_in(id, window, cx);
-                ws.choose_new_run_repo(repo, cx);
                 ws.submit_prompt(text, cx);
             });
         device.cx.run_until_parked();

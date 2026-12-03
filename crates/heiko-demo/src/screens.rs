@@ -47,9 +47,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("inbox-server", |ws, _, cx| inbox_item_titled(ws, "MCP servers", cx)),
     ("inbox-done", |ws, _, cx| {
         ws.open_inbox(false, cx);
-        // Done lists the newest first: the landing, then the answer.
         ws.land_everywhere(&RunId(Arc::from("rotation-jitter")), cx);
-        ws.answer_repository_ask(&RunId(Arc::from("plugin-docs")), true, cx);
         ws.show_inbox_tab(true, cx);
         ws.toggle_switcher(cx);
     }),

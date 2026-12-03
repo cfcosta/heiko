@@ -49,7 +49,6 @@ use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
-    ENTER_REPOSITORY,
     RunKind,
     TurnHooks,
     registry::HostFuture,
@@ -74,6 +73,8 @@ use heiko_vcs_host::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
+
+const ENTER_REPOSITORY: &str = "enter_repository";
 use serde_json::json;
 
 use crate::common;

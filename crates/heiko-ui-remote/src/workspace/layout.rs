@@ -470,7 +470,6 @@ impl Workspace {
             && run.ending.is_none()
             && ui::landing::target(self, run).is_some();
         self.landings.contains_key(&run.id)
-            || run.repo_ask.is_some()
             || !self.moves_at(run).is_empty()
             || several
             || matches!(run.ending, Some(Ending::Landed { .. }))
@@ -909,40 +908,6 @@ impl Workspace {
                     .into_any_element(),
             ));
         }
-        if let Some(repo) = self.selected_repo().map(str::to_owned) {
-            // A run starts from its repository's trunk.
-            let branch = self
-                .repo_named(&repo)
-                .trunk
-                .clone()
-                .unwrap_or_else(|| "main".to_owned());
-            parts.push(ui::Phrase::Said("in".into()));
-            // The repository the run starts in: the word lists the open
-            // project's.
-            parts.push(ui::Phrase::Word(
-                div()
-                    .id("home-repo")
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .child(ui::word(repo.clone(), t))
-                    .on_click(cx.listener(|ws, _, _, cx| {
-                        ws.repo_word_open = !ws.repo_word_open;
-                        cx.notify();
-                    }))
-                    .when(self.repo_word_open, |word| {
-                        word.child(self.repo_word_menu(&repo, t, cx))
-                    })
-                    .into_any_element(),
-            ));
-            parts.push(ui::Phrase::Said("from".into()));
-            parts.push(ui::Phrase::Word(
-                div()
-                    .debug_selector(|| "new-run-branch".to_owned())
-                    .flex_shrink_0()
-                    .child(ui::word(branch, t))
-                    .into_any_element(),
-            ));
-        }
         parts.extend(self.sentence(PickerTarget::Next, t, cx));
         parts
     }
@@ -1055,64 +1020,6 @@ impl Workspace {
                 )
                 .child(ui::feed_card(false, ui::Hang::Flush, t).children(rows)),
         )
-    }
-
-    /// The open project's repositories, under the sentence's word for
-    /// the one a new run starts in: choosing one names it there.
-    fn repo_word_menu(
-        &self,
-        chosen: &str,
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let repos = self
-            .selected_project()
-            .map(|project| self.catalog.repos_of(project))
-            .unwrap_or_default();
-        let rows = repos
-            .into_iter()
-            .map(|repo| {
-                let name = repo.name.clone();
-                div()
-                    .id(gpui::SharedString::from(format!("new-run-in-{name}")))
-                    .cursor_pointer()
-                    .child(ui::menu_row(
-                        Some(
-                            ui::icon(
-                                crate::assets::Icon::Branch,
-                                crate::theme::IconSize::BASE,
-                                t.text_soft,
-                            )
-                            .into_any_element(),
-                        ),
-                        name.clone(),
-                        None,
-                        name == chosen,
-                        t,
-                    ))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        cx.stop_propagation();
-                        ws.repo_word_open = false;
-                        ws.choose_new_run_repo(&name, cx)
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let menu = div()
-            .id("new-run-repositories")
-            .child(ui::switcher_menu(rows, t))
-            .occlude()
-            .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
-                ws.repo_word_open = false;
-                cx.notify();
-            }));
-        gpui::deferred(
-            gpui::anchored()
-                .anchor(gpui::Anchor::TopLeft)
-                .snap_to_window_with_margin(gpui::px(8.))
-                .child(menu),
-        )
-        .with_priority(1)
     }
 
     /// A new run's composer (`.composer.new`): what to do, large; then

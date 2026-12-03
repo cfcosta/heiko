@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use hegel::{TestCase, generators as gs};
 
 use crate::{
-    EnteredRecord,
     HostRecord,
     IssueRecord,
     Place,
@@ -113,8 +112,10 @@ fn the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one() {
         })
         .unwrap()
     };
-    let entered = serde_json::to_string(&EnteredRecord {
-        entered: RepoId("r-2".into()),
+    let later = serde_json::to_string(&HostRecord {
+        project: ProjectId("p-1".into()),
+        repos: vec![RepoId("r-1".into()), RepoId("r-2".into())],
+        ..HostRecord::default()
     })
     .unwrap();
     assert_eq!(named("is-1"), r#"{"issue":"is-1"}"#);
@@ -128,7 +129,7 @@ fn the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one() {
     // None named.
     assert_eq!(of(&[&start(None)]).unwrap().issue, None);
     // Named after the start, and before it.
-    let after = of(&[&start(None), &named("is-1"), &entered]).unwrap();
+    let after = of(&[&start(None), &named("is-1"), &later]).unwrap();
     assert_eq!(after.issue.as_deref(), Some("is-1"));
     assert_eq!(after.repos, [RepoId("r-1".into()), RepoId("r-2".into())]);
     let before = of(&[&named("is-1"), &start(None)]).unwrap();
@@ -143,7 +144,6 @@ fn the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one() {
     // An issue alone is no start.
     assert_eq!(of(&[&named("is-1")]), None);
     assert_eq!(IssueRecord::of(&start(Some("is-1"))), None);
-    assert_eq!(IssueRecord::of(&entered), None);
 }
 
 /// The names a generated project's repositories and requests take: more
@@ -154,95 +154,37 @@ fn draw_name(tc: &TestCase) -> &'static str {
     tc.draw(gs::sampled_from(NAMES.to_vec()))
 }
 
-/// A run's repositories from a home and up to five others, whose names
-/// may repeat each other's and the home's, with the workspace of the
-/// home at `/ws/home`.
-fn draw_repos(tc: &TestCase) -> (RunRepos, &'static str, Vec<&'static str>) {
-    let home = draw_name(tc);
-    let others: Vec<&str> =
+/// A run's mounted repositories from 0 to 5 names, which may repeat.
+fn draw_repos(tc: &TestCase) -> (RunRepos, Vec<&'static str>) {
+    let raw: Vec<&str> =
         tc.draw(gs::vecs(gs::sampled_from(NAMES.to_vec())).max_size(5));
-    let repos = RunRepos::new(
-        repo_ctx("project", home),
-        PathBuf::from("/ws/home"),
-        others.iter().map(|name| repo_ctx("project", name)),
-    );
-    (repos, home, others)
+    let repos = RunRepos::mounted(raw.iter().map(|name| {
+        (repo_ctx("project", name), PathBuf::from(format!("/ws/{name}")))
+    }));
+    (repos, raw)
 }
 
-/// Whatever the project's repositories are named and whatever is
-/// allowed, in any order: their names are distinct and stay the ones
-/// given, the home is first and the run works in it, in the workspace
-/// it started in; allowing one of the project's says so and shows,
-/// allowing one it does not have says no and changes nothing; and the
-/// ones the run works in are those allowed, in the project's order.
+/// Mounted repositories keep distinct names in insertion order.
 #[hegel::test(test_cases = 300)]
-fn a_runs_repositories_keep_their_laws_whatever_is_allowed(tc: TestCase) {
-    let (repos, home, others) = draw_repos(&tc);
-    let mut names = vec![home];
-    for name in others {
-        if !names.contains(&name) {
-            names.push(name);
+fn mounted_repositories_keep_distinct_order(tc: TestCase) {
+    let (repos, raw) = draw_repos(&tc);
+    let mut expected = Vec::new();
+    for name in raw {
+        if !expected.contains(&name) {
+            expected.push(name);
         }
     }
-    let named = |repos: &RunRepos| -> Vec<String> {
-        repos.all().into_iter().map(|repo| repo.repo.name).collect()
-    };
-    assert_eq!(named(&repos), names);
-
-    // The model: where the run works in each other repository.
-    let mut works: Vec<Option<PathBuf>> = vec![None; names.len()];
-    works[0] = Some(PathBuf::from("/ws/home"));
-    let count = tc.draw(gs::integers::<usize>().max_value(8));
-    for step in 0..count {
-        let name = draw_name(&tc);
-        let dir = PathBuf::from(format!("/ws/{name}/{step}"));
-        let before = repos.all();
-        let allowed = repos.allow(name, dir.clone());
-        match names.iter().position(|known| *known == name) {
-            // The home stays where it is.
-            Some(0) => {
-                assert!(allowed);
-                assert_eq!(repos.all(), before);
-            }
-            Some(at) => {
-                assert!(allowed);
-                works[at] = Some(dir);
-            }
-            None => {
-                tc.event("unknown");
-                assert!(!allowed);
-                assert_eq!(repos.all(), before);
-            }
-        }
-        let all = repos.all();
-        assert_eq!(named(&repos), names);
-        assert_eq!(
-            all.iter().map(|repo| repo.dir.clone()).collect::<Vec<_>>(),
-            works
-        );
-        let allowed = repos.allowed();
-        assert_eq!(allowed[0], all[0]);
-        assert_eq!(
-            allowed,
-            all.into_iter()
-                .filter(|repo| repo.dir.is_some())
-                .collect::<Vec<_>>()
-        );
-    }
+    let named: Vec<String> =
+        repos.all().into_iter().map(|repo| repo.repo.name).collect();
+    assert_eq!(named, expected);
 }
 
-/// `place` agrees with `get`: `@<name>/<path>` is the path in the
-/// run's workspace there when `<name>` is another repository of the
-/// project the run works in, refused when it is one it does not, and
-/// the home's when `<name>` is the home or no repository of the
-/// project. A path with no `@` is the home's.
+/// `place` agrees with `get`: `@<name>/<path>` resolves into the
+/// mounted repository when `<name>` is mounted, and `Place::Home`
+/// otherwise. A path with no `@` is `Place::Home`.
 #[hegel::test(test_cases = 300)]
 fn place_agrees_with_get(tc: TestCase) {
-    let (repos, home, _) = draw_repos(&tc);
-    for name in tc.draw(gs::vecs(gs::sampled_from(NAMES.to_vec())).max_size(3))
-    {
-        repos.allow(name, PathBuf::from(format!("/ws/{name}")));
-    }
+    let (repos, _) = draw_repos(&tc);
     let name = draw_name(&tc);
     let path = tc.draw(gs::sampled_from(vec![
         "",
@@ -258,37 +200,10 @@ fn place_agrees_with_get(tc: TestCase) {
         format!("@{name}/{path}")
     };
     let expected = match repos.get(name) {
-        Some(repo) if name != home => match repo.dir {
-            Some(dir) => Place::In(name.to_owned(), dir.join(path)),
-            None => Place::Refused(name.to_owned()),
-        },
-        _ => Place::Home,
+        Some(repo) => Place::In(name.to_owned(), repo.dir.join(path)),
+        None => Place::Home,
     };
     assert_eq!(repos.place(&input), expected, "{input}");
     assert_eq!(repos.place(&input[1..]), Place::Home);
-    // Only a whole name counts: `@docs.md` is a file of the home.
     assert_eq!(repos.place(&format!("@{name}.md")), Place::Home);
-}
-
-/// Pinned: a path is refused in a repository the run does not work in,
-/// by its checkout, its workspaces and its folder, and nowhere else;
-/// one the run works in refuses nothing.
-#[test]
-fn a_path_is_refused_only_in_a_repository_the_run_was_not_allowed_into() {
-    let mut docs = repo_ctx("project", "docs");
-    docs.folder = Some("/home/me/docs".into());
-    let repos = RunRepos::new(
-        repo_ctx("project", "agent"),
-        "/tmp/heiko/agent/run".into(),
-        [docs],
-    );
-    let refused = |path: &str| repos.refused_at(std::path::Path::new(path));
-    for path in ["/tmp/docs/a", "/tmp/heiko/docs/run/a", "/home/me/docs"] {
-        assert_eq!(refused(path), Some("docs".to_owned()), "{path}");
-    }
-    for path in ["/tmp/agent/a", "/tmp/heiko/agent/run/a", "/tmp/docs.md", "/"] {
-        assert_eq!(refused(path), None, "{path}");
-    }
-    assert!(repos.allow("docs", "/tmp/heiko/docs/run".into()));
-    assert_eq!(refused("/tmp/heiko/docs/run/a"), None);
 }

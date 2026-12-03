@@ -172,21 +172,19 @@ pub(super) async fn stored_ending(
     Ok(landed(&landings, &links, &entered, listed).remove(run))
 }
 
-/// The repositories `run` was allowed into after its home, by id.
+/// The extra repositories `run` works in beside its first, by id.
 async fn entered_of(store: &Store, run: &str) -> anyhow::Result<Vec<String>> {
-    Ok(store
-        .plugin_entries(run, HOST_RECORD)
-        .await?
-        .iter()
-        .filter_map(|(_, body)| entered(body))
-        .collect())
-}
-
-/// The repository a [`HOST_RECORD`] body says its run entered, by id.
-fn entered(body: &str) -> Option<String> {
-    serde_json::from_str::<heiko_ui_plugin::EnteredRecord>(body)
-        .ok()
-        .map(|record| record.entered.0.to_string())
+    Ok(stored_start(store, run)
+        .await
+        .map(|start| {
+            start
+                .repos
+                .into_iter()
+                .skip(1)
+                .map(|id| id.0.to_string())
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Where `run` landed for good so far: for each landing, the
@@ -218,8 +216,16 @@ pub(super) async fn endings(
     let links = store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?;
     let mut entered_by: HashMap<String, Vec<String>> = HashMap::new();
     for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
-        if let Some(repo) = entered(&body) {
-            entered_by.entry(run).or_default().push(repo);
+        if let Ok(record) =
+            serde_json::from_str::<heiko_ui_plugin::HostRecord>(&body)
+        {
+            for id in record.repos.into_iter().skip(1) {
+                let entry = entered_by.entry(run.clone()).or_default();
+                let id = id.0.to_string();
+                if !entry.contains(&id) {
+                    entry.push(id);
+                }
+            }
         }
     }
     let mut endings = landed(&landings, &links, &entered_by, listed);

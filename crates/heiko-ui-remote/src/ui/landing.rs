@@ -15,7 +15,6 @@ use crate::{
         BtnKind,
         BtnSize,
         Hang,
-        ask_card,
         badge,
         btn,
         btn_with,
@@ -28,65 +27,6 @@ use crate::{
     view::{Origin, RepoLanding, RunView},
     workspace::{LandingState, Workspace},
 };
-
-/// What a run asks before it works in another repository of its
-/// project (ADR 0075): its question, then Allow and the answer that
-/// keeps it where it is. `stacked` puts the answers one under the
-/// other, as a phone does.
-pub fn repository_ask(
-    ws: &Workspace,
-    run: &RunView,
-    hang: Hang,
-    stacked: bool,
-    t: &Theme,
-    cx: &mut Context<Workspace>,
-) -> Option<Div> {
-    let ask = run.repo_ask.as_ref()?;
-    let size = if stacked {
-        BtnSize::Touch
-    } else {
-        BtnSize::Medium
-    };
-    let home = run
-        .repos
-        .first()
-        .and_then(|id| ws.catalog.repo_by_id(id))
-        .map(|repo| repo.name.clone());
-    let (allow_id, keep_id) = (run.id.clone(), run.id.clone());
-    let allow = div()
-        .id(SharedString::from(format!("allow-repo-{}", run.id)))
-        .child(btn(format!("Allow {}", ask.repo), BtnKind::Primary, size, t))
-        .on_click(cx.listener(move |ws, _, _, cx| {
-            ws.answer_repository_ask(&allow_id, true, cx)
-        }));
-    let keep = div()
-        .id(SharedString::from(format!("refuse-repo-{}", run.id)))
-        .child(btn(
-            match home {
-                Some(home) => format!("Keep to {home}"),
-                None => "Refuse".to_owned(),
-            },
-            BtnKind::Plain,
-            size,
-            t,
-        ))
-        .on_click(cx.listener(move |ws, _, _, cx| {
-            ws.answer_repository_ask(&keep_id, false, cx)
-        }));
-    // Its own words, or the plain question when it gave none.
-    let question = if ask.reason.is_empty() {
-        format!("Work in {} too?", ask.repo)
-    } else {
-        ask.reason.clone()
-    };
-    Some(ask_card(
-        question,
-        vec![allow.into_any_element(), keep.into_any_element()],
-        hang,
-        stacked,
-        t,
-    ))
-}
 
 /// What the one action that lands every repository left is called:
 /// "Land both" for two.

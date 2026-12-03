@@ -558,24 +558,15 @@ impl Workspace {
             },
             Request::Start {
                 project,
-                repo,
+                repo: _,
                 text,
             } => {
                 let project = heiko_ui_plugin::ProjectId(project);
-                // The repository named, when it is the project's; else
-                // the project's first.
-                let repos = self.catalog.repos_of(&project);
-                let home = repos
-                    .iter()
-                    .find(|listed| Some(&listed.name) == repo.as_ref())
-                    .or(repos.first())
-                    .map(|listed| listed.name.clone());
-                if let Some(repo) = home {
+                if self.catalog.is_listed_project(&project) {
                     cx.emit(WorkspaceEvent::NewRun {
                         prompt: text,
                         model: self.next_model.clone(),
                         project,
-                        repo,
                         images: Vec::new(),
                         issue: None,
                     });

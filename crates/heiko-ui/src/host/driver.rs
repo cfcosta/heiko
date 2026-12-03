@@ -532,14 +532,6 @@ pub(super) fn heiko_turn<F>(
 /// Answers what a plugin's host half asked of the conversations (ADR 0037).
 fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     match ask {
-        conversations::Ask::Enter { ask } => send_update(
-            out,
-            HostUpdate::RepositoryAsked {
-                run: ask.run,
-                repo: ask.repo,
-                reason: ask.reason,
-            },
-        ),
         conversations::Ask::MakeRepo { kind, name, done } => {
             let done = Answer::new(done);
             let failed = done.clone();
@@ -939,19 +931,19 @@ fn handle_workspace_event(
         WorkspaceEvent::NewRun {
             prompt,
             model,
-            project: _,
-            repo,
+            project,
             images,
             issue,
         } => {
             let job_prompt = Prompt::new(prompt).images(images.clone());
-            let (model, repo) = (model.clone(), repo.clone());
+            let (model, project) = (model.clone(), project.clone());
             let issue = issue.clone();
             start_on_host(
                 handler,
                 prompt,
                 async move |host| {
-                    host.start_on(job_prompt, &model, &repo, issue).await
+                    host.start_in_project(job_prompt, &model, &project, issue)
+                        .await
                 },
                 "Could not start the run",
                 out,
@@ -1481,38 +1473,6 @@ fn handle_workspace_event(
                             repo: failed_repo,
                             landing: Err(error),
                         },
-                    );
-                },
-            );
-        }
-        WorkspaceEvent::AnswerRepositoryAsk { run, allow } => {
-            let (job_run, run, failed_run) =
-                (run.clone(), run.clone(), run.clone());
-            let allow = *allow;
-            spawn_host_job(
-                handler,
-                out,
-                async move |host| {
-                    host.answer_repository_ask(&job_run, allow).await
-                },
-                move |entered, out| {
-                    send_update(
-                        out,
-                        HostUpdate::RepositoryAnswered { run, entered },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::RepositoryAnswered {
-                            run: failed_run,
-                            entered: None,
-                        },
-                    );
-                    send_alert(
-                        out,
-                        "Could not let the run into the repository",
-                        error,
                     );
                 },
             );

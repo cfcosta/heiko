@@ -344,20 +344,6 @@ pub fn history() -> Vec<RunView> {
                 );
                 view = play(view, s);
                 view.status = RunStatus::Running;
-                view.apply(&RunEvent::ToolStart {
-                    run: view.id.clone(),
-                    call_id: "enter".into(),
-                    tool: Arc::from(heiko_ui_plugin::ENTER_REPOSITORY),
-                    args: json!({
-                        "repository": "heiko-plugins",
-                        "reason": REPOSITORY_ASK,
-                    }),
-                    parent: None,
-                });
-                view.repo_ask = Some(heiko_ui_remote::view::RepoAsk {
-                    repo: "heiko-plugins".into(),
-                    reason: REPOSITORY_ASK.into(),
-                });
                 return view;
             }
             let Some(stop) = stop else {
@@ -1540,38 +1526,6 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                     body: body.clone(),
                 };
                 workspace.update(cx, |ws, cx| ws.apply(record, cx))
-            }
-            // The person's answer to a run that asked for another
-            // repository: it works there too, or stays where it is.
-            WorkspaceEvent::AnswerRepositoryAsk { run, allow } => {
-                let entered = workspace
-                    .read(cx)
-                    .run(run)
-                    .and_then(|view| view.repo_ask.as_ref())
-                    .filter(|_| *allow)
-                    .map(|ask| heiko_ui_plugin::RepoId(ask.repo.clone()));
-                let answered = HostUpdate::RepositoryAnswered {
-                    run: run.clone(),
-                    entered,
-                };
-                // Its call ends with the answer, as the host's does.
-                let mut output = ToolOutput::text(if *allow {
-                    "The person allowed it."
-                } else {
-                    "The person refused."
-                });
-                output.details = Some(json!({ "allowed": *allow }));
-                let ended = HostUpdate::Event(RunEvent::ToolEnd {
-                    run: run.clone(),
-                    call_id: "enter".into(),
-                    output: Arc::new(output),
-                    is_error: false,
-                    parent: None,
-                });
-                workspace.update(cx, |ws, cx| {
-                    ws.apply(answered, cx);
-                    ws.apply(ended, cx);
-                })
             }
             // Landing in one of a run's repositories: it lands.
             WorkspaceEvent::LandIn { run, repo, .. } => {

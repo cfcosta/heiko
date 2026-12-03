@@ -25,7 +25,6 @@ mod remote_window;
 mod project_actions;
 mod repo_model;
 mod repositories;
-mod run_repositories;
 mod setup_steps;
 mod shell;
 mod sidebar;

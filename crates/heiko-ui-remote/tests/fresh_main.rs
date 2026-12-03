@@ -91,8 +91,8 @@ fn a_new_run_on_a_main_talked_to_forks_it(cx: &mut TestAppContext) {
     });
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkspaceEvent::NewRun { repo, prompt, .. })
-            if repo == REPO && prompt == "a side task"
+        Some(WorkspaceEvent::NewRun { prompt, .. })
+            if prompt == "a side task"
     ));
 }
 

@@ -79,7 +79,6 @@ impl Workspace {
                 self.emit_open_projects(cx);
             }
             if self.project.as_ref() != Some(&project) {
-                self.new_run_repo = None;
                 self.new_run_issue = None;
             }
             self.project = Some(project);

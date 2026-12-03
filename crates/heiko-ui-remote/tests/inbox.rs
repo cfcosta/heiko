@@ -375,12 +375,6 @@ fn view_of(project: &str, name: &str, stands: Stands) -> RunView {
         Stands::Cancelled => RunStatus::Finished(StopReason::Cancelled),
         _ => RunStatus::Finished(StopReason::Stop),
     };
-    if stands == Stands::Asking {
-        view.repo_ask = Some(heiko_ui_remote::view::RepoAsk {
-            repo: "alpha-two".into(),
-            reason: "Work there too?".into(),
-        });
-    }
     if stands == Stands::Ready {
         view.forecast = Some(Forecast {
             changes: 2,
@@ -518,16 +512,6 @@ fn serve(world: &mut World, computer: &mut Device, phone: Option<&mut Device>) {
         let mut heard = !views.is_empty();
         for (from_phone, event) in asked {
             let update = match event {
-                WorkspaceEvent::AnswerRepositoryAsk { run, allow } => {
-                    if let Some((at, Stands::Asking)) = world.stands(&run.0) {
-                        world.runs[at].2 = Stands::Working;
-                    }
-                    Some(HostUpdate::RepositoryAnswered {
-                        run,
-                        entered: allow
-                            .then(|| heiko_ui_plugin::RepoId("alpha-two".into())),
-                    })
-                }
                 WorkspaceEvent::Land { run } => {
                     if let Some((at, Stands::Ready)) = world.stands(&run.0) {
                         world.runs[at].2 = Stands::Landed;
@@ -793,15 +777,6 @@ fn act(
             let run = item.run.as_ref().map(|(run, _)| run.clone());
             let kind = item.id.split(':').next().unwrap_or_default().to_owned();
             let answered = match kind.as_str() {
-                "ask" => {
-                    let allow = tc.draw(gs::booleans());
-                    let run = run.unwrap();
-                    let device = at(on_phone, computer, phone);
-                    device.ws.update(&mut device.cx, |ws, cx| {
-                        ws.answer_repository_ask(&run, allow, cx)
-                    });
-                    true
-                }
                 "land" => {
                     let run = run.unwrap();
                     let device = at(on_phone, computer, phone);
@@ -869,38 +844,9 @@ fn act(
             world.left.insert(item.id);
             world.done[slot] += 1;
         }
-        // A run at work asks.
-        5 => {
-            let working: Vec<String> = world
-                .runs
-                .iter()
-                .filter(|(of, _, stands)| {
-                    of == project && *stands == Stands::Working
-                })
-                .map(|(_, name, _)| name.clone())
-                .collect();
-            if working.is_empty() {
-                return;
-            }
-            let name = working
-                [tc.draw(gs::integers::<usize>().max_value(working.len() - 1))]
-            .clone();
-            let (at, _) = world.stands(&name).unwrap();
-            world.runs[at].2 = Stands::Asking;
-            computer.ws.update(&mut computer.cx, |ws, cx| {
-                ws.apply(
-                    HostUpdate::RepositoryAsked {
-                        run: run_id(&name),
-                        repo: "alpha-two".into(),
-                        reason: "Work there too?".into(),
-                    },
-                    cx,
-                )
-            });
-        }
         // About the screen: another project, a tab, a row, up and
         // down, and into an item and back.
-        6 => {
+        5 | 6 => {
             let done = tc.draw(gs::booleans());
             let by = tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
             let device = at(on_phone, computer, phone);
@@ -982,42 +928,6 @@ fn base() -> World {
             .collect(),
         ..World::default()
     }
-}
-
-/// A run that asks and that a plugin also holds is there once, as its
-/// question; answered, it is there as what the plugin holds it for.
-#[gpui::test]
-fn a_run_that_asks_and_is_held_is_there_once(cx: &mut TestAppContext) {
-    let mut world = base();
-    world.runs.push((ALPHA.into(), "asks".into(), Stands::Asking));
-    *KEPT.lock().unwrap() = Kept {
-        items: vec![(ALPHA.into(), "held".into(), Some("asks".into()))],
-        ..Kept::default()
-    };
-    let mut computer = computer(&world, cx);
-    serve(&mut world, &mut computer, None);
-    let waiting = |computer: &mut Device| {
-        computer
-            .ws
-            .read_with(&computer.cx, |ws, _| ws.waiting_in(&ALPHA.into()))
-    };
-    let first = waiting(&mut computer);
-    assert_eq!(ids(&first), BTreeSet::from(["ask:asks".to_owned()]));
-    assert_eq!(first[0].run, Some((run_id("asks"), Rank::Ask)));
-    assert_eq!(first[0].line, "Asks to work in alpha-two too");
-    computer.ws.update(&mut computer.cx, |ws, cx| {
-        ws.answer_repository_ask(&run_id("asks"), true, cx)
-    });
-    serve(&mut world, &mut computer, None);
-    let then = waiting(&mut computer);
-    assert_eq!(ids(&then), BTreeSet::from(["plugin:tracker:held".to_owned()]));
-    assert_eq!(then[0].run, Some((run_id("asks"), Rank::Held)));
-    let done = computer
-        .ws
-        .read_with(&computer.cx, |ws, _| ws.done_in(&ALPHA.into()));
-    assert_eq!(done.len(), 1);
-    assert_eq!(done[0].line, "You allowed alpha-two");
-    assert_eq!(done[0].id, "ask:asks");
 }
 
 /// Done says how each kind was answered, the newest first, and keeps

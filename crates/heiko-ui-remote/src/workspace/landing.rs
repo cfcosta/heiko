@@ -329,58 +329,6 @@ impl Workspace {
         }
     }
 
-    /// The asks of runs to work in another repository that wait for
-    /// the person, each with its run: what an inbox lists (ADR 0075).
-    /// `project` keeps those of one project.
-    pub fn repository_asks(
-        &self,
-        project: Option<&heiko_ui_plugin::ProjectId>,
-    ) -> Vec<(&RunView, &crate::view::RepoAsk)> {
-        self.runs
-            .iter()
-            .filter(|view| project.is_none_or(|id| &view.project == id))
-            .filter_map(|view| Some((view, view.repo_ask.as_ref()?)))
-            .collect()
-    }
-
-    /// Answers what `run` asked: it may work in the repository it asked
-    /// for, or not. Its card goes once the host heard.
-    pub fn answer_repository_ask(
-        &mut self,
-        run: &RunId,
-        allow: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ask) = self.run(run).and_then(|view| view.repo_ask.clone())
-        else {
-            return;
-        };
-        let said = if allow {
-            format!("You allowed {}", ask.repo)
-        } else {
-            let home = self
-                .run(run)
-                .and_then(|view| view.repos.first())
-                .and_then(|home| self.catalog.repo_by_id(home))
-                .map(|home| home.name.clone());
-            match home {
-                Some(home) => format!("You kept it to {home}"),
-                None => format!("You refused {}", ask.repo),
-            }
-        };
-        self.answering_run(
-            run,
-            |rank| (rank == Rank::Ask).then_some(Answer::Said(said)),
-            cx,
-        );
-        self.follow = true;
-        cx.emit(WorkspaceEvent::AnswerRepositoryAsk {
-            run: run.clone(),
-            allow,
-        });
-        cx.notify();
-    }
-
     /// Where `run` waits to land in `repo`, if it does: its place in
     /// that repository's main chat's queue, from 1.
     pub fn queued_in(

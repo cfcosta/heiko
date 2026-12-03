@@ -170,16 +170,10 @@ impl Workspace {
             })
     }
 
-    /// The repository new runs start in, by name: the one the new run's
-    /// sentence names when it is one of the open project's, else the
-    /// project's first.
+    /// The first listed repository of the selected project, if any.
     pub fn selected_repo(&self) -> Option<&str> {
         let repos = self.catalog.repos_of(self.selected_project()?);
-        repos
-            .iter()
-            .find(|repo| self.new_run_repo.as_deref() == Some(&*repo.name))
-            .or(repos.first())
-            .map(|repo| &*repo.name)
+        repos.first().map(|repo| &*repo.name)
     }
 
     /// The project the sidebar is about: the one the screen is on, else
@@ -259,12 +253,6 @@ impl Workspace {
         if matches!(self.route, Route::Issue { .. }) {
             self.navigate(Route::board(), cx);
         }
-        cx.notify();
-    }
-
-    /// Names the repository the new run's sentence starts in.
-    pub fn choose_new_run_repo(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.new_run_repo = Some(name.to_owned());
         cx.notify();
     }
 
@@ -814,17 +802,11 @@ impl Workspace {
     /// repository stays: the project is removed instead.
     pub fn remove_repo(&mut self, name: &str, cx: &mut Context<Self>) {
         self.repo_row_menu = None;
-        let Some(repo) = self.catalog.repo(name) else {
-            return;
-        };
-        if self.catalog.repos_of(&repo.project).len() < 2 {
+        if self.catalog.repo(name).is_none() {
             return;
         }
         if let Some(repo) = self.catalog.repo_mut(name) {
             repo.hidden = true;
-        }
-        if self.new_run_repo.as_deref() == Some(name) {
-            self.new_run_repo = None;
         }
         cx.emit(WorkspaceEvent::RemoveRepo {
             repo: name.to_owned(),
@@ -843,7 +825,6 @@ impl Workspace {
         self.switcher_open = false;
         if self.project.as_ref() == Some(id) {
             self.project = None;
-            self.new_run_repo = None;
             self.restore_projects();
         }
         let about = self
@@ -918,7 +899,6 @@ impl Workspace {
         if self.catalog.is_listed_project(&id) {
             self.open_projects.insert(id.clone());
             self.project = Some(id);
-            self.new_run_repo = Some(name);
             self.emit_open_projects(cx);
         }
         cx.notify();

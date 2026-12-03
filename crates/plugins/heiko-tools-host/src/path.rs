@@ -23,7 +23,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use heiko_ui_plugin::{ENTER_REPOSITORY, Place, RunRepos};
+use heiko_ui_plugin::{Place, RunRepos};
 use unicode_normalization::UnicodeNormalization;
 
 /// Where a tool's paths resolve: its root directory, and the home
@@ -106,30 +106,18 @@ impl Root {
         self
     }
 
-    /// The repository the run was not allowed into that holds `path`,
-    /// if one does. `None` with no repositories given.
-    pub fn refused_at(&self, path: &Path) -> Option<String> {
-        self.repos.as_ref()?.refused_at(path)
-    }
-
-    /// [`Self::resolve`] among the run's repositories: another
-    /// repository's files by `@<repository>/`, and no path, however it
-    /// is written, into one the run was not allowed into.
+    /// [`Self::resolve`] among the run's mounted repositories:
+    /// `@<repository>/` resolves into that repository's workspace.
     fn resolve_among(
         &self,
         repos: &RunRepos,
         input: &str,
     ) -> Result<PathBuf, String> {
         let resolved = match repos.place(&clean_spaces(input)) {
-            Place::Refused(name) => return Err(refused(&name, input)),
-            // `..` may lead out of it again: checked below.
             Place::In(_, path) => normalize(&path),
             Place::Home => self.resolve(input),
         };
-        match repos.refused_at(&resolved) {
-            Some(name) => Err(refused(&name, input)),
-            None => Ok(resolved),
-        }
+        Ok(resolved)
     }
 
     pub fn is_confined(&self) -> bool {
@@ -287,13 +275,9 @@ impl Root {
             if resolved.exists() {
                 return Ok(resolved);
             }
-            // A variant is another path: it may lie where the typed one
-            // does not.
             return Ok(screenshot_variants(&resolved)
                 .into_iter()
-                .find(|candidate| {
-                    repos.refused_at(candidate).is_none() && candidate.exists()
-                })
+                .find(|candidate| candidate.exists())
                 .unwrap_or(resolved));
         }
         let resolved = self.resolve_checked(input)?;
@@ -353,15 +337,6 @@ fn screenshot_variants(resolved: &Path) -> Vec<PathBuf> {
     .filter(|candidate| *candidate != text)
     .map(PathBuf::from)
     .collect()
-}
-
-/// What a path into the repository `name`, which the run was not
-/// allowed into, fails with; `input` is the path as the model gave it.
-fn refused(name: &str, input: &str) -> String {
-    format!(
-        "path is in the repository {name}, which this run has not \
-         entered: ask with the {ENTER_REPOSITORY} tool first: {input}"
-    )
 }
 
 /// Unicode space variants as plain spaces.

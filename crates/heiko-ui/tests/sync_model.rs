@@ -100,14 +100,10 @@ impl Asked {
             WorkspaceEvent::NewRun {
                 prompt,
                 project,
-                repo,
                 ..
             } => {
                 self.said_once(prompt);
-                // A project hidden before cannot take a new chat, nor
-                // can none, once two devices hid one each; the host says
-                // so.
-                let refused = repo.is_empty()
+                let refused = project.as_str().is_empty()
                     || self.hidden_projects.contains(project);
                 self.said.push((None, prompt.clone(), refused))
             }

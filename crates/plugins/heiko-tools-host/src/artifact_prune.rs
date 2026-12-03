@@ -9,13 +9,7 @@ use std::{
 use anyhow::{Context as _, bail};
 use heiko_artifacts::{Artifact, Bytes, PruneReport, Quotas};
 use heiko_store::{RunKind, RunRecord, Store};
-use heiko_ui_plugin::{
-    EnteredRecord,
-    HOST_RECORD,
-    HostRecord,
-    IssueRecord,
-    RepoId,
-};
+use heiko_ui_plugin::{HOST_RECORD, HostRecord, IssueRecord, RepoId};
 use serde_json::Value;
 
 use crate::artifact_grant::{ArtifactRecord, fold_grants};
@@ -53,9 +47,6 @@ pub(crate) fn home_of<'a>(
         .filter(|home| !home.0.is_empty())
         .ok_or(NoHome::Ambiguous)?;
     for body in bodies {
-        if serde_json::from_str::<EnteredRecord>(body).is_ok() {
-            continue;
-        }
         match serde_json::from_str::<HostRecord>(body) {
             Ok(later) if later.repos.first() == Some(&home) => {}
             _ => return Err(NoHome::Ambiguous),
@@ -425,19 +416,13 @@ mod tests {
             })
             .to_string()
         };
-        let entered = json!(heiko_ui_plugin::EnteredRecord {
-            entered: RepoId("docs".into()),
-        })
-        .to_string();
         let home = |bodies: &[&String]| {
             home_of(bodies.iter().map(|body| body.as_str()))
         };
         let agent = RepoId("agent".into());
         assert_eq!(home(&[&start(&["agent"])]).unwrap(), agent);
-        assert_eq!(home(&[&start(&["agent"]), &entered]).unwrap(), agent);
         assert_eq!(
-            home(&[&start(&["agent"]), &entered, &start(&["agent", "docs"])])
-                .unwrap(),
+            home(&[&start(&["agent"]), &start(&["agent", "docs"])]).unwrap(),
             agent
         );
         // The run's issue, stored before its start or after, names no
@@ -447,13 +432,9 @@ mod tests {
         })
         .to_string();
         assert_eq!(home(&[&issue, &start(&["agent"])]).unwrap(), agent);
-        assert_eq!(
-            home(&[&start(&["agent"]), &issue, &entered]).unwrap(),
-            agent
-        );
+        assert_eq!(home(&[&start(&["agent"]), &issue]).unwrap(), agent);
         assert!(matches!(home(&[&issue]), Err(NoHome::Missing)));
         assert!(matches!(home(&[]), Err(NoHome::Missing)));
-        assert!(matches!(home(&[&entered]), Err(NoHome::Malformed(_))));
         assert!(matches!(home(&[&start(&[])]), Err(NoHome::Ambiguous)));
         assert!(matches!(home(&[&start(&[""])]), Err(NoHome::Ambiguous)));
         // A second start in another home, or a record of neither kind.
@@ -467,12 +448,10 @@ mod tests {
         ));
     }
 
-    /// A run that entered another repository of its project still keeps
-    /// its artifacts in its home: its grants are roots there, and none
-    /// in the repository it entered.
+    /// A run with multiple mounted repositories keeps its artifacts under
+    /// its first repository's root.
     #[tokio::test]
-    async fn a_run_that_entered_another_repository_keeps_its_artifacts_at_home()
-     {
+    async fn a_multi_repo_run_keeps_its_artifacts_at_home() {
         let directory = tempfile::tempdir().unwrap();
         let store = heiko_store_sqlite::open(directory.path().join("runs.db"))
             .await
@@ -484,13 +463,6 @@ mod tests {
         let artifact = bytes
             .publish_reader(Cursor::new(b"kept"), &CancellationToken::new())
             .unwrap();
-        let entered = Entry::Plugin {
-            plugin: HOST_RECORD.into(),
-            body: json!(heiko_ui_plugin::EnteredRecord {
-                entered: RepoId("docs".into()),
-            })
-            .to_string(),
-        };
         let grant = Entry::Plugin {
             plugin: heiko_tools::ui::NAME.into(),
             body: json!({
@@ -501,17 +473,17 @@ mod tests {
             .to_string(),
         };
         store
-            .append_turn("run", &[entered, grant], TurnUsage::default())
+            .append_turn("run", &[grant], TurnUsage::default())
             .await
             .unwrap();
         let at_home = retained_roots(&store, &RepoId("agent".into()))
             .await
             .unwrap();
         assert!(at_home.contains(&artifact));
-        let entered = retained_roots(&store, &RepoId("docs".into()))
+        let other = retained_roots(&store, &RepoId("docs".into()))
             .await
             .unwrap();
-        assert!(entered.is_empty());
+        assert!(other.is_empty());
     }
 
     #[tokio::test]

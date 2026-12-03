@@ -22,17 +22,6 @@ pub enum Ending {
     Dropped,
 }
 
-/// What a run asks the person before it works in another repository of
-/// its project (ADR 0075): what [`RunView::repo_ask`] holds until they
-/// answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepoAsk {
-    /// The repository it asks for, by the name it is listed under.
-    pub repo: String,
-    /// Why, in the run's words.
-    pub reason: String,
-}
-
 /// Where a run that works in several repositories stands in one of
 /// them, as far as landing goes (ADR 0075): what
 /// [`RunView::landings`] holds, one for each.

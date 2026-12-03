@@ -675,6 +675,7 @@ pub(super) struct Registered {
 
 impl Registered {
     /// The project the runs belong to.
+    #[allow(dead_code)]
     pub(super) fn project(&self) -> &heiko_ui_plugin::ProjectCtx {
         &self.project
     }

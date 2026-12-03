@@ -158,13 +158,12 @@ pub enum WorkspaceEvent {
     /// Remote peer's full Class A CRDT state received for heartbeat
     /// anti-entropy reconciliation (ADR 0072).
     SyncClassA(Box<crate::class_a::ClassAState>),
-    /// Start a new run with this prompt, on this model: a run of
-    /// `project`, which starts in its repository named `repo`.
+    /// Start a new run with this prompt, on this model, in `project`
+    /// (ADR 0076).
     NewRun {
         prompt: String,
         model: ModelChoice,
         project: heiko_ui_plugin::ProjectId,
-        repo: String,
         /// Images that go with the prompt.
         #[serde(default)]
         images: Vec<heiko_ai::message::ImageContent>,
@@ -328,12 +327,6 @@ pub enum WorkspaceEvent {
         repo: heiko_ui_plugin::RepoId,
         #[serde(default)]
         confirmed: Vec<String>,
-    },
-    /// The person's answer to a run that asked to work in another
-    /// repository of its project (ADR 0075).
-    AnswerRepositoryAsk {
-        run: RunId,
-        allow: bool,
     },
     /// Drop this child run: abandon its own changes and close it.
     DropChild {
@@ -619,9 +612,6 @@ pub struct Workspace {
     /// shows and whose repositories new runs start in: the one last
     /// chosen, or the last screen's.
     pub(crate) project: Option<heiko_ui_plugin::ProjectId>,
-    /// The repository the new run's sentence names, one of the open
-    /// project's; none is the project's first.
-    pub(crate) new_run_repo: Option<String>,
     /// The issue the new run's sentence names, one of the open
     /// project's; none is a new issue.
     pub(crate) new_run_issue: Option<String>,
@@ -635,9 +625,6 @@ pub struct Workspace {
     /// Whether the switcher's menu is open: every project, then New
     /// project.
     pub(crate) switcher_open: bool,
-    /// Whether the new run's sentence shows the open project's
-    /// repositories under its word for one.
-    pub(crate) repo_word_open: bool,
     /// The repository whose row menu is open on the Repositories
     /// screen.
     pub(crate) repo_row_menu: Option<String>,
@@ -961,12 +948,10 @@ impl Workspace {
             pr_title,
             reviewers,
             project: None,
-            new_run_repo: None,
             new_run_issue: None,
             issue_word_open: false,
             open_projects: HashSet::new(),
             switcher_open: false,
-            repo_word_open: false,
             repo_row_menu: None,
             adding_to: AddTo::New(String::new()),
             project_name,

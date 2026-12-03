@@ -519,7 +519,6 @@ fn the_next_run_starts_on_the_picked_model(cx: &mut TestAppContext) {
             prompt: "fix it".into(),
             model: ModelChoice::new("gpt-6-luna", Effort::Low),
             project: "heiko-agent".into(),
-            repo: "heiko-agent".into(),
             images: Vec::new(),
             issue: None,
         })
@@ -721,8 +720,8 @@ fn a_new_run_starts_in_the_chosen_project(cx: &mut TestAppContext) {
     // In the project, at home in its first repository.
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkspaceEvent::NewRun { project, repo, .. })
-            if project == "homelab" && repo == "homelab.nix"
+        Some(WorkspaceEvent::NewRun { project, .. })
+            if project == "homelab"
     ));
     // Opening a run selects its project, and opens it in the tree.
     workspace.update(&mut cx, |ws, cx| {
@@ -742,28 +741,15 @@ fn a_new_run_starts_in_the_chosen_project(cx: &mut TestAppContext) {
 fn a_new_run_starts_in_the_repository_named(cx: &mut TestAppContext) {
     let (workspace, mut cx, events) = open_demo(cx);
     let started = |events: &Events| match events.borrow().last() {
-        Some(WorkspaceEvent::NewRun { project, repo, .. }) => {
-            (project.clone(), repo.clone())
-        }
+        Some(WorkspaceEvent::NewRun { project, .. }) => project.clone(),
         other => panic!("{other:?}"),
     };
     workspace.update_in(&mut cx, |ws, window, cx| {
         ws.new_run_in(&"heiko-agent".into(), window, cx);
         assert_eq!(ws.selected_repo(), Some("heiko-agent"));
-        ws.choose_new_run_repo("heiko-plugins", cx);
-        assert_eq!(ws.selected_repo(), Some("heiko-plugins"));
         ws.submit_prompt("add a plugin".into(), cx);
     });
-    assert_eq!(
-        started(&events),
-        ("heiko-agent".into(), "heiko-plugins".to_owned())
-    );
-    // Another project's repository is not the open project's to name.
-    workspace.update_in(&mut cx, |ws, window, cx| {
-        ws.new_run_in(&"heiko-agent".into(), window, cx);
-        ws.choose_new_run_repo("docbert", cx);
-        assert_eq!(ws.selected_repo(), Some("heiko-agent"));
-    });
+    assert_eq!(started(&events), "heiko-agent");
 }
 
 #[gpui::test]
@@ -1654,9 +1640,8 @@ fn slash_plugin_starts_a_chat_in_the_plugins_repository(
     assert!(
         matches!(
             started[..],
-            [WorkspaceEvent::NewRun { project, repo, prompt, .. }]
+            [WorkspaceEvent::NewRun { project, prompt, .. }]
                 if project == "own-plugins-id"
-                    && repo == "own-plugins"
                     && prompt == "/heiko-plugins block deploys on Fridays"
         ),
         "{started:?}"
@@ -3942,8 +3927,8 @@ fn home_starts_a_run_and_steers_none(cx: &mut TestAppContext) {
     assert!(
         matches!(
             events.borrow().last(),
-            Some(WorkspaceEvent::NewRun { repo, prompt, .. })
-                if repo == "heiko-agent"
+            Some(WorkspaceEvent::NewRun { project, prompt, .. })
+                if project == "heiko-agent"
                     && prompt == "log malformed headers once"
         ),
         "{:?}",

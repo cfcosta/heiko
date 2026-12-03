@@ -212,13 +212,9 @@ pub struct Host {
     list: Arc<Mutex<ProjectList>>,
     /// What the host knows of each run of this session.
     sessions: Arc<Mutex<HashMap<RunId, SessionRun>>>,
-    /// Each run built in this session: its home's workspace, and the
-    /// repositories its tools reach, which entering another adds to
-    /// ([`Host::enter_repository`]).
+    /// Each run built in this session: its workspace and the repositories
+    /// its tools reach.
     working: Mutex<HashMap<RunId, entering::Working>>,
-    /// Each run's ask to work in another repository of its project,
-    /// until the person answers or its turn ends (ADR 0075).
-    entering: Arc<Mutex<HashMap<RunId, entering::Pending>>>,
     /// Repositories taking in new commits now.
     updating: Arc<Mutex<Vec<String>>>,
     /// What the latest update found.
@@ -398,7 +394,6 @@ mod uploads;
 pub use self::{
     config::HostConfig,
     driver::{HostChannels, HostEventsTx, HostOut},
-    entering::RepositoryAsk,
     forecast::RepoForecast,
     history::history,
     landing::{LANDING_INTENT, LandingStep, LandingTarget},
@@ -678,7 +673,6 @@ impl Host {
             list,
             sessions: Arc::default(),
             working: Mutex::default(),
-            entering: Arc::default(),
             updating: Arc::default(),
             last_update: Arc::default(),
             forecasts: Arc::default(),
@@ -1278,11 +1272,10 @@ impl Host {
                   repos: Option<heiko_ui_plugin::RunRepos>| {
                 // A sub-agent keeps to its caller's home.
                 let repos = repos.unwrap_or_else(|| {
-                    heiko_ui_plugin::RunRepos::new(
+                    heiko_ui_plugin::RunRepos::mounted([(
                         home_ctx.clone(),
                         workspace.dir(),
-                        Vec::new(),
-                    )
+                    )])
                 });
                 let mut services = Services::default()
                     .offer(names::TURN_HOOKS, workspace.turns())
@@ -1309,21 +1302,14 @@ impl Host {
         // sub-agents, so sub-agents do not nest, and the others' `spawn`
         // refuses, as the VCS's landing tool does on the runs that do not
         // propose their landing (ADR 0014).
-        let workspace = repository
+        let home_ws = repository
             .run_workspace(RunSpec {
                 name: name.clone(),
                 kind,
             })
             .await?;
-        // The run's workspace in each repository it entered before, of
-        // the same name, and what its tools reach: its project's
-        // repositories, those it works in open.
-        let project = registered.project().clone();
-        let repos = heiko_ui_plugin::RunRepos::new(
-            self.repo_ctx(repo),
-            workspace.dir(),
-            if main { Vec::new() } else { project.repos.clone() },
-        );
+        let mut mounted = vec![(self.repo_ctx(repo), home_ws.dir())];
+        let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
         for other in others {
             let entered = other
                 .repository()
@@ -1333,11 +1319,25 @@ impl Host {
                     kind,
                 })
                 .await?;
-            workspace
+            home_ws
                 .enter(&other.id.0, &other.name, entered.clone())
                 .await?;
-            repos.allow(&other.name, entered.dir());
+            mounted.push((self.repo_ctx(other), entered.dir()));
+            mounts.push((other.name.clone(), entered.dir()));
         }
+        let workspace: Arc<dyn RunWorkspace> = if main {
+            home_ws
+        } else {
+            let root = self
+                .config
+                .repos
+                .parent()
+                .unwrap_or(&self.config.repos)
+                .join("runs")
+                .join(&name);
+            Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
+        };
+        let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
         // Its own issue is recorded once the run has one
         // ([`Host::name_issue`]).
         let agent = for_model(choice, workspace.as_ref(), named);
@@ -1374,15 +1374,13 @@ impl Host {
                     };
                     // A sub-agent is the main chat's, which works on no
                     // issue (ADR 0075).
-                    let agent = for_model(&choice, child.as_ref(), None)
-                        .tool(RefusingSpawn::with_policy(
+                    let agent = for_model(&choice, child.as_ref(), None).tool(
+                        RefusingSpawn::with_policy(
                             &child_notes,
                             &refused,
                             &child_policy,
-                        ))
-                        .tool(entering::EnterRepository::refusing(
-                            entering::SUB_AGENTS_KEEP_HOME,
-                        ));
+                        ),
+                    );
                     // A sub-agent is not woken: it ends and lands.
                     let services = child_services(child.as_ref(), None, None);
                     let registered = registered.clone();
@@ -1402,20 +1400,9 @@ impl Host {
                     })
                 },
             );
-            agent.tool(spawn).tool(entering::EnterRepository::refusing(
-                entering::MAIN_KEEPS_HOME,
-            ))
+            agent.tool(spawn)
         } else {
-            // A chat asks before it works in another repository of its
-            // project; every run declares the tool, so all read the
-            // same prompt cache (ADR 0022).
-            agent
-                .tool(RefusingSpawn::with_policy(&notes, &models, &sub_policy))
-                .tool(entering::EnterRepository::asking(
-                    repos.clone(),
-                    self.asks.clone(),
-                    self.entering.clone(),
-                ))
+            agent.tool(RefusingSpawn::with_policy(&notes, &models, &sub_policy))
         };
         // heiko's turn resolving a landing's conflicts on main stops only
         // once they are resolved, or after one more try (ADR 0024).
@@ -1471,6 +1458,109 @@ impl Host {
         repo: &str,
     ) -> anyhow::Result<RunView> {
         self.start_on(prompt, choice, repo, None).await
+    }
+
+    /// Starts a run in `project` (ADR 0076): mounts all repositories of
+    /// `project` side-by-side in `<runs>/<ws>/<repo>/`, or runs in a plain
+    /// workspace when `project` has 0 repositories.
+    pub async fn start_in_project(
+        &self,
+        prompt: impl Into<Prompt>,
+        choice: &ModelChoice,
+        project: &ProjectId,
+        issue: Option<String>,
+    ) -> anyhow::Result<RunView> {
+        let prompt = prompt.into();
+        let first_repo = {
+            let list = self.list.lock().expect("not poisoned");
+            anyhow::ensure!(
+                list.lists(project),
+                "No project {}",
+                project.as_str()
+            );
+            list.repos_of(project)
+                .into_iter()
+                .next()
+                .map(|listed| listed.name.clone())
+        };
+        if let Some(repo) = first_repo {
+            return self.start_on(prompt, choice, &repo, issue).await;
+        }
+        self.start_zero_repo(prompt, choice, project, issue).await
+    }
+
+    /// Starts a run in a 0-repository project using a plain directory
+    /// workspace with no VCS plugins (ADR 0076).
+    async fn start_zero_repo(
+        &self,
+        prompt: Prompt,
+        choice: &ModelChoice,
+        project: &ProjectId,
+        issue: Option<String>,
+    ) -> anyhow::Result<RunView> {
+        self.keep_uploads(&prompt.images).await;
+        let choice = &self.models().fit(choice.clone());
+        let name = workspace_name(&branch_slug(&prompt.text));
+        let runs_root = self
+            .config
+            .repos
+            .parent()
+            .unwrap_or(&self.config.repos)
+            .join("runs");
+        let workspace: Arc<dyn RunWorkspace> =
+            Arc::new(entering::PlainWorkspace::new(runs_root, name.clone())?);
+        let models = self.models();
+        let window = models
+            .find(&choice.model)
+            .map(|option| option.context)
+            .or_else(|| find(&choice.model).map(|m| m.context_window));
+        let start = HostRecord {
+            project: project.clone(),
+            repos: Vec::new(),
+            effort: choice
+                .effort
+                .reasoning()
+                .map(|effort| effort.as_str().to_owned()),
+            access: Some(models.provider_label_for(&choice.model).to_owned()),
+            workspace: Some(workspace.dir().display().to_string()),
+            issue: issue.clone(),
+        };
+        let agent = for_model(self.base.clone(), choice, window, start, None);
+        let running = agent.start(
+            Input::new(&prompt.text).images(prompt.images.clone()),
+            &self.store,
+        );
+        {
+            let mut unshown = self.unshown.lock().expect("not poisoned");
+            unshown.insert(running.id(), Vec::new());
+            self.unshown_count
+                .store(unshown.len(), std::sync::atomic::Ordering::Release);
+        }
+        let tracked = entering::Tracked {
+            workspace: name,
+            working: entering::Working {
+                home: workspace,
+                repos: heiko_ui_plugin::RunRepos::default(),
+            },
+            others: Vec::new(),
+        };
+        let (id, mut started) = self.track(running, tracked, choice, "");
+        if let Err(error) = started.stored().await {
+            self.take_unshown(&id);
+            return Err(error);
+        }
+        let mut view = RunView::new(
+            id,
+            crate::titles::placeholder(&prompt.text),
+            "coder",
+            &choice.model,
+        )
+        .started("just now");
+        view.project = project.clone();
+        view.repos = Vec::new();
+        view.issue = issue;
+        view.push_user(prompt.text.clone());
+        Ok(view)
     }
 
     /// [`Host::start`], on the issue with the id `issue` (ADR 0075);
@@ -1563,10 +1653,26 @@ impl Host {
         // Named after what it was asked, so the workspace says what it is
         // for.
         let name = workspace_name(&branch_slug(&prompt.text));
-        // A fork is a chat under the main chat: it spawns none.
+        // Mount all other listed repositories of the project beside `repo`
+        // (ADR 0076).
+        let others: Vec<RepoSlot> = self
+            .project_ctx_of(repo)
+            .repos
+            .into_iter()
+            .filter(|other| other.id != repo.id)
+            .filter_map(|other| self.slot(&other.name))
+            .collect();
         let (naming, named) = issues::Naming::new();
         let built = self
-            .agent_for_run(choice, repo, name, false, false, &[], Some(named))
+            .agent_for_run(
+                choice,
+                repo,
+                name,
+                false,
+                false,
+                &others,
+                Some(named),
+            )
             .await?;
         let forked = built
             .agent
@@ -1998,7 +2104,6 @@ impl Host {
         let runs = self.runs.clone();
         let settled = self.settled.clone();
         let idle = self.idle.clone();
-        let entering = self.entering.clone();
         let (stored, on_stored) = tokio::sync::oneshot::channel();
         let mut stored = Some(stored);
         self.runtime.spawn(async move {
@@ -2070,8 +2175,6 @@ impl Host {
                     }
                 }
             }
-            // What it asked the person went with its turn.
-            entering.lock().expect("not poisoned").remove(&id);
             runs.lock().expect("not poisoned").remove(&id);
             settled.notify_waiters();
         });

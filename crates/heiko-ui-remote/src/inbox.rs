@@ -555,13 +555,7 @@ impl Workspace {
             .filter(|line| !line.is_empty());
         let first = |text: &str| text.lines().next().unwrap_or("").to_owned();
         let (state, line) = match &attention {
-            Attention::Asks { question } => (
-                State::Asks,
-                match &run.repo_ask {
-                    Some(ask) => format!("Asks to work in {} too", ask.repo),
-                    None => first(question),
-                },
-            ),
+            Attention::Asks { question } => (State::Asks, first(question)),
             Attention::Queued(_) => (
                 State::Asks,
                 "Queued to land, with conflicts to confirm".to_owned(),

@@ -193,9 +193,8 @@ fn a_row_opens_on_what_is_the_repositorys_own(cx: &mut TestAppContext) {
     }));
 }
 
-/// The new run's sentence names the repository the run starts in: the
-/// project's first unless another of its repositories is chosen, and
-/// the event names both the project and that repository.
+/// A new run starts in the open project without picking a repository
+/// (all project repositories are mounted together per ADR 0076).
 #[gpui::test]
 fn a_new_run_starts_in_a_repository_of_the_open_project(
     cx: &mut TestAppContext,
@@ -203,19 +202,12 @@ fn a_new_run_starts_in_a_repository_of_the_open_project(
     let (workspace, mut cx, events) = open(cx);
     workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.selected_repo(), Some("agent"));
-        ws.choose_new_run_repo("plugins", cx);
-        assert_eq!(ws.selected_repo(), Some("plugins"));
-        // A repository of another project is not this one's to start in.
-        ws.choose_new_run_repo("notes", cx);
-        assert_eq!(ws.selected_repo(), Some("agent"));
-        ws.choose_new_run_repo("plugins", cx);
         ws.navigate(Route::NewRun, cx);
         ws.submit_prompt("go".into(), cx);
     });
     cx.run_until_parked();
     assert!(events.borrow().iter().any(|event| matches!(
         event,
-        WorkspaceEvent::NewRun { project, repo, .. }
-            if *project == PROJECT && repo == "plugins"
+        WorkspaceEvent::NewRun { project, .. } if *project == PROJECT
     )));
 }

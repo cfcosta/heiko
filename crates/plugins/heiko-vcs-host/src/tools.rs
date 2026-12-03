@@ -17,7 +17,6 @@ use heiko_agent::{
         typed,
     },
 };
-use heiko_ui_plugin::ENTER_REPOSITORY;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -73,12 +72,11 @@ impl Workspaces {
 }
 
 /// What a tool answers when its `repository` names one the run does not
-/// work in.
+/// have mounted.
 pub fn not_entered(name: &str) -> String {
     format!(
-        "This run does not work in the repository `{name}`. Ask to work \
-         in it with `{ENTER_REPOSITORY}` first, or leave `repository` out \
-         for the repository the run started in."
+        "This run does not have a repository named `{name}` mounted in its \
+         project."
     )
 }
 

@@ -555,26 +555,6 @@ impl HeadlessState {
                     landing.forecast = forecast.clone();
                 }
             }
-            HostUpdate::RepositoryAsked { run, repo, reason } => {
-                if let Some(view) =
-                    self.synced.runs.iter_mut().find(|view| view.id == *run)
-                {
-                    view.repo_ask = Some(heiko_ui_remote::view::RepoAsk {
-                        repo: repo.clone(),
-                        reason: reason.clone(),
-                    });
-                }
-            }
-            HostUpdate::RepositoryAnswered { run, entered } => {
-                if let Some(view) =
-                    self.synced.runs.iter_mut().find(|view| view.id == *run)
-                {
-                    view.repo_ask = None;
-                    if let Some(repo) = entered {
-                        view.enter(repo.clone());
-                    }
-                }
-            }
             // Transient or UI-only notifications that don't mutate `Synced`.
             HostUpdate::Alert { .. }
             | HostUpdate::Stopped(_)

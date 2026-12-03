@@ -72,8 +72,6 @@ pub use host::{
     By,
     ConfigDir,
     Conversations,
-    ENTER_REPOSITORY,
-    EnteredRecord,
     HOST_RECORD,
     HomeDir,
     HostCx,

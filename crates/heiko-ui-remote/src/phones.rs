@@ -83,7 +83,6 @@ impl WorkspaceEvent {
             | Self::PreviewLanding { .. }
             | Self::Land { .. }
             | Self::LandIn { .. }
-            | Self::AnswerRepositoryAsk { .. }
             | Self::DropChild { .. }
             | Self::Unqueue { .. }
             | Self::ResolveAgain { .. }
@@ -153,8 +152,7 @@ mod tests {
             E::RemoveRepo { .. } => 38,
             E::MoveRepo { .. } => 39,
             E::LandIn { .. } => 40,
-            E::AnswerRepositoryAsk { .. } => 41,
-            E::CreateProject { .. } => 42,
+            E::CreateProject { .. } => 41,
         }
     }
 
@@ -184,7 +182,6 @@ mod tests {
                     prompt: "go".into(),
                     model: Default::default(),
                     project: "heiko".into(),
-                    repo: "heiko".into(),
                     images: Vec::new(),
                     issue: None,
                 },
@@ -340,13 +337,6 @@ mod tests {
                     run: run(),
                     repo: heiko_ui_plugin::RepoId("r-2".into()),
                     confirmed: Vec::new(),
-                },
-                true,
-            ),
-            (
-                E::AnswerRepositoryAsk {
-                    run: run(),
-                    allow: true,
                 },
                 true,
             ),
