@@ -224,6 +224,7 @@ impl Host for FakeHost {
                 .then(|| "no access".into()),
             usage: None,
             usage_complete: None,
+            returned: None,
         })
     }
 

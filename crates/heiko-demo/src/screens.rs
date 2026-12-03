@@ -2467,26 +2467,12 @@ fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
 }
 
 /// heiko-agent's main chat with a `codemode` script that read a project's
-/// files: its card open, its first output item too.
+/// files, open to its calls, and a later one, closed (the board
+/// `Folded` of codemode's look, ADR 0075).
 fn codemode(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    use heiko_codemode::result::digest;
     let run = run_id();
     let call = "call_codemode".to_owned();
-    let reads = [
-        (
-            "README.md",
-            "# heiko-agent\n\nCoding agent over the OpenAI Responses API \
-             with per-chat jj workspaces.\n\n## Tests\n\n\
-             Run `cargo nextest run --release`.\n",
-        ),
-        (
-            "Cargo.toml",
-            "[workspace]\nmembers = [\"crates/heiko-ai\", \
-             \"crates/heiko-agent\"]\nresolver = \"3\"\n",
-        ),
-    ];
-    let code = "text(tools.read({path='README.md'})); \
-                text(tools.read({path='Cargo.toml'})); \
-                text(tools.ls({path='docs'})); text(tools.vcs_status({}))";
     workspace.navigate(Route::Run(run.clone()), cx);
     if workspace.run(&run).is_some_and(|r| r.items.is_empty()) {
         workspace.apply(
@@ -2500,80 +2486,217 @@ fn codemode(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
         );
         seed_turn(workspace, &run, 1, 16_800, false, cx);
     }
-    workspace.apply(
-        HostUpdate::Event(RunEvent::ToolStart {
-            run: run.clone(),
-            call_id: call.clone(),
-            tool: heiko_codemode::description::NAME.into(),
-            args: serde_json::json!({ "code": code }),
-            parent: None,
-        }),
-        cx,
-    );
-    let mut output: Vec<serde_json::Value> = reads
-        .iter()
-        .map(|(path, text)| {
-            serde_json::json!({
-                "kind": "json",
-                "value": {
-                    "complete": true, "kind": "text", "path": path,
-                    "returned_lines": text.lines().count(), "text": text,
-                },
-            })
-        })
-        .collect();
-    output.push(serde_json::json!({
-        "kind": "json",
-        "value": { "entries": [
-            { "kind": "file", "name": "architecture.md" },
-            { "kind": "dir", "name": "decisions" },
-            { "kind": "dir", "name": "reference" },
-        ], "path": "docs" },
-    }));
-    output.push(serde_json::json!({
-        "kind": "json",
-        "value": { "change": "qystttnm", "clean": true, "parent": "main" },
-    }));
-    let row = |id: &str, name: &str, args: &str| {
+    // One call of a script: its tool, arguments, the text and details
+    // it returned, and the value the script got.
+    struct Made {
+        tool: &'static str,
+        args: serde_json::Value,
+        text: String,
+        details: Option<serde_json::Value>,
+        value: serde_json::Value,
+    }
+    let read = |path: &'static str, text: &str| {
+        let lines = text.lines().count();
+        let details = serde_json::json!({
+            "kind": "text", "complete": true, "offset": 1,
+            "returned_lines": lines, "total_lines": lines,
+        });
+        let mut value = details.clone();
+        value["path"] = json!(path);
+        value["text"] = json!(text);
+        Made {
+            tool: "read",
+            args: json!({ "path": path }),
+            text: text.to_owned(),
+            details: Some(details),
+            value,
+        }
+    };
+    let grep = |pattern: &'static str, path: &'static str, text: &str| Made {
+        tool: "grep",
+        args: json!({ "pattern": pattern, "path": path }),
+        text: text.to_owned(),
+        details: None,
+        value: json!(text),
+    };
+    let entries = serde_json::json!([
+        { "name": "architecture.md", "kind": "file", "size": 6_140 },
+        { "name": "decisions", "kind": "dir", "items": 75 },
+        { "name": "reference", "kind": "dir", "items": 12 },
+    ]);
+    let change = |id: &str, commit: &str, wc: bool| {
         serde_json::json!({
-            "id": id, "name": name, "args": args, "status": "ok", "ms": 10,
-            "error": null, "cost": null, "usage_uncertain": false,
+            "change_id": id, "commit_id": commit, "description": "",
+            "empty": wc, "conflict": false, "immutable": !wc,
+            "working_copy": wc, "divergent": false,
+            "bookmarks": if wc { json!([]) } else { json!(["main"]) },
         })
     };
-    let mut result = heiko_agent::tool::ToolOutput::text(
-        "Script completed\nWall time 0.04 seconds\nOutput:\n\
-         README.md (7 lines)\nCargo.toml (3 lines)\n\
-         docs/ (3 entries)\nvcs_status: qystttnm (clean, parent main)\n",
+    let status = serde_json::json!({
+        "working_copy": change(
+            "qystttnmlrkzqyqvvkvyxqkmnlpwnwoy",
+            "1b7a0c3d9e2f4a6b8c0d1e2f3a4b5c6d7e8f9a0b",
+            true,
+        ),
+        "parents": [change(
+            "wnszvrqpkkwkvqttmlnrmzxsqvoyspum",
+            "9c41d2e7f0a35b6c8d9e0f1a2b3c4d5e6f7a8b9c",
+            false,
+        )],
+        "changes": [], "conflicts": [], "too_large": [], "diff": "",
+        "truncated": false,
+    });
+    let first = vec![
+        read(
+            "README.md",
+            "# heiko-agent\n\nCoding agent over the OpenAI Responses API \
+             with per-chat jj workspaces.\n\n## Tests\n\n\
+             Run `cargo nextest run --release`.",
+        ),
+        read(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/heiko-ai\", \
+             \"crates/heiko-agent\"]\nresolver = \"3\"",
+        ),
+        Made {
+            tool: "ls",
+            args: json!({ "path": "docs" }),
+            text: "architecture.md\ndecisions/\nreference/".into(),
+            details: Some(json!({
+                "dir": "/home/me/heiko-agent/docs",
+                "entries": entries, "truncated": false,
+            })),
+            value: json!({ "entries": entries, "path": "docs" }),
+        },
+        Made {
+            tool: "vcs_status",
+            args: json!({}),
+            text: "The working copy has no changes.".into(),
+            details: Some(status.clone()),
+            value: status,
+        },
+    ];
+    let second = vec![
+        grep(
+            "retry_after",
+            "crates/heiko-ai/src",
+            "crates/heiko-ai/src/client.rs:88:     let hint = \
+             retry_after(&response);\n\
+             crates/heiko-ai/src/client.rs:104:     retry_after: hint,",
+        ),
+        grep(
+            "Retry-After",
+            "crates/heiko-ai/src",
+            "crates/heiko-ai/src/http.rs:212:     .get(\"Retry-After\")",
+        ),
+        grep(
+            "RetryPolicy",
+            "crates/heiko-ai/src",
+            "crates/heiko-ai/src/retry.rs:5: pub struct RetryPolicy {\n\
+             crates/heiko-ai/src/client.rs:91:     policy: &RetryPolicy,",
+        ),
+        read("crates/heiko-ai/src/http.rs", "fn retry_after() {}"),
+        read("crates/heiko-ai/src/client.rs", "fn send() {}"),
+    ];
+    // The script ran each call as a nested one, then ended: its card
+    // draws its calls from its result's details, as a stored run does.
+    let script = |workspace: &mut Workspace,
+                  call: &str,
+                  code: &str,
+                  made: &[Made],
+                  wall_ms: u64,
+                  cx: &mut Context<Workspace>| {
+        workspace.apply(
+            HostUpdate::Event(RunEvent::ToolStart {
+                run: run.clone(),
+                call_id: call.to_owned(),
+                tool: heiko_codemode::description::NAME.into(),
+                args: json!({ "code": code }),
+                parent: None,
+            }),
+            cx,
+        );
+        let rows: Vec<serde_json::Value> = made
+            .iter()
+            .enumerate()
+            .map(|(n, made)| {
+                json!({
+                    "id": format!("{call}/{}", n + 1), "name": made.tool,
+                    "args": made.args.to_string(), "status": "ok", "ms": 8,
+                    "error": null, "cost": null, "usage_uncertain": false,
+                    "result": {
+                        "text": made.text, "details": made.details,
+                        "value": digest(&made.value),
+                    },
+                })
+            })
+            .collect();
+        let output: Vec<serde_json::Value> = made
+            .iter()
+            .map(|made| match &made.value {
+                serde_json::Value::String(text) => {
+                    json!({ "kind": "text", "text": text })
+                }
+                value => json!({ "kind": "json", "value": value }),
+            })
+            .collect();
+        let mut result = heiko_agent::tool::ToolOutput::text(
+            "Script completed\nWall time 0.04 seconds\nOutput:\n",
+        );
+        result.details = Some(json!({
+            "calls": rows,
+            "complete": true,
+            "output": output,
+            "store": null,
+            "usage": heiko_ai::message::Usage::default(),
+            "wall_ms": wall_ms,
+        }));
+        workspace.apply(
+            HostUpdate::Event(RunEvent::ToolEnd {
+                run: run.clone(),
+                call_id: call.to_owned(),
+                output: std::sync::Arc::new(result),
+                is_error: false,
+                parent: None,
+            }),
+            cx,
+        );
+    };
+    script(
+        workspace,
+        &call,
+        "text(tools.read({path='README.md'}))\n\
+         text(tools.read({path='Cargo.toml'}))\n\
+         text(tools.ls({path='docs'}))\ntext(tools.vcs_status({}))",
+        &first,
+        35,
+        cx,
     );
-    result.details = Some(serde_json::json!({
-        "calls": [
-            row("call_codemode/1", "read", r#"{"path":"README.md"}"#),
-            row("call_codemode/2", "read", r#"{"path":"Cargo.toml"}"#),
-            row("call_codemode/3", "ls", r#"{"path":"docs"}"#),
-            row("call_codemode/4", "vcs_status", "{}"),
-        ],
-        "complete": true,
-        "output": output,
-        "store": null,
-        "usage": heiko_ai::message::Usage::default(),
-        "wall_ms": 35,
-    }));
     workspace.apply(
-        HostUpdate::Event(RunEvent::ToolEnd {
+        HostUpdate::Event(RunEvent::TextDelta {
             run: run.clone(),
-            call_id: call.clone(),
-            output: std::sync::Arc::new(result),
-            is_error: false,
             parent: None,
+            delta: "The tests run with `cargo nextest run --release`, and \
+                    the working copy is clean on main. I'll find every \
+                    place the retry loop reads a header."
+                .into(),
         }),
         cx,
     );
-    // Its first output open, in heiko-codemode's UI state (ADR 0045).
+    script(
+        workspace,
+        "call_codemode_2",
+        "for _, p in {'retry_after', 'Retry-After', 'RetryPolicy'} do\n\
+         \ttext(tools.grep({pattern=p, path='crates/heiko-ai/src'}))\nend",
+        &second,
+        52,
+        cx,
+    );
+    // The first open, as the person left it, in heiko-codemode's UI
+    // state (ADR 0045).
     workspace.set_plugin_ui(
         heiko_codemode::PLUGIN,
-        heiko_ui_plugin::tree::open_key(&heiko_codemode::outline::key(
-            &call, 0,
-        )),
+        heiko_ui_plugin::tree::open_key(&heiko_codemode::ui::calls_key(&call)),
         Some(json!(true)),
         cx,
     );

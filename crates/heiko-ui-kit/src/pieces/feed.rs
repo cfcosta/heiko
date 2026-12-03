@@ -161,7 +161,9 @@ pub fn tool_icon(tool: &str, kind: Option<crate::theme::ToolKind>) -> Icon {
         "ls" => return Icon::Folder,
         "grep" | "find" => return Icon::Search,
         "edit" | "write" => return Icon::Pencil,
-        "exec_command" | "write_stdin" | "codemode" => return Icon::Terminal,
+        "exec_command" | "write_stdin" => return Icon::Terminal,
+        // A script that calls tools.
+        "codemode" => return Icon::Braces,
         "spawn" | "agent_send" | "wait" => return Icon::SubAgent,
         "ask" => return Icon::Question,
         _ => {}
@@ -249,6 +251,25 @@ pub fn feed_card(refused: bool, hang: Hang, t: &Theme) -> Div {
     } else {
         card.border_color(t.border_strong).bg(t.card)
     }
+}
+
+/// The calls a call made, in its card (`.card .evs`): each an ordinary
+/// feed row, made [`in_card`].
+pub fn card_rows(rows: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w(size::NONE)
+        .pt(sp(1.))
+        .pb(sp(1.))
+        .pl(sp(2.5))
+        .pr(sp(3.))
+        .children(rows)
+}
+
+/// A feed row as a card holds it (`.card .ev`): a little shorter.
+pub fn in_card(row: Div) -> Div {
+    row.min_h(size::FEED_ROW_IN_CARD)
 }
 
 /// A file's name over its lines in a card (`.fh`), with a receipt at

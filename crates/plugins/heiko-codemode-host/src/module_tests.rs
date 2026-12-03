@@ -204,6 +204,7 @@ impl Host for FixtureHost {
                     error,
                     usage: None,
                     usage_complete: None,
+                    returned: None,
                 })
             }
             _ => Err(error.unwrap_or_else(|| "fake call failed".into())),

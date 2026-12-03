@@ -1,6 +1,7 @@
-//! heiko-codemode's UI (ADR 0017): the `codemode` card, its line saying
-//! what the script called, over the calls it made, each a tool's line,
-//! and its output, the script itself behind a link; the store a run's
+//! heiko-codemode's UI (ADR 0017): the `codemode` call, one row saying
+//! what the script called, which opens to a card of the calls it made,
+//! each drawn as the feed draws a call of its tool, the script and what
+//! it printed behind buttons at its foot (ADR 0075); the store a run's
 //! scripts keep, in the inspector; and its line in the run's plugin
 //! list.
 //!
@@ -16,9 +17,9 @@
 //! Plugins' verdicts on a nested call ([`CallData::nested_marks`]) mark
 //! its row in both.
 //!
-//! Each is a view tree (ADR 0045): an output item, a trace, a module's
-//! source and tests and a promotion's exact request are sections, open
-//! or closed as the interface keeps them.
+//! Each is a view tree (ADR 0045): the script, what it printed, a
+//! trace, a module's source and tests and a promotion's exact request
+//! open and close as the interface keeps them.
 
 use std::{collections::BTreeMap, io::Write};
 
@@ -26,6 +27,7 @@ use heiko_agent::tool::RunId;
 use heiko_ui_data::theme;
 use heiko_ui_plugin::{
     CallData,
+    CallResult,
     CardMark,
     Fold,
     Handle,
@@ -44,8 +46,8 @@ use heiko_ui_plugin::{
         InboxItem,
         InboxMark,
     },
-    step::{Body, Receipt, Step},
-    tree::{ButtonSize, KeyValue, Kind, Node, StepState, Tone, open_key},
+    step::{Body, Call, Receipt, Step, Went},
+    tree::{ButtonSize, KeyValue, Kind, Node, Tone, open_key},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -57,9 +59,9 @@ use crate::{
     format::formatted,
     live::{DecideUpdate, InferUpdate},
     modules,
-    outline,
+    printed::printed,
     promotion,
-    result::{MAX_ARGS_CHARS, MAX_ERROR_CHARS, preview},
+    result::{MAX_ARGS_CHARS, MAX_ERROR_CHARS, Returned, preview},
     store::{Record, Snapshot, Writes},
 };
 
@@ -291,6 +293,12 @@ pub struct Row {
     pub progress: Option<String>,
     /// What plugins decided about it.
     pub marks: Vec<NestedMark>,
+    /// What an ok call returned, as its tool's plugin draws it; none
+    /// past the result's cap on what its rows keep.
+    pub result: Option<CallResult>,
+    /// The digest of the value the script got
+    /// ([`crate::result::Returned::value`]); known once the script ended.
+    pub value: Option<String>,
 }
 
 /// A card's calls, and whether they are all there.
@@ -347,6 +355,9 @@ pub fn live_rows(call_id: &str, data: &CallData) -> Vec<Row> {
                     .then(|| call.partial.clone())
                     .flatten(),
                 marks: Vec::new(),
+                // A failed call's row draws from its error.
+                result: call.result.clone().filter(|result| !result.error),
+                value: None,
             };
             ((n, 0, 0), row)
         })
@@ -397,6 +408,7 @@ pub fn live_rows(call_id: &str, data: &CallData) -> Vec<Row> {
 
 /// A row of `details.calls`.
 fn row_of(row: &Value) -> Option<Row> {
+    let returned = row.get("result").and_then(Returned::from_json);
     Some(Row {
         id: row.get("id")?.as_str()?.to_owned(),
         name: row.get("name")?.as_str()?.to_owned(),
@@ -415,6 +427,12 @@ fn row_of(row: &Value) -> Option<Row> {
             .unwrap_or(false),
         progress: None,
         marks: Vec::new(),
+        value: returned.as_ref().map(|returned| returned.value.clone()),
+        result: returned.map(|returned| CallResult {
+            text: returned.text,
+            details: returned.details,
+            error: false,
+        }),
     })
 }
 
@@ -478,25 +496,14 @@ pub fn script(data: &CallData) -> &str {
         .unwrap_or_default()
 }
 
-/// What ends the header's line once the script ended: `1.2 s`, when it
-/// took a second or more (ADR 0060).
-pub fn label(calls: &Calls, details: Option<&Value>) -> String {
-    let mut parts = Vec::new();
-    if let Some(took) =
-        details.and_then(|details| seconds(details["wall_ms"].as_u64()?))
-    {
-        parts.push(took);
+/// The script's wall time, as the card's foot says it: `35 ms`,
+/// `1.2 s`.
+pub fn wall(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.1} s", ms as f64 / 1000.0)
     }
-    if calls.rows.iter().any(|row| row.usage_uncertain) {
-        parts.push("reported partial · final usage unknown".to_owned());
-    }
-    parts.join(" · ")
-}
-
-/// `1.2 s` for `ms`, when it is a second or more: a shorter time is not
-/// shown (ADR 0060).
-pub fn seconds(ms: u64) -> Option<String> {
-    (ms >= 1000).then(|| format!("{:.1} s", ms as f64 / 1000.0))
 }
 
 /// How many times the script called each tool, in the order it first
@@ -512,16 +519,23 @@ pub fn counts(calls: &Calls) -> Vec<(&str, usize)> {
     counts
 }
 
-/// The calls listed before the rest go behind `+ N more`.
-pub const LISTED_CALLS: usize = 4;
-
 /// The id the script of the card `call_id` opens under: its UI state
 /// key is this id's [`open_key`].
 pub fn code_key(call_id: &str) -> String {
     format!("codemode-code-{call_id}")
 }
 
-/// The line's subject: what the script called, `read · grep ×2`.
+/// The id the calls of the card `call_id` open under.
+pub fn calls_key(call_id: &str) -> String {
+    format!("codemode-calls-{call_id}")
+}
+
+/// The id what the script of the card `call_id` printed opens under.
+pub fn printed_key(call_id: &str) -> String {
+    format!("codemode-printed-{call_id}")
+}
+
+/// The row's subject: what the script called, `read ×2, ls`.
 pub fn subject(calls: &Calls, ended: bool) -> String {
     let mut parts = Vec::new();
     for (name, count) in counts(calls) {
@@ -530,28 +544,121 @@ pub fn subject(calls: &Calls, ended: bool) -> String {
             n => format!("{name} ×{n}"),
         });
     }
-    // While it runs, the step's own state says so.
+    // While it runs, the row's icon says so.
     if calls.rows.is_empty() && ended {
         parts.push("no calls".into());
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
-/// The button at the line's end that shows the script, or hides it.
-pub fn code_button(call_id: &str, code_open: bool) -> Node {
-    Node::Button {
-        label: if code_open { "hide code" } else { "code" }.into(),
-        action: outline::OPEN.into(),
-        args: json!({
-            "key": open_key(&code_key(call_id)),
-            "open": !code_open,
+/// A row's call failed, stopped or was refused.
+fn bad(row: &Row) -> bool {
+    went(row).bad()
+}
+
+/// How the row's call went, as its own row says it.
+fn went(row: &Row) -> Went {
+    let refused = row.marks.iter().find_map(|mark| match &mark.mark {
+        CardMark::Blocked { reason, by } => Some(Went::Refused {
+            by: by.clone().unwrap_or_else(|| mark.plugin.clone()),
+            reason: reason.clone(),
         }),
-        kind: Kind::Plain,
+        CardMark::Flagged => None,
+    });
+    if let Some(refused) = refused {
+        return refused;
+    }
+    match row.status {
+        CallStatus::Running => Went::Running,
+        CallStatus::Error => Went::Failed {
+            error: row.error.clone().unwrap_or_default(),
+        },
+        CallStatus::Cancelled => Went::Stopped,
+        CallStatus::Ok => {
+            match row.marks.iter().find(|mark| mark.mark == CardMark::Flagged) {
+                Some(mark) => Went::Flagged {
+                    by: mark.plugin.clone(),
+                },
+                None => Went::Done,
+            }
+        }
+    }
+}
+
+/// What the row says came back: how many calls the script made, and,
+/// when the script failed, why; else, when some of its calls did, how
+/// many (`1 of 4 failed`), in place of the count.
+pub fn receipt(
+    calls: &Calls,
+    failed: Option<&str>,
+) -> (Vec<Receipt>, Option<String>) {
+    let n = calls.rows.len();
+    let count = (n > 0).then(|| Receipt::count(n, "call"));
+    let mut parts: Vec<Receipt> = Vec::new();
+    let failed = match failed {
+        Some(error) => {
+            parts.extend(count);
+            Some(error.lines().next().unwrap_or_default().to_owned())
+        }
+        None => match calls.rows.iter().filter(|row| bad(row)).count() {
+            0 => {
+                parts.extend(count);
+                None
+            }
+            bad => Some(format!("{bad} of {n} failed")),
+        },
+    };
+    if calls.rows.iter().any(|row| row.usage_uncertain) {
+        parts.push(Receipt::measure("final usage unknown"));
+    }
+    (parts, failed)
+}
+
+/// A call the script made, for its tool's plugin to draw as the feed
+/// draws a top-level call: its arguments, when they still read as
+/// JSON, and what it returned.
+pub fn inner(row: &Row) -> Call {
+    let args = serde_json::from_str::<Value>(&row.args).ok();
+    // Arguments cut too short to read show as they are.
+    let subject = args
+        .as_ref()
+        .map(heiko_ui_plugin::summarize_args)
+        .unwrap_or_else(|| row.args.clone());
+    let went = went(row);
+    let result = match &went {
+        Went::Failed { error } => Some(CallResult {
+            text: error.clone(),
+            details: None,
+            error: true,
+        }),
+        _ => row.result.clone(),
+    };
+    Call {
+        id: row.id.clone(),
+        tool: row.name.clone(),
+        args: args.unwrap_or(Value::Null),
+        subject,
+        went,
+        result,
+    }
+}
+
+/// A small ghost button at the card's foot that opens what `key` names,
+/// or closes it.
+fn foot_button(key: &str, open: bool, show: &str, hide: &str) -> Node {
+    Node::Button {
+        label: if open { hide } else { show }.into(),
+        action: OPEN.into(),
+        args: json!({ "key": open_key(key), "open": !open }),
+        kind: Kind::Ghost,
         icon: None,
         size: ButtonSize::Small,
         wide: false,
     }
 }
+
+/// The action of the card's buttons: set the UI state `key` to `open`.
+pub const OPEN: &str = "open";
 
 impl UiPlugin for CodemodeUi {
     type State = State;
@@ -628,7 +735,7 @@ impl UiPlugin for CodemodeUi {
                     view.handle.act(action);
                 }
             }
-            outline::OPEN => {
+            OPEN => {
                 if let (Some(key), Some(open)) = (
                     args.get("key").and_then(Value::as_str),
                     args.get("open").and_then(Value::as_bool),
@@ -680,19 +787,6 @@ fn code(lang: &str, text: impl AsRef<str>) -> Node {
     }
 }
 
-/// A part's name over a rule, with how many it holds at the end.
-fn part(name: &str, count: usize) -> [Node; 2] {
-    let quiet = |text: String| Node::Toned {
-        text,
-        tone: Tone::Neutral,
-        mono: true,
-    };
-    [
-        Node::row([quiet(name.into()), Node::Spacer, quiet(count.to_string())]),
-        Node::Rule,
-    ]
-}
-
 /// A line marked by an icon in its tone: an error, a verdict.
 fn marked(name: &str, tone: Tone, text: impl Into<String>) -> Node {
     Node::row([icon(name, tone), mono(text)])
@@ -709,114 +803,117 @@ pub fn description(decide: bool) -> String {
     }
 }
 
-/// The `codemode` step.
+/// The `codemode` step: one row, which opens to its calls.
 pub fn card(at: &AtCard, view: &mut ViewCx<'_, CodemodeUi>) -> Option<Step> {
     if at.tool != NAME {
         return None;
     }
     let data = &at.data;
-    let calls = calls(&at.call_id, data);
+    let open = |key: String| {
+        view.ui_value(&open_key(&key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let opened = Opened {
+        calls: open(calls_key(&at.call_id)),
+        code: open(code_key(&at.call_id)),
+        printed: open(printed_key(&at.call_id)),
+    };
+    Some(step(&at.call_id, data, opened))
+}
+
+/// What of a `codemode` call the person opened, as the plugin's UI
+/// state keeps it: its calls, its script and what it printed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Opened {
+    pub calls: bool,
+    pub code: bool,
+    pub printed: bool,
+}
+
+/// [`card`] for the call `call_id` with `data`, as far as it is
+/// `opened`.
+pub fn step(call_id: &str, data: &CallData, opened: Opened) -> Step {
+    let calls = calls(call_id, data);
     let details = data.result.as_ref().and_then(|r| r.details.as_ref());
     let failed = data
         .result
         .as_ref()
         .and_then(|result| failure(&result.text, result.error));
-    let code = script(data);
-    let code_open = view
-        .ui_value(&open_key(&code_key(&at.call_id)))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    // An output item is open once clicked; a lone one from the start.
-    let items = details.map(outline::items).unwrap_or_default();
-    let open = |index: usize| {
-        view.ui_value(&open_key(&outline::key(&at.call_id, index)))
-            .and_then(Value::as_bool)
-            .unwrap_or_else(|| outline::starts_open(items.len()))
-    };
-    let body = body(
-        &at.call_id,
-        code_open.then_some(code),
-        &calls,
-        failed.clone(),
-        &items,
-        &open,
-        details,
-    );
-    let label = label(&calls, details);
-    Some(Step {
+    let (receipt, line_failed) = receipt(&calls, failed.as_deref());
+    Step {
         subject: Some(subject(&calls, data.result.is_some())),
-        receipt: (!label.is_empty())
-            .then(|| Receipt::measure(label))
-            .into_iter()
-            .collect(),
-        failed: failed
-            .as_ref()
-            .map(|error| error.lines().next().unwrap_or_default().to_owned()),
-        // Its calls stay open under its line; only the script is closed,
-        // behind the line's button.
-        body: Some(Body::Tree {
-            node: Box::new(body),
-            folds: false,
-            inset: false,
-        }),
-        action: Some(code_button(&at.call_id, code_open)),
+        receipt,
+        failed: line_failed,
+        body: Some(body(
+            call_id,
+            script(data),
+            &calls,
+            failed.as_deref(),
+            details,
+            opened,
+        )),
         kind: Some(theme::ToolKind::Run),
         ..Step::default()
-    })
+    }
 }
 
-/// The card's body: the script when it is open (`code`), its calls,
-/// each a tool's line, the first [`LISTED_CALLS`] and the rest behind
-/// `+ N more`, its output `items` (each a line that opens, `open`
-/// saying which are), why it failed and what it stored.
+/// The card under the row, there while it is `opened`: the calls, each
+/// as its tool draws it; under them the script and what it printed,
+/// when opened too, why it `failed` and what it stored; at the foot its
+/// wall time and the buttons that show the script and what it printed.
 pub fn body(
     call_id: &str,
-    code: Option<&str>,
+    code: &str,
     calls: &Calls,
-    failed: Option<String>,
-    items: &[outline::Shown],
-    open: &dyn Fn(usize) -> bool,
+    failed: Option<&str>,
     details: Option<&Value>,
-) -> Node {
-    let mut body: Vec<Node> = code
-        .map(|code| self::code("luau", formatted(code)))
-        .into_iter()
+    opened: Opened,
+) -> Body {
+    let Opened {
+        calls: open,
+        code: code_open,
+        printed: printed_open,
+    } = opened;
+    let returned: Vec<&str> = calls
+        .rows
+        .iter()
+        .filter_map(|row| row.value.as_deref())
         .collect();
-    if !calls.rows.is_empty() {
-        // Each call a step (ADR 0060).
-        let lines =
-            |rows: &[Row]| rows.iter().flat_map(call_row).collect::<Vec<_>>();
-        let listed = calls.rows.len().min(LISTED_CALLS);
-        let (first, rest) = calls.rows.split_at(listed);
-        body.extend(lines(first));
-        if !rest.is_empty() {
-            body.push(Node::Section {
-                small: true,
-                lead: Vec::new(),
-                id: format!("codemode-calls-{call_id}/more"),
-                title: format!(
-                    "+ {} more {}",
-                    rest.len(),
-                    if rest.len() == 1 { "call" } else { "calls" }
-                ),
-                open: false,
-                children: lines(rest),
-            });
-        }
-        if !calls.complete {
-            body.push(Node::Toned {
-                text: "more calls were made than the result lists".into(),
-                tone: Tone::Neutral,
-                mono: true,
-            });
-        }
+    let printed = details
+        .map(|details| printed(details, &returned))
+        .unwrap_or_default();
+    let mut after = Vec::new();
+    if !calls.complete {
+        after.push(Body::output(vec![
+            "More calls were made than the result lists.".into(),
+        ]));
     }
-    if !items.is_empty() {
-        body.extend(part("output", items.len()));
-        body.push(outline::outline(call_id, items, open));
+    if code_open {
+        after.push(Body::Code {
+            lang: Some("luau".into()),
+            text: formatted(code).to_string(),
+            first_line: Some(1),
+        });
+    }
+    if printed_open && !printed.is_empty() {
+        after.push(Body::Output {
+            lines: printed.lines.clone(),
+            bad: Some(Vec::new()),
+            quiet: printed.quiet.clone(),
+            foot: Vec::new(),
+            copy: false,
+        });
     }
     if let Some(error) = failed {
-        body.push(marked("blocked", Tone::Bad, error));
+        let lines: Vec<String> = error.lines().map(str::to_owned).collect();
+        after.push(Body::Output {
+            bad: Some((0..lines.len()).collect()),
+            lines,
+            quiet: Vec::new(),
+            foot: Vec::new(),
+            copy: false,
+        });
     }
     let writes = details
         .and_then(|details| details.get("store"))
@@ -832,78 +929,38 @@ pub fn body(
         if !writes.delete.is_empty() {
             parts.push(format!("deleted {}", writes.delete.join(", ")));
         }
-        body.push(Node::text(parts.join(" · ")));
+        after.push(Body::output(vec![parts.join(" · ")]));
     }
-    Node::stack(body)
-}
-
-/// A call as a step (ADR 0060): the icon of how it went, the tool in
-/// its kind's color, the argument worth reading and, at the end, its
-/// time past a second; then its error and plugins' verdicts, each on a
-/// line under it.
-fn call_row(row: &Row) -> Vec<Node> {
-    let blocked = row.marks.iter().find_map(|mark| match &mark.mark {
-        CardMark::Blocked { reason, by } => {
-            Some((by.clone().unwrap_or_else(|| mark.plugin.clone()), reason))
-        }
-        CardMark::Flagged => None,
-    });
-    let flagged = row
-        .marks
-        .iter()
-        .find(|mark| mark.mark == CardMark::Flagged)
-        .map(|mark| mark.plugin.clone());
-    let state = match row.status {
-        _ if blocked.is_some() => StepState::Failed,
-        CallStatus::Running => StepState::Running,
-        CallStatus::Ok => StepState::Done,
-        CallStatus::Error => StepState::Failed,
-        CallStatus::Cancelled => StepState::Stopped,
-    };
-    let receipt = match row.status {
-        CallStatus::Cancelled => "cancelled".to_owned(),
-        _ => row.ms.and_then(seconds).unwrap_or_default(),
-    };
-    // The argument worth reading, as a top-level call's line shows it;
-    // arguments cut too short to read as JSON show as they are.
-    let subject = serde_json::from_str::<Value>(&row.args)
-        .map(|args| heiko_ui_plugin::summarize_args(&args))
-        .unwrap_or_else(|_| row.args.clone());
-    let mut lines = vec![Node::Step {
-        tool: row.name.clone(),
-        kind: theme::ToolKind::of(&row.name),
-        subject,
-        receipt,
-        state,
-    }];
-    if let Some(error) = &row.error {
-        lines.push(marked("blocked", Tone::Bad, error.clone()));
-    }
-    if let Some(progress) = &row.progress {
-        lines.push(Node::text(progress.clone()));
-    }
-    if row.usage_uncertain {
-        lines.push(Node::Toned {
-            text: "reported partial · final usage unknown".into(),
-            tone: Tone::Neutral,
-            mono: false,
-        });
-    }
-    if let Some((plugin, reason)) = blocked {
-        lines.push(marked(
-            "blocked",
-            Tone::Bad,
-            format!("blocked by {plugin}: {reason}"),
+    let foot = details
+        .and_then(|details| details["wall_ms"].as_u64())
+        .map(wall)
+        .into_iter()
+        .collect();
+    let mut actions = Vec::new();
+    if !printed.is_empty() {
+        actions.push(foot_button(
+            &printed_key(call_id),
+            printed_open,
+            "Show what it printed",
+            "Hide what it printed",
         ));
     }
-    if let Some(plugin) = flagged {
-        lines.push(marked(
-            "warning",
-            Tone::Warn,
-            format!("flagged by {plugin}"),
+    if !code.is_empty() {
+        actions.push(foot_button(
+            &code_key(call_id),
+            code_open,
+            "Show the script",
+            "Hide the script",
         ));
     }
-    lines
+    Body::Calls {
+        calls: calls.rows.iter().map(inner).collect(),
+        open,
+        key: open_key(&calls_key(call_id)),
+        after,
+        foot,
+        actions,
+    }
 }
 
 /// The inspector: the store a run's scripts kept, its repository's

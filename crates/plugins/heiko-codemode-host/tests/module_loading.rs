@@ -113,6 +113,7 @@ impl Host for ModuleHost {
                 error: None,
                 usage: None,
                 usage_complete: None,
+                returned: None,
             });
         }
         self.tools.call_tool(call).await

@@ -11,7 +11,7 @@ use heiko_ai::message::Usage;
 use heiko_decide::Decider;
 use serde_json::Value;
 
-use crate::modules::Definition;
+use crate::{modules::Definition, result::Returned};
 
 /// A callable tool, as scripts see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +60,9 @@ pub struct ToolReply {
     pub usage: Option<Usage>,
     /// Whether every admitted inference attempt has final SDK usage.
     pub usage_complete: Option<bool>,
+    /// What the call returned, for its row on the card: its tool's
+    /// plugin draws the row from it, as a top-level call's.
+    pub returned: Option<Returned>,
 }
 
 impl ToolReply {
@@ -69,6 +72,7 @@ impl ToolReply {
             error: None,
             usage: None,
             usage_complete: None,
+            returned: None,
         }
     }
 }

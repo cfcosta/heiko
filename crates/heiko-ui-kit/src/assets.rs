@@ -126,9 +126,11 @@ fn icon_body(icon: Icon) -> &'static str {
             r#"<path d="M4 5a2 2 0 012-2h9l5 5v11a2 2 0 01-2 2H6a2 2 0 01-2-2z"/><path d="M14 3v5h5M8 13h8M8 17h5"/>"#
         }
         Icon::File => board!("M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5"),
-        Icon::Braces => {
-            r#"<path d="M8 4H7a2 2 0 00-2 2v4a2 2 0 01-2 2 2 2 0 012 2v4a2 2 0 002 2h1M16 4h1a2 2 0 012 2v4a2 2 0 002 2 2 2 0 00-2 2v4a2 2 0 01-2 2h-1"/>"#
-        }
+        Icon::Braces => board!(
+            "M5 3.2C3.6 3.2 3.6 4 3.6 5v.8c0 .7-.5 1.2-1.3 1.2.8 0 1.3.5 1.3 \
+             1.2V9c0 1 0 1.8 1.4 1.8M9 3.2c1.4 0 1.4.8 1.4 1.8v.8c0 .7.5 1.2 \
+             1.3 1.2-.8 0-1.3.5-1.3 1.2V9c0 1 0 1.8-1.4 1.8"
+        ),
         Icon::Text => board!("M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5", 1.4),
         Icon::Branch => {
             r#"<g transform="scale(1.7142857)" stroke-width="1.3"><circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="11" r="1.6"/><circle cx="10.2" cy="5" r="1.6"/><path d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6"/></g>"#

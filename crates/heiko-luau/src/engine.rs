@@ -65,7 +65,9 @@ use crate::{
         MAX_ARGS_CHARS,
         MAX_CALL_ROWS,
         MAX_ERROR_CHARS,
+        MAX_RESULTS_BYTES,
         Outcome,
+        Returned,
         preview,
     },
     search::{self, Index},
@@ -423,6 +425,8 @@ struct State {
 struct Calls {
     rows: Vec<CallRow>,
     started: Vec<Instant>,
+    /// Bytes the rows' results take ([`MAX_RESULTS_BYTES`]).
+    result_bytes: usize,
     total: usize,
     tools: usize,
     decide: usize,
@@ -545,6 +549,7 @@ impl State {
                 error: None,
                 cost: None,
                 usage_uncertain: false,
+                result: None,
             });
             calls.started.push(Instant::now());
             calls.rows.len() - 1
@@ -640,6 +645,30 @@ impl CallGuard<'_> {
         cost: Option<f64>,
         usage_uncertain: bool,
     ) {
+        self.record(status, error, cost, usage_uncertain);
+    }
+
+    /// [`Self::end`] for a call that returned: an ok one keeps what it
+    /// returned while the rows' results stay under [`MAX_RESULTS_BYTES`].
+    /// A failed one's row draws from its error.
+    fn returned(
+        mut self,
+        status: CallStatus,
+        error: Option<&str>,
+        cost: Option<f64>,
+        usage_uncertain: bool,
+        returned: Option<Returned>,
+    ) {
+        if let (Some(row), Some(returned), CallStatus::Ok) =
+            (self.row, returned, status)
+        {
+            let mut calls = self.state.calls.lock().expect("not poisoned");
+            let bytes = returned.bytes();
+            if calls.result_bytes + bytes <= MAX_RESULTS_BYTES {
+                calls.result_bytes += bytes;
+                calls.rows[row].result = Some(returned);
+            }
+        }
         self.record(status, error, cost, usage_uncertain);
     }
 
@@ -1823,12 +1852,13 @@ fn tool_function(
                         .then_some(reply.usage.as_ref())
                         .flatten()
                         .map(|usage| usage.cost.total);
-                    guard.end(
+                    guard.returned(
                         status,
                         reply.error.as_deref(),
                         cost,
                         tool.name == "infer"
                             && reply.usage_complete == Some(false),
+                        reply.returned.clone(),
                     );
                     Ok(ok([to_lua(&lua, &reply.value)?]))
                 }

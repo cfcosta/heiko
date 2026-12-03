@@ -949,14 +949,21 @@ impl Workspace {
         let Some(run) = self.run(run) else {
             return Built::Nothing;
         };
-        let Some(card) = run.items.iter().find_map(|item| match item {
-            Item::Tool(card) if &card.call_id == call => Some(card),
-            _ => None,
-        }) else {
+        let Some(card) = run
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Tool(card) if &card.call_id == call => {
+                    Some((**card).clone())
+                }
+                _ => None,
+            })
+            .or_else(|| self.inner_card(run, call, layout))
+        else {
             return Built::Nothing;
         };
         let outs = self
-            .card_contributions_in(point, run, card, layout)
+            .card_contributions_in(point, run, &card, layout)
             .into_iter()
             .filter_map(|(plugin, out)| {
                 Some(Contributed {
@@ -966,6 +973,58 @@ impl Workspace {
             })
             .collect();
         Built::Outs { outs }
+    }
+
+    /// The call `call` that another call in `run` made, as the step of
+    /// the call that made it lists it: a script's calls are drawn as
+    /// calls of their tools.
+    fn inner_card(
+        &self,
+        run: &RunView,
+        call: &str,
+        layout: Option<Layout>,
+    ) -> Option<crate::view::ToolCard> {
+        let parent = run.items.iter().find_map(|item| match item {
+            Item::Tool(card)
+                if heiko_ui_plugin::nested_under(call, &card.call_id) =>
+            {
+                Some((**card).clone())
+            }
+            _ => None,
+        })?;
+        self.listed_in(run, &parent, call, layout)
+    }
+
+    /// `call`, among the calls `parent`'s step lists, at any depth.
+    fn listed_in(
+        &self,
+        run: &RunView,
+        parent: &crate::view::ToolCard,
+        call: &str,
+        layout: Option<Layout>,
+    ) -> Option<crate::view::ToolCard> {
+        use heiko_ui_plugin::step::Body;
+        let (_, step) = self
+            .card_contributions_in(
+                heiko_ui_plugin::points::CARD,
+                run,
+                parent,
+                layout,
+            )
+            .into_iter()
+            .next()?;
+        let Some(Body::Calls { calls, .. }) = step.body else {
+            return None;
+        };
+        let found = calls.iter().find(|listed| {
+            listed.id == call || heiko_ui_plugin::nested_under(call, &listed.id)
+        })?;
+        let card = crate::view::ToolCard::inner(found);
+        if found.id == call {
+            Some(card)
+        } else {
+            self.listed_in(run, &card, call, layout)
+        }
     }
 
     /// The anchor `at` names, if its run has it there.

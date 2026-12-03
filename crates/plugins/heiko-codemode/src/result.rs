@@ -26,6 +26,94 @@ pub const MAX_OUTPUT_DETAIL_BYTES: usize = 256 * 1024;
 /// [`MAX_OUTPUT_DETAIL_BYTES`].
 pub const CUT_HEAD_BYTES: usize = 1024;
 
+/// The most bytes the rows' results keep between them; past it, a row
+/// keeps none and its tool's line says only what its arguments do.
+pub const MAX_RESULTS_BYTES: usize = 256 * 1024;
+
+/// What a nested call returned, as its row keeps it for the card: its
+/// text and details, as its tool's plugin draws a top-level call from
+/// them, and a digest of the value the script got, which tells an output
+/// item that only gives that value back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Returned {
+    /// Cut at [`heiko_ui_plugin::NESTED_TEXT_CHARS`].
+    pub text: String,
+    /// Kept when small ([`heiko_ui_plugin::nested_details`]).
+    pub details: Option<Value>,
+    /// [`digest`] of the value the script got.
+    pub value: String,
+}
+
+impl Returned {
+    /// What the call `text`, `details` and the script's `value` keep.
+    pub fn new(text: &str, details: Option<&Value>, value: &Value) -> Self {
+        Self {
+            text: text
+                .chars()
+                .take(heiko_ui_plugin::NESTED_TEXT_CHARS)
+                .collect(),
+            details: heiko_ui_plugin::nested_details(details),
+            value: digest(value),
+        }
+    }
+
+    /// Bytes it takes in the details.
+    pub fn bytes(&self) -> usize {
+        self.text.len()
+            + self.value.len()
+            + self.details.as_ref().map_or(0, |details| {
+                serde_json::to_vec(details).map_or(0, |bytes| bytes.len())
+            })
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "text": self.text, "details": self.details, "value": self.value })
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        Some(Self {
+            text: value.get("text")?.as_str()?.to_owned(),
+            details: value.get("details").filter(|d| !d.is_null()).cloned(),
+            value: value.get("value")?.as_str()?.to_owned(),
+        })
+    }
+}
+
+/// A digest of `value` that does not depend on the order of its keys:
+/// a table that went through Luau and back has the same.
+pub fn digest(value: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    fn sorted(value: &Value) -> Value {
+        match value {
+            Value::Object(fields) => {
+                let mut keys: Vec<&String> = fields.keys().collect();
+                keys.sort();
+                Value::Object(
+                    keys.into_iter()
+                        .map(|key| (key.clone(), sorted(&fields[key])))
+                        .collect(),
+                )
+            }
+            Value::Array(items) => {
+                Value::Array(items.iter().map(sorted).collect())
+            }
+            // A whole float and its integer are one number to Luau.
+            Value::Number(n) => match n.as_f64() {
+                Some(f) if f.fract() == 0.0 && f.abs() < 9.0e15 => {
+                    json!(f as i64)
+                }
+                _ => value.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    let hash = Sha256::digest(sorted(value).to_string().as_bytes());
+    hash[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// One output item, in the order the script made it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -102,6 +190,8 @@ pub struct CallRow {
     pub cost: Option<f64>,
     /// Reported cost may be partial when an inference attempt has no final usage.
     pub usage_uncertain: bool,
+    /// What it returned, for the card; none past [`MAX_RESULTS_BYTES`].
+    pub result: Option<Returned>,
 }
 
 impl CallRow {
@@ -115,6 +205,7 @@ impl CallRow {
             "error": self.error,
             "cost": self.cost,
             "usage_uncertain": self.usage_uncertain,
+            "result": self.result.as_ref().map(Returned::to_json),
         })
     }
 }

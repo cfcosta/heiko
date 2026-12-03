@@ -5,7 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tree::{KeyValue, Node, Tone};
+use crate::{
+    CallResult,
+    tree::{KeyValue, Node, StepState, Tone},
+};
 
 /// How a tool's own plugin describes a call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -168,6 +171,26 @@ pub enum Body {
     },
     /// Keys and their values.
     Record { pairs: Vec<KeyValue> },
+    /// The calls the call made (a script's), each drawn as the feed
+    /// draws a call of its tool, by that tool's plugin (ADR 0075). Under
+    /// them `after`, each drawn as a body is: the script, what it
+    /// printed. At the card's foot, the `foot` facts at the left in the
+    /// numbers face and the plugin's `actions` at the right. Whether it
+    /// is `open` is its plugin's UI state, under `key` (ADR 0045): the
+    /// row opens and closes it there, so a phone shows the same.
+    Calls {
+        calls: Vec<Call>,
+        #[serde(default)]
+        open: bool,
+        #[serde(default)]
+        key: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<Body>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        foot: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        actions: Vec<Node>,
+    },
     /// A body the person works in, drawn by the plugin: it folds only
     /// when it says so; an `inset` one sits under the line and says
     /// itself what was cut.
@@ -178,6 +201,70 @@ pub enum Body {
         #[serde(default)]
         inset: bool,
     },
+}
+
+/// A call a call made, as the feed draws a call: its tool's plugin
+/// describes it from its arguments and result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    /// `<parent>/<n>`: what the interface keeps of it, open or not,
+    /// goes by it.
+    pub id: String,
+    pub tool: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    /// What its line says when its tool's plugin says nothing: the
+    /// argument worth reading, or the arguments as far as they read.
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub went: Went,
+    /// What it returned, once it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<CallResult>,
+}
+
+/// How a call a call made went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "went", rename_all = "lowercase")]
+pub enum Went {
+    Running,
+    #[default]
+    Done,
+    Failed {
+        error: String,
+    },
+    /// Its caller ended first.
+    Stopped,
+    /// A plugin refused it.
+    Refused {
+        by: String,
+        reason: String,
+    },
+    /// A plugin wants a person to look at it.
+    Flagged {
+        by: String,
+    },
+}
+
+impl Went {
+    /// It failed, stopped or was refused.
+    pub fn bad(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed { .. } | Self::Stopped | Self::Refused { .. }
+        )
+    }
+
+    /// As a step's square says it.
+    pub fn state(&self) -> StepState {
+        match self {
+            Self::Running => StepState::Running,
+            Self::Done | Self::Flagged { .. } => StepState::Done,
+            Self::Failed { .. } | Self::Refused { .. } => StepState::Failed,
+            Self::Stopped => StepState::Stopped,
+        }
+    }
 }
 
 /// One line a search found.
@@ -350,6 +437,17 @@ impl Body {
             },
             Self::Tree { node, .. } => Drawn {
                 node: (**node).clone(),
+                rest: None,
+            },
+            // Where no feed draws them, each is a step.
+            Self::Calls { calls, .. } => Drawn {
+                node: Node::stack(calls.iter().map(|call| Node::Step {
+                    tool: call.tool.clone(),
+                    kind: heiko_ui_data::theme::ToolKind::of(&call.tool),
+                    subject: call.subject.clone(),
+                    receipt: String::new(),
+                    state: call.went.state(),
+                })),
                 rest: None,
             },
         }

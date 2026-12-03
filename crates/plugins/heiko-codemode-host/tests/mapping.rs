@@ -96,6 +96,24 @@ fn a_result_maps_to_one_script_value(tc: hegel::TestCase) {
     };
     let display = result.as_ref().err().map(ToString::to_string);
     let value = script_reply(has_schema, result);
+    // A success keeps what it returned for its row on the card, with
+    // the digest of the value the script got; a failure's row draws
+    // from its error.
+    let returned = value.as_ref().ok().and_then(|reply| {
+        let returned = reply.returned.clone()?;
+        Some((returned, reply.value.clone()))
+    });
+    assert_eq!(returned.is_some(), ending == Ending::Ok);
+    if let Some((returned, script_value)) = returned {
+        assert_eq!(
+            returned.value,
+            heiko_codemode::result::digest(&script_value)
+        );
+    }
+    let value = value.map(|reply| ToolReply {
+        returned: None,
+        ..reply
+    });
     match (ending, has_schema, structured) {
         (Ending::Message, ..) => assert_eq!(value, Err(message)),
         (_, true, Some(structured)) => assert_eq!(
@@ -105,6 +123,7 @@ fn a_result_maps_to_one_script_value(tc: hegel::TestCase) {
                 error: (ending == Ending::Output).then_some(joined),
                 usage: None,
                 usage_complete: None,
+                returned: None,
             })
         ),
         (Ending::Ok, ..) => {

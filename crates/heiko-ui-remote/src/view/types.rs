@@ -331,6 +331,39 @@ impl ToolCard {
     pub fn args(&self) -> &Value {
         &self.data.args
     }
+
+    /// The card of a call another call made (a script's), as its step
+    /// lists it: drawn as a top-level call of its tool is.
+    pub fn inner(call: &heiko_ui_plugin::step::Call) -> Self {
+        use heiko_ui_plugin::step::Went;
+        let state = match &call.went {
+            Went::Running => ToolState::Running,
+            Went::Done => ToolState::Done { summary: None },
+            Went::Failed { error } => ToolState::Failed(error.clone()),
+            Went::Stopped => ToolState::Failed("cancelled".into()),
+            Went::Refused { by, reason } => ToolState::Blocked {
+                plugin: by.clone(),
+                reason: reason.clone(),
+            },
+            Went::Flagged { by } => ToolState::Flagged { plugin: by.clone() },
+        };
+        Self {
+            call_id: call.id.clone(),
+            tool: call.tool.clone(),
+            summary: call.subject.clone(),
+            state,
+            data: std::sync::Arc::new(CallData {
+                args: call.args.clone(),
+                result: call.result.clone(),
+                ..CallData::default()
+            }),
+            from_plugin: None,
+            dropped: None,
+            cut: None,
+            size: 0,
+            anchors: Vec::new(),
+        }
+    }
 }
 
 /// A plugin speaking in the transcript. Lighter than a tool card, and

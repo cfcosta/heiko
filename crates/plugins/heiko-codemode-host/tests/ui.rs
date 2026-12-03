@@ -25,7 +25,8 @@ use heiko_codemode::{
         UsageProvenance,
     },
     modules::{self, Definition, ModuleTest, TestReport},
-    outline::{self, Shown},
+    printed::{Printed, printed},
+    result::Returned,
     store,
     ui::{self, Action, CodemodeUi, Row, State},
 };
@@ -61,7 +62,8 @@ use heiko_ui_plugin::{
     UiPlugin as _,
     ViewCx,
     points::AtCard,
-    tree::{Node, StepState, open_key},
+    step::{Body, Went},
+    tree::{Node, open_key},
 };
 use serde_json::{Value, json};
 
@@ -611,6 +613,7 @@ impl Host for CardHost {
                         error: Some(msg),
                         usage: None,
                         usage_complete: None,
+                        returned: None,
                     }),
                 )
             }
@@ -637,6 +640,7 @@ impl Host for CardHost {
                             ..Usage::default()
                         }),
                         usage_complete: Some(true),
+                        returned: None,
                     }),
                 )
             }
@@ -645,6 +649,17 @@ impl Host for CardHost {
                 Ok(ToolReply::success(call.args.clone())),
             ),
         };
+        // As the plugin's host keeps what an ok call returned.
+        let result = result.map(|mut reply| {
+            if reply.error.is_none() {
+                reply.returned = Some(Returned::new(
+                    &heiko_ui_plugin::nested_text(&output),
+                    output.details.as_ref(),
+                    &reply.value,
+                ));
+            }
+            reply
+        });
         let failed = match &result {
             Ok(reply) => reply.error.is_some(),
             Err(_) => true,
@@ -680,12 +695,13 @@ async fn script(host: &Arc<CardHost>, code: &str) -> Outcome {
     .await
 }
 
-/// A row as both sources know it: how long it took is known only once
-/// the script ended.
+/// A row as both sources know it: how long it took, and the digest of
+/// the value the script got, are known only once the script ended.
 fn timeless(rows: &[Row]) -> Vec<Row> {
     rows.iter()
         .map(|row| Row {
             ms: None,
+            value: None,
             ..row.clone()
         })
         .collect()
@@ -877,8 +893,13 @@ fn live_rows_are_the_stored_rows(tc: hegel::TestCase) {
         timeless(&ui::calls(CALL, &in_order).rows),
         timeless(&stored.rows)
     );
-    // The header counts the calls; what they cost is never shown.
-    assert!(!ui::label(&live, None).contains('$'));
+    // The row counts the calls; what they cost is never shown.
+    let (receipt, failed) = ui::receipt(&live, None);
+    let said: Vec<String> = receipt.iter().map(|part| part.text()).collect();
+    assert!(
+        !said.concat().contains('$')
+            && !failed.unwrap_or_default().contains('$')
+    );
 
     // The call ends: the card draws from its result, as from history.
     data.result = Some(CallResult {
@@ -888,7 +909,17 @@ fn live_rows_are_the_stored_rows(tc: hegel::TestCase) {
     });
     data.end();
     assert_eq!(ui::calls(CALL, &data), stored);
-    assert_eq!(outline::items(&details), [Shown::Text(output)]);
+    // What it printed is its own text: its calls' values it never gave
+    // back.
+    let returned: Vec<&str> = stored
+        .rows
+        .iter()
+        .filter_map(|row| row.value.as_deref())
+        .collect();
+    assert_eq!(
+        printed(&details, &returned).lines,
+        output.lines().map(str::to_owned).collect::<Vec<_>>()
+    );
     let failure = ui::failure(&text, outcome.is_error());
     assert_eq!(
         failure,
@@ -984,10 +1015,18 @@ fn verdicts_mark_their_rows() {
     data.end();
     let stored = ui::calls(CALL, &data);
     assert_eq!(stored.rows[0].marks, live.rows[0].marks);
-    // Under a second, the time is not shown (ADR 0060).
+    // Its row in the card is refused, by the plugin that refused it, and
+    // the script's row says one of its calls failed.
     assert_eq!(
-        ui::label(&stored, data.result.as_ref().unwrap().details.as_ref()),
-        ""
+        ui::inner(&stored.rows[0]).went,
+        Went::Refused {
+            by: "heiko-constitution".into(),
+            reason: "rule R1".into()
+        }
+    );
+    assert_eq!(
+        ui::receipt(&stored, None),
+        (Vec::new(), Some("1 of 1 failed".into()))
     );
 }
 
@@ -1119,7 +1158,7 @@ fn infer_progress_and_partial_cost_survive_channel_interleaving() {
     assert_eq!(live.rows[0].cost, Some(0.7));
     assert!(live.rows[0].usage_uncertain);
     assert_eq!(live.rows[0].progress, None);
-    assert!(ui::label(&live, None).contains("final usage unknown"));
+    assert!(said(&ui::receipt(&live, None).0).contains("final usage unknown"));
     let details = json!({"calls": [final_row], "complete": true,
         "usage": {"cost": {"total": 0.7}}, "wall_ms": 7});
     data.result = Some(CallResult {
@@ -1130,12 +1169,18 @@ fn infer_progress_and_partial_cost_survive_channel_interleaving() {
     data.end();
     assert_eq!(ui::calls(CALL, &data).rows[0].cost, Some(0.7));
     assert!(
-        ui::label(
-            &ui::calls(CALL, &data),
-            data.result.as_ref().unwrap().details.as_ref()
-        )
-        .contains("final usage unknown")
+        said(&ui::receipt(&ui::calls(CALL, &data), None).0)
+            .contains("final usage unknown")
     );
+}
+
+/// A receipt as the row writes it.
+fn said(receipt: &[heiko_ui_plugin::step::Receipt]) -> String {
+    receipt
+        .iter()
+        .map(heiko_ui_plugin::step::Receipt::text)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn info() -> RunInfo {
@@ -1164,13 +1209,21 @@ fn at_card(tool: &str, data: CallData) -> AtCard {
     }
 }
 
-/// Builds the card for `at`, and reads what it says.
-fn draw(at: &AtCard) -> Option<(Option<String>, Option<String>, bool, bool)> {
+/// Builds the card for `at`, with the script and what it printed open
+/// as the UI state `open` says.
+fn draw(
+    at: &AtCard,
+    open: &[(String, bool)],
+) -> Option<heiko_ui_plugin::step::Step> {
     let params = BTreeMap::new();
     let repos = BTreeMap::new();
     let list = Vec::new;
     let cards = |_: &RunId| Vec::new();
     let handle = Handle::new(PLUGIN, Rc::new(|_, _| {}));
+    let ui: BTreeMap<String, Value> = open
+        .iter()
+        .map(|(key, open)| (open_key(key), json!(open)))
+        .collect();
     let mut view = ViewCx::new(
         &CodemodeUi,
         None,
@@ -1184,36 +1237,31 @@ fn draw(at: &AtCard) -> Option<(Option<String>, Option<String>, bool, bool)> {
         handle,
         &list,
         &cards,
-    );
-    ui::card(at, &mut view).map(|card| {
-        let label = (!card.receipt.is_empty()).then(|| {
-            card.receipt
-                .iter()
-                .map(heiko_ui_plugin::step::Receipt::text)
-                .collect::<Vec<_>>()
-                .join(" · ")
-        });
-        let folds = card.body.as_ref().is_some_and(|body| body.folds());
-        (label, card.failed, folds, card.body.is_some())
-    })
+    )
+    .with_ui_state(&ui);
+    ui::card(at, &mut view)
 }
 
-/// The card is codemode's only: its calls open under its line while the
-/// script runs and once it ended, its time at the line's end, and red
-/// when it failed.
+/// The step is codemode's only: its calls fold under its row while the
+/// script runs and once it ended, and the row is red when it failed.
 #[test]
 fn the_card_shows_the_script_as_it_goes() {
-    assert!(draw(&at_card("exec_command", CallData::default())).is_none());
+    assert!(draw(&at_card("exec_command", CallData::default()), &[]).is_none());
     let mut data = CallData {
         args: json!({ "code": "-- @options: {}\nreturn tools.read({ path = 'a' })" }),
         ..CallData::default()
     };
     data.nested_start("call_1/1", CALL, "read", &json!({ "path": "a" }));
-    let (label, failed, folds, body) =
-        draw(&at_card("codemode", data.clone())).unwrap();
-    assert_eq!(label, None);
-    assert_eq!(failed, None);
-    assert!(!folds && body);
+    let step = draw(&at_card("codemode", data.clone()), &[]).unwrap();
+    assert_eq!(said(&step.receipt), "1 call");
+    assert_eq!(step.failed, None);
+    let Some(Body::Calls { calls, foot, .. }) = &step.body else {
+        panic!("no calls: {:?}", step.body);
+    };
+    assert!(step.body.as_ref().unwrap().folds());
+    assert_eq!(calls[0].went, Went::Running);
+    // Its wall time is known once it ended.
+    assert!(foot.is_empty());
     data.result = Some(CallResult {
         text: "Script failed\nWall time 1.5 seconds\nOutput:\n\n\
                Script error:\ncodemode:2: boom\n\nNo tool calls were made."
@@ -1225,10 +1273,16 @@ fn the_card_shows_the_script_as_it_goes() {
         error: true,
     });
     data.end();
-    let (label, failed, folds, _) = draw(&at_card("codemode", data)).unwrap();
-    assert_eq!(label.as_deref(), Some("1.5 s"));
-    assert_eq!(failed.as_deref(), Some("codemode:2: boom"));
-    assert!(!folds);
+    let step = draw(&at_card("codemode", data), &[]).unwrap();
+    assert_eq!(step.subject.as_deref(), Some("no calls"));
+    assert_eq!(said(&step.receipt), "");
+    assert_eq!(step.failed.as_deref(), Some("codemode:2: boom"));
+    let Some(Body::Calls { foot, after, .. }) = &step.body else {
+        panic!("no calls: {:?}", step.body);
+    };
+    assert_eq!(foot, &["1.5 s"]);
+    assert!(matches!(&after[..], [Body::Output { lines, .. }]
+        if lines == &["codemode:2: boom"]));
 }
 
 /// A row of a result's `details.calls`, as the tree's tests list them.
@@ -1241,137 +1295,177 @@ fn calls_of(rows: Vec<Value>) -> ui::Calls {
     ui::stored_rows(&json!({ "calls": rows, "complete": true })).unwrap()
 }
 
-/// The line says what the script called, in the order of first use, and
-/// never its source.
+/// The row says what the script called, in the order of first use,
+/// in words, and never its source.
 #[test]
-fn the_line_counts_what_the_script_called() {
+fn the_row_counts_what_the_script_called() {
     let mut rows: Vec<Value> = ["read", "read", "grep", "read", "grep"]
         .iter()
         .enumerate()
         .map(|(n, name)| stored_row(n + 1, name, "ok"))
         .collect();
-    rows[2] = stored_row(3, "grep", "error");
-    let calls = calls_of(rows);
+    let calls = calls_of(rows.clone());
     assert_eq!(ui::counts(&calls), [("read", 3), ("grep", 2)]);
-    assert_eq!(ui::subject(&calls, true), "read ×3 · grep ×2");
-    let Node::Button { label, args, .. } = ui::code_button(CALL, false) else {
-        panic!("no button");
-    };
-    assert_eq!(label, "code");
+    assert_eq!(ui::subject(&calls, true), "read ×3, grep ×2");
+    assert_eq!(said(&ui::receipt(&calls, None).0), "5 calls");
+    rows[2] = stored_row(3, "grep", "error");
     assert_eq!(
-        args,
-        json!({ "key": open_key(&ui::code_key(CALL)), "open": true })
-    );
-    let Node::Button { label, args, .. } = ui::code_button(CALL, true) else {
-        panic!("no button");
-    };
-    assert_eq!(
-        (label.as_str(), &args["open"]),
-        ("hide code", &json!(false))
+        ui::receipt(&calls_of(rows), None),
+        (Vec::new(), Some("1 of 5 failed".into()))
     );
 
     // With nothing called: nothing while it runs, then no calls.
     let none = calls_of(Vec::new());
     assert_eq!(ui::subject(&none, false), "");
     assert_eq!(ui::subject(&none, true), "no calls");
+    assert_eq!(ui::receipt(&none, None), (Vec::new(), None));
 }
 
-/// The script is closed until its link opens it; the calls are listed
-/// under the line as lettered steps (ADR 0060), the first four and the
-/// rest behind `+ N more calls`.
+/// The script shows only once its button opens it, under the calls; the
+/// button says which way it goes.
 #[test]
-fn the_body_lists_the_calls_and_keeps_the_script_closed() {
-    let calls =
-        calls_of((1..=6).map(|n| stored_row(n, "read", "ok")).collect());
-    let closed = ui::body(CALL, None, &calls, None, &[], &|_| false, None);
-    let Node::Stack { children } = &closed else {
-        panic!("not a stack: {closed:?}");
+fn the_script_shows_behind_its_button() {
+    let mut data = CallData {
+        args: json!({ "code": "return tools.read({ path = 'a' })" }),
+        ..CallData::default()
     };
-    assert!(
-        !children
+    data.result = Some(CallResult {
+        text: "Script completed\nWall time 0.0 seconds\nOutput:\n".into(),
+        details: Some(json!({
+            "calls": [stored_row(1, "read", "ok")], "complete": true,
+            "output": [], "store": null, "wall_ms": 35,
+        })),
+        error: false,
+    });
+    let at = at_card("codemode", data);
+    let buttons = |step: &heiko_ui_plugin::step::Step| {
+        let Some(Body::Calls { actions, after, .. }) = &step.body else {
+            panic!("no calls");
+        };
+        let labels: Vec<(String, Value)> = actions
             .iter()
-            .any(|node| matches!(node, Node::Code { .. }))
-    );
-    // Four steps, then the rest.
-    assert_eq!(children.len(), ui::LISTED_CALLS + 1);
-    let steps = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .filter(|node| matches!(node, Node::Step { .. }))
-            .count()
+            .map(|action| match action {
+                Node::Button { label, args, .. } => {
+                    (label.clone(), args.clone())
+                }
+                other => panic!("not a button: {other:?}"),
+            })
+            .collect();
+        (labels, after.clone())
     };
-    assert_eq!(steps(children), 4);
-    let Some(Node::Section {
-        id,
-        title,
-        open,
-        small,
-        children: rest,
-        ..
-    }) = children.last()
-    else {
-        panic!("no more: {children:?}");
-    };
-    assert_eq!(id, &format!("codemode-calls-{CALL}/more"));
+    let (closed, after) = buttons(&draw(&at, &[]).unwrap());
+    assert!(after.is_empty());
     assert_eq!(
-        (title.as_str(), *open, *small),
-        ("+ 2 more calls", false, true)
+        closed,
+        [(
+            "Show the script".to_owned(),
+            json!({ "key": open_key(&ui::code_key(CALL)), "open": true })
+        )]
     );
-    assert_eq!(steps(rest), 2);
-
-    let opened = ui::body(
-        CALL,
-        Some("return 1"),
-        &calls_of(vec![stored_row(1, "read", "ok")]),
-        None,
-        &[],
-        &|_| false,
-        None,
-    );
-    let Node::Stack { children } = &opened else {
-        panic!("not a stack: {opened:?}");
-    };
-    let Node::Code { lang, .. } = &children[0] else {
-        panic!("no script: {children:?}");
-    };
-    assert_eq!(lang.as_deref(), Some("luau"));
-    assert_eq!(children.len(), 2);
+    let (opened, after) =
+        buttons(&draw(&at, &[(ui::code_key(CALL), true)]).unwrap());
+    assert_eq!(opened[0].0, "Hide the script");
+    assert_eq!(opened[0].1["open"], json!(false));
+    assert!(matches!(
+        &after[..],
+        [Body::Code { lang: Some(lang), first_line: Some(1), .. }]
+            if lang == "luau"
+    ));
 }
 
-/// A step reads as a top-level call's line: the argument worth reading,
-/// never JSON, its tool's kind, and a time only past a second.
+/// A call reads as a top-level call's row: the argument worth reading,
+/// never JSON; arguments cut too short to read show as they are.
 #[test]
-fn a_call_is_a_step_with_its_subject() {
+fn a_call_is_its_tools_row() {
     let mut row = stored_row(1, "grep", "ok");
     row["args"] = json!(r#"{"pattern":"retry","path":"src"}"#);
-    row["ms"] = json!(1500);
     let mut cut = stored_row(2, "read", "error");
     cut["args"] = json!(r#"{"path":"a very long pa"#);
+    cut["error"] = json!("no such file");
     let calls = calls_of(vec![row, cut]);
-    let body = ui::body(CALL, None, &calls, None, &[], &|_| false, None);
-    let Node::Stack { children } = &body else {
-        panic!("not a stack: {body:?}");
-    };
+    let grep = ui::inner(&calls.rows[0]);
     assert_eq!(
-        children[0],
-        Node::Step {
-            tool: "grep".into(),
-            kind: Some(heiko_ui_data::theme::ToolKind::Search),
-            subject: "\"retry\" src".into(),
-            receipt: "1.5 s".into(),
-            state: StepState::Done,
+        (grep.tool.as_str(), grep.subject.as_str(), &grep.went),
+        ("grep", "\"retry\" src", &Went::Done)
+    );
+    assert_eq!(grep.args, json!({ "pattern": "retry", "path": "src" }));
+    let read = ui::inner(&calls.rows[1]);
+    assert_eq!(read.subject, r#"{"path":"a very long pa"#);
+    assert_eq!(read.args, Value::Null);
+    assert_eq!(
+        read.went,
+        Went::Failed {
+            error: "no such file".into()
         }
     );
-    let Node::Step {
-        subject,
-        state,
-        receipt,
-        ..
-    } = &children[1]
-    else {
-        panic!("not a step: {:?}", children[1]);
+    // A failed call's row draws from its error, as a top-level one does.
+    assert_eq!(
+        read.result,
+        Some(CallResult {
+            text: "no such file".into(),
+            details: None,
+            error: true
+        })
+    );
+}
+
+/// Whatever a script gives back of what its calls returned, through
+/// Luau and back, is not printed again: only its own words are, behind
+/// their button.
+#[hegel::test(test_cases = 60)]
+fn a_scripts_calls_values_are_not_printed_again(tc: hegel::TestCase) {
+    let words = || gs::text().alphabet("abc xyz").max_size(40);
+    let calls: Vec<String> = tc.draw(gs::vecs(words()).max_size(6));
+    let own: Option<String> = tc.draw(gs::optional(
+        gs::text().alphabet("qrs").min_size(1).max_size(20),
+    ));
+    let mut code = String::from("local _ = 0\n");
+    // A table's keys come back from Luau in any order, its whole
+    // numbers as floats.
+    for text in &calls {
+        code.push_str(&format!(
+            "text(tools.echo({{ s = \"{text}\", n = 7, m = {{ 1, 2 }} }}))\n"
+        ));
+    }
+    if let Some(own) = &own {
+        code.push_str(&format!("text(\"{own}\")\n"));
+    }
+    let host = Arc::new(CardHost::default());
+    let outcome = block_on_io(script(&host, &code));
+    let (text, details) = result_text(&outcome);
+    let mut data = CallData {
+        args: json!({ "code": code }),
+        result: Some(CallResult {
+            text,
+            details: Some(details.clone()),
+            error: outcome.is_error(),
+        }),
+        ..CallData::default()
     };
-    assert_eq!(subject, r#"{"path":"a very long pa"#);
-    assert_eq!(*state, StepState::Failed);
-    assert_eq!(receipt, "");
+    data.end();
+    let stored = ui::calls(CALL, &data);
+    assert_eq!(stored.rows.len(), calls.len());
+    let returned: Vec<&str> = stored
+        .rows
+        .iter()
+        .filter_map(|row| row.value.as_deref())
+        .collect();
+    assert_eq!(returned.len(), calls.len(), "every ok call keeps its value");
+    let shown = printed(&details, &returned);
+    assert_eq!(
+        shown,
+        Printed {
+            lines: own.iter().cloned().collect(),
+            quiet: Vec::new(),
+        }
+    );
+    // Its button shows only when it printed something of its own.
+    let step = ui::step(CALL, &data, ui::Opened::default());
+    let Some(Body::Calls { actions, .. }) = &step.body else {
+        panic!("no calls");
+    };
+    let printed_button = actions.iter().any(|action| {
+        matches!(action, Node::Button { label, .. } if label.contains("printed"))
+    });
+    assert_eq!(printed_button, own.is_some());
 }

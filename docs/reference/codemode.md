@@ -458,12 +458,18 @@ A hand-written renderer over `serde_json::Value`, after pi's
   the full text written to `$TMPDIR/heiko-codemode-<hex>.txt`. Images
   follow.
 - **`is_error`** on failure.
-- **`details`:** `{ calls, complete, store, usage, wall_ms }`.
+- **`details`:** `{ calls, complete, output, store, usage, wall_ms }`.
   - `calls`: at most 256 rows
-    `{ id, name, args, status, ms, error, cost }`, `args` cut at 200
-    characters and `error` at 500 (a cut ends in `…`); `complete` is
-    false past the cap. The interface draws the card from these.
-    Compaction reads them for the files a script read or changed.
+    `{ id, name, args, status, ms, error, cost, result }`, `args` cut at
+    200 characters and `error` at 500 (a cut ends in `…`); `complete` is
+    false past the cap. An ok call's `result` is
+    `{ text, details, value }`: its text (8,000 characters at most) and
+    details (dropped past 16 KiB), from which its tool's plugin draws
+    its row as a top-level call's, and `value`, a digest of the value
+    the script got; the rows' results stop past 256 KiB. The interface
+    draws the card from these. Compaction reads them for the files a
+    script read or changed.
+  - `output`: the items the script printed, for the card.
   - `store`: the writes, when the script succeeded.
   - `usage`: the decider's usage, summed.
   - `wall_ms`: the script's wall time, in milliseconds.
@@ -498,16 +504,21 @@ it after the other plugins: a plugin that adds tools in its `start`
 - **Catalog:** "Runs Luau scripts that call tools, with the decider", or,
   without a key, "Runs Luau scripts that call tools; with a TypeSafe
   key (Models), scripts ask the decider too". Seams `start` and `tools`.
-- **The card** (`CARD`, for `codemode` calls): the script's first line
-  (not its options line) in the header, and `N calls · X.X s · $cost`
-  (the decider's cost, from `details.usage`) once it ended. The body has the
-  script as a `luau` code block, a row per call (status, tool, the
-  arguments' preview, time or `cancelled`, cost, the error, and
-  plugins' verdicts: `blocked by <plugin>: <reason>`, `flagged by
-  <plugin>`), the output (40 lines at most), the failure in red, and
-  the store's writes. A failed script has a red edge and its error in
-  the header. The body stays open while the script runs, so its calls
-  show as they come, and folds to the header once it ended.
+- **The row** (`CARD`, for `codemode` calls, ADR 0075): one feed row,
+  its subject the calls in words (`read ×2, ls, vcs_status`) and its
+  receipt `N calls`; when calls failed, stopped or were refused, `K of
+  N failed` in red in its place, and a failed script's error. It is
+  closed until the person opens it (`Body::Calls`). Open, its card
+  holds each call as the feed draws a top-level call of its tool:
+  the step's `Call`s carry the arguments and the row's `result`, and
+  heiko-ui asks the tool's plugin for its step, so a read says `7
+  lines` and opens to its lines. A refused call shows its refusal, a
+  running one the working icon. Under the calls: the script, once
+  "Show the script" opens it (UI state, as is "Show what it
+  printed"), what the script printed that is not one of its calls'
+  values given back (matched by `result.value`), as plain output
+  lines, the script's error and the store's writes. The foot says the
+  wall time.
 - **Rows, live and stored.** While the script runs, its rows come
   from the nested calls heiko-ui folds into the card's `CallData`
   (`plugins.md`, "In heiko-ui"): only the script's own calls, with the
@@ -516,8 +527,7 @@ it after the other plugins: a plugin that adds tools in its `start`
   standing, each after the `n` tool calls its update names. Rows are
   placed by their ids and by `n`, not by when their events came, so
   the nested calls' events and the call's updates may interleave any
-  way. The header counts the calls so far and adds what the decider has cost
-  so far. Once it ends they
+  way. The row counts the calls so far. Once it ends they
   come from `details.calls`, which is all a stored run has, and
   heiko-ui has dropped the live rows: a live card and a stored one draw
   the same thing. Verdicts come from `CallData::nested_marks` in both.

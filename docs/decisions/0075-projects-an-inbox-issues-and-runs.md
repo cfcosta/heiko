@@ -189,6 +189,10 @@ Calm and dense, grown from Linear's:
 - a tool call is one line on the turn's line: an icon, the tool's name,
   its subject and its count. An open call shows a card under its line:
   matches by file, a diff, or output.
+- a call that makes calls, as codemode's script does, is one row too,
+  its subject the calls in words (`read ×2, ls`) and its count how many.
+  Open, its card holds its calls as ordinary rows, each drawn as its
+  tool's row is; the script waits behind a button at the card's foot.
 
 The canvas boards are the reference for sizes and colors until the
 ui-kit holds them.
@@ -213,4 +217,4 @@ ui-kit holds them.
 - The screen for suggestions, and its inbox item.
 - Whether another project's waiting count shows in the switcher only,
   or also when that project is not open.
-- Codemode's nested calls, and compaction's own card, in this look.
+- Compaction's own card, in this look.

@@ -884,6 +884,8 @@ pub mod size {
     pub const REPO_ROW: Rems = of(30.);
     /// A feed row, its icon's box, and what hangs under it.
     pub const FEED_ROW: Rems = of(30.);
+    /// A feed row in a card, as a call's calls are (`.card .ev`).
+    pub const FEED_ROW_IN_CARD: Rems = of(28.);
     pub const FEED_ICON: Rems = of(20.);
     pub const FEED_INDENT: Rems = of(32.);
     pub const FEED_INDENT_PHONE: Rems = of(30.);

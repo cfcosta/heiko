@@ -53,9 +53,25 @@ pub struct CallData {
 }
 
 /// The most characters a nested call's text keeps: its latest update,
-/// or its result. A card shows a line of it; a script's `read` of a
-/// large file should not grow the run's view by as much.
-pub const NESTED_TEXT_CHARS: usize = 2_000;
+/// or its result. Its tool's plugin draws its row from it, as a
+/// top-level call's; a script's `read` of a large file should not grow
+/// the run's view by as much.
+pub const NESTED_TEXT_CHARS: usize = 8_000;
+
+/// The most bytes of JSON a nested call's result details keep; larger
+/// ones are dropped, and its row says what its text does.
+pub const NESTED_DETAILS_BYTES: usize = 16 * 1024;
+
+/// `details`, when they are small enough for a nested call to keep
+/// ([`NESTED_DETAILS_BYTES`]).
+pub fn nested_details(details: Option<&Value>) -> Option<Value> {
+    details
+        .filter(|details| {
+            serde_json::to_vec(details)
+                .is_ok_and(|bytes| bytes.len() <= NESTED_DETAILS_BYTES)
+        })
+        .cloned()
+}
 
 /// A call a tool made through the loop, as its card holds it while it
 /// runs.
@@ -75,7 +91,8 @@ pub struct NestedCall {
     pub partial: Option<String>,
     /// Its result once it ended: its text blocks joined with nothing
     /// between them, as a calling tool reads a failure's text, cut at
-    /// [`NESTED_TEXT_CHARS`]; without details.
+    /// [`NESTED_TEXT_CHARS`]; its details when they are small
+    /// ([`nested_details`]).
     pub result: Option<CallResult>,
 }
 
@@ -121,7 +138,7 @@ impl CallData {
         if let Some(call) = self.nested.iter_mut().find(|call| call.id == id) {
             call.result = Some(CallResult {
                 text: nested_text(output),
-                details: None,
+                details: nested_details(output.details.as_ref()),
                 error,
             });
         }
@@ -156,7 +173,7 @@ impl CallData {
 
 /// `output`'s text blocks joined with nothing between them, cut at
 /// [`NESTED_TEXT_CHARS`].
-fn nested_text(output: &ToolOutput) -> String {
+pub fn nested_text(output: &ToolOutput) -> String {
     output
         .content
         .iter()

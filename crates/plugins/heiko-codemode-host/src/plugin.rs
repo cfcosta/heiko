@@ -957,13 +957,20 @@ fn script_reply_with_usage(
     match result {
         Ok(output) => {
             let details = usage_of(&output);
+            let value = match &output.structured {
+                Some(value) if has_output_schema => value.clone(),
+                _ => Value::String(output.text_content()),
+            };
             Ok(ToolReply {
                 usage: details.as_ref().map(|details| details.usage.clone()),
                 usage_complete: details.map(|details| details.usage_complete),
-                value: match output.structured {
-                    Some(value) if has_output_schema => value,
-                    _ => Value::String(output.text_content()),
-                },
+                // As heiko-ui keeps the nested call while it runs.
+                returned: Some(heiko_codemode::result::Returned::new(
+                    &heiko_ui_plugin::nested_text(&output),
+                    output.details.as_ref(),
+                    &value,
+                )),
+                value,
                 error: None,
             })
         }
@@ -979,6 +986,7 @@ fn script_reply_with_usage(
                         .map(|details| details.usage.clone()),
                     usage_complete: details
                         .map(|details| details.usage_complete),
+                    returned: None,
                 }),
                 _ => Err(error),
             }

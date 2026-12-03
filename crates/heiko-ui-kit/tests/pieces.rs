@@ -834,6 +834,101 @@ fn pieces() -> Vec<(&'static str, Piece)> {
             }),
         ),
         (
+            // A script's row, open to its calls (codemode, ADR 0075):
+            // each an ordinary row in the card, one with a card of its
+            // own, then the script in a well and the card's foot.
+            "calls_card",
+            piece(move |t, width, _| {
+                let call = |glyph, tool, subject, receipt: &'static str| {
+                    el(in_card(feed_row(
+                        feed_icon(glyph, t),
+                        tool,
+                        subject,
+                        true,
+                        Some(el(receipt)),
+                        t,
+                    )))
+                };
+                el(feed(
+                    vec![el(feed_rows(vec![
+                        el(feed_row(
+                            feed_icon(Icon::Braces, t),
+                            "codemode",
+                            "read ×2, ls, vcs_status, grep, exec_command",
+                            true,
+                            Some(el("1 of 6 failed")),
+                            t,
+                        )),
+                        el(feed_card(false, hang(width), t)
+                            .child(card_rows(vec![
+                                call(
+                                    Icon::File,
+                                    "read",
+                                    "crates/heiko-ai/src/a/very/long/path/\
+                                     that/runs/past/a/phone/retry.rs",
+                                    "1,204 lines",
+                                ),
+                                call(Icon::File, "read", "Cargo.toml", "3 lines"),
+                                call(
+                                    Icon::Folder,
+                                    "ls",
+                                    "docs",
+                                    "2 folders · 1 file · 6.0 KB",
+                                ),
+                                call(Icon::Branch, "vcs_status", "", ""),
+                                call(
+                                    Icon::Search,
+                                    "grep",
+                                    "\"retry_after\" crates/heiko-ai/src",
+                                    "5 matches",
+                                ),
+                                el(feed_card(false, hang(width), t).child(
+                                    match_line(
+                                        88,
+                                        "    let hint = retry_after(&response);",
+                                        std::slice::from_ref(&(15..26)),
+                                        t,
+                                    ),
+                                )),
+                                el(in_card(feed_row(
+                                    status_icon(State::Failing, t),
+                                    "exec_command",
+                                    "cargo nextest run --release",
+                                    true,
+                                    Some(el("exit 100")),
+                                    t,
+                                ))),
+                            ]))
+                            .child(output_line(
+                                "text(tools.read({path='README.md'}))",
+                                OutputLook::Plain,
+                                t,
+                            ))
+                            .child(card_foot(
+                                vec![el(num("35 ms", t))],
+                                vec![
+                                    el(btn(
+                                        "Show what it printed",
+                                        BtnKind::Ghost,
+                                        BtnSize::Small,
+                                        t,
+                                    )),
+                                    el(btn(
+                                        "Show the script",
+                                        BtnKind::Ghost,
+                                        BtnSize::Small,
+                                        t,
+                                    )),
+                                ],
+                                false,
+                                t,
+                            ))),
+                    ]))],
+                    t,
+                ))
+            }),
+        ),
+        (
             "feed_one_item_at_a_time",
             piece(move |t, width, _| {
                 let hang = hang(width);
@@ -1785,6 +1880,8 @@ fn a_tools_icon_is_its_names_or_its_kinds() {
     assert_eq!(tool_icon("write", None), Icon::Pencil);
     assert_eq!(tool_icon("exec_command", None), Icon::Terminal);
     assert_eq!(tool_icon("vcs_status", None), Icon::Branch);
+    // A script that calls tools is braces, not a command.
+    assert_eq!(tool_icon("codemode", None), Icon::Braces);
     // A plugin's tool, by its kind.
     assert_eq!(
         tool_icon("issue_create", Some(ToolKind::Change)),

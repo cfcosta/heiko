@@ -56,6 +56,7 @@ impl Host for Answers {
             error: None,
             usage: None,
             usage_complete: None,
+            returned: None,
         })
     }
 }

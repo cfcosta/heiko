@@ -8,7 +8,7 @@
 //! - [`store`] folds the store's records and keeps a script's writes.
 //! - [`Outcome`] is what a script returned, as its card reads it.
 //! - [`format::formatted`] is a script as the cards show it, and
-//!   [`outline`] its output.
+//!   [`printed`] what it printed.
 //! - [`CodemodeUi`] is the plugin with its UI (ADR 0017): its card and
 //!   its store in the inspector.
 
@@ -18,7 +18,7 @@ pub mod image;
 pub mod inference_trace;
 pub mod live;
 pub mod modules;
-pub mod outline;
+pub mod printed;
 pub mod promotion;
 pub mod result;
 pub mod store;

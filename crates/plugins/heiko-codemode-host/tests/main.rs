@@ -19,7 +19,6 @@ mod module_promotion;
 mod module_tests;
 mod module_tools;
 mod options;
-mod outline;
 mod plugin;
 mod sandbox;
 mod search;

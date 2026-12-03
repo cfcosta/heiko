@@ -24,6 +24,7 @@ use super::{
     brand_mark,
     btn,
     card_foot,
+    card_rows,
     change_counts,
     feed_card,
     feed_icon,
@@ -35,6 +36,7 @@ use super::{
     feed_under,
     file_head,
     icon,
+    in_card,
     match_line,
     message_box,
     more_link,
@@ -546,7 +548,7 @@ fn content(
         Item::TurnEnd { turn } => {
             turn_end(ws, run, *turn, t, compact, cx).into_any_element()
         }
-        Item::Tool(card) => tool(ws, run, card, t, compact, cx),
+        Item::Tool(card) => tool(ws, run, card, false, t, compact, cx),
         Item::Plugin(note) => plugin_note(ws, run, index, note, t, cx),
         Item::Anchor { plugin, key, by } => {
             let at = heiko_ui_plugin::points::AtAnchor {
@@ -1203,11 +1205,14 @@ fn body_lines(
 /// pink cross, one that waits on the person the question mark. Open,
 /// its body is a card under the row. A refused call's card shows what
 /// it proposed and why. A call whose step is lineless has no row: only
-/// what the plugin draws under it shows.
+/// what the plugin draws under it shows. A call that made calls holds
+/// them in its card, each drawn as here, `inner`: a little shorter,
+/// with no Stop of its own.
 fn tool(
     ws: &Workspace,
     run: &RunView,
     card: &ToolCard,
+    inner: bool,
     t: &Theme,
     compact: bool,
     cx: &mut Context<Workspace>,
@@ -1248,12 +1253,6 @@ fn tool(
         .map_or((None, Step::default()), |(plugin, step)| {
             (Some(plugin), step)
         });
-    // The step's trees, drawn with the plugin that gave them.
-    let mut part = |name: &str, node: Option<heiko_ui_plugin::tree::Node>| {
-        let (plugin, node) = (drew?, node?);
-        let id = format!("{plugin}-card-{}-{name}", card.call_id);
-        Some(ws.plugin_tree(plugin, &id, &node, card_origin.clone(), cx))
-    };
     let state = call_state(card, &step);
     let failed = state == Some(State::Failing);
     let blocked = matches!(card.state, ToolState::Blocked { .. });
@@ -1262,11 +1261,59 @@ fn tool(
     // body that folds starts closed; its row opens it.
     let whole = ws.card_whole(&run.id, &card.call_id);
     let folds = step.body.as_ref().is_some_and(Body::folds);
-    let open =
-        step.body.is_some() && (!folds || ws.card_open(&run.id, &card.call_id));
+    // A card of calls is open as its plugin's UI state says.
+    let kept = match (&step.body, drew) {
+        (Some(Body::Calls { open, key, .. }), Some(plugin)) => {
+            Some((*open, plugin, key.clone()))
+        }
+        _ => None,
+    };
+    let open = step.body.is_some()
+        && (!folds
+            || kept.as_ref().map_or_else(
+                || ws.card_open(&run.id, &card.call_id),
+                |(open, ..)| *open,
+            ));
     let inset = step.body.as_ref().is_some_and(Body::inset);
     let plain = matches!(step.body, Some(Body::Tree { .. }));
+    // The calls it made, each as the feed draws a call of its tool.
+    let calls: Option<Vec<AnyElement>> =
+        match step.body.as_ref().filter(|_| open && !blocked) {
+            Some(Body::Calls { calls, .. }) => Some(
+                calls
+                    .iter()
+                    .map(|call| {
+                        let card = ToolCard::inner(call);
+                        tool(ws, run, &card, true, t, compact, cx)
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+    // The step's trees, drawn with the plugin that gave them.
+    let mut part = |name: &str, node: Option<heiko_ui_plugin::tree::Node>| {
+        let (plugin, node) = (drew?, node?);
+        let id = format!("{plugin}-card-{}-{name}", card.call_id);
+        Some(ws.plugin_tree(plugin, &id, &node, card_origin.clone(), cx))
+    };
     let (lines, rest) = match step.body.as_ref().filter(|_| open && !blocked) {
+        // Under its calls, what its plugin shows of it whole.
+        Some(Body::Calls { after, .. }) => {
+            let mut lines = Vec::new();
+            for (n, body) in after.iter().enumerate() {
+                let name = format!("after-{n}");
+                let (drawn, _) = body_lines(
+                    body,
+                    true,
+                    false,
+                    compact,
+                    &mut |node| part(&name, Some(node)),
+                    t,
+                );
+                lines.extend(drawn);
+            }
+            (lines, None)
+        }
         Some(body) => body_lines(
             body,
             whole,
@@ -1278,6 +1325,20 @@ fn tool(
         None => (Vec::new(), None),
     };
     let action = part("action", step.action.clone());
+    // A card of calls ends on its plugin's facts and buttons.
+    let calls_foot = match step.body.as_ref().filter(|_| calls.is_some()) {
+        Some(Body::Calls { foot, actions, .. }) => Some((
+            foot.clone(),
+            actions
+                .iter()
+                .enumerate()
+                .filter_map(|(n, node)| {
+                    part(&format!("foot-{n}"), Some(node.clone()))
+                })
+                .collect::<Vec<_>>(),
+        )),
+        _ => None,
+    };
     let badges = ws.draw_card_point(points::CARD_BADGE, run, card, cx);
     let lineless = step.lineless
         && badges.is_empty()
@@ -1324,7 +1385,7 @@ fn tool(
     };
     parts.extend(action);
     parts.extend(badges);
-    if running {
+    if running && !inner {
         parts.push(
             div()
                 .id(SharedString::from(format!("stop-{}", card.call_id)))
@@ -1377,16 +1438,23 @@ fn tool(
         }
         None => feed_icon(tool_icon(&card.tool, kind), t).into_any_element(),
     };
+    // A call in a card no plugin describes says its arguments.
+    let subject = step
+        .subject
+        .clone()
+        .or_else(|| (inner && drew.is_none()).then(|| card.summary.clone()))
+        .unwrap_or_default();
+    let line = feed_row(
+        lead,
+        card.tool.clone(),
+        subject,
+        !matches!(kind, None | Some(ToolKind::People)),
+        receipt(parts, folds && open, t),
+        t,
+    );
     let row = div()
         .id(SharedString::from(format!("tool-{}", card.call_id)))
-        .child(feed_row(
-            lead,
-            card.tool.clone(),
-            step.subject.clone().unwrap_or_default(),
-            !matches!(kind, None | Some(ToolKind::People)),
-            receipt(parts, folds && open, t),
-            t,
-        ))
+        .child(if inner { in_card(line) } else { line })
         .when(card.dropped == Some(Dropped::Call), |row| {
             row.line_through()
         })
@@ -1395,8 +1463,14 @@ fn tool(
             let run_id = run.id.clone();
             let call_id = card.call_id.clone();
             row.cursor_pointer()
-                .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.toggle_card(&run_id, &call_id, cx)
+                .on_click(cx.listener(move |ws, _, _, cx| match &kept {
+                    Some((open, plugin, key)) => ws.set_plugin_ui(
+                        plugin,
+                        key.clone(),
+                        Some(serde_json::Value::Bool(!open)),
+                        cx,
+                    ),
+                    None => ws.toggle_card(&run_id, &call_id, cx),
                 }))
         });
 
@@ -1473,6 +1547,13 @@ fn tool(
             .map(|fact| num(fact, t).into_any_element())
             .collect();
     }
+    if let Some((said, buttons)) = calls_foot {
+        facts = said
+            .into_iter()
+            .map(|fact| num(fact, t).into_any_element())
+            .collect();
+        actions.extend(buttons);
+    }
     actions.extend(copy);
     let foot = (!facts.is_empty() || !actions.is_empty())
         .then(|| card_foot(facts, actions, failed, t));
@@ -1482,6 +1563,15 @@ fn tool(
                 .into_any_element(),
         ),
         ToolState::Flagged { .. } => None,
+        // Its calls, then what is shown of it whole: a failed call
+        // among them says so on its own row.
+        _ if calls.is_some() => Some(
+            feed_card(false, hang, t)
+                .child(card_rows(calls.unwrap_or_default()))
+                .children(lines)
+                .children(foot)
+                .into_any_element(),
+        ),
         // A body its plugin draws to be worked in stands by itself.
         _ if plain && !lines.is_empty() => Some(
             feed_under(hang)
