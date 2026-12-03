@@ -11,6 +11,7 @@ mod continuation;
 mod cost;
 mod event;
 mod files;
+mod google_auth;
 mod lane;
 mod message;
 mod model;

@@ -5,6 +5,7 @@ pub mod client;
 pub mod cost;
 pub mod event;
 pub mod files;
+pub mod google;
 pub mod http;
 pub mod llm;
 pub mod message;
