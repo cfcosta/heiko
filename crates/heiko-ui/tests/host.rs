@@ -1963,7 +1963,7 @@ fn runs_use_the_plan_and_never_a_declined_one() {
     let error = host
         .block_on(host.start("hi", &ModelChoice::default(), REPO))
         .unwrap_err();
-    assert!(error.to_string().contains("no ChatGPT plan"), "{error}");
+    assert!(error.to_string().contains("no model plan"), "{error}");
 
     // Back on the plan account, runs use the plan again.
     let store = heiko_ai::chatgpt::Store::open(credentials.dir.join("chatgpt"))
