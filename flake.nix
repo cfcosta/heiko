@@ -257,7 +257,7 @@
                   test -f $out/share/heiko/plugins/examples/word-count/heiko.toml
                   test -f $out/share/licenses/heiko/LICENSE
                   test -f $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
-                  test -f $out/share/licenses/heiko/OFL.txt
+                  test -f $out/share/licenses/heiko/OFL-InstrumentSans.txt
                   runHook postInstallCheck
                 '';
 

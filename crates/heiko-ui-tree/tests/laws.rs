@@ -58,7 +58,7 @@ impl Render for Sandbox {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         probe::clear(cx);
-        let theme = Theme::tokyo_night();
+        let theme = Theme::heiko();
         let acted = self.acted.clone();
         let width = *self.width.borrow();
         let mut draw = Draw::new(&theme, "laws")

@@ -161,9 +161,12 @@ projects. Their notices are in
 Open Font License 1.1, whose text must go with any copy of heiko that
 includes them:
 
-- Geist and Geist Mono, Copyright (c) 2023 Vercel, in collaboration
-  with basement.studio:
-  [crates/heiko-ui-kit/assets/fonts/OFL.txt](crates/heiko-ui-kit/assets/fonts/OFL.txt).
+- Instrument Sans, Copyright 2022 The Instrument Sans Project Authors
+  (<https://github.com/Instrument/instrument-sans>):
+  [crates/heiko-ui-kit/assets/fonts/OFL-InstrumentSans.txt](crates/heiko-ui-kit/assets/fonts/OFL-InstrumentSans.txt).
+- JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors
+  (<https://github.com/JetBrains/JetBrainsMono>):
+  [crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt](crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt).
 - Newsreader, Copyright 2020 The Newsreader Project Authors:
   [crates/heiko-ui-kit/assets/fonts/OFL-Newsreader.txt](crates/heiko-ui-kit/assets/fonts/OFL-Newsreader.txt).
 - RocknRoll One, Copyright 2020 The RocknRoll Project Authors

@@ -27,7 +27,7 @@ pub fn init(cx: &mut App) {
     if let Err(error) = assets::load_fonts(cx) {
         eprintln!("heiko-ui-kit: could not load the bundled fonts: {error}");
     }
-    cx.set_global(theme::Theme::tokyo_night());
+    cx.set_global(theme::Theme::heiko());
     input::bind_keys(cx);
     select::init(cx);
 }

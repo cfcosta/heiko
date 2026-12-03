@@ -287,20 +287,21 @@ impl AssetSource for Assets {
     }
 }
 
-/// Geist and Geist Mono (SIL Open Font License, `assets/fonts/OFL.txt`),
-/// Newsreader for reading notes (`assets/fonts/OFL-Newsreader.txt`), and
-/// RocknRoll One for titles, figures and the wordmark
-/// (`assets/fonts/OFL-RocknRollOne.txt`).
+/// Instrument Sans (`assets/fonts/OFL-InstrumentSans.txt`) and JetBrains
+/// Mono (`assets/fonts/OFL-JetBrainsMono.txt`), both under the SIL Open
+/// Font License, Newsreader for reading notes
+/// (`assets/fonts/OFL-Newsreader.txt`), and RocknRoll One for the marks
+/// that are Japanese glyphs (`assets/fonts/OFL-RocknRollOne.txt`).
 const FONTS: [&[u8]; 11] = [
-    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Geist-Medium.ttf"),
-    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
-    // Italics for the emphasis in replies, from the same release (v1.7.2).
-    include_bytes!("../assets/fonts/Geist-Italic.ttf"),
-    include_bytes!("../assets/fonts/Geist-MediumItalic.ttf"),
-    include_bytes!("../assets/fonts/Geist-SemiBoldItalic.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
+    // Italics for the emphasis in replies, from the same release.
+    include_bytes!("../assets/fonts/InstrumentSans-Italic.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-MediumItalic.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-SemiBoldItalic.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
     include_bytes!("../assets/fonts/Newsreader-Regular.ttf"),
     include_bytes!("../assets/fonts/Newsreader-Medium.ttf"),
     include_bytes!("../assets/fonts/RocknRollOne-Regular.ttf"),

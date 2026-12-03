@@ -11,10 +11,11 @@
 //! - Corners come from [`radius`], icons from [`IconSize`], and the
 //!   heights of buttons and fields from [`control`].
 //!
-//! The look is flat and printed: no gradients, no soft shadows, no
-//! rounded boxes. Structure comes from rules ([`Theme::rule`] under a
-//! section's title, [`Theme::hairline`] between rows), and the one
-//! decoration is a hard offset behind a block ([`Theme::offset`]).
+//! The look is calm and dense (ADR 0075): a blue-black ground, one
+//! rounded panel that holds the content, thin borders, and color kept
+//! for meaning. Violet is an action or something that waits on the
+//! person, lime is running or ready, pink is refused or stopped, and
+//! cyan is what a tool wrote.
 
 use gpui::{
     App,
@@ -33,8 +34,8 @@ use gpui::{
 };
 pub use heiko_ui_data::theme::{Accent, Tone, ToolKind};
 
-pub const SANS: &str = "Geist";
-pub const MONO: &str = "Geist Mono";
+pub const SANS: &str = "Instrument Sans";
+pub const MONO: &str = "JetBrains Mono";
 /// The reading face of notes.
 pub const SERIF: &str = "Newsreader 16pt 16pt";
 /// The display face: section titles, a page's title, big figures and the
@@ -46,15 +47,17 @@ pub const PHONE_MAX: Pixels = px(720.);
 /// Below this width the desktop layout drops the inspector.
 pub const NARROW_MAX: Pixels = px(1100.);
 
-/// The interface's colors: [`Theme::tokyo_night`].
+/// The interface's colors: [`Theme::heiko`].
 #[derive(Debug, Clone)]
 pub struct Theme {
-    /// The editor ground, behind the transcript.
+    /// The content panel's ground, behind the chat and every screen.
     pub bg: Hsla,
-    /// Title bar, sidebar, inspector, composer.
+    /// The window's own ground: the sidebar, and around the panel.
     pub panel: Hsla,
-    /// Cards and code backgrounds.
+    /// Cards, the composer, a selected row.
     pub card: Hsla,
+    /// Behind code inside a card, darker than the card.
+    pub well: Hsla,
     pub raised: Hsla,
     pub selected: Hsla,
     pub border: Hsla,
@@ -73,6 +76,9 @@ pub struct Theme {
     pub muted: Hsla,
     pub dim: Hsla,
     pub accent: Hsla,
+    /// The accent as text and small marks, light enough to read on the
+    /// ground.
+    pub accent_text: Hsla,
     pub accent_soft: Hsla,
     pub accent_border: Hsla,
     pub blue: Hsla,
@@ -158,29 +164,34 @@ pub struct Roles {
 }
 
 impl Roles {
-    fn tokyo_night() -> Self {
+    fn heiko() -> Self {
+        let tool = c(rgb(0x86d5e6));
+        let violet = c(rgb(0xaaa0ff));
+        let soft = c(rgb(0xc8cedc));
         Self {
-            live: c(rgb(0xff9e64)),
-            waiting: c(rgb(0x7aa2f7)),
-            cost: c(rgb(0xe0af68)),
-            agent: c(rgb(0xbb9af7)),
-            model: c(rgb(0x7aa2f7)),
-            memory: c(rgb(0x73daca)),
-            rules: c(rgb(0xe0af68)),
-            mcp: c(rgb(0x2ac3de)),
-            reasoning: c(rgb(0xff9e64)),
-            branch: c(rgb(0x9ece6a)),
-            meter: c(rgb(0x2ac3de)),
-            link: c(rgb(0x7dcfff)),
-            code: c(rgb(0x7dcfff)),
-            primary: c(rgb(0x7aa2f7)),
-            on_primary: c(rgb(0x16161e)),
-            look: c(rgb(0x7aa2f7)),
-            search: c(rgb(0x73daca)),
-            change: c(rgb(0xff9e64)),
-            run: c(rgb(0x7dcfff)),
-            reach: c(rgb(0xe0af68)),
-            people: c(rgb(0xbb9af7)),
+            live: c(rgb(0xb7e667)),
+            waiting: violet,
+            cost: soft,
+            agent: violet,
+            model: soft,
+            memory: tool,
+            rules: violet,
+            mcp: tool,
+            reasoning: soft,
+            branch: soft,
+            meter: violet,
+            link: violet,
+            code: tool,
+            primary: c(rgb(0x6d5df0)),
+            on_primary: c(rgb(0xffffff)),
+            // A tool's name is in the one color of what a tool wrote,
+            // whatever its kind.
+            look: tool,
+            search: tool,
+            change: tool,
+            run: tool,
+            reach: tool,
+            people: tool,
         }
     }
 
@@ -269,20 +280,20 @@ pub struct SyntaxLook {
 }
 
 impl SyntaxLook {
-    fn tokyo_night() -> Self {
+    fn heiko() -> Self {
         Self {
-            keyword: c(rgb(0xbb9af7)),
-            string: c(rgb(0x9ece6a)),
-            escape: c(rgb(0x89ddff)),
-            comment: c(rgb(0x565f89)),
-            function: c(rgb(0x7aa2f7)),
-            ty: c(rgb(0x2ac3de)),
-            number: c(rgb(0xff9e64)),
-            property: c(rgb(0x73daca)),
-            attribute: c(rgb(0xe0af68)),
-            builtin: c(rgb(0xf7768e)),
-            punctuation: c(rgb(0x89ddff)),
-            tag: c(rgb(0xf7768e)),
+            keyword: c(rgb(0xaaa0ff)),
+            string: c(rgb(0xa5dba0)),
+            escape: c(rgb(0x86d5e6)),
+            comment: c(rgb(0x8a92aa)),
+            function: c(rgb(0x86d5e6)),
+            ty: c(rgb(0x8fc7f0)),
+            number: c(rgb(0xf0b890)),
+            property: c(rgb(0xc8cedc)),
+            attribute: c(rgb(0xd7c58f)),
+            builtin: c(rgb(0xff8fb3)),
+            punctuation: c(rgb(0x949cb3)),
+            tag: c(rgb(0xff8fb3)),
         }
     }
 
@@ -357,37 +368,37 @@ const fn term_rgb(value: u32) -> heiko_terminal::Rgb {
 }
 
 impl TermLook {
-    fn tokyo_night() -> Self {
+    fn heiko() -> Self {
         Self {
             palette: heiko_terminal::Palette {
                 ansi: [
-                    term_rgb(0x15161e),
-                    term_rgb(0xf7768e),
-                    term_rgb(0x9ece6a),
-                    term_rgb(0xe0af68),
-                    term_rgb(0x7aa2f7),
-                    term_rgb(0xbb9af7),
-                    term_rgb(0x7dcfff),
-                    term_rgb(0xa9b1d6),
-                    term_rgb(0x414868),
-                    term_rgb(0xf7768e),
-                    term_rgb(0x9ece6a),
-                    term_rgb(0xe0af68),
-                    term_rgb(0x7aa2f7),
-                    term_rgb(0xbb9af7),
-                    term_rgb(0x7dcfff),
-                    term_rgb(0xc0caf5),
+                    term_rgb(0x0b0d13),
+                    term_rgb(0xff6f9f),
+                    term_rgb(0x63d697),
+                    term_rgb(0xd7c58f),
+                    term_rgb(0x8fc7f0),
+                    term_rgb(0xaaa0ff),
+                    term_rgb(0x86d5e6),
+                    term_rgb(0xc8cedc),
+                    term_rgb(0x4a5268),
+                    term_rgb(0xff8fb3),
+                    term_rgb(0xb7e667),
+                    term_rgb(0xe6d7a3),
+                    term_rgb(0xa9d6f5),
+                    term_rgb(0xc3bcff),
+                    term_rgb(0xa8e3ef),
+                    term_rgb(0xf3f5fa),
                 ],
-                foreground: term_rgb(0xc0caf5),
-                background: term_rgb(0x16161e),
-                cursor: term_rgb(0xc0caf5),
-                selection: term_rgb(0x283457),
-                scrollbar: term_rgb(0x3b4261),
+                foreground: term_rgb(0xc8cedc),
+                background: term_rgb(0x0a0c12),
+                cursor: term_rgb(0xf3f5fa),
+                selection: term_rgb(0x2f2a66),
+                scrollbar: term_rgb(0x2a3145),
             },
-            border: c(rgb(0x292e42)),
-            divider: c(rgb(0x1f2335)),
-            label: c(rgb(0x737aa2)),
-            tab: c(rgb(0x292e42)),
+            border: c(rgb(0x2a3145)),
+            divider: c(rgb(0x1d2230)),
+            label: c(rgb(0x949cb3)),
+            tab: c(rgb(0x1b2030)),
             text: Type::CAPTION.mono(),
             leading: 1.5,
             rows: 12,
@@ -400,59 +411,61 @@ fn c(color: Rgba) -> Hsla {
 }
 
 impl Theme {
-    /// Tokyo Night: ink-blue grounds, and the palette's blue, orange,
-    /// purple, cyan and green each given a role.
-    pub fn tokyo_night() -> Self {
+    /// heiko's own look (ADR 0075): blue-black grounds, violet for
+    /// actions, lime for running, pink for refused, cyan for tools.
+    pub fn heiko() -> Self {
         Self {
-            bg: c(rgb(0x1a1b26)),
-            panel: c(rgb(0x16161e)),
-            card: c(rgb(0x16161e)),
-            raised: c(rgb(0x292e42)),
-            selected: c(rgb(0x292e42)),
-            border: c(rgb(0x292e42)),
-            border_strong: c(rgb(0x3b4261)),
-            rule: c(rgb(0xc0caf5)),
-            hairline: c(rgb(0x292e42)),
-            offset: c(rgb(0xf7768e)),
-            text: c(rgb(0xc0caf5)),
-            bright: c(rgb(0xe6eaff)),
-            text_soft: c(rgb(0xa9b1d6)),
-            muted: c(rgb(0x9aa5ce)),
-            dim: c(rgb(0x737aa2)),
-            accent: c(rgb(0x7aa2f7)),
-            accent_soft: c(rgba(0x7aa2f71f)),
-            accent_border: c(rgb(0x3d59a1)),
-            blue: c(rgb(0x7aa2f7)),
-            blue_soft: c(rgba(0x7aa2f70d)),
-            blue_border: c(rgb(0x3b4261)),
-            green: c(rgb(0x9ece6a)),
-            green_soft: c(rgba(0x9ece6a1f)),
-            red: c(rgb(0xf7768e)),
-            red_soft: c(rgba(0xf7768e14)),
-            red_border: c(rgb(0x5c2f3c)),
-            added_text: c(rgb(0xb9e08f)),
-            removed_text: c(rgb(0xf9a3b4)),
-            scrim: c(rgba(0x0b0b1299)),
-            backdrop: c(rgb(0x101018)),
-            border_soft: c(rgb(0x292e42)),
-            slate: c(rgb(0x565f89)),
-            bar_idle: c(rgb(0x3b4261)),
-            change: c(rgb(0xbb9af7)),
-            info_surface: c(rgb(0x1f2335)),
-            info_panel: c(rgb(0x1f2335)),
-            danger_surface: c(rgb(0x221a26)),
-            danger_edge: c(rgb(0x5c2f3c)),
+            bg: c(rgb(0x0e1118)),
+            panel: c(rgb(0x080a10)),
+            card: c(rgb(0x141823)),
+            well: c(rgb(0x0a0c12)),
+            raised: c(rgb(0x1b2030)),
+            selected: c(rgb(0x141823)),
+            border: c(rgb(0x1d2230)),
+            border_strong: c(rgb(0x2a3145)),
+            rule: c(rgb(0x2a3145)),
+            hairline: c(rgb(0x1d2230)),
+            offset: c(rgba(0x00000000)),
+            text: c(rgb(0xf3f5fa)),
+            bright: c(rgb(0xf3f5fa)),
+            text_soft: c(rgb(0xc8cedc)),
+            muted: c(rgb(0xaeb5c8)),
+            dim: c(rgb(0x949cb3)),
+            accent: c(rgb(0x6d5df0)),
+            accent_text: c(rgb(0xaaa0ff)),
+            accent_soft: c(rgba(0x7b6cf23d)),
+            accent_border: c(rgba(0x7b6cf280)),
+            blue: c(rgb(0xaaa0ff)),
+            blue_soft: c(rgba(0x7b6cf214)),
+            blue_border: c(rgb(0x2a3145)),
+            green: c(rgb(0xb7e667)),
+            green_soft: c(rgba(0x63d6971c)),
+            red: c(rgb(0xff6f9f)),
+            red_soft: c(rgba(0xff6f9f12)),
+            red_border: c(rgba(0xff6f9f5c)),
+            added_text: c(rgb(0x63d697)),
+            removed_text: c(rgb(0xff6f9f)),
+            scrim: c(rgba(0x04050899)),
+            backdrop: c(rgb(0x05060a)),
+            border_soft: c(rgb(0x1d2230)),
+            slate: c(rgb(0x5d6580)),
+            bar_idle: c(rgb(0x2a3145)),
+            change: c(rgb(0xaaa0ff)),
+            info_surface: c(rgb(0x141823)),
+            info_panel: c(rgb(0x141823)),
+            danger_surface: c(rgba(0xff6f9f12)),
+            danger_edge: c(rgba(0xff6f9f5c)),
             marks: [
-                c(rgb(0x7aa2f7)),
-                c(rgb(0xbb9af7)),
-                c(rgb(0xff9e64)),
-                c(rgb(0x73daca)),
-                c(rgb(0xe0af68)),
-                c(rgb(0x7dcfff)),
+                c(rgb(0x7b6cf2)),
+                c(rgb(0x3f8fa0)),
+                c(rgb(0x5f8f2a)),
+                c(rgb(0xc04a78)),
+                c(rgb(0x2f9a68)),
+                c(rgb(0x5a6fd0)),
             ],
-            term: TermLook::tokyo_night(),
-            syntax: SyntaxLook::tokyo_night(),
-            roles: Roles::tokyo_night(),
+            term: TermLook::heiko(),
+            syntax: SyntaxLook::heiko(),
+            roles: Roles::heiko(),
         }
     }
 
@@ -479,8 +492,8 @@ impl Theme {
     /// The color a tone is written in.
     pub fn tone(&self, tone: Tone) -> Hsla {
         match tone {
-            Tone::Info => self.blue,
-            Tone::Warn => self.roles.live,
+            Tone::Info => self.accent_text,
+            Tone::Warn => self.accent_text,
             Tone::Danger => self.red,
             Tone::Good => self.green,
             Tone::Quiet => self.muted,
@@ -592,12 +605,19 @@ impl Type {
     pub const HERO_MEDIUM: Self = Self::new(40.).weight(FontWeight::MEDIUM);
     /// Onboarding's headline over a list.
     pub const HERO_SMALL: Self = Self::new(36.).weight(FontWeight::MEDIUM);
-    /// A section's title, over its heavy rule, in the display face.
-    pub const SECTION: Self = Self::new(20.).display().leading(1.2);
-    /// A page's or a chat's title, in the display face.
-    pub const PAGE_TITLE: Self = Self::new(22.).display().leading(1.2);
-    /// A big number or time, in the display face.
-    pub const FIGURE: Self = Self::new(30.).display().leading(1.);
+    /// What the agent said, in the chat.
+    pub const PROSE: Self = Self::new(16.5).leading(1.62);
+    /// A section's title on a screen.
+    pub const SECTION: Self =
+        Self::new(16.).weight(FontWeight::SEMIBOLD).leading(1.3);
+    /// A page's or an issue's title.
+    pub const PAGE_TITLE: Self =
+        Self::new(26.).weight(FontWeight::SEMIBOLD).leading(1.25);
+    /// A measured number set large: a probability, a count.
+    pub const FIGURE: Self = Self::new(22.)
+        .weight(FontWeight::MEDIUM)
+        .monospace()
+        .leading(1.);
 
     /// This style at another size: for text that scales with what holds
     /// it, as the wordmark does.
@@ -640,37 +660,37 @@ pub mod weight {
     pub const STRONG: FontWeight = FontWeight::SEMIBOLD;
 }
 
-/// Corner radii. The look is square: every corner a surface or a
-/// control names is 0. Only a selected row is eased a little, and marks
-/// that are dots stay round.
+/// Corner radii. The content panel and its cards are rounded a little,
+/// controls a little less, and status marks are rounded squares.
 pub mod radius {
     use gpui::{Rems, rems};
 
-    /// Thin bars and meters.
-    pub const HAIRLINE: Rems = rems(0.);
-    /// The tops of chart bars.
-    pub const BAR: Rems = rems(0.);
-    /// Checkboxes, small chips.
-    pub const SMALL: Rems = rems(0.);
-    /// Icon badges and step buttons.
-    pub const TAG: Rems = rems(0.);
-    /// Buttons, inline chips, list rows.
-    pub const CONTROL: Rems = rems(0.);
-    /// Fields, cards, boxes.
-    pub const BOX: Rems = rems(0.);
-    /// Transcript bubbles and grouped rows.
-    pub const LARGE: Rems = rems(0.);
-    /// Panels on task screens.
-    pub const CARD: Rems = rems(0.);
-    /// The phone's run cards.
-    pub const TILE: Rems = rems(0.);
-    pub const BUBBLE: Rems = rems(0.);
-    /// The tops of bottom sheets.
-    pub const SHEET: Rems = rems(0.);
-    /// The phone preview's frame.
-    pub const DEVICE: Rems = rems(0.);
-    /// The selected row of the sidebar, and a repository's mark: 3 px.
-    pub const SELECTED: Rems = rems(0.1875);
+    /// Thin bars and meters: 1.5 px.
+    pub const HAIRLINE: Rems = rems(0.09375);
+    /// The tops of chart bars: 1.5 px.
+    pub const BAR: Rems = rems(0.09375);
+    /// Checkboxes, badges, small chips: 5 px.
+    pub const SMALL: Rems = rems(0.3125);
+    /// Name tags, pills and icon marks: 6 px.
+    pub const TAG: Rems = rems(0.375);
+    /// Buttons, inline chips, list rows: 6 px.
+    pub const CONTROL: Rems = rems(0.375);
+    /// Fields, cards inside the chat, boxes: 8 px.
+    pub const BOX: Rems = rems(0.5);
+    /// Cards that stand on their own, and the content panel: 10 px.
+    pub const LARGE: Rems = rems(0.625);
+    /// Panels on task screens: 10 px.
+    pub const CARD: Rems = rems(0.625);
+    /// The phone's run cards: 10 px.
+    pub const TILE: Rems = rems(0.625);
+    /// The composer and a message: 12 px.
+    pub const BUBBLE: Rems = rems(0.75);
+    /// The tops of bottom sheets: 14 px.
+    pub const SHEET: Rems = rems(0.875);
+    /// The phone preview's frame: 24 px.
+    pub const DEVICE: Rems = rems(1.5);
+    /// The selected row of the sidebar: 6 px.
+    pub const SELECTED: Rems = rems(0.375);
     /// Fully round, for dots and rings.
     pub const FULL: Rems = rems(624.9375);
 }
@@ -758,47 +778,101 @@ mod tests {
     }
 
     #[test]
-    fn titles_and_figures_are_in_the_display_face() {
-        for style in [Type::SECTION, Type::PAGE_TITLE, Type::FIGURE] {
-            assert_eq!(style.face, Face::Display);
-            assert_eq!(style.weight, None);
+    fn titles_are_in_the_reading_face_and_figures_in_the_code_face() {
+        for style in [Type::SECTION, Type::PAGE_TITLE] {
+            assert_eq!(style.face, Face::Inherited);
+            assert_eq!(style.weight, Some(FontWeight::SEMIBOLD));
         }
+        assert_eq!(Type::FIGURE.face, Face::Mono);
         const { assert!(Type::SECTION.size < Type::PAGE_TITLE.size) };
-        const { assert!(Type::PAGE_TITLE.size < Type::FIGURE.size) };
+        const { assert!(Type::BODY.size < Type::PROSE.size) };
     }
 
     #[test]
-    fn the_look_is_square_and_flat() {
-        for corner in [
+    fn corners_are_rounded_and_grow_with_what_they_hold() {
+        let scale = [
             radius::HAIRLINE,
-            radius::BAR,
             radius::SMALL,
-            radius::TAG,
             radius::CONTROL,
             radius::BOX,
             radius::LARGE,
-            radius::CARD,
-            radius::TILE,
             radius::BUBBLE,
             radius::SHEET,
             radius::DEVICE,
-        ] {
-            assert_eq!(corner, rems(0.));
+        ];
+        assert!(scale.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert_eq!(radius::TAG, radius::CONTROL);
+        assert_eq!(radius::SELECTED, radius::CONTROL);
+        assert_eq!(radius::CARD, radius::LARGE);
+    }
+
+    /// WCAG relative luminance of an opaque color.
+    fn luminance(color: Hsla) -> f32 {
+        let rgb: Rgba = color.into();
+        let lin = |v: f32| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+    }
+
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (hi, lo) = {
+            let (a, b) = (luminance(a), luminance(b));
+            if a > b { (a, b) } else { (b, a) }
+        };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn every_ink_can_be_read_on_every_ground() {
+        let t = Theme::heiko();
+        let grounds = [t.bg, t.panel, t.card, t.raised, t.well];
+        let inks = [
+            t.text,
+            t.bright,
+            t.text_soft,
+            t.muted,
+            t.dim,
+            t.accent_text,
+            t.green,
+            t.red,
+            t.roles.code,
+            t.roles.live,
+            t.added_text,
+            t.syntax.comment,
+        ];
+        for ground in grounds {
+            for ink in inks {
+                assert!(
+                    contrast(ink, ground) >= 4.5,
+                    "{ink:?} on {ground:?} is {:.2}:1",
+                    contrast(ink, ground)
+                );
+            }
         }
-        assert_eq!(radius::SELECTED, rems(0.1875));
-        let t = Theme::tokyo_night();
-        assert_eq!(t.rule, c(rgb(0xc0caf5)));
-        assert_eq!(t.hairline, c(rgb(0x292e42)));
-        assert_eq!(t.offset, c(rgb(0xf7768e)));
-        // A slip's offset is its outline's hue, much darker.
-        let under = t.under(t.roles.memory);
-        assert_eq!(under.h, t.roles.memory.h);
-        assert!(under.l < t.roles.memory.l / 2.);
+        // The primary action's own text, on its fill.
+        assert!(contrast(t.roles.on_primary, t.roles.primary) >= 4.5);
+    }
+
+    #[test]
+    fn the_grounds_step_up_from_the_window_to_a_raised_surface() {
+        let t = Theme::heiko();
+        let steps = [t.panel, t.well, t.bg, t.card, t.raised];
+        assert!(
+            steps
+                .windows(2)
+                .all(|pair| luminance(pair[0]) < luminance(pair[1]))
+        );
+        assert!(luminance(t.border) < luminance(t.border_strong));
     }
 
     #[test]
     fn roles_plugin_colors_any_non_empty_plugin_deterministically() {
-        let t = Theme::tokyo_night();
+        let t = Theme::heiko();
         assert_eq!(t.roles.plugin(""), None);
         let a = t.roles.plugin("custom-user-plugin").unwrap();
         assert_eq!(t.roles.plugin("custom-user-plugin"), Some(a));
@@ -819,7 +893,7 @@ mod tests {
         tc: hegel::TestCase,
     ) {
         use hegel::generators as gs;
-        let t = Theme::tokyo_night();
+        let t = Theme::heiko();
         let palette = [
             t.roles.reasoning,
             t.roles.memory,
@@ -843,7 +917,7 @@ mod tests {
     #[test]
     fn roles_plugin_with_prefers_declared_accent_and_falls_back_to_hash() {
         use heiko_ui_data::theme::Accent;
-        let t = Theme::tokyo_night();
+        let t = Theme::heiko();
         for accent in Accent::ALL {
             assert_eq!(Accent::named(accent.name()), Some(accent));
             assert_eq!(
@@ -865,7 +939,7 @@ mod tests {
     ) {
         use hegel::{Generator, generators as gs};
         use heiko_ui_data::theme::Accent;
-        let t = Theme::tokyo_night();
+        let t = Theme::heiko();
         let name: String = tc.draw(gs::text().max_size(64));
         let accent = tc.draw(gs::optional(
             gs::sampled_from(Accent::ALL.to_vec()).print_as_debug(),

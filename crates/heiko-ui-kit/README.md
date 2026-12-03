@@ -9,7 +9,7 @@ writes its own sizes or colors. Changing the look is a change to this crate.
 
 | Module       | What it holds                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------- |
-| `theme`      | `Theme` (every color: `Theme::tokyo_night`), `Type` sizes and faces, `sp` spacing, `Tone`      |
+| `theme`      | `Theme` (every color: `Theme::heiko`), `Type` sizes and faces, `sp` spacing, `Tone`      |
 | `components` | Rules, section heads, actions, marks, stamps, ticks, slips, fields, dialogs, tables: see below |
 | `assets`     | `Icon`, `State` marks, the `Assets` source GPUI loads SVGs from, `Brand` marks, `load_fonts`   |
 | `input`      | `TextInput`, a text field that works with input methods; one line, or `multiline`              |
@@ -59,10 +59,10 @@ and ticks.
   `link_action` and `ticks`.
 
 `init` sets up what the kit needs once per app: it loads the fonts, sets
-`Theme::tokyo_night` as the global theme, binds the text field's keys, and
+`Theme::heiko` as the global theme, binds the text field's keys, and
 binds copying selected text.
 
-The fonts are Geist, Geist Mono, Newsreader and RocknRoll One (the display
+The fonts are Instrument Sans, JetBrains Mono, Newsreader and RocknRoll One (the display
 face), under the SIL Open Font License (`assets/fonts/`). Syntax highlighting covers Bash, Go, JavaScript,
 JSON, Luau, Nix, Python, Rust, TOML, TSX and TypeScript; the Luau
 highlight query is in `queries/luau.scm`.
