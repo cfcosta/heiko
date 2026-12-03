@@ -131,9 +131,13 @@ impl Workspace {
             self.say_with(&main, text, images, cx);
             return;
         }
+        let Some(project) = self.selected_project().cloned() else {
+            return;
+        };
         cx.emit(WorkspaceEvent::NewRun {
             prompt: text,
             model: self.next_model.clone(),
+            project,
             repo,
             images,
         });
@@ -396,8 +400,8 @@ impl Workspace {
         if self.forking.is_some() || self.shown_run().is_some() {
             return None;
         }
-        let at = heiko_ui_plugin::points::AtRepo {
-            repo: self.selected_repo()?.to_owned(),
+        let at = heiko_ui_plugin::points::AtProject {
+            project: self.selected_project()?.clone(),
         };
         self.contributions(heiko_ui_plugin::points::COMPOSER_HINT, &at)
             .into_iter()
@@ -481,8 +485,8 @@ impl Workspace {
             cx.notify();
         } else if self.searching {
             self.close_search(cx);
-        } else if self.repo_menu.is_some() {
-            self.repo_menu = None;
+        } else if self.project_menu.is_some() {
+            self.project_menu = None;
             cx.notify();
         } else if self.picker.is_some() {
             self.close_picker(cx);

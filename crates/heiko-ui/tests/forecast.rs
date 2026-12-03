@@ -24,7 +24,7 @@ use heiko_ui_remote::{
     catalog::Catalog,
     workspace::WorkspaceEvent,
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::json;
 
 use crate::common::LuauSettings as _;
@@ -63,6 +63,7 @@ fn start(
         cx.emit(WorkspaceEvent::NewRun {
             prompt: prompt.to_owned(),
             model: ws.next_model().clone(),
+            project: ws.selected_project().cloned().unwrap_or_default(),
             repo: ws.selected_repo().unwrap_or_default().to_owned(),
             images: Vec::new(),
         });
@@ -90,12 +91,12 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
 
     let readme = |text: &str| json!({ "path": "README.md", "content": text });
@@ -128,7 +129,7 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
         store: dir.path().join("unused.db"),
         repos: dir.path().join("repos"),
         settings: dir.path().join("models.json"),
-        repo_list: dir.path().join("repos.json"),
+        project_list: dir.path().join("projects.json"),
         home: Some(dir.path().join("home")),
         services: Default::default(),
     };
@@ -144,7 +145,7 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
     let host = host.with_repository(
         "hello",
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project.clone(),
+            checkout.clone(),
             Identity::default(),
         )),
     );
@@ -208,13 +209,14 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
                 files: vec!["README.md".into()]
             }
         );
-        // The repository counts the one chat that needs the person.
-        assert_eq!(ws.need_you("hello"), 1);
+        // The project counts the one chat that needs the person.
+        let project = ws.catalog().project_of_repo("hello").unwrap();
+        assert_eq!(ws.need_you(&project.id), 1);
     });
     // Forecasting changed nothing: main has the second chat's line.
-    let trunk = project.blocking().trunk().unwrap();
+    let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(
-        project
+        checkout
             .blocking()
             .file_at(&trunk, "README.md")
             .unwrap()

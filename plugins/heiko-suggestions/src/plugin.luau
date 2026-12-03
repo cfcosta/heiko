@@ -1,5 +1,5 @@
--- Suggestions for the next run (ADR 0063): when a run in a repository
--- ends, what it was about is kept in the repository's store, and a tick
+-- Suggestions for the next run (ADR 0063): when a run in a project
+-- ends, what it was about is kept in the project's store, and a tick
 -- asks the plan's smallest model what the person may ask next. The
 -- newest is what the empty composer of a new run there says; Tab writes
 -- it. Nothing waits on the model: the run ends as it would have.
@@ -107,7 +107,7 @@ return heiko.plugin({
 		return nil
 	end,
 
-	-- Every few seconds, each repository's request is asked. One tick at
+	-- Every few seconds, each project's request is asked. One tick at
 	-- a time: a slow answer holds the next back, not the person.
 	jobs = {
 		suggest = {
@@ -117,8 +117,8 @@ return heiko.plugin({
 				if not env.settings.on then
 					return
 				end
-				for _, repo in ipairs(heiko.await(cmd.repos())) do
-					local store = heiko.store.of(repo)
+				for _, project in ipairs(heiko.await(cmd.projects())) do
+					local store = heiko.store.of(project)
 					local request = store.get("request")
 					if request ~= nil and answer(store, request, env) then
 						-- A changed state draws the interface again, so the
@@ -131,7 +131,7 @@ return heiko.plugin({
 	},
 
 	-- The composer's suggestion, and the entry's count.
-	repo_data = function(_, _, env)
+	project_data = function(_, _, env)
 		if not env.settings.on then
 			return {}
 		end
@@ -143,10 +143,10 @@ return heiko.plugin({
 		}
 	end,
 
-	repo_nav = { label = "Suggestions", page = "suggested", icon = "arrow" },
+	project_nav = { label = "Suggestions", page = "suggested", icon = "arrow" },
 
 	pages = {
-		-- What is suggested in the repository, newest first.
+		-- What is suggested in the project, newest first.
 		suggested = function(params, _, env)
 			local now = heiko.now(env)
 			local pending = suggest.pending(heiko.store.get("suggestions") or {}, now)
@@ -166,7 +166,7 @@ return heiko.plugin({
 						ui.mono(s.model .. " · " .. ago(s.at, now)),
 						ui.row({
 							ui.button("Put in composer", "heiko.composer", { text = s.prompt }, "primary"),
-							ui.button("Start", "heiko.start", { repo = params.repo, text = s.prompt }, "secondary"),
+							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "secondary"),
 							ui.button("Dismiss", "dismiss", { id = s.id }, "secondary"),
 						}),
 					})

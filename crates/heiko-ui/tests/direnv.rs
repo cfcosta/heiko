@@ -28,7 +28,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_remote::{models::ModelChoice, view::Item};
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -86,12 +86,12 @@ fn host(
     git(&checkout, &["add", ".envrc"]);
     git(&checkout, &["commit", "--quiet", "-m", "first"]);
     let data = tempfile::tempdir().unwrap().keep();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         data.join("repos/repo"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -104,7 +104,7 @@ fn host(
         store: data.join("runs.db"),
         repos: data.join("repos"),
         settings: data.join("models.json"),
-        repo_list: data.join("repos.json"),
+        project_list: data.join("projects.json"),
         home: Some(data.join("home")),
         services: Default::default(),
     };
@@ -121,7 +121,7 @@ fn host(
         host.with_repository(
             REPO,
             std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-                project,
+                checkout,
                 Identity::default(),
             )),
         ),

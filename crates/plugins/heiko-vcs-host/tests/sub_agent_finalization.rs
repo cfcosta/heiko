@@ -14,7 +14,7 @@ use common::{
     coder_in,
     heard_sub_agents,
     notes,
-    project_with,
+    checkout_with,
     ready_child,
 };
 use hegel::{TestCase, generators as gs};
@@ -122,14 +122,14 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
     let limited: bool = tc.draw(gs::booleans());
     for mode in 0..5 {
         let home = tempfile::tempdir().unwrap();
-        let project = project_with(home.path(), &[("existing.txt", "base\n")]);
+        let checkout = checkout_with(home.path(), &[("existing.txt", "base\n")]);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
         runtime.block_on(async {
             let store = heiko_store_sqlite::memory().await.unwrap();
-            let parent = caller_in(&project, "parent");
+            let parent = caller_in(&checkout, "parent");
             let llm = ScriptedModel::new()
                 .turn(|t| {
                     t.tool_call(
@@ -247,7 +247,7 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
                 .filter_map(|(_, body)| Link::parse(body))
                 .next_back()
                 .unwrap();
-            let child_dir = project.workspace_dir(&link.workspace);
+            let child_dir = checkout.workspace_dir(&link.workspace);
             let successful = mode == 3;
             // Nothing lands here: the host lands what ended. What ends
             // holds every byte, committed, or keeps its workspace.
@@ -284,7 +284,7 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
                 std::fs::read(parent.dir().join("existing.txt")).unwrap(),
                 b"base\n"
             );
-            let child_bookmark = project
+            let child_bookmark = checkout
                 .head(&Head::Run(RunId(child_run.id.as_str().into())))
                 .unwrap();
             assert!(child_bookmark.is_some());
@@ -297,11 +297,11 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
                         .is_string()
                 }));
                 assert_eq!(
-                    project
+                    checkout
                         .head(&Head::Run(outcome.run.clone()))
                         .unwrap()
                         .unwrap(),
-                    project.trunk().unwrap()
+                    checkout.trunk().unwrap()
                 );
             }
             child.assert_exhausted();
@@ -316,14 +316,14 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
 fn oversized_untracked_child_files_are_not_discarded() {
     for extra in [1, 32] {
         let home = tempfile::tempdir().unwrap();
-        let project = project_with(home.path(), &[("existing.txt", "base\n")]);
+        let checkout = checkout_with(home.path(), &[("existing.txt", "base\n")]);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
         runtime.block_on(async {
             let store = heiko_store_sqlite::memory().await.unwrap();
-            let parent = caller_in(&project, "parent");
+            let parent = caller_in(&checkout, "parent");
             let llm = ScriptedModel::new()
                 .turn(|t| {
                     t.tool_call(
@@ -365,7 +365,7 @@ fn oversized_untracked_child_files_are_not_discarded() {
             assert!(!parent.dir().join("large.txt").exists());
             let children = store.subagents(&outcome.run.0).await.unwrap();
             assert!(
-                project
+                checkout
                     .head(&Head::Run(RunId(children[0].id.as_str().into())))
                     .unwrap()
                     .is_some()

@@ -1141,7 +1141,8 @@ fn infer_progress_and_partial_cost_survive_channel_interleaving() {
 fn info() -> RunInfo {
     RunInfo {
         id: RunId("r".into()),
-        repo: "heiko-agent".into(),
+        project: heiko_ui_plugin::ProjectId("heiko-agent".into()),
+        repos: vec![heiko_ui_plugin::RepoId("heiko-agent".into())],
         live: true,
         title: "run".into(),
         answer: None,

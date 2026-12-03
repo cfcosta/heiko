@@ -26,6 +26,7 @@ mod phone_model;
 mod phones;
 mod plugin_services;
 mod plugins_model;
+mod projects_model;
 mod push;
 mod queue;
 mod queue_model;

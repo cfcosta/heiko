@@ -6,7 +6,10 @@
 -- A notebook is a scope's current notes, newest first, each as the page
 -- shows it: `{ id, title, kind, body, links, paths, written_by, edited }`,
 -- `body` its paragraphs (a stale mark, the description, then the body's),
--- `links` `{ to, why }` each, `paths` the files it is about.
+-- `links` `{ to, why }` each, `paths` the files it is about. A project's
+-- notebook is the notes of all its repositories: a note of any but the
+-- first is named `@<repository>:<id>`, and where the project has more
+-- than one repository each note says which it is in, `repository`.
 local heiko = require("heiko")
 local note = require("note")
 local ui = heiko.ui
@@ -117,26 +120,47 @@ function M.entry(n, now)
 	}
 end
 
--- The current notes in `notes` (a scope's store), newest first, as their
+-- The current notes of `repositories` (`{ name, prefix, scope }` each, as
+-- `memory.scopes` gives a project's), newest first, as the project's
 -- page lists them. Superseded notes stay in their history, off the list.
-function M.notebook(notes, now)
+-- A note's id, and its links', start with its repository's `prefix`:
+-- links stay within a repository.
+function M.project_book(repositories, now)
 	local current = {}
-	for _, n in ipairs(notes:list()) do
-		if not note.is_superseded(n) then
-			table.insert(current, n)
+	for at, repository in ipairs(repositories) do
+		for _, n in ipairs(repository.scope.notes:list()) do
+			if not note.is_superseded(n) then
+				table.insert(current, { note = n, of = repository, at = at })
+			end
 		end
 	end
 	table.sort(current, function(a, b)
-		if a.updated ~= b.updated then
-			return a.updated > b.updated
+		if a.note.updated ~= b.note.updated then
+			return a.note.updated > b.note.updated
+		elseif a.note.id ~= b.note.id then
+			return a.note.id < b.note.id
 		end
-		return a.id < b.id
+		return a.at < b.at
 	end)
 	local book = {}
-	for _, n in ipairs(current) do
-		table.insert(book, M.entry(n, now))
+	for _, each in ipairs(current) do
+		local entry = M.entry(each.note, now)
+		entry.id = each.of.prefix .. entry.id
+		for _, link in ipairs(entry.links) do
+			link.to = each.of.prefix .. link.to
+		end
+		if #repositories > 1 then
+			entry.repository = each.of.name
+		end
+		table.insert(book, entry)
 	end
 	return book
+end
+
+-- The current notes in `notes` (a scope's store), newest first, as their
+-- page lists them.
+function M.notebook(notes, now)
+	return M.project_book({ { prefix = "", scope = { notes = notes } } }, now)
 end
 
 local function find(book, id)
@@ -222,19 +246,21 @@ local function links_of(n)
 	return heiko.count.plural(n, "link")
 end
 
--- A note in the list: its title on a slip that opens it, then its kind,
--- how linked it is and when it was edited; under them, the start of its
+-- A note in the list: its title on a slip that opens it, then the
+-- repository it is in where the project has several, its kind, how
+-- linked it is and when it was edited; under them, the start of its
 -- text.
 local function row(book, n)
 	local linked = #n.links + #backlinks(book, n.id)
+	local line = { ui.slip(n.title, "teal", false, { page = "notes", params = { note = n.id } }), ui.spacer() }
+	if n.repository then
+		table.insert(line, ui.toned(n.repository, "neutral", true))
+	end
+	table.insert(line, ui.toned(n.kind, M.kind_tone(n.kind), true))
+	table.insert(line, ui.toned(links_of(linked), "neutral", true))
+	table.insert(line, ui.toned(n.edited, "neutral", true))
 	return ui.stack({
-		ui.row({
-			ui.slip(n.title, "teal", false, { page = "notes", params = { note = n.id } }),
-			ui.spacer(),
-			ui.toned(n.kind, M.kind_tone(n.kind), true),
-			ui.toned(links_of(linked), "neutral", true),
-			ui.toned(n.edited, "neutral", true),
-		}),
+		ui.row(line),
 		ui.toned((string.gsub(snippet(n), "`", "")), "neutral"),
 	})
 end
@@ -410,38 +436,41 @@ end
 -- The notes page's search input.
 M.SEARCH = "search"
 
--- A note's title on a slip that opens its page: the page of `repo`'s
--- notes, or for an id of the person's (`user:<id>`), of theirs, as the
--- page with no repository is. Without an id, or a repository for one of
--- its notes, the slip opens nothing.
-local function note_slip(title, id, dashed, repo)
+-- A note's title on a slip that opens its page: the page of the notes
+-- of the project with the id `project`, where the note is called
+-- `page_id(id)`; or for an id of the person's (`user:<id>`), of theirs,
+-- as the page with no project is. Without an id, or a project for one
+-- of its notes, the slip opens nothing.
+local function note_slip(title, id, dashed, project, page_id)
 	local to
 	if id ~= nil and string.sub(id, 1, #USER) == USER then
 		to = { page = "notes", params = { note = string.sub(id, #USER + 1) } }
-	elseif id ~= nil and repo ~= nil and repo ~= "" then
-		to = { page = "notes", params = { note = id, repo = repo } }
+	elseif id ~= nil and project ~= nil then
+		to = { page = "notes", params = { note = page_id(id), project = project } }
 	end
 	return ui.slip(title, "teal", dashed, to)
 end
 
 -- One of memory's marks in a transcript, of a log entry of a run in the
--- repository `repo`, as a line of words (ADR 0073): the notes it started
--- with or saved, each on a slip that opens its note once the line is
--- opened; what failed. Nil for what shows none (a stale mark).
-function M.mark(entry, repo)
+-- project with the id `project`, as a line of words (ADR 0073): the
+-- notes it started with or saved, each on a slip that opens its note
+-- once the line is opened; what failed. Nil for what shows none (a
+-- stale mark). `page_id` gives the name the project's page has for a
+-- note the run calls `id`.
+function M.mark(entry, project, page_id)
 	local title
 	local slips = {}
 	if entry.kind == "recalled" then
 		title = "Recalled " .. heiko.count.plural(#entry.notes, "note")
 		for _, recalled in ipairs(entry.notes) do
-			table.insert(slips, note_slip(recalled.title, recalled.id, false, repo))
+			table.insert(slips, note_slip(recalled.title, recalled.id, false, project, page_id))
 		end
 	elseif entry.kind == "saved" then
 		title = "Saved " .. heiko.count.plural(#entry.calls, "note")
 		for _, call in ipairs(entry.calls) do
 			local saved = call.details
 			if saved and (saved.title or saved.id) then
-				table.insert(slips, note_slip(saved.title or saved.id, saved.id, true, repo))
+				table.insert(slips, note_slip(saved.title or saved.id, saved.id, true, project, page_id))
 			end
 		end
 	elseif entry.kind == "error" then
@@ -453,11 +482,11 @@ function M.mark(entry, repo)
 end
 
 -- The marks of a run's `log`, by key: `m0`, `m1`, … for those that show.
-function M.marks(log, repo)
+function M.marks(log, project, page_id)
 	local out = {}
 	local n = 0
 	for _, entry in ipairs(log or {}) do
-		local piece = M.mark(entry, repo)
+		local piece = M.mark(entry, project, page_id)
 		if piece then
 			out["m" .. n] = piece
 			n += 1
@@ -467,7 +496,7 @@ function M.marks(log, repo)
 end
 
 -- The plugin's line in the run's plugin list, of how many notes the
--- repository had as the run started.
+-- project had as the run started.
 function M.status(notes)
 	if notes == nil then
 		return nil

@@ -1,6 +1,6 @@
 {
   "name": "heiko-memory",
-  "description": "Linked notes each repository's runs keep, and yours across them; searched at the start of a run",
+  "description": "Linked notes a project's runs keep in its repositories, and yours across projects; searched at the start of a run",
   "uses": {
     "tools": [],
     "decide": false,
@@ -124,7 +124,7 @@
     },
     {
       "name": "memory_search",
-      "description": "Search long-term memory: notes kept from earlier runs on this repository and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
+      "description": "Search long-term memory: notes kept from earlier runs on this project's repositories and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. An id that starts with @<repository>: is a note of another repository of the project; user: is the user's. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
       "parameters": {
         "properties": {
           "limit": {
@@ -146,7 +146,7 @@
     },
     {
       "name": "memory_write",
-      "description": "Save one durable, non-obvious idea to long-term memory for later runs on this repository: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
+      "description": "Save one durable, non-obvious idea to long-term memory for later runs on this project: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
       "parameters": {
         "properties": {
           "body": {
@@ -182,7 +182,7 @@
             "type": "array"
           },
           "scope": {
-            "description": "repository (default) or user, for preferences across projects",
+            "description": "repository (default: the repository this run works in) or user, for preferences across projects",
             "type": "string"
           },
           "supersedes": {
@@ -224,7 +224,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "repo_data": true,
+    "project_data": true,
     "recover": false,
     "run_end": true,
     "view": true,
@@ -253,7 +253,7 @@
     }
   ],
   "pages": ["import", "notes"],
-  "repo_nav": {
+  "project_nav": {
     "label": "Memory",
     "page": "notes",
     "icon": "memory"
@@ -261,7 +261,7 @@
   "picker_auto": null,
   "continues": null,
   "listed_commands": false,
-  "repo_menu": {
+  "project_menu": {
     "label": "Memory",
     "page": "notes",
     "icon": "memory"

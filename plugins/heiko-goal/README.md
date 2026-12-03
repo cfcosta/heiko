@@ -59,6 +59,8 @@ target/release/heiko-plugin test plugins/heiko-goal --bless   # writes its fixtu
 key or network is needed. `tests/command.luau` holds properties: a
 written `/goal` reads as itself, budgets are whole numbers of tokens,
 and any condition reads back from the model's input.
+`tests/projects.luau` runs chats of several projects against a model:
+each keeps only its own goal.
 `tests/fixtures.luau` makes the demo's fixtures, which `heiko-plugin test`
 holds to `fixtures/`.
 

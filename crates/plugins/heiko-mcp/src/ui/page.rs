@@ -1,4 +1,4 @@
-//! The Servers page, one of a repository's pages: a line of counts on
+//! The Servers page, one of a project's pages: a line of counts on
 //! its MCP servers (or the user's alone) and what waits on the user, the
 //! repository servers that wait for approval, entries that were
 //! skipped, and each server as a ruled row with where it comes from, how
@@ -238,19 +238,21 @@ fn open(handle: &Handle, editor: Editor, entry: String) {
     );
 }
 
-/// The servers the page shows: the repository's in `repo`, or the
-/// user's alone when it names none, or one not listed.
+/// The servers the page shows: those of the project whose id is in
+/// `project`, or the user's alone when it names none, or one not
+/// listed.
 pub fn servers_of<'a>(
     view: &'a ViewCx<'_, McpUi>,
 ) -> (Option<String>, &'a Servers) {
-    // A settings pane names the repository as its scope (ADR 0029).
+    // A settings pane names the project as its scope (ADR 0029).
     match view
-        .param("repo")
+        .param("project")
         .or_else(|| view.scope())
-        .filter(|repo| !repo.is_empty())
-        .and_then(|repo| Some((repo.to_owned(), view.repo(repo)?)))
-    {
-        Some((repo, servers)) => (Some(repo), servers),
+        .filter(|project| !project.is_empty())
+        .and_then(|project| {
+            Some((project.to_owned(), view.project(project)?))
+        }) {
+        Some((project, servers)) => (Some(project), servers),
         None => (None, view.data),
     }
 }
@@ -266,26 +268,26 @@ pub fn render(view: &mut ViewCx<'_, McpUi>) -> Node {
     draw(view)
 }
 
-/// Its settings pane: the servers, everywhere or in the repository in
+/// Its settings pane: the servers, everywhere or in the project in
 /// scope, as the page has them, inside the host's pane.
 pub fn settings_pane(view: &mut ViewCx<'_, McpUi>) -> Node {
     draw(view)
 }
 
 fn draw(view: &ViewCx<'_, McpUi>) -> Node {
-    let (repo, servers) = servers_of(view);
-    tree(repo.as_deref(), servers, &Held::of(view), view.compact)
+    let (project, servers) = servers_of(view);
+    tree(project.as_deref(), servers, &Held::of(view), view.compact)
 }
 
-/// The page's tree, for `repo`'s servers or the user's alone, on a
-/// phone when `compact`.
+/// The page's tree, for the servers of `project` (its id) or the user's
+/// alone, on a phone when `compact`.
 pub fn tree(
-    repo: Option<&str>,
+    project: Option<&str>,
     servers: &Servers,
     held: &Held,
     compact: bool,
 ) -> Node {
-    let mut page = vec![intro(repo, servers, compact)];
+    let mut page = vec![intro(project, servers, compact)];
     if let Some(editor) = &held.editor {
         page.push(editor_card(editor, held));
     }
@@ -293,7 +295,7 @@ pub fn tree(
         servers
             .pending
             .iter()
-            .map(|row| pending(repo, row, compact)),
+            .map(|row| pending(project, row, compact)),
     );
     page.extend(servers.errors.iter().map(|error| {
         Node::row([mark(MarkState::Failing), Node::text(error.clone())])
@@ -315,7 +317,7 @@ pub fn tree(
         }
         let removing = held.removing.as_deref() == Some(server.name.as_str());
         let open = held.open.contains(&server.name);
-        page.push(server_node(repo, server, removing, open, compact));
+        page.push(server_node(project, server, removing, open, compact));
     }
     Node::stack(page)
 }
@@ -379,7 +381,7 @@ fn counted(count: usize, one: &str, many: &str) -> String {
 /// the user, each count in its tone, with what can be done: connect
 /// them before a run does, or add one; and, on a computer, where they
 /// are read from.
-fn intro(repo: Option<&str>, servers: &Servers, compact: bool) -> Node {
+fn intro(project: Option<&str>, servers: &Servers, compact: bool) -> Node {
     let mut line = Vec::new();
     let mut count = |text: String, tone| line.push(toned(text, tone));
     if !servers.servers.is_empty() {
@@ -411,7 +413,7 @@ fn intro(repo: Option<&str>, servers: &Servers, compact: bool) -> Node {
             "connect now",
             Kind::Secondary,
             &Act::Reconnect {
-                repo: repo.map(str::to_owned),
+                project: project.map(str::to_owned),
                 server: None,
             },
         ));
@@ -429,9 +431,11 @@ fn intro(repo: Option<&str>, servers: &Servers, compact: bool) -> Node {
         line.extend(actions);
         intro.push(header(line));
     }
-    let files = [servers.user_file.as_deref(), servers.repo_file.as_deref()]
-        .into_iter()
-        .flatten()
+    let files = servers
+        .user_file
+        .iter()
+        .chain(&servers.repo_files)
+        .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" · ");
     if !compact && !files.is_empty() {
@@ -519,7 +523,7 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
 /// A repository server waiting for approval, with its whole entry on a
 /// flat band, beside it on a computer and under it on a phone
 /// (`compact`): approving runs what it says.
-fn pending(repo: Option<&str>, row: &PendingRow, compact: bool) -> Node {
+fn pending(project: Option<&str>, row: &PendingRow, compact: bool) -> Node {
     let mut block = vec![
         Node::row([
             mark(MarkState::Asks),
@@ -528,9 +532,11 @@ fn pending(repo: Option<&str>, row: &PendingRow, compact: bool) -> Node {
         ]),
         toned("needs approval", Tone::Warn),
         Node::Rich {
-            text: "This repository's `.heiko/mcp.json` starts it. It asks \
-                   again if the entry changes."
-                .into(),
+            text: format!(
+                "{}'s `.heiko/mcp.json` starts it. It asks again if the \
+                 entry changes.",
+                row.repo
+            ),
         },
     ];
     let entry = Node::Code {
@@ -541,12 +547,12 @@ fn pending(repo: Option<&str>, row: &PendingRow, compact: bool) -> Node {
     if compact {
         block.push(entry.clone());
     }
-    if let Some(repo) = repo {
+    if let Some(project) = project {
         block.push(Node::row([Node::Button {
             label: "Approve".into(),
             action: ACT.into(),
             args: serde_json::to_value(Act::Approve {
-                repo: repo.to_owned(),
+                project: project.to_owned(),
                 server: row.name.clone(),
                 hash: row.hash.clone(),
             })
@@ -617,12 +623,12 @@ pub fn sign_in_line(server: &ServerRow) -> Option<String> {
 
 /// What a server's line says on its right: its state when it is not
 /// connected, and how many tools, resources and prompts it has.
-pub fn server_note(server: &ServerRow, repo: Option<&str>) -> String {
+pub fn server_note(server: &ServerRow, project: Option<&str>) -> String {
     let mut parts = Vec::new();
     match server.state.as_deref() {
         Some("connected") => {}
         Some(state) => parts.push(state_label(state).to_owned()),
-        None if repo.is_none() && per_repo(server) => {
+        None if project.is_none() && per_repo(server) => {
             parts.push("starts in each repository".to_owned())
         }
         None => parts.push("not started".to_owned()),
@@ -657,12 +663,12 @@ fn origin(server: &ServerRow) -> String {
 /// connect it again, and edit or remove it. Signing in is the row's
 /// block; the rest are links.
 fn server_actions(
-    repo: Option<&str>,
+    project: Option<&str>,
     server: &ServerRow,
     removing: bool,
     open: bool,
 ) -> Vec<Node> {
-    let (repo, name) = (repo.map(str::to_owned), server.name.clone());
+    let (project, name) = (project.map(str::to_owned), server.name.clone());
     let waiting = server.state.as_deref() == Some(super::NEEDS_AUTH);
     let signed_in = server.auth.as_ref().is_some_and(|auth| auth.signed_in);
     let mut actions = Vec::new();
@@ -675,7 +681,7 @@ fn server_actions(
             },
             Kind::Primary,
             &Act::SignIn {
-                repo: repo.clone(),
+                project: project.clone(),
                 server: name.clone(),
             },
         ));
@@ -685,7 +691,7 @@ fn server_actions(
             "sign out",
             Kind::Secondary,
             &Act::SignOut {
-                repo: repo.clone(),
+                project: project.clone(),
                 server: name.clone(),
             },
         ));
@@ -703,7 +709,7 @@ fn server_actions(
             "reconnect",
             Kind::Secondary,
             &Act::Reconnect {
-                repo,
+                project,
                 server: Some(name.clone()),
             },
         ));
@@ -734,7 +740,7 @@ fn server_actions(
 /// on; and, when `open`, its details (tools whole, resources and
 /// prompts).
 fn server_node(
-    repo: Option<&str>,
+    project: Option<&str>,
     server: &ServerRow,
     removing: bool,
     open: bool,
@@ -742,7 +748,7 @@ fn server_node(
 ) -> Node {
     let failed = server.state.as_deref() == Some("failed");
     let note = toned(
-        server_note(server, repo),
+        server_note(server, project),
         if failed { Tone::Bad } else { Tone::Neutral },
     );
     let mut head = vec![
@@ -755,7 +761,7 @@ fn server_node(
         head.push(note.clone());
     }
     let mut actions = vec![toned(origin(server), Tone::Neutral), Node::Spacer];
-    actions.extend(server_actions(repo, server, removing, open));
+    actions.extend(server_actions(project, server, removing, open));
     let mut lines = vec![Node::row(head)];
     if compact {
         lines.push(note);
@@ -776,7 +782,7 @@ fn server_node(
     }
     // Its tools, and at the row's end whether it is on.
     let mut last = tool_names(server);
-    last.extend(toggle(repo, server));
+    last.extend(toggle(project, server));
     lines.push(Node::row(last));
     if open {
         lines.extend(details(server));
@@ -812,30 +818,30 @@ fn tool_names(server: &ServerRow) -> Vec<Node> {
 }
 
 /// Whether `server` is one of the user's that is on and runs once per
-/// repository: its `cwd` is relative, or a repository turned it off for
+/// repository: its `cwd` is relative, or a project turned it off for
 /// itself alone.
 fn per_repo(server: &ServerRow) -> bool {
     !server.shared && server.defined != Defined::Repo && server.enabled
 }
 
 /// Why the page cannot turn `server` on here, when it cannot: its
-/// entry turns it off, or, in a repository, it is one of the user's
-/// servers turned off for every repository.
-pub fn locked(server: &ServerRow, in_repo: bool) -> Option<&'static str> {
+/// entry turns it off, or, in a project, it is one of the user's
+/// servers turned off for every project.
+pub fn locked(server: &ServerRow, in_project: bool) -> Option<&'static str> {
     match server.off {
         Some(Off::Entry) => Some("off in its entry"),
-        Some(Off::Everywhere) if in_repo => Some("off in every repository"),
+        Some(Off::Everywhere) if in_project => Some("off in every project"),
         _ => None,
     }
 }
 
-/// What turning `server` on or off says, and where: in `repo`, or for
-/// every repository on the page of the user's servers.
-pub fn reach(server: &ServerRow, repo: Option<&str>) -> &'static str {
-    match (repo, server.defined) {
-        (None, _) => "every repository",
-        (Some(_), Defined::Repo) => "this repository",
-        (Some(_), _) => "this repository only",
+/// What turning `server` on or off says, and where: in `project`, or
+/// for every project on the page of the user's servers.
+pub fn reach(server: &ServerRow, project: Option<&str>) -> &'static str {
+    match (project, server.defined) {
+        (None, _) => "every project",
+        (Some(_), Defined::Repo) => "this project",
+        (Some(_), _) => "this project only",
     }
 }
 
@@ -843,14 +849,14 @@ pub fn reach(server: &ServerRow, repo: Option<&str>) -> &'static str {
 /// cannot: where it reaches, then two segments, the one that holds
 /// outlined and the other a click away. They stand at the end of the
 /// row they are put in.
-fn toggle(repo: Option<&str>, server: &ServerRow) -> Vec<Node> {
-    if let Some(why) = locked(server, repo.is_some()) {
+fn toggle(project: Option<&str>, server: &ServerRow) -> Vec<Node> {
+    if let Some(why) = locked(server, project.is_some()) {
         return vec![Node::Spacer, toned(why, Tone::Neutral)];
     }
     let segment = |label: &str, enabled: bool| {
         let chosen = server.enabled == enabled;
         let act = Act::Enable {
-            repo: repo.map(str::to_owned),
+            project: project.map(str::to_owned),
             name: server.name.clone(),
             enabled,
         };
@@ -873,7 +879,7 @@ fn toggle(repo: Option<&str>, server: &ServerRow) -> Vec<Node> {
     vec![
         Node::Spacer,
         Node::Toned {
-            text: reach(server, repo).into(),
+            text: reach(server, project).into(),
             tone: Tone::Neutral,
             mono: false,
         },

@@ -93,7 +93,7 @@ struct SecondProvider;
 impl UiPlugin for SecondProvider {
     type State = ();
     type Data = bool;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -150,7 +150,7 @@ struct Before;
 impl UiPlugin for Before {
     type State = ();
     type Data = bool;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -204,7 +204,7 @@ impl UiPlugin for Stepper {
     type State = ();
     /// Whether it has something to ask in setup.
     type Data = bool;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -618,6 +618,7 @@ fn failed_repo_fetch_and_clones_can_retry_or_skip(cx: &mut TestAppContext) {
     ));
     assert!(events.borrow().contains(&WorkspaceEvent::CloneRepos {
         repos: vec!["a/heiko".into()],
+        into: heiko_ui_remote::workspace::AddTo::Own,
     }));
     click("setup-ready-skip", &mut cx);
     assert_eq!(route(&workspace, &mut cx), Route::NewRun);

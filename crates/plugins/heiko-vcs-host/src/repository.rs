@@ -45,8 +45,8 @@ use crate::{
     Identity,
     JjRunWorkspace,
     Layout,
-    Project,
-    ProjectRepo,
+    Checkout,
+    CheckoutRepo,
     UpdateFrom,
     Vcs,
     error::VcsError,
@@ -55,7 +55,7 @@ use crate::{
     sweep,
 };
 
-/// Opens projects on jj, with commits by `identity`: heiko-vcs's host
+/// Opens checkouts on jj, with commits by `identity`: heiko-vcs's host
 /// state, and what it fills [`vcs::VCS`] with.
 #[derive(Debug, Clone)]
 pub struct JjVcs {
@@ -80,16 +80,16 @@ impl vcs::Vcs for JjVcs {
     ) -> HostFuture<'a, anyhow::Result<Arc<dyn vcs::Repository>>> {
         Box::pin(async move {
             let (root, identity) = (root.to_owned(), self.identity.clone());
-            let project = match how {
-                Open::Existing => Project::open(root, identity).await,
+            let checkout = match how {
+                Open::Existing => Checkout::open(root, identity).await,
                 Open::OrInit(files) => {
-                    Project::open_or_init(root, identity, files).await
+                    Checkout::open_or_init(root, identity, files).await
                 }
                 Open::OrImport(source) => {
                     let source = source.to_string_lossy().into_owned();
-                    Project::open_or_import(source, root, identity).await
+                    Checkout::open_or_import(source, root, identity).await
                 }
-                // Never `Project::open`: it would take the person's
+                // Never `Checkout::open`: it would take the person's
                 // `heiko/*` branches for run heads of heiko's.
                 Open::Local {
                     folder,
@@ -98,16 +98,16 @@ impl vcs::Vcs for JjVcs {
                 } => {
                     let layout =
                         crate::Layout::local(folder, main_dir, runs_dir);
-                    Project::open_local(layout, identity).await
+                    Checkout::open_local(layout, identity).await
                 }
             }?;
-            let repository = JjRepository::new(project, self.identity.clone());
+            let repository = JjRepository::new(checkout, self.identity.clone());
             Ok(Arc::new(repository) as Arc<dyn vcs::Repository>)
         })
     }
 
-    fn is_project(&self, root: &Path) -> bool {
-        ProjectRepo::exists(root)
+    fn is_checkout(&self, root: &Path) -> bool {
+        CheckoutRepo::exists(root)
     }
 
     fn clone_repository<'a>(
@@ -116,7 +116,7 @@ impl vcs::Vcs for JjVcs {
         root: &'a Path,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            Project::clone(from.url, from.token, root, self.identity.clone())
+            Checkout::clone(from.url, from.token, root, self.identity.clone())
                 .await?;
             Ok(())
         })
@@ -153,8 +153,8 @@ impl vcs::Vcs for JjVcs {
             let found = local::inspect(folder, identity.clone()).await?;
             let layout = Layout::local(&found.root, main_dir, runs_dir);
             let steps = local::Step::ALL;
-            let project =
-                Project::setup_local(found, layout, identity, move |step| {
+            let checkout =
+                Checkout::setup_local(found, layout, identity, move |step| {
                     progress(SetupStep {
                         at: steps
                             .iter()
@@ -165,7 +165,7 @@ impl vcs::Vcs for JjVcs {
                     })
                 })
                 .await?;
-            let repository = JjRepository::new(project, self.identity.clone());
+            let repository = JjRepository::new(checkout, self.identity.clone());
             Ok(Arc::new(repository) as Arc<dyn vcs::Repository>)
         })
     }
@@ -192,33 +192,33 @@ impl vcs::Vcs for JjVcs {
     }
 }
 
-/// A [`Project`] as the kernel asks it ([`vcs::Repository`]), opening
+/// A [`Checkout`] as the kernel asks it ([`vcs::Repository`]), opening
 /// its workspaces with commits by `identity`.
 #[derive(Debug, Clone)]
 pub struct JjRepository {
-    project: Project,
+    checkout: Checkout,
     identity: Identity,
 }
 
 impl JjRepository {
-    pub fn new(project: Project, identity: Identity) -> Self {
-        Self { project, identity }
+    pub fn new(checkout: Checkout, identity: Identity) -> Self {
+        Self { checkout, identity }
     }
 
-    pub fn project(&self) -> &Project {
-        &self.project
+    pub fn checkout(&self) -> &Checkout {
+        &self.checkout
     }
 
     /// The workspace `name`, which must exist.
     async fn open(&self, name: &str) -> Result<Vcs, VcsError> {
-        Vcs::open(self.project.workspace_dir(name), self.identity.clone()).await
+        Vcs::open(self.checkout.workspace_dir(name), self.identity.clone()).await
     }
 
     /// The head `onto` names: trunk's branch, or the run's own.
     async fn head(&self, onto: Onto) -> anyhow::Result<Head> {
         Ok(match onto {
             Onto::Trunk => Head::Branch(
-                self.project.read(|project| project.trunk_name()).await?,
+                self.checkout.read(|checkout| checkout.trunk_name()).await?,
             ),
             Onto::Run(run) => Head::Run(run),
         })
@@ -227,26 +227,26 @@ impl JjRepository {
 
 impl vcs::Repository for JjRepository {
     fn main_workspace(&self) -> &str {
-        self.project.main_workspace()
+        self.checkout.main_workspace()
     }
 
     fn workspace_dir(&self, name: &str) -> PathBuf {
-        self.project.workspace_dir(name)
+        self.checkout.workspace_dir(name)
     }
 
     fn root(&self) -> &Path {
-        self.project.root()
+        self.checkout.root()
     }
 
     fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>> {
         Box::pin(async move {
-            Ok(self.project.read(|project| project.trunk_name()).await?)
+            Ok(self.checkout.read(|checkout| checkout.trunk_name()).await?)
         })
     }
 
     fn unpushed(&self) -> HostFuture<'_, anyhow::Result<Vec<StackChange>>> {
         Box::pin(async move {
-            Ok(self.project.read(|project| project.unpushed()).await?)
+            Ok(self.checkout.read(|checkout| checkout.unpushed()).await?)
         })
     }
 
@@ -257,8 +257,8 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let head = Head::Run(run.clone());
             Ok(self
-                .project
-                .read(move |project| project.head(&head))
+                .checkout
+                .read(move |checkout| checkout.head(&head))
                 .await?)
         })
     }
@@ -269,8 +269,8 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
         Box::pin(async move {
             Ok(self
-                .project
-                .read(move |project| project.current(links))
+                .checkout
+                .read(move |checkout| checkout.current(links))
                 .await?)
         })
     }
@@ -283,15 +283,15 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let (from, to) = (from.to_owned(), to.to_owned());
             let diff =
-                self.project.read(move |project| project.diff(&from, &to));
+                self.checkout.read(move |checkout| checkout.diff(&from, &to));
             Ok(diff.await?)
         })
     }
 
     fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>> {
         Box::pin(async move {
-            let updated = self.project.run(move |project| {
-                project.update(UpdateFrom::Remote {
+            let updated = self.checkout.run(move |checkout| {
+                checkout.update(UpdateFrom::Remote {
                     url: &from.url,
                     token: from.token.as_deref(),
                 })
@@ -307,11 +307,11 @@ impl vcs::Repository for JjRepository {
         to: Remote,
     ) -> HostFuture<'_, Result<Pushed, PushError>> {
         Box::pin(async move {
-            self.project
-                .run(move |project| match project.push_trunk(to) {
+            self.checkout
+                .run(move |checkout| match checkout.push_trunk(to) {
                     Ok(pushed) => Ok(pushed),
                     Err(VcsError::PushRejected { branch }) => {
-                        let ahead = project
+                        let ahead = checkout
                             .unpushed()
                             .map_or(0, |changes| changes.len() as u32);
                         Err(PushError::Moved { branch, ahead })
@@ -329,8 +329,8 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'a, anyhow::Result<Replayed>> {
         Box::pin(async move {
             let head = Head::Run(run.clone());
-            self.project
-                .run(move |project| replay(project, &head, after))
+            self.checkout
+                .run(move |checkout| replay(checkout, &head, after))
                 .await
         })
     }
@@ -343,8 +343,8 @@ impl vcs::Repository for JjRepository {
         head: String,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         Box::pin(async move {
-            let pushed = self.project.run(move |project| {
-                project.push_branch(to, &branch, expected.as_deref(), &head)
+            let pushed = self.checkout.run(move |checkout| {
+                checkout.push_branch(to, &branch, expected.as_deref(), &head)
             });
             Ok(pushed.await?)
         })
@@ -352,7 +352,7 @@ impl vcs::Repository for JjRepository {
 
     fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
         Box::pin(async move {
-            Ok(self.project.read(|project| project.workspaces()).await?)
+            Ok(self.checkout.read(|checkout| checkout.workspaces()).await?)
         })
     }
 
@@ -363,14 +363,14 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let known = workspace.to_owned();
             let (exists, trunk, trunk_name) = self
-                .project
-                .run(move |project| {
-                    let exists = known == project.main_workspace()
-                        || project.workspaces()?.contains(&known);
+                .checkout
+                .run(move |checkout| {
+                    let exists = known == checkout.main_workspace()
+                        || checkout.workspaces()?.contains(&known);
                     anyhow::Ok((
                         exists,
-                        project.trunk()?,
-                        project.trunk_name()?,
+                        checkout.trunk()?,
+                        checkout.trunk_name()?,
                     ))
                 })
                 .await?;
@@ -394,14 +394,14 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let RunSpec { name, kind } = spec;
             let workspace = JjRunWorkspace::new(
-                self.project.clone(),
+                self.checkout.clone(),
                 name,
                 kind,
                 self.identity.clone(),
             )?;
             let workspace = match kind {
                 RunKind::Main => workspace.commits_to(
-                    self.project.read(|project| project.trunk_name()).await?,
+                    self.checkout.read(|checkout| checkout.trunk_name()).await?,
                 ),
                 RunKind::Chat | RunKind::SubAgent => workspace,
             };
@@ -433,8 +433,8 @@ impl vcs::Repository for JjRepository {
             // newest commit.
             let head = Head::Run(run.clone());
             let newest = self
-                .project
-                .read(move |project| project.head(&head))
+                .checkout
+                .read(move |checkout| checkout.head(&head))
                 .await?
                 .unwrap_or(copy.head);
             Ok(Newest::Commit(newest))
@@ -447,9 +447,9 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let name = name.to_owned();
-            self.project
-                .run(move |project| {
-                    project.add_workspace(&name, &project.trunk()?)?;
+            self.checkout
+                .run(move |checkout| {
+                    checkout.add_workspace(&name, &checkout.trunk()?)?;
                     anyhow::Ok(())
                 })
                 .await
@@ -471,7 +471,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let child = child.to_owned();
             let landed =
-                self.project.read(move |project| project.landed(&child));
+                self.checkout.read(move |checkout| checkout.landed(&child));
             Ok(landed.await?)
         })
     }
@@ -481,11 +481,11 @@ impl vcs::Repository for JjRepository {
         names: Vec<String>,
     ) -> HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
-            self.project
-                .run(move |project| {
+            self.checkout
+                .run(move |checkout| {
                     names
                         .iter()
-                        .try_for_each(|name| project.forget_workspace(name))
+                        .try_for_each(|name| checkout.forget_workspace(name))
                 })
                 .await?;
             Ok(())
@@ -499,7 +499,7 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let head = Head::Run(run.clone());
             let removed =
-                self.project.run(move |project| project.remove_head(&head));
+                self.checkout.run(move |checkout| checkout.remove_head(&head));
             Ok(removed.await?)
         })
     }
@@ -516,33 +516,33 @@ impl vcs::Repository for JjRepository {
                 workspace,
             } = discard;
             let child_head = Head::Run(run);
-            self.project
-                .run(move |project| {
+            self.checkout
+                .run(move |checkout| {
                     let main = onto == Onto::Trunk;
                     let into = match onto {
-                        Onto::Trunk => Head::Branch(project.trunk_name()?),
+                        Onto::Trunk => Head::Branch(checkout.trunk_name()?),
                         Onto::Run(run) => Head::Run(run),
                     };
-                    if let Some(head) = project.head(&child_head)? {
-                        let stands_on = match project
-                            .workspace_head(project.main_workspace())?
+                    if let Some(head) = checkout.head(&child_head)? {
+                        let stands_on = match checkout
+                            .workspace_head(checkout.main_workspace())?
                         {
-                            Some(wc) if main => project.parent_of(&wc)?,
+                            Some(wc) if main => checkout.parent_of(&wc)?,
                             _ => None,
                         };
                         let keep = match stands_on {
                             Some(keep) => keep,
-                            None => match project.head(&into)? {
+                            None => match checkout.head(&into)? {
                                 Some(keep) => keep,
-                                None => project.trunk()?,
+                                None => checkout.trunk()?,
                             },
                         };
-                        project.abandon_between(&keep, &head)?;
+                        checkout.abandon_between(&keep, &head)?;
                     }
                     if let Some(name) = workspace {
-                        project.forget_workspace(&name)?;
+                        checkout.forget_workspace(&name)?;
                     }
-                    project.remove_head(&child_head)?;
+                    checkout.remove_head(&child_head)?;
                     anyhow::Ok(())
                 })
                 .await
@@ -551,11 +551,11 @@ impl vcs::Repository for JjRepository {
 
     fn held(&self) -> HostFuture<'_, anyhow::Result<Held>> {
         Box::pin(async move {
-            self.project
-                .read(|project| {
+            self.checkout
+                .read(|checkout| {
                     anyhow::Ok(Held {
-                        workspaces: project.workspaces()?,
-                        heads: project.run_heads()?,
+                        workspaces: checkout.workspaces()?,
+                        heads: checkout.run_heads()?,
                     })
                 })
                 .await
@@ -570,8 +570,8 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             let sweep = sweep::plan(&owners, &held.workspaces, &held.heads);
             if !sweep.is_empty() {
-                self.project
-                    .run(move |project| project.sweep(&sweep))
+                self.checkout
+                    .run(move |checkout| checkout.sweep(&sweep))
                     .await?;
             }
             Ok(())
@@ -580,7 +580,7 @@ impl vcs::Repository for JjRepository {
 
     fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>> {
         Box::pin(async move {
-            Ok(self.project.read(|project| project.trunk()).await?)
+            Ok(self.checkout.read(|checkout| checkout.trunk()).await?)
         })
     }
 
@@ -592,8 +592,8 @@ impl vcs::Repository for JjRepository {
         let (commit, prefix) = (commit.to_owned(), prefix.to_owned());
         Box::pin(async move {
             Ok(self
-                .project
-                .read(move |project| project.files_under(&commit, &prefix))
+                .checkout
+                .read(move |checkout| checkout.files_under(&commit, &prefix))
                 .await?)
         })
     }
@@ -605,8 +605,8 @@ impl vcs::Repository for JjRepository {
         let commit = commit.to_owned();
         Box::pin(async move {
             Ok(self
-                .project
-                .read(move |project| project.description_of(&commit))
+                .checkout
+                .read(move |checkout| checkout.description_of(&commit))
                 .await?)
         })
     }
@@ -622,9 +622,9 @@ impl vcs::Repository for JjRepository {
         let description = description.to_owned();
         Box::pin(async move {
             Ok(self
-                .project
-                .run(move |project| {
-                    project.commit_folder_on_trunk(
+                .checkout
+                .run(move |checkout| {
+                    checkout.commit_folder_on_trunk(
                         &folder,
                         &files,
                         &description,
@@ -638,22 +638,22 @@ impl vcs::Repository for JjRepository {
 /// The commits on `head`'s stack, the model's and those its children
 /// landed (ADR 0014), replayed onto the remote's trunk as the last fetch
 /// left it ([`vcs::Repository::replay_run`]), with what each copy
-/// changes. Runs in a job on the project.
+/// changes. Runs in a job on the checkout.
 fn replay(
-    project: &ProjectRepo,
+    checkout: &CheckoutRepo,
     head: &Head,
     after: Option<After>,
 ) -> anyhow::Result<Replayed> {
-    let all = match project.head(head)? {
-        Some(head) => project.stack(&head)?,
+    let all = match checkout.head(head)? {
+        Some(head) => checkout.stack(&head)?,
         None => Vec::new(),
     };
     if all.is_empty() {
         anyhow::bail!("The run has no commits, so there is nothing to propose");
     }
-    let trunk = project.trunk_name()?;
+    let trunk = checkout.trunk_name()?;
     let upstream = || {
-        project.upstream()?.ok_or_else(|| {
+        checkout.upstream()?.ok_or_else(|| {
             anyhow::anyhow!(
                 "The remote has no {trunk} for the pull request to go on"
             )
@@ -674,7 +674,7 @@ fn replay(
         .iter()
         .map(|change| change.commit_id.clone())
         .collect();
-    let copies = project.replay(&ids, &onto).map_err(|error| match error {
+    let copies = checkout.replay(&ids, &onto).map_err(|error| match error {
         VcsError::WouldConflict(paths) => anyhow::anyhow!(
             "would conflict on {}/{trunk}: {}",
             crate::REMOTE,
@@ -683,13 +683,13 @@ fn replay(
         error => error.into(),
     })?;
     let changed = match copies.last() {
-        Some(last) => project.diff(&onto, last)?.len(),
+        Some(last) => checkout.diff(&onto, last)?.len(),
         None => 0,
     };
     let mut commits = Vec::new();
     let mut previous = onto.clone();
     for (change, copy) in changes.into_iter().zip(copies) {
-        let files = project.diff(&previous, &copy)?;
+        let files = checkout.diff(&previous, &copy)?;
         commits.push(ReplayedCommit {
             change,
             added: files.iter().map(|file| file.added as u32).sum(),

@@ -18,7 +18,7 @@ use std::{
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{plugin::Plugin, tool::ToolCtx};
 use heiko_testing::{block_on_io, git::git};
-use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, Vcs, VcsPlugin};
+use heiko_vcs_host::{Identity, JjEnv, CheckoutRepo, Vcs, VcsPlugin};
 use jj_lib::secure_config::SecureConfig;
 use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
 use serde_json::json;
@@ -318,10 +318,10 @@ fn jj_user_and_jj_email_override_the_config(tc: TestCase) {
     assert_eq!(author, (name, email));
 }
 
-/// A project's run workspace, which heiko makes from the main one, commits
+/// A checkout's run workspace, which heiko makes from the main one, commits
 /// as the person too.
 #[test]
-fn a_projects_run_workspace_commits_as_the_person() {
+fn a_checkouts_run_workspace_commits_as_the_person() {
     let person = Person::new();
     write(
         &person.jj_dir().join("config.toml"),
@@ -333,14 +333,14 @@ fn a_projects_run_workspace_commits_as_the_person() {
     std::fs::write(src.join("a.txt"), "one\n").unwrap();
     git(&src, &["add", "."]);
     git(&src, &["commit", "--quiet", "-m", "first"]);
-    let project = ProjectRepo::import(
+    let checkout = CheckoutRepo::import(
         src.to_str().unwrap(),
-        person.root.join("project"),
+        person.root.join("checkout"),
         person.identity(&[]),
     )
     .unwrap();
-    let vcs = project
-        .add_workspace("run", &project.trunk().unwrap())
+    let vcs = checkout
+        .add_workspace("run", &checkout.trunk().unwrap())
         .unwrap();
     assert_eq!(
         author_of_a_commit(&vcs),

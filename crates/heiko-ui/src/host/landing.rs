@@ -423,7 +423,7 @@ impl Host {
 
     /// Finishes the landings heiko was in the middle of when it closed:
     /// for each stored intent with no record of its landing, a restack
-    /// the project's operations show done is recorded and the child
+    /// the checkout's operations show done is recorded and the child
     /// closed; one not done yet lands now. Returns the records of the
     /// landings it finished, each marked recovered, for their cards. A
     /// landing whose record was stored is done but for its workspace
@@ -708,7 +708,7 @@ impl Host {
 
     /// Keeps `run`, a branch of a fork, and removes the workspaces of the
     /// other branches that are not running: the run it was forked from,
-    /// and its other forks. Their commits stay in the project.
+    /// and its other forks. Their commits stay in the checkout.
     pub async fn keep_branch(&self, run: &RunId) -> anyhow::Result<()> {
         let repository = self.slot_of_run(run).await?.repository().await?;
         let store = &self.store;

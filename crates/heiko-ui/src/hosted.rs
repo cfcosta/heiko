@@ -152,17 +152,17 @@ pub async fn catalog(
     (plugins, data, saved)
 }
 
-/// Each plugin's data for the repository `repo`.
-pub async fn repo_data(
+/// Each plugin's data for the project `project`.
+pub async fn project_data(
     hosted: &[Hosted],
-    repo: &RepoCtx,
+    project: &heiko_ui_plugin::ProjectCtx,
     cx: &HostCx,
 ) -> BTreeMap<String, PluginValue> {
     let mut data = BTreeMap::new();
     for hosted in hosted {
         data.insert(
             hosted.plugin.name().to_owned(),
-            hosted.plugin.repo_data(&hosted.state, repo, cx).await,
+            hosted.plugin.project_data(&hosted.state, project, cx).await,
         );
     }
     data

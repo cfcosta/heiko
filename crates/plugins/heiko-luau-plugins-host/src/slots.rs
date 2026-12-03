@@ -36,6 +36,7 @@ pub(crate) fn context(
 ) -> Context {
     Context {
         run: json!({}),
+        project: serde_json::Value::Null,
         now: crate::agent::now(),
         settings: active.settings.clone(),
         state: json!({}),
@@ -65,16 +66,15 @@ pub(crate) struct ModelReach {
     fallback: Option<String>,
     /// The host's decider, when available.
     decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
-    /// The host's chats and default repository, for `chat_start`/`chat_steer`.
-    chats: Option<(
-        std::sync::Arc<dyn heiko_ui_plugin::Conversations>,
-        Option<String>,
-    )>,
+    /// The host's chats, for `chat_start`/`chat_steer`.
+    chats: Option<std::sync::Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
-    agents: Option<(
-        std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
-        Option<String>,
-    )>,
+    agents: Option<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
+    /// The hook's own project and its first repository: where a chat
+    /// starts, and the agent a call is about, when it names none.
+    place: crate::place::Place,
+    /// What says which repositories another project has.
+    listed: Option<Registry>,
     /// Waiting forms, plugin name, and run id, for `answer`.
     forms: Option<(crate::forms::Forms, String, String)>,
     /// Interface command collector, for action hooks.
@@ -89,7 +89,7 @@ impl ModelReach {
     pub(crate) fn full(
         registry: &Registry,
         active: &crate::agent::Active,
-        repo: Option<&str>,
+        place: crate::place::Place,
         fallback: Option<&str>,
         decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
         chats: Option<std::sync::Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -97,10 +97,8 @@ impl ModelReach {
         interface: Option<InterfaceSink>,
     ) -> std::sync::Arc<Self> {
         let declaration = &active.loaded.declaration;
-        let chats = chats
-            .or_else(|| registry.chats())
-            .map(|c| (c, repo.map(str::to_owned)));
-        let agents = registry.agents().map(|a| (a, repo.map(str::to_owned)));
+        let chats = chats.or_else(|| registry.chats());
+        let agents = registry.agents();
         std::sync::Arc::new(Self {
             model: registry.model_of(&declaration.name),
             named: declaration.uses.model.clone(),
@@ -108,6 +106,8 @@ impl ModelReach {
             decide: decide.or_else(|| registry.decide()),
             chats,
             agents,
+            place,
+            listed: Some(registry.clone()),
             forms,
             interface,
         })
@@ -122,27 +122,26 @@ impl crate::runtime::Reach for ModelReach {
     ) -> Result<heiko_luau::ToolReply, String> {
         match call.name.as_str() {
             "chat_start" => {
-                let (chats, repo) = match &self.chats {
-                    Some((c, r)) => (Some(c.as_ref()), r.as_deref()),
-                    None => (None, None),
-                };
-                return crate::chats::start(chats, repo, &call.args)
-                    .await
-                    .map(heiko_luau::ToolReply::success);
+                return crate::chats::start(
+                    self.chats.as_deref(),
+                    &self.place,
+                    self.listed.as_ref(),
+                    &call.args,
+                )
+                .await
+                .map(heiko_luau::ToolReply::success);
             }
             "chat_steer" => {
-                let chats = self.chats.as_ref().map(|(c, _)| c.as_ref());
-                return crate::chats::steer(chats, &call.args)
+                return crate::chats::steer(self.chats.as_deref(), &call.args)
                     .await
                     .map(heiko_luau::ToolReply::success);
             }
             name if crate::agents_bridge::handles(name) => {
-                let (agents, repo) = match &self.agents {
-                    Some((a, r)) => (Some(a.as_ref()), r.as_deref()),
-                    None => (None, None),
-                };
                 return crate::agents_bridge::call(
-                    agents, repo, name, &call.args,
+                    self.agents.as_deref(),
+                    self.place.home.as_deref(),
+                    name,
+                    &call.args,
                 )
                 .await
                 .map(heiko_luau::ToolReply::success);
@@ -437,6 +436,7 @@ impl LuauAgentPolicy {
             PolicySource::Static(loaded) => {
                 let cx = Context {
                     run: json!({}),
+                    project: serde_json::Value::Null,
                     now: crate::agent::now(),
                     settings: json!({}),
                     state: json!({}),
@@ -1080,6 +1080,8 @@ mod tests {
             decide: None,
             chats: None,
             agents: None,
+            place: Default::default(),
+            listed: None,
             forms: None,
             interface: None,
         };

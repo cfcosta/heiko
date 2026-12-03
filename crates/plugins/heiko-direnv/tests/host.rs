@@ -24,7 +24,9 @@ use heiko_direnv::{
     host::Host,
     launch::{Direnv, Status},
 };
-use heiko_ui_plugin::{HostCx, RepoCtx, SavedSettings, Services};
+use heiko_ui_plugin::{
+    HostCx, ProjectCtx, RepoCtx, SavedSettings, Services,
+};
 use serde_json::json;
 
 const FAKE: &str = include_str!("fixtures/fake-direnv.sh");
@@ -48,6 +50,7 @@ impl Fixture {
         std::fs::create_dir_all(root.join("checkout")).unwrap();
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
+            project: heiko_ui_plugin::ProjectId("project".into()),
             remote: None,
             folder: None,
             name: "repo".into(),
@@ -97,11 +100,16 @@ impl Fixture {
             self.runtime.handle().clone(),
             Services::default().with(self.saved.clone()),
             self.dir.path().join("heiko"),
-            vec![self.repo.clone()],
+            vec![self.project()],
             Arc::new(|_| {}),
         )
         .scoped(heiko_direnv::NAME, &[]);
         self.runtime.block_on(Host::with_direnv(&cx, direnv))
+    }
+
+    /// The project of the fixture's one repository.
+    fn project(&self) -> ProjectCtx {
+        ProjectCtx::of_one(self.repo.clone())
     }
 
     /// A workspace of the repository, with `envrc` as its `.envrc`.
@@ -342,7 +350,7 @@ fn nothing_to_load_changes_nothing() {
     assert!(
         !fixture
             .runtime
-            .block_on(host.repo_data(&fixture.repo))
+            .block_on(host.project_data(&fixture.project()))
             .direnv
     );
 
@@ -359,15 +367,87 @@ fn nothing_to_load_changes_nothing() {
     assert!(
         fixture
             .runtime
-            .block_on(host.repo_data(&fixture.repo))
+            .block_on(host.project_data(&fixture.project()))
             .direnv
     );
     assert!(
-        !fixture
+        fixture
             .runtime
-            .block_on(host.repo_data(&fixture.repo))
+            .block_on(host.project_data(&fixture.project()))
             .envrc
+            .is_empty()
     );
+}
+
+/// A project's data lists each of its repositories that has an
+/// `.envrc`, and no other: the choice is each repository's own.
+#[test]
+fn a_projects_data_lists_each_repository_with_an_envrc() {
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let mut project = fixture.project();
+    for name in ["with", "plain", "also"] {
+        let root = fixture.dir.path().join(name);
+        std::fs::create_dir_all(root.join("checkout")).unwrap();
+        if name != "plain" {
+            std::fs::write(root.join("checkout/.envrc"), "use flake\n")
+                .unwrap();
+        }
+        project.repos.push(RepoCtx {
+            id: heiko_ui_plugin::RepoId(name.into()),
+            name: name.into(),
+            checkout: root.join("checkout"),
+            workspaces: root.clone(),
+            dir: root,
+            ..fixture.repo.clone()
+        });
+    }
+    let data = fixture.runtime.block_on(host.project_data(&project));
+    assert_eq!(data.envrc, ["with", "also"]);
+    assert!(data.direnv);
+}
+
+/// The answer is a repository's: allowing one repository of a project
+/// leaves the project's other repository asked.
+#[test]
+fn allowing_one_repository_leaves_the_projects_other_asked() {
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let root = fixture.dir.path().join("other");
+    std::fs::create_dir_all(root.join("runs/a")).unwrap();
+    std::fs::write(root.join("runs/a/.envrc"), "export B=2\n").unwrap();
+    let other = RepoCtx {
+        id: heiko_ui_plugin::RepoId("other".into()),
+        name: "other".into(),
+        checkout: root.join("checkout"),
+        workspaces: root.clone(),
+        dir: root.clone(),
+        ..fixture.repo.clone()
+    };
+    let theirs = fixture.runtime.block_on(host.launcher(&other)).unwrap();
+    let asked = root.join("runs/a");
+    let waiting = {
+        let asked = asked.clone();
+        fixture
+            .runtime
+            .spawn(async move { theirs.launch(&asked).await })
+    };
+    wait_for(&host, &asked, &Status::Asking);
+
+    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    let mine = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
+    let dir = fixture.workspace("a", Some(PROBE));
+    fixture.launch(&mine, &dir);
+    assert_eq!(host.status(&dir), Status::Ready);
+    assert_eq!(host.status(&asked), Status::Asking);
+    assert_eq!(
+        fixture.saved.read(NAME, None),
+        Some(json!({ "repos": { "repo": true } }))
+    );
+    waiting.abort();
 }
 
 /// heiko's configuration is the person's with the allowed repositories

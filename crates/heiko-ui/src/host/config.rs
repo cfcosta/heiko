@@ -12,12 +12,13 @@ pub struct HostConfig {
     pub model: Option<String>,
     /// The run store, usually `$XDG_DATA_HOME/heiko/runs.db`.
     pub store: PathBuf,
-    /// Where projects live, usually `$XDG_DATA_HOME/heiko/repos`.
+    /// Where checkouts live, usually `$XDG_DATA_HOME/heiko/repos`.
     pub repos: PathBuf,
     /// The user's model choices, usually `$XDG_CONFIG_HOME/heiko/models.json`.
     pub settings: PathBuf,
-    /// The repositories heiko lists, usually `$XDG_DATA_HOME/heiko/repos.json`.
-    pub repo_list: PathBuf,
+    /// The projects heiko lists and their repositories, usually
+    /// `$XDG_DATA_HOME/heiko/projects.json`.
+    pub project_list: PathBuf,
     /// The person's home, where plugins find the other tools' files they
     /// say they read (`Manifest::reads`): `$HOME` in the app. `None`
     /// gives plugins no home, as in tests.
@@ -72,8 +73,8 @@ impl HostConfig {
         Self::data_dir().join("repos")
     }
 
-    pub fn default_repo_list() -> PathBuf {
-        Self::data_dir().join("repos.json")
+    pub fn default_project_list() -> PathBuf {
+        Self::data_dir().join("projects.json")
     }
 
     /// `models.json` in heiko's config directory.
@@ -111,7 +112,7 @@ impl HostConfig {
     }
 
     /// Where clones from the forge `id` (`Forge::id`) live, each a
-    /// project of its own, under its full name, such as `<owner>/<name>`.
+    /// checkout of its own, under its full name, such as `<owner>/<name>`.
     pub fn forge_dir(&self, id: &str) -> PathBuf {
         self.repos.join(id)
     }
@@ -129,13 +130,13 @@ impl HostConfig {
         self.repos.parent().unwrap_or(&self.repos).to_owned()
     }
 
-    /// The project directory for the clone at `path`: its name and a
+    /// The checkout directory for the clone at `path`: its name and a
     /// hash of its full path, so two clones with one name get two
-    /// projects. A repository of heiko's own, and a clone heiko made among
-    /// the projects (from the forge, [`Self::forge_dir`]), is its
-    /// project.
-    pub fn project_dir_of(&self, path: &Path) -> PathBuf {
-        // heiko's own repositories are projects where they are.
+    /// checkouts. A repository of heiko's own, and a clone heiko made among
+    /// the checkouts (from the forge, [`Self::forge_dir`]), is its
+    /// checkout.
+    pub fn checkout_dir_of(&self, path: &Path) -> PathBuf {
+        // heiko's own repositories are checkouts where they are.
         if self.kind_of(path).is_some()
             || path.starts_with(&self.repos)
             || path.starts_with(canonical(&self.repos))
@@ -150,9 +151,9 @@ impl HostConfig {
         ))
     }
 
-    /// Async counterpart to [`Self::project_dir_of`], resolving symlinks
+    /// Async counterpart to [`Self::checkout_dir_of`], resolving symlinks
     /// via `tokio::fs::canonicalize` without blocking a Tokio worker.
-    pub async fn project_dir_of_async(&self, path: &Path) -> PathBuf {
+    pub async fn checkout_dir_of_async(&self, path: &Path) -> PathBuf {
         if self.kind_of(path).is_some() || path.starts_with(&self.repos) {
             return path.to_owned();
         }
@@ -177,33 +178,47 @@ pub(super) fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
-/// A directory's last component, or `project`.
+/// A directory's last component, or `checkout`.
 pub(super) fn dir_name(path: &Path) -> String {
     path.file_name()
-        .map_or("project".into(), |name| name.to_string_lossy().into_owned())
+        .map_or("checkout".into(), |name| name.to_string_lossy().into_owned())
 }
 
-/// The repositories heiko lists, as `repos.json` keeps them.
+/// The projects heiko lists and their repositories, as `projects.json`
+/// keeps them (ADR 0075). A repository belongs to exactly one project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct RepoList {
+pub(super) struct ProjectList {
+    /// In the switcher's order.
+    pub(super) projects: Vec<ListedProject>,
     pub(super) repos: Vec<Listed>,
-    /// The ones the sidebar shows open.
+    /// The projects the sidebar shows open.
     #[serde(default)]
-    pub(super) open: Vec<String>,
+    pub(super) open: Vec<ProjectId>,
     /// Conversations closed: History lists them, the sidebar does not.
     #[serde(default)]
     pub(super) closed: Vec<String>,
 }
 
+/// A listed project: its own id, which a new name keeps, its name, and
+/// its repositories, the home first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ListedProject {
+    pub(super) id: ProjectId,
+    pub(super) name: String,
+    pub(super) repos: Vec<RepoId>,
+    /// Removed from the switcher: its runs keep it, and History names
+    /// it.
+    #[serde(default)]
+    pub(super) hidden: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Listed {
-    /// Its own id, given as it is first listed: a list saved without one
-    /// gets one as it loads, kept from the next save on.
-    #[serde(default = "new_id")]
+    /// Its own id, given as it is first listed.
     pub(super) id: RepoId,
     pub(super) name: String,
     pub(super) path: PathBuf,
-    /// Removed from heiko: not listed, but its runs keep its name.
+    /// Removed from its project: not listed, but its runs keep it.
     #[serde(default)]
     pub(super) hidden: bool,
     /// Cloned from the forge, as its full name (`owner/name`): updates
@@ -257,13 +272,12 @@ pub(super) enum PushTo {
     Forge(String),
 }
 
-impl RepoList {
-    /// The list `path` keeps, without the local checkouts listed before
-    /// repositories came from the forge alone: they stay out, open or not.
-    /// heiko's own repositories and local repositories worked in place
-    /// stay.
+impl ProjectList {
+    /// The list `path` keeps, or an empty one. A file that does not read
+    /// is set aside. What it says of projects and repositories is made to
+    /// hold together ([`Self::settle`]).
     pub(super) async fn load(path: &Path) -> Self {
-        let list: Self = match tokio::fs::read_to_string(path).await {
+        let mut list: Self = match tokio::fs::read_to_string(path).await {
             Ok(text) => match serde_json::from_str(&text) {
                 Ok(list) => list,
                 Err(error) => {
@@ -273,25 +287,49 @@ impl RepoList {
             },
             Err(_) => Self::default(),
         };
-        list.without_old_checkouts()
+        list.settle();
+        list
     }
 
-    /// The list without the checkouts heiko copied before repositories came
-    /// from the forge alone: those from the forge, heiko's own and local
-    /// repositories stay, and only the listed ones are open.
-    pub(super) fn without_old_checkouts(mut self) -> Self {
-        self.repos.retain(|listed| {
-            listed.forge.is_some()
-                || listed.kind.is_some()
-                || listed.local.is_some()
-        });
-        let listed: Vec<String> = self
+    /// Makes every repository belong to exactly one project: a project
+    /// names each of its repositories once and no repository the list
+    /// lacks; a repository two projects name stays in the first; one no
+    /// project names gets a project of its own; a project left with no
+    /// repository goes, and with it its place among the open ones.
+    pub(super) fn settle(&mut self) {
+        let mut taken: std::collections::BTreeSet<RepoId> = Default::default();
+        let known: Vec<RepoId> =
+            self.repos.iter().map(|listed| listed.id.clone()).collect();
+        for project in &mut self.projects {
+            project
+                .repos
+                .retain(|id| known.contains(id) && taken.insert(id.clone()));
+        }
+        self.projects.retain(|project| !project.repos.is_empty());
+        let lone: Vec<(RepoId, String, bool)> = self
             .repos
             .iter()
-            .map(|listed| listed.name.clone())
+            .filter(|listed| !taken.contains(&listed.id))
+            .map(|listed| {
+                (listed.id.clone(), listed.name.clone(), listed.hidden)
+            })
             .collect();
-        self.open.retain(|name| listed.contains(name));
-        self
+        for (id, name, hidden) in lone {
+            let name = self.free_project_name(&name);
+            self.projects.push(ListedProject {
+                id: new_project_id(),
+                name,
+                repos: vec![id],
+                hidden,
+            });
+        }
+        let projects: Vec<ProjectId> = self
+            .projects
+            .iter()
+            .filter(|project| !project.hidden)
+            .map(|project| project.id.clone())
+            .collect();
+        self.open.retain(|id| projects.contains(id));
     }
 
     pub(super) async fn save(&self, path: &Path) -> anyhow::Result<()> {
@@ -305,18 +343,114 @@ impl RepoList {
     ///
     /// When none is: callers ask for one they just listed.
     pub(super) fn id_of(&self, name: &str) -> RepoId {
-        self.repos
-            .iter()
-            .find(|listed| listed.name == name)
+        self.repo(name)
             .map(|listed| listed.id.clone())
             .expect("the repository is listed")
     }
 
-    /// Lists the clone at `path`, a canonical path, or lists it again if
-    /// it was removed, and returns its name: the directory's, made
-    /// unique.
-    pub(super) fn list(&mut self, path: &Path) -> String {
-        self.list_as(path, None)
+    /// The repository listed as `name`, removed or not.
+    pub(super) fn repo(&self, name: &str) -> Option<&Listed> {
+        self.repos.iter().find(|listed| listed.name == name)
+    }
+
+    pub(super) fn repo_mut(&mut self, name: &str) -> Option<&mut Listed> {
+        self.repos.iter_mut().find(|listed| listed.name == name)
+    }
+
+    pub(super) fn repo_by_id(&self, id: &RepoId) -> Option<&Listed> {
+        self.repos.iter().find(|listed| &listed.id == id)
+    }
+
+    pub(super) fn project(&self, id: &ProjectId) -> Option<&ListedProject> {
+        self.projects.iter().find(|project| &project.id == id)
+    }
+
+    pub(super) fn project_mut(
+        &mut self,
+        id: &ProjectId,
+    ) -> Option<&mut ListedProject> {
+        self.projects.iter_mut().find(|project| &project.id == id)
+    }
+
+    /// The project the repository `repo` belongs to: exactly one.
+    pub(super) fn project_of(&self, repo: &RepoId) -> Option<&ListedProject> {
+        self.projects
+            .iter()
+            .find(|project| project.repos.contains(repo))
+    }
+
+    /// The project of the repository listed as `name`.
+    pub(super) fn project_of_named(&self, name: &str) -> Option<&ListedProject> {
+        self.project_of(&self.repo(name)?.id)
+    }
+
+    /// The repositories of `project` the person has not removed, in the
+    /// project's order.
+    pub(super) fn repos_of(&self, project: &ProjectId) -> Vec<&Listed> {
+        self.project(project)
+            .into_iter()
+            .flat_map(|project| &project.repos)
+            .filter_map(|id| self.repo_by_id(id))
+            .filter(|listed| !listed.hidden)
+            .collect()
+    }
+
+    /// Whether the repository listed as `name` shows: neither it nor its
+    /// project is removed.
+    pub(super) fn shows(&self, name: &str) -> bool {
+        self.repo(name).is_some_and(|listed| !listed.hidden)
+            && self
+                .project_of_named(name)
+                .is_some_and(|project| !project.hidden)
+    }
+
+    /// Puts the repository `repo`, just listed, into the project `into`
+    /// says, and returns that project's id: one of its own under `name`,
+    /// a new one under the name given (which the repositories added
+    /// with that name share), or one there already. A project that is
+    /// not there stands for one of its own.
+    fn put_into(&mut self, repo: RepoId, name: &str, into: &AddTo) -> ProjectId {
+        let found = match into {
+            AddTo::Own => None,
+            AddTo::New(named) => self
+                .projects
+                .iter()
+                .position(|project| !project.hidden && &project.name == named),
+            AddTo::Project(id) => {
+                self.projects.iter().position(|project| &project.id == id)
+            }
+        };
+        match found {
+            Some(at) => {
+                let project = &mut self.projects[at];
+                project.repos.push(repo);
+                project.hidden = false;
+                project.id.clone()
+            }
+            None => {
+                let named = match into {
+                    AddTo::New(named) if !named.trim().is_empty() => {
+                        named.trim()
+                    }
+                    _ => name,
+                };
+                let id = new_project_id();
+                self.projects.push(ListedProject {
+                    id: id.clone(),
+                    name: self.free_project_name(named),
+                    repos: vec![repo],
+                    hidden: false,
+                });
+                id
+            }
+        }
+    }
+
+    /// Lists the clone at `path`, a canonical path, in the project `into`
+    /// says, or lists it again where it was if it was removed, and
+    /// returns its name: the directory's, made unique.
+    pub(super) fn list(&mut self, path: &Path, into: &AddTo) -> String {
+        self.list_as(path, None, into)
     }
 
     /// Lists the repository at `path` as [`Self::list`] does, as one of
@@ -325,6 +459,7 @@ impl RepoList {
         &mut self,
         path: &Path,
         kind: Option<String>,
+        into: &AddTo,
     ) -> String {
         let path = path.to_owned();
         if let Some(listed) =
@@ -334,11 +469,14 @@ impl RepoList {
             if kind.is_some() {
                 listed.kind = kind;
             }
-            return listed.name.clone();
+            let (id, name) = (listed.id.clone(), listed.name.clone());
+            self.show_project_of(&id);
+            return name;
         }
         let name = self.free_name(&path);
+        let id = new_id();
         self.repos.push(Listed {
-            id: new_id(),
+            id: id.clone(),
             name: name.clone(),
             path,
             hidden: false,
@@ -347,32 +485,48 @@ impl RepoList {
             kind,
             local: None,
         });
+        self.put_into(id, &name, into);
         name
+    }
+
+    /// Lists the project of the repository `repo` again, if it was
+    /// removed.
+    pub(super) fn show_project_of(&mut self, repo: &RepoId) {
+        if let Some(project) = self
+            .projects
+            .iter_mut()
+            .find(|project| project.repos.contains(repo))
+        {
+            project.hidden = false;
+        }
     }
 
     /// A name for the repository at `path` that none listed has: its
     /// directory's, made unique.
     fn free_name(&self, path: &Path) -> String {
         let base = dir_name(path);
-        let taken = |name: &str| self.repos.iter().any(|l| l.name == name);
-        (1..)
-            .map(|n| {
-                if n == 1 {
-                    base.clone()
-                } else {
-                    format!("{base}-{n}")
-                }
-            })
-            .find(|name| !taken(name))
-            .expect("some suffix is free")
+        free(&base, |name| self.repos.iter().any(|l| l.name == name))
+    }
+
+    /// `base`, made a name no project has.
+    fn free_project_name(&self, base: &str) -> String {
+        free(base, |name| {
+            self.projects.iter().any(|project| project.name == name)
+        })
     }
 
     /// Lists the local repository `local` as `id`, under its folder's
-    /// name made unique, and returns the name.
-    pub(super) fn list_local(&mut self, id: RepoId, local: Local) -> String {
+    /// name made unique, in the project `into` says, and returns the
+    /// name.
+    pub(super) fn list_local(
+        &mut self,
+        id: RepoId,
+        local: Local,
+        into: &AddTo,
+    ) -> String {
         let name = self.free_name(&local.folder);
         self.repos.push(Listed {
-            id,
+            id: id.clone(),
             name: name.clone(),
             path: local.folder.clone(),
             hidden: false,
@@ -381,8 +535,105 @@ impl RepoList {
             kind: None,
             local: Some(local),
         });
+        self.put_into(id, &name, into);
         name
     }
+
+    /// Removes the project from the switcher, or lists it again. Says
+    /// whether there is such a project.
+    pub(super) fn hide_project(&mut self, id: &ProjectId, hidden: bool) -> bool {
+        let Some(project) = self.project_mut(id) else {
+            return false;
+        };
+        project.hidden = hidden;
+        if hidden {
+            self.open.retain(|open| open != id);
+        }
+        true
+    }
+
+    /// Gives the project another name; its id stays. A name another
+    /// project has is made unique. Says the name it got, when there is
+    /// such a project and the name is not empty.
+    pub(super) fn rename_project(
+        &mut self,
+        id: &ProjectId,
+        name: &str,
+    ) -> Option<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let at = self.projects.iter().position(|project| &project.id == id)?;
+        if self.projects[at].name == name {
+            return Some(name.to_owned());
+        }
+        let name = self.free_project_name(name);
+        self.projects[at].name = name.clone();
+        Some(name)
+    }
+
+    /// Removes the repository listed as `name` from its project, which
+    /// keeps it for its runs; a project's last repository stays, since
+    /// the project is removed instead. Says whether it was removed.
+    pub(super) fn remove_repo(&mut self, name: &str) -> bool {
+        let Some(project) = self.project_of_named(name) else {
+            return false;
+        };
+        if self.repos_of(&project.id).len() < 2 {
+            return false;
+        }
+        match self.repo_mut(name) {
+            Some(listed) if !listed.hidden => {
+                listed.hidden = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the repository listed as `name` into the project `to`: it
+    /// leaves the one it was in, which goes when that was its last
+    /// repository. Says whether it moved.
+    pub(super) fn move_repo(&mut self, name: &str, to: &ProjectId) -> bool {
+        let Some(id) = self.repo(name).map(|listed| listed.id.clone()) else {
+            return false;
+        };
+        if self.project(to).is_none()
+            || self.project_of(&id).is_some_and(|from| &from.id == to)
+        {
+            return false;
+        }
+        for project in &mut self.projects {
+            project.repos.retain(|repo| repo != &id);
+        }
+        if let Some(project) = self.project_mut(to) {
+            project.repos.push(id);
+        }
+        self.settle();
+        true
+    }
+}
+
+/// `base` when `taken` does not have it, else `base-2`, `base-3`, …: the
+/// first that is free.
+fn free(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                base.to_owned()
+            } else {
+                format!("{base}-{n}")
+            }
+        })
+        .find(|name| !taken(name))
+        .expect("some suffix is free")
+}
+
+/// A new project's id: a UUID, unique on its own, and not made from its
+/// name, which may change.
+pub(super) fn new_project_id() -> ProjectId {
+    ProjectId(uuid::Uuid::now_v7().to_string())
 }
 
 /// A new repository's id: a UUID, unique on its own, and not made from

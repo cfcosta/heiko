@@ -1,7 +1,7 @@
 //! What a Luau plugin's tools read and keep (ADR 0050, gap G): the files
 //! of the folders its `uses.files` names, read-only, a path relative to
 //! the run's workspace, `~/` from home, or absolute; and blobs, the
-//! bytes of files it keeps in the run's repository for `ui.image`, which
+//! bytes of files it keeps in the run's project for `ui.image`, which
 //! never pass through the VM.
 //!
 //! A path is read where it really is: through a link or `..`, it must
@@ -28,7 +28,7 @@ pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum directory entries returned by `files_list`.
 const MAX_LIST_ENTRIES: usize = 10_000;
 
-/// The most a plugin's blobs in a repository take in all: 1 GiB.
+/// The most a plugin's blobs in a project take in all: 1 GiB.
 const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// One read of a blob: the most a range gives that is a multiple of 3,
@@ -41,14 +41,19 @@ pub struct Files {
     declared: Vec<String>,
     /// The declared folders it writes too.
     writes: Vec<String>,
-    /// heiko's directory for the run's repository (`uses.files`'
-    /// `repository`).
+    /// heiko's directory for the repository the hook has (`uses.files`'
+    /// `repository`): a run's home, or its project's first outside one.
     repository: Option<PathBuf>,
-    /// heiko's directory for each repository, by name, for hooks outside
-    /// their runs (`ctx.files.repository`).
+    /// heiko's directory for each other repository of the hook's
+    /// project: a `repository` folder is reached in each of them too, by
+    /// its path there (ADR 0075).
+    siblings: Vec<PathBuf>,
+    /// heiko's directory for each repository a hook finds by name
+    /// (`ctx.files.repository`): its project's, or outside any project
+    /// every one heiko knows.
     repositories: Vec<(String, PathBuf)>,
-    /// The repositories heiko lists, `{ id, name, folder, remote,
-    /// normalized }` each, for a plugin whose `uses.files` names
+    /// The repositories heiko lists, `{ id, project, name, folder,
+    /// remote, normalized }` each, for a plugin whose `uses.files` names
     /// `repository` (`ctx.files.repositories`, ADR 0050, gap L).
     listed: Vec<Value>,
     workspace: Option<PathBuf>,
@@ -76,6 +81,7 @@ impl Files {
             declared: declared.to_vec(),
             writes: Vec::new(),
             repository: None,
+            siblings: Vec::new(),
             repositories: Vec::new(),
             listed: Vec::new(),
             workspace,
@@ -89,7 +95,7 @@ impl Files {
     }
 
     /// Calls `changed` after any file write, removal, rename, or directory
-    /// creation succeeds so host caches (`repo_data`, `app_views`) stay fresh.
+    /// creation succeeds so host caches (`project_data`, `app_views`) stay fresh.
     pub fn with_changed(
         mut self,
         changed: std::sync::Arc<dyn Fn() + Send + Sync>,
@@ -131,10 +137,19 @@ impl Files {
         self
     }
 
-    /// With heiko's directory for the run's repository at `dir`
-    /// (`uses.files`' `repository`).
+    /// With heiko's directory for the hook's repository at `dir`
+    /// (`uses.files`' `repository`): a run's home, or its project's
+    /// first outside one.
     pub fn with_repository(mut self, dir: Option<PathBuf>) -> Self {
         self.repository = dir;
+        self
+    }
+
+    /// With heiko's directory for each other repository of the hook's
+    /// project: what `uses.files` names under `repository` is reached in
+    /// each, by the path `ctx.files.repository(name)` gives.
+    pub fn with_siblings(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.siblings = dirs;
         self
     }
 
@@ -153,6 +168,7 @@ impl Files {
             .map(|repo| {
                 json!({
                     "id": repo.id.0.to_string(),
+                    "project": repo.project.0,
                     "name": repo.name,
                     "folder": repo.folder.as_ref().map(|f| f.display().to_string()),
                     "remote": repo.remote,
@@ -396,13 +412,11 @@ impl Files {
             .collect()
     }
 
-    /// Where the folder `folder` of `uses.files` is: [`Self::root`], or,
-    /// for a `repository` folder in a hook outside any repository, that
-    /// folder of each repository heiko has (ADR 0050, gap L).
+    /// Where the folder `folder` of `uses.files` is: [`Self::root`]; for
+    /// a `repository` folder, that folder of each other repository of
+    /// the hook's project too (ADR 0075), or, in a hook outside any
+    /// project, of each repository heiko has (ADR 0050, gap L).
     fn roots_of(&self, folder: &str) -> Vec<PathBuf> {
-        if let Some(root) = self.root(folder) {
-            return vec![root];
-        }
         let rest = if folder == heiko_luau_plugins::REPOSITORY {
             Some("")
         } else {
@@ -410,17 +424,25 @@ impl Files {
                 .strip_prefix(heiko_luau_plugins::REPOSITORY)
                 .and_then(|rest| rest.strip_prefix('/'))
         };
+        let in_dir = |dir: &PathBuf, rest: &str| {
+            if rest.is_empty() {
+                dir.clone()
+            } else {
+                dir.join(rest)
+            }
+        };
+        if let Some(root) = self.root(folder) {
+            let mut roots = vec![root];
+            if let (Some(rest), Some(_)) = (rest, &self.repository) {
+                roots.extend(self.siblings.iter().map(|dir| in_dir(dir, rest)));
+            }
+            return roots;
+        }
         match (rest, &self.repository) {
             (Some(rest), None) => self
                 .repositories
                 .iter()
-                .map(|(_, dir)| {
-                    if rest.is_empty() {
-                        dir.clone()
-                    } else {
-                        dir.join(rest)
-                    }
-                })
+                .map(|(_, dir)| in_dir(dir, rest))
                 .collect(),
             _ => Vec::new(),
         }
@@ -482,7 +504,7 @@ impl Files {
         let dir = self
             .blobs
             .clone()
-            .ok_or("this hook keeps no blobs: it is in no repository")?;
+            .ok_or("this hook keeps no blobs: it is in no project")?;
         let bytes = read_bounded(input, path, MAX_BYTES, "a blob").await?;
         put_bytes(dir, bytes)
             .await
@@ -636,9 +658,10 @@ pub async fn put_bytes(dir: PathBuf, bytes: Vec<u8>) -> anyhow::Result<Value> {
     }))
 }
 
-/// The blobs of `plugin` in the repository `repo`, under `root`.
-pub fn blobs_dir(root: &Path, plugin: &str, repo: &str) -> PathBuf {
-    let repo: String = repo
+/// The blobs of `plugin` in the project with the id `project`, under
+/// `root`.
+pub fn blobs_dir(root: &Path, plugin: &str, project: &str) -> PathBuf {
+    let project: String = project
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
@@ -648,7 +671,7 @@ pub fn blobs_dir(root: &Path, plugin: &str, repo: &str) -> PathBuf {
             }
         })
         .collect();
-    root.join(plugin).join(repo)
+    root.join(plugin).join(project)
 }
 
 fn open(dir: &Path) -> anyhow::Result<heiko_artifacts::Bytes> {

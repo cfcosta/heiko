@@ -1,5 +1,5 @@
 //! Fetching from a remote without the git binary: gix speaks the smart
-//! HTTP protocol itself, over reqwest and rustls. A project's Git store
+//! HTTP protocol itself, over reqwest and rustls. A checkout's Git store
 //! keeps upstream's branches as `git clone` does, under
 //! `refs/remotes/origin/`, and its tags as tags; jj imports them as
 //! `<branch>@origin`.
@@ -20,7 +20,7 @@ use gix::{
     sec::identity::Account,
 };
 
-use crate::project::REMOTE;
+use crate::checkout::REMOTE;
 
 /// Why a clone or a fetch failed, and from where.
 #[derive(Debug, thiserror::Error)]

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
-use heiko_vcs_host::{HEIKO_OP_ATTRIBUTE, Identity, ProjectRepo, is_heikos};
+use heiko_vcs_host::{HEIKO_OP_ATTRIBUTE, Identity, CheckoutRepo, is_heikos};
 use jj_lib::{
     backend::CommitId,
     repo::{ReadonlyRepo, Repo as _},
@@ -24,7 +24,7 @@ use crate::common::ops;
 
 /// The repository at its head, loaded as another program loads it,
 /// which merges a forked log.
-fn load(project: &ProjectRepo) -> Arc<ReadonlyRepo> {
+fn load(checkout: &CheckoutRepo) -> Arc<ReadonlyRepo> {
     use jj_lib::{
         config::{ConfigLayer, ConfigSource, StackedConfig},
         default_backend_factories::{
@@ -42,7 +42,7 @@ fn load(project: &ProjectRepo) -> Arc<ReadonlyRepo> {
         UserSettings::from_config_and_home_dir(config, None).unwrap();
     let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
         &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        project.main_dir(),
+        checkout.main_dir(),
     )
     .unwrap()
     .load(
@@ -72,17 +72,17 @@ fn a_merge_is_heikos_when_every_side_is(tc: TestCase) {
     let left = tc.draw(gs::booleans());
     let right = tc.draw(gs::booleans());
     let home = tempfile::tempdir().unwrap();
-    let project = ProjectRepo::init(
+    let checkout = CheckoutRepo::init(
         home.path().join("p"),
         Identity::default(),
         &[("a.txt".into(), "one\n".into())],
     )
     .unwrap();
-    let base = load(&project);
+    let base = load(&checkout);
     write_op(&base, left, "heiko: left");
     write_op(&base, right, "right");
 
-    let merged = load(&project);
+    let merged = load(&checkout);
     let merge = merged.operation();
     assert_eq!(merge.parent_ids().len(), 2, "the log forked and merged");
     assert!(

@@ -1,6 +1,10 @@
 local heiko = require("heiko")
 local t = heiko.test
 
+-- An agent's repository is a project of that one repository, under an
+-- id heiko gave it: never its name.
+local AGENT = "p-5c1e09d2"
+
 t.case("declares agent repo_kinds and uses.agents", function()
 	local plugin = t.load()
 	t.equal(plugin.repo_kinds, { "agent" })
@@ -15,7 +19,8 @@ end)
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()
 	local existing = nil
 	local run = t.run({
-		repo = "triage",
+		project = AGENT,
+		run_repos = { { id = "triage", name = "triage" } },
 		repo_kind = "agent",
 		agents = {
 			hops_of = function()
@@ -58,7 +63,8 @@ end)
 
 t.case("agent_send fails closed when hops_of errors during start", function()
 	local run = t.run({
-		repo = "triage",
+		project = AGENT,
+		run_repos = { { id = "triage", name = "triage" } },
 		repo_kind = "agent",
 		agents = {
 			hops_of = function()
@@ -76,7 +82,8 @@ t.case("schedule, scheduled, and unschedule format local times", function()
 	local replaced = false
 	local items = {}
 	local run = t.run({
-		repo = "triage",
+		project = AGENT,
+		run_repos = { { id = "triage", name = "triage" } },
 		repo_kind = "agent",
 		agents = {
 			schedule = function(args)

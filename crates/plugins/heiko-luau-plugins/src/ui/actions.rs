@@ -8,8 +8,8 @@ use super::{
     COMMAND,
     LuauPluginsUi,
     State,
-    embed::{PAGE_PARAM, REPO_PARAM},
-    pages::{app_page_link, repo_page_link},
+    embed::{PAGE_PARAM, PROJECT_PARAM},
+    pages::{app_page_link, project_page_link},
 };
 use crate::{Act, Declaration};
 
@@ -60,7 +60,14 @@ pub(super) fn kernel_action(
         // The next message: to the run, or as a new one.
         "send" => handle.send(run, text("text")),
         "composer" => handle.composer(text("text")),
-        "start" => handle.start(text("repo"), text("text")),
+        // In the project's repository `repo` names, or its first.
+        "start" => match args["repo"].as_str().filter(|repo| !repo.is_empty())
+        {
+            Some(repo) => {
+                handle.start_in(text("project"), repo, text("text"));
+            }
+            None => handle.start(text("project"), text("text")),
+        },
         "alert" => handle.alert(text("title"), text("message")),
         "details" => handle.run_details(),
         "pane" => handle.open_pane(),
@@ -104,8 +111,8 @@ pub(super) fn kernel_action(
 }
 
 /// `heiko.open`, which opens one of `plugin`'s own pages: `{ page, params,
-/// repo }`, of the repository `repo` names or of the app without one
-/// (ADR 0050, gap L). Whether `action` was it.
+/// project }`, of the project whose id `project` is or of the app
+/// without one (ADR 0050, gap L). Whether `action` was it.
 pub(super) fn open_own(
     plugin: &str,
     action: &str,
@@ -116,13 +123,16 @@ pub(super) fn open_own(
         return false;
     }
     let page = args["page"].as_str().unwrap_or_default();
-    let mut link = match args["repo"].as_str().filter(|repo| !repo.is_empty()) {
-        Some(repo) => repo_page_link(plugin, page, repo),
+    let mut link = match args[PROJECT_PARAM]
+        .as_str()
+        .filter(|project| !project.is_empty())
+    {
+        Some(project) => project_page_link(plugin, page, project),
         None => app_page_link(plugin, page),
     };
     if let Some(params) = args["params"].as_object() {
         for (name, value) in params {
-            if name == PAGE_PARAM || name == REPO_PARAM {
+            if name == PAGE_PARAM || name == PROJECT_PARAM {
                 continue;
             }
             let value = match value {
@@ -140,12 +150,13 @@ pub(super) fn luau_action(
     plugin: &str,
     action: &str,
     args: &Value,
-    run: Option<(String, Option<String>, State)>,
+    run: Option<(String, Option<RunAt>, State)>,
     view: &ViewCx<'_, LuauPluginsUi>,
 ) {
-    let Some((run, repo, state)) = run else {
+    let Some((run, at, state)) = run else {
         return;
     };
+    let at = at.unwrap_or_default();
     let state = state
         .plugins
         .get(plugin)
@@ -166,12 +177,30 @@ pub(super) fn luau_action(
         action: action.to_owned(),
         args: args.clone(),
         run,
-        repo,
+        project: at.project,
+        repos: at.repos,
         state,
         settings: view.settings.plugins.get(plugin).cloned(),
         live,
         decide: heiko_decide::keyed(view),
     });
+}
+
+/// Where a run an action is carried out on works: its project's id, and
+/// its repositories' ids, its home first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct RunAt {
+    pub project: Option<String>,
+    pub repos: Vec<String>,
+}
+
+impl RunAt {
+    pub(super) fn of(run: &RunInfo) -> Self {
+        Self {
+            project: Some(run.project.0.clone()),
+            repos: run.repos.iter().map(|repo| repo.0.to_string()).collect(),
+        }
+    }
 }
 
 /// The newest run that drew a page for `plugin`, its state there, and

@@ -40,16 +40,14 @@ fn catalog() -> Catalog {
     Catalog {
         repos: vec![
             Repo {
-                name: REPO.into(),
                 main: Some(id("main")),
-                ..Default::default()
+                ..Repo::new(REPO, "")
             },
             Repo {
-                name: OTHER.into(),
-                ..Default::default()
+                ..Repo::new(OTHER, "")
             },
         ],
-        open_repos: vec![REPO.into()],
+        open_projects: vec![REPO.into()],
         ..Default::default()
     }
 }
@@ -187,12 +185,12 @@ fn the_sidebar_reads_top_to_bottom(cx: &mut TestAppContext) {
             "ready",
             "conflict",
             "Project",
-            "Repository",
+            "Repositories",
         ]
     );
     // The foot: plugins and history, what plugins list everywhere
     // between them and the last, models and accounts.
-    assert!(at("Plugins") > at("Repository"));
+    assert!(at("Plugins") > at("Repositories"));
     assert_eq!(at("History"), at("Plugins") + 1);
     assert_eq!(
         parts.last().map(String::as_str),
@@ -218,12 +216,12 @@ fn the_inbox_counts_what_needs_the_person(cx: &mut TestAppContext) {
     let (workspace, mut cx) = open(runs(), catalog(), 1280., cx);
     workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.inbox_count(), 2);
-        assert_eq!(ws.inbox_count(), ws.need_you(REPO));
-        // Another repository's count is its own.
-        ws.choose_repo(OTHER, cx);
-        assert_eq!(ws.open_repo().as_deref(), Some(OTHER));
+        assert_eq!(ws.inbox_count(), ws.need_you(&REPO.into()));
+        // Another project's count is its own.
+        ws.choose_project(&OTHER.into(), cx);
+        assert_eq!(ws.open_project(), Some(OTHER.into()));
         assert_eq!(ws.inbox_count(), 0);
-        ws.choose_repo(REPO, cx);
+        ws.choose_project(&REPO.into(), cx);
         ws.navigate(Route::Run(id("ready")), cx);
     });
     let row = drawn(&mut cx)
@@ -270,7 +268,7 @@ fn the_crumbs_say_where_each_screen_is(cx: &mut TestAppContext) {
     assert_eq!(crumbs(Route::History), ["History"]);
     assert_eq!(crumbs(Route::Plugins), ["Plugins"]);
     assert_eq!(crumbs(Route::Models), ["Models and accounts"]);
-    assert_eq!(crumbs(Route::Repo(OTHER.into())), [OTHER, "Repository"]);
+    assert_eq!(crumbs(Route::Repositories), [REPO, "Repositories"]);
 }
 
 /// The words the composer's sentence lets the person change, as drawn.

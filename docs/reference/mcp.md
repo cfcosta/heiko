@@ -28,16 +28,22 @@ In order, a later entry replacing an earlier one with the same name:
 2. the servers added on the plugin's page in heiko-ui, saved as the
    plugin's settings. The page refuses a name the user's file already
    has;
-3. the repository's file, `<repository>/.heiko/mcp.json`.
+3. the file of each repository of the project,
+   `<repository>/.heiko/mcp.json`, in the project's order. A project's
+   servers are those of all its repositories' files: a name two of them
+   give is the later repository's entry. A run has the servers of its
+   project, whichever of its repositories it works in.
 
 A repository's server connects only once the user approves it on the
-plugin's page. The approval is saved in the plugin's settings with a
-hash of the entry, so a commit that changes the entry asks again: the
+plugin's page. The approval is per project: it holds in the project it
+was given in, and the same entry in another project asks there. It is
+saved in the plugin's settings under the project's id with a hash of
+the entry, so a commit that changes the entry asks again: the
 SHA-256, in hex, of the name, a NUL and the entry as heiko prints it
 (defaults left out, `env` and `headers` sorted by name), so
 reformatting the file or reordering those maps does not ask again. The
 settings are
-`{ "mcpServers": { ... }, "approvedRepoServers": [hash], "disabledServers": { ... } }`.
+`{ "mcpServers": { ... }, "approvedServers": { "<project id>": [hash] }, "disabledServers": { ... } }`.
 Until approved, a repository server is reported as pending and not
 connected.
 pi reads a project's file only when the project is trusted; heiko asks
@@ -60,23 +66,24 @@ settings keep the names it turned off:
 {
   "disabledServers": {
     "user": ["linear"],
-    "repos": { "/home/me/src/heiko": ["git", "db"] }
+    "projects": { "<project id>": ["git", "db"] }
   }
 }
 ```
 
 - `user`: the user's servers (the user's file's and the settings')
-  turned off in every repository. It does not reach a repository's own
+  turned off in every project. It does not reach a repository's own
   server of the same name.
-- `repos`: per repository, keyed by its directory as heiko lists it, the
-  servers turned off there: its own, or the user's in it alone. A name
-  stays listed after its server goes, and holds again if a server of
-  that name comes back. A repository left with none is dropped.
+- `projects`: per project, keyed by its id, the servers turned off
+  there: its repositories' own, or the user's in it alone. It reaches no
+  other project. A name stays listed after its server goes, and holds
+  again if a server of that name comes back. A project left with none is
+  dropped.
 - A server is on when its entry is (`enabled`, default true) and
-  neither list turns it off: entry ∧ ¬user ∧ ¬repository. An entry's
+  neither list turns it off: entry ∧ ¬user ∧ ¬project. An entry's
   `enabled: false` is turned on only by editing the entry, so the page
-  locks that switch; a repository's page likewise locks the switch of
-  a user server turned off in every repository. Turning a server off
+  locks that switch; a project's page likewise locks the switch of
+  a user server turned off in every project. Turning a server off
   never changes its approval.
 
 ### The format
@@ -141,7 +148,7 @@ The common `mcpServers` shape:
 - **Owned by the agent.** The plugin holds one connection per enabled
   server, shared by every run, and closes them when it is dropped. In
   heiko-ui the host keeps them: the user's servers once for every
-  repository, a repository's own per repository ("The interface").
+  project, a repository's own per repository ("The interface").
 - **Started in the background** when the plugin is built. The plugin
   does not wait for them, except as below.
 - **States:** `connecting`, `connected`, `disconnected`, `failed`,
@@ -193,7 +200,7 @@ The common `mcpServers` shape:
 - **Stdio close:** rmcp's `cancel()`, then the child's process group
   gets SIGTERM and, after 2 s, SIGKILL.
 - **Roots:** the repository's directory, as a `file://` URI, when the
-  plugin has one. In heiko-ui a user server shared by every repository
+  plugin has one. In heiko-ui a user server shared by every project
   has none; give it a relative `cwd` (`"."`) to run it per repository,
   with the repository as its root.
 - **Server logs** (`notifications/message`) and a stdio server's
@@ -584,8 +591,7 @@ A server's prompts are the composer's commands, not the model's tools.
   brackets (`[Image (image/png)]`). The text fills the composer, for
   the person to read and send.
 - **Where:** the composer lists the prompts of the servers of the
-  repository it is in (the open run's, else the one new runs start in),
-  or the user's alone outside one.
+  project it is in, or the user's alone outside one.
 
 ## The server list
 
@@ -619,29 +625,40 @@ added the direct ones.
 
 - **The user's servers are shared.** A server from the user's file or
   the settings (or one the host adds, `Host::set_servers`) runs once,
-  in a pool every repository shares. One whose `cwd` is relative (not
+  in a pool every project shares. One whose `cwd` is relative (not
   absolute, not `~/`) starts in the repository, so it runs once per
-  repository instead, with the repository as its root and its `cwd`
-  under it; shared servers get no roots. A repository's own server
-  runs in its pool, and one that names a user server wins in that
-  repository while the others keep the shared one. So does a user
-  server the repository turned off for itself.
-- **One plugin per scope.** A scope is a repository (the user's file,
-  the settings and its `.heiko/mcp.json`), or the user's servers alone.
-  The host keeps an `McpPlugin` per scope over the connections it uses,
-  built the first time a run in the repository starts, or Connect on
-  the page asks for it; building it starts the connections it uses
-  that never started. Until then the page lists the servers as
-  configured, "not started", but a shared server as another scope
-  started it. A repository with no enabled, approved server adds
-  nothing to its runs.
+  repository instead, in a project of several too, with the repository
+  as its root and its `cwd` under it; shared servers get no roots.
+- **A repository's servers run in that repository.** Each repository
+  has a pool: the servers its file names, with the repository as their
+  root and where relative `cwd`s start, and the user's that run per
+  repository. A server a repository's file names runs once, in that
+  repository, for every run of the project, whichever repository the
+  run works in. One that names a user server wins in its project while
+  the others keep the shared one. So does a user server the project
+  turned off for itself.
+- **One plugin per scope.** A scope is a repository of a project
+  (`Place`: the user's file, the settings and the `.heiko/mcp.json` of
+  every repository of the project; a run's home, or the project's first
+  repository for its page), or the user's servers alone. The scopes of
+  one project differ only in where the user's per-repository servers
+  run. The host keeps an `McpPlugin` per scope over the connections it
+  uses, built the first time a run there starts, or Connect on the page
+  asks for it; building it starts the connections it uses that never
+  started. Until then the page lists the servers as configured, "not
+  started", but a connection as another scope started it. A project
+  with no enabled, approved server adds nothing to its runs.
 - **Shared by runs.** Each run gets a wrapper (`RunServers`) that hands
   the scope's plugin's `start` and tool source to the run, so every run
   in a repository uses the same connections.
+- **Outside a run** (an agent's polls and `mcp` triggers) the host is
+  told the checkout alone, not the project: the repository's servers
+  run as a project of that one repository under no id, so no project's
+  switches reach them. An agent's repository needs no approval.
 - **Rebuilt incrementally.** Each time a scope is used (a run starts,
   the catalog is drawn, an action runs) its servers are read again: the
   user's file from heiko's config directory, the settings, the
-  repository's file. When the merged servers, errors or pending
+  files of the project's repositories. When the merged servers, errors or pending
   approvals differ from what its plugin was built from, the plugin is
   built again over the pools, which compare each server's entry, as
   parsed, where it came from and whether it is on, with the last one
@@ -665,18 +682,19 @@ added the direct ones.
 
 ### The Servers page
 
-`Link::page("servers").param("repo", name)`: a repository's servers,
-or, without a repository, the user's and the settings' alone.
+`Link::page("servers").param("project", id)`: a project's servers,
+or, without a project, the user's and the settings' alone.
 
 - **Each server:** its name; where it comes from (user file, settings,
   repository file); `shared` when it is one connection for every
-  repository, `per repository` for a user server that is not; how it is
+  project, `per repository` for a user server that is not; how it is
   reached, the command and arguments or the
   URL, with variables and headers by name only, since their values may
   hold tokens; its exposure; its state and last error (`not started`
   before it starts, `disabled` when off); its description; a switch that
-  turns it off or on again, saying where (every repository on the
-  user's page, this repository on a repository's), or why it is locked;
+  turns it off or on again, saying where ("every project" on the
+  user's page, "this project only" on a project's), or why it is
+  locked;
   its sign-in, when OAuth applies: Sign in while it waits (Sign in
   again when signed in and it asks for more), Sign out when signed in,
   and a line with who signed in where, the scopes, whether it
@@ -687,12 +705,13 @@ or, without a repository, the user's and the settings' alone.
   and prompts it offers, and the first 20 of each: a resource's URI,
   title and type, a template's URI template, a prompt's command and
   arguments, each with its description's first line.
-- **Waiting for approval:** each repository server not yet approved,
-  with its whole entry as heiko prints it, and Approve.
+- **Waiting for approval:** each repository server not yet approved in
+  the project, with the repository whose file starts it, its whole
+  entry as heiko prints it, and Approve.
 - **Skipped entries**, each with where and why.
 - **Actions**, sent to the host half as JSON (`Act`):
-  - `approve { repo, server, hash }` saves `hash` in
-    `approvedRepoServers`, only if it is the hash of the entry pending
+  - `approve { project, server, hash }` saves `hash` under the
+    project's id in `approvedServers`, only if it is the hash of the entry pending
     now: an entry that changed since the page showed it is refused;
   - `add { name, entry }` adds a server to the settings: refused for a
     name the user's file has (valid entry or not), one already added, a
@@ -700,19 +719,19 @@ or, without a repository, the user's and the settings' alone.
     The entry is saved as heiko prints it, defaults left out;
   - `edit { name, entry }` and `remove { name }`, for the servers the
     page added only;
-  - `enable { repo, name, enabled }` for any server of that repository,
+  - `enable { project, name, enabled }` for any server of that project,
     or, without one, of the user's: saved in `disabledServers`, never in
     an entry. Refused for a name that is not there, for turning on a
-    server whose entry is off, and, in a repository, for turning on a
-    user server off in every repository;
-  - `reconnect { repo, server }` builds the scope's plugin if it was
+    server whose entry is off, and, in a project, for turning on a
+    user server off in every project;
+  - `reconnect { project, server }` builds the scope's plugin if it was
     not, and connects `server`, or every server, again;
-  - `sign_in { repo, server }` starts signing in, waiting up to 60 s for
+  - `sign_in { project, server }` starts signing in, waiting up to 60 s for
     discovery and registration, and replies `sign_in { server, url }`,
     which opens the browser; when the browser comes back the host
     refreshes the page, or alerts why not;
-  - `sign_out { repo, server }` signs out;
-  - `prompt { repo, command, arguments }` gets a prompt in that scope,
+  - `sign_out { project, server }` signs out;
+  - `prompt { project, command, arguments }` gets a prompt in that scope,
     waiting up to 2 minutes, and replies `prompt { text }`, which fills
     the composer, or `prompt_failed { error, command }`, which shows the
     error and puts the command back in the composer.
@@ -720,26 +739,26 @@ or, without a repository, the user's and the settings' alone.
     and says why it will not; removing asks twice.
 - **Commands:** each prompt of a server that is on, as
   `Manifest::listed_commands` gives the composer ("Prompts").
-- **The sidebar:** in each repository's tree, "MCP", with its servers
+- **The sidebar:** in each project's tree, "MCP", with its servers
   counted, or how many approvals wait as a mark.
 - **The settings pane** (ADR 0029): the page's servers, inside the
   plugin's pane on the Plugins screen and in the inspector, everywhere
-  or for the repository the pane is scoped to.
+  or for the project the pane is scoped to.
 
 ### Elsewhere
 
 - **Catalog:** "MCP servers: 3 servers · 2 connected · 1 needs sign-in ·
   1 needs approval", counting servers by name across the user's and every
-  repository's, connected where any scope connected them; "Connects to
+  project's, connected where any scope connected them; "Connects to
   MCP servers and adds their tools" without any.
-- **A run's plugin list:** its repository's servers in the same words,
+- **A run's plugin list:** its project's servers in the same words,
   in amber while an approval or a sign-in waits, in red when a server
   failed;
-  nothing for a repository without servers.
+  nothing for a project without servers.
 - **Tool calls:** a line for every `mcp__` tool (its card, in the
   code): the server and the
   tool (from the call's details once it ended, else from the
-  repository's servers), its hints, the arguments, and the
+  project's servers), its hints, the arguments, and the
   result: `structuredContent` as pretty JSON when the details carry it,
   else the text, at most 40 lines. A failed call is red with the
   result's first line. Calls a codemode script made are rows of its
@@ -753,9 +772,9 @@ interface half, has no heiko-agent or rmcp dependency, so a phone can draw
 the page and the cards:
 
 - `config`: `McpConfig::parse`/`to_json`, `merge`, `Sources::load`
-  (`<user dir>/mcp.json`, the settings, `<repo>/.heiko/mcp.json`),
-  `Sources::disable`, `Read`, `Settings`, `Disabled`, `Off`,
-  `repo_key`, `PendingApproval`, `expand_vars`, `expand_home`,
+  (`<user dir>/mcp.json`, the settings, each `<repo>/.heiko/mcp.json`
+  of the project), `Sources::disable`, `Read`, `Settings`, `Disabled`,
+  `Off`, `PendingApproval`, `expand_vars`, `expand_home`,
   `exposure_of`, `ServerConfig::per_repo`, `OAuthConfig`,
   `HttpConfig::uses_oauth`, `callback_address`.
 - `names`: `tool_names`, `namespace`.
@@ -799,6 +818,7 @@ the page and the cards:
 let mcp = McpPlugin::builder()
     .user_dir(config_dir)        // ~/.config/heiko
     .repo(repository)            // .heiko/mcp.json, cwd, roots
+    .project(project_id)         // whose approvals and switches apply
     .settings(settings)          // the page's servers and approvals
     .build();                    // starts connecting; needs a runtime
 let agent = Agent::new(llm).plugin(mcp.clone());
@@ -872,9 +892,9 @@ rmcp's fallback from `server/discover` to `initialize`.
 From the design above, as first written:
 
 - **Pools on the host.** The design had the agent own the connections;
-  heiko-ui's host keeps a pool shared by every repository for the user's
+  heiko-ui's host keeps a pool shared by every project for the user's
   servers and one per repository for the rest, and a plugin per
-  repository over them. A user server with a relative `cwd` runs per
+  repository of a project over them. A user server with a relative `cwd` runs per
   repository; a shared one gets no roots.
 - **No file watching.** The files are read again whenever a scope is
   used, not watched.
@@ -1010,7 +1030,18 @@ From the design above, as first written:
   connection stays with whoever holds it; two repositories and the
   user's servers alone share one connection to a user server, dialed
   once and shown connected and shared; an approved repository server
-  of the same name wins in its repository.
+  of the same name wins in its repository; a project of two
+  repositories has the servers of both files, each one connection in
+  the repository that names it, whichever repository a run is in; a
+  user server with a relative `cwd` runs once in each repository of a
+  project; an approval and a switch given in one project do not reach
+  another with the same file; and, as a property over two projects of
+  one to three repositories, a project's page lists exactly its own
+  repositories' servers, and approving all of one project's leaves the
+  other's waiting. The same rules on the configuration alone are in
+  `heiko-mcp`'s `tests/config.rs`: a project's servers are the union of
+  its repositories' files, and one project's approvals and switches are
+  not another's.
 - **The interface** (`tests/ui.rs`): as properties, whatever the page
   asks in whatever order, the settings' servers are a model's (a new
   name the user's file and other namespaces leave free; edits only to
@@ -1019,15 +1050,15 @@ From the design above, as first written:
   and off, the settings say what was last asked of each name at each
   level, survive saving and say nothing once all is on; a server is on
   exactly when its entry is and no override turns it off, with the
-  reason first of entry, everywhere, repository; and an approval holds
+  reason first of entry, everywhere, project; and an approval holds
   for the hash of the entry shown, which reading the file again, laid
   out otherwise, does not change, while any other hash is refused and
   a changed entry waits again. Against a host over temporary
   directories: approving through `act` saves the hash shown; the page
   refuses a name the user's file has and edits, turns off and removes
-  its own; it turns a user server off in one repository, leaving the
+  its own; it turns a user server off in one project, leaving the
   shared connection to the rest, and refuses to turn on one its entry
-  turns off or, from a repository, one off everywhere; a repository
+  turns off or, from a project, one off everywhere; a repository
   keeps its plugin until its servers change, and then keeps the
   connections whose entries did not; a user server with a relative
   `cwd` runs per repository; Connect starts a repository's servers. On
@@ -1035,7 +1066,7 @@ From the design above, as first written:
   on a computer and a phone, with the editor open and with locked
   switches; the sidebar and the run's line count servers and
   approvals; the card names the server and shows the structured result
-  or the text; a repository's prompts are its commands, a mistake in
+  or the text; a project's prompts are its commands, a mistake in
   one's arguments is shown and the command put back, and the host's
   answer fills the composer. Against an in-process server on the host,
   the page lists its resources, templates and prompts and the host gets

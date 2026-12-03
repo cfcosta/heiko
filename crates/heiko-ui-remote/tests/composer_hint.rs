@@ -29,7 +29,7 @@ struct Suggests;
 impl UiPlugin for Suggests {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -46,10 +46,10 @@ impl UiPlugin for Suggests {
 }
 
 fn hint(
-    at: &points::AtRepo,
+    at: &points::AtProject,
     _: &mut ViewCx<'_, Suggests>,
 ) -> Option<ComposerHint> {
-    (at.repo == REPO).then(|| ComposerHint {
+    (at.project == REPO).then(|| ComposerHint {
         placeholder: PLACEHOLDER.into(),
         prompt: PROMPT.into(),
     })
@@ -74,7 +74,7 @@ fn new_run(
     let window = cx.add_window(|window, cx| {
         let catalog = Catalog {
             repos: vec![Repo::new(repo.clone(), format!("~/{repo}"))],
-            open_repos: vec![repo.clone()],
+            open_projects: vec![repo.clone().into()],
             ..Default::default()
         };
         let mut workspace =

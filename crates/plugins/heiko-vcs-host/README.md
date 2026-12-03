@@ -3,7 +3,7 @@
 Version-control tools for heiko agents, backed by jj-lib. The model
 reaches version control only through these tools and never runs `jj` or
 `git` in a shell. The crate also holds what heiko does with repositories
-around a run: a project cloned from the user's repository, a jj
+around a run: a checkout cloned from the user's repository, a jj
 workspace per run, landing a run's commits on its parent, sub-agents,
 sweeping what old runs left, and pushing.
 
@@ -15,12 +15,12 @@ sweeping what old runs left, and pushing.
 | `Identity`, `JjEnv`                        | Who commits, under the person's jj config, which `JjEnv` finds as the jj CLI does                |
 | `VcsPlugin`                                | The tools on one `Vcs`, as a `Plugin` for `Agent::plugin`                                        |
 | `tools`                                    | One `TypedTool` per tool (`Status`, `Diff`, `Commit`, `Land`, ...)                               |
-| `ProjectRepo`, `Project`                   | A repository heiko owns, with a workspace per run; `Project` runs its jobs off the async runtime |
+| `CheckoutRepo`, `Checkout`                   | A repository heiko owns, with a workspace per run; `Checkout` runs its jobs off the async runtime |
 | `RunWorkspace`, `Link`                     | A run's own workspace, snapshotted after each turn so forks start from that turn's code          |
 | `Spawn`, `SubAgents`                       | The `spawn` tool, and the sub-agents running beside their caller                                 |
 | `RefusingSpawn`, `RefusingWait`            | The same tools on runs below the main chat: declared so caches match, refusing every call        |
-| `sweep`                                    | Which workspaces and bookmarks of finished runs go (`plan`, `ProjectRepo::sweep`)                |
-| `Remote`, `Pushed`                         | Where `ProjectRepo::push_trunk` and `push_branch` push, and what they pushed                     |
+| `sweep`                                    | Which workspaces and bookmarks of finished runs go (`plan`, `CheckoutRepo::sweep`)                |
+| `Remote`, `Pushed`                         | Where `CheckoutRepo::push_trunk` and `push_branch` push, and what they pushed                     |
 | `VcsError`, `CloneError`, `TransferError`  | What goes wrong; `VcsError` is what the tools hand the model                                     |
 | `VcsHost`                                  | heiko-vcs's `HostHalf`, for heiko's plugin registry                                              |
 | `ChangeInfo`, `FileChange`, `Landing`, ... | The result shapes, re-exported from `heiko-vcs`                                                  |
@@ -82,7 +82,7 @@ let agent = Agent::new(llm)
 Root the coding tools at the same directory so the model edits the
 files the vcs tools snapshot. Every run of this agent works in the one
 workspace `vcs` opened. heiko itself gives each run its own workspace
-with `ProjectRepo` and `RunWorkspace`.
+with `CheckoutRepo` and `RunWorkspace`.
 
 ## Testing
 
@@ -96,7 +96,7 @@ cargo nextest run --release -p heiko-vcs-host
 - Many suites are Hegel model-based tests (`model`, `runs_model`,
   `workspaces_model`, `update_model`, `concurrent_runs`, and more).
   Their long variants are `#[ignore = "nightly"]`.
-- One test in `tests/project.rs` clones a public repository from GitHub
+- One test in `tests/checkout.rs` clones a public repository from GitHub
   and is `#[ignore = "needs the network"]`.
 - `tests/agent.rs` runs the tools inside a real run, with
   `ScriptedModel` choosing the calls.

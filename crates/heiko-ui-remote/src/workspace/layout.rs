@@ -20,17 +20,18 @@ impl Workspace {
     }
 
     /// Where the open screen is, as the top bar's crumbs say it: the
-    /// repository, then the screen or the thing. Step 5 of the redesign
-    /// puts the project first, and step 6 the issue before its run.
+    /// project's name, then the screen or the thing. Step 6 of the
+    /// redesign puts the issue before its run.
     pub fn crumbs(&self) -> Vec<gpui::SharedString> {
-        let repo = |name: Option<String>| {
-            name.or_else(|| self.open_repo())
-                .map(gpui::SharedString::from)
+        let project = |id: Option<heiko_ui_plugin::ProjectId>| {
+            let id = id.or_else(|| self.open_project())?;
+            let name = &self.catalog.project(&id)?.name;
+            Some(gpui::SharedString::from(name.clone()))
         };
         let of_run = |id: &RunId| {
             let run = self.run(id);
             let mut path: Vec<gpui::SharedString> =
-                repo(run.map(|run| self.repo_of(run).to_owned()))
+                project(run.map(|run| self.project_of(run).clone()))
                     .into_iter()
                     .collect();
             path.push(
@@ -45,7 +46,7 @@ impl Workspace {
             path
         };
         match &self.route {
-            Route::Home | Route::NewRun => repo(None)
+            Route::Home | Route::NewRun => project(None)
                 .into_iter()
                 .chain(std::iter::once("New run".into()))
                 .collect(),
@@ -56,11 +57,14 @@ impl Workspace {
             Route::History => vec!["History".into()],
             Route::Plugins => vec!["Plugins".into()],
             Route::Models => vec!["Models and accounts".into()],
-            Route::Repo(name) => vec![name.clone().into(), "Repository".into()],
+            Route::Repositories => project(None)
+                .into_iter()
+                .chain(std::iter::once("Repositories".into()))
+                .collect(),
             Route::Plugin { params, .. } => params
-                .get("repo")
-                .filter(|name| !name.is_empty())
-                .map(|name| gpui::SharedString::from(name.clone()))
+                .get(crate::route::PROJECT_PARAM)
+                .filter(|id| !id.is_empty())
+                .and_then(|id| project(Some(id.as_str().into())))
                 .into_iter()
                 .chain(std::iter::once(self.route_title().into()))
                 .collect(),
@@ -717,21 +721,85 @@ impl Workspace {
                 .clone()
                 .unwrap_or_else(|| "main".to_owned());
             parts.push(ui::Phrase::Said("in".into()));
-            // The repository: search lists the others.
+            // The repository the run starts in: the word lists the open
+            // project's.
             parts.push(ui::Phrase::Word(
                 div()
                     .id("home-repo")
                     .flex_shrink_0()
-                    .child(ui::word(repo, t))
-                    .on_click(cx.listener(|ws, _, window, cx| {
-                        ws.open_search(window, cx)
+                    .cursor_pointer()
+                    .child(ui::word(repo.clone(), t))
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.repo_word_open = !ws.repo_word_open;
+                        cx.notify();
                     }))
+                    .when(self.repo_word_open, |word| {
+                        word.child(self.repo_word_menu(&repo, t, cx))
+                    })
                     .into_any_element(),
             ));
             parts.push(ui::Phrase::Said(format!("from {branch}").into()));
         }
         parts.extend(self.sentence(PickerTarget::Next, t, cx));
         parts
+    }
+
+    /// The open project's repositories, under the sentence's word for
+    /// the one a new run starts in: choosing one names it there.
+    fn repo_word_menu(
+        &self,
+        chosen: &str,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let repos = self
+            .selected_project()
+            .map(|project| self.catalog.repos_of(project))
+            .unwrap_or_default();
+        let rows = repos
+            .into_iter()
+            .map(|repo| {
+                let name = repo.name.clone();
+                div()
+                    .id(gpui::SharedString::from(format!("new-run-in-{name}")))
+                    .cursor_pointer()
+                    .child(ui::menu_row(
+                        Some(
+                            ui::icon(
+                                crate::assets::Icon::Branch,
+                                crate::theme::IconSize::BASE,
+                                t.text_soft,
+                            )
+                            .into_any_element(),
+                        ),
+                        name.clone(),
+                        None,
+                        name == chosen,
+                        t,
+                    ))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        cx.stop_propagation();
+                        ws.repo_word_open = false;
+                        ws.choose_new_run_repo(&name, cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let menu = div()
+            .id("new-run-repositories")
+            .child(ui::switcher_menu(rows, t))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
+                ws.repo_word_open = false;
+                cx.notify();
+            }));
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(gpui::Anchor::TopLeft)
+                .snap_to_window_with_margin(gpui::px(8.))
+                .child(menu),
+        )
+        .with_priority(1)
     }
 
     /// A new run's composer, on Home (`.composer.new`): what to do,
@@ -781,15 +849,15 @@ impl Workspace {
             .children(self.slash_popover(true, t, cx))
     }
 
-    /// What plugins list on Home of the selected repository
+    /// What plugins list on Home of the selected project
     /// ([`heiko_ui_plugin::points::HOME`]): each list with rows a quiet
     /// heading over a card of rows, a row its id, its title and its
     /// small print. None while no plugin lists anything.
     fn home_lists(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let Some(repo) = self.selected_repo().map(str::to_owned) else {
+        let Some(repo) = self.selected_project().map(|id| id.0.clone()) else {
             return Vec::new();
         };
-        let at = heiko_ui_plugin::points::AtRepo { repo: repo.clone() };
+        let at = heiko_ui_plugin::points::AtProject::new(repo.as_str());
         self.contributions_by(heiko_ui_plugin::points::HOME, &at)
             .into_iter()
             .filter(|(_, list)| !list.rows.is_empty())
@@ -860,7 +928,11 @@ impl Workspace {
             HomeAction::Act { action, args } => {
                 let origin = crate::plugins::Origin {
                     run: None,
-                    params: [("repo".to_owned(), repo.to_owned())].into(),
+                    params: [(
+                        crate::route::PROJECT_PARAM.to_owned(),
+                        repo.to_owned(),
+                    )]
+                    .into(),
                 };
                 self.plugin_action(plugin, action, args, &origin, cx);
             }
@@ -943,8 +1015,8 @@ impl Workspace {
                 screens::pull_request::render(self, run, compact, t, cx)
             }
             Route::Models => screens::models::render(self, compact, t, cx),
-            Route::Repo(repo) => {
-                screens::repo::render(self, repo, compact, t, cx)
+            Route::Repositories => {
+                screens::repositories::render(self, compact, t, cx)
             }
             Route::Plugin {
                 plugin,
@@ -1063,7 +1135,12 @@ impl Workspace {
             && matches!(self.route, Route::Run(_));
         let bar = ui::top_bar(t)
             .child(ui::crumbs(None, &self.crumbs(), t))
-            .child(ui::bar_actions(self.run_actions(t, cx)));
+            .child(ui::bar_actions(match (&self.route, self.open_project()) {
+                (Route::Repositories, Some(project)) => {
+                    self.repositories_actions(&project, t, cx)
+                }
+                _ => self.run_actions(t, cx),
+            }));
         let body = div()
             .flex()
             .flex_1()

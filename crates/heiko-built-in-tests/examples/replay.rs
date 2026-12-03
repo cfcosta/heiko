@@ -134,7 +134,8 @@ pub async fn replay(
                 });
                 let context = |state: &Value| Context {
                     // The decider is there, as the host says of a run with a key.
-                    run: json!({ "id": "replay", "kind": "main", "model": model, "decide": true }),
+                    run: json!({ "id": "replay", "kind": "main", "project": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "model": model, "decide": true }),
+                    project: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
                     now: json!({}),
                     settings: settings.clone(),
                     state: state.clone(),

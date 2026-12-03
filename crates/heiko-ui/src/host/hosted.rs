@@ -42,18 +42,26 @@ impl Host {
         runtime: &Runtime,
         config: &HostConfig,
         repos: &Arc<Mutex<Vec<RepoSlot>>>,
+        list: &Arc<Mutex<ProjectList>>,
         pushes: &mpsc::UnboundedSender<Push>,
     ) -> heiko_ui_plugin::Jobs {
-        let (live, config) = (repos.clone(), config.clone());
+        let (live, list, config) = (repos.clone(), list.clone(), config.clone());
         let pushes = pushes.clone();
         heiko_ui_plugin::Jobs::new(
             runtime.handle().clone(),
             config.shared_dir(),
             heiko_ui_plugin::LiveRepos::new(move || {
-                live.lock()
-                    .expect("not poisoned")
+                let slots = live.lock().expect("not poisoned").clone();
+                let list = list.lock().expect("not poisoned");
+                slots
                     .iter()
-                    .map(|slot| repo_ctx_of(&config, slot))
+                    .map(|slot| {
+                        let project = list
+                            .project_of(&slot.id)
+                            .map(|project| project.id.clone())
+                            .unwrap_or_default();
+                        repo_ctx_of(&config, slot, project)
+                    })
                     .collect()
             }),
             Arc::new(move |push| {
@@ -132,7 +140,7 @@ impl Host {
             move |plugin, repo| {
                 let settings = read.lock().expect("not poisoned");
                 repo.and_then(|repo| {
-                    settings.repo_plugins.get(repo)?.get(plugin)
+                    settings.project_plugins.get(repo)?.get(plugin)
                 })
                 .or_else(|| settings.plugins.get(plugin))
                 .cloned()
@@ -143,7 +151,7 @@ impl Host {
                     match repo {
                         Some(repo) => {
                             settings
-                                .repo_plugins
+                                .project_plugins
                                 .entry(repo.to_owned())
                                 .or_default()
                                 .insert(plugin.to_owned(), value);
@@ -198,20 +206,14 @@ impl Host {
                 .offer(names::CONVERSATIONS, conversations)
                 .offer(names::APP, app),
         );
-        let repos = self
-            .repos
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .map(|slot| self.repo_ctx(slot))
-            .collect();
+        let projects = self.project_ctxs();
         let pushes = self.pushes.clone();
         HostCx::new(
             self.store.clone(),
             self.runtime.handle().clone(),
             services,
             self.config.shared_dir(),
-            repos,
+            projects,
             Arc::new(move |push| {
                 let _ = pushes.send(push);
             }),
@@ -219,7 +221,80 @@ impl Host {
     }
 
     pub(super) fn repo_ctx(&self, slot: &RepoSlot) -> RepoCtx {
-        repo_ctx_of(&self.config, slot)
+        let project = self
+            .list
+            .lock()
+            .expect("not poisoned")
+            .project_of(&slot.id)
+            .map(|project| project.id.clone())
+            .unwrap_or_default();
+        repo_ctx_of(&self.config, slot, project)
+    }
+
+    /// Every project the host lists, each with its repositories that are
+    /// open here, as plugins see them: a removed project or repository
+    /// is left out, and a project with none left too.
+    pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
+        let slots = self.repos.lock().expect("not poisoned").clone();
+        let list = self.list.lock().expect("not poisoned");
+        list.projects
+            .iter()
+            .filter(|project| !project.hidden)
+            .map(|project| heiko_ui_plugin::ProjectCtx {
+                id: project.id.clone(),
+                name: project.name.clone(),
+                repos: list
+                    .repos_of(&project.id)
+                    .into_iter()
+                    .filter_map(|listed| {
+                        slots.iter().find(|slot| slot.id == listed.id)
+                    })
+                    .map(|slot| {
+                        repo_ctx_of(&self.config, slot, project.id.clone())
+                    })
+                    .collect(),
+            })
+            .filter(|project| !project.repos.is_empty())
+            .collect()
+    }
+
+    /// The project the repository in `slot` belongs to, with all its
+    /// repositories, as plugins see it. A repository whose project is
+    /// not listed (removed) is a project of its own for its runs.
+    pub(super) fn project_ctx_of(
+        &self,
+        slot: &RepoSlot,
+    ) -> heiko_ui_plugin::ProjectCtx {
+        let repo = self.repo_ctx(slot);
+        self.project_ctxs()
+            .into_iter()
+            .find(|project| project.id == repo.project)
+            .unwrap_or_else(|| {
+                let name = self
+                    .list
+                    .lock()
+                    .expect("not poisoned")
+                    .project(&repo.project)
+                    .map_or_else(
+                        || repo.name.clone(),
+                        |project| project.name.clone(),
+                    );
+                heiko_ui_plugin::ProjectCtx {
+                    id: repo.project.clone(),
+                    name,
+                    repos: vec![repo],
+                }
+            })
+    }
+
+    /// The project with the id `id`, as plugins see it.
+    pub(super) fn project_ctx(
+        &self,
+        id: &ProjectId,
+    ) -> Option<heiko_ui_plugin::ProjectCtx> {
+        self.project_ctxs()
+            .into_iter()
+            .find(|project| &project.id == id)
     }
 
     /// The run (or sub-agent) `kind` in `repo` on `choice`, as plugins
@@ -233,7 +308,8 @@ impl Host {
         let services = self.provided(Services::default());
         RunCtx {
             kind,
-            repo: self.repo_ctx(repo),
+            project: self.project_ctx_of(repo),
+            repos: vec![self.repo_ctx(repo)],
             model: choice.model.clone(),
             effort: choice
                 .effort
@@ -269,7 +345,7 @@ impl Host {
     ) -> PluginValue {
         let settings = self.settings.lock().expect("not poisoned");
         repo.and_then(|repo| {
-            settings.repo_plugins.get(repo)?.get(plugin.name())
+            settings.project_plugins.get(repo)?.get(plugin.name())
         })
         .or_else(|| settings.plugins.get(plugin.name()))
         .cloned()
@@ -277,15 +353,15 @@ impl Host {
         .unwrap_or_else(|| plugin.default_settings())
     }
 
-    /// The repositories' own copies of plugins' settings, by repository,
+    /// The projects' own copies of plugins' settings, by project id,
     /// then plugin.
-    pub(super) fn repo_plugin_settings(
+    pub(super) fn project_plugin_settings(
         &self,
     ) -> BTreeMap<String, BTreeMap<String, PluginValue>> {
         self.settings
             .lock()
             .expect("not poisoned")
-            .repo_plugins
+            .project_plugins
             .iter()
             .map(|(repo, plugins)| {
                 let plugins = plugins
@@ -322,7 +398,7 @@ impl Host {
                 continue;
             }
             let settings =
-                self.plugin_settings(hosted.plugin.as_ref(), Some(&ctx.name));
+                self.plugin_settings(hosted.plugin.as_ref(), Some(&ctx.project.0));
             launchers.extend(
                 hosted.plugin.launcher(&hosted.state, &ctx, &settings).await,
             );
@@ -354,8 +430,9 @@ impl Host {
         false
     }
 
-    /// Each plugin's part of the agents in `repo`, with its settings
-    /// there: what builds a run's agent, and its sub-agents'.
+    /// Each plugin's part of the agents in `repo`, with its settings in
+    /// the repository's project: what builds a run's agent, and its
+    /// sub-agents'.
     pub(super) async fn registered(&self, repo: &RepoSlot) -> Registered {
         // A kind of heiko's own repository may leave plugins out of its
         // runs: an agent asks through heiko-agents' own `ask`, not heiko-ask's,
@@ -365,15 +442,16 @@ impl Host {
             .config
             .kind_of(&repo.path)
             .map_or(&[][..], |(_, kind)| kind.without);
+        let project = self.project_ctx_of(repo);
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");
-            let repo_plugins = settings.repo_plugins.get(&repo.name);
+            let project_plugins = settings.project_plugins.get(&project.id.0);
             self.hosted
                 .iter()
                 .filter(|hosted| !without.contains(&hosted.plugin.name()))
                 .map(|hosted| {
                     let name = hosted.plugin.name();
-                    let value = repo_plugins
+                    let value = project_plugins
                         .and_then(|map| map.get(name))
                         .or_else(|| settings.plugins.get(name))
                         .cloned()
@@ -386,7 +464,7 @@ impl Host {
         // The repository's own commands (its MCP servers) start through
         // what the plugins give it, in its main workspace.
         let repo_launcher = self.launcher_of(repo).await.and_then(|launcher| {
-            let repository = repo.project.ready()?;
+            let repository = repo.checkout.ready()?;
             Some(heiko_ui_plugin::RepoLauncher {
                 launcher,
                 dir: repository.workspace_dir(repository.main_workspace()),
@@ -394,6 +472,7 @@ impl Host {
         });
         Registered {
             hosted: Arc::new(hosted),
+            project,
             repo: self.repo_ctx(repo),
             // A plugin that runs others leaves out those the kind names.
             provided: self
@@ -425,7 +504,7 @@ impl Host {
         let mut said = Vec::new();
         for hosted in &self.hosted {
             let settings = self
-                .plugin_settings(hosted.plugin.as_ref(), Some(&run.repo.name));
+                .plugin_settings(hosted.plugin.as_ref(), Some(&run.project.id.0));
             said.extend(
                 hosted
                     .plugin
@@ -446,13 +525,12 @@ impl Host {
         .await
     }
 
-    /// Each plugin's data for the repository in `slot`.
-    pub(super) async fn registered_repo_data(
+    /// Each plugin's data for `project`.
+    pub(super) async fn registered_project_data(
         &self,
-        slot: &RepoSlot,
+        project: &heiko_ui_plugin::ProjectCtx,
     ) -> BTreeMap<String, PluginValue> {
-        hosted::repo_data(&self.hosted, &self.repo_ctx(slot), &self.host_cx())
-            .await
+        hosted::project_data(&self.hosted, project, &self.host_cx()).await
     }
 
     /// The model and effort the person's messages in the repository in
@@ -516,16 +594,16 @@ impl Host {
             }
             (Some(repo), Some(value)) => {
                 settings
-                    .repo_plugins
+                    .project_plugins
                     .entry(repo)
                     .or_default()
                     .insert(plugin, value);
             }
             (Some(repo), None) => {
-                if let Some(plugins) = settings.repo_plugins.get_mut(&repo) {
+                if let Some(plugins) = settings.project_plugins.get_mut(&repo) {
                     plugins.remove(&plugin);
                     if plugins.is_empty() {
-                        settings.repo_plugins.remove(&repo);
+                        settings.project_plugins.remove(&repo);
                     }
                 }
             }
@@ -576,10 +654,14 @@ impl Host {
 }
 
 /// Each plugin's part of the agents in one repository, in the
-/// registry's order, with its settings there ([`Host::registered`]).
+/// registry's order, with its settings in the repository's project
+/// ([`Host::registered`]).
 #[derive(Clone)]
 pub(super) struct Registered {
     hosted: Arc<Vec<(Hosted, PluginValue)>>,
+    /// The project the runs belong to, and the repository they start
+    /// in: their home.
+    project: heiko_ui_plugin::ProjectCtx,
     repo: RepoCtx,
     /// What the plugins provided as it was made (`HostHalf::provide`).
     provided: Services,
@@ -601,7 +683,8 @@ impl Registered {
         }
         RunCtx {
             kind,
-            repo: self.repo.clone(),
+            project: self.project.clone(),
+            repos: vec![self.repo.clone()],
             model: choice.model.clone(),
             effort: choice
                 .effort
@@ -719,11 +802,16 @@ pub(super) fn apply_push(
 /// The repository in `slot`, as plugins see it. A local repository
 /// (ADR 0043) is the person's folder, and heiko's directory for it, which
 /// holds its workspaces too, is under [`HostConfig::local_dir`].
-fn repo_ctx_of(config: &HostConfig, slot: &RepoSlot) -> RepoCtx {
+fn repo_ctx_of(
+    config: &HostConfig,
+    slot: &RepoSlot,
+    project: ProjectId,
+) -> RepoCtx {
     if let Some(local) = &slot.local {
         let dir = config.local_dir(&slot.id);
         return RepoCtx {
             id: slot.id.clone(),
+            project,
             name: slot.name.clone(),
             remote: slot.remote.clone(),
             folder: Some(local.folder.clone()),
@@ -734,16 +822,17 @@ fn repo_ctx_of(config: &HostConfig, slot: &RepoSlot) -> RepoCtx {
     }
     RepoCtx {
         id: slot.id.clone(),
+        project,
         name: slot.name.clone(),
         remote: slot.remote.clone(),
         folder: None,
         checkout: slot.path.clone(),
-        dir: slot.project_dir.clone(),
-        // The project's root once imported; until then, where it
+        dir: slot.checkout_dir.clone(),
+        // The checkout's root once imported; until then, where it
         // will be.
-        workspaces: match slot.project.ready() {
+        workspaces: match slot.checkout.ready() {
             Some(repository) => repository.root().to_owned(),
-            None => slot.project_dir.clone(),
+            None => slot.checkout_dir.clone(),
         },
     }
 }

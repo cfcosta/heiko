@@ -12,8 +12,8 @@ only through the registry.
 
 | Item                                    | What it is                                                                                                            |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `UiPlugin`                              | The UI half: its `State`, `Data`, `RepoData` and `Settings` types, and its `manifest`                                 |
-| `HostHalf`                              | The host half: `agent_plugins` per run, `catalog`, `data`, `repo_data`, `act`, `launcher`, `resume`, `setup_finished` |
+| `UiPlugin`                              | The UI half: its `State`, `Data`, `ProjectData` and `Settings` types, and its `manifest`                                 |
+| `HostHalf`                              | The host half: `agent_plugins` per run, `catalog`, `data`, `project_data`, `act`, `launcher`, `resume`, `setup_finished` |
 | `Fold`                                  | A plugin's state in a run, folded from its records with `apply`, live and from history                                |
 | `PluginHost`                            | What a plugin keeps on the host; any `Default` type is one                                                            |
 | `Manifest`, `Page`, `Point`             | Where the UI goes: pages, points a plugin declares, and contributions to points                                       |
@@ -64,7 +64,7 @@ pub struct CompactionUi;
 impl UiPlugin for CompactionUi {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -125,7 +125,7 @@ already has a host half.
 
 | Feature   | What it adds                                                                                 |
 | --------- | -------------------------------------------------------------------------------------------- |
-| `testing` | `heiko_ui_plugin::testing`: `FakeRun`, `run_ctx`, `fold` and `RepoValues`, to test a UI half |
+| `testing` | `heiko_ui_plugin::testing`: `FakeRun`, `run_ctx`, `fold` and `ProjectValues`, to test a UI half |
 
 Plugin crates turn it on in their dev-dependencies.
 

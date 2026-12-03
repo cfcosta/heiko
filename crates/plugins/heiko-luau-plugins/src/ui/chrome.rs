@@ -1,4 +1,4 @@
-//! App and repository chrome contributions drawn from active Luau plugins.
+//! App and project chrome contributions drawn from active Luau plugins.
 
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
@@ -17,8 +17,8 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use super::{
-    embed::{LUAU_APP, LUAU_REPO, embed_app, embed_as},
-    pages::{app_page_link, entry_link, repo_page_link},
+    embed::{LUAU_APP, LUAU_PROJECT, embed_app, embed_as},
+    pages::{app_page_link, entry_link, project_page_link},
 };
 use crate::{Act, Overview, Standing};
 
@@ -140,20 +140,20 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
     (!sections.is_empty()).then(|| Node::stack(sections))
 }
 
-/// The active plugins' entries under the repository `repo`, each opening
-/// its page there, with what it keeps of the repository: its `nav`'s
-/// `detail`, and its `badge` with a `tone`.
-pub(super) fn repo_nav_entries<'a>(
+/// The active plugins' entries under the project with the id `project`,
+/// each opening its page there, with what it keeps of the project: its
+/// `nav`'s `detail`, and its `badge` with a `tone`.
+pub(super) fn project_nav_entries<'a>(
     overview: &'a Overview,
-    kept: Option<&'a crate::RepoValues>,
-    repo: &'a str,
+    kept: Option<&'a crate::ProjectValues>,
+    project: &'a str,
 ) -> impl Iterator<Item = NavEntry> + 'a {
     overview
         .plugins
         .iter()
         .filter(|entry| matches!(entry.standing, Standing::Active))
         .filter_map(move |entry| {
-            let nav = entry.declaration.as_ref()?.repo_nav.as_ref()?;
+            let nav = entry.declaration.as_ref()?.project_nav.as_ref()?;
             let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
             let said = kept
                 .and_then(|values| values.0.get(&entry.name))
@@ -161,7 +161,7 @@ pub(super) fn repo_nav_entries<'a>(
             let mut item = NavEntry::new(
                 nav.label.clone(),
                 icon,
-                repo_page_link(&entry.name, &nav.page, repo),
+                project_page_link(&entry.name, &nav.page, project),
             );
             item.detail = said
                 .and_then(|nav| nav["detail"].as_str())
@@ -178,17 +178,17 @@ pub(super) fn repo_nav_entries<'a>(
         })
 }
 
-/// What the active plugins list on Home of a repository, of what each
-/// keeps of it: its `repo_data`'s `home`, `{ title, meta, rows }`, each
+/// What the active plugins list on Home of a project, of what each
+/// keeps of it: its `project_data`'s `home`, `{ title, meta, rows }`, each
 /// row `{ id, title, detail }` with what clicking it does: `write`, the
 /// words it puts in the new run's composer, or `action` and `args`, one
-/// of the plugin's actions carried out in the repository. A list with
+/// of the plugin's actions carried out in the project. A list with
 /// no rows is left out.
-/// The first active plugin's `composer` of a repository, from its
-/// `repo_data`: `{ placeholder, prompt }`, both text and neither empty.
+/// The first active plugin's `composer` of a project, from its
+/// `project_data`: `{ placeholder, prompt }`, both text and neither empty.
 pub(super) fn composer_hint(
     overview: &Overview,
-    kept: Option<&crate::RepoValues>,
+    kept: Option<&crate::ProjectValues>,
 ) -> Option<ComposerHint> {
     overview
         .plugins
@@ -212,7 +212,7 @@ pub(super) fn composer_hint(
 
 pub(super) fn home_lists<'a>(
     overview: &'a Overview,
-    kept: Option<&'a crate::RepoValues>,
+    kept: Option<&'a crate::ProjectValues>,
 ) -> impl Iterator<Item = HomeList> + 'a {
     overview
         .plugins
@@ -232,7 +232,7 @@ pub(super) fn home_lists<'a>(
                         }
                         (_, Value::String(action)) => HomeAction::Act {
                             action: format!(
-                                "{LUAU_REPO}{}/{action}",
+                                "{LUAU_PROJECT}{}/{action}",
                                 entry.name
                             ),
                             args: row["args"].clone(),
@@ -255,12 +255,12 @@ pub(super) fn home_lists<'a>(
         })
 }
 
-/// The active plugins' entries in `repo`'s menu: a link to the page its
-/// `repo_menu` names, then what its `app` keeps as `menu`, a tree of the
+/// The active plugins' entries in `project`'s menu: a link to the page its
+/// `project_menu` names, then what its `app` keeps as `menu`, a tree of the
 /// app's (ADR 0050, gap L).
-pub(super) fn repo_menu<'a>(
+pub(super) fn project_menu<'a>(
     overview: &'a Overview,
-    repo: &'a str,
+    project: &'a str,
 ) -> impl Iterator<Item = Node> + 'a {
     overview
         .plugins
@@ -270,7 +270,7 @@ pub(super) fn repo_menu<'a>(
             let link = entry
                 .declaration
                 .as_ref()
-                .and_then(|declaration| declaration.repo_menu.as_ref())
+                .and_then(|declaration| declaration.project_menu.as_ref())
                 .map(|menu| {
                     Node::row([
                         Node::Icon {
@@ -283,7 +283,11 @@ pub(super) fn repo_menu<'a>(
                         },
                         Node::Link {
                             label: menu.label.clone(),
-                            to: repo_page_link(&entry.name, &menu.page, repo),
+                            to: project_page_link(
+                                &entry.name,
+                                &menu.page,
+                                project,
+                            ),
                         },
                     ])
                 });
@@ -335,12 +339,14 @@ pub(super) fn app_repo_kinds<'a>(
         })
 }
 
-/// Trailing node or sub-line for `repo` in its kind's sidebar section, from
-/// the first active plugin whose `app.kind_rows[repo][field]` sets it
-/// (`field` is `"end"` for `KIND_ROW_END` or `"line"` for `KIND_ROW_LINE`).
+/// Trailing node or sub-line for the repository whose project is
+/// `project` in its kind's sidebar section, from the first active plugin
+/// whose `app.kind_rows[project][field]` sets it (`field` is `"end"` for
+/// `KIND_ROW_END` or `"line"` for `KIND_ROW_LINE`): each of heiko's own
+/// repositories of a kind is a project of one, keyed by its id.
 pub(super) fn app_kind_row(
     overview: &Overview,
-    repo: &str,
+    project: &str,
     field: &str,
 ) -> Option<Node> {
     overview
@@ -353,7 +359,7 @@ pub(super) fn app_kind_row(
                 .as_ref()?
                 .value
                 .get("kind_rows")?
-                .get(repo)?
+                .get(project)?
                 .get(field)
                 .filter(|v| !v.is_null())?;
             Some(embed_app(piece, &entry.name))
@@ -387,11 +393,12 @@ pub(super) fn app_waiting(
     (!groups.is_empty()).then_some(heiko_ui_plugin::Waiting { groups })
 }
 
-/// App-backed run status badge for `repo`, from active plugins'
-/// `app.run_status[repo]` (`{ name?, state, tone? }`, ADR 0071).
+/// App-backed run status badge for a run of the project with the id
+/// `project`, from active plugins' `app.run_status[project]`
+/// (`{ name?, state, tone? }`, ADR 0071).
 pub(super) fn app_run_status<'a>(
     overview: &'a Overview,
-    repo: &'a str,
+    project: &'a str,
 ) -> impl Iterator<Item = heiko_ui_plugin::PluginStatus> + 'a {
     overview
         .plugins
@@ -403,7 +410,7 @@ pub(super) fn app_run_status<'a>(
                 .as_ref()?
                 .value
                 .get("run_status")?
-                .get(repo)
+                .get(project)
                 .filter(|v| !v.is_null())?;
             let state = status.get("state")?.as_str()?.to_owned();
             let name = status

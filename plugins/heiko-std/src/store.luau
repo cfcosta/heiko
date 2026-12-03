@@ -1,4 +1,4 @@
--- `heiko.store`: the plugin's store in the repository, awaited (ADR
+-- `heiko.store`: the plugin's store in the project, awaited (ADR
 -- 0056). A read waits for its answer; a write is given, and lands when
 -- the step ends, before the next read. Only a hook may call these, in a
 -- plugin whose `uses` has `store`.
@@ -129,7 +129,7 @@ local function awaited(commands)
 	end
 
 	-- Atomically adds `by` (default 1) to `key` (default `"rev"`, the count a
-	-- repository's pages and sidebar entry draw again on), returning the new
+	-- project's pages and sidebar entry draw again on), returning the new
 	-- value.
 	function store.bump(key, by)
 		key = key or "rev"
@@ -147,10 +147,11 @@ end
 local store = awaited(heiko.cmd.store)
 heiko.store = store
 
--- The same calls on the plugin's store in the repository `repo`: for a
--- job, which is in no repository, in a plugin whose `uses` has `chats`.
-function store.of(repo)
-	return awaited(heiko.cmd.stores(repo))
+-- The same calls on the plugin's store in the project with the id
+-- `project`: for a job, which is in no project, in a plugin whose `uses`
+-- has `chats`.
+function store.of(project)
+	return awaited(heiko.cmd.stores(project))
 end
 
 end

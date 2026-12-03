@@ -11,7 +11,7 @@
 use heiko_luau_plugins::Standing;
 use heiko_luau_plugins_host::{packages, registry::Registry, scaffold};
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, JjRepository, JjVcs, Project};
+use heiko_vcs_host::{Identity, JjRepository, JjVcs, Checkout};
 
 #[test]
 fn an_installed_package_is_a_version_on_trunk() {
@@ -27,12 +27,12 @@ fn an_installed_package_is_a_version_on_trunk() {
     let root = data.join(heiko_luau_plugins::repository::ROOT);
     assert_eq!(installed.repository, root);
 
-    let project =
-        block_on_io(Project::open(root.clone(), Identity::default())).unwrap();
-    let trunk = project.blocking().trunk().unwrap();
+    let checkout =
+        block_on_io(Checkout::open(root.clone(), Identity::default())).unwrap();
+    let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(trunk, installed.commit);
     // The repository's first files, then the package.
-    let files: Vec<String> = project
+    let files: Vec<String> = checkout
         .blocking()
         .files_under(&trunk, "")
         .unwrap()
@@ -51,7 +51,7 @@ fn an_installed_package_is_a_version_on_trunk() {
 
     // It reaches nothing past its state, so it is active by itself.
     let registry = Registry::at(root, home.path().join("allowed.json"), || {});
-    let repo = JjRepository::new(project.clone(), Identity::default());
+    let repo = JjRepository::new(checkout.clone(), Identity::default());
     block_on_io(registry.reload(&repo, &trunk));
     let overview = block_on_io(registry.overview());
     let greeter = overview
@@ -69,5 +69,5 @@ fn an_installed_package_is_a_version_on_trunk() {
     let error =
         block_on_io(packages::install(&folder, &data, &vcs)).unwrap_err();
     assert!(error.contains("its tests fail"), "{error}");
-    assert_eq!(project.blocking().trunk().unwrap(), trunk);
+    assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
 }

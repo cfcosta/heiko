@@ -47,7 +47,7 @@ use heiko_vcs_host::{
     Identity,
     JjEnv,
     Layout,
-    ProjectRepo,
+    CheckoutRepo,
     Vcs,
     VcsError,
     local::{self, Found, Kind, State, Step},
@@ -575,7 +575,7 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
         .filter(|_| found.kind == Kind::Jj)
         .map(|jj| persons_jj(jj, &person, &folder));
     let layout = layout(base.path(), &folder);
-    let project = ProjectRepo::setup_local(
+    let checkout = CheckoutRepo::setup_local(
         &found,
         layout.clone(),
         person.identity(),
@@ -645,7 +645,7 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
         assert_eq!(persons_jj(jj, &person, &folder), jj_before);
     }
     let state = State::read(&folder).unwrap().unwrap();
-    assert_eq!(state.main_workspace, project.main_workspace());
+    assert_eq!(state.main_workspace, checkout.main_workspace());
     assert_eq!(state.main_workspace, "heiko-main");
     assert_eq!(
         Some(state.runs_dir.as_str()),
@@ -670,7 +670,7 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
     } else if state.trunk.is_none() {
         assert_eq!(found.branch, None);
     }
-    let opened = ProjectRepo::open_local(layout, person.identity()).unwrap();
+    let opened = CheckoutRepo::open_local(layout, person.identity()).unwrap();
     assert_eq!(opened.main_workspace(), "heiko-main");
     // Trunk is the branch chosen, wherever its bookmark is.
     if let Some(trunk) = &state.trunk
@@ -828,7 +828,7 @@ fn failed_setup_leaves_the_folder(
     }
     let before = everything(base.path());
     let mut announced = Vec::new();
-    let made = ProjectRepo::setup_local(
+    let made = CheckoutRepo::setup_local(
         &found,
         layout.clone(),
         person.identity(),
@@ -886,7 +886,7 @@ fn failed_setup_leaves_the_folder(
     // Nothing is left that would stop a setup again.
     if matches!(cut, Cut::Before(_)) {
         let found = self::found(&person, &folder);
-        ProjectRepo::setup_local(&found, layout, person.identity(), &mut go_on)
+        CheckoutRepo::setup_local(&found, layout, person.identity(), &mut go_on)
             .unwrap();
     }
 }
@@ -910,7 +910,7 @@ fn a_setup_cut_off_by_a_crash_is_cleared_by_the_next(tc: TestCase) {
     let layout = layout(base.path(), &folder);
     let crashed =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ProjectRepo::setup_local(
+            CheckoutRepo::setup_local(
                 &first,
                 layout.clone(),
                 person.identity(),
@@ -928,7 +928,7 @@ fn a_setup_cut_off_by_a_crash_is_cleared_by_the_next(tc: TestCase) {
     }
     let again = found(&person, &folder);
     assert_eq!(again, first);
-    ProjectRepo::setup_local(&again, layout, person.identity(), &mut go_on)
+    CheckoutRepo::setup_local(&again, layout, person.identity(), &mut go_on)
         .unwrap();
     assert!(!local::unfinished(&folder));
     assert_eq!(git_view(&person, &folder), before);
@@ -959,7 +959,7 @@ fn a_setup_cut_off_inside_making_its_jj_is_cleared_by_the_next(tc: TestCase) {
     let again = found(&person, &folder);
     assert_eq!(again, first);
     let layout = layout(base.path(), &folder);
-    ProjectRepo::setup_local(&again, layout, person.identity(), &mut go_on)
+    CheckoutRepo::setup_local(&again, layout, person.identity(), &mut go_on)
         .unwrap();
     assert!(!local::unfinished(&folder));
     assert_eq!(git_view(&person, &folder), before);
@@ -987,7 +987,7 @@ fn crash_then_recover(
     let before = everything(base.path());
     let crashed =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ProjectRepo::setup_local(
+            CheckoutRepo::setup_local(
                 &first,
                 layout.clone(),
                 person.identity(),
@@ -1005,7 +1005,7 @@ fn crash_then_recover(
     cut(&layout);
     let again = found(&person, &folder);
     assert_eq!(again.kind, first.kind);
-    let stopped = ProjectRepo::setup_local(
+    let stopped = CheckoutRepo::setup_local(
         &again,
         layout.clone(),
         person.identity(),
@@ -1031,7 +1031,7 @@ fn crash_then_recover(
         assert!(stores(path), "{} was added", path.display());
     }
     let found = self::found(&person, &folder);
-    ProjectRepo::setup_local(&found, layout, person.identity(), &mut go_on)
+    CheckoutRepo::setup_local(&found, layout, person.identity(), &mut go_on)
         .unwrap();
 }
 
@@ -1200,7 +1200,7 @@ fn trunk_is_chosen_as_the_repository_is_set_up() {
         let folder = build(&person, base.path(), &world, None);
         let found = found(&person, &folder);
         let layout = layout(base.path(), &folder);
-        ProjectRepo::setup_local(
+        CheckoutRepo::setup_local(
             &found,
             layout.clone(),
             person.identity(),
@@ -1210,7 +1210,7 @@ fn trunk_is_chosen_as_the_repository_is_set_up() {
         let state = State::read(&folder).unwrap().unwrap();
         assert_eq!(state.trunk.as_deref(), Some(trunk));
         let opened =
-            ProjectRepo::open_local(layout, person.identity()).unwrap();
+            CheckoutRepo::open_local(layout, person.identity()).unwrap();
         assert_eq!(opened.trunk_name().unwrap(), trunk);
         let at = person.git(&folder, &["rev-parse", trunk]);
         assert_eq!(opened.trunk().unwrap(), at);
@@ -1230,7 +1230,7 @@ fn matches_jj_git_init_colocate(world: &World) {
     let copied = base.path().join("copy");
     copy(&folder, &copied);
     let found = found(&person, &folder);
-    ProjectRepo::setup_local(
+    CheckoutRepo::setup_local(
         &found,
         layout(base.path(), &folder),
         person.identity(),
@@ -1291,14 +1291,14 @@ impl Machine {
         person.git(&folder, &["commit", "--quiet", "-m", "first"]);
         let found = found(&person, &folder);
         let layout = layout(base.path(), &folder);
-        let project = ProjectRepo::setup_local(
+        let checkout = CheckoutRepo::setup_local(
             &found,
             layout.clone(),
             person.identity(),
             &mut go_on,
         )
         .unwrap();
-        let vcs = block_on_io(Vcs::open(project.main_dir(), person.identity()))
+        let vcs = block_on_io(Vcs::open(checkout.main_dir(), person.identity()))
             .unwrap();
         Self {
             jj: jj_cli::matching_jj(),

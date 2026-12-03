@@ -1,5 +1,5 @@
 //! A plugin's actions in a repository page's header
-//! (`points::REPO_ACTIONS`): drawn beside New run, each for the
+//! (`points::PROJECT_ACTIONS`): drawn beside New run, each for the
 //! repository the page is about, and doing what the plugin says when
 //! clicked.
 
@@ -30,7 +30,7 @@ struct Tidy;
 impl UiPlugin for Tidy {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -42,7 +42,7 @@ impl UiPlugin for Tidy {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute(points::REPO_ACTIONS, action)
+        Manifest::new().contribute(points::PROJECT_ACTIONS, action)
     }
 
     /// Tidy asks the host to tidy the repository the page is about.
@@ -58,11 +58,11 @@ impl UiPlugin for Tidy {
     }
 }
 
-fn action(at: &points::AtRepo, _: &mut ViewCx<'_, Tidy>) -> Option<Node> {
+fn action(at: &points::AtProject, _: &mut ViewCx<'_, Tidy>) -> Option<Node> {
     Some(Node::Button {
         label: "Tidy".into(),
         action: "tidy".into(),
-        args: serde_json::json!({ "tidy": at.repo }),
+        args: serde_json::json!({ "tidy": at.project }),
         kind: Kind::Secondary,
         icon: None,
         size: Default::default(),
@@ -86,7 +86,7 @@ fn a_plugin_s_action_is_drawn_on_the_repository_page_and_does_its_work(
     let window = cx.add_window(|window, cx| {
         let catalog = Catalog {
             repos: vec![Repo::new(REPO, "~/heiko-agent")],
-            open_repos: vec![REPO.into()],
+            open_projects: vec![REPO.into()],
             ..Default::default()
         };
         Workspace::new("heiko", Vec::new(), catalog, window, cx)
@@ -105,7 +105,7 @@ fn a_plugin_s_action_is_drawn_on_the_repository_page_and_does_its_work(
     assert!(cx.debug_bounds("button:Tidy").is_none(), "not on Home");
 
     workspace
-        .update(&mut cx, |ws, cx| ws.navigate(Route::Repo(REPO.into()), cx));
+        .update(&mut cx, |ws, cx| ws.navigate(Route::Repositories, cx));
     cx.run_until_parked();
     let action = cx.debug_bounds("button:Tidy").expect("in the header");
     cx.simulate_click(action.center(), Modifiers::none());

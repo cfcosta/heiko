@@ -1,6 +1,6 @@
 {
   "name": "heiko-issues",
-  "description": "Persistent project issues a repository keeps across chats, like beads.",
+  "description": "Persistent issues a project keeps across chats, like beads.",
   "uses": {
     "tools": [],
     "decide": false,
@@ -391,7 +391,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "repo_data": true,
+    "project_data": true,
     "recover": true,
     "run_end": true,
     "view": true,
@@ -424,7 +424,7 @@
   "commands": [],
   "jobs": [],
   "pages": ["board"],
-  "repo_nav": {
+  "project_nav": {
     "label": "Issues",
     "page": "board",
     "icon": "list"

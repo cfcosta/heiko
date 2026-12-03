@@ -5,14 +5,14 @@
 //! direnv, as it would in the person's shell. The first time a run
 //! starts in such a repository, the person says whether heiko loads it
 //! (in the composer's place); the answer is kept per repository and
-//! changes on the repository's menu. Once allowed, each workspace's
+//! changes on its project's menu. Once allowed, each workspace's
 //! environment loads in the background, and `exec_command`'s commands and the
 //! repository's MCP servers start through `direnv exec <workspace>`.
 //!
 //! - [`Record`]: what the plugin publishes about a run's workspace,
 //!   folded by its UI.
 //! - [`ui`]: the question, the loading and failure cards, and the
-//!   repository menu's toggle.
+//!   project menu's toggles.
 //! - `host` (feature `host`): direnv, heiko's direnv configuration, the
 //!   loads, and the launcher commands start through.
 
@@ -67,11 +67,12 @@ pub struct Settings {
     pub repos: BTreeMap<String, bool>,
 }
 
-/// What the host knows of a repository, for its menu.
+/// What the host knows of a project, for its menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepoData {
-    /// Its main workspace has an `.envrc`.
-    pub envrc: bool,
+pub struct ProjectData {
+    /// Its repositories whose main workspace has an `.envrc`, by name,
+    /// in the project's order: each loads or not on its own.
+    pub envrc: Vec<String>,
     /// direnv is on heiko's `PATH`.
     pub direnv: bool,
 }

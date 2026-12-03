@@ -1,5 +1,5 @@
 //! A Luau plugin's own store (ADR 0048, the first seam): keys and JSON
-//! values, one SQLite database per plugin and repository, kept by the
+//! values, one SQLite database per plugin and project, kept by the
 //! host, apart from heiko's store. Luau sees it as `ctx.store`, never a
 //! file or SQL.
 //!
@@ -44,8 +44,8 @@ pub const MAX_LIST_ROWS: usize = 10_000;
 /// Maximum open SQLite KV pools cached in [`Stores`].
 const MAX_OPEN_STORES: usize = 128;
 
-/// Maximum bytes in a repository store name.
-const MAX_REPO_NAME_BYTES: usize = 128;
+/// Maximum bytes in a project id a store is named by.
+const MAX_PROJECT_ID_BYTES: usize = 128;
 
 /// Lets a number of writes through, then fails every one after: as if
 /// heiko died there. For the crash model.
@@ -89,7 +89,7 @@ impl Fuse {
 /// Hears that a store changed: what draws from it draws again.
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
-/// One plugin's store in one repository.
+/// One plugin's store in one project.
 pub struct Kv {
     pool: SqlitePool,
     /// Hooks take turns.
@@ -329,20 +329,20 @@ impl Session {
     }
 }
 
-/// The name of a plugin's store of the whole app, not of a repository:
+/// The name of a plugin's store of the whole app, not of a project:
 /// what its `app`, its jobs and its page of the app keep (ADR 0050, gap
-/// H). No repository's name starts with a dot.
+/// H). No project's id starts with a dot.
 pub const APP: &str = ".app";
 
 type StoreCell = Arc<tokio::sync::OnceCell<Arc<Kv>>>;
 
 /// Every Luau plugin's stores, opened as they are first asked for: in
-/// `dir`, `<plugin>/<repo>.db`, or in memory.
+/// `dir`, `<plugin>/<project id>.db`, or in memory.
 #[derive(Default)]
 pub struct Stores {
     dir: Option<PathBuf>,
     open: RwLock<HashMap<(String, String), StoreCell>>,
-    /// By plugin, the repositories its folder held when first looked at:
+    /// By plugin, the projects its folder held when first looked at:
     /// what it gets since is opened here, so a job that asks each second
     /// reads the folder once.
     on_disk: RwLock<HashMap<String, Vec<String>>>,
@@ -384,21 +384,22 @@ impl Stores {
         self
     }
 
-    /// `plugin`'s store in the repository `repo`.
+    /// `plugin`'s store in the project with the id `project`: its own
+    /// database, which holds no other project's keys.
     pub async fn of(
         &self,
         plugin: &str,
-        repo: &str,
+        project: &str,
     ) -> Result<Arc<Kv>, String> {
-        if repo.is_empty()
-            || repo.len() > MAX_REPO_NAME_BYTES
-            || repo.bytes().any(|b| b == 0)
+        if project.is_empty()
+            || project.len() > MAX_PROJECT_ID_BYTES
+            || project.bytes().any(|b| b == 0)
         {
             return Err(format!(
-                "`{repo}` is not a valid repository store name"
+                "`{project}` is not a valid project id for a store"
             ));
         }
-        let key = (plugin.to_owned(), repo.to_owned());
+        let key = (plugin.to_owned(), project.to_owned());
         let existing = {
             let open = self.open.read().expect("not poisoned");
             open.get(&key).cloned()
@@ -444,8 +445,9 @@ impl Stores {
                 let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
                 let kv = match &self.dir {
                     Some(dir) => {
-                        let file =
-                            dir.join(plugin).join(format!("{}.db", safe(repo)));
+                        let file = dir
+                            .join(plugin)
+                            .join(format!("{}.db", safe(project)));
                         Kv::open(&file, fuse).await?
                     }
                     None => Kv::memory(fuse).await?,
@@ -468,23 +470,23 @@ impl Stores {
         result
     }
 
-    /// The repositories `plugin` keeps a store in: on disk, and opened;
-    /// its store of the app ([`APP`]) is no repository's.
+    /// The ids of the projects `plugin` keeps a store in: on disk, and
+    /// opened; its store of the app ([`APP`]) is no project's.
     /// The folder is read the first time; stores made since are opened.
-    pub async fn repos_of(&self, plugin: &str) -> Vec<String> {
-        let mut repos: Vec<String> = self
+    pub async fn projects_of(&self, plugin: &str) -> Vec<String> {
+        let mut projects: Vec<String> = self
             .open
             .read()
             .expect("not poisoned")
             .keys()
             .filter(|(of, _)| of == plugin)
-            .map(|(_, repo)| repo.clone())
+            .map(|(_, project)| project.clone())
             .collect();
-        let disk_repos = {
+        let disk_projects = {
             let on_disk = self.on_disk.read().expect("not poisoned");
             on_disk.get(plugin).cloned()
         };
-        let disk_repos = match disk_repos {
+        let disk_projects = match disk_projects {
             Some(found) => found,
             None => {
                 let mut found = Vec::new();
@@ -495,10 +497,10 @@ impl Stores {
                     while let Ok(Some(file)) = files.next_entry().await {
                         let name =
                             file.file_name().to_string_lossy().into_owned();
-                        if let Some(repo) =
+                        if let Some(project) =
                             name.strip_suffix(".db").and_then(unsafe_name)
                         {
-                            found.push(repo);
+                            found.push(project);
                         }
                     }
                 }
@@ -510,14 +512,14 @@ impl Stores {
                     .clone()
             }
         };
-        for repo in disk_repos {
-            if !repos.contains(&repo) {
-                repos.push(repo);
+        for project in disk_projects {
+            if !projects.contains(&project) {
+                projects.push(project);
             }
         }
-        repos.retain(|repo| repo != APP);
-        repos.sort();
-        repos
+        projects.retain(|project| project != APP);
+        projects.sort();
+        projects
     }
 
     /// Forgets the stores opened, as a new process would.
@@ -527,7 +529,7 @@ impl Stores {
     }
 }
 
-/// The repository a file's name `safe` stands for: [`safe`] read back.
+/// The project id a file's name `safe` stands for: [`safe`] read back.
 fn unsafe_name(safe: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let mut rest = safe.bytes();
@@ -544,10 +546,10 @@ fn unsafe_name(safe: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// `repo` as a file's name: what is not a letter, a digit, `-`, `_` or
-/// `.` written as `%xx`.
-fn safe(repo: &str) -> String {
-    repo.bytes()
+/// The project id `project` as a file's name: what is not a letter, a
+/// digit, `-`, `_` or `.` written as `%xx`.
+fn safe(project: &str) -> String {
+    project.bytes()
         .map(|byte| match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
                 (byte as char).to_string()
@@ -569,13 +571,13 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn store_enforces_key_value_repo_and_pool_limits() {
+    async fn store_enforces_key_value_project_id_and_pool_limits() {
         let stores = Stores::memory();
         assert!(stores.of("p", "").await.is_err());
         assert!(stores.of("p", "bad\0name").await.is_err());
         assert!(
             stores
-                .of("p", &"a".repeat(MAX_REPO_NAME_BYTES + 1))
+                .of("p", &"a".repeat(MAX_PROJECT_ID_BYTES + 1))
                 .await
                 .is_err()
         );

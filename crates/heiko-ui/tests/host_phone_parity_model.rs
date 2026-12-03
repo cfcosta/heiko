@@ -17,6 +17,16 @@
 //! - Multi-step `PluginCall` -> sync `Called` + async `PluginReply`
 //!   `Called`, host broadcast non-echo (`CloseRun`/`PreviewLanding`),
 //!   `HostUpdate::Dropped` non-hijack, and `PreparePullRequest` failure.
+//! - Projects (ADR 0075): the world is several projects of one to three
+//!   repositories each, with runs across them. The person hides a
+//!   project, renames one or removes a repository from one, on the
+//!   computer or on a phone, connected or not; the host lists a new
+//!   repository in a project, moves one to another project and starts
+//!   runs anywhere. On every device, at every step, every repository is
+//!   in exactly one project and a project's runs are those of its
+//!   repositories; a hidden project's runs leave the sidebar and search
+//!   and stay in History; and once everything arrived the phones'
+//!   catalogs are the computer's.
 
 #![allow(
     clippy::disallowed_methods,
@@ -30,7 +40,11 @@ use std::{
 };
 
 use gpui::{Context, Entity, TestAppContext, VisualTestContext, px, size};
-use hegel::{HealthCheck, TestCase, generators as gs};
+use hegel::{
+    HealthCheck,
+    TestCase,
+    generators::{self as gs, Generator as _},
+};
 use heiko_agent::{
     event::RunEvent,
     plugin::Trigger,
@@ -68,6 +82,13 @@ use heiko_ui_remote::{
 };
 use serde_json::{Value, json};
 
+use crate::common::projects::{
+    self,
+    World,
+    assert_one_project_each,
+    assert_projects_hold,
+};
+
 const REPO: &str = "app";
 const MAIN: &str = "main-run";
 const FORK: &str = "fork-run";
@@ -85,9 +106,8 @@ fn fork_id() -> RunId {
 fn base_catalog() -> Catalog {
     Catalog {
         repos: vec![Repo {
-            name: REPO.into(),
             main: Some(main_id()),
-            ..Default::default()
+            ..Repo::new(REPO, "")
         }],
         ..Default::default()
     }
@@ -266,7 +286,14 @@ struct HostPhoneParity {
 }
 
 impl HostPhoneParity {
+    /// One project of one repository, with its main chat and a fork.
     fn new() -> Self {
+        Self::in_world(None)
+    }
+
+    /// The same, with `world`'s projects, repositories and runs after
+    /// it.
+    fn in_world(world: Option<World>) -> Self {
         heiko::install();
         let mut app = TestAppContext::single();
         app.update(heiko_ui_remote::init);
@@ -281,14 +308,16 @@ impl HostPhoneParity {
                 from: main_id(),
                 turn: 0,
             });
+        let (catalog, runs) = (base_catalog(), vec![main_run, fork_run]);
+        let (catalog, runs) = match world {
+            Some(world) => {
+                let world = world.after(catalog, runs);
+                (world.catalog, world.runs)
+            }
+            None => (catalog, runs),
+        };
         let comp_win = app.add_window(|window, cx| {
-            Workspace::new(
-                "heiko",
-                vec![main_run, fork_run],
-                base_catalog(),
-                window,
-                cx,
-            )
+            Workspace::new("heiko", runs, catalog, window, cx)
         });
         let comp_ws = comp_win.root(&mut app).unwrap();
         let mut comp_cx = VisualTestContext::from_window(comp_win.into(), &app);
@@ -508,9 +537,44 @@ impl HostPhoneParity {
                 });
                 self.refresh_computer_views();
             }
+            // What the host does with a project request: the hiding
+            // joins what every interface shares, the list changes, and
+            // a new catalog goes out.
+            WorkspaceEvent::HideProject { project, class_a } => {
+                if let Some(delta) = class_a.and_then(|s| s.delta) {
+                    self.computer.update(|ws, cx| {
+                        ws.apply(HostUpdate::ClassADelta(delta), cx)
+                    });
+                }
+                self.host_lists(|catalog| {
+                    projects::host::hide(catalog, &project)
+                });
+            }
+            WorkspaceEvent::RenameProject { project, name } => {
+                self.host_lists(|catalog| {
+                    projects::host::rename(catalog, &project, &name)
+                });
+            }
+            WorkspaceEvent::RemoveRepo { repo } => {
+                self.host_lists(|catalog| {
+                    projects::host::remove_repo(catalog, &repo);
+                });
+            }
             _ => {}
         }
         true
+    }
+
+    /// The host changes its list with `change` and sends the catalog it
+    /// has then, changed or not, as the real one does.
+    fn host_lists(&mut self, change: impl FnOnce(&mut Catalog)) {
+        self.computer.update(|ws, cx| {
+            let mut catalog = ws.catalog().clone();
+            change(&mut catalog);
+            ws.apply(HostUpdate::catalog(catalog), cx);
+        });
+        self.computer.cx.run_until_parked();
+        self.refresh_computer_views();
     }
 
     fn quiesce(&mut self) {
@@ -599,6 +663,10 @@ impl HostPhoneParity {
     }
 
     fn assert_full_parity(&mut self) {
+        self.computer.read(assert_projects_hold);
+        for phone in &self.phones {
+            phone.read(assert_projects_hold);
+        }
         let mut expected = self.computer.synced();
         expected.strip_for_phones();
         let host_run =
@@ -1080,17 +1148,26 @@ impl HostPhoneParity {
                 });
             }
             1 => {
-                let mut repo = Repo {
-                    name: REPO.into(),
-                    main: Some(main_id()),
-                    ..Default::default()
-                };
-                repo.plugins.insert(
+                // The repository where it is now, and its project.
+                let (repo, mut project) = self.computer.read(|ws| {
+                    let catalog = ws.catalog();
+                    let repo = catalog.repo(REPO).expect("listed").clone();
+                    let project = catalog.project(&repo.project).cloned();
+                    (repo, project.expect("its project is listed"))
+                });
+                project.plugins.insert(
                     "heiko-chatgpt".into(),
                     PluginValue::from_json(json!({ "secret": SECRET_MARKER })),
                 );
                 self.computer.update(|ws, cx| {
-                    ws.apply(HostUpdate::Repo { repo, main: None }, cx)
+                    ws.apply(
+                        HostUpdate::Repo {
+                            project,
+                            repo,
+                            main: None,
+                        },
+                        cx,
+                    )
                 });
             }
             _ => {
@@ -1109,6 +1186,138 @@ impl HostPhoneParity {
                 });
             }
         }
+        self.refresh_computer_views();
+    }
+
+    /// The person hides a project, gives one another name, or removes a
+    /// repository from one: on the computer, or on a phone, connected or
+    /// not, whose request the host takes when it arrives.
+    #[rule(weight = 3)]
+    fn person_changes_a_project(&mut self, tc: TestCase) {
+        self.seq += 1;
+        let phone = tc
+            .draw(gs::weighted_booleans(0.6))
+            .then(|| tc.draw(gs::integers::<usize>().max_value(PHONES - 1)));
+        let catalog = match phone {
+            Some(idx) => self.phones[idx].read(|ws| ws.catalog().clone()),
+            None => self.computer.read(|ws| ws.catalog().clone()),
+        };
+        let name = format!("named {}", self.seq);
+        // What the device does, and what the host makes of the
+        // computer's own request.
+        type Change = Box<dyn Fn(&mut Catalog)>;
+        type Act = Box<dyn FnOnce(&mut Workspace, &mut Context<Workspace>)>;
+        let (act, host): (Act, Change) = match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => {
+                // Another project stays listed, as the sidebar asks.
+                tc.assume(catalog.listed_projects().count() > 1);
+                let id = projects::pick_listed(&tc, &catalog, None).unwrap();
+                tc.event("a project is hidden");
+                let hidden = id.clone();
+                (
+                    Box::new(move |ws, cx| ws.remove_project(&id, cx)),
+                    Box::new(move |catalog| {
+                        projects::host::hide(catalog, &hidden)
+                    }),
+                )
+            }
+            1 => {
+                let Some(id) = projects::pick_listed(&tc, &catalog, None)
+                else {
+                    tc.reject()
+                };
+                let (renamed, to) = (id.clone(), name.clone());
+                (
+                    Box::new(move |ws, cx| ws.rename_project(&id, &name, cx)),
+                    Box::new(move |catalog| {
+                        projects::host::rename(catalog, &renamed, &to)
+                    }),
+                )
+            }
+            _ => {
+                let Some(repo) = projects::pick_repo(&tc, &catalog) else {
+                    tc.reject()
+                };
+                tc.event("a repository is removed");
+                let removed = repo.clone();
+                (
+                    Box::new(move |ws, cx| ws.remove_repo(&repo, cx)),
+                    Box::new(move |catalog| {
+                        projects::host::remove_repo(catalog, &removed);
+                    }),
+                )
+            }
+        };
+        match phone {
+            Some(idx) => {
+                self.phones[idx].update(act);
+                self.phones[idx].cx.run_until_parked();
+            }
+            None => {
+                self.computer.update(act);
+                self.computer.cx.run_until_parked();
+                self.host_lists(host);
+            }
+        }
+    }
+
+    /// The host lists a new repository in a project, moves a repository
+    /// to another project, or starts a run in one of them: each a new
+    /// catalog, or a run that names where it is.
+    #[rule(weight = 3)]
+    fn host_changes_projects(&mut self, tc: TestCase) {
+        self.seq += 1;
+        let seq = self.seq;
+        let mut catalog = self.computer.read(|ws| ws.catalog().clone());
+        let projects: Vec<heiko_ui_plugin::ProjectId> =
+            catalog.projects.iter().map(|p| p.id.clone()).collect();
+        let to = tc.draw(gs::sampled_from(projects).print_as_debug());
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => {
+                tc.event("the host adds a repository");
+                let name = format!("added-{seq}");
+                let (repo, main) =
+                    projects::host::add_repo(&mut catalog, &to, &name);
+                let project = catalog.project(&to).unwrap().clone();
+                self.computer.update(|ws, cx| {
+                    ws.apply(
+                        HostUpdate::Repo {
+                            project,
+                            repo,
+                            main: Some(Box::new(main)),
+                        },
+                        cx,
+                    );
+                });
+            }
+            1 => {
+                let Some(repo) = projects::pick_repo(&tc, &catalog) else {
+                    tc.reject()
+                };
+                if projects::host::move_repo(&mut catalog, &repo, &to) {
+                    tc.event("the host moves a repository");
+                }
+                self.computer.update(|ws, cx| {
+                    ws.apply(HostUpdate::catalog(catalog), cx)
+                });
+            }
+            _ => {
+                let repos = catalog.repos_of(&to);
+                tc.assume(!repos.is_empty());
+                let n =
+                    tc.draw(gs::integers::<usize>().max_value(repos.len() - 1));
+                let run = projects::run_in(
+                    &format!("started-{seq}"),
+                    &format!("started {seq}"),
+                    to.as_str(),
+                    &repos[n].name,
+                );
+                self.computer.update(|ws, cx| {
+                    ws.apply(HostUpdate::Run(Box::new(run)), cx)
+                });
+            }
+        }
+        self.computer.cx.run_until_parked();
         self.refresh_computer_views();
     }
 
@@ -1278,6 +1487,18 @@ impl HostPhoneParity {
         }
     }
 
+    /// Every step, on every device, whatever has arrived: every
+    /// repository is in exactly one project, a project's runs are those
+    /// of its repositories, and what is hidden is History's alone.
+    #[invariant(always_run)]
+    fn projects_hold_on_every_device(&self, _tc: TestCase) {
+        self.computer.read(|ws| assert_one_project_each(ws.catalog()));
+        self.computer.read(assert_projects_hold);
+        for phone in &self.phones {
+            phone.read(assert_projects_hold);
+        }
+    }
+
     /// Every step: phones must never echo host broadcasts (`CloseRun` /
     /// `PreviewLanding`), never hold computer-only secrets, and keep
     /// `compact()`/`screen_width()` consistent with zoom.
@@ -1316,7 +1537,8 @@ impl HostPhoneParity {
     suppress_health_check = [HealthCheck::TooSlow]
 )]
 fn host_and_pluginless_phones_stay_in_parity(tc: TestCase) {
-    hegel::stateful::machine(HostPhoneParity::new())
+    let world = projects::world(&tc, 3, 2);
+    hegel::stateful::machine(HostPhoneParity::in_world(Some(world)))
         .steps(35)
         .run(tc);
 }
@@ -1327,7 +1549,8 @@ fn host_and_pluginless_phones_stay_in_parity(tc: TestCase) {
     suppress_health_check = [HealthCheck::TooSlow]
 )]
 fn host_and_pluginless_phones_stay_in_parity_deep(tc: TestCase) {
-    hegel::stateful::machine(HostPhoneParity::new())
+    let world = projects::world(&tc, 3, 2);
+    hegel::stateful::machine(HostPhoneParity::in_world(Some(world)))
         .steps(60)
         .run(tc);
 }
@@ -1347,8 +1570,8 @@ fn incremental_merkle_sync_converges_host_and_phone_root_hashes() {
     // Add several extra runs so we can prove unchanged runs are NOT fetched.
     for n in 0..8 {
         let id = RunId(format!("stable-run-{n}").into());
-        let mut run = RunView::new(id, format!("Run {n}"), "coder", "gpt-6");
-        run.repo = REPO.into();
+        let mut run = RunView::new(id, format!("Run {n}"), "coder", "gpt-6")
+            .in_repo(REPO);
         run.items.push(Item::Text(format!("initial-{n}")));
         parity.computer.update(|ws, cx| {
             ws.apply(HostUpdate::Run(Box::new(run)), cx);

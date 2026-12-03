@@ -131,7 +131,7 @@ pub struct ModelSettings {
     pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
     /// The repositories' own copies, by repository, then plugin: they
     /// win in that repository's runs (ADR 0029).
-    pub repo_plugins: std::collections::BTreeMap<
+    pub project_plugins: std::collections::BTreeMap<
         String,
         std::collections::BTreeMap<String, serde_json::Value>,
     >,
@@ -143,7 +143,7 @@ impl Default for ModelSettings {
             defaults: vec![("coder".into(), ModelChoice::default())],
             hidden: Vec::new(),
             plugins: Default::default(),
-            repo_plugins: Default::default(),
+            project_plugins: Default::default(),
         }
     }
 }

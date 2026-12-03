@@ -67,7 +67,7 @@ end
 local function issue_link(issue, params, label)
 	local to = table.clone(params)
 	to.issue = issue.id
-	to.repo = nil
+	to.project = nil
 	to.page = nil
 	return ui.link(label or issue.id, "board", { params = to })
 end
@@ -105,7 +105,7 @@ end
 local function header(params, ready)
 	local function to(changes)
 		local next = table.clone(params)
-		next.repo = nil
+		next.project = nil
 		next.page = nil
 		next.issue = nil
 		for key, value in pairs(changes) do
@@ -307,7 +307,7 @@ local function graph_view(all, params)
 	local picks = {}
 	for _, id in ipairs(epics) do
 		local to = table.clone(params)
-		to.repo, to.page, to.issue = nil, nil, nil
+		to.project, to.page, to.issue = nil, nil, nil
 		to.epic = id
 		table.insert(picks, id == epic and ui.rich("**" .. id .. "**") or ui.link(id, "board", { params = to }))
 	end
@@ -442,7 +442,7 @@ function M.board_page(params, _model, env)
 	local parts = { header(params, ready) }
 	if params.issue and all[params.issue] then
 		local back = table.clone(params)
-		back.issue, back.repo, back.page = nil, nil, nil
+		back.issue, back.project, back.page = nil, nil, nil
 		table.insert(parts, ui.link("back", "board", { params = back }))
 		table.insert(parts, panel(all, all[params.issue]))
 	else

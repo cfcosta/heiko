@@ -72,18 +72,16 @@ fn catalog() -> Catalog {
         ],
         repos: vec![
             Repo {
-                name: OWN.into(),
                 main: Some(id("plugins-main")),
                 kind: Some(heiko_luau_plugins::KIND.to_owned()),
-                ..Default::default()
+                ..Repo::new(OWN, "")
             },
             Repo {
-                name: REPO.into(),
                 main: Some(id("main")),
-                ..Default::default()
+                ..Repo::new(REPO, "")
             },
         ],
-        open_repos: vec![REPO.into()],
+        open_projects: vec![REPO.into()],
         ..Default::default()
     }
 }
@@ -123,7 +121,7 @@ fn own_chats(ws: &Workspace) -> Vec<String> {
     else {
         return Vec::new();
     };
-    ws.repo_tree(&rows)
+    ws.project_tree(&rows)
         .into_iter()
         .filter_map(|row| match row {
             TreeRow::Run { run, .. } => Some(run.title.clone()),
@@ -152,9 +150,9 @@ fn plugins_lists_the_built_in_the_person_s_own_and_their_chats(
         assert_eq!(catalog.yours_need_you(), 2);
         // The plugins repository is not one of the person's...
         let listed: Vec<String> = ws
-            .repo_rows("")
+            .project_rows("")
             .iter()
-            .map(|rows| rows.repo.name.clone())
+            .map(|rows| rows.project.name.clone())
             .collect();
         assert_eq!(listed, [REPO]);
         // ...but its chats are its own tree's.

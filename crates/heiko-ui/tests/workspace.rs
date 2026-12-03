@@ -10,7 +10,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use heiko_agent::event::StopReason;
 use heiko_demo as demo;
 use heiko_demo::github::{self, SignIn};
-use heiko_ui_plugin::PluginValue;
+use heiko_ui_plugin::{PluginValue, ProjectId};
 use heiko_ui_remote::{
     Workspace,
     WorkspaceEvent,
@@ -39,9 +39,8 @@ fn open(
         // `retry-after` is heiko-agent's main chat, which chats fork.
         let catalog = Catalog {
             repos: vec![heiko_ui_remote::catalog::Repo {
-                name: "heiko-agent".into(),
                 main: Some(demo::run_id()),
-                ..Default::default()
+                ..heiko_ui_remote::catalog::Repo::new("heiko-agent", "")
             }],
             ..Default::default()
         };
@@ -126,6 +125,7 @@ fn setup_moves_on_as_sign_ins_land(cx: &mut TestAppContext) {
     let events = events.borrow();
     assert!(events.contains(&WorkspaceEvent::CloneRepos {
         repos: vec!["cfcosta/heiko-agent".into(), "cfcosta/docbert".into()],
+        into: heiko_ui_remote::workspace::AddTo::Own,
     }));
 }
 
@@ -397,7 +397,7 @@ fn escape_closes_an_alert_before_going_back(cx: &mut TestAppContext) {
     let (workspace, mut cx, _) = open(cx);
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(Route::History, cx);
-        ws.show_alert("Could not fork the run", "no project", cx);
+        ws.show_alert("Could not fork the run", "no checkout", cx);
         ws.escape(cx);
         assert!(ws.alert().is_none());
         assert_eq!(ws.route(), &Route::History, "the dialog took the escape");
@@ -434,7 +434,7 @@ fn a_failed_fork_opens_a_dialog(cx: &mut TestAppContext) {
         store: dir.join("unused.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -518,6 +518,7 @@ fn the_next_run_starts_on_the_picked_model(cx: &mut TestAppContext) {
         Some(&WorkspaceEvent::NewRun {
             prompt: "fix it".into(),
             model: ModelChoice::new("gpt-6-luna", Effort::Low),
+            project: "heiko-agent".into(),
             repo: "heiko-agent".into(),
             images: Vec::new(),
         })
@@ -567,9 +568,9 @@ fn settings_changes_are_saved_and_defaults_follow(cx: &mut TestAppContext) {
             .filter_map(|event| match event {
                 WorkspaceEvent::PluginSettings {
                     plugin,
-                    repo,
+                    project,
                     settings,
-                } => Some((plugin.clone(), repo.clone(), settings.clone())),
+                } => Some((plugin.clone(), project.clone(), settings.clone())),
                 _ => None,
             })
             .collect();
@@ -690,54 +691,87 @@ fn open_demo_host(
 }
 
 #[gpui::test]
-fn a_filter_finds_repositories_and_runs(cx: &mut TestAppContext) {
+fn a_filter_finds_projects_and_runs(cx: &mut TestAppContext) {
     let (workspace, mut cx, _) = open_demo(cx);
     workspace.update(&mut cx, |ws, _| {
-        let rows = ws.repo_rows("home");
+        let rows = ws.project_rows("home");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].repo.name, "homelab.nix");
-        // A run's name opens its repository on the runs that match.
-        let rows = ws.repo_rows("rerank");
+        assert_eq!(rows[0].project.name, "homelab");
+        // A run's name opens its project on the runs that match.
+        let rows = ws.project_rows("rerank");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].repo.name, "docbert");
+        assert_eq!(rows[0].project.name, "docbert");
         assert!(rows[0].open);
         let titles: Vec<&str> =
             rows[0].runs.iter().map(|run| run.title.as_str()).collect();
         assert_eq!(titles, ["rerank-latency"]);
-        assert!(ws.repo_rows("nothing like it").is_empty());
+        assert!(ws.project_rows("nothing like it").is_empty());
     });
 }
 
 #[gpui::test]
-fn a_new_run_starts_in_the_chosen_repository(cx: &mut TestAppContext) {
+fn a_new_run_starts_in_the_chosen_project(cx: &mut TestAppContext) {
     let (workspace, mut cx, events) = open_demo(cx);
     workspace.update_in(&mut cx, |ws, window, cx| {
-        ws.new_run_in("homelab.nix", window, cx);
+        ws.new_run_in(&"homelab".into(), window, cx);
         assert_eq!(ws.route(), &Route::NewRun);
         ws.submit_prompt("rotate the backups".into(), cx);
     });
+    // In the project, at home in its first repository.
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkspaceEvent::NewRun { repo, .. }) if repo == "homelab.nix"
+        Some(WorkspaceEvent::NewRun { project, repo, .. })
+            if project == "homelab" && repo == "homelab.nix"
     ));
-    // Opening a run selects its repository, and opens it in the tree.
+    // Opening a run selects its project, and opens it in the tree.
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(
             Route::Run(heiko_agent::tool::RunId("pdf-ingest".into())),
             cx,
         );
+        assert_eq!(ws.selected_project(), Some(&"docbert".into()));
         assert_eq!(ws.selected_repo(), Some("docbert"));
-        assert!(ws.is_repo_open("docbert"));
+        assert!(ws.is_project_open(&"docbert".into()));
+    });
+}
+
+/// A new run in a project of several repositories starts in the one
+/// its sentence names, else in the project's first.
+#[gpui::test]
+fn a_new_run_starts_in_the_repository_named(cx: &mut TestAppContext) {
+    let (workspace, mut cx, events) = open_demo(cx);
+    let started = |events: &Events| match events.borrow().last() {
+        Some(WorkspaceEvent::NewRun { project, repo, .. }) => {
+            (project.clone(), repo.clone())
+        }
+        other => panic!("{other:?}"),
+    };
+    workspace.update_in(&mut cx, |ws, window, cx| {
+        ws.new_run_in(&"heiko-agent".into(), window, cx);
+        assert_eq!(ws.selected_repo(), Some("heiko-agent"));
+        ws.choose_new_run_repo("heiko-plugins", cx);
+        assert_eq!(ws.selected_repo(), Some("heiko-plugins"));
+        ws.submit_prompt("add a plugin".into(), cx);
+    });
+    assert_eq!(
+        started(&events),
+        ("heiko-agent".into(), "heiko-plugins".to_owned())
+    );
+    // Another project's repository is not the open project's to name.
+    workspace.update_in(&mut cx, |ws, window, cx| {
+        ws.new_run_in(&"heiko-agent".into(), window, cx);
+        ws.choose_new_run_repo("docbert", cx);
+        assert_eq!(ws.selected_repo(), Some("heiko-agent"));
     });
 }
 
 #[gpui::test]
-fn repositories_are_added_and_removed(cx: &mut TestAppContext) {
+fn projects_and_repositories_are_added_and_removed(cx: &mut TestAppContext) {
     let (workspace, mut cx, events) = open_demo(cx);
     workspace.update_in(&mut cx, |ws, _, cx| {
         ws.navigate(
             {
-                let link = heiko_luau_plugins::ui::repo_page_link(
+                let link = heiko_luau_plugins::ui::project_page_link(
                     heiko_luau_plugins::names::MEMORY,
                     "notes",
                     "docbert",
@@ -752,28 +786,62 @@ fn repositories_are_added_and_removed(cx: &mut TestAppContext) {
         );
     });
     workspace.update(&mut cx, |ws, cx| {
+        use heiko_ui_remote::catalog::{Project, Repo};
+        let docbert = ProjectId::from("docbert");
+        let repo = Repo::new("dotfiles", "~/dotfiles");
         ws.add_repo(
-            heiko_ui_remote::catalog::Repo::new("dotfiles", "~/dotfiles"),
+            Project::new("dotfiles", "dotfiles", [repo.id.clone()]),
+            repo,
             cx,
         );
+        assert_eq!(ws.selected_project(), Some(&"dotfiles".into()));
         assert_eq!(ws.selected_repo(), Some("dotfiles"));
-        assert!(ws.is_repo_open("dotfiles"));
-        ws.remove_repo("docbert", cx);
-        assert!(ws.catalog().repo("docbert").is_none());
+        assert!(ws.is_project_open(&"dotfiles".into()));
+        let before = ws.runs_of(&docbert).count();
+        assert!(before > 0, "docbert has runs");
+        ws.remove_project(&docbert, cx);
+        // It stays in the catalog, hidden, for History to name.
+        assert!(ws.catalog().project(&docbert).unwrap().hidden);
+        assert!(!ws.catalog().is_listed("docbert"));
         // Its screen closes with it.
         assert_eq!(ws.route(), &Route::Home);
         // Its runs stay, for History.
-        assert!(ws.runs().iter().any(|run| run.repo == "docbert"));
+        assert_eq!(ws.history_runs(Some(&docbert)).count(), before);
         assert!(
-            ws.repo_rows("")
+            ws.project_rows("")
                 .iter()
-                .all(|rows| rows.repo.name != "docbert")
+                .all(|rows| rows.project.id != docbert)
         );
+        // Search leaves it and its runs out.
+        assert!(
+            ws.search_hits("docbert")
+                .iter()
+                .all(|hit| !hit.label.contains("docbert")),
+            "{:?}",
+            ws.search_hits("docbert")
+        );
+
+        // A repository leaves its project, which keeps its last one.
+        ws.remove_repo("heiko-plugins", cx);
+        assert!(ws.catalog().repo("heiko-plugins").unwrap().hidden);
+        assert!(!ws.catalog().is_listed("heiko-plugins"));
+        ws.remove_repo("heiko-agent", cx);
+        assert!(ws.catalog().is_listed("heiko-agent"));
+        crate::common::projects::assert_projects_hold(ws);
     });
-    assert!(events.borrow().iter().any(|event| matches!(
+    let events = events.borrow();
+    assert!(events.iter().any(|event| matches!(
         event,
-        WorkspaceEvent::HideRepo { repo, .. } if repo == "docbert"
+        WorkspaceEvent::HideProject { project, .. } if project == "docbert"
     )));
+    let removed: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::RemoveRepo { repo } => Some(repo.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, ["heiko-plugins"], "the last one is not removed");
 }
 
 /// The Models screen's accounts are heiko-chatgpt's: switching and signing
@@ -840,10 +908,28 @@ fn picking_repositories_from_the_app_signs_in_first(cx: &mut TestAppContext) {
         // Signed in, it opens the repositories at once.
         ws.pick_repos(cx);
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        // A new project left unnamed makes each repository its own.
+        ws.new_project(cx);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        ws.clone_selected(cx);
     });
-    assert!(events.borrow().contains(&WorkspaceEvent::CloneRepos {
-        repos: vec!["octocat/hello".into()]
-    }));
+    // Picked from a project's screen, they go into that project.
+    let cloned: Vec<WorkspaceEvent> = events
+        .borrow()
+        .iter()
+        .filter(|event| matches!(event, WorkspaceEvent::CloneRepos { .. }))
+        .cloned()
+        .collect();
+    use heiko_ui_remote::workspace::AddTo;
+    assert_eq!(
+        cloned,
+        [AddTo::Project("heiko-agent".into()), AddTo::Own].map(|into| {
+            WorkspaceEvent::CloneRepos {
+                repos: vec!["octocat/hello".into()],
+                into,
+            }
+        })
+    );
 }
 
 /// A sign-in waiting for the browser can be cancelled: the step asks
@@ -1096,7 +1182,7 @@ fn closing_a_conversation_takes_it_off_the_sidebar(cx: &mut TestAppContext) {
         // The screen moves to another open conversation.
         assert_ne!(ws.route(), &Route::Run(done.clone()));
         let listed = |ws: &Workspace, id: &heiko_agent::tool::RunId| {
-            ws.repo_rows("")
+            ws.project_rows("")
                 .iter()
                 .any(|rows| rows.runs.iter().any(|run| &run.id == id))
         };
@@ -1217,10 +1303,13 @@ fn history_runs_the_query_typed_and_shows_the_answer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn search_finds_runs_repositories_and_actions(cx: &mut TestAppContext) {
+fn search_finds_runs_projects_and_actions(cx: &mut TestAppContext) {
     let (workspace, mut cx, _) = open_demo(cx);
-    workspace.update(&mut cx, |ws, _| {
+    workspace.update(&mut cx, |ws, cx| {
         use heiko_ui_remote::search::Pick;
+        // Runs are found in the open project, not in another.
+        assert!(ws.search_hits("rerank").is_empty());
+        ws.choose_project(&"docbert".into(), cx);
         let hits = ws.search_hits("rerank");
         assert_eq!(hits[0].label, "rerank-latency");
         assert_eq!(hits[0].detail, "chat in docbert");
@@ -1229,11 +1318,11 @@ fn search_finds_runs_repositories_and_actions(cx: &mut TestAppContext) {
         let hits = ws.search_hits("homelab");
         assert!(
             hits.iter()
-                .any(|hit| hit.pick == Pick::Repo("homelab.nix".into()))
+                .any(|hit| hit.pick == Pick::Project("homelab".into()))
         );
         assert!(
             hits.iter()
-                .any(|hit| hit.pick == Pick::NewRunIn("homelab.nix".into()))
+                .any(|hit| hit.pick == Pick::NewRunIn("homelab".into()))
         );
         let hits = ws.search_hits("history");
         assert_eq!(hits[0].pick, Pick::Screen(Route::History));
@@ -1241,6 +1330,9 @@ fn search_finds_runs_repositories_and_actions(cx: &mut TestAppContext) {
         assert!(!ws.search_hits("").is_empty());
     });
     // Ctrl K, a query, Enter: the conversation opens.
+    workspace.update(&mut cx, |ws, cx| {
+        ws.choose_project(&"homelab".into(), cx)
+    });
     cx.simulate_keystrokes("ctrl-k");
     workspace.read_with(&cx, |ws, _| assert!(ws.is_searching()));
     cx.simulate_input("backup");
@@ -1518,7 +1610,7 @@ fn a_slash_lists_the_commands_that_work_here(cx: &mut TestAppContext) {
 
 /// `/plugin` starts a chat in heiko's plugins repository that loads the
 /// skill for writing one, wherever it is written; alone, it waits to be
-/// written.
+/// written. The repository's project is the one the host says, by id.
 #[gpui::test]
 fn slash_plugin_starts_a_chat_in_the_plugins_repository(
     cx: &mut TestAppContext,
@@ -1526,6 +1618,25 @@ fn slash_plugin_starts_a_chat_in_the_plugins_repository(
     let (workspace, mut cx, events) = open_demo(cx);
     let done = heiko_agent::tool::RunId("plugin-docs".into());
     workspace.update(&mut cx, |ws, cx| {
+        // heiko's own repository for plugins, a project of its own, as
+        // the host lists it and tells heiko-luau-plugins.
+        let mut catalog = ws.catalog().clone();
+        catalog.repos.push(heiko_ui_remote::catalog::Repo {
+            kind: Some(heiko_luau_plugins::KIND.to_owned()),
+            ..heiko_ui_remote::catalog::Repo::new("own-plugins", "")
+                .in_project("own-plugins-id")
+        });
+        let mut overview: heiko_luau_plugins::Overview = catalog
+            .plugin_data
+            .get(heiko_luau_plugins::NAME)
+            .and_then(|value| serde_json::from_value(value.json().clone()).ok())
+            .unwrap_or_default();
+        overview.own_project = Some("own-plugins-id".into());
+        catalog.plugin_data.insert(
+            heiko_luau_plugins::NAME.into(),
+            PluginValue::typed(overview),
+        );
+        ws.set_catalog(catalog, cx);
         ws.navigate(Route::Run(done.clone()), cx);
         ws.submit_prompt("/plugin".into(), cx);
     });
@@ -1535,15 +1646,20 @@ fn slash_plugin_starts_a_chat_in_the_plugins_repository(
         ws.submit_prompt("/plugin block deploys on Fridays".into(), cx);
     });
     cx.run_until_parked();
+    let events = events.borrow();
+    let started: Vec<&WorkspaceEvent> = events
+        .iter()
+        .filter(|event| matches!(event, WorkspaceEvent::NewRun { .. }))
+        .collect();
     assert!(
         matches!(
-            events.borrow().last(),
-            Some(WorkspaceEvent::NewRun { repo, prompt, .. })
-                if repo == "heiko-plugins"
+            started[..],
+            [WorkspaceEvent::NewRun { project, repo, prompt, .. }]
+                if project == "own-plugins-id"
+                    && repo == "own-plugins"
                     && prompt == "/heiko-plugins block deploys on Fridays"
         ),
-        "{:?}",
-        events.borrow().last()
+        "{started:?}"
     );
 }
 
@@ -2476,7 +2592,7 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
     });
     workspace.update(&mut cx, |ws, cx| {
         assert!(ws.is_main(&main));
-        let rows = ws.repo_rows("");
+        let rows = ws.project_rows("");
         let rows = &rows[0];
         assert_eq!(rows.runs.len(), 1);
         assert_eq!(rows.runs[0].id, main);
@@ -2497,11 +2613,11 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
             ],
             "active chats newest first, then finished chats newest first"
         );
-        ws.show_older_runs("hello", cx);
-        let rows = ws.repo_rows("");
+        ws.show_older_runs(&"hello".into(), cx);
+        let rows = ws.project_rows("");
         assert_eq!((rows[0].main_children, rows[0].older), (None, 0));
         // A filter finds chats under main, listed alone.
-        let rows = ws.repo_rows("chat 3");
+        let rows = ws.project_rows("chat 3");
         assert!(rows[0].flat);
         let titles: Vec<&str> =
             rows[0].runs.iter().map(|run| run.title.as_str()).collect();
@@ -2523,22 +2639,24 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(closed, [RunId("chat-6".into())]);
 
-    // A repository's row opens and closes with each click, which
+    // A project's row opens and closes with each click, which
     // selects it, and the host is told which are open.
-    let was = workspace.read_with(&cx, |ws, _| ws.is_repo_open("hello"));
+    let hello = ProjectId::from("hello");
+    let was = workspace.read_with(&cx, |ws, _| ws.is_project_open(&hello));
     workspace.update(&mut cx, |ws, cx| {
-        ws.toggle_repo_open("hello", cx);
-        assert_eq!(ws.is_repo_open("hello"), !was);
+        ws.toggle_project_open(&hello, cx);
+        assert_eq!(ws.is_project_open(&hello), !was);
+        assert_eq!(ws.selected_project(), Some(&hello));
         assert_eq!(ws.selected_repo(), Some("hello"));
-        ws.toggle_repo_open("hello", cx);
-        assert_eq!(ws.is_repo_open("hello"), was);
+        ws.toggle_project_open(&hello, cx);
+        assert_eq!(ws.is_project_open(&hello), was);
     });
     let told: Vec<bool> = events
         .borrow()
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::OpenRepos(open) => {
-                Some(open.iter().any(|repo| repo == "hello"))
+            WorkspaceEvent::OpenProjects(open) => {
+                Some(open.iter().any(|project| project == "hello"))
             }
             _ => None,
         })
@@ -2552,7 +2670,11 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_repository_lists_its_main_chat(cx: &mut TestAppContext) {
     use heiko_agent::tool::RunId;
-    use heiko_ui_remote::{catalog::Repo, update::HostUpdate, view::RunView};
+    use heiko_ui_remote::{
+        catalog::{Project, Repo},
+        update::HostUpdate,
+        view::RunView,
+    };
 
     let (workspace, mut cx, _) = open(cx);
     let main = RunId("main-of-hello".into());
@@ -2563,17 +2685,18 @@ fn a_new_repository_lists_its_main_chat(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, cx| {
         ws.apply(
             HostUpdate::Repo {
+                project: Project::new("hello", "hello", [repo.id.clone()]),
                 repo,
                 main: Some(Box::new(view)),
             },
             cx,
         );
-        let rows = ws.repo_rows("");
+        let rows = ws.project_rows("");
         let hello = rows
             .iter()
-            .find(|rows| rows.repo.name == "hello")
-            .expect("the repository is listed");
-        assert!(hello.open, "a new repository opens");
+            .find(|rows| rows.project.name == "hello")
+            .expect("the project is listed");
+        assert!(hello.open, "a new project opens");
         assert_eq!(
             hello.runs.first().map(|run| run.id.clone()),
             Some(main.clone()),
@@ -3506,7 +3629,7 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
         store: dir.join("unused.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -3645,7 +3768,7 @@ fn a_host_half_wakes_a_chat_that_is_idle(cx: &mut TestAppContext) {
         store: dir.join("unused.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -3825,26 +3948,27 @@ fn home_starts_a_run_and_steers_none(cx: &mut TestAppContext) {
 }
 
 /// The sidebar's tree is of what the screen is about, else of the
-/// repository chosen on its rail; choosing one leaves a screen about
+/// project chosen in the switcher; choosing one leaves a screen about
 /// another for Home, and keeps a screen about none.
 #[gpui::test]
-fn the_sidebar_s_tree_follows_the_screen_and_the_rail(cx: &mut TestAppContext) {
+fn the_sidebar_s_tree_follows_the_screen_and_the_switcher(cx: &mut TestAppContext) {
     use heiko_ui_remote::repos::TreeOf;
 
     let (workspace, mut cx, _) = open_demo(cx);
-    let repo = |name: &str| Some(TreeOf::Repo(name.to_owned()));
+    let repo = |id: &str| Some(TreeOf::Project(id.into()));
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(
             Route::Run(heiko_agent::tool::RunId("pdf-ingest".into())),
             cx,
         );
         assert_eq!(ws.tree_of(), repo("docbert"));
-        ws.choose_repo("homelab.nix", cx);
+        ws.choose_project(&"homelab".into(), cx);
         assert_eq!(ws.route(), &Route::Home);
-        assert_eq!(ws.tree_of(), repo("homelab.nix"));
+        assert_eq!(ws.tree_of(), repo("homelab"));
+        assert_eq!(ws.selected_project(), Some(&"homelab".into()));
         assert_eq!(ws.selected_repo(), Some("homelab.nix"));
         ws.navigate(Route::History, cx);
-        ws.choose_repo("docbert", cx);
+        ws.choose_project(&"docbert".into(), cx);
         assert_eq!(ws.route(), &Route::History);
         assert_eq!(ws.tree_of(), repo("docbert"));
     });

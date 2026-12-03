@@ -1,5 +1,5 @@
 //! A clone sets the repository's `trunk()` to the remote's default
-//! branch as `jj git clone` does (`docs/reference/vcs.md`, "Projects"),
+//! branch as `jj git clone` does (`docs/reference/vcs.md`, "Checkouts"),
 //! so `immutable_heads()` names upstream's history whatever the default
 //! branch is called, and a `trunk()` that names nothing the repository
 //! has falls back to the root, as jj's does:
@@ -29,7 +29,7 @@ use std::{
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, Vcs, VcsPlugin};
+use heiko_vcs_host::{Identity, JjEnv, CheckoutRepo, Vcs, VcsPlugin};
 use jj_lib::{
     config::{ConfigLayer, ConfigSource},
     ref_name::{RefName, RemoteName},
@@ -339,10 +339,10 @@ fn check(world: &World) {
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let (url, branches) = upstream(&root, world);
     let person = Person::new(root.join("heiko"), world);
-    let project =
-        ProjectRepo::clone(&url, None, root.join("p"), person.identity())
+    let checkout =
+        CheckoutRepo::clone(&url, None, root.join("p"), person.identity())
             .unwrap();
-    let main = project.main_dir().to_owned();
+    let main = checkout.main_dir().to_owned();
     let repo = main.join(".jj").join("repo");
     let tools = VcsPlugin::new(
         block_on(Vcs::open(main.clone(), person.identity())).unwrap(),

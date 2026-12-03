@@ -362,7 +362,14 @@ local function deep_copy(value)
 	return setmetatable(out, meta)
 end
 
--- A fake run: `spec` may give `now` (an ISO date), `id`, `kind`, `repo`,
+-- A fake run: `spec` may give `now` (an ISO date), `id`, `kind`,
+-- `project` (the id of the run's project, "test" by default, with
+-- `project_name`, what the switcher calls it, the id by default),
+-- `run_repos` (the repositories the run works in, its home first, as
+-- `env.run.repos`: `{ id, name, path }` each, by default the one
+-- repository `{ id = "test", name = "test", path = "/test" }`),
+-- `project_repos` (all the project's repositories, as
+-- `env.project.repos`; the run's by default),
 -- `settings`, `state`, `store` (a table of keys, shared by the runs
 -- given the same one), `tools` (a function or a value per tool name),
 -- `transcript` (the messages `ctx.transcript()` gives), `models` (what
@@ -370,7 +377,8 @@ end
 -- `files` (what `ctx.files` reads, by path: text, or `{ text, size,
 -- image = { mime, width, height } }`; a blob is its path),
 -- `offset` (the host's seconds from UTC, 0 by default), `stores` (by
--- repository, what a job's `ctx.stores` reads; the run's own is "test")
+-- project id, what a job's `cmd.stores` reads; the run's own is under
+-- its project's id, "test" by default)
 -- and `wake` (what `ctx.chats.wake` answers: a value, or a function of
 -- the run and the text; "started" by default). Its hooks are methods;
 -- each keeps the state the last one left, and a hook that fails keeps
@@ -474,9 +482,21 @@ function test.run(spec)
 	fakes.time_duration = function(args)
 		return duration_of(args.text) or json.null
 	end
-	-- Every repository's store, the run's own among them.
+	-- The run's project, and the repositories it has there.
+	local project = spec.project or "test"
+	local function repos_of(given)
+		local out = array({})
+		for _, repo in ipairs(given) do
+			local name = repo.name or repo.id
+			table.insert(out, { id = repo.id or name, name = name, path = repo.path or ("/" .. name) })
+		end
+		return out
+	end
+	local run_repos = repos_of(spec.run_repos or { { id = "test", name = "test", path = "/test" } })
+	local project_repos = spec.project_repos and repos_of(spec.project_repos) or run_repos
+	-- Every project's store, the run's own among them.
 	local stores = spec.stores or {}
-	stores.test = kept
+	stores[project] = kept
 	local woken = {}
 	if plugin.uses and plugin.uses.store then
 		-- Values go in and come out as copies, as the host's JSON does: a
@@ -796,13 +816,15 @@ function test.run(spec)
 		fakes.files_repository = function(args)
 			return (spec.repositories or {})[args.name] or json.null
 		end
-		-- `spec.repos`: the repositories heiko lists, `{ id, name, folder,
-		-- remote }` each, normalised as the host does (ADR 0050, gap L).
+		-- `spec.repos`: the repositories heiko lists, `{ id, project, name,
+		-- folder, remote }` each, normalised as the host does (ADR 0050,
+		-- gap L); one that names no project is in the run's.
 		fakes.files_repositories = function()
 			local out = array({})
 			for _, repo in ipairs(spec.repos or {}) do
 				local listed = table.clone(repo)
 				listed.id = listed.id or listed.name
+				listed.project = listed.project or project
 				listed.normalized = listed.remote and test.normalize_remote(listed.remote) or json.null
 				table.insert(out, listed)
 			end
@@ -876,23 +898,23 @@ function test.run(spec)
 			archive[args.path] = args.text
 		end
 	end
-	-- What a job reaches with uses.chats: each repository's store, and
+	-- What a job reaches with uses.chats: each project's store, and
 	-- waking chats. Only a job gets them: `job` says when one runs.
 	local in_job = false
 	local function job_only(fake)
 		return function(args)
 			if not in_job then
-				error("only a job reaches every repository and wakes chats", 0)
+				error("only a job reaches every project and wakes chats", 0)
 			end
 			return fake(args)
 		end
 	end
 	if plugin.uses and plugin.uses.chats then
 		local function store(args)
-			stores[args.repo] = stores[args.repo] or {}
-			return stores[args.repo]
+			stores[args.project] = stores[args.project] or {}
+			return stores[args.project]
 		end
-		fakes.repo_stores = job_only(function()
+		fakes.project_stores = job_only(function()
 			local names = {}
 			for name in pairs(stores) do
 				table.insert(names, name)
@@ -900,23 +922,23 @@ function test.run(spec)
 			table.sort(names)
 			return array(names)
 		end)
-		fakes.repo_store_get = job_only(function(args)
+		fakes.project_store_get = job_only(function(args)
 			local value = store(args)[args.key]
 			if value == nil then
 				return json.null
 			end
 			return deep_copy(value)
 		end)
-		fakes.repo_store_put = job_only(function(args)
+		fakes.project_store_put = job_only(function(args)
 			store(args)[args.key] = deep_copy(args.value)
 		end)
-		fakes.repo_store_delete = job_only(function(args)
+		fakes.project_store_delete = job_only(function(args)
 			store(args)[args.key] = nil
 		end)
-		fakes.repo_store_commit = job_only(function(args)
+		fakes.project_store_commit = job_only(function(args)
 			return commit_on(store(args), args)
 		end)
-		fakes.repo_store_list = job_only(function(args)
+		fakes.project_store_list = job_only(function(args)
 			local from, keys = store(args), {}
 			for key in pairs(from) do
 				if string.sub(key, 1, #args.prefix) == args.prefix then
@@ -949,18 +971,28 @@ function test.run(spec)
 	if plugin.uses and plugin.uses.chats then
 		local next_chat = 0
 		fakes.chat_start = function(args)
-			local repo = args.repo or (spec.repo or "test")
-			table.insert(chats_asked, { kind = "start", repo = repo, text = args.text })
+			-- In the hook's own project and its home, unless it names
+			-- others; another project's first repository is not known
+			-- here, so a chat there names its `repo`.
+			local at = args.project or project
+			local repo = args.repo
+			if repo == nil and at == project then
+				repo = run_repos[1] and run_repos[1].name
+			end
+			if repo == nil then
+				error("this test's run does not know the project `" .. tostring(at) .. "`: name its `repo`", 0)
+			end
+			table.insert(chats_asked, { kind = "start", project = at, repo = repo, text = args.text })
 			local handler = spec.chats and spec.chats.start
 			if type(handler) == "function" then
-				local res = handler({ repo = repo, text = args.text })
+				local res = handler({ project = at, repo = repo, text = args.text })
 				if type(res) == "string" then
-					return { run = res, repo = repo }
+					return { run = res, project = at, repo = repo }
 				end
 				return res
 			end
 			next_chat += 1
-			return { run = "chat_" .. next_chat, repo = repo }
+			return { run = "chat_" .. next_chat, project = at, repo = repo }
 		end
 		fakes.chat_steer = function(args)
 			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })
@@ -1112,7 +1144,8 @@ function test.run(spec)
 			run = {
 				id = spec.id or "test",
 				kind = spec.kind or "main",
-				repo = spec.repo or "test",
+				project = project,
+				repos = run_repos,
 				repo_kind = spec.repo_kind,
 				model = "test",
 				turn = 1,
@@ -1126,6 +1159,12 @@ function test.run(spec)
 				["local"] = local_of(unix_of(now), offset),
 				offset = offset,
 				ms = unix_of(now) * 1000,
+			},
+			-- The project the hook works in, with all its repositories.
+			project = {
+				id = project,
+				name = spec.project_name or project,
+				repos = project_repos,
 			},
 			settings = spec.settings or defaults,
 			models = spec.models or array({}),
@@ -1199,6 +1238,8 @@ function test.run(spec)
 		local actor = actor_of(slot)
 		local env = {
 			run = context.run or run.data.run,
+			-- A hook with a project has it; `app`, a job and setup have none.
+			project = if not context.app and (context.run or run.data.run).project ~= nil then run.data.project else nil,
 			now = run.data.now,
 			settings = run.data.settings,
 			models = run.data.models,
@@ -1234,7 +1275,13 @@ function test.run(spec)
 	-- A drawing of the model: `view(model, env)`, or `hook(input, model,
 	-- env)`, from a frozen copy.
 	local function draw(hook, input)
-		local env = { run = run.data.run, now = run.data.now, settings = run.data.settings, models = run.data.models }
+		local env = {
+			run = run.data.run,
+			project = run.data.project,
+			now = run.data.now,
+			settings = run.data.settings,
+			models = run.data.models,
+		}
 		return actor_of("state").draw_with(hook, input, env)
 	end
 	-- Whether a job's reaches are on: `t.hooks` keeps it for each hook it
@@ -1341,6 +1388,7 @@ function test.run(spec)
 		local actor = actor_of("state")
 		local env = {
 			run = of,
+			project = run.data.project,
 			now = run.data.now,
 			settings = run.data.settings,
 			models = run.data.models,
@@ -1401,19 +1449,20 @@ function test.run(spec)
 	function run:page(name, params)
 		local page = need((plugin.pages or {})[name], "page " .. name)
 		local given = table.clone(params or {})
-		given.repo = given.repo or "test"
+		given.project = given.project or project
 		return call(page, given)
 	end
-	function run:repo_data()
-		return call(need(plugin.repo_data, "repo_data"), nil)
+	function run:project_data()
+		return call(need(plugin.project_data, "project_data"), nil)
 	end
 	-- What it keeps of the app, the page it draws of it, and the commands
 	-- it lists of it (ADR 0050, gap K).
+	-- Of the app: no project, so no `env.project`.
 	function run:app()
-		return call(need(plugin.app, "app"), nil)
+		return call_in({ app = true }, need(plugin.app, "app"), nil)
 	end
 	function run:app_page(app)
-		return call(need(plugin.page, "page"), app)
+		return call_in({ app = true }, need(plugin.page, "page"), app)
 	end
 	-- One of its forge's hooks (`heiko.forge`), with `input`.
 	function run:forge(name, input)
@@ -1432,11 +1481,11 @@ function test.run(spec)
 		return call_in({ run = { kind = "app" } }, page, table.clone(params or {}))
 	end
 	function run:models(app)
-		return call(need(plugin.models, "models"), app)
+		return call_in({ app = true }, need(plugin.models, "models"), app)
 	end
 	function run:commands(app)
 		local listed = need(plugin.listed, "listed commands")
-		return call(function(input)
+		return call_in({ app = true }, function(input)
 			return listed.list(input)
 		end, app)
 	end

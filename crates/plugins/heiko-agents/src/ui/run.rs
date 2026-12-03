@@ -32,9 +32,7 @@ pub(super) fn banner(
     at: &AtRun,
     view: &mut ViewCx<'_, AgentsUi>,
 ) -> Option<Node> {
-    let agent = view
-        .data
-        .agent_of_main(&at.run.repo, &at.run.id.to_string())?;
+    let agent = super::agent_of_run(&at.run, view)?;
     Some(banner_tree(agent, view.compact))
 }
 
@@ -84,9 +82,7 @@ pub(super) fn panel(
     at: &AtRun,
     view: &mut ViewCx<'_, AgentsUi>,
 ) -> Option<Node> {
-    let agent = view
-        .data
-        .agent_of_main(&at.run.repo, &at.run.id.to_string())?;
+    let agent = super::agent_of_run(&at.run, view)?;
     let draft = |key: &str| {
         view.ui_value(key)
             .and_then(Value::as_str)

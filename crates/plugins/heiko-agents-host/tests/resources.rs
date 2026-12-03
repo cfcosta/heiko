@@ -30,7 +30,7 @@ use heiko_ui_plugin::{
     WatchError,
     registry::HostFuture,
 };
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -267,7 +267,7 @@ struct Fixture {
 impl Fixture {
     async fn new(server: Arc<Server>) -> Self {
         let home = tempfile::tempdir().unwrap();
-        ProjectRepo::init(
+        CheckoutRepo::init(
             home.path().join("agents").join("watch"),
             Identity::default(),
             &heiko_agents_host::package("watch", AGENT),
@@ -431,7 +431,7 @@ async fn a_new_version_without_the_trigger_stops_watching() {
     let f = Fixture::new(server.clone()).await;
     f.watching().await;
     assert_eq!(server.watching.load(Ordering::SeqCst), 1);
-    let next = ProjectRepo::init(
+    let next = CheckoutRepo::init(
         f.home.path().join("next"),
         Identity::default(),
         &heiko_agents_host::package(
@@ -443,7 +443,7 @@ async fn a_new_version_without_the_trigger_stops_watching() {
     .unwrap();
     let trunk = next.trunk().unwrap();
     let repo = heiko_vcs_host::JjRepository::new(
-        Project::from(next),
+        Checkout::from(next),
         Identity::default(),
     );
     f.agents.registry().reload("watch", &repo, &trunk).await;

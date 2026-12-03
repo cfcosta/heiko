@@ -17,8 +17,13 @@ local function said(tree)
 	return json.encode(tree)
 end
 
+-- A run in the project the person calls `name`, whose id is another: the page says the name.
+local function named_run(name, store, decide)
+	return t.run({ project = "id-of-" .. name, project_name = name, store = store or {}, decide = decide })
+end
+
 local function page_run(store, decide)
-	return t.run({ store = store or {}, decide = decide })
+	return named_run("heiko-agent", store, decide)
 end
 
 t.property("holds stay in bounds", function(draw)
@@ -48,7 +53,7 @@ t.case("rules are written and edited in the editor", function()
 	t.equal(r.store.constitution, nil)
 	t.equal(r.store.editor.tried_to_save, true)
 	t.equal(page.problem(r.store.editor), "Pick at least one place, or the decider has nothing to check.")
-	t.equal(has(said(r:page("rules", { repo = "docbert" })), "Pick at least one place"), true)
+	t.equal(has(said(r:page("rules", {})), "Pick at least one place"), true)
 	-- Places are picked, and any tool's field can be added by name.
 	r:action("place", { place = "exec_command.cmd" })
 	r:action("add_place", { text = "not a field" })
@@ -93,7 +98,7 @@ t.case("Enter keeps what was typed, and Save saves it", function()
 	t.equal(r.store.editor.text, "Never delete an index.")
 	-- What it keeps shows, to write again; blank changes nothing.
 	r:action("write", { text = "  " })
-	t.equal(has(said(r:page("rules", { repo = "docbert" })), "Never delete an index."), true)
+	t.equal(has(said(r:page("rules", {})), "Never delete an index."), true)
 	r:action("place", { place = "exec_command.cmd" })
 	r:action("save", {})
 	t.equal(r.store.constitution.rules[1], {
@@ -180,7 +185,7 @@ t.case("a rule is tried and says what it would do", function()
 	r:action("place", { place = "exec_command.cmd" })
 	r:action("try", {})
 	t.equal(r.store.trying.trials, { { tool = "exec_command", shown = "psql prod", score = 0.9 } })
-	local drawn = said(r:page("rules", { repo = "heiko-agent" }))
+	local drawn = said(r:page("rules", {}))
 	t.equal(has(drawn, "0.90 would block"), true, drawn)
 	-- Changing where the rule applies drops what trying it gave.
 	r:action("place", { place = "exec_command.cmd" })
@@ -197,8 +202,9 @@ end)
 t.case("rules that cannot be read are removed only once confirmed", function()
 	local broken = { on_error = "allow", max_holds = 3, rules = { { id = "R1", text = "Name the tests.", on = { "final answer" }, review = 0.9, block = 0.2 } } }
 	local r = page_run({ constitution = broken }, decide())
-	local drawn = said(r:page("rules", { repo = "heiko-agent" }))
-	t.equal(has(drawn, "can't be read, so runs in heiko-agent fail at start"), true, drawn)
+	local drawn = said(r:page("rules", {}))
+	t.equal(has(drawn, "The rules for heiko-agent can't be read, so runs in heiko-agent fail at start"), true, drawn)
+	t.equal(has(drawn, "id-of-heiko-agent"), false, "the project's name, never its id")
 	t.equal(has(drawn, "Rule R1: review (0.9) is above block (0.2)"), true)
 	-- No edit gets past rules that cannot be read.
 	r:action("open", {})
@@ -209,7 +215,7 @@ t.case("rules that cannot be read are removed only once confirmed", function()
 	r:action("close", {})
 	r:action("ask_reset", { yes = true })
 	t.equal(r.store.resetting, true)
-	t.equal(has(said(r:page("rules", { repo = "heiko-agent" })), "This deletes them for good"), true)
+	t.equal(has(said(r:page("rules", {})), "This deletes them for good"), true)
 	r:action("ask_reset", { yes = false })
 	t.equal(r.store.resetting, nil)
 	t.equal(r.store.constitution, broken, "asking is not removing")
@@ -226,7 +232,7 @@ t.case("rules that cannot be read are removed only once confirmed", function()
 	t.equal({ r.store.constitution.on_error, r.store.constitution.max_holds }, { "allow", 4 })
 	-- Without a key, the banner says runs fail once there is one.
 	local keyless = page_run({ constitution = broken })
-	t.equal(has(said(keyless:page("rules", { repo = "heiko-agent" })), "once a TypeSafe key is added"), true)
+	t.equal(has(said(keyless:page("rules", {})), "once a TypeSafe key is added"), true)
 end)
 
 t.case("what waits for a person, and what was handled", function()
@@ -267,15 +273,15 @@ t.case("what waits for a person, and what was handled", function()
 	t.equal(#waiting, 2)
 	t.equal({ waiting[1].tool, waiting[1].rule, waiting[1].shown, waiting[1].title }, { "write", "R2", "x.unwrap()", "clean up" })
 	t.equal({ waiting[2].tool, waiting[2].rule, waiting[2].shown }, { nil, "R6", "Done." })
-	t.equal(r:repo_data().nav.badge, "2")
-	local drawn = said(r:page("rules", { repo = "heiko-agent" }))
+	t.equal(r:project_data().nav.badge, "2")
+	local drawn = said(r:page("rules", {}))
 	t.equal(has(drawn, "Review · 2") and has(drawn, "Waiting for you · 2"), true, drawn)
 	t.equal(has(drawn, "1 blocked") and has(drawn, "2 flagged"), true, drawn)
 	t.equal(has(drawn, "rm -rf /"), true, drawn)
 	-- Looks fine: off the queue, and onto what was handled.
 	r:action("fine", { id = waiting[2].id })
 	t.equal(r.store[waiting[2].id], nil)
-	t.equal(r:repo_data().nav.badge, "1")
+	t.equal(r:project_data().nav.badge, "1")
 	local fine = r.store.handled[#r.store.handled]
 	t.equal({ fine.what, fine.shown, fine.rule }, { "fine", "final answer: Done.", "R6" })
 	t.equal(r.store.handled[1].what, "blocked")
@@ -286,8 +292,9 @@ end)
 
 t.case("the page says what there is", function()
 	-- No rules, no key: how to write one, and where to add a key.
-	local empty = said(page_run({}):page("rules", { repo = "docbert" }))
+	local empty = said(named_run("docbert", {}):page("rules", {}))
 	t.equal(has(empty, "No rules for docbert") and has(empty, "Add TypeSafe key"), true, empty)
+	t.equal(has(empty, "id-of-docbert"), false, "the project's name, never its id")
 	t.equal(has(empty, "add a rule"), false, "nothing to count yet")
 	-- Rules and a key: the rules, their settings, and the rule asked for.
 	local stored = {
@@ -296,13 +303,13 @@ t.case("the page says what there is", function()
 		rules = { { id = "R1", text = "No rm.", on = { "exec_command.cmd" }, review = 0.3, block = 0.6 } },
 	}
 	local r = page_run({ constitution = stored }, decide())
-	local drawn = said(r:page("rules", { repo = "docbert", rule = "R1" }))
+	local drawn = said(r:page("rules", { rule = "R1" }))
 	t.equal(has(drawn, "Rules · 1") and has(drawn, "Nothing checked yet."), true, drawn)
 	t.equal(has(drawn, '"review"') and has(drawn, '"block"'), true, "its thresholds, named on the strip")
 	t.equal(has(drawn, "let through") and has(drawn, "refuse"), true, "what happens when the decider can't answer")
 	t.equal(has(drawn, "When the decider can't answer") and has(drawn, "Answers sent back per run"), true, "the settings")
 	t.equal(has(drawn, "Add TypeSafe key"), false)
-	t.equal(r:repo_data().nav.detail, "1 rule")
+	t.equal(r:project_data().nav.detail, "1 rule")
 	-- Out-of-bounds max_holds from settings action is clamped to [0, MAX_HOLDS].
 	r:action("settings", { max_holds = 999 })
 	t.equal(r.store.constitution.max_holds, page.MAX_HOLDS)

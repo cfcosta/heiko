@@ -33,7 +33,7 @@ t.screen_property("constitution page lays out cleanly for arbitrary rule sets an
 		table.insert(list, gen_rule(draw, i))
 	end
 	local tree = page.tree({
-		repo = "heiko",
+		name = "heiko",
 		decide = draw(g.booleans()),
 		constitution = {
 			rules = list,

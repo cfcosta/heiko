@@ -12,6 +12,9 @@ use crate::*;
 pub type Screen = fn(&mut Workspace, &DemoHost, &mut Context<Workspace>);
 
 /// Every screen `--open` names.
+/// The id of the project the plugins repository is in the demo.
+const OWN_PLUGINS: &str = "heiko-own-plugins";
+
 pub static SCREENS: &[(&str, Screen)] = &[
     // A new run's composer, and what happened since: on a phone, the
     // list of runs.
@@ -19,7 +22,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("run", |ws, _, cx| ws.navigate(Route::Run(run_id()), cx)),
     // Main's crew tray: two sub-agents at work, one landed, one failed.
     ("crew", |ws, _, cx| crew(ws, cx)),
-    ("repo", |ws, _, cx| ws.open_repo_page("heiko-agent", cx)),
+    // The open project's repositories: each one's branch, the runs
+    // working in it, and what is not pushed.
+    ("repositories", |ws, _, cx| {
+        ws.open_repositories(&"heiko-agent".into(), cx)
+    }),
+    // A repository's row open on where it is and what is done to it.
+    ("repository-open", |ws, _, cx| {
+        ws.open_repositories(&"heiko-agent".into(), cx);
+        ws.toggle_repo_row_menu("heiko-plugins", cx);
+    }),
     ("history", |ws, _, cx| ws.navigate(Route::History, cx)),
     ("plugins", |ws, _, cx| ws.navigate(Route::Plugins, cx)),
     // heiko-memory's settings, one of heiko's Luau plugins (ADR 0050): the
@@ -45,7 +57,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("memory-you", |ws, _, cx| memory_at(ws, None, "notes", cx)),
     // One of heiko-agent's notes open, with its map and links.
     ("memory-note", |ws, _, cx| {
-        let link = heiko_luau_plugins::ui::repo_page_link(
+        let link = heiko_luau_plugins::ui::project_page_link(
             heiko_luau_plugins::names::MEMORY,
             "notes",
             "heiko-agent",
@@ -78,7 +90,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("constitution", |ws, _, cx| rules_at(ws, "constitution", cx)),
     ("issues", |ws, _, cx| {
-        let link = heiko_luau_plugins::ui::repo_page_link(
+        let link = heiko_luau_plugins::ui::project_page_link(
             heiko_luau_plugins::names::ISSUES,
             "board",
             "heiko-agent",
@@ -93,7 +105,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
     }),
     ("suggestions", |ws, _, cx| {
-        let link = heiko_luau_plugins::ui::repo_page_link(
+        let link = heiko_luau_plugins::ui::project_page_link(
             heiko_luau_plugins::names::SUGGESTIONS,
             "suggested",
             "heiko-agent",
@@ -108,11 +120,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
     }),
     ("mcp", |ws, _, cx| {
-        plugin_page(ws, heiko_mcp_host::NAME, "servers", "repo", cx)
+        plugin_page(ws, heiko_mcp_host::NAME, "servers", "project", cx)
     }),
     // Its editor, open over the page as a modal (ADR 0045).
     ("mcp-add", |ws, _, cx| {
-        plugin_page(ws, heiko_mcp_host::NAME, "servers", "repo", cx);
+        plugin_page(ws, heiko_mcp_host::NAME, "servers", "project", cx);
         ws.set_plugin_ui(
             heiko_mcp_host::NAME,
             heiko_mcp::ui::page::EDITOR,
@@ -516,7 +528,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         )
     }),
     ("envrc-menu", |ws, _, cx| {
-        ws.toggle_repo_menu("heiko-agent", cx);
+        ws.toggle_project_menu(&"heiko-agent".into(), cx);
     }),
     // heiko-vcs's cards, open: the log with a change picked; status, show
     // and diff with a file open.
@@ -567,13 +579,24 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("commit", |ws, _, cx| {
         vcs_card(ws, COMMIT_CALL, DIFF_FILE, cx)
     }),
-    // Another repository chosen on the rail: its tree.
-    ("repo-open", |ws, _, cx| ws.choose_repo("docbert", cx)),
+    // Another project chosen in the switcher: its tree.
+    ("project-open", |ws, _, cx| {
+        ws.choose_project(&"docbert".into(), cx)
+    }),
+    // The switcher's menu: every project, New project, and what is
+    // done with the open one.
+    ("switcher-menu", |ws, _, cx| ws.toggle_switcher(cx)),
+    // New project: its name, and its first repository.
+    ("new-project", |ws, _, cx| {
+        ws.set_setup(setup(SetupStep::Repos), cx);
+        ws.new_project(cx);
+    }),
     // Every chat state a row can show, at once, under heiko-agent's main.
     ("sidebar-states", |ws, _, cx| sidebar_states(ws, cx)),
-    ("repo-menu", |ws, _, cx| {
-        ws.choose_repo("docbert", cx);
-        ws.toggle_repo_menu("homelab.nix", cx);
+    // The menu of a project that is not open, from its square.
+    ("project-menu", |ws, _, cx| {
+        ws.choose_project(&"docbert".into(), cx);
+        ws.toggle_project_menu(&"homelab".into(), cx);
     }),
     // The Constitution page's states.
     ("rule-editor", |ws, _, cx| rules_at(ws, "rule-editor", cx)),
@@ -993,6 +1016,8 @@ fn yours(
         app: None,
     };
     let overview = Overview {
+        projects: Vec::new(),
+        own_project: None,
         commit: Some("4f2a9c1".into()),
         plugins: vec![
             plugin(
@@ -1088,6 +1113,8 @@ fn yours(
         );
     }
     let overview = Overview {
+        projects: overview.projects,
+        own_project: Some(OWN_PLUGINS.to_owned()),
         commit: overview.commit,
         plugins,
         error: overview.error,
@@ -1146,17 +1173,27 @@ fn yours(
     host.pin(info, data);
     let chat = RunId("plugins-commit-style".into());
     if catalog.of_kind(heiko_luau_plugins::KIND).next().is_none() {
+        // The plugins repository has the name the demo's second
+        // repository of heiko-agent has, and a catalog's names are each
+        // one repository's: on these screens it takes its place, as a
+        // project of its own.
+        catalog
+            .repos
+            .retain(|repo| repo.name != heiko_luau_plugins::REPO);
         catalog.repos.push(heiko_ui_remote::catalog::Repo {
-            name: heiko_luau_plugins::REPO.into(),
             main: Some(chat.clone()),
             kind: Some(heiko_luau_plugins::KIND.to_owned()),
-            ..Default::default()
+            ..heiko_ui_remote::catalog::Repo::new(
+                heiko_luau_plugins::REPO,
+                "",
+            )
+            .in_project(OWN_PLUGINS)
         });
     }
     ws.set_catalog(catalog, cx);
     let mut run =
         RunView::new(chat.clone(), "Teach commit-style scopes", "coder", MODEL)
-            .in_repo(heiko_luau_plugins::REPO);
+            .in_project(OWN_PLUGINS, heiko_luau_plugins::REPO);
     run.turn = 3;
     ws.apply(HostUpdate::Run(Box::new(run)), cx);
     let mut params = std::collections::BTreeMap::new();
@@ -1515,17 +1552,31 @@ fn agents(
                     PluginValue::typed(heiko_mcp::demo::servers()),
                 );
             }
-            catalog.repos.push(heiko_ui_remote::catalog::Repo {
-                name: agent.name.clone(),
+            // An agent's repository is a project of that one repository,
+            // which says whose it is.
+            plugins.insert(
+                heiko_agents::NAME.to_owned(),
+                PluginValue::typed(heiko_agents::OfProject {
+                    agent: Some(agent.name.clone()),
+                }),
+            );
+            let repo = heiko_ui_remote::catalog::Repo {
                 main: Some(main(&agent.name)),
                 kind: Some(heiko_agents::KIND.to_owned()),
                 model: Some(heiko_ui_remote::models::ModelChoice::new(
                     heiko_agents::default_model(),
                     heiko_ui_remote::models::Effort::Low,
                 )),
-                plugins,
-                ..Default::default()
-            });
+                ..heiko_ui_remote::catalog::Repo::new(&*agent.name, "")
+            };
+            let mut project = heiko_ui_remote::catalog::Project::new(
+                repo.project.clone(),
+                agent.name.clone(),
+                [repo.id.clone()],
+            );
+            project.plugins = plugins;
+            catalog.repos.push(repo);
+            catalog.projects.push(project);
         }
     }
     ws.set_catalog(catalog, cx);
@@ -1695,7 +1746,7 @@ fn memory_at(
     let memory = heiko_luau_plugins::names::MEMORY;
     let link = match repo {
         Some(repo) => {
-            heiko_luau_plugins::ui::repo_page_link(memory, page, repo)
+            heiko_luau_plugins::ui::project_page_link(memory, page, repo)
         }
         None => heiko_luau_plugins::ui::app_page_link(memory, page),
     };
@@ -1822,7 +1873,7 @@ fn rules_at(
         "rules-review" => ("constitution", 1),
         other => (other, 0),
     };
-    let mut link = heiko_luau_plugins::ui::repo_page_link(
+    let mut link = heiko_luau_plugins::ui::project_page_link(
         heiko_luau_plugins::names::CONSTITUTION,
         "rules",
         "heiko-agent",
@@ -2497,13 +2548,14 @@ fn sidebar_states(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
         },
         cx,
     );
-    for repo in ["heiko-agent", "docbert"] {
-        if !workspace.is_repo_open(repo) {
-            workspace.toggle_repo_open(repo, cx);
+    for project in ["heiko-agent", "docbert"] {
+        if !workspace.is_project_open(&project.into()) {
+            workspace.toggle_project_open(&project.into(), cx);
         }
     }
+    workspace.choose_project(&"heiko-agent".into(), cx);
     // Every chat listed, down to the landed one, the oldest.
-    workspace.show_older_runs("heiko-agent", cx);
+    workspace.show_older_runs(&"heiko-agent".into(), cx);
     // On main; a phone shows its list of runs.
     workspace.navigate(Route::Run(main), cx);
     workspace.navigate(Route::Home, cx);

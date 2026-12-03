@@ -346,11 +346,12 @@ fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
     });
 }
 
-/// The repositories a plugin keeps a store in are read back from their
-/// files' names, as heiko starts again, odd names and all; asked again,
-/// as a job does each second, they are there still, with one made since.
+/// The projects a plugin keeps a store in are read back from their
+/// files' names (`<plugin>/<project id>.db`), as heiko starts again, odd
+/// ids and all; asked again, as a job does each second, they are there
+/// still, with one made since (`Stores::projects_of`, ADR 0075).
 #[test]
-fn a_plugins_repositories_are_read_back_from_its_files() {
+fn a_plugins_projects_are_read_back_from_its_files() {
     let dir = tempfile::tempdir().unwrap();
     let names = ["home", "owner/repo", "a b%c"];
     {
@@ -362,13 +363,16 @@ fn a_plugins_repositories_are_read_back_from_its_files() {
     let again = Stores::at(dir.path().to_owned());
     let mut want: Vec<&str> = names.to_vec();
     want.sort();
-    assert_eq!(block_on_io(again.repos_of("todo")), want);
-    assert!(block_on_io(again.repos_of("other")).is_empty());
-    assert_eq!(block_on_io(again.repos_of("todo")), want);
+    assert_eq!(block_on_io(again.projects_of("todo")), want);
+    assert!(block_on_io(again.projects_of("other")).is_empty());
+    assert_eq!(block_on_io(again.projects_of("todo")), want);
     block_on_io(again.of("todo", "later")).unwrap();
     want.push("later");
     want.sort();
-    assert_eq!(block_on_io(again.repos_of("todo")), want);
+    assert_eq!(block_on_io(again.projects_of("todo")), want);
+    // One database per plugin and project, named by the project's id.
+    assert!(dir.path().join("todo/home.db").is_file());
+    assert!(dir.path().join("todo/later.db").is_file());
 }
 
 /// A plugin whose action commits `put` while `rev` is `expect`.

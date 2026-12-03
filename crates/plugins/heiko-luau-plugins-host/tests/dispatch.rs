@@ -21,8 +21,25 @@ use heiko_luau_plugins_host::{
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Identity, JjRepository, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, JjRepository, Checkout, CheckoutRepo};
 use serde_json::{Value, json};
+
+/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
+/// project with the id `project`, working in its one repository of the
+/// same name.
+fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
+    serde_json::json!({
+        "kind": kind,
+        "project": project,
+        "repos": [{
+            "id": project,
+            "name": project,
+            "path": format!("/{project}"),
+        }],
+        "model": model,
+    })
+}
+
 
 const HAND_OFF: &str = r#"
 local heiko = require("heiko")
@@ -125,7 +142,7 @@ impl Conversations for Chats {
 }
 
 fn registry(home: &std::path::Path) -> Registry {
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         home.join("v1"),
         Identity::default(),
         &[
@@ -143,7 +160,7 @@ fn registry(home: &std::path::Path) -> Registry {
     let trunk = repo.trunk().unwrap();
     let registry =
         Registry::at(home.join("x"), home.join("allowed.json"), || {});
-    let jj = JjRepository::new(Project::from(repo), Identity::default());
+    let jj = JjRepository::new(Checkout::from(repo), Identity::default());
     block_on_io(registry.reload(&jj, &trunk));
     let grown =
         match block_on_io(registry.overview()).plugins[0].standing.clone() {
@@ -151,6 +168,11 @@ fn registry(home: &std::path::Path) -> Registry {
             _ => Vec::new(),
         };
     block_on_io(registry.allow("greet", &grown)).unwrap();
+    // The project `home`, of the one repository `home`.
+    registry.lists_projects(&[heiko_ui_plugin::testing::project_ctx(
+        "home",
+        &["home"],
+    )]);
     registry
 }
 
@@ -170,7 +192,7 @@ fn an_action_starts_a_chat_then_records_it() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry(home.path());
     let chats = Arc::new(Chats::default());
-    let said = block_on_io(registry.repo_action(
+    let said = block_on_io(registry.project_action(
         "greet",
         "home",
         "dispatch",
@@ -190,7 +212,7 @@ fn an_action_starts_a_chat_then_records_it() {
         refuse: true,
         ..Chats::default()
     });
-    let said = block_on_io(registry.repo_action(
+    let said = block_on_io(registry.project_action(
         "greet",
         "home",
         "dispatch",
@@ -203,7 +225,7 @@ fn an_action_starts_a_chat_then_records_it() {
     assert_eq!(claim(&registry, "td-2"), None);
 
     // Steering returns what came of it directly.
-    let said = block_on_io(registry.repo_action(
+    let said = block_on_io(registry.project_action(
         "greet",
         "home",
         "nudge",
@@ -219,7 +241,7 @@ fn an_action_starts_a_chat_then_records_it() {
     );
 
     // A host with no chats refuses, and says so.
-    let refused = block_on_io(registry.repo_action(
+    let refused = block_on_io(registry.project_action(
         "greet",
         "home",
         "dispatch_raw",
@@ -257,7 +279,7 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         block_on_io(registry.active()),
-        json!({ "kind": "chat", "repo": "home", "model": "m" }),
+        run_of("chat", "home", "m"),
         None,
     )
     .with_stores(registry.stores())
@@ -460,7 +482,7 @@ return heiko.plugin {
         ),
         ("rogue/src/plugin.luau".to_owned(), ROGUE.to_owned()),
     ];
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         home.path().join("repo"),
         Identity::default(),
         &files,
@@ -472,7 +494,7 @@ return heiko.plugin {
         home.path().join("allowed.json"),
         || {},
     );
-    let jj = JjRepository::new(Project::from(repo), Identity::default());
+    let jj = JjRepository::new(Checkout::from(repo), Identity::default());
     block_on_io(registry.reload(&jj, &trunk));
     let chats = Arc::new(Chats::default());
 
@@ -483,7 +505,7 @@ return heiko.plugin {
         "ui_open",
         "ui_setup",
     ] {
-        let err = block_on_io(registry.repo_action(
+        let err = block_on_io(registry.project_action(
             "rogue",
             "home",
             action,
@@ -502,7 +524,8 @@ return heiko.plugin {
                 action,
                 args: &json!({}),
                 run: "r1",
-                repo: Some("home"),
+                project: Some("home"),
+                repos: &[],
                 state: &json!({}),
                 settings: None,
                 chats: Some(chats.clone()),

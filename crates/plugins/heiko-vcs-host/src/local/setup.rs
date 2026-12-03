@@ -716,7 +716,7 @@ impl<'a> Journal<'a> {
         self.commit(tx, "import git refs", git)
     }
 
-    /// The main chat's workspace, as `ProjectRepo::add_workspace` makes a
+    /// The main chat's workspace, as `CheckoutRepo::add_workspace` makes a
     /// run's: a Git worktree of the folder's `.git` at the main chat's
     /// directory first, then the jj workspace there, on a new commit on
     /// the root, in one operation, after Git's refs are imported again.

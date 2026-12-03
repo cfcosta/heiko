@@ -157,6 +157,11 @@ fn show_catalogs(
     let out = out.clone();
     host.runtime.spawn(async move {
         let mut signed_in = None;
+        // The hidden projects every interface was last told of: the
+        // ones they had as they attached, at first.
+        let mut hidden = host_weak
+            .upgrade()
+            .map(|host| host.crdt_state().hidden_projects);
         loop {
             let changed = tokio::select! {
                 biased;
@@ -169,6 +174,20 @@ fn show_catalogs(
             let Some(catalog) = catalogs.borrow_and_update().clone() else {
                 continue;
             };
+            // A project listed again leaves every interface's hidden
+            // set before the catalog that shows it: an interface marks
+            // hidden what its set holds, whatever the catalog says.
+            let now = host_weak
+                .upgrade()
+                .map(|host| host.crdt_state().hidden_projects);
+            if now.is_some() && now != hidden {
+                hidden.clone_from(&now);
+                let delta = heiko_ui_remote::class_a::ClassAState {
+                    hidden_projects: now.unwrap_or_default(),
+                    ..Default::default()
+                };
+                send_update(&out, HostUpdate::ClassADelta(Box::new(delta)));
+            }
             let signing = catalog.pull_requests;
             if out
                 .send(HostOut::Update(HostUpdate::catalog(catalog)))
@@ -698,7 +717,7 @@ fn start_turn(
 }
 
 /// Persists `crdt.cbor` in a tracked host job, optionally followed by saving
-/// closed runs (`repos.json`) or interface state (`ui.json`).
+/// closed runs (`projects.json`) or interface state (`ui.json`).
 fn save_crdt_bg(host: &Arc<Host>, save_list: bool, save_ui: bool) {
     let counted = host.job();
     host.spawn(async move |host| {
@@ -883,9 +902,9 @@ fn handle_workspace_event(
             update_in_background(handler, repo, true, out);
         }
         WorkspaceEvent::RefreshRepos => list_forge_repos(handler, out),
-        WorkspaceEvent::CloneRepos { repos } => {
+        WorkspaceEvent::CloneRepos { repos, into } => {
             for name in repos {
-                clone_into_heiko(handler, name, out);
+                clone_into_heiko(handler, name, into, out);
             }
         }
         WorkspaceEvent::SetupFinished { repos } => {
@@ -901,9 +920,12 @@ fn handle_workspace_event(
                 alert_handler("Could not finish setting up"),
             );
         }
+        // The run is of the project its repository is in now: `project`
+        // says where the person was, and the list says where it is.
         WorkspaceEvent::NewRun {
             prompt,
             model,
+            project: _,
             repo,
             images,
         } => {
@@ -1129,11 +1151,11 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::PluginSettings {
             plugin,
-            repo,
+            project,
             settings,
         } => {
             let (job_plugin, repo, settings) =
-                (plugin.clone(), repo.clone(), settings.clone());
+                (plugin.clone(), project.clone(), settings.clone());
             spawn_host_job(
                 handler,
                 out,
@@ -1453,10 +1475,10 @@ fn handle_workspace_event(
                 alert_handler("Could not drop the other branches"),
             );
         }
-        WorkspaceEvent::HideRepo { repo, .. } => {
-            let delta = handler.hide_repo_crdt(repo, incoming);
+        WorkspaceEvent::HideProject { project, .. } => {
+            let delta = handler.hide_project_crdt(&project.0, incoming);
             send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
-            let repo = repo.clone();
+            let repo = project.clone();
             spawn_host_job(
                 handler,
                 out,
@@ -1466,20 +1488,62 @@ fn handle_workspace_event(
                             "heiko-ui: cannot save CRDT state: {error:#}"
                         );
                     }
-                    let hidden = host.hide_repo(&repo).await;
+                    let hidden = host.hide_project(&repo).await;
                     host.catalog_changed();
                     hidden
                 },
                 |(), _| {},
-                alert_handler("Could not save the repository list"),
+                alert_handler("Could not save the project list"),
             );
         }
-        WorkspaceEvent::OpenRepos(open) => {
+        WorkspaceEvent::RenameProject { project, name } => {
+            let (project, name) = (project.clone(), name.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let renamed = host.rename_project(&project, &name).await;
+                    host.catalog_changed();
+                    renamed
+                },
+                |(), _| {},
+                alert_handler("Could not rename the project"),
+            );
+        }
+        WorkspaceEvent::RemoveRepo { repo } => {
+            let repo = repo.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let removed = host.remove_repo(&repo).await;
+                    host.catalog_changed();
+                    removed
+                },
+                |(), _| {},
+                alert_handler("Could not remove the repository"),
+            );
+        }
+        WorkspaceEvent::MoveRepo { repo, project } => {
+            let (repo, project) = (repo.clone(), project.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let moved = host.move_repo(&repo, &project).await;
+                    host.catalog_changed();
+                    moved
+                },
+                |(), _| {},
+                alert_handler("Could not move the repository"),
+            );
+        }
+        WorkspaceEvent::OpenProjects(open) => {
             let open = open.clone();
             handler.spawn(async move |host| {
-                if let Err(error) = host.set_open_repos(open).await {
+                if let Err(error) = host.set_open_projects(open).await {
                     eprintln!(
-                        "heiko-ui: cannot save the repository list: {error:#}"
+                        "heiko-ui: cannot save the project list: {error:#}"
                     );
                 }
             });

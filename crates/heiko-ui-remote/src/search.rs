@@ -31,10 +31,11 @@ const SHOWN: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Run(RunId),
-    Repo(String),
-    NewRunIn(String),
+    Project(heiko_ui_plugin::ProjectId),
+    NewRunIn(heiko_ui_plugin::ProjectId),
     Screen(Route),
     AddRepo,
+    NewProject,
 }
 
 /// One match.
@@ -48,8 +49,10 @@ pub struct Hit {
 }
 
 impl Workspace {
-    /// What `query` matches, best first: conversations, then
-    /// repositories, then things to do. Every word must match.
+    /// What `query` matches, best first: the open project's
+    /// conversations, then projects, then things to do. Every word must
+    /// match. A hidden project's runs, and those of a repository removed
+    /// from its project, are History's alone.
     pub fn search_hits(&self, query: &str) -> Vec<Hit> {
         let query = query.trim().to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
@@ -59,7 +62,13 @@ impl Workspace {
         };
         let mut hits = Vec::new();
         if !words.is_empty() {
+            let open = self.open_project();
             for run in &self.runs {
+                if Some(self.project_of(run)) != open.as_ref()
+                    || self.in_removed_repo(run)
+                {
+                    continue;
+                }
                 let repo = self.repo_of(run);
                 if !matches(&format!("{} {repo} {}", run.title, run.agent)) {
                     continue;
@@ -87,36 +96,35 @@ impl Workspace {
                 });
             }
         }
-        for repo in self.catalog.listed() {
-            if words.is_empty() || matches(&repo.name) {
+        for project in self.catalog.listed_projects() {
+            if words.is_empty() || matches(&project.name) {
                 hits.push(Hit {
-                    label: repo.name.clone(),
-                    detail: "repository".into(),
+                    label: project.name.clone(),
+                    detail: "project".into(),
                     glyph: Icon::Repo,
-                    pick: Pick::Repo(repo.name.clone()),
+                    pick: Pick::Project(project.id.clone()),
                 });
             }
         }
         let mut actions: Vec<Hit> = self
             .catalog
-            .listed()
-            .flat_map(|repo| {
-                let name = repo.name.clone();
+            .listed_projects()
+            .flat_map(|project| {
                 [Hit {
-                    label: format!("New run in {name}"),
+                    label: format!("New run in {}", project.name),
                     detail: "action".into(),
                     glyph: Icon::Plus,
-                    pick: Pick::NewRunIn(name),
+                    pick: Pick::NewRunIn(project.id.clone()),
                 }]
             })
             .collect();
-        // Where plugins lead: under each repository, everywhere, and
-        // what they add to search.
-        for repo in self.catalog.listed() {
+        // Where plugins lead: under each project, everywhere, and what
+        // they add to search.
+        for repo in self.catalog.listed_projects() {
             let entries = self.contributions(
-                heiko_ui_plugin::points::SIDEBAR_REPO,
-                &heiko_ui_plugin::points::AtRepo {
-                    repo: repo.name.clone(),
+                heiko_ui_plugin::points::SIDEBAR_PROJECT,
+                &heiko_ui_plugin::points::AtProject {
+                    project: repo.id.clone(),
                 },
             );
             actions.extend(entries.into_iter().filter_map(|entry| {
@@ -136,8 +144,8 @@ impl Workspace {
                                 mut params,
                             } => {
                                 params
-                                    .entry("repo".into())
-                                    .or_insert_with(|| repo.name.clone());
+                                    .entry(crate::route::PROJECT_PARAM.into())
+                                    .or_insert_with(|| repo.id.0.clone());
                                 Route::Plugin {
                                     plugin,
                                     page,
@@ -173,10 +181,22 @@ impl Workspace {
             screen("Plugins", Icon::Plug, Route::Plugins),
             screen("Models and accounts", Icon::Settings, Route::Models),
             Hit {
+                label: "Repositories".into(),
+                detail: "screen".into(),
+                glyph: Icon::Repo,
+                pick: Pick::Screen(Route::Repositories),
+            },
+            Hit {
                 label: "Add a repository".into(),
                 detail: "action".into(),
                 glyph: Icon::Folder,
                 pick: Pick::AddRepo,
+            },
+            Hit {
+                label: "New project".into(),
+                detail: "action".into(),
+                glyph: Icon::Plus,
+                pick: Pick::NewProject,
             },
         ]);
         hits.extend(
@@ -224,10 +244,11 @@ impl Workspace {
         self.searching = false;
         match pick {
             Pick::Run(run) => self.navigate(Route::Run(run), cx),
-            Pick::Repo(repo) => self.choose_repo(&repo, cx),
-            Pick::NewRunIn(repo) => self.new_run_in(&repo, window, cx),
+            Pick::Project(project) => self.choose_project(&project, cx),
+            Pick::NewRunIn(project) => self.new_run_in(&project, window, cx),
             Pick::Screen(route) => self.navigate(route, cx),
             Pick::AddRepo => self.pick_repos(cx),
+            Pick::NewProject => self.new_project(cx),
         }
         cx.notify();
     }

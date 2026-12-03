@@ -364,12 +364,21 @@ impl Overview {
         self.agents.iter().find(|agent| agent.name == name)
     }
 
-    /// The agent whose conversation the run `run` of the repository
-    /// `repo` is: its main chat, not a chat or sub-agent beside it.
-    pub fn agent_of_main(&self, repo: &str, run: &str) -> Option<&Agent> {
-        self.agent(repo)
+    /// The agent named `name` whose conversation the run `run` is: its
+    /// main chat, not a chat or sub-agent beside it.
+    pub fn agent_of_main(&self, name: &str, run: &str) -> Option<&Agent> {
+        self.agent(name)
             .filter(|agent| agent.main.as_deref() == Some(run))
     }
+}
+
+/// What the host knows of one project: the agent it is, by name, when
+/// it is an agent's. An agent's repository is a project of that one
+/// repository, under an id of its own; the name finds the agent in the
+/// [`Overview`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfProject {
+    pub agent: Option<String>,
 }
 
 /// What the person set for an agent: heiko-agents' settings, each agent's

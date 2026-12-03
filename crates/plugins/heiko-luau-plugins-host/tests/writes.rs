@@ -184,8 +184,9 @@ fn nothing_past_its_written_folders_is_written() {
     assert!(error.contains("does not write"), "{error}");
 }
 
-/// `repository` is heiko's folder for the run's repository, and a hook
-/// outside its runs finds each repository's by name.
+/// `repository` is heiko's folder for the hook's repository (a run's
+/// home, or its project's first), and a hook finds each repository's by
+/// name.
 #[test]
 fn the_repository_is_heikos_folder_for_it() {
     let f = Fixture::new();
@@ -225,10 +226,70 @@ fn the_repository_is_heikos_folder_for_it() {
     assert!(error.contains("does not write"), "{error}");
 }
 
+/// ADR 0075: a hook with a project reaches a `repository/...` folder in
+/// each of the project's repositories. Named as a folder, it is its own
+/// repository's (a run's home, or the project's first); in the project's
+/// others it is reached by the path `files_repository(name)` gives; and
+/// in a repository of another project, never.
+#[test]
+fn a_repository_folder_is_reached_in_each_of_the_projects() {
+    let f = Fixture::new();
+    let home = f.dir.path().join("repos/home");
+    let docs = f.dir.path().join("repos/docs");
+    let other = f.dir.path().join("repos/other");
+    let files = Files::new(&["repository/p".to_owned()], None, None)
+        .writing(&["repository/p".to_owned()])
+        .with_repository(Some(home.clone()))
+        .with_siblings(vec![docs.clone()])
+        .with_repositories(vec![
+            ("home".into(), home.clone()),
+            ("docs".into(), docs.clone()),
+            ("other".into(), other.clone()),
+        ]);
+    // Named as a folder, it is the hook's own repository's.
+    assert_eq!(
+        call(&files, "files_roots", json!({})),
+        Ok(json!({ "repository/p": home.join("p").display().to_string() }))
+    );
+    for dir in [&home, &docs] {
+        let note = dir.join("p/note.md").display().to_string();
+        assert_eq!(
+            call(&files, "files_write", json!({ "path": note, "text": "n" })),
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            call(&files, "files_read", json!({ "path": note })),
+            Ok(json!("n"))
+        );
+    }
+    // Beside the folder in a sibling, nothing; and nothing of another
+    // project's repository, though its directory is known by name.
+    let beside = docs.join("rules.md").display().to_string();
+    let error =
+        call(&files, "files_write", json!({ "path": beside, "text": "x" }))
+            .unwrap_err();
+    assert!(error.contains("does not write"), "{error}");
+    std::fs::create_dir_all(other.join("p")).unwrap();
+    std::fs::write(other.join("p/note.md"), "theirs").unwrap();
+    let theirs = other.join("p/note.md").display().to_string();
+    assert!(
+        call(&files, "files_read", json!({ "path": theirs })).is_err(),
+        "another project's repository is not reached"
+    );
+    let error =
+        call(&files, "files_write", json!({ "path": theirs, "text": "x" }))
+            .unwrap_err();
+    assert!(error.contains("does not write"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(other.join("p/note.md")).unwrap(),
+        "theirs"
+    );
+}
+
 /// Outside any repository, a `repository/...` folder is that folder of
 /// each repository heiko has, written as its own; and the repositories heiko
 /// lists are there for a plugin that keeps per repository (ADR 0050, gap
-/// L).
+/// L), each with the id of the project it is in (ADR 0075).
 #[test]
 fn outside_a_repository_its_folder_is_each_repositorys() {
     let f = Fixture::new();
@@ -261,6 +322,7 @@ fn outside_a_repository_its_folder_is_each_repositorys() {
 
     let listed = files.with_listed(&[heiko_ui_plugin::RepoCtx {
         id: heiko_ui_plugin::RepoId("id-a".into()),
+        project: "p-1".into(),
         name: "a".into(),
         remote: Some("https://github.com/Acme/A.git".into()),
         folder: Some(f.dir.path().join("work/a")),
@@ -272,6 +334,7 @@ fn outside_a_repository_its_folder_is_each_repositorys() {
         call(&listed, "files_repositories", json!({})),
         Ok(json!([{
             "id": "id-a",
+            "project": "p-1",
             "name": "a",
             "folder": f.path("work/a"),
             "remote": "https://github.com/Acme/A.git",

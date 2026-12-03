@@ -563,7 +563,7 @@ pub fn code_button(call_id: &str, code_open: bool) -> Node {
 impl UiPlugin for CodemodeUi {
     type State = State;
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

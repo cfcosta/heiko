@@ -89,13 +89,19 @@ struct Inner {
     versions: Arc<dyn Versions>,
     /// The versions as last taken, in the order they are active.
     active: Arc<Mutex<Arc<Vec<Active>>>>,
-    /// `{ kind, repo, model }`: what `ctx.run` says besides the run's id
-    /// and turn.
+    /// `{ kind, project, repos, repo_kind, model }`
+    /// ([`crate::place::run_info`]): what `env.run` says besides the
+    /// run's id and turn. `project` is its project's id, which keys each
+    /// plugin's store and blobs; `repos` the repositories it works in,
+    /// its home first.
     run: Value,
+    /// The run's project with all its repositories, as the host has it:
+    /// `env.project`, and heiko's directory for each.
+    project: Option<heiko_ui_plugin::ProjectCtx>,
     decide: Option<Arc<dyn Decider>>,
     /// heiko's configuration directory, where each plugin's secrets are.
     config: Option<std::path::PathBuf>,
-    /// Each plugin's store in each repository (`uses.store`).
+    /// Each plugin's store in each project (`uses.store`).
     stores: Option<Arc<crate::store::Stores>>,
     /// Where `ctx.archive` keeps its files: heiko's archive of the run's
     /// repository, else the system's temporary directory.
@@ -109,7 +115,7 @@ struct Inner {
     skills: Option<std::path::PathBuf>,
     /// Override for the person's home folder (`~/` paths in `uses.files`).
     home: Option<std::path::PathBuf>,
-    /// heiko's directory for the run's repository, and heiko's data folder
+    /// heiko's directory for the run's home repository, and heiko's data folder
     /// when it is not the app's (`uses.files`' `repository` and `data`,
     /// ADR 0050, gap L).
     repository: Option<std::path::PathBuf>,
@@ -186,8 +192,9 @@ pub struct Dispatch {
 }
 
 impl LuauPlugins {
-    /// The plugins `active`, always. `run` is `{ kind, repo, model }`;
-    /// `decide` is what plugins that use the decider ask.
+    /// The plugins `active`, always. `run` is `{ kind, project, repos,
+    /// repo_kind, model }` ([`crate::place::run_info`]); `decide` is what
+    /// plugins that use the decider ask.
     pub fn new(
         active: Vec<Active>,
         run: Value,
@@ -197,6 +204,7 @@ impl LuauPlugins {
             active: Arc::new(Mutex::new(Arc::new(active.clone()))),
             versions: Arc::new(Fixed(active)),
             run,
+            project: None,
             decide,
             config: None,
             stores: None,
@@ -214,11 +222,26 @@ impl LuauPlugins {
         }))
     }
 
-    /// The plugins, each with its store in the run's repository.
+    /// The plugins, each with its store in the run's project.
     pub fn with_stores(mut self, stores: Arc<crate::store::Stores>) -> Self {
         Arc::get_mut(&mut self.0)
             .expect("the stores are given before the plugins are shared")
             .stores = Some(stores);
+        self
+    }
+
+    /// The plugins, knowing the run's project as the host has it: its
+    /// name and all its repositories (`env.project`), and heiko's
+    /// directory for each, which `uses.files`' `repository` folders are
+    /// reached in (ADR 0075). Without it a hook reads the project under
+    /// its id, with the repositories the run works in.
+    pub fn with_project(
+        mut self,
+        project: &heiko_ui_plugin::ProjectCtx,
+    ) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("the project is given before the plugins are shared")
+            .project = Some(project.clone());
         self
     }
 
@@ -262,7 +285,7 @@ impl LuauPlugins {
     }
 
     /// The plugins, `uses.files`' `repository` being heiko's directory for
-    /// the run's repository, `repository`, and its `data` heiko's data
+    /// the run's home repository, `repository`, and its `data` heiko's data
     /// folder at `data` when given, else the app's (ADR 0050, gap L).
     pub fn with_folders(
         mut self,
@@ -325,6 +348,7 @@ impl LuauPlugins {
             active: Arc::new(Mutex::new(Arc::new(active))),
             versions,
             run,
+            project: None,
             decide,
             config: None,
             stores: None,

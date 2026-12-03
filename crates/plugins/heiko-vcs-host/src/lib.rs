@@ -13,14 +13,14 @@
 //!   `vcs_resolve`, `vcs_undo`.
 //! - Landing, when asked for ([`VcsPlugin::landing`]): `vcs_land`.
 //!
-//! A [`ProjectRepo`] is a repository heiko owns, cloned from the user's, with
+//! A [`CheckoutRepo`] is a repository heiko owns, cloned from the user's, with
 //! a workspace per run; [`RunWorkspace`] makes a run's workspace when
 //! the run starts and snapshots it after each turn, so forks start from
 //! a turn's code, and [`JjRunWorkspace`] is that workspace as the
 //! kernel asks it. The model makes the commits, with `vcs_commit`
 //! ([ADR 0014](../../../docs/decisions/0014-the-model-commits-and-runs-land-as-stacked-diffs.md)).
-//! The host reaches a project through the `heiko.vcs` slot, which
-//! [`JjVcs`] fills: each project it opens is a [`JjRepository`].
+//! The host reaches a checkout through the `heiko.vcs` slot, which
+//! [`JjVcs`] fills: each checkout it opens is a [`JjRepository`].
 //!
 //! Every operation heiko writes says it is heiko's: the attribute
 //! [`HEIKO_OP_ATTRIBUTE`] and a description starting `heiko: `, which
@@ -29,9 +29,9 @@
 //! The tools take change ids and commit ids, never revsets. Every tool
 //! snapshots the working copy first, so edits made with other tools are
 //! never lost, and the writing tools refuse immutable commits. Fetch and
-//! push are left to the host: [`ProjectRepo::clone`] brings a remote
-//! repository in over HTTPS, and [`ProjectRepo::push_trunk`]
-//! and [`ProjectRepo::push_branch`] push through jj-lib, which runs `git`.
+//! push are left to the host: [`CheckoutRepo::clone`] brings a remote
+//! repository in over HTTPS, and [`CheckoutRepo::push_trunk`]
+//! and [`CheckoutRepo::push_branch`] push through jj-lib, which runs `git`.
 
 mod clone;
 mod colocate;
@@ -46,7 +46,7 @@ mod lock;
 mod operations;
 mod ops;
 pub mod plugin;
-pub mod project;
+pub mod checkout;
 mod reflink;
 mod repository;
 mod revsets;
@@ -78,11 +78,11 @@ pub use ops::{
     WorkingCopy,
 };
 pub use plugin::VcsPlugin;
-pub use project::{
+pub use checkout::{
     Layout,
     MAIN_WORKSPACE,
-    Project,
-    ProjectRepo,
+    Checkout,
+    CheckoutRepo,
     REMOTE,
     UpdateFrom,
     main_workspace_name,

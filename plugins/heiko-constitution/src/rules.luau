@@ -1,6 +1,6 @@
 -- A constitution (docs/reference/constitution.md): rules, where each
 -- applies, and how sure the decider must be that one is broken to review or
--- block, with `on_error` and `max_holds`. Each repository's lives in
+-- block, with `on_error` and `max_holds`. Each project's lives in
 -- the plugin's store, and is edited only through heiko's UI. Every rule
 -- is checked when it is added, replaced or read back.
 --
@@ -98,9 +98,10 @@ function errors.unknown(id)
 	return "There is no rule " .. id
 end
 
--- Rules stored for `repo` that do not check out, and why.
-function errors.invalid(repo, why)
-	return "The constitution stored for " .. repo .. " is not valid: " .. why
+-- Rules stored for the project called `name` that do not check out, and
+-- why.
+function errors.invalid(name, why)
+	return "The constitution stored for " .. name .. " is not valid: " .. why
 end
 
 -- Where `text` says a rule applies: `{ final = true }`, or `{ tool,

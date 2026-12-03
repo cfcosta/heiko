@@ -1,14 +1,14 @@
 //! heiko-direnv in the workspace: the question takes the composer's place
 //! while a live run is asked, a card shows above the transcript while
-//! the environment loads or after it failed, and the repository's menu
-//! has the toggle only for a repository with an `.envrc`.
+//! the environment loads or after it failed, and the project's menu
+//! has the toggle only for a project with a repository with an `.envrc`.
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use heiko_demo as demo;
-use heiko_direnv::{NAME, Record, RepoData};
+use heiko_direnv::{NAME, Record, ProjectData};
 use heiko_ui_plugin::{
     PluginValue,
-    points::{self, AtRepo, AtRun},
+    points::{self, AtProject, AtRun},
 };
 use heiko_ui_remote::{
     Workspace,
@@ -19,21 +19,23 @@ use heiko_ui_remote::{
 
 fn open(
     cx: &mut TestAppContext,
-    data: RepoData,
+    data: ProjectData,
 ) -> (Entity<Workspace>, VisualTestContext) {
     heiko::install();
     cx.update(heiko_ui_remote::init);
     let window = cx.add_window(|window, cx| {
-        let mut repo = Repo {
-            name: "heiko-agent".into(),
+        let repo = Repo {
             main: Some(demo::run_id()),
-            ..Default::default()
+            ..Repo::new("heiko-agent", "")
         };
-        repo.plugins.insert(NAME.into(), PluginValue::typed(data));
-        let catalog = Catalog {
+        let mut catalog = Catalog {
             repos: vec![repo],
             ..Default::default()
         };
+        catalog.settle_projects();
+        catalog.projects[0]
+            .plugins
+            .insert(NAME.into(), PluginValue::typed(data));
         Workspace::new("heiko", vec![demo::retry_after()], catalog, window, cx)
     });
     let workspace = window.root(cx).unwrap();
@@ -69,8 +71,8 @@ fn drawn(
 fn the_question_and_the_cards_follow_the_records(cx: &mut TestAppContext) {
     let (workspace, mut cx) = open(
         cx,
-        RepoData {
-            envrc: true,
+        ProjectData {
+            envrc: vec!["heiko-agent".into()],
             direnv: true,
         },
     );
@@ -111,27 +113,27 @@ fn the_question_and_the_cards_follow_the_records(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_menu_has_the_toggle_for_a_repository_with_an_envrc(
+fn the_menu_has_the_toggle_for_a_project_with_an_envrc(
     cx: &mut TestAppContext,
 ) {
     for (data, entries) in [
         (
-            RepoData {
-                envrc: true,
+            ProjectData {
+                envrc: vec!["heiko-agent".into()],
                 direnv: true,
             },
             1,
         ),
         (
-            RepoData {
-                envrc: true,
+            ProjectData {
+                envrc: vec!["heiko-agent".into()],
                 direnv: false,
             },
             1,
         ),
         (
-            RepoData {
-                envrc: false,
+            ProjectData {
+                envrc: Vec::new(),
                 direnv: true,
             },
             0,
@@ -141,10 +143,8 @@ fn the_menu_has_the_toggle_for_a_repository_with_an_envrc(
         let drawn = workspace.update(&mut cx, |ws, cx| {
             ws.drawn_of(
                 NAME,
-                points::REPO_MENU,
-                &AtRepo {
-                    repo: "heiko-agent".into(),
-                },
+                points::PROJECT_MENU,
+                &AtProject::new("heiko-agent"),
                 cx,
             )
             .len()

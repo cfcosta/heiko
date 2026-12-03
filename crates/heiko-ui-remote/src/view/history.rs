@@ -43,7 +43,8 @@ impl RunView {
             title: title.into(),
             agent: agent.into(),
             model: model.into(),
-            repo: String::new(),
+            project: Default::default(),
+            repos: Vec::new(),
             status: RunStatus::Planning,
             turn: 0,
             items: Vec::new(),
@@ -393,8 +394,30 @@ impl RunView {
         self
     }
 
-    pub fn in_repo(mut self, repo: impl Into<String>) -> Self {
-        self.repo = repo.into();
+    /// The run, in the repository with the id `repo`, the one
+    /// repository of the project with the same id: what
+    /// [`crate::catalog::Repo::new`] makes of a name.
+    pub fn in_repo(self, repo: impl Into<String>) -> Self {
+        let repo = repo.into();
+        self.in_project(repo.clone(), repo)
+    }
+
+    /// The run, of the project and in the repositories `other` is.
+    pub fn in_run_of(mut self, other: &Self) -> Self {
+        self.project = other.project.clone();
+        self.repos = other.repos.clone();
+        self
+    }
+
+    /// The run, of the project `project`, at home in its repository
+    /// with the id `repo`.
+    pub fn in_project(
+        mut self,
+        project: impl Into<String>,
+        repo: impl Into<String>,
+    ) -> Self {
+        self.project = heiko_ui_plugin::ProjectId(project.into());
+        self.repos = vec![heiko_ui_plugin::RepoId(repo.into())];
         self
     }
 

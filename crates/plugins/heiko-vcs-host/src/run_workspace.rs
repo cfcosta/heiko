@@ -1,7 +1,7 @@
-//! [`RunWorkspace`]: a run's own jj workspace in a [`ProjectRepo`]
+//! [`RunWorkspace`]: a run's own jj workspace in a [`CheckoutRepo`]
 //! (`docs/reference/vcs.md`, "Runs and turns").
 //!
-//! When the run starts, the plugin makes its workspace: on the project's
+//! When the run starts, the plugin makes its workspace: on the checkout's
 //! trunk for a new run, or from the snapshot of the turn a fork
 //! continues from. The model makes the commits, with `vcs_commit`
 //! ([ADR 0014](../../../../docs/decisions/0014-the-model-commits-and-runs-land-as-stacked-diffs.md)):
@@ -54,7 +54,7 @@ use crate::{
     error::VcsError,
     heads::Head,
     plugin::VcsPlugin,
-    project::Project,
+    checkout::Checkout,
     vcs::{Identity, Vcs},
 };
 
@@ -76,7 +76,7 @@ with the message only.";
 /// Clones share what they learn of the run.
 #[derive(Clone)]
 pub struct RunWorkspace {
-    project: Project,
+    checkout: Checkout,
     name: String,
     vcs: Vcs,
     observers: Vec<TurnObserver>,
@@ -94,7 +94,7 @@ pub struct RunWorkspace {
 impl fmt::Debug for RunWorkspace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RunWorkspace")
-            .field("project", &self.project)
+            .field("checkout", &self.checkout)
             .field("name", &self.name)
             .field("vcs", &self.vcs)
             .field("observers", &self.observers.len())
@@ -104,14 +104,14 @@ impl fmt::Debug for RunWorkspace {
 
 impl RunWorkspace {
     pub fn new(
-        project: Project,
+        checkout: Checkout,
         name: impl Into<String>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let name = name.into();
-        let vcs = Vcs::lazy(project.workspace_dir(&name), identity);
+        let vcs = Vcs::lazy(checkout.workspace_dir(&name), identity);
         Ok(Self {
-            project,
+            checkout,
             name,
             vcs,
             observers: Vec::new(),
@@ -150,8 +150,8 @@ impl RunWorkspace {
         self.run.lock().expect("not poisoned").clone()
     }
 
-    pub(crate) fn project(&self) -> &Project {
-        &self.project
+    pub(crate) fn checkout(&self) -> &Checkout {
+        &self.checkout
     }
 
     pub(crate) fn finalization_error(&self) -> Option<String> {
@@ -172,7 +172,7 @@ impl RunWorkspace {
 
     /// Where the run's files are, once it has started.
     pub fn dir(&self) -> PathBuf {
-        self.project.workspace_dir(&self.name)
+        self.checkout.workspace_dir(&self.name)
     }
 
     pub fn name(&self) -> &str {
@@ -207,32 +207,32 @@ impl Plugin for RunWorkspace {
             .as_ref()
             .filter(|link| link.snapshot)
             .map(|link| link.commit_id.clone());
-        let project = self.project.clone();
+        let checkout = self.checkout.clone();
         let name = self.name.clone();
         let base = self.base.clone();
         // `@` as the run starts: what its first turn changed is told
         // from it. A fork's `@` holds its turn's files, merged onto the
         // parent as it is now, which the fork's own turn did not change.
-        let start = project
-            .run(move |project| {
+        let start = checkout
+            .run(move |checkout| {
                 match (inherited, base) {
-                    (Some(link), _) if link.snapshot => project
+                    (Some(link), _) if link.snapshot => checkout
                         .add_workspace_from_snapshot(&name, &link.commit_id)
                         .map(|_| ())?,
                     // The change may have been restacked since.
                     (Some(link), _) => {
-                        let base = project.current([link])?.remove(0).commit_id;
-                        project.add_workspace(&name, &base).map(|_| ())?
+                        let base = checkout.current([link])?.remove(0).commit_id;
+                        checkout.add_workspace(&name, &base).map(|_| ())?
                     }
                     (None, Some(base)) => {
-                        project.add_workspace(&name, &base).map(|_| ())?
+                        checkout.add_workspace(&name, &base).map(|_| ())?
                     }
                     (None, None) => {
-                        let trunk = project.trunk()?;
-                        project.add_workspace(&name, &trunk).map(|_| ())?
+                        let trunk = checkout.trunk()?;
+                        checkout.add_workspace(&name, &trunk).map(|_| ())?
                     }
                 }
-                project.workspace_head(&name)
+                checkout.workspace_head(&name)
             })
             .await?;
         let since = start.or(inherited_snapshot);
@@ -430,10 +430,10 @@ impl fmt::Debug for JjRunWorkspace {
 }
 
 impl JjRunWorkspace {
-    /// The workspace `name` in `project`, for a run of `kind`, with
+    /// The workspace `name` in `checkout`, for a run of `kind`, with
     /// commits by `identity`.
     pub fn new(
-        project: Project,
+        checkout: Checkout,
         name: impl Into<String>,
         kind: RunKind,
         identity: Identity,
@@ -441,7 +441,7 @@ impl JjRunWorkspace {
         let turns = TurnHooks::default();
         let workspace = {
             let turns = turns.clone();
-            RunWorkspace::new(project, name, identity.clone())?.on_turn(
+            RunWorkspace::new(checkout, name, identity.clone())?.on_turn(
                 move |turn| {
                     turns.turned(&TurnCommit {
                         change_id: turn.change_id.clone(),
@@ -538,7 +538,7 @@ impl kernel::RunWorkspace for JjRunWorkspace {
             }
             let base = working_copy.head;
             let child = Self::new(
-                self.workspace.project().clone(),
+                self.workspace.checkout().clone(),
                 name,
                 RunKind::SubAgent,
                 self.identity.clone(),
@@ -589,7 +589,7 @@ impl kernel::RunWorkspace for JjRunWorkspace {
             );
             let changes = self
                 .workspace
-                .project()
+                .checkout()
                 .run(move |p| {
                     let changes = match p.head(&head)? {
                         Some(head) => p.changes_between(&base, &head)?,
@@ -615,7 +615,7 @@ impl kernel::RunWorkspace for JjRunWorkspace {
                 Head::Run(run.clone()),
             );
             self.workspace
-                .project()
+                .checkout()
                 .run(move |p| {
                     if let Some(wc) = p.workspace_head(&name)? {
                         p.abandon_between(&base, &wc)?;

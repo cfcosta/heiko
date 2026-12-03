@@ -3,7 +3,10 @@
 A zettelkasten for heiko's runs (`docs/reference/plugins.md`, `heiko-memory`):
 one idea per Markdown note, with TOML front matter, linked and typed, in
 `heiko-memory/` in heiko's folder for each repository, and in heiko's data
-folder for the person's notes across repositories. It also imports what
+folder for the person's notes across projects. A project's notes are
+those of all its repositories and the person's: a run searches them all
+and writes a new note to its home repository, and the project's page
+lists them together. It also imports what
 Claude Code and Codex learned on this computer (ADR 0044), as proposals
 the person keeps or drops.
 
@@ -16,7 +19,8 @@ It was the Rust crates `heiko-memory` and `heiko-memory-host` until
   marks from each turn's commit, its pages, `app`, setup step, settings,
   the import job and the actions its pages carry out.
 - `src/memory.luau`: one scope's notes and their index; every write is
-  checked, redacted and indexed here.
+  checked, redacted and indexed here. The scopes of a hook: its
+  project's repositories', the home first, and the person's.
 - `src/note.luau`: a note and its file (with host `toml` front matter).
 - `src/store.luau`: the files, with every replaced version kept.
 - `src/bm25.luau` and `src/recall.luau`: search, and one hop along links.

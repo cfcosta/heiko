@@ -7,16 +7,17 @@
 --
 --   memory.open(files, dir)            a scope: the notes in `dir`, read
 --                                      through `files` (`host.files`)
---   memory.scopes(files?)              the run's scopes, `{ repository,
---                                      user }`; either may be missing
---   memory.write(scopes, name, draft, now)
---                                      writes `draft` to `scopes[name]`:
+--   memory.scopes(env, files?)         the hook's scopes: its project's
+--                                      repositories', the home first,
+--                                      and the user's
+--   memory.locate(scopes, id)          the repository an id names
+--   memory.search(scopes, query, limit)
+--                                      hits across the scopes: another
+--                                      repository's ids `@<name>:<id>`,
+--                                      the user's `user:<id>`
+--   scope:write(draft, now)            writes `draft` to the scope:
 --                                      `written`, or nil, why and `kind`
 --                                      ("refused" or "store")
---   memory.search(scopes, query, limit)
---                                      hits across both scopes, the
---                                      user's ids `user:<id>`
---   scope:write(draft, now)            as `memory.write`, on one scope
 --   scope:attempt(id, attempt, now)    records an attempt on a gotcha or
 --                                      a case: appends it, or settles
 --                                      the untested one `attempt.settles`
@@ -59,8 +60,8 @@ M.NEAREST = 3
 -- The prefix of ids from the user's scope.
 M.USER = "user:"
 
--- Where the plugin keeps notes, in its own folders: the repository's,
--- and the user's across repositories.
+-- Where the plugin keeps notes, in its own folders: each repository's,
+-- and the user's across projects.
 M.FOLDER = "heiko-memory"
 
 local Memory = {}
@@ -417,59 +418,136 @@ function Memory:mark_stale(paths, why, written_by, now)
 	return marked
 end
 
--- The folders `uses.files` names the scopes by.
+-- The folders `uses.files` names the scopes by: the home repository's,
+-- and the user's.
 M.REPOSITORY = "repository/" .. M.FOLDER
 M.DATA = "data/" .. M.FOLDER
 
--- The folders a run's scopes are in, where the host has them: the
--- repository's own, and the user's, under heiko's data folder. `files` is
--- `host.files` unless given.
-function M.folders(files)
-	files = files or require("host").files
-	local roots = files.roots()
-	return { repository = roots[M.REPOSITORY], user = roots[M.DATA] }
+-- What an id of a note of another repository of the project starts
+-- with: `@<repository>:<id>`. A bare id is the home repository's, and
+-- `user:<id>` the user's, so no repository's name reads as either.
+function M.qualifier(name)
+	return "@" .. name .. ":"
 end
 
--- The run's scopes, opened: `{ repository, user }`, read now: a scope
--- kept across an await may be behind its files.
-function M.scopes(files)
-	files = files or require("host").files
-	local folders = M.folders(files)
-	local scopes = {}
-	if folders.repository then
-		scopes.repository = M.open(files, folders.repository)
+-- The repositories a hook's notes are in, by name: the home first (a
+-- run's own, or in a project's hook the project's first), then the
+-- project's others in its order. None outside a project.
+function M.repositories(env)
+	local run = env and env.run or {}
+	local home = (run.repos or {})[1]
+	if home == nil then
+		return {}
 	end
-	if folders.user then
-		scopes.user = M.open(files, folders.user)
+	local names, seen = { home.name }, { [home.name] = true }
+	for _, repo in ipairs(env.project and env.project.repos or run.repos) do
+		if not seen[repo.name] then
+			seen[repo.name] = true
+			table.insert(names, repo.name)
+		end
+	end
+	return names
+end
+
+-- The scopes of the hook `env` is of, opened: `{ repositories, home,
+-- user }`, read now: a scope kept across an await may be behind its
+-- files. `repositories` is each repository of the project that has a
+-- folder, the home first, as `{ name, prefix, scope }`: `prefix` is what
+-- its notes' ids start with, nothing for the home's. `home` is the
+-- home's scope, where a new note goes, and `user` the user's, under
+-- heiko's data folder; either may be missing. `files` is `host.files`
+-- unless given.
+function M.scopes(env, files)
+	files = files or require("host").files
+	local roots = files.roots()
+	local scopes = { repositories = {} }
+	for at, name in ipairs(M.repositories(env)) do
+		local dir
+		if at == 1 then
+			dir = roots[M.REPOSITORY]
+		else
+			-- Another repository's folder, by the path the host gives.
+			local root = files.repository(name)
+			dir = root and (root .. "/" .. M.FOLDER)
+		end
+		if dir then
+			local entry = { name = name, prefix = at == 1 and "" or M.qualifier(name), scope = M.open(files, dir) }
+			table.insert(scopes.repositories, entry)
+			if at == 1 then
+				scopes.home = entry.scope
+			end
+		end
+	end
+	if roots[M.DATA] then
+		scopes.user = M.open(files, roots[M.DATA])
 	end
 	return scopes
 end
 
-function M.write(scopes, name, draft, now)
-	local scope = scopes[name]
-	if scope == nil then
-		return nil, "there is no " .. name .. " scope", "refused"
+-- The repository of `scopes` the id `id` names, and the id within it:
+-- the one its `@<repository>:` names, or the home for a bare id. Nil
+-- and why when the project has no such repository.
+function M.locate(scopes, id)
+	if string.sub(id, 1, 1) == "@" then
+		-- The longest name first: a name may hold a colon.
+		local found
+		for _, entry in ipairs(scopes.repositories) do
+			local qualifier = M.qualifier(entry.name)
+			if string.sub(id, 1, #qualifier) == qualifier and (found == nil or #entry.name > #found.name) then
+				found = entry
+			end
+		end
+		if found == nil then
+			return nil, "`" .. id .. "` names no repository of this project"
+		end
+		return found, string.sub(id, #M.qualifier(found.name) + 1)
 	end
-	return scope:write(draft, now)
-end
-
--- Up to `limit` hits across both scopes: the repository's first, then
--- the user's, each list best first, user ids prefixed.
-function M.search(scopes, query, limit, min_score)
-	local hits = {}
-	if scopes.repository then
-		for _, hit in ipairs(scopes.repository:search(query, limit, min_score)) do
-			table.insert(hits, hit)
+	for _, entry in ipairs(scopes.repositories) do
+		if entry.prefix == "" then
+			return entry, id
 		end
 	end
-	if scopes.user then
-		for _, hit in ipairs(scopes.user:search(query, limit, min_score)) do
-			hit.id = M.USER .. hit.id
+	return nil, "there is no repository scope: this run is in no repository"
+end
+
+-- `id`, as a run reads it, as the notes page of the project names the
+-- note: there a bare id is the project's first repository's, which a
+-- run's home may not be. An id of the user's stays as it is.
+function M.page_id(id, env)
+	local home = M.repositories(env)[1]
+	local first = env.project and env.project.repos[1] and env.project.repos[1].name
+	if home == nil or first == nil or home == first or string.sub(id, 1, #M.USER) == M.USER then
+		return id
+	end
+	if string.sub(id, 1, 1) ~= "@" then
+		return M.qualifier(home) .. id
+	end
+	local qualifier = M.qualifier(first)
+	if string.sub(id, 1, #qualifier) == qualifier then
+		return string.sub(id, #qualifier + 1)
+	end
+	return id
+end
+
+-- Up to `limit` hits across the project's repositories and the user's
+-- scope: the home's first, then each other repository's, then the
+-- user's, each list best first, ids as `M.locate` reads them.
+function M.search(scopes, query, limit, min_score)
+	local hits = {}
+	local function from(scope, prefix)
+		for _, hit in ipairs(scope:search(query, limit, min_score)) do
+			hit.id = prefix .. hit.id
 			if hit.via then
-				hit.via.from = M.USER .. hit.via.from
+				hit.via.from = prefix .. hit.via.from
 			end
 			table.insert(hits, hit)
 		end
+	end
+	for _, entry in ipairs(scopes.repositories) do
+		from(entry.scope, entry.prefix)
+	end
+	if scopes.user then
+		from(scopes.user, M.USER)
 	end
 	while #hits > limit do
 		table.remove(hits)

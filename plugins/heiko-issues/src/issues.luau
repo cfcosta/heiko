@@ -1,4 +1,4 @@
--- A repository's issues in the plugin's store (ADR 0048), and every
+-- A project's issues in the plugin's store (ADR 0048), and every
 -- change the tools and the board make to them. Each issue is one key,
 -- `issue/<id>`, its links with it, so a change is one write; an id once
 -- used is kept under `retired/<id>` when its issue goes, so it never

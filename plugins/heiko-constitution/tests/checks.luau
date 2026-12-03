@@ -304,9 +304,10 @@ t.case("a run says what it watches, and rules that cannot be read fail it", func
 	-- Flagged past where it blocks: it does not check.
 	local broken = constitution()
 	broken.rules[1].review = 0.95
-	local failed, said = starting({ decide = fake, store = { constitution = broken } })
+	local failed, said = starting({ project = "p-1", project_name = "shop", decide = fake, store = { constitution = broken } })
 	t.equal(said, "the rules cannot be read")
-	t.equal(failed, heiko.fail(rules.errors.invalid("test", "Rule R2: review (0.95) is above block (0.8)")))
+	-- By the project's name, never its id.
+	t.equal(failed, heiko.fail("The constitution stored for shop is not valid: Rule R2: review (0.95) is above block (0.8)"))
 	-- Without a key nothing is checked, so nothing fails yet.
 	t.equal({ starting({ store = { constitution = broken } }) }, { nil, checks.NO_KEY })
 	-- Nor is a call checked without one.
@@ -463,7 +464,7 @@ t.property("the fold marks what the checks decided", function(draw)
 end, { cases = 200 })
 
 t.case("a verdict marks its call, and every call shows its scores", function()
-	local state = checks.state({ repo = "heiko-agent" })
+	local state = checks.state({ project = "heiko-agent" })
 	for _, r in ipairs({
 		{ kind = "blocked", rule = "R1", text = "No deletes.", score = 0.95, review = 0.6, block = 0.9, call_id = "c1", tool = "exec_command", reason = "Rule R1 forbids it" },
 		{ kind = "flagged", rule = "R2", text = "No unwrap.", score = 0.55, call_id = "c2", tool = "write" },
@@ -491,7 +492,7 @@ t.case("a verdict marks its call, and every call shows its scores", function()
 	t.equal(view.calls.c2.mark, "flagged")
 	t.equal(state.calls.c2.scores, { { rule = "R2", score = 0.55 } })
 	-- A flagged call's badge names the rule, its score and a way to review
-	-- it on the repository's page.
+	-- it on the project's page.
 	local badge = json.encode(view.calls.c2.badge)
 	t.equal(has(badge, "R2 0.55") and has(badge, "review") and has(badge, "heiko-agent"), true, badge)
 	-- A passed one shows each score, quietly.
@@ -500,7 +501,7 @@ t.case("a verdict marks its call, and every call shows its scores", function()
 	t.equal(view.status, heiko.ui.status("1 blocked · 1 flagged", nil, "bad"))
 end)
 
-t.property("a repository's totals are its runs' counts together", function(draw)
+t.property("a project's totals are its runs' counts together", function(draw)
 	local runs = {}
 	local all = checks.stats()
 	for _ = 1, draw(g.integers({ min = 0, max = 5 })) do

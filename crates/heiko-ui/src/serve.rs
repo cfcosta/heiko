@@ -111,6 +111,7 @@ impl HeadlessState {
     fn project_class_a(&mut self) {
         self.synced.crdt.project_ui(&mut self.synced.ui_state);
         self.synced.crdt.project_closed(&mut self.synced.closed);
+        self.synced.crdt.project_hidden(&mut self.synced.catalog);
     }
 
     /// Applies one [`HostUpdate`] to the headless replicated state.
@@ -203,7 +204,11 @@ impl HeadlessState {
                     view.title = title.clone();
                 }
             }
-            HostUpdate::Repo { repo, main } => {
+            HostUpdate::Repo {
+                project,
+                repo,
+                main,
+            } => {
                 if let Some(main) = main {
                     if let Some(slot) =
                         self.synced.runs.iter_mut().find(|r| r.id == main.id)
@@ -224,6 +229,12 @@ impl HeadlessState {
                 } else {
                     self.synced.catalog.repos.push(repo.clone());
                 }
+                let catalog = &mut self.synced.catalog;
+                match catalog.project_mut(&project.id) {
+                    Some(slot) => *slot = project.clone(),
+                    None => catalog.projects.push(project.clone()),
+                }
+                catalog.settle_projects();
             }
             HostUpdate::Snapshot(synced) => {
                 let mut next = (**synced).clone();

@@ -2,7 +2,7 @@
 //! heads"; ADR 0043): Git refs under `refs/heiko/runs/`, never branches,
 //! never bookmarks.
 //!
-//! - Against a model and the CLIs: runs in a project commit, end turns,
+//! - Against a model and the CLIs: runs in a checkout commit, end turns,
 //!   commit and undo with the model's tools, keep their work as a
 //!   sub-agent's is kept, are dropped or lose their heads, and heiko
 //!   starts again, or closes between an operation and its ref, while
@@ -11,9 +11,9 @@
 //!   per run with a head, at that commit; `git branch -a`, `git push
 //!   --all` and `jj bookmark list --all-remotes` show none of them; and
 //!   `jj log -r 'all()'` shows each open run's head.
-//! - Metamorphic, for projects from before: runs' heads kept as
+//! - Metamorphic, for checkouts from before: runs' heads kept as
 //!   `heiko/<run>` bookmarks, made by heiko's own code path or by the jj CLI,
-//!   are the same heads once the project opens, and no bookmark is left;
+//!   are the same heads once the checkout opens, and no bookmark is left;
 //!   an open cut off between its steps is finished by the next.
 //!
 //! The jj CLI is the one of jj-lib's version (`HEIKO_TEST_JJ`); where it
@@ -37,7 +37,7 @@ use heiko_agent::{
     tool::{AgentTool, RunId, ToolCtx},
 };
 use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs_host::{Head, Identity, ProjectRepo, UpdateFrom, Vcs, VcsPlugin};
+use heiko_vcs_host::{Head, Identity, CheckoutRepo, UpdateFrom, Vcs, VcsPlugin};
 use serde_json::{Value, json};
 
 use crate::{common, common::jj_cli};
@@ -125,7 +125,7 @@ enum Step {
     CutOff(usize),
     /// The person commits in the run's workspace with the jj CLI.
     PersonCommits(usize),
-    /// heiko closes and opens the project again.
+    /// heiko closes and opens the checkout again.
     Restart,
     /// The person runs `jj git import`.
     Import,
@@ -165,7 +165,7 @@ struct Run {
 
 struct World {
     home: tempfile::TempDir,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     trunk: String,
     runs: Vec<Run>,
     /// Writes so far, so every write changes a file.
@@ -178,12 +178,12 @@ struct World {
 impl World {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
-        let project = common::project(home.path());
-        let trunk = project.trunk().unwrap();
+        let checkout = common::checkout(home.path());
+        let trunk = checkout.trunk().unwrap();
         let runs = (0..RUNS)
             .map(|run| {
                 let vcs =
-                    project.add_workspace(&run_name(run), &trunk).unwrap();
+                    checkout.add_workspace(&run_name(run), &trunk).unwrap();
                 Run {
                     state: State::Open,
                     tools: Some(Tools::new(vcs)),
@@ -195,11 +195,11 @@ impl World {
             .collect();
         // The main chat on trunk, as the host has it before its first
         // turn, so `main/` has a branch checked out for `git branch`.
-        let main = block_on(Vcs::open(project.main_dir(), Identity::default()))
+        let main = block_on(Vcs::open(checkout.main_dir(), Identity::default()))
             .unwrap();
         block_on(main.move_onto(
             trunk.clone(),
-            project.trunk_name().unwrap(),
+            checkout.trunk_name().unwrap(),
             true,
         ))
         .unwrap();
@@ -207,7 +207,7 @@ impl World {
         git(home.path(), &["init", "--quiet", "--bare", "bare.git"]);
         Self {
             home,
-            project,
+            checkout,
             trunk,
             runs,
             writes: 0,
@@ -217,12 +217,12 @@ impl World {
     }
 
     fn main(&self) -> PathBuf {
-        self.project.main_dir().to_owned()
+        self.checkout.main_dir().to_owned()
     }
 
     fn write(&mut self, run: usize) {
         self.writes += 1;
-        let dir = self.project.workspace_dir(&run_name(run));
+        let dir = self.checkout.workspace_dir(&run_name(run));
         std::fs::write(dir.join("run.txt"), format!("{}\n", self.writes))
             .unwrap();
     }
@@ -294,7 +294,7 @@ impl World {
                     let name = run_head(&run_name(run)).to_string();
                     git(&self.main(), &["update-ref", &name, &self.trunk]);
                 }
-                self.project.forget_workspace(&run_name(run)).unwrap();
+                self.checkout.forget_workspace(&run_name(run)).unwrap();
                 self.settled();
                 let r = &mut self.runs[run];
                 r.tools = None;
@@ -303,15 +303,15 @@ impl World {
             Step::Drop(run) if self.runs[run].state != State::Dropped => {
                 tc.event("a run dropped");
                 let name = run_name(run);
-                if let Some(head) = self.project.head(&run_head(&name)).unwrap()
+                if let Some(head) = self.checkout.head(&run_head(&name)).unwrap()
                 {
-                    self.project.abandon_between(&self.trunk, &head).unwrap();
+                    self.checkout.abandon_between(&self.trunk, &head).unwrap();
                 }
-                if let Some(wc) = self.project.workspace_head(&name).unwrap() {
-                    self.project.abandon_between(&self.trunk, &wc).unwrap();
+                if let Some(wc) = self.checkout.workspace_head(&name).unwrap() {
+                    self.checkout.abandon_between(&self.trunk, &wc).unwrap();
                 }
-                self.project.forget_workspace(&name).unwrap();
-                self.project.remove_head(&run_head(&name)).unwrap();
+                self.checkout.forget_workspace(&name).unwrap();
+                self.checkout.remove_head(&run_head(&name)).unwrap();
                 // Forgetting an open run's workspace is an operation;
                 // a kept one's drop may abandon nothing.
                 if self.runs[run].state == State::Open {
@@ -325,7 +325,7 @@ impl World {
             }
             Step::RemoveHead(run) if open(self, run) => {
                 tc.event("a live run's head removed");
-                self.project.remove_head(&run_head(&run_name(run))).unwrap();
+                self.checkout.remove_head(&run_head(&run_name(run))).unwrap();
                 let r = &mut self.runs[run];
                 r.head = None;
                 r.behind = false;
@@ -343,7 +343,7 @@ impl World {
             {
                 tc.event("the person commits in a run's workspace");
                 self.write(run);
-                let dir = self.project.workspace_dir(&run_name(run));
+                let dir = self.checkout.workspace_dir(&run_name(run));
                 let person = self.home.path().join("person");
                 let cli = self.jj.clone().unwrap();
                 jj(&cli, &person, &dir, &["commit", "-m", "person's"]);
@@ -370,12 +370,12 @@ impl World {
             }
             Step::Restart => {
                 tc.event("a restart");
-                let root = self.project.root().to_owned();
-                self.project =
-                    ProjectRepo::open(&root, Identity::default()).unwrap();
+                let root = self.checkout.root().to_owned();
+                self.checkout =
+                    CheckoutRepo::open(&root, Identity::default()).unwrap();
                 for (run, r) in self.runs.iter_mut().enumerate() {
                     if r.state == State::Open {
-                        let dir = self.project.workspace_dir(&run_name(run));
+                        let dir = self.checkout.workspace_dir(&run_name(run));
                         let vcs =
                             block_on(Vcs::open(&dir, Identity::default()))
                                 .unwrap();
@@ -403,11 +403,11 @@ impl World {
     /// work.
     fn clean(&self, run: usize) -> bool {
         let wc = self
-            .project
+            .checkout
             .workspace_head(&run_name(run))
             .unwrap()
             .unwrap();
-        self.project
+        self.checkout
             .diff(&self.runs[run].newest, &wc)
             .unwrap()
             .is_empty()
@@ -418,12 +418,12 @@ impl World {
         let mut want = BTreeMap::new();
         for (run, r) in self.runs.iter().enumerate() {
             let name = run_name(run);
-            let head = self.project.head(&run_head(&name)).unwrap();
+            let head = self.checkout.head(&run_head(&name)).unwrap();
             assert_eq!(head, r.head, "{name}'s head ({:?})", r.state);
             if r.state == State::Open {
-                let wc = self.project.workspace_head(&name).unwrap().unwrap();
+                let wc = self.checkout.workspace_head(&name).unwrap().unwrap();
                 assert_eq!(
-                    self.project.parent_of(&wc).unwrap().as_ref(),
+                    self.checkout.parent_of(&wc).unwrap().as_ref(),
                     Some(&r.newest),
                     "{name}'s newest commit"
                 );
@@ -434,7 +434,7 @@ impl World {
         }
         // A ref left behind is the workspace's again after heiko's next
         // operation; until then the head is read from the workspace.
-        let mut refs = common::git_refs(&self.project, "refs/heiko/");
+        let mut refs = common::git_refs(&self.checkout, "refs/heiko/");
         for (run, r) in self.runs.iter().enumerate() {
             if r.behind {
                 let name = run_head(&run_name(run)).to_string();
@@ -443,10 +443,10 @@ impl World {
         }
         assert_eq!(refs, want);
         assert_eq!(
-            self.project.run_heads().unwrap(),
+            self.checkout.run_heads().unwrap(),
             want.keys().cloned().collect::<Vec<_>>()
         );
-        common::assert_no_run_branches(&self.project);
+        common::assert_no_run_branches(&self.checkout);
         let branches = git(&self.main(), &["branch", "-a"]);
         assert!(!branches.contains("heiko/"), "git branch -a: {branches}");
         // `git push --all` sends branches, and no run's head.
@@ -536,7 +536,7 @@ fn run_heads_are_refs_no_branch_or_bookmark_shows(tc: TestCase) {
     }
 }
 
-/// How an old project's `heiko/<run>` bookmarks were made.
+/// How an old checkout's `heiko/<run>` bookmarks were made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]
 enum Made {
     /// By heiko's own code path: a run's commit moving the bookmark.
@@ -557,7 +557,7 @@ enum Cut {
     AfterExport,
 }
 
-/// A project from before runs' heads were refs opens with the same
+/// A checkout from before runs' heads were refs opens with the same
 /// heads, as refs, and no `heiko/` bookmark, in one operation; an open cut
 /// off between its steps is finished by the next; and a pull request's
 /// branch, a `heiko/` bookmark with a remote, stays a bookmark.
@@ -582,23 +582,23 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
     let pull_request = tc.draw(gs::booleans());
 
     let home = tempfile::tempdir().unwrap();
-    let project = common::project(home.path());
-    let trunk = project.trunk().unwrap();
-    let main = project.main_dir().to_owned();
+    let checkout = common::checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
+    let main = checkout.main_dir().to_owned();
     let person = home.path().join("person");
     if pull_request {
         // A pull request's branch, fetched back: `heiko/shared@origin`.
         git(&home.path().join("src"), &["branch", "heiko/shared"]);
-        project
-            .update(UpdateFrom::Checkout(&home.path().join("src")))
+        checkout
+            .update(UpdateFrom::Clone(&home.path().join("src")))
             .unwrap();
-        assert!(project.bookmark("heiko/shared").unwrap().is_some());
+        assert!(checkout.bookmark("heiko/shared").unwrap().is_some());
     }
     let mut old = BTreeMap::new();
     for (run, kept) in kept.iter().enumerate() {
         let name = run_name(run);
-        let vcs = project.add_workspace(&name, &trunk).unwrap();
-        std::fs::write(project.workspace_dir(&name).join("run.txt"), &name)
+        let vcs = checkout.add_workspace(&name, &trunk).unwrap();
+        std::fs::write(checkout.workspace_dir(&name).join("run.txt"), &name)
             .unwrap();
         let bookmark = format!("heiko/{name}");
         match made {
@@ -626,14 +626,14 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
                 );
             }
         }
-        let target = project.bookmark(&bookmark).unwrap().unwrap();
+        let target = checkout.bookmark(&bookmark).unwrap().unwrap();
         assert_eq!(
             git(&main, &["rev-parse", &format!("refs/heads/{bookmark}")]),
             target,
             "jj exported {bookmark}"
         );
         if *kept {
-            project.forget_workspace(&name).unwrap();
+            checkout.forget_workspace(&name).unwrap();
         }
         old.insert(name, target);
     }
@@ -660,8 +660,8 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
     let mut log = common::ops::OpLog::open(&repo_path);
     log.new_ops();
 
-    let project =
-        ProjectRepo::open(project.root(), Identity::default()).unwrap();
+    let checkout =
+        CheckoutRepo::open(checkout.root(), Identity::default()).unwrap();
     let ops = log.new_ops();
     let descriptions: Vec<&str> = ops
         .iter()
@@ -671,20 +671,20 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
     let mut want = BTreeMap::new();
     for (name, target) in &old {
         assert_eq!(
-            project.head(&run_head(name)).unwrap().as_ref(),
+            checkout.head(&run_head(name)).unwrap().as_ref(),
             Some(target),
             "{name}'s head"
         );
         want.insert(run_head(name).to_string(), target.clone());
     }
-    assert_eq!(common::git_refs(&project, "refs/heiko/"), want);
-    let branches: Vec<String> = common::git_refs(&project, "refs/heads/")
+    assert_eq!(common::git_refs(&checkout, "refs/heiko/"), want);
+    let branches: Vec<String> = common::git_refs(&checkout, "refs/heads/")
         .into_keys()
         .collect();
     let mut kept_branches = vec!["refs/heads/main".to_owned()];
     if pull_request {
         kept_branches.insert(0, "refs/heads/heiko/shared".to_owned());
-        assert!(project.bookmark("heiko/shared").unwrap().is_some());
+        assert!(checkout.bookmark("heiko/shared").unwrap().is_some());
     }
     assert_eq!(branches, kept_branches, "Git's branches");
     let expected_bookmarks: Vec<String> = if pull_request {
@@ -692,7 +692,7 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
     } else {
         Vec::new()
     };
-    assert_eq!(project.bookmarks("heiko/").unwrap(), expected_bookmarks);
+    assert_eq!(checkout.bookmarks("heiko/").unwrap(), expected_bookmarks);
     if let Some(cli) = &cli {
         let listed = jj(
             cli,
@@ -718,8 +718,8 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
     }
 
     // Done once: opening again changes nothing.
-    let project =
-        ProjectRepo::open(project.root(), Identity::default()).unwrap();
+    let checkout =
+        CheckoutRepo::open(checkout.root(), Identity::default()).unwrap();
     assert!(log.new_ops().is_empty(), "a second open moved heads again");
     // The runs go on, their heads moving and no bookmark coming back.
     for (run, kept) in kept.iter().enumerate() {
@@ -728,29 +728,29 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
             continue;
         }
         let vcs = block_on(Vcs::open(
-            project.workspace_dir(&name),
+            checkout.workspace_dir(&name),
             Identity::default(),
         ))
         .unwrap();
-        std::fs::write(project.workspace_dir(&name).join("run.txt"), "more\n")
+        std::fs::write(checkout.workspace_dir(&name).join("run.txt"), "more\n")
             .unwrap();
         let committed =
             block_on(vcs.commit_all("feat: more", run_head(&name))).unwrap();
         assert_eq!(
-            project.parent_of(&committed.commit_id).unwrap().as_ref(),
+            checkout.parent_of(&committed.commit_id).unwrap().as_ref(),
             Some(&old[&name])
         );
         assert_eq!(
-            project.head(&run_head(&name)).unwrap(),
+            checkout.head(&run_head(&name)).unwrap(),
             Some(committed.commit_id.clone())
         );
         assert_eq!(
-            common::git_refs(&project, "refs/heiko/")
+            common::git_refs(&checkout, "refs/heiko/")
                 [&run_head(&name).to_string()],
             committed.commit_id
         );
     }
-    assert_eq!(project.bookmarks("heiko/").unwrap(), expected_bookmarks);
+    assert_eq!(checkout.bookmarks("heiko/").unwrap(), expected_bookmarks);
 }
 
 /// A ref whose commit is gone names no head: the run's work was
@@ -758,27 +758,27 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
 #[test]
 fn a_ref_to_an_abandoned_commit_names_no_head() {
     let home = tempfile::tempdir().unwrap();
-    let project = common::project(home.path());
-    let trunk = project.trunk().unwrap();
-    let vcs = project.add_workspace("r0", &trunk).unwrap();
-    std::fs::write(project.workspace_dir("r0").join("run.txt"), "x\n").unwrap();
+    let checkout = common::checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
+    let vcs = checkout.add_workspace("r0", &trunk).unwrap();
+    std::fs::write(checkout.workspace_dir("r0").join("run.txt"), "x\n").unwrap();
     let committed =
         block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
-    project.forget_workspace("r0").unwrap();
+    checkout.forget_workspace("r0").unwrap();
     assert_eq!(
-        project.head(&run_head("r0")).unwrap(),
+        checkout.head(&run_head("r0")).unwrap(),
         Some(committed.commit_id.clone())
     );
-    project
+    checkout
         .abandon_between(&trunk, &committed.commit_id)
         .unwrap();
-    assert_eq!(project.head(&run_head("r0")).unwrap(), None);
+    assert_eq!(checkout.head(&run_head("r0")).unwrap(), None);
     // The ref stays where it was, for whoever reports the drop.
     assert_eq!(
-        common::git_refs(&project, "refs/heiko/")[&run_head("r0").to_string()],
+        common::git_refs(&checkout, "refs/heiko/")[&run_head("r0").to_string()],
         committed.commit_id
     );
-    assert_eq!(project.run_heads().unwrap(), [run_head("r0").to_string()]);
+    assert_eq!(checkout.run_heads().unwrap(), [run_head("r0").to_string()]);
 }
 
 /// A ref left behind, as heiko closing between an operation and its ref
@@ -788,26 +788,26 @@ fn a_ref_to_an_abandoned_commit_names_no_head() {
 #[test]
 fn a_ref_left_behind_is_written_before_the_workspace_goes() {
     let home = tempfile::tempdir().unwrap();
-    let project = common::project(home.path());
-    let trunk = project.trunk().unwrap();
-    let vcs = project.add_workspace("r0", &trunk).unwrap();
-    std::fs::write(project.workspace_dir("r0").join("run.txt"), "x\n").unwrap();
+    let checkout = common::checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
+    let vcs = checkout.add_workspace("r0", &trunk).unwrap();
+    std::fs::write(checkout.workspace_dir("r0").join("run.txt"), "x\n").unwrap();
     let committed =
         block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
-    let main = project.main_dir().to_owned();
+    let main = checkout.main_dir().to_owned();
     let name = run_head("r0").to_string();
     git(&main, &["update-ref", &name, &trunk]);
     assert_eq!(
-        project.head(&run_head("r0")).unwrap(),
+        checkout.head(&run_head("r0")).unwrap(),
         Some(committed.commit_id.clone())
     );
-    project.forget_workspace("r0").unwrap();
+    checkout.forget_workspace("r0").unwrap();
     assert_eq!(
-        project.head(&run_head("r0")).unwrap(),
+        checkout.head(&run_head("r0")).unwrap(),
         Some(committed.commit_id.clone())
     );
     assert_eq!(
-        common::git_refs(&project, "refs/heiko/")[&name],
+        common::git_refs(&checkout, "refs/heiko/")[&name],
         committed.commit_id
     );
 }

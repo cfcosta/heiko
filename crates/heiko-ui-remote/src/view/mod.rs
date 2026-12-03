@@ -82,8 +82,13 @@ pub struct RunView {
     pub title: String,
     pub agent: String,
     pub model: String,
-    /// The repository the run works on; empty when the host did not say.
-    pub repo: String,
+    /// The project the run belongs to; empty when the host did not say.
+    #[serde(default)]
+    pub project: heiko_ui_plugin::ProjectId,
+    /// The repositories the run works in, its home first; none when the
+    /// host did not say.
+    #[serde(default)]
+    pub repos: Vec<heiko_ui_plugin::RepoId>,
     pub status: RunStatus,
     pub turn: u32,
     pub items: Vec<Item>,
@@ -151,7 +156,8 @@ impl RunView {
     pub fn info(&self) -> heiko_ui_plugin::RunInfo {
         heiko_ui_plugin::RunInfo {
             id: self.id.clone(),
-            repo: self.repo.clone(),
+            project: self.project.clone(),
+            repos: self.repos.clone(),
             live: self.status.is_live(),
             title: self.title.clone(),
             answer: (!self.status.is_live())

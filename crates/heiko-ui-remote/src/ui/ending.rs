@@ -62,12 +62,12 @@ pub fn note(
         Ending::Landed { .. } => "This run landed. It takes no more messages.",
         Ending::Dropped => "This run was dropped. It takes no more messages.",
     };
-    let repo = run.repo.clone();
+    let project = run.project.clone();
     let new = div()
         .id("new-chat-from-main")
         .child(btn("New run", BtnKind::Primary, BtnSize::Medium, t))
         .on_click(cx.listener(move |ws, _, window, cx| {
-            ws.new_run_in(&repo, window, cx)
+            ws.new_run_in(&project, window, cx)
         }));
     Some(super::thread_row(
         div().w_full().pb(crate::theme::sp(5.)).child(end_card(

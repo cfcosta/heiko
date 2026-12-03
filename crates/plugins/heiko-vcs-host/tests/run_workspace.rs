@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use common::project_with;
+use common::checkout_with;
 use heiko_agent::agent::Agent;
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
@@ -74,10 +74,10 @@ fn result_of(message: Option<&Message>) -> (String, bool) {
 fn a_run_workspace_commits_and_lands_as_its_kind_says() {
     for kind in [RunKind::Main, RunKind::Chat, RunKind::SubAgent] {
         let home = tempfile::tempdir().unwrap();
-        let project = project_with(home.path(), &[("README.md", "hello\n")]);
+        let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
         let repository =
-            JjRepository::new(project.clone().into(), Identity::default());
-        let before = project.trunk().unwrap();
+            JjRepository::new(checkout.clone().into(), Identity::default());
+        let before = checkout.trunk().unwrap();
         runtime().block_on(async {
             let store = heiko_store_sqlite::memory().await.unwrap();
             let workspace = repository
@@ -132,11 +132,11 @@ fn a_run_workspace_commits_and_lands_as_its_kind_says() {
                 }
             }
 
-            let after = project.trunk().unwrap();
-            let own = project.head(&Head::Run(outcome.run.clone())).unwrap();
+            let after = checkout.trunk().unwrap();
+            let own = checkout.head(&Head::Run(outcome.run.clone())).unwrap();
             if kind == RunKind::Main {
                 assert_ne!(after, before);
-                let changed: Vec<String> = project
+                let changed: Vec<String> = checkout
                     .diff(&before, &after)
                     .unwrap()
                     .into_iter()
@@ -147,7 +147,7 @@ fn a_run_workspace_commits_and_lands_as_its_kind_says() {
             } else {
                 assert_eq!(after, before, "{kind:?}");
                 let own = own.expect("the run's own head");
-                let changed: Vec<String> = project
+                let changed: Vec<String> = checkout
                     .diff(&before, &own)
                     .unwrap()
                     .into_iter()

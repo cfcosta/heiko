@@ -1,13 +1,13 @@
--- What Home lists of a repository's issues: the first ready ones, as
--- `repo_data`'s `home`. The fixture `demo` is what heiko's demo
+-- What Home lists of a project's issues: the first ready ones, as
+-- `project_data`'s `home`. The fixture `demo` is what heiko's demo
 -- (crates/heiko-demo) shows there of heiko-agent.
 local heiko = require("heiko")
 local t = heiko.test
 
--- A run whose repository has the demo's issues: three ready, and one
+-- A run whose project has the demo's issues: three ready, and one
 -- that waits on the first.
 local function demo_run()
-	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
+	local run = t.run({ id = "r1", project = "heiko-agent", now = "2026-11-05T09:00:00Z" })
 	local log = run:tool("issue_create", { title = "Log malformed headers once per run", priority = "P3" }).issue.id
 	run:at("2026-11-05T09:10:00Z")
 	run:tool("issue_create", { title = "Jitter on top of the hint", priority = "P2" })
@@ -30,15 +30,15 @@ end
 
 t.case("home lists the ready issues, each writing what a run on it starts with", function()
 	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
-	t.equal(#run:repo_data().home.rows, 0)
+	t.equal(#run:project_data().home.rows, 0)
 	local a = run:tool("issue_create", { title = "fix the sync", priority = "P1" }).issue.id
 	run:at("2026-11-05T10:00:00Z")
 	local b = run:tool("issue_create", { title = "draw the board", priority = "P0" }).issue.id
 	local c = run:tool("issue_create", { title = "write the docs" }).issue.id
 	run:tool("issue_link", { id = a, kind = "blocks", on = c })
-	local home = run:repo_data().home
+	local home = run:project_data().home
 	t.equal(home.title, "Ready to pick up")
-	t.equal(home.meta, "this repository's issues")
+	t.equal(home.meta, "this project's issues")
 	t.equal(plain(home.rows), {
 		{ id = b, title = "draw the board", detail = "P0", write = "Work on " .. b .. ": draw the board." },
 		{ id = a, title = "fix the sync", detail = "P1", write = "Work on " .. a .. ": fix the sync." },
@@ -50,13 +50,13 @@ t.case("home lists three issues at most", function()
 	for n = 1, 5 do
 		run:tool("issue_create", { title = "issue " .. n })
 	end
-	local data = run:repo_data()
+	local data = run:project_data()
 	t.equal(data.ready, 5)
 	t.equal(#data.home.rows, 3)
 end)
 
 t.case("the demo's home has three issues, by priority then age", function()
-	local rows = demo_run():repo_data().home.rows
+	local rows = demo_run():project_data().home.rows
 	local titles = {}
 	for _, row in ipairs(rows) do
 		table.insert(titles, row.title .. " " .. row.detail)
@@ -71,7 +71,7 @@ end)
 t.fixture("demo", function()
 	local run = demo_run()
 	return {
-		repo_data = { ["heiko-agent"] = run:repo_data() },
-		pages = { ["heiko-agent"] = run:page("board", { repo = "heiko-agent" }) },
+		project_data = { ["heiko-agent"] = run:project_data() },
+		pages = { ["heiko-agent"] = run:page("board", {}) },
 	}
 end)

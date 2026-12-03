@@ -14,7 +14,7 @@ local function gen_option(draw, idx)
 	local desc = draw(g.sampled_from({
 		"Short note.",
 		"Blocks the tool call until the person answers.",
-		"Applies across all active chats in this repository.",
+		"Applies across all active chats in this project.",
 	}))
 	return { label = label, description = desc }
 end

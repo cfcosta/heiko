@@ -34,12 +34,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use common::{coder, links, project};
+use common::{coder, links, checkout};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{agent::Checkpoint, limits::Limits};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
-use heiko_vcs_host::{Head, Identity, ProjectRepo, RunWorkspace};
+use heiko_vcs_host::{Head, Identity, CheckoutRepo, RunWorkspace};
 use serde_json::json;
 
 use crate::common;
@@ -72,11 +72,11 @@ fn files(dir: &Path) -> Tree {
         .collect()
 }
 
-fn at_commit(project: &ProjectRepo, commit: &str) -> Tree {
+fn at_commit(checkout: &CheckoutRepo, commit: &str) -> Tree {
     PATHS
         .iter()
         .filter_map(|path| {
-            let (bytes, _) = project.file_at(commit, path).unwrap()?;
+            let (bytes, _) = checkout.file_at(commit, path).unwrap()?;
             Some((*path, value(&bytes)))
         })
         .collect()
@@ -484,8 +484,8 @@ fn check_turns(
     }
 
     let home = tempfile::tempdir().unwrap();
-    let project = project(home.path());
-    let trunk = project.trunk().unwrap();
+    let checkout = checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -494,7 +494,7 @@ fn check_turns(
         let store = heiko_store_sqlite::memory().await.unwrap();
         let heard: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
         let first = RunWorkspace::new(
-            project.clone().into(),
+            checkout.clone().into(),
             "first",
             Identity::default(),
         )
@@ -536,13 +536,13 @@ fn check_turns(
             assert!(link.snapshot, "turn {turn} links a snapshot");
             assert_eq!(link.turn as usize, turn);
             assert_eq!(
-                at_commit(&project, &link.commit_id),
+                at_commit(&checkout, &link.commit_id),
                 want.wc.tree,
                 "turn {turn}'s files"
             );
-            let parent = project.parent_of(&link.commit_id).unwrap().unwrap();
+            let parent = checkout.parent_of(&link.commit_id).unwrap().unwrap();
             assert_eq!(
-                at_commit(&project, &parent),
+                at_commit(&checkout, &parent),
                 want.parent,
                 "turn {turn}'s parent"
             );
@@ -572,18 +572,18 @@ fn check_turns(
         }
 
         // The run's stack and `@`.
-        let head = project
+        let head = checkout
             .head(&Head::Run(outcome.run.clone()))
             .unwrap()
             .unwrap();
-        let stack: Vec<(String, Tree)> = project
+        let stack: Vec<(String, Tree)> = checkout
             .stack(&head)
             .unwrap()
             .into_iter()
             .map(|c| {
                 (
                     c.description.trim().to_owned(),
-                    at_commit(&project, &c.commit_id),
+                    at_commit(&checkout, &c.commit_id),
                 )
             })
             .collect();
@@ -644,7 +644,7 @@ fn check_turns(
                 .turn(|t| t.text("feat: fork"));
         }
         let fork = RunWorkspace::new(
-            project.clone().into(),
+            checkout.clone().into(),
             "fork",
             Identity::default(),
         )
@@ -666,15 +666,15 @@ fn check_turns(
         .filter(|link| link.workspace == "fork")
         .collect();
         assert_eq!(
-            at_commit(&project, &own[0].commit_id),
+            at_commit(&checkout, &own[0].commit_id),
             start,
             "the fork starts on turn {}'s files",
             k + 1
         );
         let fork_parent =
-            project.parent_of(&own[0].commit_id).unwrap().unwrap();
+            checkout.parent_of(&own[0].commit_id).unwrap().unwrap();
         assert_eq!(
-            at_commit(&project, &fork_parent),
+            at_commit(&checkout, &fork_parent),
             parent_now,
             "the fork starts on turn {}'s parent",
             k + 1

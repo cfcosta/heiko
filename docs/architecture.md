@@ -60,12 +60,12 @@ heiko/
 │   ├── heiko-ask/           # agent questions panel in the composer's place
 │   ├── heiko-compaction/    # summarizing compaction
 │   ├── heiko-compaction-chain/ # pruning, tree, and summary compaction chain
-│   ├── heiko-constitution/  # repository rules checked with the decider
+│   ├── heiko-constitution/  # a project's rules checked with the decider
 │   ├── heiko-fast-compaction/ # decider-driven pruning of tool history
 │   ├── heiko-github/        # GitHub sign-in, repository listing, pull requests
 │   ├── heiko-goal/          # `/goal` loop checked with the decider
-│   ├── heiko-issues/        # repository issue board
-│   ├── heiko-memory/        # linked notes kept across a repository's runs
+│   ├── heiko-issues/        # a project's issue board
+│   ├── heiko-memory/        # linked notes kept across a project's runs
 │   ├── heiko-notify/        # desktop notices while heiko is in the background
 │   ├── heiko-reasoning/     # picks a run's reasoning effort automatically
 │   ├── heiko-skills/        # loads instructions from `~/.agents/skills`
@@ -109,6 +109,36 @@ Dependency direction:
   ([0017](decisions/0017-plugins-bring-their-ui.md)). Its agent half
   publishes records of one enum, and its state folds them (`Fold`), live
   and from history alike.
+
+## Projects and repositories
+
+A **project** is what the sidebar's switcher selects
+([0075](decisions/0075-projects-an-inbox-issues-and-runs.md)). It has an
+id that a new name keeps, a name, and one or more **repositories**, the
+first its home. Every repository belongs to exactly one project.
+
+- The host keeps them in `projects.json` (`host/config.rs`,
+  `ProjectList`): the projects, the repositories, which projects are
+  open, and the closed chats. Loading settles the list, so the rule
+  above holds whatever the file says.
+- A project is the scope of every plugin's data, settings copy, pages
+  and store (`points::AtProject`, `HostHalf::project_data`, one database
+  per plugin and project). The page parameter `project` carries its id.
+- A repository keeps what is its own: its checkout, trunk, main chat,
+  land queue, and what is not pushed. Cloning, updating, landing and
+  pushing work on one repository.
+- A run belongs to a project and records the repositories it works in,
+  its home first (`HostRecord { project, repos }`). The interface takes a
+  run's project from where its home repository is now, so a repository
+  that moves to another project takes its runs along.
+- The catalog (`heiko-ui-remote/src/catalog.rs`) carries the projects
+  and the repositories to every interface, the phone's too. A removed
+  project or repository stays in it, marked hidden: its runs leave the
+  sidebar and search, and History still names them.
+- One of heiko's own repositories (an agent's, the plugins repository)
+  is a project of that one repository, which the switcher leaves out.
+- The jj working copy heiko keeps of a repository is its **checkout**
+  (`heiko_vcs_host::Checkout`).
 
 ## Data flow for one turn
 
@@ -159,9 +189,9 @@ Agent::start(input, &store)
   - Only provider streams are dropped inside `select!`.
 - **Plugins and event subscribers are awaited in order.** A slow
   subscriber applies backpressure to its run and to no other run.
-- **MCP servers belong to the host, not to a run.** heiko-mcp keeps one
-  plugin per repository on the host, whose connections every run in the
-  repository shares; they close when the host goes
+- **MCP servers belong to the host, not to a run.** heiko-mcp keeps
+  them on the host, where every run that reaches a server shares its
+  connection; they close when the host goes
   ([mcp.md](reference/mcp.md)).
 - **Store access:**
   - all writes go through one writer connection;

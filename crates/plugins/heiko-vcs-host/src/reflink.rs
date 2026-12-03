@@ -1,6 +1,6 @@
 //! A new run workspace's files as clones of heiko's other workspaces'
 //! files, where the filesystem can share blocks (ADR 0061,
-//! `docs/reference/vcs.md`, "Projects").
+//! `docs/reference/vcs.md`, "Checkouts").
 //!
 //! [`check_out`] stands in for jj-lib's `Workspace::check_out` on a new
 //! workspace: it first clones each file of the commit that a source
@@ -402,7 +402,7 @@ mod tests {
     use heiko_testing::git::git;
 
     use super::*;
-    use crate::{project::ProjectRepo, vcs::Identity};
+    use crate::{checkout::CheckoutRepo, vcs::Identity};
 
     thread_local! {
         static CLONED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
@@ -440,10 +440,10 @@ mod tests {
         cloned
     }
 
-    /// A project imported from a repository whose one commit holds
+    /// A checkout imported from a repository whose one commit holds
     /// `a.txt` (`one`), `dir/run.sh` (executable) and a symlink `link`
     /// to `a.txt`; and its trunk.
-    fn project(home: &Path) -> (ProjectRepo, String) {
+    fn checkout(home: &Path) -> (CheckoutRepo, String) {
         let src = home.join("src");
         std::fs::create_dir_all(src.join("dir")).unwrap();
         std::fs::write(src.join("a.txt"), "one\n").unwrap();
@@ -458,14 +458,14 @@ mod tests {
         git(&src, &["init", "--quiet"]);
         git(&src, &["add", "."]);
         git(&src, &["commit", "--quiet", "-m", "first"]);
-        let project = ProjectRepo::import(
+        let checkout = CheckoutRepo::import(
             src.to_str().unwrap(),
             home.join("p"),
             Identity::default(),
         )
         .unwrap();
-        let trunk = project.trunk().unwrap();
-        (project, trunk)
+        let trunk = checkout.trunk().unwrap();
+        (checkout, trunk)
     }
 
     /// Whether the workspace `vcs` is in has no change on its commit's
@@ -488,11 +488,11 @@ mod tests {
     #[test]
     fn a_run_clones_the_files_another_workspace_holds() {
         let home = tempfile::tempdir().unwrap();
-        let (project, trunk) = project(home.path());
-        project.add_workspace("source", &trunk).unwrap();
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("source", &trunk).unwrap();
         let vcs =
-            with_clone(copy, || project.add_workspace("r", &trunk)).unwrap();
-        let dir = project.workspace_dir("r");
+            with_clone(copy, || checkout.add_workspace("r", &trunk)).unwrap();
+        let dir = checkout.workspace_dir("r");
         assert_eq!(cloned_into(&dir), ["a.txt", "dir/run.sh"]);
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
@@ -512,13 +512,13 @@ mod tests {
     #[test]
     fn a_changed_source_file_is_not_cloned() {
         let home = tempfile::tempdir().unwrap();
-        let (project, trunk) = project(home.path());
-        project.add_workspace("source", &trunk).unwrap();
-        let source = project.workspace_dir("source").join("a.txt");
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("source", &trunk).unwrap();
+        let source = checkout.workspace_dir("source").join("a.txt");
         std::fs::write(&source, "changed\n").unwrap();
         let vcs =
-            with_clone(copy, || project.add_workspace("r", &trunk)).unwrap();
-        let dir = project.workspace_dir("r");
+            with_clone(copy, || checkout.add_workspace("r", &trunk)).unwrap();
+        let dir = checkout.workspace_dir("r");
         assert_eq!(cloned_into(&dir), ["dir/run.sh"]);
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
@@ -533,9 +533,9 @@ mod tests {
     #[test]
     fn a_clone_of_a_file_changed_behind_its_record_is_rewritten() {
         let home = tempfile::tempdir().unwrap();
-        let (project, trunk) = project(home.path());
-        project.add_workspace("source", &trunk).unwrap();
-        let source = project.workspace_dir("source").join("a.txt");
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("source", &trunk).unwrap();
+        let source = checkout.workspace_dir("source").join("a.txt");
         let then = std::fs::metadata(&source).unwrap().modified().unwrap();
         std::fs::write(&source, "two\n").unwrap();
         std::fs::File::options()
@@ -545,8 +545,8 @@ mod tests {
             .set_modified(then)
             .unwrap();
         let vcs =
-            with_clone(copy, || project.add_workspace("r", &trunk)).unwrap();
-        let dir = project.workspace_dir("r");
+            with_clone(copy, || checkout.add_workspace("r", &trunk)).unwrap();
+        let dir = checkout.workspace_dir("r");
         assert_eq!(cloned_into(&dir), ["a.txt", "dir/run.sh"]);
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
@@ -561,12 +561,12 @@ mod tests {
     #[test]
     fn where_nothing_can_be_cloned_jj_writes_every_file() {
         let home = tempfile::tempdir().unwrap();
-        let (project, trunk) = project(home.path());
-        project.add_workspace("source", &trunk).unwrap();
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("source", &trunk).unwrap();
         let vcs =
-            with_clone(unsupported, || project.add_workspace("r", &trunk))
+            with_clone(unsupported, || checkout.add_workspace("r", &trunk))
                 .unwrap();
-        let dir = project.workspace_dir("r");
+        let dir = checkout.workspace_dir("r");
         assert!(cloned_into(&dir).is_empty());
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
@@ -581,14 +581,14 @@ mod tests {
     #[test]
     fn a_run_clones_each_file_from_a_source_that_holds_it() {
         let home = tempfile::tempdir().unwrap();
-        let (project, trunk) = project(home.path());
-        project.add_workspace("first", &trunk).unwrap();
-        project.add_workspace("second", &trunk).unwrap();
-        let first = project.workspace_dir("first");
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("first", &trunk).unwrap();
+        checkout.add_workspace("second", &trunk).unwrap();
+        let first = checkout.workspace_dir("first");
         std::fs::write(first.join("a.txt"), "changed\n").unwrap();
         let vcs =
-            with_clone(copy, || project.add_workspace("r", &trunk)).unwrap();
-        let dir = project.workspace_dir("r");
+            with_clone(copy, || checkout.add_workspace("r", &trunk)).unwrap();
+        let dir = checkout.workspace_dir("r");
         assert_eq!(cloned_into(&dir), ["a.txt", "dir/run.sh"]);
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
@@ -601,14 +601,14 @@ mod tests {
     #[test]
     fn a_source_is_never_written() {
         let home = tempfile::tempdir().unwrap();
-        let (project, trunk) = project(home.path());
-        project.add_workspace("source", &trunk).unwrap();
-        let state = project
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("source", &trunk).unwrap();
+        let state = checkout
             .workspace_dir("source")
             .join(".jj/working_copy/tree_state");
         let before = std::fs::read(&state).unwrap();
         let modified = std::fs::metadata(&state).unwrap().modified().unwrap();
-        with_clone(copy, || project.add_workspace("r", &trunk)).unwrap();
+        with_clone(copy, || checkout.add_workspace("r", &trunk)).unwrap();
         CLONED.take();
         assert_eq!(std::fs::read(&state).unwrap(), before);
         assert_eq!(
@@ -684,11 +684,11 @@ mod tests {
             Ok(())
         }
         let Some(home) = reflink_dir() else { return };
-        let (project, trunk) = project(home.path());
-        project.add_workspace("source", &trunk).unwrap();
-        let vcs = with_clone(recorded, || project.add_workspace("r", &trunk))
+        let (checkout, trunk) = checkout(home.path());
+        checkout.add_workspace("source", &trunk).unwrap();
+        let vcs = with_clone(recorded, || checkout.add_workspace("r", &trunk))
             .unwrap();
-        let dir = project.workspace_dir("r");
+        let dir = checkout.workspace_dir("r");
         assert_eq!(cloned_into(&dir), ["a.txt", "dir/run.sh"]);
         assert!(clean(&vcs));
     }

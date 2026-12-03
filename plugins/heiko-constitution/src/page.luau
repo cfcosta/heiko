@@ -1,8 +1,8 @@
--- A repository's rules page: what each rule reads, how strict it is
+-- A project's rules page: what each rule reads, how strict it is
 -- and what it did, the calls and answers that wait for a person, and
 -- the editor that writes and tries a rule. The rule being written, what
 -- trying it gave and a removal waiting to be confirmed are kept in the
--- repository's store, as the rules are.
+-- project's store, as the rules are.
 local heiko = require("heiko")
 local ui = heiko.ui
 local rules = require("rules")
@@ -232,7 +232,7 @@ local function thresholds(review, block)
 	return ui.toned("review " .. checks.two(review) .. " · block " .. checks.two(block), "neutral", true)
 end
 
--- The page's head: what the rules did over the repository's runs, each
+-- The page's head: what the rules did over the project's runs, each
 -- count in its tone, and the way to add a rule.
 local function intro(totals)
 	local held = 0
@@ -262,16 +262,16 @@ end
 
 -- Rules that cannot be read from the store: why, what it means, and
 -- the way out, removing them, once confirmed.
-local function broken(why, repo, decide, confirming)
+local function broken(why, name, decide, confirming)
 	local title
 	if decide then
-		title = "The rules for " .. repo .. " can't be read, so runs in " .. repo .. " fail at start"
+		title = "The rules for " .. name .. " can't be read, so runs in " .. name .. " fail at start"
 	else
 		-- Without a key no run checks rules, so none fails on them yet.
 		title = "The rules for "
-			.. repo
+			.. name
 			.. " can't be read: once a TypeSafe key is added, runs in "
-			.. repo
+			.. name
 			.. " fail at start until they can"
 	end
 	local actions
@@ -303,9 +303,9 @@ local function no_key()
 end
 
 -- No rules: the way to write one.
-local function nothing_yet(repo)
+local function nothing_yet(name)
 	return ui.stack({
-		ui.heading("No rules for " .. repo),
+		ui.heading("No rules for " .. name),
 		ui.row({ button("New rule", "open", {}, "primary") }),
 	})
 end
@@ -497,7 +497,7 @@ local function review(constitution, waiting, handled)
 	return ui.stack(list)
 end
 
--- Trying the rule on the repository's latest calls, with the decider.
+-- Trying the rule on the project's latest calls, with the decider.
 local function try_section(draft, trying, decide)
 	local head = ui.row({
 		ui.heading("Try it"),
@@ -624,7 +624,8 @@ local function editor(draft, trying, decide)
 	return ui.stack(body)
 end
 
--- The page, from what the repository's store holds (`data`): `repo`;
+-- The page, from what the project's store holds (`data`): `name`, what
+-- the project is called;
 -- `constitution`, or `error` when it cannot be read; `decide`, whether a
 -- key is saved; `focus`, the rule to show; `editor` and `trying`, the
 -- rule being written and what trying it gave; `resetting`, a removal
@@ -642,13 +643,13 @@ function page.tree(data)
 		table.insert(parts, intro(data.totals))
 	end
 	if data.error then
-		table.insert(parts, broken(data.error, data.repo, data.decide, data.resetting))
+		table.insert(parts, broken(data.error, data.name, data.decide, data.resetting))
 	end
 	if not data.decide and data.error == nil then
 		table.insert(parts, no_key())
 	end
 	if empty then
-		table.insert(parts, nothing_yet(data.repo))
+		table.insert(parts, nothing_yet(data.name))
 	elseif constitution then
 		local rule = data.focus and rules.find(constitution, data.focus)
 		if rule then

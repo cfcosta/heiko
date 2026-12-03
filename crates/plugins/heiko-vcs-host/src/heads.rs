@@ -31,7 +31,7 @@
 //!   ADR 0042), the ref is the head: `forget_workspace` writes it first.
 //!   Other runs' rewrites can move its commit (a main chat's catch-up
 //!   restacks the chats on its commits), so a read follows the commit's
-//!   change id to its visible commit, as [`ProjectRepo::current`] does
+//!   change id to its visible commit, as [`CheckoutRepo::current`] does
 //!   for links, and [`settle`] moves the ref there. A ref whose commit
 //!   is hidden with no visible successor, abandoned, or missing names
 //!   no head: the run's work was dropped, and nothing brings it back.
@@ -42,9 +42,9 @@
 //! - **A run's head has no upstream** ([`upstream`]): `refs/heiko` is never
 //!   fetched.
 //!
-//! Projects from before kept runs' heads as `heiko/<run id>` bookmarks;
-//! [`ProjectRepo::move_run_heads`] moves them to their refs as the
-//! project opens.
+//! Checkouts from before kept runs' heads as `heiko/<run id>` bookmarks;
+//! [`CheckoutRepo::move_run_heads`] moves them to their refs as the
+//! checkout opens.
 
 #![allow(
     clippy::disallowed_methods,
@@ -70,10 +70,10 @@ use jj_lib::{
 };
 use pollster::block_on;
 
-use crate::{ProjectRepo, error::VcsError};
+use crate::{CheckoutRepo, error::VcsError};
 
 /// Where runs' heads live in the Git store, and what the names
-/// [`ProjectRepo::run_heads`] lists start with.
+/// [`CheckoutRepo::run_heads`] lists start with.
 pub const RUN_HEAD_PREFIX: &str = "refs/heiko/runs/";
 
 /// The file in a workspace's `.jj` that names the run whose head the
@@ -81,7 +81,7 @@ pub const RUN_HEAD_PREFIX: &str = "refs/heiko/runs/";
 const CLAIM: &str = "heiko-run";
 
 /// What runs' heads were named when they were bookmarks, before
-/// [`ProjectRepo::move_run_heads`].
+/// [`CheckoutRepo::move_run_heads`].
 const OLD_PREFIX: &str = "heiko/";
 
 /// The head a run's commits move.
@@ -94,14 +94,14 @@ pub enum Head {
 }
 
 impl Head {
-    /// The run whose head goes by `name`, as [`ProjectRepo::run_heads`]
+    /// The run whose head goes by `name`, as [`CheckoutRepo::run_heads`]
     /// lists it; `None` for a name that is not a run's head.
     pub fn run_of(name: &str) -> Option<&str> {
         name.strip_prefix(RUN_HEAD_PREFIX)
     }
 }
 
-/// The name the head goes by: what [`ProjectRepo::run_heads`] lists, and
+/// The name the head goes by: what [`CheckoutRepo::run_heads`] lists, and
 /// what the operation log says.
 impl fmt::Display for Head {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -136,7 +136,7 @@ impl From<&Head> for Head {
     }
 }
 
-/// The name of `run`'s head, as [`ProjectRepo::run_heads`] lists it:
+/// The name of `run`'s head, as [`CheckoutRepo::run_heads`] lists it:
 /// its ref's.
 pub fn run_head_name(run: &RunId) -> String {
     Head::Run(run.clone()).to_string()
@@ -219,7 +219,7 @@ pub(crate) fn upstream(repo: &dyn Repo, head: &Head) -> Option<CommitId> {
     let local = view.get_local_bookmark(name).as_normal()?;
     let remote = view
         .get_remote_bookmark(
-            name.to_remote_symbol(RemoteName::new(crate::project::REMOTE)),
+            name.to_remote_symbol(RemoteName::new(crate::checkout::REMOTE)),
         )
         .target
         .as_normal()?;
@@ -455,7 +455,7 @@ fn run_head(
     }
 }
 
-impl ProjectRepo {
+impl CheckoutRepo {
     /// The commit `head` names, as a full commit id in hex. `None` when
     /// it names none, or conflicting ones, and for a run whose work was
     /// dropped: its head's commit hidden with no successor, abandoned,
@@ -470,7 +470,7 @@ impl ProjectRepo {
         }
     }
 
-    /// The names of the runs' heads the project has, sorted: each run's
+    /// The names of the runs' heads the checkout has, sorted: each run's
     /// is [`run_head_name`], which [`Head::run_of`] reads back. A run has
     /// one once its ref is written, or while a workspace of its has
     /// claimed it.
@@ -492,7 +492,7 @@ impl ProjectRepo {
         Ok(names)
     }
 
-    /// Removes `head`, if the project has it. The commits it named stay.
+    /// Removes `head`, if the checkout has it. The commits it named stay.
     /// A run's goes from Git and from the workspace that claimed it,
     /// with no jj operation.
     pub fn remove_head(&self, head: &Head) -> Result<(), VcsError> {
@@ -525,7 +525,7 @@ impl ProjectRepo {
         settle(&repo)
     }
 
-    /// Moves the runs' heads of a project made before they were refs:
+    /// Moves the runs' heads of a checkout made before they were refs:
     /// each local bookmark `heiko/<run id>` with no remote of that name (a
     /// pull request's branch has one) becomes `refs/heiko/runs/<run id>`,
     /// at its commit, and the bookmark goes, with the Git branch jj
@@ -566,7 +566,7 @@ impl ProjectRepo {
 }
 
 /// The local bookmarks that are runs' heads from before they were refs
-/// ([`ProjectRepo::move_run_heads`]), with their commits: `heiko/<run id>`,
+/// ([`CheckoutRepo::move_run_heads`]), with their commits: `heiko/<run id>`,
 /// with no remote bookmark of that name, and a run id that can name a
 /// ref.
 fn old_run_bookmarks(repo: &dyn Repo) -> Vec<(RefNameBuf, Option<CommitId>)> {

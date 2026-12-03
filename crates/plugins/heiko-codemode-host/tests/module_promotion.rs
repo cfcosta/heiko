@@ -84,7 +84,8 @@ impl Fixture {
         fixture.append(
             HOST_RECORD,
             serde_json::to_value(HostRecord {
-                repo: "repo".into(),
+                project: heiko_ui_plugin::ProjectId("project".into()),
+                repos: vec![heiko_ui_plugin::RepoId("repo".into())],
                 ..Default::default()
             })
             .unwrap(),
@@ -177,15 +178,16 @@ impl Fixture {
             self.runtime.handle().clone(),
             Services::default(),
             self.path.clone(),
-            vec![RepoCtx {
+            vec![heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
                 id: heiko_ui_plugin::RepoId("repo".into()),
+                project: heiko_ui_plugin::ProjectId("project".into()),
                 remote: None,
                 folder: None,
                 name: "repo".into(),
                 checkout: self.path.join("checkout"),
                 dir: self.path.clone(),
                 workspaces: self.path.clone(),
-            }],
+            })],
             Arc::new(|_| {}),
         )
         .scoped(heiko_codemode::PLUGIN, &[])
@@ -397,15 +399,16 @@ fn wrong_run_repository_duplicate_and_store_payload_cannot_authorize() {
         f.runtime.handle().clone(),
         Services::default(),
         f.path.clone(),
-        vec![RepoCtx {
+        vec![heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
+            project: heiko_ui_plugin::ProjectId("project".into()),
             remote: None,
             folder: None,
             name: "repo".into(),
             checkout: f.path.join("checkout"),
             dir: f.path.join("different"),
             workspaces: f.path.join("different"),
-        }],
+        })],
         Arc::new(|_| {}),
     )
     .scoped(heiko_codemode::PLUGIN, &[]);

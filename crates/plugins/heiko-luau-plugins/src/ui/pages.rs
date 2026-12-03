@@ -1,4 +1,4 @@
-//! Management pages, per-plugin detail views, and Luau-drawn app/repo pages.
+//! Management pages, per-plugin detail views, and Luau-drawn app/project pages.
 
 use std::collections::BTreeMap;
 
@@ -24,7 +24,7 @@ use super::{
         WRITE,
         page_run,
     },
-    embed::{LUAU_APP, LUAU_PAGE, PAGE_PARAM, REPO_PARAM, embed_as},
+    embed::{LUAU_APP, LUAU_PAGE, PAGE_PARAM, PROJECT_PARAM, embed_as},
 };
 use crate::{Act, Declaration, Entry, Overview, Standing, TestResult, Uses};
 
@@ -37,8 +37,8 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         view.entry().map(str::to_owned),
         view.params.get(PAGE_PARAM).cloned(),
     ) {
-        return match view.params.get(REPO_PARAM).cloned() {
-            Some(repo) => repo_page(&entry, &page, &repo, view),
+        return match view.params.get(PROJECT_PARAM).cloned() {
+            Some(project) => project_page(&entry, &page, &project, view),
             None => app_page(&entry, &page, view),
         };
     }
@@ -75,20 +75,21 @@ fn fetched_page(
     }
 }
 
-/// `plugin`'s page `page` of `repo`, drawn by its host half: fetched
-/// again whenever what it keeps of the repository changes.
-fn repo_page(
+/// `plugin`'s page `page` of the project with the id `project`, drawn
+/// by its host half: fetched again whenever what it keeps of the project
+/// changes.
+fn project_page(
     plugin: &str,
     page: &str,
-    repo: &str,
+    project: &str,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) -> Node {
     let kept = view
-        .repo(repo)
+        .project(project)
         .and_then(|values| values.0.get(plugin))
         .map(Value::to_string)
         .unwrap_or_default();
-    fetched_page("luau-repo-page", plugin, page, kept, view)
+    fetched_page("luau-project-page", plugin, page, kept, view)
 }
 
 /// `plugin`'s page `page` of the app (ADR 0050, gap L), drawn by its host
@@ -142,11 +143,12 @@ pub fn app_page_link(plugin: &str, page: &str) -> Link {
     entry_link(plugin).param(PAGE_PARAM, page)
 }
 
-/// The link to `plugin`'s page `page` of `repo`.
-pub fn repo_page_link(plugin: &str, page: &str, repo: &str) -> Link {
+/// The link to `plugin`'s page `page` of the project with the id
+/// `project`.
+pub fn project_page_link(plugin: &str, page: &str, project: &str) -> Link {
     entry_link(plugin)
         .param(PAGE_PARAM, page)
-        .param(REPO_PARAM, repo)
+        .param(PROJECT_PARAM, project)
 }
 
 /// A state's mark.
@@ -535,7 +537,7 @@ fn test_lines(test: &TestResult) -> Vec<Node> {
 
 /// One plugin's own page: where it stands, Allow when it waits, where it
 /// steps in and what it reaches, its tests, and its settings, everywhere
-/// or a repository's own.
+/// or a project's own.
 fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     let back = Node::Link {
         label: "‹ Your plugins".into(),
@@ -741,19 +743,25 @@ fn blank(node: &Node) -> bool {
     }
 }
 
-/// "Applies to", then everywhere and each of the person's repositories,
-/// the one shown outlined: the scope `entry`'s settings show (ADR 0029).
-fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
+/// "Applies to", then everywhere and each of the person's projects by
+/// name, the one shown outlined: the scope `entry`'s settings show, a
+/// project's id (ADR 0029). The plugins repository's own project is
+/// not one of them.
+pub(super) fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
     let scope = view.scope().map(str::to_owned);
+    let own = view.data.own_project.as_deref();
     let options = std::iter::once(None).chain(
-        view.repos()
-            .map(|(name, _)| name)
-            .filter(|name| *name != crate::REPO)
-            .map(|name| Some(name.to_owned())),
+        view.projects()
+            .map(|(id, _)| id)
+            .filter(|id| Some(*id) != own)
+            .map(|id| Some(id.to_owned())),
     );
     let mut row = vec![Node::text("Applies to"), Node::Spacer];
     row.extend(options.map(|option| {
-        let label = option.clone().unwrap_or_else(|| "everywhere".into());
+        let label = match &option {
+            Some(id) => project_name(view.data, id),
+            None => "everywhere".into(),
+        };
         if option == scope {
             return Node::Stamp {
                 label,
@@ -761,7 +769,7 @@ fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
             };
         }
         let to = match &option {
-            Some(repo) => entry_link(entry).param(SCOPE, repo.clone()),
+            Some(project) => entry_link(entry).param(SCOPE, project.clone()),
             None => entry_link(entry),
         };
         Node::Link { label, to }
@@ -769,14 +777,27 @@ fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
     Node::Row { children: row }
 }
 
+/// What the switcher calls the project with the id `id`; the id itself
+/// for one the host does not list.
+fn project_name(overview: &Overview, id: &str) -> String {
+    overview
+        .projects
+        .iter()
+        .find(|project| project.id == id)
+        .map_or_else(|| id.to_owned(), |project| project.name.clone())
+}
+
 /// The chats writing plugins under their head, newest first, a ruled
 /// row each, opening its run.
-fn chats(view: &ViewCx<'_, LuauPluginsUi>) -> Vec<Node> {
+pub(super) fn chats(view: &ViewCx<'_, LuauPluginsUi>) -> Vec<Node> {
     let runs: Vec<RunInfo> = view
         .runs()
         .into_iter()
         .map(|(run, _)| run)
-        .filter(|run| run.repo == crate::REPO && !run.title.is_empty())
+        .filter(|run| {
+            view.data.own_project.as_deref() == Some(run.project.as_str())
+                && !run.title.is_empty()
+        })
         .collect();
     let mut list = vec![Node::Header {
         title: "Chats".into(),
@@ -826,6 +847,11 @@ pub(super) fn start_plugin_chat(
         view.handle.composer("/plugin ");
         return;
     }
+    // Its project's id is given by the host, never made from its name.
+    let Some(project) = view.data.own_project.clone() else {
+        view.handle.note("The plugins repository is not listed yet.");
+        return;
+    };
     view.handle
-        .start(crate::REPO, format!("/{} {args}", crate::SKILL));
+        .start(project, format!("/{} {args}", crate::SKILL));
 }

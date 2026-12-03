@@ -18,14 +18,15 @@ package, with the tests and the fixtures the demo shows of it.
 | `tests/plugin.luau` | The tools, the job, `start` and the view, as cases                        |
 | `tests/wake.luau`   | Names and the message, as properties                                      |
 | `tests/wakes.luau`  | Waking against a model, with heiko closing as it wakes chats              |
+| `tests/projects.luau` | Several projects against a model: each keeps only its own wake-ups      |
 | `fixtures/`         | What the demo shows of it, and what it declares                           |
 
 ## How it fits
 
 What a chat has waiting is in the plugin's store in the chat's
-repository, `wake/<chat>/<name>` each, and in the chat's state, which
+project, `wake/<chat>/<name>` each, and in the chat's state, which
 its view draws; each turn's `start` reads the store again. Its job,
-`wake`, ticks each second (`uses.chats`): it reads every repository's
+`wake`, ticks each second (`uses.chats`): it reads every project's
 store, and wakes each chat with something due through
 `ctx.chats.wake`, once its turn may start. A wake-up leaves the store
 only once its turn started, so it wakes its chat at least once.

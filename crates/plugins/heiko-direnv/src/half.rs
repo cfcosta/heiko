@@ -1,10 +1,12 @@
 //! heiko-direnv's host half (ADR 0030).
 
 use heiko_agent::plugin::Plugin;
-use heiko_ui_plugin::{HostCx, HostHalf, PluginInfo, RepoCtx, RunCtx};
+use heiko_ui_plugin::{
+    HostCx, HostHalf, PluginInfo, ProjectCtx, RepoCtx, RunCtx,
+};
 use serde_json::Value;
 
-use crate::{Act, DirenvUi, RepoData, Settings, host::Host};
+use crate::{Act, DirenvUi, ProjectData, Settings, host::Host};
 
 /// heiko-direnv on the host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -29,7 +31,7 @@ impl HostHalf for DirenvHost {
                 if host.installed()
                     && run.kind != heiko_ui_plugin::RunKind::SubAgent =>
             {
-                Ok(vec![Box::new(host.plugin(&run.repo, dir.0.clone()))])
+                Ok(vec![Box::new(host.plugin(run.home(), dir.0.clone()))])
             }
             _ => Ok(Vec::new()),
         }
@@ -67,13 +69,13 @@ impl HostHalf for DirenvHost {
         }
     }
 
-    async fn repo_data(
+    async fn project_data(
         &self,
         host: &Host,
-        repo: &RepoCtx,
+        project: &ProjectCtx,
         _cx: &HostCx,
-    ) -> RepoData {
-        host.repo_data(repo).await
+    ) -> ProjectData {
+        host.project_data(project).await
     }
 
     async fn act(

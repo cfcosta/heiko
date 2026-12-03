@@ -239,7 +239,7 @@ pub fn history() -> Vec<RunView> {
             let id = if title == "main" { main } else { title };
             let mut view =
                 RunView::new(RunId(Arc::from(id)), title, "coder", MODEL)
-                    .in_repo(repo)
+                    .in_project(repo.trim_end_matches(".nix"), repo)
                     .started(started)
                     .with_origin(origin);
             view.turn = turns;
@@ -595,7 +595,7 @@ pub fn fork_run(
         "coder",
         &model.model,
     )
-    .in_repo(from.repo.clone())
+    .in_run_of(from)
     .started("just now")
     .with_origin(Origin::Fork {
         from: from.id.clone(),
@@ -817,7 +817,7 @@ pub fn setup(step: SetupStep) -> Setup {
             RepoClone {
                 name: "cfcosta/heiko-agent".into(),
                 state: CloneState::Ready,
-                id: Some(heiko_ui_plugin::RepoId("demo-heiko-agent".into())),
+                id: Some(heiko_ui_plugin::RepoId("heiko-agent".into())),
             },
             RepoClone {
                 name: "cfcosta/docbert".into(),
@@ -1243,7 +1243,7 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 );
                 later(vec![(delay, Answer::ChatGpt(data))], cx)
             }
-            WorkspaceEvent::CloneRepos { repos } => {
+            WorkspaceEvent::CloneRepos { repos, into: _ } => {
                 let steps = (1..=10)
                     .flat_map(|tenth| {
                         repos.iter().map(move |name| {
@@ -1388,10 +1388,10 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
             }
             WorkspaceEvent::PluginSettings {
                 plugin,
-                repo,
+                project,
                 settings,
             } => {
-                host.save_settings(plugin, repo.as_deref(), settings.clone());
+                host.save_settings(plugin, project.as_deref(), settings.clone());
                 workspace.update(cx, |ws, cx| {
                     let catalog = host.catalog(ws.catalog().clone());
                     ws.apply(HostUpdate::catalog(catalog), cx);
@@ -1569,13 +1569,29 @@ pub fn branch_code() -> BranchCode {
     }
 }
 
-/// The repositories and store the demo workspace shows. Its plugins'
-/// part comes from their host halves: [`DemoHost::catalog`].
+/// The demo's projects, by id, which is also each one's name: the one
+/// open, with two repositories, and two of one repository each.
+pub const PROJECTS: [&str; 3] = ["heiko-agent", "docbert", "homelab"];
+
+/// The projects, repositories and store the demo workspace shows. Its
+/// plugins' part comes from their host halves: [`DemoHost::catalog`]. A
+/// repository's id is its name, and so is a project's.
 pub fn catalog() -> Catalog {
+    use heiko_ui_remote::catalog::Project;
+    let id = |name: &str| heiko_ui_plugin::RepoId(name.into());
     Catalog {
+        projects: vec![
+            Project::new(
+                "heiko-agent",
+                "heiko-agent",
+                [id("heiko-agent"), id("heiko-plugins")],
+            ),
+            Project::new("docbert", "docbert", [id("docbert")]),
+            Project::new("homelab", "homelab", [id("homelab.nix")]),
+        ],
         plugin_data: Default::default(),
         plugin_settings: Default::default(),
-        repo_plugin_settings: Default::default(),
+        project_plugin_settings: Default::default(),
         jobs: Vec::new(),
         plugins: Vec::new(),
         agent: "coder".into(),
@@ -1586,21 +1602,30 @@ pub fn catalog() -> Catalog {
                 main: Some(run_id()),
                 unpushed: 3,
                 trunk: Some("main".into()),
-                id: heiko_ui_plugin::RepoId("demo-heiko-agent".into()),
+                forge: Some("cfcosta/heiko-agent".into()),
                 ..Repo::new("heiko-agent", "~/Code/cfcosta/heiko-agent")
+            },
+            // The project's second repository: a run that is ready to
+            // land changed it too.
+            Repo {
+                trunk: Some("main".into()),
+                forge: Some("cfcosta/heiko-plugins".into()),
+                ..Repo::new("heiko-plugins", "~/Code/cfcosta/heiko-plugins")
+                    .in_project("heiko-agent")
             },
             Repo {
                 main: Some(RunId(Arc::from("docbert-main"))),
-                id: heiko_ui_plugin::RepoId("demo-docbert".into()),
+                forge: Some("cfcosta/docbert".into()),
                 ..Repo::new("docbert", "~/Code/cfcosta/docbert")
             },
             Repo {
                 main: Some(RunId(Arc::from("homelab-main"))),
-                id: heiko_ui_plugin::RepoId("demo-homelab.nix".into()),
+                forge: Some("cfcosta/homelab.nix".into()),
                 ..Repo::new("homelab.nix", "~/Code/cfcosta/homelab.nix")
+                    .in_project("homelab")
             },
         ],
-        open_repos: vec!["heiko-agent".into()],
+        open_projects: vec!["heiko-agent".into()],
         closed_runs: Vec::new(),
         store: StoreInfo {
             path: "runs.db".into(),
@@ -1612,7 +1637,7 @@ pub fn catalog() -> Catalog {
         pull_requests: true,
         forge: Some("GitHub".into()),
         slots: Vec::new(),
-        project: Default::default(),
+        checkout: Default::default(),
         update: None,
         models: models(),
     }
@@ -3296,7 +3321,11 @@ mod tests {
         let mut runs = vec![retry_after()];
         runs.extend(history());
         for run in &runs {
-            assert!(catalog.repo(&run.repo).is_some(), "{}", run.title);
+            assert!(
+                catalog.repo_by_id(&run.repos[0]).is_some(),
+                "{}",
+                run.title
+            );
         }
     }
 

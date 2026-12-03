@@ -242,10 +242,50 @@ impl Workspace {
         self.entered(cx);
     }
 
-    /// Picks repositories to clone from the forge, through plugins' steps
-    /// before the repositories (its sign-in) while the forge is not
-    /// signed in, then comes back.
+    /// Adds repositories to the open project: picks them as
+    /// [`Self::pick_repos_into`] does. With no project open, each is a
+    /// project of its own.
     pub fn pick_repos(&mut self, cx: &mut Context<Self>) {
+        let into = match self.open_project() {
+            Some(project) if self.catalog.is_listed_project(&project) => {
+                AddTo::Project(project)
+            }
+            _ => AddTo::Own,
+        };
+        self.pick_repos_into(into, cx);
+    }
+
+    /// Starts a new project: its name, and its first repository, picked
+    /// as [`Self::pick_repos_into`] does.
+    pub fn new_project(&mut self, cx: &mut Context<Self>) {
+        self.project_name.update(cx, |input, cx| input.clear(cx));
+        self.pick_repos_into(AddTo::New(String::new()), cx);
+    }
+
+    /// The project the repositories being added go into, with the name
+    /// typed for a new one; a new one left unnamed is each
+    /// repository's own.
+    pub fn adding_into(&self, cx: &gpui::App) -> AddTo {
+        match &self.adding_to {
+            AddTo::New(_) => {
+                let name = self.project_name.read(cx).text().trim().to_owned();
+                if name.is_empty() {
+                    AddTo::Own
+                } else {
+                    AddTo::New(name)
+                }
+            }
+            into => into.clone(),
+        }
+    }
+
+    /// Picks repositories to clone from the forge into `into`, through
+    /// plugins' steps before the repositories (its sign-in) while the
+    /// forge is not signed in, then comes back.
+    pub fn pick_repos_into(&mut self, into: AddTo, cx: &mut Context<Self>) {
+        self.adding_to = into;
+        self.switcher_open = false;
+        self.project_menu = None;
         // The first step placed before the repositories: the model's
         // sign-in comes before them in setup, but runs are signed in by now.
         let first =
@@ -397,6 +437,7 @@ impl Workspace {
         }));
         cx.emit(WorkspaceEvent::CloneRepos {
             repos: vec![name.to_owned()],
+            into: self.adding_into(cx),
         });
         cx.notify();
     }
@@ -421,7 +462,8 @@ impl Workspace {
             }
         }
         if !repos.is_empty() {
-            cx.emit(WorkspaceEvent::CloneRepos { repos });
+            let into = self.adding_into(cx);
+            cx.emit(WorkspaceEvent::CloneRepos { repos, into });
         }
         // From the app, the clones show up in the sidebar; from
         // onboarding, plugins' steps and the first run come next.

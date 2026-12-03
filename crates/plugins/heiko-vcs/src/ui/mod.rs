@@ -272,7 +272,7 @@ pub(crate) fn count(n: usize, noun: &str) -> String {
 impl UiPlugin for VcsUi {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

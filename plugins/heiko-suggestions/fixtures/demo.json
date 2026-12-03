@@ -39,7 +39,7 @@
                 {
                   "action": "heiko.start",
                   "args": {
-                    "repo": "heiko-agent",
+                    "project": "heiko-agent",
                     "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
                   },
                   "kind": "secondary",
@@ -93,7 +93,7 @@
                 {
                   "action": "heiko.start",
                   "args": {
-                    "repo": "heiko-agent",
+                    "project": "heiko-agent",
                     "text": "Log a malformed Retry-After header once per run instead of on every retry."
                   },
                   "kind": "secondary",
@@ -131,7 +131,7 @@
       "piece": "stack"
     }
   },
-  "repo_data": {
+  "project_data": {
     "heiko-agent": {
       "composer": {
         "placeholder": "Add jitter on top of the Retry-After hint",

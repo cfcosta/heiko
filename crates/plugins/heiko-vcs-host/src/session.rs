@@ -55,7 +55,7 @@ pub(crate) const LANDED_ATTRIBUTE: &str = "heiko.vcs.landed";
 /// The operation attribute of a confirmed landing that says what it
 /// did: `{ "child_head": <hex>, "landing": Landing }`, so a host that
 /// closed before recording the landing can read it back
-/// (`ProjectRepo::landed`).
+/// (`CheckoutRepo::landed`).
 pub(crate) const LANDING_ATTRIBUTE: &str = "heiko.vcs.landing";
 /// The operation attribute of a catch-up: the commit, in hex, a run moved
 /// onto (`move_onto`, or a step that follows an update). A turn's paths

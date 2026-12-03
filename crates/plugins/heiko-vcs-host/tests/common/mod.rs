@@ -1,4 +1,4 @@
-//! Fixtures the vcs tests share: a project imported from a fresh git
+//! Fixtures the vcs tests share: a checkout imported from a fresh git
 //! repository, a coding agent on a run's workspace, the merge model
 //! (`merge`), and the operation log as another program reads it
 //! (`ops`).
@@ -33,7 +33,7 @@ use heiko_vcs_host::{
     Identity,
     JjRunWorkspace,
     JjVcs,
-    ProjectRepo,
+    CheckoutRepo,
     RunWorkspace,
     VcsPlugin,
 };
@@ -42,9 +42,9 @@ use tokio::sync::mpsc;
 /// A run's workspace as the kernel holds it.
 pub type Workspace = Arc<dyn vcs::RunWorkspace>;
 
-/// A project imported from a git repository whose one commit,
+/// A checkout imported from a git repository whose one commit,
 /// `first`, holds `files`.
-pub fn project_with(home: &Path, files: &[(&str, &str)]) -> ProjectRepo {
+pub fn checkout_with(home: &Path, files: &[(&str, &str)]) -> CheckoutRepo {
     let src = home.join("src");
     std::fs::create_dir_all(&src).unwrap();
     git(&src, &["init", "--quiet"]);
@@ -55,7 +55,7 @@ pub fn project_with(home: &Path, files: &[(&str, &str)]) -> ProjectRepo {
     }
     git(&src, &["add", "."]);
     git(&src, &["commit", "--quiet", "-m", "first"]);
-    heiko_vcs_host::ProjectRepo::import(
+    heiko_vcs_host::CheckoutRepo::import(
         src.to_str().unwrap(),
         home.join("p"),
         Identity::default(),
@@ -79,8 +79,8 @@ pub fn copy_dir_all(src: &Path, dst: &Path) {
 }
 
 /// Copies a pre-imported `(src, p)` template directory into `home`, rewrites
-/// `p/main/.git/config`'s `origin` URL to `home/src`, and opens `ProjectRepo`.
-pub fn open_seeded_project(template: &Path, home: &Path) -> ProjectRepo {
+/// `p/main/.git/config`'s `origin` URL to `home/src`, and opens `CheckoutRepo`.
+pub fn open_seeded_checkout(template: &Path, home: &Path) -> CheckoutRepo {
     copy_dir_all(&template.join("src"), &home.join("src"));
     copy_dir_all(&template.join("p"), &home.join("p"));
     let config_path = home.join("p/main/.git/config");
@@ -93,31 +93,31 @@ pub fn open_seeded_project(template: &Path, home: &Path) -> ProjectRepo {
             config.replace(&*old.to_string_lossy(), &new.to_string_lossy());
         std::fs::write(&config_path, updated).unwrap();
     }
-    ProjectRepo::open(home.join("p"), Identity::default()).unwrap()
+    CheckoutRepo::open(home.join("p"), Identity::default()).unwrap()
 }
 
-/// A project whose trunk holds `a.txt`, `one`.
-pub fn project(home: &Path) -> ProjectRepo {
+/// A checkout whose trunk holds `a.txt`, `one`.
+pub fn checkout(home: &Path) -> CheckoutRepo {
     static TEMPLATE: std::sync::OnceLock<tempfile::TempDir> =
         std::sync::OnceLock::new();
     let template = TEMPLATE
         .get_or_init(|| {
             let root = tempfile::tempdir().unwrap();
-            let _ = project_with(root.path(), &[("a.txt", "one\n")]);
+            let _ = checkout_with(root.path(), &[("a.txt", "one\n")]);
             root
         })
         .path();
-    open_seeded_project(template, home)
+    open_seeded_checkout(template, home)
 }
 
-/// The project's Git refs under `prefix`, as `git for-each-ref` lists
+/// The checkout's Git refs under `prefix`, as `git for-each-ref` lists
 /// them, by name, at their commits. Read in-process via `gix` to avoid
 /// spawning a `git` subprocess on every stateful-model step.
 pub fn git_refs(
-    project: &ProjectRepo,
+    checkout: &CheckoutRepo,
     prefix: &str,
 ) -> std::collections::BTreeMap<String, String> {
-    let repo = gix::open(project.main_dir()).unwrap();
+    let repo = gix::open(checkout.main_dir()).unwrap();
     let references = repo.references().unwrap();
     references
         .prefixed(prefix)
@@ -133,11 +133,11 @@ pub fn git_refs(
 
 /// No run's head is a branch to Git, nor a bookmark to jj (ADR 0043):
 /// none of the refs `git branch -a` lists, local and remote-tracking
-/// branches, is under `heiko/`, and the project has no `heiko/` bookmark.
+/// branches, is under `heiko/`, and the checkout has no `heiko/` bookmark.
 /// (`git branch` itself fails while `main/`'s `HEAD` is jj's unborn
 /// root, before the main chat's first catch-up.)
-pub fn assert_no_run_branches(project: &ProjectRepo) {
-    let repo = gix::open(project.main_dir()).unwrap();
+pub fn assert_no_run_branches(checkout: &CheckoutRepo) {
+    let repo = gix::open(checkout.main_dir()).unwrap();
     let references = repo.references().unwrap();
     for prefix in ["refs/heads/", "refs/remotes/"] {
         for reference in references.prefixed(prefix).unwrap() {
@@ -150,7 +150,7 @@ pub fn assert_no_run_branches(project: &ProjectRepo) {
         }
     }
     assert_eq!(
-        project.bookmarks("heiko/").unwrap(),
+        checkout.bookmarks("heiko/").unwrap(),
         Vec::<String>::new(),
         "a run's head is a bookmark"
     );
@@ -170,11 +170,11 @@ pub fn coder(llm: ScriptedModel, workspace: &RunWorkspace, vcs: bool) -> Agent {
     agent.plugin(workspace.clone())
 }
 
-/// A chat's workspace `name` in `project`, as the kernel asks it: what
+/// A chat's workspace `name` in `checkout`, as the kernel asks it: what
 /// a test's caller of `spawn` works in.
-pub fn caller_in(project: &ProjectRepo, name: &str) -> Workspace {
+pub fn caller_in(checkout: &CheckoutRepo, name: &str) -> Workspace {
     let workspace = JjRunWorkspace::new(
-        project.clone().into(),
+        checkout.clone().into(),
         name,
         RunKind::Chat,
         Identity::default(),

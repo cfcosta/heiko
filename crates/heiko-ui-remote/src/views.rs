@@ -21,7 +21,7 @@ use heiko_ui_plugin::{
         AtApp,
         AtCard,
         AtMessage,
-        AtRepo,
+        AtProject,
         AtRewrite,
         AtRun,
     },
@@ -658,14 +658,14 @@ impl Workspace {
                 .flatten()
                 .map_or(Built::Nothing, |title| Built::Title { title })
             }
-            View::Commands { repo } => Built::Commands {
+            View::Commands { project } => Built::Commands {
                 commands: registry()
                     .plugins()
                     .flat_map(|plugin| {
                         let name = plugin.name().to_owned();
                         self.plugin_commands_in(
                             plugin.as_ref(),
-                            repo.as_deref(),
+                            project.as_deref(),
                         )
                         .into_iter()
                         .map(move |command| (name.clone(), command))
@@ -699,8 +699,10 @@ impl Workspace {
         };
         let at_run = || run().map(|run| AtRun { run: run.info() });
         let at_app = || matches!(at, AtKey::App).then_some(AtApp);
-        let at_repo = || match at {
-            AtKey::Repo { repo } => Some(AtRepo { repo: repo.clone() }),
+        let at_project = || match at {
+            AtKey::Project { project } => Some(AtProject {
+                project: project.clone(),
+            }),
             _ => None,
         };
         match point {
@@ -748,27 +750,27 @@ impl Workspace {
                 at!(points::PICKER_AUTO, at_app())
             }
             p if p == points::ACTIVITY.name => at!(points::ACTIVITY, at_app()),
-            p if p == points::HOME.name => at!(points::HOME, at_repo()),
+            p if p == points::HOME.name => at!(points::HOME, at_project()),
             p if p == points::COMPOSER_HINT.name => {
-                at!(points::COMPOSER_HINT, at_repo())
+                at!(points::COMPOSER_HINT, at_project())
             }
-            p if p == points::SIDEBAR_REPO.name => {
-                at!(points::SIDEBAR_REPO, at_repo())
+            p if p == points::SIDEBAR_PROJECT.name => {
+                at!(points::SIDEBAR_PROJECT, at_project())
             }
-            p if p == points::REPO_MENU.name => {
-                at!(points::REPO_MENU, at_repo())
+            p if p == points::PROJECT_MENU.name => {
+                at!(points::PROJECT_MENU, at_project())
             }
-            p if p == points::REPO_ACTIONS.name => {
-                at!(points::REPO_ACTIONS, at_repo())
+            p if p == points::PROJECT_ACTIONS.name => {
+                at!(points::PROJECT_ACTIONS, at_project())
             }
             p if p == points::REPO_KIND.name => {
                 at!(points::REPO_KIND, at_app())
             }
             p if p == points::KIND_ROW_END.name => {
-                at!(points::KIND_ROW_END, at_repo())
+                at!(points::KIND_ROW_END, at_project())
             }
             p if p == points::KIND_ROW_LINE.name => {
-                at!(points::KIND_ROW_LINE, at_repo())
+                at!(points::KIND_ROW_LINE, at_project())
             }
             p if p == points::WAITING.name => at!(points::WAITING, at_app()),
             // A card's context is each plugin's own: its anchors on it.
@@ -1120,7 +1122,9 @@ mod model {
             },
             1 => View::Point {
                 point: "heiko.home.list".into(),
-                at: AtKey::Repo { repo: "app".into() },
+                at: AtKey::Project {
+                    project: "app".into(),
+                },
             },
             2 => View::Point {
                 point: "heiko.run.banner".into(),
@@ -1180,7 +1184,7 @@ mod model {
                 run: Some(run),
             },
             11 => View::Commands {
-                repo: tc.draw(gs::booleans()).then(|| "app".into()),
+                project: tc.draw(gs::booleans()).then(|| "app".into()),
             },
             _ => View::Title {
                 plugin: "p".into(),

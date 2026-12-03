@@ -12,7 +12,7 @@
 //! - `closed`: per-run closed toggle `run_id -> bool` (`CloseRun` vs `Say`).
 //! - `model_defaults`: per-agent default model `agent -> ModelChoice`.
 //! - `model_hidden`: per-model hidden toggle `model_id -> bool`.
-//! - `hidden_repos`: observed-remove add-wins set of hidden repo names.
+//! - `hidden_projects`: observed-remove add-wins set of hidden project ids.
 //! - `plugin_records`: keyed LWW plugin run-state records
 //!   `(run_id, plugin, subkey) -> Value` so stale offline edits never
 //!   overwrite newer ones.
@@ -92,7 +92,7 @@ pub struct ClassAState {
     pub closed: CausalLwwMap<String, bool>,
     pub model_defaults: CausalLwwMap<String, ModelChoice>,
     pub model_hidden: CausalLwwMap<String, bool>,
-    pub hidden_repos: AwSet<String>,
+    pub hidden_projects: AwSet<String>,
     pub plugin_records: CausalLwwMap<(String, String, String), Value>,
 }
 
@@ -107,13 +107,13 @@ impl ClassAState {
             && self.closed.is_empty()
             && self.model_defaults.is_empty()
             && self.model_hidden.is_empty()
-            && self.hidden_repos.is_empty()
+            && self.hidden_projects.is_empty()
             && self.plugin_records.is_empty()
             && self.ui.context().is_empty()
             && self.closed.context().is_empty()
             && self.model_defaults.context().is_empty()
             && self.model_hidden.context().is_empty()
-            && self.hidden_repos.context().is_empty()
+            && self.hidden_projects.context().is_empty()
             && self.plugin_records.context().is_empty()
     }
 
@@ -244,25 +244,26 @@ impl ClassAState {
         }
     }
 
-    /// Marks `repo` hidden in the add-wins set and returns the minimal delta.
-    pub fn hide_repo(
+    /// Marks the project `project`, by id, hidden in the add-wins set and
+    /// returns the minimal delta.
+    pub fn hide_project(
         &mut self,
-        repo: impl Into<String>,
+        project: impl Into<String>,
         replica: ReplicaId,
     ) -> Self {
-        let delta = self.hidden_repos.insert(repo.into(), replica);
+        let delta = self.hidden_projects.insert(project.into(), replica);
         Self {
-            hidden_repos: AwSet::from_delta(delta),
+            hidden_projects: AwSet::from_delta(delta),
             ..Self::default()
         }
     }
 
-    /// Removes `repo` from the hidden set (e.g. re-added) and returns the
+    /// Removes `project` from the hidden set (e.g. re-added) and returns the
     /// minimal zero-tombstone delta.
-    pub fn show_repo(&mut self, repo: &str) -> Self {
-        let delta = self.hidden_repos.remove(&repo.to_owned());
+    pub fn show_project(&mut self, project: &str) -> Self {
+        let delta = self.hidden_projects.remove(&project.to_owned());
         Self {
-            hidden_repos: AwSet::from_delta(delta),
+            hidden_projects: AwSet::from_delta(delta),
             ..Self::default()
         }
     }
@@ -328,6 +329,17 @@ impl ClassAState {
         }
     }
 
+    /// Marks hidden in `catalog` each project the CRDT's hidden set
+    /// holds: a catalog sent before the hiding reached the computer does
+    /// not show the project again.
+    pub fn project_hidden(&self, catalog: &mut crate::catalog::Catalog) {
+        for project in &mut catalog.projects {
+            if self.hidden_projects.contains(&project.id.0) {
+                project.hidden = true;
+            }
+        }
+    }
+
     /// Projects all CRDT closed-run entries into `target`.
     pub fn project_closed(&self, target: &mut HashSet<RunId>) {
         for (run, &closed) in self.closed.iter() {
@@ -378,7 +390,7 @@ impl JoinSemilattice for ClassAState {
         self.closed.join(other.closed);
         self.model_defaults.join(other.model_defaults);
         self.model_hidden.join(other.model_hidden);
-        self.hidden_repos.join(other.hidden_repos);
+        self.hidden_projects.join(other.hidden_projects);
         self.plugin_records.join(other.plugin_records);
     }
 }
@@ -505,9 +517,9 @@ mod tests {
                         "repo-b".to_owned(),
                     ]));
                     if tc.draw(gs::booleans()) {
-                        state.hide_repo(repo, rep);
+                        state.hide_project(repo, rep);
                     } else {
-                        state.show_repo(&repo);
+                        state.show_project(&repo);
                     }
                 }
                 _ => {

@@ -143,17 +143,36 @@ fn repositories(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let name = ws.repo_of(run).to_owned();
-    let open = name.clone();
-    let mut rows = vec![
-        div()
-            .id("panel-repo")
-            .child(repo_row(name.clone(), None, t))
-            .on_click(
-                cx.listener(move |ws, _, _, cx| ws.open_repo_page(&open, cx)),
-            )
-            .into_any_element(),
-    ];
+    // Each repository the run works in, its home first; a run the host
+    // said nothing of shows where it would start.
+    let mut names: Vec<String> = run
+        .repos
+        .iter()
+        .filter_map(|id| ws.catalog.repo_by_id(id))
+        .map(|repo| repo.name.clone())
+        .collect();
+    if names.is_empty() {
+        names.push(ws.repo_of(run).to_owned());
+    }
+    let name = names[0].clone();
+    let mut rows: Vec<AnyElement> = names
+        .iter()
+        .map(|name| {
+            let open = name.clone();
+            div()
+                .id(gpui::SharedString::from(format!("panel-repo-{name}")))
+                .child(repo_row(name.clone(), None, t))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    let project = ws.catalog.project_of_repo(&open);
+                    if let Some(id) = project.map(|project| project.id.clone())
+                        && ws.catalog.is_listed_project(&id)
+                    {
+                        ws.open_repositories(&id, cx)
+                    }
+                }))
+                .into_any_element()
+        })
+        .collect();
     if ws.is_main(&run.id) {
         let branch = ws
             .repo_named(&name)
@@ -493,8 +512,8 @@ fn plugins_section(
     Some(prop_group(Some("Plugins".into()), rows, t).into_any_element())
 }
 
-/// A plugin's settings, opened from its row: in the run's repository,
-/// or everywhere, with the way to all of the plugin.
+/// A plugin's settings, opened from its row: in the run's project, or
+/// everywhere, with the way to all of the plugin.
 fn plugin_settings(
     ws: &Workspace,
     run: &RunView,
@@ -502,12 +521,18 @@ fn plugin_settings(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    let repo = (!run.repo.is_empty() && ws.catalog.repo(&run.repo).is_some())
-        .then(|| run.repo.clone());
-    let scope = repo.clone().filter(|_| !ws.inspector_everywhere);
-    let options = repo
+    // The scope is the project's id; its tab says the project's name.
+    let project = ws
+        .catalog
+        .project(&run.project)
+        .map(|project| (project.id.0.clone(), project.name.clone()));
+    let scope = project
+        .clone()
+        .map(|(id, _)| id)
+        .filter(|_| !ws.inspector_everywhere);
+    let options = project
         .iter()
-        .map(|repo| (Some(repo.clone()), repo.clone()))
+        .map(|(id, name)| (Some(id.clone()), name.clone()))
         .chain(std::iter::once((None, "Everywhere".to_owned())));
     // The scope, as tabs: the one in force lit.
     let switch = div().flex().flex_wrap().gap(sp(0.5)).children(options.map(

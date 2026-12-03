@@ -88,6 +88,7 @@ pub fn servers() -> Servers {
         ],
         pending: vec![PendingRow {
             name: "db".into(),
+            repo: "heiko-agent".into(),
             transport: "./scripts/db-mcp --readonly".into(),
             entry: serde_json::json!({ "command": "./scripts/db-mcp", "args": ["--readonly"] }),
             hash: "4f1c…".into(),
@@ -95,6 +96,6 @@ pub fn servers() -> Servers {
         errors: Vec::new(),
         user_names: ["linear".to_owned()].into(),
         user_file: Some("~/.config/heiko/mcp.json".into()),
-        repo_file: Some("~/Code/cfcosta/heiko-agent/.heiko/mcp.json".into()),
+        repo_files: vec!["~/Code/cfcosta/heiko-agent/.heiko/mcp.json".into()],
     }
 }

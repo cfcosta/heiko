@@ -118,9 +118,9 @@ impl HostHalf for ToolsHost {
         let Some(WorkspaceDir(dir)) = run.services.get::<WorkspaceDir>() else {
             return Ok(Vec::new());
         };
-        // heiko's directory for the repository, not the project's root: a
+        // heiko's directory for the repository, not the checkout's root: a
         // local repository's is the person's folder.
-        let artifacts_dir = run.repo.dir.join("artifacts");
+        let artifacts_dir = run.home().dir.join("artifacts");
         let artifacts = tokio::task::spawn_blocking(move || {
             Bytes::new(artifacts_dir, Quotas::default())
         })
@@ -164,7 +164,7 @@ impl HostHalf for ToolsHost {
         // from its own secret store (ADR 0037); no other run does.
         let tools = match (run.services.get::<AgentRepo>(), &host.config) {
             (Some(AgentRepo), Some(config)) => {
-                tools.with_http(SecretStore::of_agent(config, &run.repo.name))
+                tools.with_http(SecretStore::of_agent(config, &run.home().name))
             }
             _ => tools,
         };
@@ -252,8 +252,12 @@ impl HostHalf for ToolsHost {
             }
             let start: heiko_ui_plugin::HostRecord =
                 serde_json::from_str(start)?;
-            let repo =
-                cx.repo(&start.repo).context("repository unavailable")?;
+            // Its artifacts are kept in its home.
+            let repo = start
+                .repos
+                .first()
+                .and_then(|home| cx.repos.iter().find(|repo| repo.id == *home))
+                .context("repository unavailable")?;
             let records: Vec<Value> = cx
                 .store
                 .records(&run.0, NAME)

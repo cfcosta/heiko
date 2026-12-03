@@ -27,18 +27,16 @@ fn catalog() -> Catalog {
         // heiko's own is listed first, as a first start leaves it.
         repos: vec![
             Repo {
-                name: OWN.into(),
                 main: Some(id("plugins-main")),
                 kind: Some(heiko_luau_plugins::KIND.to_owned()),
-                ..Default::default()
+                ..Repo::new(OWN, "")
             },
             Repo {
-                name: REPO.into(),
                 main: Some(id("main")),
-                ..Default::default()
+                ..Repo::new(REPO, "")
             },
         ],
-        open_repos: vec![OWN.into(), REPO.into()],
+        open_projects: vec![OWN.into(), REPO.into()],
         ..Default::default()
     }
 }
@@ -62,9 +60,9 @@ fn heiko_s_own_repositories_are_not_listed(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let listed = |ws: &Workspace| -> Vec<String> {
-        ws.repo_rows("")
+        ws.project_rows("")
             .iter()
-            .map(|rows| rows.repo.name.clone())
+            .map(|rows| rows.project.name.clone())
             .collect()
     };
     workspace.update(&mut cx, |ws, cx| {
@@ -76,11 +74,11 @@ fn heiko_s_own_repositories_are_not_listed(cx: &mut TestAppContext) {
             .search_hits("")
             .into_iter()
             .map(|hit| hit.pick)
-            .filter(|pick| matches!(pick, Pick::Repo(_) | Pick::NewRunIn(_)))
+            .filter(|pick| matches!(pick, Pick::Project(_) | Pick::NewRunIn(_)))
             .collect();
         assert_eq!(
             repos,
-            [Pick::Repo(REPO.into()), Pick::NewRunIn(REPO.into())]
+            [Pick::Project(REPO.into()), Pick::NewRunIn(REPO.into())]
         );
         // Opening one of its chats neither lists nor selects it.
         ws.navigate(Route::Run(id("plugins-main")), cx);
@@ -98,9 +96,8 @@ fn with_agents() -> Catalog {
     let mut catalog = catalog();
     for name in ["triage", "digest"] {
         catalog.repos.push(Repo {
-            name: name.into(),
             kind: Some(heiko_agents::KIND.to_owned()),
-            ..Default::default()
+            ..Repo::new(name, "")
         });
     }
     catalog

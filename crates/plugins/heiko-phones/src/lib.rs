@@ -122,7 +122,7 @@ pub struct PhonesUi;
 impl UiPlugin for PhonesUi {
     type State = ();
     type Data = PhonesData;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

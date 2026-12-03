@@ -57,8 +57,11 @@ fn call(
     store: &StoreRef,
     decide: Option<&Arc<dyn Decider>>,
 ) -> (Value, Value) {
+    // The demo's project heiko-agent, in its one repository.
+    let repos = json!([{ "id": "heiko-agent", "name": "heiko-agent", "path": "/heiko-agent" }]);
     let context = Context {
-        run: json!({ "id": "demo", "kind": "main", "repo": "heiko-agent", "decide": decide.is_some() }),
+        run: json!({ "id": "demo", "kind": "main", "project": "heiko-agent", "repos": repos, "decide": decide.is_some() }),
+        project: json!({ "id": "heiko-agent", "name": "heiko-agent", "repos": repos }),
         now: json!({}),
         settings: json!({}),
         state: state.clone(),

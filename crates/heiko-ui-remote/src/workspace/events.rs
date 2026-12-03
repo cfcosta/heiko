@@ -41,7 +41,7 @@ impl WorkspaceEvent {
             | Self::Say { class_a, .. }
             | Self::SetDefaultModel { class_a, .. }
             | Self::HideModel { class_a, .. }
-            | Self::HideRepo { class_a, .. } => class_a.as_ref()?,
+            | Self::HideProject { class_a, .. } => class_a.as_ref()?,
             _ => return None,
         };
         Some((stamp.stamp, stamp.delta.as_deref().cloned()))
@@ -147,6 +147,7 @@ impl Workspace {
     pub(crate) fn project_class_a(&mut self) {
         self.crdt.project_ui(&mut self.ui_state);
         self.crdt.project_closed(&mut self.closed);
+        self.crdt.project_hidden(&mut self.catalog);
         self.crdt
             .project_model_settings(&mut self.catalog.models.settings);
         if !self.next_model_picked {
@@ -283,7 +284,8 @@ impl Workspace {
         // Re-project winning Class A CRDT state so a stale Catalog broadcast
         // never overwrites a newer local edit to `closed` or `models.settings`.
         self.project_class_a();
-        self.restore_repos();
+        self.catalog.settle_projects();
+        self.restore_projects();
         self.rebuild_plugin_keys();
         if signed_in {
             self.forge_signed_in(cx);
@@ -499,13 +501,17 @@ impl Workspace {
                 self.plugin_reply(&plugin, reply, asker, cx);
             }
             HostUpdate::Titled { run, title } => self.retitle(&run, title, cx),
-            HostUpdate::Repo { repo, main } => {
+            HostUpdate::Repo {
+                project,
+                repo,
+                main,
+            } => {
                 let main = main.map(|main| {
                     let id = main.id.clone();
                     self.add_history(vec![*main], cx);
                     id
                 });
-                self.add_repo(repo, cx);
+                self.add_repo(project, repo, cx);
                 // Waiting on a new run with no chat open, the person
                 // talks to the repository's main next, not to a chat
                 // forked from it.
@@ -701,7 +707,7 @@ impl Workspace {
                 agent.to_string(),
                 view.model.clone(),
             )
-            .in_repo(view.repo.clone())
+            .in_run_of(view)
             .with_origin(Origin::SubAgent {
                 parent: parent.clone(),
             });

@@ -1,7 +1,7 @@
--- heiko-issues (ADR 0048): persistent project issues a repository keeps
+-- heiko-issues (ADR 0048): persistent issues a project keeps
 -- across chats, like beads. Runs have beads' whole tool set; a claim is
 -- a run's and ends with it; the person works the issues on a board, a
--- list or a graph of each repository, on the computer or a phone.
+-- list or a graph of each project, on the computer or a phone.
 local heiko = require("heiko")
 local ui = heiko.ui
 local graph = require("graph")
@@ -46,7 +46,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[This repository keeps persistent project issues for all chats, managed with the issue_* tools. Before choosing work, check issue_ready; claim what you work on with issue_claim, and check off its "done when" criteria with issue_check as you meet them. When you find work outside your current issue, file it with issue_create rather than drift into it. Close finished issues with issue_close and the reason; anything left open goes back for the next chat when yours ends. To hand an issue to another chat, ask with issue_dispatch (the person allows it).]]
+local PROMPT = [[This project keeps persistent issues for all chats, managed with the issue_* tools. Before choosing work, check issue_ready; claim what you work on with issue_claim, and check off its "done when" criteria with issue_check as you meet them. When you find work outside your current issue, file it with issue_create rather than drift into it. Close finished issues with issue_close and the reason; anything left open goes back for the next chat when yours ends. To hand an issue to another chat, ask with issue_dispatch (the person allows it).]]
 
 -- One line of an issue, for the model.
 local function brief(issue)
@@ -781,7 +781,7 @@ local actions = {
 		end
 		bump(store)
 	end,
-	-- Beads' JSONL the person pasted, into this repository.
+	-- Beads' JSONL the person pasted, into this project.
 	import = function(args, model, env, store)
 		local n = issues.import(store, heiko.now(env), beads.import(args.text or ""))
 		bump(store)
@@ -891,7 +891,7 @@ end
 -- How many ready issues Home lists.
 local HOME_ROWS = 3
 
--- What Home lists of the repository: the first ready issues, each
+-- What Home lists of the project: the first ready issues, each
 -- putting what a run on it starts with in the new run's composer.
 local function home(all, ready)
 	local rows = array({})
@@ -904,7 +904,7 @@ local function home(all, ready)
 			write = "Work on " .. issue.id .. ": " .. issue.title .. ".",
 		})
 	end
-	return { title = "Ready to pick up", meta = "this repository's issues", rows = rows }
+	return { title = "Ready to pick up", meta = "this project's issues", rows = rows }
 end
 
 return heiko.plugin({
@@ -912,8 +912,8 @@ return heiko.plugin({
 	tools = tools,
 	actions = actions,
 	pages = { board = views.board_page },
-	repo_nav = { label = "Issues", page = "board", icon = "list" },
-	repo_data = function(_, model, env)
+	project_nav = { label = "Issues", page = "board", icon = "list" },
+	project_data = function(_, model, env)
 		local ok, all = pcall(issues.all, heiko.store)
 		if not ok then
 			return {}

@@ -30,7 +30,7 @@ pub struct Shown {
 }
 
 /// What the card of `data` shows: from the result's details once the
-/// call ended, else from what the repository's servers list
+/// call ended, else from what the project's servers list
 /// (`listed`: server, tool and hints), so a call going on names its
 /// server too.
 pub fn shown(
@@ -77,7 +77,9 @@ pub fn card(at: &AtCard, view: &mut ViewCx<'_, McpUi>) -> Option<Step> {
     if !at.tool.starts_with("mcp__") {
         return None;
     }
-    let servers = view.repo(&at.run.repo).unwrap_or(view.data);
+    let servers = view
+        .project(at.run.project.as_str())
+        .unwrap_or(view.data);
     let listed = servers.tool(&at.tool).map(|(server, tool)| {
         (server.name.clone(), tool.tool.clone(), tool.annotations)
     });

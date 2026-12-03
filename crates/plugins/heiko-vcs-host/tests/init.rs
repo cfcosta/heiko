@@ -1,4 +1,4 @@
-//! A project of heiko's own (ADR 0027): made empty with its first files on
+//! A checkout of heiko's own (ADR 0027): made empty with its first files on
 //! `main`, checked out, opened again as it is, and read folder by folder
 //! at a commit.
 
@@ -8,7 +8,7 @@
 )]
 
 use heiko_testing::block_on;
-use heiko_vcs_host::{Identity, ProjectRepo, Vcs};
+use heiko_vcs_host::{Identity, CheckoutRepo, Vcs};
 
 fn files() -> Vec<(String, String)> {
     vec![
@@ -19,27 +19,27 @@ fn files() -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_new_project_holds_its_first_files_on_main() {
+fn a_new_checkout_holds_its_first_files_on_main() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
-    let project =
-        ProjectRepo::open_or_init(&root, Identity::default(), &files())
+    let checkout =
+        CheckoutRepo::open_or_init(&root, Identity::default(), &files())
             .unwrap();
-    assert_eq!(project.trunk_name().unwrap(), "main");
-    let trunk = project.trunk().unwrap();
-    // The checkout has them, and nothing is left to commit.
-    let checkout = project.main_dir().to_owned();
+    assert_eq!(checkout.trunk_name().unwrap(), "main");
+    let trunk = checkout.trunk().unwrap();
+    // The main_dir has them, and nothing is left to commit.
+    let main_dir = checkout.main_dir().to_owned();
     assert_eq!(
-        std::fs::read_to_string(checkout.join("hello/lib/greet.luau")).unwrap(),
+        std::fs::read_to_string(main_dir.join("hello/lib/greet.luau")).unwrap(),
         "return 1\n"
     );
-    let vcs = block_on(Vcs::open(checkout, Identity::default())).unwrap();
+    let vcs = block_on(Vcs::open(main_dir, Identity::default())).unwrap();
     let copy = block_on(vcs.working_copy()).unwrap();
     assert!(copy.is_committed(), "{copy:?}");
     assert_eq!(copy.head, trunk);
 
     // Read by folder at the commit.
-    let hello: Vec<(String, String)> = project
+    let hello: Vec<(String, String)> = checkout
         .files_under(&trunk, "hello")
         .unwrap()
         .into_iter()
@@ -52,13 +52,13 @@ fn a_new_project_holds_its_first_files_on_main() {
             ("hello/plugin.luau".to_owned(), "return {}\n".to_owned()),
         ]
     );
-    assert_eq!(project.files_under(&trunk, "").unwrap().len(), 3);
-    assert!(project.files_under(&trunk, "missing").unwrap().is_empty());
-    assert!(project.files_under(&trunk, "README.md").unwrap().is_empty());
+    assert_eq!(checkout.files_under(&trunk, "").unwrap().len(), 3);
+    assert!(checkout.files_under(&trunk, "missing").unwrap().is_empty());
+    assert!(checkout.files_under(&trunk, "README.md").unwrap().is_empty());
 
-    // Opened again, it is the same project.
+    // Opened again, it is the same checkout.
     let again =
-        ProjectRepo::open_or_init(&root, Identity::default(), &[]).unwrap();
+        CheckoutRepo::open_or_init(&root, Identity::default(), &[]).unwrap();
     assert_eq!(again.trunk().unwrap(), trunk);
 }
 
@@ -69,28 +69,28 @@ fn a_new_project_holds_its_first_files_on_main() {
 #[test]
 fn a_folder_put_on_trunk_replaces_what_was_there() {
     let home = tempfile::tempdir().unwrap();
-    let project = ProjectRepo::open_or_init(
+    let checkout = CheckoutRepo::open_or_init(
         home.path().join("plugins"),
         Identity::default(),
         &files(),
     )
     .unwrap();
-    let before = project.trunk().unwrap();
+    let before = checkout.trunk().unwrap();
     let given = vec![
         ("plugin.luau".to_owned(), b"return { v = 2 }\n".to_vec()),
         ("tests/plugin.luau".to_owned(), b"-- a case\n".to_vec()),
     ];
-    let after = project
+    let after = checkout
         .commit_folder_on_trunk("hello", &given, "install hello 0.2.0")
         .unwrap();
     assert_ne!(after, before);
-    assert_eq!(project.trunk().unwrap(), after);
-    assert_eq!(project.parent_of(&after).unwrap(), Some(before.clone()));
+    assert_eq!(checkout.trunk().unwrap(), after);
+    assert_eq!(checkout.parent_of(&after).unwrap(), Some(before.clone()));
     assert_eq!(
-        project.description_of(&after).unwrap().trim(),
+        checkout.description_of(&after).unwrap().trim(),
         "install hello 0.2.0"
     );
-    let held: Vec<(String, Vec<u8>)> = project.files_under(&after, "").unwrap();
+    let held: Vec<(String, Vec<u8>)> = checkout.files_under(&after, "").unwrap();
     assert_eq!(
         held,
         [
@@ -107,14 +107,14 @@ fn a_folder_put_on_trunk_replaces_what_was_there() {
     );
     // The same again is no change.
     assert_eq!(
-        project
+        checkout
             .commit_folder_on_trunk("hello", &given, "install hello 0.2.0")
             .unwrap(),
         after
     );
     // The main workspace is where it was, on the trunk it started from.
-    let checkout = project.main_dir().to_owned();
-    let vcs = block_on(Vcs::open(checkout, Identity::default())).unwrap();
+    let main_dir = checkout.main_dir().to_owned();
+    let vcs = block_on(Vcs::open(main_dir, Identity::default())).unwrap();
     let copy = block_on(vcs.working_copy()).unwrap();
     assert_eq!(copy.head, before);
 }

@@ -24,7 +24,7 @@ use heiko_ui_remote::{
     view::Item,
     workspace::{LandingState, WorkspaceEvent},
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::json;
 
 use crate::common::LuauSettings as _;
@@ -63,6 +63,7 @@ fn start(
         cx.emit(WorkspaceEvent::NewRun {
             prompt: prompt.to_owned(),
             model: ws.next_model().clone(),
+            project: ws.selected_project().cloned().unwrap_or_default(),
             repo: ws.selected_repo().unwrap_or_default().to_owned(),
             images: Vec::new(),
         });
@@ -102,12 +103,12 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
 
     let readme = |text: &str| json!({ "path": "README.md", "content": text });
@@ -146,7 +147,7 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
         store: dir.path().join("unused.db"),
         repos: dir.path().join("repos"),
         settings: dir.path().join("models.json"),
-        repo_list: dir.path().join("repos.json"),
+        project_list: dir.path().join("projects.json"),
         home: Some(dir.path().join("home")),
         services: Default::default(),
     };
@@ -162,7 +163,7 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
     let host = host.with_repository(
         "hello",
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project.clone(),
+            checkout.clone(),
             Identity::default(),
         )),
     );
@@ -213,9 +214,9 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
             "{items:?}"
         );
     });
-    let trunk = project.blocking().trunk().unwrap();
+    let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(
-        project
+        checkout
             .blocking()
             .file_at(&trunk, "README.md")
             .unwrap()
@@ -241,9 +242,9 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
     assert_eq!(preview.conflicts, ["README.md"]);
     workspace.update(&mut cx, |ws, cx| ws.land(&one, cx));
     until(&mut cx, "the main chat to resolve", |cx| {
-        project
+        checkout
             .blocking()
-            .file_at(&project.blocking().trunk().unwrap(), "README.md")
+            .file_at(&checkout.blocking().trunk().unwrap(), "README.md")
             .unwrap()
             .is_some_and(|(bytes, _)| bytes == b"one and two\n")
             && workspace.read_with(cx, |ws, _| {
@@ -261,9 +262,9 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
         assert!(heiko.contains("`README.md`"), "{heiko}");
     });
     llm.assert_exhausted();
-    let trunk = project.blocking().trunk().unwrap();
+    let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(
-        project
+        checkout
             .blocking()
             .file_at(&trunk, "README.md")
             .unwrap()
@@ -271,7 +272,7 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
             .0,
         b"one and two\n"
     );
-    let log: Vec<String> = project
+    let log: Vec<String> = checkout
         .blocking()
         .stack(&trunk)
         .unwrap()

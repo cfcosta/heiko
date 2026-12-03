@@ -1,6 +1,6 @@
 {
   "name": "heiko-constitution",
-  "description": "Checks tool calls and final answers against each repository's rules, with the decider",
+  "description": "Checks tool calls and final answers against each project's rules, with the decider",
   "uses": {
     "tools": [],
     "decide": true,
@@ -28,7 +28,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "repo_data": true,
+    "project_data": true,
     "recover": false,
     "run_end": true,
     "view": true,
@@ -62,7 +62,7 @@
   "commands": [],
   "jobs": [],
   "pages": ["rules"],
-  "repo_nav": {
+  "project_nav": {
     "label": "Constitution",
     "page": "rules",
     "icon": "blocked"

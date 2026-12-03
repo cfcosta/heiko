@@ -13,12 +13,12 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use common::{coder, links, project};
+use common::{coder, links, checkout};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::agent::Checkpoint;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
-use heiko_vcs_host::{Head, Identity, ProjectRepo, RunWorkspace};
+use heiko_vcs_host::{Head, Identity, CheckoutRepo, RunWorkspace};
 use serde_json::json;
 
 use crate::common;
@@ -72,11 +72,11 @@ fn files(dir: &Path) -> Tree {
         .collect()
 }
 
-fn at_commit(project: &ProjectRepo, commit: &str) -> Tree {
+fn at_commit(checkout: &CheckoutRepo, commit: &str) -> Tree {
     PATHS
         .iter()
         .filter_map(|path| {
-            let (bytes, _) = project.file_at(commit, path).unwrap()?;
+            let (bytes, _) = checkout.file_at(commit, path).unwrap()?;
             let value = VALUES.iter().find(|v| v.as_bytes() == bytes);
             Some((*path, *value.unwrap_or_else(|| panic!("{path}: {bytes:?}"))))
         })
@@ -109,8 +109,8 @@ fn a_fork_starts_on_its_turns_files(tc: TestCase) {
     let fork_writes = tc.draw(turn());
 
     let home = tempfile::tempdir().unwrap();
-    let project = project(home.path());
-    let trunk = project.trunk().unwrap();
+    let checkout = checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -128,7 +128,7 @@ fn a_fork_starts_on_its_turns_files(tc: TestCase) {
 
         let store = heiko_store_sqlite::memory().await.unwrap();
         let first = RunWorkspace::new(
-            project.clone().into(),
+            checkout.clone().into(),
             "first",
             Identity::default(),
         )
@@ -179,23 +179,23 @@ fn a_fork_starts_on_its_turns_files(tc: TestCase) {
                 }
             }
             assert_eq!(
-                project.parent_of(&link.commit_id).unwrap(),
+                checkout.parent_of(&link.commit_id).unwrap(),
                 Some(trunk.clone()),
                 "turn {}: nothing was committed under it",
                 n + 1
             );
-            assert_eq!(&at_commit(&project, &link.commit_id), after);
+            assert_eq!(&at_commit(&checkout, &link.commit_id), after);
         }
-        let head = project
+        let head = checkout
             .head(&Head::Run(outcome.run.clone()))
             .unwrap()
             .unwrap();
         if dirty {
             tc.event("the run left work to commit");
-            let stack = project.stack(&head).unwrap();
+            let stack = checkout.stack(&head).unwrap();
             assert_eq!(stack.len(), 1, "one commit, at the end");
             assert_eq!(stack[0].description.trim(), "feat: the drawn writes");
-            assert_eq!(&at_commit(&project, &head), trees.last().unwrap());
+            assert_eq!(&at_commit(&checkout, &head), trees.last().unwrap());
         } else {
             assert_eq!(head, trunk, "nothing to commit");
         }
@@ -209,7 +209,7 @@ fn a_fork_starts_on_its_turns_files(tc: TestCase) {
         let mut want = base.clone();
         want.extend(fork_writes.iter().copied());
         let fork = RunWorkspace::new(
-            project.clone().into(),
+            checkout.clone().into(),
             "fork",
             Identity::default(),
         )
@@ -237,13 +237,13 @@ fn a_fork_starts_on_its_turns_files(tc: TestCase) {
             .collect();
         assert!(own.len() >= 3, "{fork_links:?}");
         assert_eq!(
-            at_commit(&project, &own[0].commit_id),
+            at_commit(&checkout, &own[0].commit_id),
             base,
             "the fork's base"
         );
         assert_eq!(
-            project.parent_of(&own[0].commit_id).unwrap(),
-            project.parent_of(&link.commit_id).unwrap(),
+            checkout.parent_of(&own[0].commit_id).unwrap(),
+            checkout.parent_of(&link.commit_id).unwrap(),
             "the fork is on the snapshot's parent"
         );
         assert_eq!(files(&fork.dir()), want, "the fork's files");
@@ -253,7 +253,7 @@ fn a_fork_starts_on_its_turns_files(tc: TestCase) {
             "the fork's edits reached the run it came from"
         );
         assert_eq!(
-            project.head(&Head::Run(outcome.run.clone())).unwrap(),
+            checkout.head(&Head::Run(outcome.run.clone())).unwrap(),
             Some(head),
         );
     });

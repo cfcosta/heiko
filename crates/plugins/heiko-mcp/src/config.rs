@@ -1,7 +1,7 @@
 //! Server configuration (`docs/reference/mcp.md`, "Configuration"):
 //! the `mcpServers` format, its validation, the merge of the three
 //! places servers come from, `${VAR}` and `~/` expansion, and the
-//! approval of a repository's servers.
+//! approval of a repository's servers, given per project.
 //!
 //! Nothing here touches the network or the file system but
 //! [`Sources::load`], which reads the two documented files.
@@ -33,7 +33,7 @@ pub const SSE_REFUSED: &str =
 /// (`~/.config/heiko`).
 pub const USER_FILE: &str = "mcp.json";
 
-/// The repository's file, under the repository's directory.
+/// A repository's file, under the repository's directory.
 pub const REPO_FILE: &str = ".heiko/mcp.json";
 
 /// Who sees a server's or a tool's tools.
@@ -561,8 +561,9 @@ pub enum Origin {
     User,
     /// The plugin's settings, which heiko-ui's page edits.
     Settings,
-    /// The repository's file, `<repository>/.heiko/mcp.json`. Its servers
-    /// wait for the user's approval.
+    /// A file of one of the project's repositories,
+    /// `<repository>/.heiko/mcp.json`. Its servers wait for the user's
+    /// approval, given per project.
     Repo,
 }
 
@@ -957,8 +958,9 @@ pub fn merge(
 }
 
 /// The plugin's settings, which heiko-ui's page edits: the servers added
-/// there, the repository servers the user approved, by
-/// [`ServerConfig::approval_hash`], and the servers the page turned off.
+/// there, the repository servers the user approved in each project, by
+/// the project's id and [`ServerConfig::approval_hash`], and the servers
+/// the page turned off.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(
@@ -968,11 +970,11 @@ pub struct Settings {
     )]
     pub servers: Map<String, Value>,
     #[serde(
-        rename = "approvedRepoServers",
+        rename = "approvedServers",
         default,
-        skip_serializing_if = "BTreeSet::is_empty"
+        skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub approved: BTreeSet<String>,
+    pub approved: BTreeMap<String, BTreeSet<String>>,
     #[serde(
         rename = "disabledServers",
         default,
@@ -986,80 +988,92 @@ impl Settings {
     pub fn config(&self) -> (McpConfig, Vec<ConfigError>) {
         McpConfig::from_value(&json!({ "mcpServers": self.servers }))
     }
+
+    /// Whether the user approved the entry hashed `hash` in `project`:
+    /// an approval holds in the project it was given in, and no other.
+    pub fn is_approved(&self, project: &str, hash: &str) -> bool {
+        self.approved
+            .get(project)
+            .is_some_and(|hashes| hashes.contains(hash))
+    }
+
+    /// Approves the entry hashed `hash` in `project`.
+    pub fn approve(&mut self, project: &str, hash: &str) {
+        self.approved
+            .entry(project.to_owned())
+            .or_default()
+            .insert(hash.to_owned());
+    }
 }
 
 /// The servers the page turned off, by name, without touching their
 /// entries: `user` for the user's servers (the user's file's, the
-/// settings') in every repository, and `repos`, keyed by the
-/// repository's directory ([`repo_key`]), for any server in that
-/// repository alone.
+/// settings') in every project, and `projects`, keyed by the project's
+/// id, for any server in that project alone.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Disabled {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub user: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub repos: BTreeMap<String, BTreeSet<String>>,
+    pub projects: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Disabled {
     pub fn is_empty(&self) -> bool {
-        self.user.is_empty() && self.repos.is_empty()
+        self.user.is_empty() && self.projects.is_empty()
     }
 
-    /// Whether `name` is turned off at `repo` (a [`repo_key`]), or for
-    /// the user's servers everywhere without one.
-    pub fn is_off(&self, repo: Option<&str>, name: &str) -> bool {
-        match repo {
+    /// Whether `name` is turned off in `project` (its id), or for the
+    /// user's servers everywhere without one.
+    pub fn is_off(&self, project: Option<&str>, name: &str) -> bool {
+        match project {
             None => self.user.contains(name),
-            Some(repo) => self
-                .repos
-                .get(repo)
+            Some(project) => self
+                .projects
+                .get(project)
                 .is_some_and(|names| names.contains(name)),
         }
     }
 
-    /// Turns `name` off, or on again, at `repo` or everywhere. A
-    /// repository left with nothing turned off is forgotten.
-    pub fn set(&mut self, repo: Option<&str>, name: &str, off: bool) {
-        let names = match repo {
+    /// Turns `name` off, or on again, in `project` or everywhere. A
+    /// project left with nothing turned off is forgotten.
+    pub fn set(&mut self, project: Option<&str>, name: &str, off: bool) {
+        let names = match project {
             None => &mut self.user,
-            Some(repo) => self.repos.entry(repo.to_owned()).or_default(),
+            Some(project) => {
+                self.projects.entry(project.to_owned()).or_default()
+            }
         };
         if off {
             names.insert(name.to_owned());
         } else {
             names.remove(name);
         }
-        self.repos.retain(|_, names| !names.is_empty());
+        self.projects.retain(|_, names| !names.is_empty());
     }
 
     /// Why the server `name` from `origin`, whose entry says `enabled`,
-    /// is off in `repo` (a [`repo_key`]), or in the user's servers alone
+    /// is off in `project` (its id), or in the user's servers alone
     /// without one; `None` when it is on. Its entry's `enabled: false`
     /// comes first, then the user's servers turned off everywhere (which
-    /// a repository's own server ignores), then the repository's.
+    /// a repository's own server ignores), then the project's.
     pub fn off(
         &self,
         origin: Origin,
         name: &str,
         enabled: bool,
-        repo: Option<&str>,
+        project: Option<&str>,
     ) -> Option<Off> {
         if !enabled {
             Some(Off::Entry)
         } else if origin != Origin::Repo && self.is_off(None, name) {
             Some(Off::Everywhere)
-        } else if repo.is_some() && self.is_off(repo, name) {
-            Some(Off::Repo)
+        } else if project.is_some() && self.is_off(project, name) {
+            Some(Off::Project)
         } else {
             None
         }
     }
-}
-
-/// The key of `repo` in [`Disabled::repos`]: its directory, as written.
-pub fn repo_key(repo: &Path) -> String {
-    repo.display().to_string()
 }
 
 /// Why a server is off.
@@ -1069,17 +1083,18 @@ pub enum Off {
     /// Its entry says `enabled: false`; only editing it turns it on.
     Entry,
     /// The page turned one of the user's servers off for every
-    /// repository.
+    /// project.
     Everywhere,
-    /// The page turned it off in this repository.
-    Repo,
+    /// The page turned it off in this project.
+    Project,
 }
 
 /// A repository server waiting for the user's approval.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingApproval {
     pub server: ServerConfig,
-    /// What to add to [`Settings::approved`] to approve it.
+    /// What to approve in the project to approve it
+    /// ([`Settings::approve`]).
     pub hash: String,
 }
 
@@ -1094,35 +1109,63 @@ pub struct Sources {
     pub pending: Vec<PendingApproval>,
     /// Why each server that is off is off, by name.
     pub off: BTreeMap<String, Off>,
+    /// Which repository's file each repository server comes from,
+    /// waiting or not, by name: its place in the project's order. The
+    /// server runs in that repository.
+    pub defined_in: BTreeMap<String, usize>,
 }
 
 impl Sources {
-    /// Merges the three layers. `user` and `repo` are the files' parsed
-    /// contents, when they exist.
+    /// Merges the layers: the user's file, the settings, then the file
+    /// of each repository of the project `project` (its id), in the
+    /// project's order, so a project's servers are those of all its
+    /// repositories' files. `user` and `repos` are the files' parsed
+    /// contents, where they exist. A repository server connects once
+    /// approved in `project`; the user's servers alone have neither.
     pub fn merge(
         user: Option<&McpConfig>,
         settings: &Settings,
-        repo: Option<&McpConfig>,
+        project: Option<&str>,
+        repos: &[Option<&McpConfig>],
     ) -> Self {
         let (settings_config, mut errors) = settings.config();
         for error in &mut errors {
             error.origin = Some(Origin::Settings);
         }
         let empty = McpConfig::default();
-        let (merged, merge_errors) = merge(&[
+        let mut layers = vec![
             (Origin::User, user.unwrap_or(&empty)),
             (Origin::Settings, &settings_config),
-            (Origin::Repo, repo.unwrap_or(&empty)),
-        ]);
+        ];
+        layers.extend(
+            repos
+                .iter()
+                .map(|repo| (Origin::Repo, repo.unwrap_or(&empty))),
+        );
+        let (merged, merge_errors) = merge(&layers);
         errors.extend(merge_errors);
         let mut servers = Vec::new();
         let mut pending = Vec::new();
+        let mut defined_in = BTreeMap::new();
         for (origin, server) in merged {
-            let hash = server.approval_hash();
-            if origin == Origin::Repo && !settings.approved.contains(&hash) {
-                pending.push(PendingApproval { server, hash });
-            } else {
+            if origin != Origin::Repo {
                 servers.push((origin, server));
+                continue;
+            }
+            // The last repository to name it: its entry is the one kept.
+            let from = repos.iter().rposition(|repo| {
+                repo.is_some_and(|repo| {
+                    repo.servers.iter().any(|other| other.name == server.name)
+                })
+            });
+            defined_in.extend(from.map(|from| (server.name.clone(), from)));
+            let hash = server.approval_hash();
+            let approved = project
+                .is_some_and(|project| settings.is_approved(project, &hash));
+            if approved {
+                servers.push((origin, server));
+            } else {
+                pending.push(PendingApproval { server, hash });
             }
         }
         Self {
@@ -1130,6 +1173,7 @@ impl Sources {
             errors,
             pending,
             off: BTreeMap::new(),
+            defined_in,
         }
     }
 
@@ -1141,20 +1185,20 @@ impl Sources {
         }
     }
 
-    /// Turns off the servers the settings turn off in `repo`, or in the
-    /// user's servers alone without one ([`Disabled::off`]): a server is
-    /// on when its entry says so and nothing turned it off. Run after
-    /// every server is added, once: a server it turned off reads as one
-    /// whose entry is off. Approvals are not touched.
-    pub fn disable(&mut self, settings: &Settings, repo: Option<&Path>) {
-        let key = repo.map(repo_key);
+    /// Turns off the servers the settings turn off in `project` (its
+    /// id), or in the user's servers alone without one
+    /// ([`Disabled::off`]): a server is on when its entry says so and
+    /// nothing turned it off. Run after every server is added, once: a
+    /// server it turned off reads as one whose entry is off. Approvals
+    /// are not touched.
+    pub fn disable(&mut self, settings: &Settings, project: Option<&str>) {
         self.off.clear();
         for (origin, server) in &mut self.servers {
             let off = settings.disabled.off(
                 *origin,
                 &server.name,
                 server.enabled,
-                key.as_deref(),
+                project,
             );
             server.enabled = off.is_none();
             if let Some(off) = off {
@@ -1163,22 +1207,37 @@ impl Sources {
         }
     }
 
-    /// Reads `<user_dir>/mcp.json` and `<repo>/.heiko/mcp.json`, where they
-    /// exist, and merges them with the settings' servers.
+    /// Reads `<user_dir>/mcp.json` and, for the project `project` (its
+    /// id), each `<repo>/.heiko/mcp.json` of `repos`, where they exist,
+    /// and merges them with the settings' servers.
     pub fn load(
         user_dir: Option<&Path>,
         settings: &Settings,
-        repo: Option<&Path>,
+        project: Option<&str>,
+        repos: &[&Path],
     ) -> Self {
-        Self::from_reads(&Read::user(user_dir), settings, &Read::repo(repo))
+        let repos: Vec<Read> =
+            repos.iter().map(|repo| Read::repo(repo)).collect();
+        Self::from_reads(&Read::user(user_dir), settings, project, &repos)
     }
 
     /// [`Self::merge`] of files already read, their errors first.
-    pub fn from_reads(user: &Read, settings: &Settings, repo: &Read) -> Self {
+    pub fn from_reads(
+        user: &Read,
+        settings: &Settings,
+        project: Option<&str>,
+        repos: &[Read],
+    ) -> Self {
+        let configs: Vec<Option<&McpConfig>> =
+            repos.iter().map(|repo| repo.config.as_ref()).collect();
         let mut sources =
-            Self::merge(user.config.as_ref(), settings, repo.config.as_ref());
-        let mut errors: Vec<ConfigError> =
-            user.errors.iter().chain(&repo.errors).cloned().collect();
+            Self::merge(user.config.as_ref(), settings, project, &configs);
+        let mut errors: Vec<ConfigError> = user
+            .errors
+            .iter()
+            .chain(repos.iter().flat_map(|repo| &repo.errors))
+            .cloned()
+            .collect();
         errors.append(&mut sources.errors);
         sources.errors = errors;
         sources
@@ -1205,6 +1264,7 @@ impl Sources {
         }
         self.pending
             .retain(|pending| pending.server.name != server.name);
+        self.defined_in.remove(&server.name);
         match self.servers.iter().position(|(_, s)| s.name == server.name) {
             Some(at) => self.servers[at] = (Origin::Settings, server),
             None => self.servers.push((Origin::Settings, server)),
@@ -1273,11 +1333,9 @@ impl Read {
         })
     }
 
-    /// `<repo>/.heiko/mcp.json`, when there is a repository.
-    pub fn repo(repo: Option<&Path>) -> Self {
-        repo.map_or_else(Self::default, |dir| {
-            Self::file(&dir.join(REPO_FILE), Origin::Repo)
-        })
+    /// `<repo>/.heiko/mcp.json`.
+    pub fn repo(repo: &Path) -> Self {
+        Self::file(&repo.join(REPO_FILE), Origin::Repo)
     }
 }
 

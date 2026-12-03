@@ -3,7 +3,7 @@
 //!   deterministic HLC projection on concurrent writes (for `ui_state`,
 //!   `closed`, model defaults/visibility, and plugin records).
 //! - [`AwSet`]: Tombstone-free observed-remove add-wins set (for
-//!   `hidden_repos`).
+//!   `hidden_projects`).
 //! - [`ExecutedIntents`]: Host's durable set of executed command dots for
 //!   at-most-once execution across restarts, clock jumps, and re-pairings.
 
@@ -186,7 +186,7 @@ impl<K: Ord + Clone, V: Clone + PartialEq> JoinSemilattice
 
 /// Tombstone-free observed-remove add-wins set (`Causal<DotMap<T, DotSet>>`).
 ///
-/// Used for sets like `hidden_repos`: concurrent add + remove keeps the
+/// Used for sets like `hidden_projects`: concurrent add + remove keeps the
 /// element, while causal removals drop all observed dots with zero permanent
 /// tombstone entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

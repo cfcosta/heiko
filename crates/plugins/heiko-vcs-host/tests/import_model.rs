@@ -1,5 +1,5 @@
-//! Importing and updating a project against its source
-//! (`docs/reference/vcs.md`, "Projects"): a Git repository is built by
+//! Importing and updating a checkout against its source
+//! (`docs/reference/vcs.md`, "Checkouts"): a Git repository is built by
 //! drawn `git` commands (commits, branches made, moved, deleted and
 //! checked out, a detached `HEAD`, packed refs and objects), imported,
 //! changed again and updated from. The oracle is `git` itself: the
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
-use heiko_vcs_host::{Head, Identity, ProjectRepo, UpdateFrom};
+use heiko_vcs_host::{Head, Identity, CheckoutRepo, UpdateFrom};
 
 /// The head of the run that works beside the updates.
 fn run_head() -> Head {
@@ -34,7 +34,7 @@ enum Op {
     Commit(String),
     /// A branch at `HEAD`.
     Branch(String),
-    Checkout(String),
+    Clone(String),
     Detach,
     Delete(String),
     /// Moves a branch to another's commit.
@@ -51,7 +51,7 @@ fn op(tc: &TestCase) -> Op {
             gs::sampled_from(vec!["one", "two", "three"]).map(String::from),
         )),
         4 => Op::Branch(tc.draw(branch())),
-        5 => Op::Checkout(tc.draw(branch())),
+        5 => Op::Clone(tc.draw(branch())),
         6 => Op::Detach,
         7 => Op::Delete(tc.draw(branch())),
         8 => Op::Move(tc.draw(branch()), tc.draw(branch())),
@@ -130,7 +130,7 @@ impl Source {
             {
                 git(&dir, &["branch", name]);
             }
-            Op::Checkout(name) if branches.contains_key(name) => {
+            Op::Clone(name) if branches.contains_key(name) => {
                 git(&dir, &["checkout", "--quiet", name]);
             }
             Op::Detach if self.has_head() => {
@@ -171,17 +171,17 @@ impl Source {
     }
 }
 
-/// The project holds the source's branches as bookmarks, on the same
+/// The checkout holds the source's branches as bookmarks, on the same
 /// commits, and its trunk is the one the reference promises, on the
 /// branch `head` names.
-fn check(project: &ProjectRepo, source: &Source, head: Option<String>) {
+fn check(checkout: &CheckoutRepo, source: &Source, head: Option<String>) {
     let branches = source.branches();
-    let bookmarks: BTreeMap<String, String> = project
+    let bookmarks: BTreeMap<String, String> = checkout
         .bookmarks("")
         .unwrap()
         .into_iter()
         .map(|name| {
-            let id = project.bookmark(&name).unwrap().expect("a bookmark");
+            let id = checkout.bookmark(&name).unwrap().expect("a bookmark");
             (name, id)
         })
         .collect();
@@ -190,15 +190,15 @@ fn check(project: &ProjectRepo, source: &Source, head: Option<String>) {
         "bookmarks against the source's branches"
     );
     assert_eq!(
-        project.trunk().unwrap(),
+        checkout.trunk().unwrap(),
         source.trunk(head.clone()),
         "trunk"
     );
-    assert_eq!(project.default_branch(), head);
+    assert_eq!(checkout.default_branch(), head);
     // Every branch's files are readable at its commit.
     for id in branches.values() {
         let want = git(&source.dir, &["show", &format!("{id}:f.txt")]);
-        let (got, _) = project.file_at(id, "f.txt").unwrap().unwrap();
+        let (got, _) = checkout.file_at(id, "f.txt").unwrap().unwrap();
         assert_eq!(String::from_utf8(got).unwrap().trim(), want);
     }
 }
@@ -212,7 +212,7 @@ fn check(project: &ProjectRepo, source: &Source, head: Option<String>) {
     test_cases = 30,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
 )]
-fn a_project_mirrors_its_source(tc: TestCase) {
+fn a_checkout_mirrors_its_source(tc: TestCase) {
     let initial = tc.draw(gs::sampled_from(BRANCHES.to_vec()));
     let before: Vec<Op> = tc.draw(gs::vecs(op()).max_size(8));
     let after: Vec<Op> = tc.draw(gs::vecs(op()).max_size(8));
@@ -240,30 +240,30 @@ fn a_project_mirrors_its_source(tc: TestCase) {
         tc.event("HEAD names a branch that is gone");
     }
 
-    let project = heiko_vcs_host::ProjectRepo::open_or_import(
+    let checkout = heiko_vcs_host::CheckoutRepo::open_or_import(
         source.dir.to_str().unwrap(),
         home.path().join("p"),
         Identity::default(),
     )
     .unwrap();
     // The branch trunk follows: the one `HEAD` named at the import. An
-    // update leaves it, whatever the checkout has checked out since.
+    // update leaves it, whatever the clone has checked out since.
     let head = source.head_branch();
-    check(&project, &source, head.clone());
+    check(&checkout, &source, head.clone());
 
     // A run works meanwhile, on the trunk as it was.
-    let trunk = project.trunk().unwrap();
-    let vcs = project.add_workspace("run", &trunk).unwrap();
-    let run_dir = project.workspace_dir("run");
+    let trunk = checkout.trunk().unwrap();
+    let vcs = checkout.add_workspace("run", &trunk).unwrap();
+    let run_dir = checkout.workspace_dir("run");
     std::fs::write(run_dir.join("run.txt"), "run\n").unwrap();
     let turn =
         block_on(vcs.commit_all("heiko: run 1 turn 1", run_head())).unwrap();
-    let wc = project.workspace_head("run").unwrap();
+    let wc = checkout.workspace_head("run").unwrap();
 
     for op in &after {
         source.apply(&tc, op);
     }
-    let updated = project.update(UpdateFrom::Checkout(&source.dir)).unwrap();
+    let updated = checkout.update(UpdateFrom::Clone(&source.dir)).unwrap();
     assert_eq!(updated.before, trunk);
     let want = source.trunk(head.clone());
     assert_eq!(updated.after, want);
@@ -272,23 +272,23 @@ fn a_project_mirrors_its_source(tc: TestCase) {
         tc.event("an update moves the trunk");
     }
     if source.head_branch() != head {
-        tc.event("an update from a checkout on another branch");
+        tc.event("an update from a clone on another branch");
     }
-    check(&project, &source, head.clone());
+    check(&checkout, &source, head.clone());
 
     // The run is as it was.
     assert_eq!(
-        project.head(&run_head()).unwrap(),
+        checkout.head(&run_head()).unwrap(),
         Some(turn.commit_id.clone())
     );
-    assert_eq!(project.workspace_head("run").unwrap(), wc);
-    assert_eq!(project.workspaces().unwrap(), ["run"]);
+    assert_eq!(checkout.workspace_head("run").unwrap(), wc);
+    assert_eq!(checkout.workspaces().unwrap(), ["run"]);
     assert_eq!(
-        project.parent_of(&turn.commit_id).unwrap().as_deref(),
+        checkout.parent_of(&turn.commit_id).unwrap().as_deref(),
         (trunk != ROOT).then_some(trunk.as_str())
     );
     assert_eq!(
-        project.file_at(&turn.commit_id, "run.txt").unwrap(),
+        checkout.file_at(&turn.commit_id, "run.txt").unwrap(),
         Some((b"run\n".to_vec(), false))
     );
     assert_eq!(
@@ -301,12 +301,12 @@ fn a_project_mirrors_its_source(tc: TestCase) {
         block_on(vcs.commit_all("heiko: run 1 turn 2", run_head())).unwrap();
     assert!(next.changed);
     assert_eq!(
-        project.parent_of(&next.commit_id).unwrap(),
+        checkout.parent_of(&next.commit_id).unwrap(),
         Some(turn.commit_id)
     );
 
-    // Opening again finds the same project, updated.
-    let again = heiko_vcs_host::ProjectRepo::open_or_import(
+    // Opening again finds the same checkout, updated.
+    let again = heiko_vcs_host::CheckoutRepo::open_or_import(
         "unused",
         home.path().join("p"),
         Identity::default(),

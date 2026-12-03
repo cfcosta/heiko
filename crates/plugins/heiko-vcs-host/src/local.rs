@@ -2,7 +2,7 @@
 //! repository (ADR 0043, `docs/reference/vcs.md`, "Inspecting a
 //! folder"): what heiko found there, or why it refuses the folder and
 //! what to add instead. Setting jj up in it, once found, is
-//! `ProjectRepo::setup_local`'s (`setup`).
+//! `CheckoutRepo::setup_local`'s (`setup`).
 //!
 //! Inspecting only reads, with gix, and with jj-lib for a jj
 //! repository: nothing in the folder changes, not even Git's index,

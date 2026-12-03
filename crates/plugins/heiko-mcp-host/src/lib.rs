@@ -11,8 +11,8 @@
 //!   `list_mcp_resource_templates` and `read_mcp_resource`.
 //! - [`pool`]: connections kept across changes to the servers, for the
 //!   host.
-//! - [`McpHost`]: the plugin's host half: one plugin per repository on
-//!   the host, and what the Servers page asks.
+//! - [`McpHost`]: the plugin's host half: one plugin per repository of
+//!   a project on the host, and what the Servers page asks.
 
 pub mod auth;
 mod client;
@@ -25,7 +25,7 @@ pub mod resources;
 pub mod results;
 pub mod tool;
 
-pub use half::{Host, McpHost, RunServers, apply};
+pub use half::{Host, McpHost, Place, RunServers, apply};
 // The interface half's shapes, by the paths the host half has always
 // used.
 pub use heiko_mcp::NAME;

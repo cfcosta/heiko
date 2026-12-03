@@ -35,7 +35,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     points::{SetupClone, SetupRepo},
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
@@ -51,7 +51,7 @@ struct Resumer;
 impl UiPlugin for Resumer {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -174,27 +174,27 @@ fn host_in(
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
     Host::with_agent(runtime, agent, store, config)
 }
 
-/// A project imported from a new repository with one commit.
-fn project() -> Project {
+/// A checkout imported from a new repository with one commit.
+fn checkout() -> Checkout {
     let checkout = tempfile::tempdir().unwrap().keep();
     git(&checkout, &["init", "--quiet"]);
     git(
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::ProjectRepo::import(
+    heiko_vcs_host::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         tempfile::tempdir().unwrap().keep().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -249,7 +249,7 @@ fn a_job_resumes_reports_reads_live_repositories_and_stops() {
     let host = host.with_repository(
         "later",
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project(),
+            checkout(),
             Identity::default(),
         )),
     );

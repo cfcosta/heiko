@@ -165,21 +165,21 @@ fn merkle_map_reconcile_converges_with_bounded_bandwidth(tc: TestCase) {
 )]
 struct SharedCrdt {
     ui: CausalLwwMap<String, Value>,
-    hidden_repos: AwSet<String>,
+    hidden_projects: AwSet<String>,
     closed: CausalLwwMap<String, bool>,
 }
 
 impl SharedCrdt {
     fn context(&self) -> DotContext {
         let mut ctx = self.ui.context().clone();
-        ctx.join(self.hidden_repos.context());
+        ctx.join(self.hidden_projects.context());
         ctx.join(self.closed.context());
         ctx
     }
 
     fn join(&mut self, other: Self) {
         self.ui.join(other.ui);
-        self.hidden_repos.join(other.hidden_repos);
+        self.hidden_projects.join(other.hidden_projects);
         self.closed.join(other.closed);
     }
 }
@@ -463,9 +463,9 @@ impl OfflineCrdtSyncMachine {
                 }
                 2 => {
                     if bool_val {
-                        self.host_crdt.hidden_repos.insert(key, self.host_id);
+                        self.host_crdt.hidden_projects.insert(key, self.host_id);
                     } else {
-                        self.host_crdt.hidden_repos.remove(&key);
+                        self.host_crdt.hidden_projects.remove(&key);
                     }
                 }
                 _ => {
@@ -489,9 +489,9 @@ impl OfflineCrdtSyncMachine {
                 }
                 2 => {
                     if bool_val {
-                        p.crdt.hidden_repos.insert(key, p.replica_id);
+                        p.crdt.hidden_projects.insert(key, p.replica_id);
                     } else {
-                        p.crdt.hidden_repos.remove(&key);
+                        p.crdt.hidden_projects.remove(&key);
                     }
                 }
                 _ => {

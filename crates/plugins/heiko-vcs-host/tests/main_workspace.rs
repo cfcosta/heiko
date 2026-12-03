@@ -1,15 +1,15 @@
-//! The main chat's workspace (`docs/reference/vcs.md`, "Projects" and
+//! The main chat's workspace (`docs/reference/vcs.md`, "Checkouts" and
 //! "A repository's main chat"; ADR 0043, "Where things live"): it is
 //! `heiko-main`, in `main/`, and jj's `default` workspace is never heiko's.
 //!
-//! - A project made before, whose main chat worked in `default`, is
+//! - A checkout made before, whose main chat worked in `default`, is
 //!   renamed as it opens. The old layout is built for real: by the jj
 //!   CLI's `jj workspace rename default` when it is installed, else by
 //!   the same steps through jj-lib, with work left uncommitted in
 //!   `main/` and staged in Git's index. Opening it keeps the
 //!   working-copy commit, the files, Git's `HEAD` and index and
 //!   `.jj/heiko-moved-onto`, and leaves no `default`; runs then go on as
-//!   in a twin project that never had one (metamorphic).
+//!   in a twin checkout that never had one (metamorphic).
 //! - A rename cut off between its steps is finished by the next open,
 //!   to the same end.
 //! - The jj CLI of jj-lib's version lists `heiko-main` and works in
@@ -41,7 +41,7 @@ use hegel::{
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs_host::{Head, Identity, JjEnv, MAIN_WORKSPACE, ProjectRepo, Vcs};
+use heiko_vcs_host::{Head, Identity, JjEnv, MAIN_WORKSPACE, CheckoutRepo, Vcs};
 use jj_lib::{
     default_backend_factories::{
         default_backend_factories,
@@ -60,7 +60,7 @@ use crate::common::{jj_cli, ops};
 const DEFAULT: &str = "default";
 const PATHS: [&str; 3] = ["a.txt", "c.txt", "dir/b.txt"];
 
-/// A source repository, and the config every project and the jj CLI
+/// A source repository, and the config every checkout and the jj CLI
 /// read here.
 struct World {
     _dir: tempfile::TempDir,
@@ -100,25 +100,25 @@ impl World {
         }
     }
 
-    /// A project imported from the source, at `name`, with its main chat
+    /// A checkout imported from the source, at `name`, with its main chat
     /// caught up with trunk as the host does before its first turn,
     /// which writes `.jj/heiko-moved-onto`.
-    fn import(&self, name: &str) -> ProjectRepo {
-        let project = ProjectRepo::import(
+    fn import(&self, name: &str) -> CheckoutRepo {
+        let checkout = CheckoutRepo::import(
             self.root.join("src").to_str().unwrap(),
             self.root.join(name),
             self.identity.clone(),
         )
         .unwrap();
-        let main = self.vcs(project.main_dir());
-        let trunk = project.trunk().unwrap();
-        block_on_io(main.move_onto(trunk, project.trunk_name().unwrap(), true))
+        let main = self.vcs(checkout.main_dir());
+        let trunk = checkout.trunk().unwrap();
+        block_on_io(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
             .unwrap();
-        project
+        checkout
     }
 
-    fn open(&self, name: &str) -> ProjectRepo {
-        ProjectRepo::open(self.root.join(name), self.identity.clone()).unwrap()
+    fn open(&self, name: &str) -> CheckoutRepo {
+        CheckoutRepo::open(self.root.join(name), self.identity.clone()).unwrap()
     }
 
     fn vcs(&self, dir: &Path) -> Vcs {
@@ -317,7 +317,7 @@ impl Kept {
     }
 }
 
-/// Asserts the project at `name`, opened once, is renamed: `heiko-main`
+/// Asserts the checkout at `name`, opened once, is renamed: `heiko-main`
 /// holds what `default` held, in the view, the store and the working
 /// copy, and `default` is gone; the runs' workspaces are as they were;
 /// what `kept` read is unchanged. `renamed` says whether the view still
@@ -329,13 +329,13 @@ fn assert_renamed(
     before: &BTreeMap<String, String>,
     kept: &Kept,
     renamed: bool,
-) -> ProjectRepo {
+) -> CheckoutRepo {
     let main = world.root.join(name).join("main");
     let mut log = ops::OpLog::open(&main.join(".jj").join("repo"));
     log.new_ops();
-    let project = world.open(name);
-    assert_eq!(project.main_workspace(), MAIN_WORKSPACE);
-    assert_eq!(project.main_dir(), main);
+    let checkout = world.open(name);
+    assert_eq!(checkout.main_workspace(), MAIN_WORKSPACE);
+    assert_eq!(checkout.main_dir(), main);
     let written = log.new_ops();
     assert_eq!(written.len(), usize::from(renamed), "{written:?}");
     for op in &written {
@@ -369,7 +369,7 @@ fn assert_renamed(
     let again = world.open(name);
     assert_eq!(again.main_workspace(), MAIN_WORKSPACE);
     assert!(log.new_ops().is_empty(), "a second open wrote");
-    project
+    checkout
 }
 
 /// Work left in the main chat's checkout: files written, and maybe one
@@ -408,7 +408,7 @@ impl Uncommitted {
     }
 }
 
-/// What a run does once the project opened.
+/// What a run does once the checkout opened.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
 enum Step {
     MainWrite {
@@ -457,19 +457,19 @@ fn step(tc: &TestCase) -> Step {
     }
 }
 
-/// A project and its runs, as one twin drives them.
+/// A checkout and its runs, as one twin drives them.
 struct Twin {
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     main: Vcs,
     /// Each run's name and `Vcs`, until it is forgotten.
     runs: Vec<(String, Option<Vcs>)>,
 }
 
 impl Twin {
-    fn new(world: &World, project: ProjectRepo, runs: usize) -> Self {
-        let main = world.vcs(project.main_dir());
+    fn new(world: &World, checkout: CheckoutRepo, runs: usize) -> Self {
+        let main = world.vcs(checkout.main_dir());
         let mut twin = Self {
-            project,
+            checkout,
             main,
             runs: Vec::new(),
         };
@@ -493,10 +493,10 @@ impl Twin {
 
     /// Takes `step`; says what it came to, for the twins to agree on.
     fn step(&mut self, step: &Step) -> Result<(), String> {
-        let trunk_name = self.project.trunk_name().unwrap();
+        let trunk_name = self.checkout.trunk_name().unwrap();
         let result = match step {
             Step::MainWrite { file, text } => {
-                write(self.project.main_dir(), file, text);
+                write(self.checkout.main_dir(), file, text);
                 Ok(())
             }
             Step::MainCommit => {
@@ -505,8 +505,8 @@ impl Twin {
             }
             Step::AddRun => {
                 let name = format!("r{}", self.runs.len());
-                let trunk = self.project.trunk().unwrap();
-                let vcs = self.project.add_workspace(&name, &trunk).unwrap();
+                let trunk = self.checkout.trunk().unwrap();
+                let vcs = self.checkout.add_workspace(&name, &trunk).unwrap();
                 self.runs.push((name, Some(vcs)));
                 Ok(())
             }
@@ -527,7 +527,7 @@ impl Twin {
             Step::Land { run } => match self.run(*run) {
                 Some((name, _)) => {
                     let head = Head::Run(RunId((*name).into()));
-                    match self.project.head(&head).unwrap() {
+                    match self.checkout.head(&head).unwrap() {
                         Some(head) => {
                             block_on_io(self.main.land(head, trunk_name, true))
                                 .map(drop)
@@ -541,7 +541,7 @@ impl Twin {
                 if let Some((name, vcs)) = self.runs.get_mut(*run)
                     && vcs.take().is_some()
                 {
-                    self.project.forget_workspace(name).unwrap();
+                    self.checkout.forget_workspace(name).unwrap();
                 }
                 Ok(())
             }
@@ -553,24 +553,24 @@ impl Twin {
     /// workspaces, and the files in each one and in `main/`. Git's
     /// `HEAD` in `main/` follows the main chat's `@`.
     fn seen(&self) -> Seen {
-        let project = &self.project;
-        let trunk = project.trunk().unwrap();
-        let wc = project
-            .workspace_head(project.main_workspace())
+        let checkout = &self.checkout;
+        let trunk = checkout.trunk().unwrap();
+        let wc = checkout
+            .workspace_head(checkout.main_workspace())
             .unwrap()
             .unwrap();
-        let parent = project.parent_of(&wc).unwrap().unwrap();
+        let parent = checkout.parent_of(&wc).unwrap().unwrap();
         assert_eq!(
-            git(project.main_dir(), &["rev-parse", "HEAD"]),
+            git(checkout.main_dir(), &["rev-parse", "HEAD"]),
             parent,
             "Git's HEAD follows the main chat"
         );
-        let dirs = std::iter::once(project.main_dir().to_owned())
+        let dirs = std::iter::once(checkout.main_dir().to_owned())
             .chain(
                 self.runs
                     .iter()
                     .filter(|(_, vcs)| vcs.is_some())
-                    .map(|(name, _)| project.workspace_dir(name)),
+                    .map(|(name, _)| checkout.workspace_dir(name)),
             )
             .map(|dir| {
                 files(&dir)
@@ -580,13 +580,13 @@ impl Twin {
             })
             .collect();
         (
-            project
+            checkout
                 .files_under(&trunk, "")
                 .unwrap()
                 .into_iter()
                 .map(|(path, content)| (path, unlabelled(&content)))
                 .collect(),
-            project.workspaces().unwrap(),
+            checkout.workspaces().unwrap(),
             dirs,
         )
     }
@@ -598,14 +598,14 @@ type Files = BTreeMap<String, Vec<u8>>;
 /// each run's.
 type Seen = (Vec<(String, Vec<u8>)>, Vec<String>, Vec<Files>);
 
-/// An old project, whose main chat worked in jj's `default` workspace,
+/// An old checkout, whose main chat worked in jj's `default` workspace,
 /// opens renamed, keeping what `main/` held, and goes on as a twin that
 /// never had a `default` does.
 #[hegel::test(
     test_cases = 20,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
 )]
-fn an_old_project_opens_renamed_and_goes_on_as_a_new_one(tc: TestCase) {
+fn an_old_checkout_opens_renamed_and_goes_on_as_a_new_one(tc: TestCase) {
     let jj = jj_cli::matching_jj();
     let by_cli = jj.is_some() && tc.draw(gs::booleans());
     let runs: usize = tc.draw(gs::integers().max_value(2));
@@ -617,7 +617,7 @@ fn an_old_project_opens_renamed_and_goes_on_as_a_new_one(tc: TestCase) {
     let main = old.main_dir().to_owned();
     drop(Twin::new(&world, old, runs));
     let mut new = Twin::new(&world, new, runs);
-    // The old layout, as a project made before had it.
+    // The old layout, as a checkout made before had it.
     match &jj {
         Some(jj) if by_cli => {
             world.jj(jj, &main, &["workspace", "rename", DEFAULT]);
@@ -630,7 +630,7 @@ fn an_old_project_opens_renamed_and_goes_on_as_a_new_one(tc: TestCase) {
     );
     assert_eq!(world.named(&main), DEFAULT);
     work.apply(&main);
-    work.apply(new.project.main_dir());
+    work.apply(new.checkout.main_dir());
     let kept = Kept::read(&main, before[DEFAULT].clone());
 
     let old = assert_renamed(&world, "old", &before, &kept, true);
@@ -644,7 +644,7 @@ fn an_old_project_opens_renamed_and_goes_on_as_a_new_one(tc: TestCase) {
                 (name.clone(), Some(vcs))
             })
             .collect(),
-        project: old,
+        checkout: old,
     };
     assert_eq!(old.seen(), new.seen());
     for step in &steps {
@@ -694,9 +694,9 @@ fn a_rename_cut_off_is_finished_by_the_next_open(tc: TestCase) {
     let work = tc.draw(uncommitted());
     let cut: u8 = tc.draw(gs::integers().max_value(3));
     let world = World::new();
-    let project = world.import("p");
-    let main = project.main_dir().to_owned();
-    drop(Twin::new(&world, project, runs));
+    let checkout = world.import("p");
+    let main = checkout.main_dir().to_owned();
+    drop(Twin::new(&world, checkout, runs));
     world.rename_by_hand(&main, MAIN_WORKSPACE, DEFAULT, 3);
     let before = world.view(&main);
     work.apply(&main);
@@ -704,12 +704,12 @@ fn a_rename_cut_off_is_finished_by_the_next_open(tc: TestCase) {
     // Cut off: the store renamed, then the view too, then all.
     world.rename_by_hand(&main, DEFAULT, MAIN_WORKSPACE, cut);
     let renamed = cut < 2;
-    let project = assert_renamed(&world, "p", &before, &kept, renamed);
+    let checkout = assert_renamed(&world, "p", &before, &kept, renamed);
     // Runs go on.
     let mut twin = Twin {
-        main: world.vcs(project.main_dir()),
+        main: world.vcs(checkout.main_dir()),
         runs: Vec::new(),
-        project,
+        checkout,
     };
     for step in [
         Step::MainCommit,
@@ -728,11 +728,11 @@ fn a_rename_cut_off_is_finished_by_the_next_open(tc: TestCase) {
     tc.event_value("cut", f64::from(cut));
 }
 
-/// A project with runs `r<n>` that heiko made and workspaces `p<n>` that
+/// A checkout with runs `r<n>` that heiko made and workspaces `p<n>` that
 /// the person added with the jj CLI.
 struct Shared {
     world: World,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     runs: BTreeSet<String>,
     persons: BTreeMap<String, PathBuf>,
     /// How many workspaces were added: the next one's number.
@@ -742,21 +742,21 @@ struct Shared {
 /// Where the person puts a workspace of theirs.
 #[derive(Debug, Clone, Copy, hegel::PrettyPrintable)]
 enum Place {
-    /// Beside `main/`, in the project's directory.
+    /// Beside `main/`, in the checkout's directory.
     Beside,
     /// In heiko's runs directory, under a name of the directory's own.
     InRuns,
-    /// Outside the project.
+    /// Outside the checkout.
     Outside,
 }
 
 impl Shared {
     fn new() -> Self {
         let world = World::new();
-        let project = world.import("p");
+        let checkout = world.import("p");
         Self {
             world,
-            project,
+            checkout,
             runs: BTreeSet::new(),
             persons: BTreeMap::new(),
             made: 0,
@@ -766,8 +766,8 @@ impl Shared {
     fn add_run(&mut self) -> String {
         let name = format!("r{}", self.made);
         self.made += 1;
-        let trunk = self.project.trunk().unwrap();
-        self.project.add_workspace(&name, &trunk).unwrap();
+        let trunk = self.checkout.trunk().unwrap();
+        self.checkout.add_workspace(&name, &trunk).unwrap();
         self.runs.insert(name.clone());
         name
     }
@@ -796,7 +796,7 @@ impl Shared {
         };
         self.world.jj(
             jj,
-            self.project.main_dir(),
+            self.checkout.main_dir(),
             &[
                 "workspace",
                 "add",
@@ -819,16 +819,16 @@ impl Shared {
             .collect()
     }
 
-    /// The project holds what the model says: its view names the main
+    /// The checkout holds what the model says: its view names the main
     /// chat's workspace, the runs' and the person's; `workspaces` lists
     /// the runs'; every directory of theirs is there.
     fn check(&self, what: &str) {
-        let main = self.project.main_dir();
+        let main = self.checkout.main_dir();
         let view: BTreeSet<String> =
             self.world.view(main).into_keys().collect();
         assert_eq!(view, self.names(), "{what}: the view");
         assert_eq!(
-            self.project.workspaces().unwrap(),
+            self.checkout.workspaces().unwrap(),
             self.runs.iter().cloned().collect::<Vec<_>>(),
             "{what}: the runs' workspaces"
         );
@@ -837,7 +837,7 @@ impl Shared {
         }
         for name in &self.runs {
             assert!(
-                self.project.workspace_dir(name).join(".jj").is_dir(),
+                self.checkout.workspace_dir(name).join(".jj").is_dir(),
                 "{what}: {name}'s directory"
             );
         }
@@ -893,8 +893,8 @@ fn heiko_forgets_a_run_as_jj_workspace_remove_does(tc: TestCase) {
     let [by_heiko, by_remove, by_forget] = &worlds[..] else {
         unreachable!()
     };
-    by_heiko.project.forget_workspace(&gone).unwrap();
-    let main = |shared: &Shared| shared.project.main_dir().to_owned();
+    by_heiko.checkout.forget_workspace(&gone).unwrap();
+    let main = |shared: &Shared| shared.checkout.main_dir().to_owned();
     by_heiko
         .world
         .jj(&jj, &main(by_remove), &["workspace", "remove", &gone]);
@@ -932,11 +932,11 @@ fn heiko_forgets_a_run_as_jj_workspace_remove_does(tc: TestCase) {
     assert_eq!(listed[0], listed[2]);
     assert!(!listed[0].lines().any(|name| name == gone));
     for shared in &worlds[..2] {
-        assert!(!shared.project.workspace_dir(&gone).exists());
+        assert!(!shared.checkout.workspace_dir(&gone).exists());
     }
 }
 
-/// One step of the person's and heiko's in a shared project.
+/// One step of the person's and heiko's in a shared checkout.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
 enum Turn {
     Run,
@@ -994,7 +994,7 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
             }
             Turn::Sweep(standings) => {
                 let main =
-                    Keep::Workspace(shared.project.main_workspace().into());
+                    Keep::Workspace(shared.checkout.main_workspace().into());
                 let owners: Vec<Owner> = shared
                     .runs
                     .iter()
@@ -1014,8 +1014,8 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
                         })
                     })
                     .collect();
-                let sweep = shared.project.plan_sweep(&owners).unwrap();
-                shared.project.sweep(&sweep).unwrap();
+                let sweep = shared.checkout.plan_sweep(&owners).unwrap();
+                shared.checkout.sweep(&sweep).unwrap();
                 shared.runs.retain(|run| {
                     owners.iter().any(|owner| {
                         owner.run == *run && owner.standing == Standing::Kept
@@ -1025,7 +1025,7 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
             Turn::Forget(at) => {
                 let names: Vec<String> = shared.names().into_iter().collect();
                 let name = &names[at % names.len()];
-                shared.project.forget_workspace(name).unwrap();
+                shared.checkout.forget_workspace(name).unwrap();
                 shared.runs.remove(name);
             }
         }

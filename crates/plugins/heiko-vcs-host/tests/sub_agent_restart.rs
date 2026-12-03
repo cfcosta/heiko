@@ -12,7 +12,7 @@ use common::{
     coder_in,
     heard_sub_agents,
     notes,
-    project_with,
+    checkout_with,
     ready_child,
 };
 use heiko_sub_agents::{ChildModel, Ending, Spawn};
@@ -29,18 +29,18 @@ use crate::common;
 #[test]
 fn a_sub_agent_starts_on_its_caller_after_a_restart() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     // An earlier process's sub-agent of `parent`, cut off with a commit
     // of its own.
-    let stale = project
-        .add_workspace("parent-sub-0", &project.trunk().unwrap())
+    let stale = checkout
+        .add_workspace("parent-sub-0", &checkout.trunk().unwrap())
         .unwrap();
     std::fs::write(
-        project.workspace_dir("parent-sub-0").join("stale.txt"),
+        checkout.workspace_dir("parent-sub-0").join("stale.txt"),
         "stale\n",
     )
     .unwrap();
@@ -60,7 +60,7 @@ fn a_sub_agent_starts_on_its_caller_after_a_restart() {
             })
             .turn(|t| t.tool_call("spawn", json!({ "task": "child" })))
             .turn(|t| t.text("done"));
-        let parent = caller_in(&project, "parent");
+        let parent = caller_in(&checkout, "parent");
         let named = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = named.clone();
         let (agents, mut ends) = heard_sub_agents();
@@ -94,7 +94,7 @@ fn a_sub_agent_starts_on_its_caller_after_a_restart() {
         assert_ne!(named[0], "parent-sub-0");
         let (_, ending) = ends.recv().await.unwrap();
         assert!(matches!(ending, Ending::Done { .. }), "{ending:?}");
-        let child = project.workspace_dir(&named[0]);
+        let child = checkout.workspace_dir(&named[0]);
         for file in ["parent.txt", "child.txt"] {
             assert!(child.join(file).exists(), "{file}");
         }

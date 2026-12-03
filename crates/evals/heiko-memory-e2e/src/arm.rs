@@ -173,7 +173,12 @@ async fn luau(
         active,
         json!({
             "kind": "main",
-            "repo": repo.display().to_string(),
+            "project": "repo",
+            "repos": [{
+                "id": "repo",
+                "name": "repo",
+                "path": repo.display().to_string(),
+            }],
             "model": model,
         }),
         None,
@@ -256,7 +261,11 @@ pub async fn mark_changed(dir: &Path, paths: &[&str]) -> Result<(), E2eError> {
         .with_data(dir.join("data"));
     let now = heiko_luau_plugins_host::agent::now();
     let context = Context {
-        run: json!({ "kind": "main" }),
+        run: json!({
+            "kind": "main",
+            "project": "repo",
+            "repos": [{ "id": "repo", "name": "repo", "path": "" }],
+        }),
         now: now.clone(),
         settings: active.settings.clone(),
         // The turn began now: every note there is was written before it.

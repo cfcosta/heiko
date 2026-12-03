@@ -5,10 +5,12 @@
 -- that notes are about; and a pass at the end of a run that keeps what
 -- it taught, on by default.
 --
--- A run works with its repository's scope and the user's: ids from the
--- user's scope read `user:<id>`. Notes are files, in the plugin's own
--- folders: `heiko-memory/` in heiko's folder for the repository, and in
--- heiko's data folder for the user's.
+-- Notes are per repository: files in the plugin's own folders,
+-- `heiko-memory/` in heiko's folder for each repository, and in heiko's
+-- data folder for the user's. A project's notes are those of all its
+-- repositories and the user's. A run reads them all and writes a new
+-- note to its home repository: a bare id is the home's, `@<name>:<id>`
+-- another repository's of the project, and `user:<id>` the user's.
 --
 -- What interfaces draw is in the model: `recalled`, the notes the
 -- run's task found as it started; `log`, each `{ kind = "recalled" |
@@ -56,26 +58,36 @@ local function log(model, entry)
 	table.insert(model.log, entry)
 end
 
--- `id` without any `user:` before it.
-local function bare(id)
-	while string.sub(id, 1, #USER) == USER do
-		id = string.sub(id, #USER + 1)
-	end
-	return id
-end
-
--- The scope an id names, and the id within it.
+-- The scope an id names, the id within it, and what ids of that scope
+-- start with.
 local function resolve(scopes, id)
 	if string.sub(id, 1, #USER) == USER then
 		if scopes.user == nil then
 			error("there is no user scope; drop the " .. USER .. " prefix", 0)
 		end
-		return scopes.user, string.sub(id, #USER + 1)
+		return scopes.user, string.sub(id, #USER + 1), USER
 	end
-	if scopes.repository == nil then
-		error("there is no repository scope: this run is in no repository", 0)
+	local entry, inner = memory.locate(scopes, id)
+	if entry == nil then
+		error(inner, 0)
 	end
-	return scopes.repository, id
+	return entry.scope, inner, entry.prefix
+end
+
+-- `id` without what says where its note is: links and updates name a
+-- note of the same scope.
+local function bare(scopes, id)
+	while string.sub(id, 1, #USER) == USER do
+		id = string.sub(id, #USER + 1)
+	end
+	if string.sub(id, 1, 1) == "@" then
+		local entry, inner = memory.locate(scopes, id)
+		if entry == nil then
+			error(inner, 0)
+		end
+		return inner
+	end
+	return id
 end
 
 local function need_string(args, key)
@@ -139,14 +151,25 @@ local function write_call(args, env, request)
 		end
 	end
 	local scope_name = args.scope
-	if scope_name == nil or scope_name == "repository" or scope_name == "repo" then
+	if scope_name == nil then
 		scope_name = "repository"
-	elseif scope_name ~= "user" then
+	elseif scope_name ~= "repository" and scope_name ~= "user" then
 		error(string.format("%q is not a scope: repository or user", tostring(scope_name)), 0)
 	end
-	local scopes = memory.scopes()
-	if scopes[scope_name] == nil then
-		error("there is no " .. scope_name .. " scope", 0)
+	local scopes = memory.scopes(env)
+	-- A new note goes to the run's home repository; one that updates or
+	-- supersedes a note of another repository of the project stays with
+	-- it.
+	local scope, prefix = scopes.user, USER
+	if scope_name == "repository" then
+		local at = args.id or args.supersedes
+		local entry, why = memory.locate(scopes, at and string.sub(at, 1, 1) == "@" and at or "")
+		if entry == nil then
+			error(why, 0)
+		end
+		scope, prefix = entry.scope, entry.prefix
+	elseif scope == nil then
+		error("there is no user scope", 0)
 	end
 	local draft = {
 		type = kind,
@@ -155,15 +178,14 @@ local function write_call(args, env, request)
 		body = need_string(args, "body"),
 		tags = args.tags or {},
 		links = links,
-		id = args.id and bare(args.id) or nil,
-		supersedes = args.supersedes and bare(args.supersedes) or nil,
+		id = args.id and bare(scopes, args.id) or nil,
+		supersedes = args.supersedes and bare(scopes, args.supersedes) or nil,
 		source = source,
 	}
-	local written, why = memory.write(scopes, scope_name, draft, now_ms(env))
+	local written, why = scope:write(draft, now_ms(env))
 	if written == nil then
 		error(why, 0)
 	end
-	local prefix = scope_name == "user" and USER or ""
 	-- A note a secret was taken out of shows neither its title nor its
 	-- body in the chat.
 	local clean = written.redacted == 0
@@ -178,10 +200,10 @@ local function write_call(args, env, request)
 		}
 end
 
-local function search_call(args, _env)
+local function search_call(args, env)
 	local query = need_string(args, "query")
 	local limit = math.clamp(math.floor(tonumber(args.limit) or 8), 1, 20)
-	local hits = memory.search(memory.scopes(), query, limit)
+	local hits = memory.search(memory.scopes(env), query, limit)
 	local ids, titles = {}, {}
 	for _, hit in ipairs(hits) do
 		table.insert(ids, hit.id)
@@ -193,20 +215,19 @@ local function search_call(args, _env)
 	return render.render_hits(hits), { ids = ids, titles = titles }
 end
 
-local function read_call(args, _env)
+local function read_call(args, env)
 	local id = need_string(args, "id")
-	local scope, inner = resolve(memory.scopes(), id)
+	local scope, inner, prefix = resolve(memory.scopes(env), id)
 	local reading = scope:read(inner)
 	if reading == nil then
 		error("no note is called " .. require("store").quoted(id), 0)
 	end
-	local prefix = string.sub(id, 1, #USER) == USER and USER or ""
 	local text = render.render_reading(reading, prefix)
 	return text, { id = id, text = text }
 end
 
 local function attempt_call(args, env)
-	local scope, id = resolve(memory.scopes(), need_string(args, "id"))
+	local scope, id, prefix = resolve(memory.scopes(env), need_string(args, "id"))
 	local settles = args.settles ~= nil and math.floor(tonumber(args.settles) or 0) or nil
 	local what = args.what
 	if settles == nil then
@@ -224,7 +245,6 @@ local function attempt_call(args, env)
 	if number == nil then
 		error(why, 0)
 	end
-	local prefix = string.sub(args.id, 1, #USER) == USER and USER or ""
 	local verb = settles and "Settled" or "Recorded"
 	return verb .. " attempt " .. number .. " on `" .. prefix .. id .. "`: " .. outcome .. ".",
 		{ id = prefix .. id, attempt = number, outcome = outcome, what = what, evidence = args.evidence }
@@ -235,8 +255,12 @@ local function link_call(args, env)
 	if not note.is_link(kind) then
 		error(string.format("%q is not a link type", kind), 0)
 	end
-	local scope, from = resolve(memory.scopes(), need_string(args, "from"))
-	local to = bare(need_string(args, "to"))
+	local scopes = memory.scopes(env)
+	local scope, from = resolve(scopes, need_string(args, "from"))
+	local to = need_string(args, "to")
+	if kind ~= "about" then
+		to = bare(scopes, to)
+	end
 	local ok, why = scope:link(from, to, kind, args.why, now_ms(env))
 	if not ok then
 		error(why, 0)
@@ -370,21 +394,23 @@ local function distill(model, env, messages, prompt, by)
 	end
 end
 
--- Marks the notes about `paths`, last written by `written_by`, in both
--- scopes.
+-- Marks the notes about `paths`, last written by `written_by`, in the
+-- run's home repository and the user's scope: a path is a file of the
+-- repository the run works in, so another repository's notes about a
+-- file of the same name stay as they are.
 local function mark_stale(model, env, paths, why, written_by)
-	local scopes = memory.scopes()
+	local scopes = memory.scopes(env)
 	local marked = {}
 	local now = now_ms(env)
-	for _, name in ipairs({ "repository", "user" }) do
-		local scope = scopes[name]
+	for _, each in ipairs({ { scopes.home, "" }, { scopes.user, USER } }) do
+		local scope, prefix = each[1], each[2]
 		if scope then
 			local ids, err = scope:mark_stale(paths, why, written_by, now)
 			if ids == nil then
 				log(model, { kind = "error", message = err })
 			else
 				for _, id in ipairs(ids) do
-					table.insert(marked, name == "user" and USER .. id or id)
+					table.insert(marked, prefix .. id)
 				end
 			end
 		end
@@ -470,6 +496,25 @@ local function notebook(scope, env)
 	return scope and ui_notes.notebook(scope.notes, now_ms(env)) or {}
 end
 
+-- A project's notebook: the notes of all its repositories, as its page
+-- lists them.
+local function project_book(scopes, env)
+	return ui_notes.project_book(scopes.repositories, now_ms(env))
+end
+
+-- The banners of the repositories of the hook's project that the tools
+-- know, in the project's order: `{ repository, banner }` each.
+local function banners_of(env, imports)
+	local out = {}
+	for _, name in ipairs(memory.repositories(env)) do
+		local banner = (imports.banners or {})[name]
+		if banner then
+			table.insert(out, { repository = name, banner = banner })
+		end
+	end
+	return out
+end
+
 local plugin = heiko.plugin({
 	uses = {
 		files = { { memory.REPOSITORY, write = true }, { memory.DATA, write = true }, CLAUDE, CODEX },
@@ -496,7 +541,7 @@ local plugin = heiko.plugin({
 	tools = {
 		memory_write = {
 			kind = "change",
-			description = "Save one durable, non-obvious idea to long-term memory for later runs on this repository: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
+			description = "Save one durable, non-obvious idea to long-term memory for later runs on this project: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -511,7 +556,7 @@ local plugin = heiko.plugin({
 					links = { type = "array", items = LINK_SCHEMA },
 					id = { type = "string", description = "Update this note (its id) instead of writing a new one" },
 					supersedes = { type = "string", description = "Write a new note that replaces this one (its id); the old stays" },
-					scope = { type = "string", description = "repository (default) or user, for preferences across projects" },
+					scope = { type = "string", description = "repository (default: the repository this run works in) or user, for preferences across projects" },
 				},
 				required = { "type", "title", "description", "body" },
 			},
@@ -521,7 +566,7 @@ local plugin = heiko.plugin({
 		},
 		memory_search = {
 			kind = "search",
-			description = "Search long-term memory: notes kept from earlier runs on this repository and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
+			description = "Search long-term memory: notes kept from earlier runs on this project's repositories and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. An id that starts with @<repository>: is a note of another repository of the project; user: is the user's. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -587,16 +632,16 @@ local plugin = heiko.plugin({
 	-- has them already: each message of a chat is a run.
 	start = function(plan, state, env)
 		-- The notes first: what comes after reads the model as it is then.
-		local scopes = memory.scopes()
+		local scopes = memory.scopes(env)
 		state.effort = plan.effort
 		state.model = plan.model
 		-- Set by the run's first request.
 		state.own_from = nil
 		state.turn_since = now_ms(env)
 		state.recalled = nil
-		-- How many notes the repository has, for its line in the run's
+		-- How many notes the project has, for its line in the run's
 		-- plugin list.
-		state.notes = #notebook(scopes.repository, env)
+		state.notes = #project_book(scopes, env)
 		local function index_of(scope)
 			local n = scope and scope:index_note()
 			return n and n.body or nil
@@ -615,7 +660,15 @@ local plugin = heiko.plugin({
 				table.insert(hits, hit)
 			end
 		end
-		local index = render.index_context(index_of(scopes.repository), index_of(scopes.user))
+		-- Each other repository's index too, under its name.
+		local others = {}
+		for _, entry in ipairs(scopes.repositories) do
+			local body = entry.prefix ~= "" and index_of(entry.scope)
+			if body then
+				table.insert(others, { name = entry.name, body = body })
+			end
+		end
+		local index = render.index_context(index_of(scopes.home), index_of(scopes.user), others)
 		if given.index == index then
 			index = nil
 		end
@@ -718,22 +771,24 @@ local plugin = heiko.plugin({
 		local status = ui_notes.status(state.notes)
 		return {
 			status = status and ui.status(status) or nil,
-			notes = ui_notes.marks(state.log, env.run and env.run.repo),
+			notes = ui_notes.marks(state.log, env.project and env.project.id, function(id)
+				return memory.page_id(id, env)
+			end),
 		}
 	end,
 
-	-- The person's notes, across repositories, in the sidebar; each
-	-- repository's under it, in its menu, and on ctrl-2 there.
+	-- The person's notes, across projects, in the sidebar; each
+	-- project's under it, in its menu, and on ctrl-2 there.
 	nav = { label = "Your notes", icon = "memory", page = "notes" },
-	repo_nav = { label = "Memory", page = "notes", icon = "memory" },
-	repo_menu = { label = "Memory", page = "notes", icon = "memory" },
+	project_nav = { label = "Memory", page = "notes", icon = "memory" },
+	project_menu = { label = "Memory", page = "notes", icon = "memory" },
 	keys = { ["ctrl-2"] = "notes" },
 	drafts = { ui_notes.SEARCH, ui_import.SEARCH },
 
 	-- What it keeps of the app: the person's notes and what imports found
 	-- and propose (ADR 0044).
 	app = function(_, _model, env)
-		local scopes = memory.scopes()
+		local scopes = memory.scopes(env)
 		local book = notebook(scopes.user, env)
 		local imports = import.imports(env_of(env))
 		return {
@@ -763,32 +818,33 @@ local plugin = heiko.plugin({
 		return ui_import.setup(app.imports, picked, ui_import.choice(app.choice))
 	end,
 
-	-- What the sidebar's entry and the page of a repository say.
-	repo_data = function(_, _model, env)
-		local book = notebook(memory.scopes().repository, env)
-		local imports = import.imports(env_of(env))
+	-- What the sidebar's entry and the page of a project say: its notes,
+	-- and what the tools know of its repositories.
+	project_data = function(_, _model, env)
+		local book = project_book(memory.scopes(env), env)
+		local banners = banners_of(env, import.imports(env_of(env)))
 		return {
 			nav = { detail = heiko.count.plural(#book, "note") },
 			notes = #book,
 			edited = book[1] and book[1].edited or nil,
-			banner = (imports.banners or {})[env.run.repo],
+			banners = #banners > 0 and banners or nil,
 		}
 	end,
 
 	pages = {
-		-- A repository's notes, or with no repository, the person's.
+		-- A project's notes, those of all its repositories, or with no
+		-- project, the person's.
 		notes = function(params, _model, env)
-			local scopes = memory.scopes()
+			local scopes = memory.scopes(env)
 			local imports = import.imports(env_of(env))
-			if params.repo == nil then
+			if params.project == nil then
 				return ui_notes.page(notebook(scopes.user, env), params, { ui_notes.yours() }, ui_import.import_button(imports))
 			end
 			local top = {}
-			local banner = ui_import.banner(params.repo, imports)
-			if banner then
-				table.insert(top, banner)
+			for _, known in ipairs(banners_of(env, imports)) do
+				table.insert(top, ui_import.banner(known.repository, imports))
 			end
-			return ui_notes.page(notebook(scopes.repository, env), params, top, ui_import.import_button(imports))
+			return ui_notes.page(project_book(scopes, env), params, top, ui_import.import_button(imports))
 		end,
 		-- What imports propose, to keep or drop.
 		import = function(params, _model, env)

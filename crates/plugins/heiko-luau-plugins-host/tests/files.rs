@@ -196,7 +196,7 @@ fn a_blob_is_read_back_whole() {
 }
 
 #[test]
-fn a_repositorys_blobs_are_a_folder_of_their_own() {
+fn a_projects_blobs_are_a_folder_of_their_own() {
     let root = Path::new("/blobs");
     assert_eq!(
         blobs_dir(root, "heiko-canvas", "owner/repo"),

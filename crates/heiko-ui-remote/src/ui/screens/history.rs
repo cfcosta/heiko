@@ -1,4 +1,4 @@
-//! Every stored run, in every repository, filterable, with a query box
+//! Every stored run, in every project, filterable, with a query box
 //! for the store.
 
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, rems};
@@ -43,11 +43,12 @@ pub fn render(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let filter = ws.history_filter.read(cx).text().to_lowercase();
-    let only = ws.history_repo.clone();
+    let only = ws.history_project.clone();
     let matches = |run: &RunView| {
-        only.as_deref().is_none_or(|repo| ws.repo_of(run) == repo)
+        let project = ws.catalog.project_name(ws.project_of(run));
+        only.as_ref().is_none_or(|only| ws.project_of(run) == only)
             && (filter.is_empty()
-                || [&run.title, &run.agent, &run.model, &run.repo]
+                || [&*run.title, &*run.agent, &*run.model, project, ws.repo_of(run)]
                     .iter()
                     .any(|field| field.to_lowercase().contains(&filter))
                 || status_look(&run.status, t)
@@ -165,9 +166,22 @@ pub fn render(
                 _ => days.push((label, vec![(run, *nested)])),
             }
         }
-        let names: Vec<Option<String>> = std::iter::once(None)
-            .chain(ws.catalog.listed().map(|repo| Some(repo.name.clone())))
-            .collect();
+        // Every project that has a run, hidden ones too: History is
+        // where a hidden project's runs still are.
+        let names: Vec<Option<heiko_ui_plugin::ProjectId>> =
+            std::iter::once(None)
+                .chain(
+                    ws.catalog
+                        .projects
+                        .iter()
+                        .filter(|project| {
+                            ws.catalog.project_kind(&project.id).is_none()
+                                && (!project.hidden
+                                    || ws.runs_of(&project.id).next().is_some())
+                        })
+                        .map(|project| Some(project.id.clone())),
+                )
+                .collect();
         let mut filters = div()
             .flex()
             .flex_wrap()
@@ -178,7 +192,7 @@ pub fn render(
             .border_b_1()
             .border_color(t.slate);
         for name in names {
-            filters = filters.child(repo_word(ws, name, t, cx));
+            filters = filters.child(project_word(ws, name, t, cx));
         }
         let mut list = div()
             .flex()
@@ -270,27 +284,25 @@ pub fn render(
         .into_any_element()
 }
 
-/// A word that shows one repository's runs, or all of them: underlined
-/// as a thing to choose, in the repository's color, with how many it
-/// has. The one chosen is bright over a blue line.
-fn repo_word(
+/// A word that shows one project's runs, or all of them: underlined as
+/// a thing to choose, in the project's color, with how many it has. The
+/// one chosen is bright over a blue line. A hidden project has a word
+/// too: History is where its runs still are.
+fn project_word(
     ws: &Workspace,
-    repo: Option<String>,
+    project: Option<heiko_ui_plugin::ProjectId>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let on = ws.history_repo == repo;
-    let count = ws
-        .runs
-        .iter()
-        .filter(|run| {
-            repo.as_deref().is_none_or(|repo| ws.repo_of(run) == repo)
-        })
-        .count();
-    let ink = repo.as_deref().map_or(t.text, |repo| t.mark(repo));
-    let label = repo.clone().unwrap_or_else(|| "All repositories".into());
+    let on = ws.history_project == project;
+    let count = ws.history_runs(project.as_ref()).count();
+    let name = project
+        .as_ref()
+        .map(|id| ws.catalog.project_name(id).to_owned());
+    let ink = name.as_deref().map_or(t.text, |name| t.mark(name));
+    let label = name.unwrap_or_else(|| "All projects".into());
     div()
-        .id(SharedString::from(format!("history-repo-{label}")))
+        .id(SharedString::from(format!("history-project-{label}")))
         .flex()
         .items_baseline()
         .gap(sp(1.5))
@@ -306,7 +318,7 @@ fn repo_word(
         )
         .child(mono(count.to_string(), Type::CAPTION, t.dim))
         .on_click(cx.listener(move |ws, _, _, cx| {
-            ws.history_repo = repo.clone();
+            ws.history_project = project.clone();
             cx.notify();
         }))
 }
@@ -380,7 +392,7 @@ fn history_row(
                 .min_w(rems(0.))
                 .truncate()
                 .text_color(t.text_soft)
-                .child(super::repo::task(run)),
+                .child(super::repositories::task(run)),
         )
         .child(
             div()

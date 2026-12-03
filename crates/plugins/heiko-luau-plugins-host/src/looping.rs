@@ -15,9 +15,11 @@
 //!   `{ failure = { message, class } }` (`retryable`, `context_overflow`
 //!   or `fatal`) or `{ stop = "length" }`; `name`: the run's model, `m`
 //!   unless given.
-//! - `settings`: over the plugin's defaults; `kind` and `repo` of the
-//!   run; `reasoning` (`"high"` …), `clock` (the time every message is
-//!   stamped with) and `retry = { max_attempts }` of the agent.
+//! - `settings`: over the plugin's defaults; `kind` and `project` of the
+//!   run (its project's id, `test` unless given; it works in the one
+//!   repository `test`, whose path is the workspace); `reasoning`
+//!   (`"high"` …), `clock` (the time every message is stamped with) and
+//!   `retry = { max_attempts }` of the agent.
 //! - `plugins`: others of heiko's own after this one, each
 //!   `{ name, settings }`.
 //! - `files`: the workspace, a path to its text, `{ base64 }` or
@@ -33,7 +35,7 @@
 //!   of it (the object there whose `id` is the question's), then `predicate`,
 //!   `choice` (with `probabilities`) or `score`.
 //! - `data` and `repository`: what heiko's data folder and its folder for
-//!   the run's repository hold as the run starts (`uses.files`' `data`
+//!   the run's home repository hold as the run starts (`uses.files`' `data`
 //!   and `repository`), written as `files` is; `commits`: the commit a
 //!   turn leaves, `{ turn, change, paths }` each, which `turn_end` is
 //!   given (ADR 0050, gap L).
@@ -139,7 +141,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         counted: Counted::new(llm.clone()),
         llm,
         decide: spec.get("decide").map(Rules::new).transpose()?,
-        repo: spec["repo"].as_str().unwrap_or("test").to_owned(),
+        project: spec["project"].as_str().unwrap_or("test").to_owned(),
         spec: spec.clone(),
     };
     let ran = tokio::spawn(async move {
@@ -171,9 +173,9 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         }
     };
     came["workspace"] = written;
-    let repo = came["repo"].as_str().unwrap_or("test").to_owned();
+    let project = came["project"].as_str().unwrap_or("test").to_owned();
     let blobs =
-        crate::files::blobs_dir(&dir.path().join("blobs"), &name, &repo);
+        crate::files::blobs_dir(&dir.path().join("blobs"), &name, &project);
     came["blobs"] = read_back(&blobs, &came["state"]).await;
     let data_dir = dir.path().join("data");
     let repo_dir = dir.path().join("repository");
@@ -198,7 +200,8 @@ struct Looped {
     /// `llm`, counting the responses going on at once.
     counted: Counted,
     decide: Option<Rules>,
-    repo: String,
+    /// The id of the run's project.
+    project: String,
     spec: Value,
 }
 
@@ -287,7 +290,7 @@ impl Looped {
         came["requests"] = requests(&self.llm);
         came["most_at_once"] = json!(self.counted.most());
         came["decide"] = self.decide.as_ref().map_or(json!([]), Rules::asked);
-        came["repo"] = json!(self.repo);
+        came["project"] = json!(self.project);
         Ok(came)
     }
 
@@ -315,9 +318,16 @@ impl Looped {
                 .iter()
                 .map(|(loaded, given)| over(loaded, given)),
         );
+        // In the project `project`, in its one repository `test`, whose
+        // checkout is the workspace.
         let run = json!({
             "kind": self.spec["kind"].as_str().unwrap_or("main"),
-            "repo": self.repo,
+            "project": self.project,
+            "repos": [{
+                "id": "test",
+                "name": "test",
+                "path": self.dir.join("work").display().to_string(),
+            }],
             "model": self.spec["name"].as_str().unwrap_or("m"),
         });
         let plugins = LuauPlugins::new(

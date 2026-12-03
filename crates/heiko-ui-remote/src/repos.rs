@@ -1,7 +1,8 @@
-//! Repositories in the workspace: which one is selected, whose tree
-//! the sidebar shows, which are open in a phone's list, their runs, and
-//! adding and removing them. Each repository has its own runs, memory
-//! and constitution.
+//! Projects in the workspace (ADR 0075): which one is open, whose tree
+//! the sidebar shows, which are open in a phone's list, their runs and
+//! repositories, and adding and removing them. A project's runs are the
+//! runs of its repositories; its memory, issues and constitution are
+//! its own.
 
 use std::sync::LazyLock;
 
@@ -10,29 +11,34 @@ use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     KindPlace,
     Link,
+    ProjectId,
     RepoKind,
     Waiting,
     points::{self, AtApp},
 };
 
 use crate::{
-    catalog::Repo,
+    catalog::{Project, Repo},
     route::Route,
     view::{ChildKind, ChildRun, Item, Origin, RunView},
     workspace::{Workspace, WorkspaceEvent},
 };
 
-/// How many runs an open repository lists before "Show older runs".
+/// How many runs an open project lists under each main chat before
+/// "Show older runs".
 pub const RUNS_SHOWN: usize = 5;
 
-/// What a repository shows in the sidebar.
-pub struct RepoRows<'a> {
-    pub repo: &'a Repo,
+/// What a project shows in the sidebar.
+pub struct ProjectRows<'a> {
+    pub project: &'a Project,
     pub open: bool,
-    /// The runs listed: the main chat first, then others newest first;
-    /// forks and sub-agents go under them.
+    /// The runs listed: each repository's main chat first, in the
+    /// project's order, then others newest first; forks and sub-agents
+    /// go under them.
     pub runs: Vec<&'a RunView>,
-    /// How many of the main chat's chats are listed under it, newest
+    /// How many of [`Self::runs`] are main chats, at its start.
+    pub mains: usize,
+    /// How many of a main chat's chats are listed under it, newest
     /// first; `None` when there is no main chat or all are.
     pub main_children: Option<usize>,
     /// The runs are a filter's matches, listed without what is under
@@ -46,7 +52,7 @@ pub struct RepoRows<'a> {
     pub live: usize,
 }
 
-/// One row of a repository's run tree, as the sidebar and the phone's
+/// One row of a project's run tree, as the sidebar and the phone's
 /// list both draw it.
 #[derive(Debug, Clone, Copy)]
 pub enum TreeRow<'a> {
@@ -85,9 +91,9 @@ impl TreeRow<'_> {
 /// the screen is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeOf {
-    /// One of the person's repositories, or heiko's own for plugins:
-    /// its chats and what plugins keep for it.
-    Repo(String),
+    /// One of the person's projects, or the one of heiko's own
+    /// repository for plugins: its chats and what plugins keep for it.
+    Project(ProjectId),
     /// A repository of a kind a plugin makes, by name: an agent's
     /// conversation and what is under it (ADR 0037).
     Agent(String),
@@ -98,38 +104,102 @@ pub enum TreeOf {
 static NO_REPO: LazyLock<Repo> = LazyLock::new(Repo::default);
 
 impl Workspace {
-    /// The repository `run` works on: its own, or the first listed when
-    /// the host did not say.
+    /// The repository `run` started in, by name: its own home, or the
+    /// open project's first when the host did not say.
     pub fn repo_of<'a>(&'a self, run: &'a RunView) -> &'a str {
-        if run.repo.is_empty() {
-            self.catalog.listed().next().map_or("", |repo| &repo.name)
+        match run.repos.first() {
+            Some(home) => self
+                .catalog
+                .repo_by_id(home)
+                .map_or("", |repo| &repo.name),
+            None => self.catalog.listed().next().map_or("", |repo| &repo.name),
+        }
+    }
+
+    /// The project `run` belongs to: the one its home repository is in
+    /// now, so a repository that moves takes its runs along; else the
+    /// one it recorded, or the first listed when the host did not say.
+    pub fn project_of<'a>(&'a self, run: &'a RunView) -> &'a ProjectId {
+        let home = run
+            .repos
+            .first()
+            .and_then(|home| self.catalog.repo_by_id(home));
+        if let Some(home) = home {
+            return &home.project;
+        }
+        if run.project.0.is_empty() {
+            self.catalog
+                .listed_projects()
+                .next()
+                .map_or(&run.project, |project| &project.id)
         } else {
-            &run.repo
+            &run.project
         }
     }
 
-    /// The repository new runs start in: the one last selected, else the
-    /// first listed.
+    /// The runs of `project`: those of its repositories.
+    pub fn runs_of<'a>(
+        &'a self,
+        project: &'a ProjectId,
+    ) -> impl Iterator<Item = &'a RunView> {
+        self.runs
+            .iter()
+            .filter(move |run| self.project_of(run) == project)
+    }
+
+    /// The runs History lists of `project`, or of every project for
+    /// none: a hidden project's and a removed repository's among them,
+    /// since History is where those still are.
+    pub fn history_runs<'a>(
+        &'a self,
+        project: Option<&'a ProjectId>,
+    ) -> impl Iterator<Item = &'a RunView> {
+        self.runs.iter().filter(move |run| {
+            project.is_none_or(|project| self.project_of(run) == project)
+        })
+    }
+
+    /// The project the switcher has selected: the one last chosen, else
+    /// the first listed.
+    pub fn selected_project(&self) -> Option<&ProjectId> {
+        self.project
+            .as_ref()
+            .filter(|id| self.catalog.is_listed_project(id))
+            .or_else(|| {
+                self.catalog.listed_projects().next().map(|project| &project.id)
+            })
+    }
+
+    /// The repository new runs start in, by name: the one the new run's
+    /// sentence names when it is one of the open project's, else the
+    /// project's first.
     pub fn selected_repo(&self) -> Option<&str> {
-        self.repo
-            .as_deref()
-            .filter(|name| self.catalog.is_listed(name))
-            .or_else(|| self.catalog.listed().next().map(|repo| &*repo.name))
+        let repos = self.catalog.repos_of(self.selected_project()?);
+        repos
+            .iter()
+            .find(|repo| self.new_run_repo.as_deref() == Some(&*repo.name))
+            .or(repos.first())
+            .map(|repo| &*repo.name)
     }
 
-    /// The repository the sidebar is about: the one the screen is on,
-    /// else the one new runs start in. An agent's screen keeps the
-    /// selected one.
-    pub fn open_repo(&self) -> Option<String> {
+    /// The project the sidebar is about: the one the screen is on, else
+    /// the one selected. An agent's screen keeps the selected one.
+    pub fn open_project(&self) -> Option<ProjectId> {
         match self.tree_of() {
-            Some(TreeOf::Repo(name)) => Some(name),
-            _ => self.selected_repo().map(str::to_owned),
+            Some(TreeOf::Project(id)) => Some(id),
+            _ => self.selected_project().cloned(),
         }
+    }
+
+    /// The open project's name, for crumbs.
+    pub fn open_project_name(&self) -> Option<String> {
+        let id = self.open_project()?;
+        Some(self.catalog.project(&id)?.name.clone())
     }
 
     /// What the sidebar's tree shows. A kind's page shows its
-    /// repositories; a screen about a repository or one of its runs
-    /// shows that repository's; any other shows the selected one's.
+    /// repositories; a screen about a project or one of its runs shows
+    /// that project's; any other shows the selected one's.
     pub fn tree_of(&self) -> Option<TreeOf> {
         let kinds: Vec<(&'static str, RepoKind)> = self
             .repo_kinds()
@@ -146,42 +216,55 @@ impl Workspace {
                 return Some(TreeOf::Kind(plugin, Box::new(kind.clone())));
             }
         }
-        let about = self.route.repo().map(str::to_owned).or_else(|| {
+        let about = self.route.project().map(ProjectId::from).or_else(|| {
             let run = self.run(self.route.run()?)?;
-            Some(self.repo_of(run).to_owned())
+            Some(self.project_of(run).clone())
         });
-        let name = about
-            .filter(|name| self.catalog.repo(name).is_some())
-            .or_else(|| self.selected_repo().map(str::to_owned))?;
-        let own = self.catalog.repo(&name)?.kind.as_deref();
+        let id = about
+            .filter(|id| self.catalog.project(id).is_some())
+            .or_else(|| self.selected_project().cloned())?;
+        let own = self.catalog.project_kind(&id);
         let agent = own
             .is_some_and(|own| kinds.iter().any(|(_, kind)| kind.kind == own));
-        Some(if agent {
-            TreeOf::Agent(name)
-        } else {
-            TreeOf::Repo(name)
-        })
+        if agent {
+            let project = self.catalog.project(&id)?;
+            let repo = self.catalog.repo_by_id(project.repos.first()?)?;
+            return Some(TreeOf::Agent(repo.name.clone()));
+        }
+        Some(TreeOf::Project(id))
     }
 
-    /// Chooses a repository on the sidebar's rail: its tree shows, and
-    /// new runs start in it. A screen about another repository gives
-    /// way to Home.
-    pub fn choose_repo(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.repo = Some(name.to_owned());
-        self.repo_menu = None;
-        if self.open_repos.insert(name.to_owned()) {
-            self.emit_open_repos(cx);
+    /// Chooses a project in the switcher: its tree shows, and new runs
+    /// start in it. A screen about another project gives way to Home.
+    pub fn choose_project(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        self.project = Some(id.clone());
+        self.project_menu = None;
+        self.switcher_open = false;
+        if self.open_projects.insert(id.clone()) {
+            self.emit_open_projects(cx);
         }
-        if self.tree_of() != Some(TreeOf::Repo(name.to_owned())) {
+        if self.tree_of() != Some(TreeOf::Project(id.clone())) {
             self.navigate(Route::Home, cx);
         }
         cx.notify();
     }
 
-    /// The chats of the repository `name`, whatever its kind, as the
+    /// Names the repository the new run's sentence starts in.
+    pub fn choose_new_run_repo(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.new_run_repo = Some(name.to_owned());
+        cx.notify();
+    }
+
+    /// The chats of the project `id`, whatever its kind, as the
     /// sidebar's tree lists them.
-    pub fn rows_named(&self, name: &str) -> Option<RepoRows<'_>> {
-        self.rows_of(self.catalog.repo(name)?, true, "")
+    pub fn rows_of_project(&self, id: &ProjectId) -> Option<ProjectRows<'_>> {
+        self.rows_of(self.catalog.project(id)?, true, "")
+    }
+
+    /// The chats of the repository `name` of heiko's own, an agent's or
+    /// the plugins repository's: those of its project.
+    pub fn rows_named(&self, name: &str) -> Option<ProjectRows<'_>> {
+        self.rows_of(self.catalog.project_of_repo(name)?, true, "")
     }
 
     /// `repo`'s main chat while nothing was said in it: a new run there
@@ -206,13 +289,19 @@ impl Workspace {
         self.catalog.repo(name).unwrap_or(&NO_REPO)
     }
 
-    /// Whether `run` is a repository's main chat, which every other chat
-    /// in the repository forks from and which cannot be closed.
+    /// Whether `run` is a listed repository's main chat, which every
+    /// other chat in the repository forks from and which cannot be
+    /// closed. The main chat of a removed repository, or of a hidden
+    /// project's, is a chat like any other: it can be closed.
     pub fn is_main(&self, run: &RunId) -> bool {
-        self.catalog
-            .repos
-            .iter()
-            .any(|repo| repo.main.as_ref() == Some(run))
+        self.catalog.repos.iter().any(|repo| {
+            repo.main.as_ref() == Some(run)
+                && !repo.hidden
+                && self
+                    .catalog
+                    .project(&repo.project)
+                    .is_none_or(|project| !project.hidden)
+        })
     }
 
     /// `run`'s forks and sub-agents the sidebar lists under it: active
@@ -273,15 +362,22 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A repository's listed runs as its tree has them: each run, then
-    /// its listed conversations newest first (the main chat's, at most
+    /// A project's listed runs as its tree has them: each run, then its
+    /// listed conversations newest first (a main chat's, at most
     /// `rows.main_children`), each with what is under it, then its
     /// children with no conversation here. A filter's matches are listed
     /// alone.
-    pub fn repo_tree<'a>(&'a self, rows: &RepoRows<'a>) -> Vec<TreeRow<'a>> {
+    pub fn project_tree<'a>(
+        &'a self,
+        rows: &ProjectRows<'a>,
+    ) -> Vec<TreeRow<'a>> {
         let mut tree = Vec::new();
         for (n, run) in rows.runs.iter().enumerate() {
-            let limit = if n == 0 { rows.main_children } else { None };
+            let limit = if n < rows.mains {
+                rows.main_children
+            } else {
+                None
+            };
             self.tree_rows(&mut tree, run, 0, limit, rows.flat);
         }
         tree
@@ -336,40 +432,67 @@ impl Workspace {
         }
     }
 
-    pub fn is_repo_open(&self, name: &str) -> bool {
-        self.open_repos.contains(name)
+    pub fn is_project_open(&self, id: &ProjectId) -> bool {
+        self.open_projects.contains(id)
     }
 
-    /// Runs in `repo` that are not a fork or sub-agent of another: its
-    /// main chat first, then active chats newest first, then finished chats.
+    /// The main chats of `project`'s repositories, in the project's
+    /// order.
+    pub fn mains_of<'a>(&'a self, project: &'a ProjectId) -> Vec<&'a RunView> {
+        self.catalog
+            .repos_of(project)
+            .into_iter()
+            .filter_map(|repo| self.run(repo.main.as_ref()?))
+            .collect()
+    }
+
+    /// Runs of `project` that are not a fork or sub-agent of another:
+    /// its repositories' main chats first, then active chats newest
+    /// first, then finished chats.
     pub fn root_runs<'a>(
         &'a self,
-        repo: &'a str,
+        project: &'a ProjectId,
     ) -> impl Iterator<Item = &'a RunView> {
-        let main = self.repo_named(repo).main.clone();
-        let main_run = main.as_ref().and_then(|id| self.run(id));
+        let mains = self.mains_of(project);
         let mut others: Vec<&'a RunView> = self
-            .runs
-            .iter()
-            .filter(move |run| {
+            .runs_of(project)
+            .filter(|run| {
                 run.origin == Origin::Root
-                    && Some(&run.id) != main.as_ref()
-                    && self.repo_of(run) == repo
+                    && !self.is_main(&run.id)
                     && !self.closed.contains(&run.id)
+                    && !self.in_removed_repo(run)
             })
             .collect();
         others.sort_by_key(|view| self.tree_tier(view));
-        main_run.into_iter().chain(others)
+        mains.into_iter().chain(others)
     }
 
-    /// The sidebar's tree. A filter keeps repositories whose name
-    /// matches, and opens the others on their runs that match.
-    pub fn repo_rows(&self, filter: &str) -> Vec<RepoRows<'_>> {
+    /// Whether `run`'s project is hidden, or its home repository was
+    /// removed from its project: the sidebar, search and Home leave it
+    /// out, and History lists it.
+    pub fn in_removed_repo(&self, run: &RunView) -> bool {
+        self.catalog
+            .project(self.project_of(run))
+            .is_some_and(|project| project.hidden)
+            || run.repos.first().is_some_and(|home| {
+                self.catalog
+                    .repo_by_id(home)
+                    .is_some_and(|repo| repo.hidden)
+            })
+    }
+
+    /// The sidebar's tree. A filter keeps projects whose name matches,
+    /// and opens the others on their runs that match.
+    pub fn project_rows(&self, filter: &str) -> Vec<ProjectRows<'_>> {
         let filter = filter.trim().to_lowercase();
         self.catalog
-            .listed()
-            .filter_map(|repo| {
-                self.rows_of(repo, self.is_repo_open(&repo.name), &filter)
+            .listed_projects()
+            .filter_map(|project| {
+                self.rows_of(
+                    project,
+                    self.is_project_open(&project.id),
+                    &filter,
+                )
             })
             .collect()
     }
@@ -404,44 +527,50 @@ impl Workspace {
         self.contributions_named(points::WAITING, |_| Some(&AtApp))
     }
 
-    /// `repo`'s rows, `open` or folded, for a lowercase `filter`.
+    /// `project`'s rows, `open` or folded, for a lowercase `filter`.
     fn rows_of<'a>(
         &'a self,
-        repo: &'a Repo,
+        project: &'a Project,
         open: bool,
         filter: &str,
-    ) -> Option<RepoRows<'a>> {
-        let all: Vec<&RunView> = self.root_runs(&repo.name).collect();
+    ) -> Option<ProjectRows<'a>> {
+        let id = &project.id;
+        let all: Vec<&RunView> = self.root_runs(id).collect();
         let live = self
-            .runs
-            .iter()
-            .filter(|run| {
-                run.status.is_live() && self.repo_of(run) == repo.name
-            })
+            .runs_of(id)
+            .filter(|run| run.status.is_live())
             .count();
-        let everything = self.all_runs.contains(&repo.name);
-        // With a main chat, the chats under it are what gets long;
-        // its sub-agents at work are listed whatever the limit.
-        let main = repo.main.as_ref().and_then(|id| self.run(id));
-        let chats = main.map_or(0, |main| {
+        let everything = self.all_runs.contains(id);
+        // With a main chat, the chats under it are what gets long; its
+        // sub-agents at work are listed whatever the limit.
+        let mains = self.mains_of(id);
+        let chats_of = |main: &RunView| {
             self.listed_children(main)
                 .filter(|run| !self.is_working_sub_agent(run))
                 .count()
-        });
+        };
+        let chats: usize = mains.iter().map(|main| chats_of(main)).sum();
         let total = all.len() + chats;
-        let named = repo.name.to_lowercase().contains(filter);
+        let named = project.name.to_lowercase().contains(filter);
         if filter.is_empty() || named {
-            if main.is_some() {
-                let shown = if everything {
-                    chats
-                } else {
-                    chats.min(RUNS_SHOWN)
-                };
-                return Some(RepoRows {
-                    repo,
+            if !mains.is_empty() {
+                let shown: usize = mains
+                    .iter()
+                    .map(|main| {
+                        let chats = chats_of(main);
+                        if everything {
+                            chats
+                        } else {
+                            chats.min(RUNS_SHOWN)
+                        }
+                    })
+                    .sum();
+                return Some(ProjectRows {
+                    project,
                     open,
                     runs: all,
-                    main_children: (shown < chats).then_some(shown),
+                    mains: mains.len(),
+                    main_children: (shown < chats).then_some(RUNS_SHOWN),
                     flat: false,
                     older: chats - shown,
                     total,
@@ -453,10 +582,11 @@ impl Workspace {
             } else {
                 total.min(RUNS_SHOWN)
             };
-            return Some(RepoRows {
-                repo,
+            return Some(ProjectRows {
+                project,
                 open,
                 runs: all[..shown].to_vec(),
+                mains: 0,
                 main_children: None,
                 flat: false,
                 older: total - shown,
@@ -464,21 +594,21 @@ impl Workspace {
                 live,
             });
         }
-        // Any conversation in the repository whose title matches,
-        // listed on its own.
+        // Any conversation in the project whose title matches, listed
+        // on its own.
         let runs: Vec<&RunView> = self
-            .runs
-            .iter()
+            .runs_of(id)
             .filter(|run| {
-                self.repo_of(run) == repo.name
-                    && !self.closed.contains(&run.id)
+                !self.closed.contains(&run.id)
+                    && !self.in_removed_repo(run)
                     && run.title.to_lowercase().contains(filter)
             })
             .collect();
-        (!runs.is_empty()).then_some(RepoRows {
-            repo,
+        (!runs.is_empty()).then_some(ProjectRows {
+            project,
             open: true,
             runs,
+            mains: 0,
             main_children: None,
             flat: true,
             older: 0,
@@ -487,49 +617,52 @@ impl Workspace {
         })
     }
 
-    /// Opens the repositories the sidebar had open last time, or the
+    /// Opens the projects the sidebar had open last time, or the
     /// selected one on a first start, and forgets any no longer listed.
-    pub(crate) fn restore_repos(&mut self) {
-        let listed = |name: &String| self.catalog.is_listed(name);
-        let mut open: std::collections::HashSet<String> = self
-            .open_repos
+    pub(crate) fn restore_projects(&mut self) {
+        let listed = |id: &ProjectId| self.catalog.is_listed_project(id);
+        let mut open: std::collections::HashSet<ProjectId> = self
+            .open_projects
             .iter()
-            .filter(|name| listed(name))
+            .filter(|id| listed(id))
             .cloned()
             .collect();
         if open.is_empty() {
             open = self
                 .catalog
-                .open_repos
+                .open_projects
                 .iter()
-                .filter(|name| listed(name))
+                .filter(|id| listed(id))
                 .cloned()
                 .collect();
         }
-        if self.repo.as_ref().is_none_or(|name| !listed(name)) {
-            self.repo = self
+        if self.project.as_ref().is_none_or(|id| !listed(id)) {
+            self.project = self
                 .current()
-                .map(|run| self.repo_of(run).to_owned())
-                .filter(|name| listed(name))
+                .map(|run| self.project_of(run).clone())
+                .filter(|id| listed(id))
                 .or_else(|| {
-                    self.catalog.listed().next().map(|repo| repo.name.clone())
+                    self.catalog
+                        .listed_projects()
+                        .next()
+                        .map(|project| project.id.clone())
                 });
         }
         if open.is_empty() {
-            open.extend(self.repo.clone());
+            open.extend(self.project.clone());
         }
-        self.open_repos = open;
+        self.open_projects = open;
     }
 
-    pub(crate) fn emit_open_repos(&self, cx: &mut Context<Self>) {
-        // In the sidebar's order, so what is saved reads well.
+    pub(crate) fn emit_open_projects(&self, cx: &mut Context<Self>) {
+        // In the switcher's order, so what is saved reads well.
         let open = self
             .catalog
-            .listed()
-            .filter(|repo| self.open_repos.contains(&repo.name))
-            .map(|repo| repo.name.clone())
+            .listed_projects()
+            .filter(|project| self.open_projects.contains(&project.id))
+            .map(|project| project.id.clone())
             .collect();
-        cx.emit(WorkspaceEvent::OpenRepos(open));
+        cx.emit(WorkspaceEvent::OpenProjects(open));
     }
 
     /// Opens an agent's conversation: its repository's main chat, with
@@ -576,63 +709,92 @@ impl Workspace {
         known
     }
 
-    /// Opens or closes a repository in the sidebar, and selects it.
-    pub fn toggle_repo_open(&mut self, name: &str, cx: &mut Context<Self>) {
-        if !self.open_repos.remove(name) {
-            self.open_repos.insert(name.to_owned());
+    /// Opens or closes a project in the phone's list, and selects it.
+    pub fn toggle_project_open(
+        &mut self,
+        id: &ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open_projects.remove(id) {
+            self.open_projects.insert(id.clone());
         }
-        self.repo = Some(name.to_owned());
-        self.repo_menu = None;
-        self.emit_open_repos(cx);
+        self.project = Some(id.clone());
+        self.project_menu = None;
+        self.emit_open_projects(cx);
         cx.notify();
     }
 
-    /// Opens a repository's page, and its runs in the sidebar.
-    pub fn open_repo_page(&mut self, name: &str, cx: &mut Context<Self>) {
-        if self.open_repos.insert(name.to_owned()) {
-            self.emit_open_repos(cx);
+    /// Opens the project's Repositories screen.
+    pub fn open_repositories(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        if self.open_projects.insert(id.clone()) {
+            self.emit_open_projects(cx);
         }
-        self.repo = Some(name.to_owned());
-        self.repo_menu = None;
-        self.navigate(crate::route::Route::Repo(name.to_owned()), cx);
+        self.project = Some(id.clone());
+        self.project_menu = None;
+        self.switcher_open = false;
+        self.navigate(Route::Repositories, cx);
         cx.notify();
     }
 
-    /// Lists all of a repository's runs, not only the newest.
-    pub fn show_older_runs(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.all_runs.insert(name.to_owned());
+    /// Lists all of a project's runs, not only the newest.
+    pub fn show_older_runs(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        self.all_runs.insert(id.clone());
         cx.notify();
     }
 
-    /// Starts writing a new run in `name`.
+    /// Starts writing a new run in the project `id`.
     pub fn new_run_in(
         &mut self,
-        name: &str,
+        id: &ProjectId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.repo = Some(name.to_owned());
-        self.repo_menu = None;
+        self.project = Some(id.clone());
+        self.project_menu = None;
+        self.switcher_open = false;
         self.start_new_run(window, cx);
     }
 
-    pub fn toggle_repo_menu(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.repo_menu = match self.repo_menu.as_deref() {
+    pub fn toggle_project_menu(
+        &mut self,
+        id: &ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_menu = match &self.project_menu {
+            Some(open) if open == id => None,
+            _ => Some(id.clone()),
+        };
+        cx.notify();
+    }
+
+    pub fn close_project_menu(&mut self, cx: &mut Context<Self>) {
+        if self.project_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Opens or closes the switcher's menu: every project, then New
+    /// project.
+    pub fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
+        self.switcher_open = !self.switcher_open;
+        self.project_menu = None;
+        cx.notify();
+    }
+
+    /// Opens or closes a repository's row menu on the Repositories
+    /// screen.
+    pub fn toggle_repo_row_menu(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.repo_row_menu = match self.repo_row_menu.as_deref() {
             Some(open) if open == name => None,
             _ => Some(name.to_owned()),
         };
         cx.notify();
     }
 
-    pub fn close_repo_menu(&mut self, cx: &mut Context<Self>) {
-        if self.repo_menu.take().is_some() {
-            cx.notify();
-        }
-    }
-
     /// Asks the host to bring in the repository's new commits.
     pub fn update_repo(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.repo_menu = None;
+        self.project_menu = None;
+        self.repo_row_menu = None;
         cx.emit(WorkspaceEvent::UpdateRepo {
             repo: name.to_owned(),
         });
@@ -642,52 +804,126 @@ impl Workspace {
     /// Opens the repository's clone in the file manager.
     pub fn show_in_files(&mut self, name: &str, cx: &mut Context<Self>) {
         let path = self.repo_named(name).path.clone();
-        self.repo_menu = None;
+        self.project_menu = None;
+        self.repo_row_menu = None;
         if !path.is_empty() {
             cx.reveal_path(&expand_home(&path));
         }
         cx.notify();
     }
 
-    /// Stops listing a repository. Its runs stay in the store and in
-    /// History; the host keeps its project.
+    /// Removes a repository from its project. Its runs stay in the store
+    /// and in History; the host keeps its checkout. A project's last
+    /// repository stays: the project is removed instead.
     pub fn remove_repo(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.catalog.repos.retain(|repo| repo.name != name);
-        self.open_repos.remove(name);
-        self.repo_menu = None;
-        if self.repo.as_deref() == Some(name) {
-            self.repo = None;
-            self.restore_repos();
+        self.repo_row_menu = None;
+        let Some(repo) = self.catalog.repo(name) else {
+            return;
+        };
+        if self.catalog.repos_of(&repo.project).len() < 2 {
+            return;
         }
-        if self.route.repo() == Some(name) {
+        if let Some(repo) = self.catalog.repo_mut(name) {
+            repo.hidden = true;
+        }
+        if self.new_run_repo.as_deref() == Some(name) {
+            self.new_run_repo = None;
+        }
+        cx.emit(WorkspaceEvent::RemoveRepo {
+            repo: name.to_owned(),
+        });
+        cx.notify();
+    }
+
+    /// Stops listing a project. Its runs stay in the store and in
+    /// History; the host keeps its repositories' checkouts.
+    pub fn remove_project(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        if let Some(project) = self.catalog.project_mut(id) {
+            project.hidden = true;
+        }
+        self.open_projects.remove(id);
+        self.project_menu = None;
+        self.switcher_open = false;
+        if self.project.as_ref() == Some(id) {
+            self.project = None;
+            self.new_run_repo = None;
+            self.restore_projects();
+        }
+        let about = self
+            .route
+            .run()
+            .and_then(|run| self.run(run))
+            .map(|run| self.project_of(run).clone());
+        if self.route.project() == Some(id.as_str())
+            || about.as_ref() == Some(id)
+            || self.route == Route::Repositories
+        {
             self.back_stack.clear();
             self.route = Route::Home;
         }
         let stamp = self.tick_hlc();
         let replica = self.hlc.replica();
-        let delta = self.crdt.hide_repo(name, replica);
-        cx.emit(WorkspaceEvent::HideRepo {
-            repo: name.to_owned(),
+        let delta = self.crdt.hide_project(id.as_str(), replica);
+        cx.emit(WorkspaceEvent::HideProject {
+            project: id.clone(),
             class_a: Some(crate::workspace::ClassAStamp::new(
                 stamp,
                 Some(delta),
             )),
         });
-        self.emit_open_repos(cx);
+        self.emit_open_projects(cx);
         cx.notify();
     }
 
-    /// A repository the host added: listed last, open and selected. One
-    /// already listed under the name is replaced.
-    pub fn add_repo(&mut self, repo: Repo, cx: &mut Context<Self>) {
+    /// Gives a project another name. Its id, and so its store, pages and
+    /// runs, stay.
+    pub fn rename_project(
+        &mut self,
+        id: &ProjectId,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(project) = self.catalog.project_mut(id) {
+            project.name = name.to_owned();
+        }
+        cx.emit(WorkspaceEvent::RenameProject {
+            project: id.clone(),
+            name: name.to_owned(),
+        });
+        cx.notify();
+    }
+
+    /// A repository the host added, with its project as it now stands:
+    /// the project is listed (last, when it is new), open and selected,
+    /// and the repository in it. One already listed under the name is
+    /// replaced.
+    pub fn add_repo(
+        &mut self,
+        project: Project,
+        repo: Repo,
+        cx: &mut Context<Self>,
+    ) {
+        let id = project.id.clone();
+        match self.catalog.project_mut(&id) {
+            Some(listed) => *listed = project,
+            None => self.catalog.projects.push(project),
+        }
         let name = repo.name.clone();
         match self.catalog.repo_mut(&name) {
             Some(listed) => *listed = repo,
             None => self.catalog.repos.push(repo),
         }
-        self.open_repos.insert(name.clone());
-        self.repo = Some(name);
-        self.emit_open_repos(cx);
+        self.catalog.settle_projects();
+        if self.catalog.is_listed_project(&id) {
+            self.open_projects.insert(id.clone());
+            self.project = Some(id);
+            self.new_run_repo = Some(name);
+            self.emit_open_projects(cx);
+        }
         cx.notify();
     }
 }

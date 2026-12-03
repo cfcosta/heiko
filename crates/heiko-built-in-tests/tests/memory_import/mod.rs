@@ -69,6 +69,7 @@ fn call(args: Value) -> Value {
     });
     let context = Context {
         run: json!({ "kind": "main", "call": "c1" }),
+        project: Value::Null,
         now: json!({}),
         settings: json!({}),
         state: json!({}),

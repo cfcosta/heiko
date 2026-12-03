@@ -11,7 +11,7 @@ use heiko_ui_plugin::vcs::Landing;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    catalog::{Catalog, Repo},
+    catalog::{Catalog, Project, Repo},
     models::ModelChoice,
     pull_request::{PrState, PullRequest},
     push::{PushFailure, Pushed},
@@ -199,9 +199,11 @@ pub enum HostUpdate {
         run: RunId,
         title: String,
     },
-    /// A repository was added, with its main chat: the sidebar lists
+    /// A repository was added to `project`, as the project now stands,
+    /// with its main chat: the sidebar lists
     /// the chat under it, so it needs the chat's view as well as its id.
     Repo {
+        project: Project,
         repo: Repo,
         main: Option<Box<RunView>>,
     },
@@ -316,8 +318,12 @@ impl HostUpdate {
                 runs.iter_mut().for_each(RunView::strip_for_phones);
             }
             Self::Run(run) => run.strip_for_phones(),
-            Self::Repo { repo, main } => {
-                repo.plugins.retain(|plugin, _| kept(plugin));
+            Self::Repo {
+                project,
+                repo: _,
+                main,
+            } => {
+                project.plugins.retain(|plugin, _| kept(plugin));
                 if let Some(run) = main {
                     run.strip_for_phones();
                 }
@@ -413,11 +419,11 @@ impl Catalog {
         let kept = |plugin: &String, _: &mut _| !computer_only(plugin);
         self.plugin_data.retain(kept);
         self.plugin_settings.retain(kept);
-        for settings in self.repo_plugin_settings.values_mut() {
+        for settings in self.project_plugin_settings.values_mut() {
             settings.retain(kept);
         }
-        for repo in &mut self.repos {
-            repo.plugins.retain(kept);
+        for project in &mut self.projects {
+            project.plugins.retain(kept);
         }
         self.jobs.retain(|job| !computer_only(&job.plugin));
     }
@@ -609,20 +615,26 @@ mod tests {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
                 HostUpdate::Repo {
+                    project: Project::default(),
                     repo: Repo::default(),
                     main: Some(Box::new(view)),
                 }
             }
             19 => {
-                let mut repo = Repo::default();
-                repo.plugins.insert(plugin, value());
-                HostUpdate::Repo { repo, main: None }
+                let mut project = Project::default();
+                project.plugins.insert(plugin, value());
+                HostUpdate::Repo {
+                    project,
+                    repo: Repo::default(),
+                    main: None,
+                }
             }
             20 => {
-                let mut repo = Repo::default();
-                repo.plugins.insert(plugin, value());
+                let mut project = Project::default();
+                project.plugins.insert(plugin, value());
                 HostUpdate::Repo {
-                    repo,
+                    project,
+                    repo: Repo::default(),
                     main: Some(Box::new(RunView::new(run, "t", "a", "m"))),
                 }
             }
@@ -643,7 +655,7 @@ mod tests {
                 let mut catalog = Catalog::default();
                 catalog.plugin_settings.insert(plugin.clone(), value());
                 catalog
-                    .repo_plugin_settings
+                    .project_plugin_settings
                     .entry("r".into())
                     .or_default()
                     .insert(plugin, value());
@@ -651,9 +663,9 @@ mod tests {
             }
             23 => {
                 let mut catalog = Catalog::default();
-                let mut repo = Repo::default();
-                repo.plugins.insert(plugin, value());
-                catalog.repos.push(repo);
+                let mut project = Project::default();
+                project.plugins.insert(plugin, value());
+                catalog.projects.push(project);
                 HostUpdate::catalog(catalog)
             }
             24 => HostUpdate::PluginFolded {
@@ -668,7 +680,7 @@ mod tests {
             _ => HostUpdate::Views {
                 answers: vec![(
                     ViewKey {
-                        view: View::Commands { repo: None },
+                        view: View::Commands { project: None },
                         layout: Layout::default(),
                     },
                     Built::Commands {

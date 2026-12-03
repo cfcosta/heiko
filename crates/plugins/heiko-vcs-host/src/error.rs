@@ -92,8 +92,8 @@ pub enum VcsError {
     ConflictedTrunk(String),
     #[error("Would conflict: {}", .0.join(", "))]
     WouldConflict(Vec<String>),
-    #[error("No heiko project at {}", .0.display())]
-    NoProject(PathBuf),
+    #[error("No heiko checkout at {}", .0.display())]
+    NoCheckout(PathBuf),
     #[error("{} is not set up as a local repository", .0.display())]
     NotSetUp(PathBuf),
     #[error(
@@ -118,8 +118,8 @@ pub enum VcsError {
     },
     #[error("Cannot read heiko's state in {}: {reason}", path.display())]
     LocalState { path: PathBuf, reason: String },
-    #[error("No heiko project at {}: {source}", root.display())]
-    ProjectLoad {
+    #[error("No heiko checkout at {}: {source}", root.display())]
+    CheckoutLoad {
         root: PathBuf,
         source: WorkspaceLoadError,
     },

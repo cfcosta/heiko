@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context as _, bail};
 use heiko_artifacts::{Artifact, Bytes, PruneReport, Quotas};
 use heiko_store::{RunKind, RunRecord, Store};
-use heiko_ui_plugin::{HOST_RECORD, HostRecord};
+use heiko_ui_plugin::{HOST_RECORD, HostRecord, RepoId};
 use serde_json::Value;
 
 use crate::artifact_grant::{ArtifactRecord, fold_grants};
@@ -95,7 +95,7 @@ fn collect_refs(
 
 async fn retained_roots(
     store: &Store,
-    repo: &str,
+    repo: &RepoId,
 ) -> anyhow::Result<Vec<Artifact>> {
     let runs = store.retained_runs().await?;
     let retained: HashSet<String> =
@@ -111,14 +111,18 @@ async fn retained_roots(
             serde_json::from_str(body).with_context(|| {
                 format!("malformed repository record for {}", run.id)
             })?;
-        if start.repo.is_empty() || records.len() != 1 {
+        // A run's artifacts are kept in its home: its first repository.
+        let Some(home) = start.repos.into_iter().next() else {
+            bail!("ambiguous repository for {}", run.id);
+        };
+        if home.0.is_empty() || records.len() != 1 {
             bail!("ambiguous repository for {}", run.id);
         }
-        owners.insert(run.id.as_str(), start.repo);
+        owners.insert(run.id.as_str(), home);
     }
     let mut roots = Vec::new();
     for run in &runs {
-        if owners[run.id.as_str()] != repo {
+        if owners[run.id.as_str()] != *repo {
             continue;
         }
         let Some(&cutoff) = reachable.get(&run.id) else {
@@ -175,14 +179,15 @@ async fn retained_roots(
     Ok(roots)
 }
 
-/// Explicit trusted maintenance of `repo`'s artifacts, kept in `dir`:
+/// Explicit trusted maintenance of the artifacts of the repository with
+/// the id `repo`, kept in `dir`:
 /// every one no run still reaches goes. It inventories the complete
 /// store while holding the publication lock through marking and
 /// sweeping.
 pub async fn prune_artifacts(
     store: &Store,
     dir: PathBuf,
-    repo: &str,
+    repo: &RepoId,
 ) -> anyhow::Result<PruneReport> {
     let (bytes, lease) = tokio::task::spawn_blocking(move || {
         let bytes = Bytes::new(dir, Quotas::default())?;
@@ -316,6 +321,12 @@ mod tests {
     }
 
     async fn create_run(store: &Store, id: &str, kind: RunKind) {
+        create_run_in(store, id, kind, "repo").await;
+    }
+
+    /// A run of the project `project` whose home is the repository
+    /// with the id `repo`.
+    async fn create_run_in(store: &Store, id: &str, kind: RunKind, repo: &str) {
         store
             .create_run(&NewRun {
                 id,
@@ -333,7 +344,10 @@ mod tests {
                 &[Entry::Plugin {
                     plugin: HOST_RECORD.into(),
                     body: json!(HostRecord {
-                        repo: "repo".into(),
+                        project: heiko_ui_plugin::ProjectId(
+                            "project".into()
+                        ),
+                        repos: vec![RepoId(repo.into())],
                         ..HostRecord::default()
                     })
                     .to_string(),
@@ -381,7 +395,9 @@ mod tests {
         .await;
         // The parent is no longer the selected history run; its scoped grant
         // remains a root for the retained fork and the full grant scan.
-        let roots = retained_roots(&store, "repo").await.unwrap();
+        let roots = retained_roots(&store, &RepoId("repo".into()))
+            .await
+            .unwrap();
         drop(store);
         let reopened =
             Bytes::new(directory.path().join("artifacts"), Quotas::default())
@@ -436,7 +452,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let err = retained_roots(&store, "repo")
+        let err = retained_roots(&store, &RepoId("repo".into()))
             .await
             .expect_err("malformed artifact_grant must abort root inventory");
         assert!(
@@ -444,5 +460,60 @@ mod tests {
                 || err.to_string().contains("missing field"),
             "unexpected error: {err}"
         );
+    }
+
+    /// A repository keeps what the runs homed in it reach, by its id:
+    /// a run of the same project homed in its other repository keeps
+    /// nothing here.
+    #[tokio::test]
+    async fn a_run_homed_in_the_projects_other_repository_keeps_nothing_here()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let bytes =
+            Bytes::new(directory.path().join("artifacts"), Quotas::default())
+                .unwrap();
+        let mut published = BTreeMap::new();
+        for (run, repo) in [("here", "repo"), ("there", "other")] {
+            create_run_in(&store, run, RunKind::Root, repo).await;
+            let artifact = bytes
+                .publish_reader(
+                    Cursor::new(run.as_bytes()),
+                    &CancellationToken::new(),
+                )
+                .unwrap();
+            published.insert(repo, json!(artifact));
+            store
+                .append_turn(
+                    run,
+                    &[Entry::Plugin {
+                        plugin: heiko_tools::ui::NAME.into(),
+                        body: json!({
+                            "kind": "artifact_grant",
+                            "artifact": artifact,
+                            "owner_run_id": run,
+                            "source": "bash output",
+                            "source_complete": true
+                        })
+                        .to_string(),
+                    }],
+                    TurnUsage::default(),
+                )
+                .await
+                .unwrap();
+        }
+        for repo in ["repo", "other"] {
+            let roots = retained_roots(&store, &RepoId(repo.into()))
+                .await
+                .unwrap();
+            assert!(!roots.is_empty(), "{repo}");
+            for root in roots {
+                assert_eq!(json!(root), published[repo], "{repo}");
+            }
+        }
+        let none = retained_roots(&store, &RepoId("project".into()))
+            .await
+            .unwrap();
+        assert!(none.is_empty());
     }
 }

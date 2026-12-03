@@ -26,7 +26,7 @@ struct Keys;
 impl UiPlugin for Keys {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -42,7 +42,7 @@ impl UiPlugin for Keys {
             move |at: &heiko_ui_plugin::KeyAt,
                   view: &mut heiko_ui_plugin::ViewCx<'_, Keys>| {
                 view.handle
-                    .act(serde_json::json!({ "key": key, "repo": at.repo }));
+                    .act(serde_json::json!({ "key": key, "repo": at.project }));
             }
         };
         Manifest::new()
@@ -93,7 +93,7 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
     let window = cx.add_window(|window, cx| {
         let mut catalog = Catalog {
             repos: vec![Repo::new(REPO, "~/heiko-agent")],
-            open_repos: vec![REPO.into()],
+            open_projects: vec![REPO.into()],
             ..Default::default()
         };
         catalog
@@ -136,7 +136,7 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
     cx.run_until_parked();
     workspace.read_with(&cx, |ws, _| {
         assert_eq!(*ws.route(), {
-            let link = heiko_luau_plugins::ui::repo_page_link(
+            let link = heiko_luau_plugins::ui::project_page_link(
                 heiko_luau_plugins::names::MEMORY,
                 "notes",
                 REPO,
@@ -213,7 +213,7 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
     workspace.update_in(&mut cx, |ws, _, cx| {
         let mut catalog = Catalog {
             repos: vec![Repo::new(REPO, "~/heiko-agent")],
-            open_repos: vec![REPO.into()],
+            open_projects: vec![REPO.into()],
             ..Default::default()
         };
         catalog
@@ -228,7 +228,7 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
     cx.run_until_parked();
     workspace.read_with(&cx, |ws, _| {
         assert_eq!(*ws.route(), {
-            let link = heiko_luau_plugins::ui::repo_page_link(
+            let link = heiko_luau_plugins::ui::project_page_link(
                 "custom-board",
                 "board",
                 REPO,

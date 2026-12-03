@@ -492,7 +492,7 @@ pub struct BranchCode {
 pub enum CodeState {
     Loading,
     Ready(BranchCode),
-    /// The host cannot say: no project, or the diff failed.
+    /// The host cannot say: no checkout, or the diff failed.
     Unavailable(String),
 }
 

@@ -23,7 +23,7 @@ use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Identity, ProjectRepo};
+use heiko_vcs_host::{Identity, CheckoutRepo};
 use serde_json::{Value, json};
 
 /// 2026-10-12T08:00:00Z, a Monday, in UTC.
@@ -261,7 +261,7 @@ impl Fixture {
     /// The agent `greet` with `source` as its `src/agent.luau`.
     fn with(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        ProjectRepo::init(
+        CheckoutRepo::init(
             home.path().join("agents").join("greet"),
             Identity::default(),
             &heiko_agents_host::package("greet", source),
@@ -597,7 +597,7 @@ fn a_version_that_fails_is_heard_as_an_event() {
     f.tick();
     // The agent commits a version that does not load.
     let home = f._home.path();
-    let broken = ProjectRepo::init(
+    let broken = CheckoutRepo::init(
         home.join("v2"),
         Identity::default(),
         &heiko_agents_host::package("greet", "return heiko.agent {"),
@@ -605,7 +605,7 @@ fn a_version_that_fails_is_heard_as_an_event() {
     .unwrap();
     let trunk = broken.trunk().unwrap();
     let repo = heiko_vcs_host::JjRepository::new(
-        heiko_vcs_host::Project::from(broken),
+        heiko_vcs_host::Checkout::from(broken),
         Identity::default(),
     );
     block_on_io(f.agents.registry().reload("greet", &repo, &trunk));
@@ -982,6 +982,7 @@ fn the_person_s_messages_go_to_the_agent_s_model() {
     );
     let at = |checkout: PathBuf| RepoCtx {
         id: heiko_ui_plugin::RepoId("repo".into()),
+        project: heiko_ui_plugin::ProjectId("project".into()),
         remote: None,
         folder: None,
         name: "greet".into(),
@@ -1435,7 +1436,8 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         vec![active],
         json!({
             "kind": "main",
-            "repo": "greet",
+            "project": "project",
+            "repos": [{ "id": "greet", "name": "greet", "path": "" }],
             "repo_kind": "agent",
             "model": "test",
         }),

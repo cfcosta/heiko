@@ -259,10 +259,10 @@ impl Link {
 /// The slot of the plugin that keeps the repositories' code.
 pub const VCS: Slot<dyn Vcs> = Slot::new("heiko.vcs");
 
-/// How [`Vcs::open`] comes to a repository's project.
+/// How [`Vcs::open`] comes to a repository's checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
-    /// The project is there already: a clone heiko made.
+    /// The checkout is there already: a clone heiko made.
     Existing,
     /// Made empty the first time, with these files, by path and text:
     /// heiko's own repositories.
@@ -306,17 +306,17 @@ pub type RepoFile = (String, Vec<u8>);
 
 /// What keeps the repositories' code: what fills [`VCS`].
 pub trait Vcs: Send + Sync {
-    /// The project at `root`, opened, or made as `how` says.
+    /// The checkout at `root`, opened, or made as `how` says.
     fn open<'a>(
         &'a self,
         root: &'a Path,
         how: Open,
     ) -> HostFuture<'a, anyhow::Result<Arc<dyn Repository>>>;
 
-    /// Whether `root` holds a project.
-    fn is_project(&self, root: &Path) -> bool;
+    /// Whether `root` holds a checkout.
+    fn is_checkout(&self, root: &Path) -> bool;
 
-    /// Makes a project at `root`, which holds none, by cloning `from`.
+    /// Makes a checkout at `root`, which holds none, by cloning `from`.
     /// On failure `root` is removed.
     fn clone_repository<'a>(
         &'a self,
@@ -534,7 +534,7 @@ pub struct Held {
     pub heads: Vec<String>,
 }
 
-/// One repository's project, as the kernel asks it: its workspaces, and
+/// One repository's checkout, as the kernel asks it: its workspaces, and
 /// its runs' landings.
 pub trait Repository: Send + Sync {
     /// The name of the main chat's workspace.
@@ -543,7 +543,7 @@ pub trait Repository: Send + Sync {
     /// Where the workspace `name` is, whether or not it exists.
     fn workspace_dir(&self, name: &str) -> PathBuf;
 
-    /// Where the project keeps its repository and runs' workspaces.
+    /// Where the checkout keeps its repository and runs' workspaces.
     fn root(&self) -> &Path;
 
     /// The name of trunk's branch, such as `main`.

@@ -307,10 +307,10 @@
       "piece": "stack"
     }
   },
-  "repo_data": {
+  "project_data": {
     "heiko-agent": {
       "home": {
-        "meta": "this repository's issues",
+        "meta": "this project's issues",
         "rows": [
           {
             "detail": "P2",

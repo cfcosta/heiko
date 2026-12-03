@@ -147,18 +147,18 @@ What the built-in plugins add:
   along: memory reads what they saved and their chats, and proposes
   notes you keep or drop.
 
-  ![A repository's memory notes](docs/screenshots/memory.png)
+  ![A project's memory notes](docs/screenshots/memory.png)
 
-- **The constitution.** A repository's rules. The decider checks every tool
+- **The constitution.** A project's rules. The decider checks every tool
   call and final answer against them, and a call that breaks one is
   blocked and sent back to the model, as in the first screenshot.
 
-  ![A repository's rules](docs/screenshots/constitution.png)
+  ![A project's rules](docs/screenshots/constitution.png)
 
 - **MCP.** Connects runs to MCP servers and adds their tools. A
-  repository's own servers wait for your approval.
+  project's own servers wait for your approval.
 
-  ![A repository's MCP servers](docs/screenshots/mcp.png)
+  ![A project's MCP servers](docs/screenshots/mcp.png)
 
 - **Fast compaction.** Prunes large tool outputs and stale tool history
   with the decider, keeping what stays word for word, and shows what it dropped
@@ -172,12 +172,12 @@ What the built-in plugins add:
 
   ![heiko asking whether to load a repository's .envrc](docs/screenshots/direnv.png)
 
-- **Issues and todos.** `heiko-issues` keeps a repository's shared issue
+- **Issues and todos.** `heiko-issues` keeps a project's shared issue
   board with priorities and dependencies; `heiko-todo` keeps a chat's own
   working checklist above the composer.
 
   <p>
-    <img src="docs/screenshots/issues.png" alt="A repository's issue board" width="49%">
+    <img src="docs/screenshots/issues.png" alt="A project's issue board" width="49%">
     <img src="docs/screenshots/todo.png" alt="A chat's working checklist above the composer" width="49%">
   </p>
 
@@ -206,7 +206,7 @@ cheap decisions.
 
 ### Finding your way
 
-History lists every run in every repository, by day, and
+History lists every run in every project, by day, and
 search reaches any run, chat or action.
 
 <p>

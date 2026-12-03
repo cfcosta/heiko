@@ -383,7 +383,7 @@ fn fork_submit_syncs_composer_draft_key_back_to_run() {
         main: Some(run_id.clone()),
         ..Default::default()
     });
-    catalog.open_repos.push("repo".into());
+    catalog.open_projects.push("repo".into());
 
     ws.update(&mut cx, |ws, cx| {
         ws.apply(HostUpdate::Catalog(Box::new(catalog)), cx);

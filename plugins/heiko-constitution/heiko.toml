@@ -1,5 +1,5 @@
 name = "heiko-constitution"
 version = "0.1.0"
-description = "Checks tool calls and final answers against each repository's rules, with the decider"
+description = "Checks tool calls and final answers against each project's rules, with the decider"
 entry = "src/plugin.luau"
 accent = "yellow"

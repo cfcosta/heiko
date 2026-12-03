@@ -2,11 +2,11 @@
 //! the same repository, against a model (`docs/reference/vcs.md`,
 //! "Tools", "Scoping rules", "A repository's main chat"; ADR 0015).
 //!
-//! A project has a main chat, committing on trunk, and a chat that
+//! A checkout has a main chat, committing on trunk, and a chat that
 //! started on one of the main chat's commits. Random sequences of the
 //! chat's file edits and tool calls run on it, and between them the
 //! other workspaces act: upstream moves and the main chat catches up
-//! (`ProjectRepo::update`, `Vcs::move_onto`), restacking the commits the
+//! (`CheckoutRepo::update`, `Vcs::move_onto`), restacking the commits the
 //! chat stands on; the main chat commits; other chats come, land on the
 //! main chat or are dropped, and go; an idle chat snapshots, ends turns
 //! and describes. Checked after every step against a model of the chat:
@@ -57,7 +57,7 @@ use heiko_testing::{block_on, git::git};
 use heiko_vcs_host::{
     Identity,
     MAIN_WORKSPACE,
-    ProjectRepo,
+    CheckoutRepo,
     UpdateFrom,
     Vcs,
     VcsPlugin,
@@ -103,21 +103,21 @@ impl Workspace {
     }
 }
 
-/// A project imported from a checkout holding `a.txt`, and its main
+/// A checkout imported from a clone holding `a.txt`, and its main
 /// chat, caught up with trunk as the host has it before its first turn.
-fn project() -> (tempfile::TempDir, ProjectRepo, Workspace) {
+fn checkout() -> (tempfile::TempDir, CheckoutRepo, Workspace) {
     let home = tempfile::tempdir().unwrap();
-    let project = common::project(home.path());
-    let dir = project.main_dir().to_owned();
+    let checkout = common::checkout(home.path());
+    let dir = checkout.main_dir().to_owned();
     let vcs = heiko_testing::block_on_io(heiko_vcs_host::Vcs::open(
         &dir,
         Identity::default(),
     ))
     .unwrap();
-    let trunk = project.trunk().unwrap();
-    let name = project.trunk_name().unwrap();
+    let trunk = checkout.trunk().unwrap();
+    let name = checkout.trunk_name().unwrap();
     block_on(vcs.move_onto(trunk, name, true)).unwrap();
-    (home, project, Workspace::new(vcs))
+    (home, checkout, Workspace::new(vcs))
 }
 
 fn assert_refused(result: Result<(String, Value), String>) {
@@ -326,7 +326,7 @@ struct Seen {
 
 struct Machine {
     home: tempfile::TempDir,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     main: Workspace,
     chat: Workspace,
     /// A chat that only snapshots, ends turns and describes.
@@ -344,7 +344,7 @@ struct Machine {
     stack: Vec<Change>,
     /// The chat's `@`; its tree is the files on disk.
     wc: Change,
-    /// `@`'s tree at the last snapshot or checkout, as jj has it.
+    /// `@`'s tree at the last snapshot or update, as jj has it.
     seen: Tree,
     /// `@`'s tree as another workspace's operation rewrote it, until the
     /// chat's next tool brings the files there.
@@ -369,7 +369,7 @@ struct Machine {
     main_since: Option<(String, Tree, usize, Tree)>,
     /// The main chat's commits landed since that snapshot.
     main_landed: Vec<usize>,
-    /// The project's operation log, as another program reads it.
+    /// The checkout's operation log, as another program reads it.
     log: common::ops::OpLog,
     /// The runs, the chat and the idle one, whose heads a turn's end or
     /// a final commit pointed.
@@ -378,18 +378,18 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
-        let (home, project, main) = project();
+        let (home, checkout, main) = checkout();
         let log = common::ops::OpLog::open(
-            &project.main_dir().to_owned().join(".jj/repo"),
+            &checkout.main_dir().to_owned().join(".jj/repo"),
         );
         let mut upstream = Tree::new();
         set(&mut upstream, "a.txt", Term::resolved(Some("one\n")));
         // A chat on upstream's commit, which no catch-up rewrites.
-        let trunk = project.trunk().unwrap();
+        let trunk = checkout.trunk().unwrap();
         let idle =
-            Workspace::new(project.add_workspace("idle", &trunk).unwrap());
+            Workspace::new(checkout.add_workspace("idle", &trunk).unwrap());
         // The main chat's first commit, which the chat starts on.
-        let main_dir = project.main_dir().to_owned();
+        let main_dir = checkout.main_dir().to_owned();
         let first =
             write_edits(&main_dir, &upstream, &[("b.txt", Some("one\n"))]);
         let (_, committed) =
@@ -399,9 +399,9 @@ impl Machine {
             .as_str()
             .unwrap()
             .to_owned();
-        let trunk_name = project.trunk_name().unwrap();
+        let trunk_name = checkout.trunk_name().unwrap();
         let turn = block_on(main.vcs.end_turn(trunk_name, None)).unwrap();
-        let chat = Workspace::new(project.add_workspace("chat", head).unwrap());
+        let chat = Workspace::new(checkout.add_workspace("chat", head).unwrap());
         let (_, status) = chat.ok("vcs_status", json!({}));
         let wc_id = status["working_copy"]["change_id"]
             .as_str()
@@ -409,7 +409,7 @@ impl Machine {
             .to_owned();
         Self {
             home,
-            project,
+            checkout,
             main,
             chat,
             idle,
@@ -440,7 +440,7 @@ impl Machine {
     }
 
     fn dir(&self, name: &str) -> PathBuf {
-        self.project.workspace_dir(name)
+        self.checkout.workspace_dir(name)
     }
 
     fn src(&self) -> PathBuf {
@@ -951,9 +951,9 @@ impl Machine {
             &["commit", "--quiet", "--allow-empty", "-m", "upstream"],
         );
         self.upstream_commits += 1;
-        self.project.update(UpdateFrom::Checkout(&src)).unwrap();
-        let trunk = self.project.trunk().unwrap();
-        let name = self.project.trunk_name().unwrap();
+        self.checkout.update(UpdateFrom::Clone(&src)).unwrap();
+        let trunk = self.checkout.trunk().unwrap();
+        let name = self.checkout.trunk_name().unwrap();
         let moved =
             block_on(self.main.vcs.move_onto(trunk, name, true)).unwrap();
         let head_before = self.parent_tree();
@@ -993,7 +993,7 @@ impl Machine {
         self.main_chain.push((tree, id.to_owned()));
         self.other();
         // The turn's end moves trunk to the main chat's newest commit.
-        let name = self.project.trunk_name().unwrap();
+        let name = self.checkout.trunk_name().unwrap();
         let since = self.main_since.take();
         let turn = block_on(
             self.main
@@ -1039,9 +1039,9 @@ impl Machine {
         let land = tc.draw(gs::booleans());
         let name = format!("other{}", self.chats);
         self.chats += 1;
-        let trunk = self.project.trunk().unwrap();
+        let trunk = self.checkout.trunk().unwrap();
         let other =
-            Workspace::new(self.project.add_workspace(&name, &trunk).unwrap());
+            Workspace::new(self.checkout.add_workspace(&name, &trunk).unwrap());
         let head = self.main_chain.last().unwrap().0.clone();
         let tree = write_edits(&self.dir(&name), &head, &edits);
         let (_, details) = other
@@ -1050,7 +1050,7 @@ impl Machine {
         let commit = committed["commit_id"].as_str().unwrap();
         if land {
             tc.event("another chat lands");
-            let name = self.project.trunk_name().unwrap();
+            let name = self.checkout.trunk_name().unwrap();
             let landing =
                 block_on(self.main.vcs.land(commit, name, true)).unwrap();
             assert_eq!(landing.head, commit, "a landing on trunk's head moved");
@@ -1060,11 +1060,11 @@ impl Machine {
         } else {
             tc.event("another chat is dropped");
             assert_eq!(
-                self.project.abandon_between(&trunk, commit).unwrap(),
+                self.checkout.abandon_between(&trunk, commit).unwrap(),
                 1
             );
         }
-        self.project.forget_workspace(&name).unwrap();
+        self.checkout.forget_workspace(&name).unwrap();
         self.other();
     }
 
@@ -1173,7 +1173,7 @@ impl Machine {
         self.do_idle_describe(&tc);
     }
 
-    /// Every operation in the project's log is heiko's, the import that
+    /// Every operation in the checkout's log is heiko's, the import that
     /// made it included: each carries `heiko.op` and is described
     /// `heiko: …` (`docs/reference/vcs.md`, "Tagged operations").
     #[invariant(always_run)]
@@ -1258,9 +1258,9 @@ impl Machine {
         // parent. No run's head is a bookmark.
         let mut refs = BTreeMap::new();
         for run in &self.headed {
-            let head = self.project.head(&run_head(run)).unwrap();
-            let wc = self.project.workspace_head(run).unwrap().unwrap();
-            let want = self.project.parent_of(&wc).unwrap();
+            let head = self.checkout.head(&run_head(run)).unwrap();
+            let wc = self.checkout.workspace_head(run).unwrap().unwrap();
+            let want = self.checkout.parent_of(&wc).unwrap();
             assert_eq!(head, want, "{run}'s head");
             if *run == "chat" {
                 assert_eq!(
@@ -1272,13 +1272,13 @@ impl Machine {
             }
             refs.insert(run_head(run).to_string(), head.unwrap());
         }
-        assert_eq!(common::git_refs(&self.project, "refs/heiko/"), refs);
-        common::assert_no_run_branches(&self.project);
+        assert_eq!(common::git_refs(&self.checkout, "refs/heiko/"), refs);
+        common::assert_no_run_branches(&self.checkout);
     }
 }
 
 /// The chat's tools against the model while other workspaces act: see
-/// the module docs. Each case imports a project and runs up to 30 steps.
+/// the module docs. Each case imports a checkout and runs up to 30 steps.
 #[hegel::test(
     test_cases = 30,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
@@ -1368,8 +1368,8 @@ fn undo_stops_at_what_others_did(tc: TestCase) {
 /// commits chats stand on would have been taken back under them.
 #[test]
 fn undo_refuses_the_hosts_catch_up() {
-    let (_home, project, main) = project();
-    let trunk = project.trunk().unwrap();
+    let (_home, checkout, main) = checkout();
+    let trunk = checkout.trunk().unwrap();
     assert_refused(main.call("vcs_undo", json!({})));
     let (_, status) = main.ok("vcs_status", json!({}));
     assert_eq!(status["parents"][0]["commit_id"], json!(trunk));
@@ -1379,60 +1379,60 @@ fn undo_refuses_the_hosts_catch_up() {
 /// landed changes its links name.
 #[test]
 fn undo_refuses_a_landing() {
-    let (_home, project, main) = project();
-    let trunk = project.trunk().unwrap();
-    let chat = Workspace::new(project.add_workspace("c", &trunk).unwrap());
-    std::fs::write(project.workspace_dir("c").join("b.txt"), "b\n").unwrap();
+    let (_home, checkout, main) = checkout();
+    let trunk = checkout.trunk().unwrap();
+    let chat = Workspace::new(checkout.add_workspace("c", &trunk).unwrap());
+    std::fs::write(checkout.workspace_dir("c").join("b.txt"), "b\n").unwrap();
     let (_, committed) = chat.ok("vcs_commit", json!({ "message": "Add b" }));
     let head = committed["committed"]["commit_id"].as_str().unwrap();
-    let name = project.trunk_name().unwrap();
+    let name = checkout.trunk_name().unwrap();
     let landing = block_on(main.vcs.land(head, name, true)).unwrap();
     assert_refused(main.call("vcs_undo", json!({})));
-    assert_eq!(project.trunk().unwrap(), landing.head);
+    assert_eq!(checkout.trunk().unwrap(), landing.head);
 }
 
-/// A project, its main chat with a commit of its own on trunk, and a
+/// A checkout, its main chat with a commit of its own on trunk, and a
 /// chat started on that commit, with the chat's directory.
 fn a_chat_on_main() -> (
     tempfile::TempDir,
-    ProjectRepo,
+    CheckoutRepo,
     Workspace,
     Workspace,
     PathBuf,
 ) {
-    let (home, project, main) = project();
-    let name = project.trunk_name().unwrap();
-    std::fs::write(project.main_dir().to_owned().join("b.txt"), "b\n").unwrap();
+    let (home, checkout, main) = checkout();
+    let name = checkout.trunk_name().unwrap();
+    std::fs::write(checkout.main_dir().to_owned().join("b.txt"), "b\n").unwrap();
     let (_, committed) = main.ok("vcs_commit", json!({ "message": "Add b" }));
     block_on(main.vcs.end_turn(name, None)).unwrap();
     let head = committed["committed"]["commit_id"].as_str().unwrap();
-    let chat = Workspace::new(project.add_workspace("chat", head).unwrap());
-    let dir = project.workspace_dir("chat");
-    (home, project, main, chat, dir)
+    let chat = Workspace::new(checkout.add_workspace("chat", head).unwrap());
+    let dir = checkout.workspace_dir("chat");
+    (home, checkout, main, chat, dir)
 }
 
 /// Upstream writes `a.txt`, an update brings it in, and the main chat
 /// catches up, restacking the commit the chat stands on.
-fn upstream_writes_a(home: &Path, project: &ProjectRepo, main: &Workspace) {
+fn upstream_writes_a(home: &Path, checkout: &CheckoutRepo, main: &Workspace) {
     let src = home.join("src");
     std::fs::write(src.join("a.txt"), "three\n").unwrap();
     git(&src, &["commit", "--quiet", "-am", "upstream"]);
-    project.update(UpdateFrom::Checkout(&src)).unwrap();
-    let trunk = project.trunk().unwrap();
-    let name = project.trunk_name().unwrap();
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+    let trunk = checkout.trunk().unwrap();
+    let name = checkout.trunk_name().unwrap();
     block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
 }
 
 /// A chat whose `@` holds a conflict in `a.txt`: upstream changed it,
 /// and the chat changed it too before its next tool.
-fn a_chat_in_conflict() -> (tempfile::TempDir, ProjectRepo, Workspace, PathBuf)
+fn a_chat_in_conflict() -> (tempfile::TempDir, CheckoutRepo, Workspace, PathBuf)
 {
-    let (home, project, main, chat, dir) = a_chat_on_main();
-    upstream_writes_a(home.path(), &project, &main);
+    let (home, checkout, main, chat, dir) = a_chat_on_main();
+    upstream_writes_a(home.path(), &checkout, &main);
     std::fs::write(dir.join("a.txt"), "two\n").unwrap();
     let (_, status) = chat.ok("vcs_status", json!({}));
     assert_eq!(status["conflicts"], json!(["a.txt"]));
-    (home, project, chat, dir)
+    (home, checkout, chat, dir)
 }
 
 /// A tool that fails after its snapshot keeps the snapshot: the next
@@ -1442,7 +1442,7 @@ fn a_chat_in_conflict() -> (tempfile::TempDir, ProjectRepo, Workspace, PathBuf)
 /// them again: `a.txt`, resolved by hand, came back as a conflict.
 #[test]
 fn a_refused_tool_keeps_its_snapshot() {
-    let (_home, _project, chat, dir) = a_chat_in_conflict();
+    let (_home, _checkout, chat, dir) = a_chat_in_conflict();
     std::fs::write(dir.join("a.txt"), "resolved\n").unwrap();
     assert_refused(chat.call("vcs_undo", json!({})));
     let (_, status) = chat.ok("vcs_status", json!({}));
@@ -1460,9 +1460,9 @@ fn a_refused_tool_keeps_its_snapshot() {
 /// turn's, and memory marked notes about it stale as this run's.
 #[test]
 fn a_turns_paths_leave_out_what_a_catch_up_brought() {
-    let (home, project, main, chat, dir) = a_chat_on_main();
+    let (home, checkout, main, chat, dir) = a_chat_on_main();
     let first = block_on(chat.vcs.end_turn(run_head("chat"), None)).unwrap();
-    upstream_writes_a(home.path(), &project, &main);
+    upstream_writes_a(home.path(), &checkout, &main);
     std::fs::write(dir.join("c.txt"), "c\n").unwrap();
     let second =
         block_on(chat.vcs.end_turn(run_head("chat"), Some(first.commit_id)))
@@ -1475,14 +1475,14 @@ fn a_turns_paths_leave_out_what_a_catch_up_brought() {
 /// their own links. It used to list the landed files as the turn's.
 #[test]
 fn a_turns_paths_leave_out_what_landed() {
-    let (_home, project, main, chat, dir) = a_chat_on_main();
-    let name = project.trunk_name().unwrap();
+    let (_home, checkout, main, chat, dir) = a_chat_on_main();
+    let name = checkout.trunk_name().unwrap();
     let first = block_on(main.vcs.end_turn(name.clone(), None)).unwrap();
     std::fs::write(dir.join("d.txt"), "d\n").unwrap();
     let (_, committed) = chat.ok("vcs_commit", json!({ "message": "Add d" }));
     let head = committed["committed"]["commit_id"].as_str().unwrap();
     block_on(main.vcs.land(head, name.clone(), true)).unwrap();
-    let main_dir = project.main_dir().to_owned();
+    let main_dir = checkout.main_dir().to_owned();
     std::fs::write(main_dir.join("c.txt"), "c\n").unwrap();
     let second =
         block_on(main.vcs.end_turn(name, Some(first.commit_id))).unwrap();
@@ -1499,7 +1499,7 @@ fn a_turns_paths_leave_out_what_landed() {
 /// catch-up every tool refused the chat as stale.
 #[test]
 fn an_undone_describe_stays_undone_after_an_update() {
-    let (home, project, main, chat, _dir) = a_chat_on_main();
+    let (home, checkout, main, chat, _dir) = a_chat_on_main();
     // A branch on `@`, as a run's head was when heads were bookmarks:
     // committed, then the commit undone.
     chat.ok("vcs_commit", json!({ "message": "Fix the parser" }));
@@ -1508,7 +1508,7 @@ fn an_undone_describe_stays_undone_after_an_update() {
     // The describe moves the bookmark with `@`; its undo moves it back.
     chat.ok("vcs_describe", json!({ "message": "Fix the parser" }));
     chat.ok("vcs_undo", json!({}));
-    upstream_writes_a(home.path(), &project, &main);
+    upstream_writes_a(home.path(), &checkout, &main);
     let (_, details) =
         chat.ok("vcs_describe", json!({ "message": "Add a test" }));
     assert_eq!(details["working_copy"]["divergent"], json!(false));
@@ -1527,7 +1527,7 @@ fn an_undone_describe_stays_undone_after_an_update() {
 /// brought back the conflict of `@`'s parent kept the conflict.
 #[test]
 fn an_undo_takes_back_a_restored_conflict() {
-    let (home, project, main, chat, dir) = a_chat_on_main();
+    let (home, checkout, main, chat, dir) = a_chat_on_main();
     // Deleted in the chat, changed or added upstream: the catch-up
     // leaves `@` in conflict at a.txt, and `@`'s parent at b.txt, with
     // `@` holding upstream's b.txt.
@@ -1538,9 +1538,9 @@ fn an_undo_takes_back_a_restored_conflict() {
     std::fs::write(src.join("b.txt"), "two\n").unwrap();
     git(&src, &["add", "-A"]);
     git(&src, &["commit", "--quiet", "-m", "upstream"]);
-    project.update(UpdateFrom::Checkout(&src)).unwrap();
-    let trunk = project.trunk().unwrap();
-    let name = project.trunk_name().unwrap();
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+    let trunk = checkout.trunk().unwrap();
+    let name = checkout.trunk_name().unwrap();
     block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
     let b = || std::fs::read_to_string(dir.join("b.txt")).unwrap();
     let (_, status) = chat.ok("vcs_status", json!({}));
@@ -1562,16 +1562,16 @@ fn an_undo_takes_back_a_restored_conflict() {
 /// it: jj's emptiness compares the trees as written.
 #[test]
 fn a_restored_conflict_is_nothing_to_commit() {
-    let (home, project, main, chat, dir) = a_chat_on_main();
+    let (home, checkout, main, chat, dir) = a_chat_on_main();
     let src = home.path().join("src");
     let catch_up = |path: &str| {
         std::fs::create_dir_all(src.join(path).parent().unwrap()).unwrap();
         std::fs::write(src.join(path), "two\n").unwrap();
         git(&src, &["add", "-A"]);
         git(&src, &["commit", "--quiet", "-m", "upstream"]);
-        project.update(UpdateFrom::Checkout(&src)).unwrap();
-        let trunk = project.trunk().unwrap();
-        let name = project.trunk_name().unwrap();
+        checkout.update(UpdateFrom::Clone(&src)).unwrap();
+        let trunk = checkout.trunk().unwrap();
+        let name = checkout.trunk_name().unwrap();
         block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
     };
     // a.txt deleted in the chat and changed upstream: `@` is in
@@ -1604,11 +1604,11 @@ fn a_restored_conflict_is_nothing_to_commit() {
 #[test]
 fn a_catch_up_from_another_process_leaves_the_chat_stale() {
     use jj_lib::{backend::CommitId, repo::Repo as _, rewrite::rebase_commit};
-    let (home, project, _main, chat, dir) = a_chat_on_main();
+    let (home, checkout, _main, chat, dir) = a_chat_on_main();
     let src = home.path().join("src");
     std::fs::write(src.join("a.txt"), "three\n").unwrap();
     git(&src, &["commit", "--quiet", "-am", "upstream"]);
-    project.update(UpdateFrom::Checkout(&src)).unwrap();
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
     // The repository as both the chat's tool and the catch-up find it.
     let repo = jj_repo(home.path());
     std::fs::write(dir.join("c.txt"), "c\n").unwrap();
@@ -1616,9 +1616,9 @@ fn a_catch_up_from_another_process_leaves_the_chat_stale() {
     // Meanwhile the main chat's catch-up, from the same operation, as
     // `Vcs::move_onto` makes it.
     let id = |hex: &str| CommitId::try_from_hex(hex).unwrap();
-    let head = project.workspace_head(MAIN_WORKSPACE).unwrap().unwrap();
-    let head = project.parent_of(&head).unwrap().unwrap();
-    let trunk = project.trunk().unwrap();
+    let head = checkout.workspace_head(MAIN_WORKSPACE).unwrap().unwrap();
+    let head = checkout.parent_of(&head).unwrap().unwrap();
+    let trunk = checkout.trunk().unwrap();
     let mut tx = repo.start_transaction();
     let commit = repo.store().get_commit(&id(&head)).unwrap();
     pollster::block_on(rebase_commit(tx.repo_mut(), commit, vec![id(&trunk)]))
@@ -1671,7 +1671,7 @@ fn jj_repo(home: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
 /// brought it back as a divergent twin of `@`: the chat was stale.
 #[test]
 fn an_undone_describe_with_an_edit_since_stays_undone_after_an_update() {
-    let (home, project, main, chat, dir) = a_chat_on_main();
+    let (home, checkout, main, chat, dir) = a_chat_on_main();
     chat.ok("vcs_commit", json!({ "message": "Fix the parser" }));
     block_on(chat.vcs.commit_all("heiko: the end", "heiko/chat")).unwrap();
     chat.ok("vcs_undo", json!({}));
@@ -1684,9 +1684,9 @@ fn an_undone_describe_with_an_edit_since_stays_undone_after_an_update() {
     std::fs::remove_file(src.join("a.txt")).unwrap();
     git(&src, &["add", "-A"]);
     git(&src, &["commit", "--quiet", "-m", "upstream"]);
-    project.update(UpdateFrom::Checkout(&src)).unwrap();
-    let trunk = project.trunk().unwrap();
-    let name = project.trunk_name().unwrap();
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+    let trunk = checkout.trunk().unwrap();
+    let name = checkout.trunk_name().unwrap();
     block_on(main.vcs.move_onto(trunk, name, true)).unwrap();
     let (_, details) =
         chat.ok("vcs_describe", json!({ "message": "Fix the parser" }));

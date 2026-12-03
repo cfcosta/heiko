@@ -34,7 +34,7 @@ struct Issues;
 impl UiPlugin for Issues {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -59,14 +59,14 @@ impl UiPlugin for Issues {
         if action == "start" {
             view.handle.act(serde_json::json!({
                 "issue": args["issue"],
-                "repo": view.params.get("repo"),
+                "project": view.params.get("project"),
             }));
         }
     }
 }
 
-fn list(at: &points::AtRepo, _: &mut ViewCx<'_, Issues>) -> Option<HomeList> {
-    let rows = if at.repo == REPO {
+fn list(at: &points::AtProject, _: &mut ViewCx<'_, Issues>) -> Option<HomeList> {
+    let rows = if at.project == REPO {
         vec![
             HomeRow {
                 id: "T-34".into(),
@@ -89,7 +89,7 @@ fn list(at: &points::AtRepo, _: &mut ViewCx<'_, Issues>) -> Option<HomeList> {
     };
     Some(HomeList {
         title: "Ready to pick up".into(),
-        meta: Some("this repository's issues".into()),
+        meta: Some("this project's issues".into()),
         rows,
     })
 }
@@ -118,7 +118,7 @@ fn workspace(
     let window = cx.add_window(|window, cx| {
         let catalog = Catalog {
             repos: vec![Repo::new(repo.clone(), format!("~/{repo}"))],
-            open_repos: vec![repo.clone()],
+            open_projects: vec![repo.clone().into()],
             ..Default::default()
         };
         Workspace::new("heiko", Vec::new(), catalog, window, cx)
@@ -154,7 +154,7 @@ fn a_plugin_s_list_is_on_home_and_its_rows_do_what_they_say(
         "Work on T-34."
     );
 
-    // The second is the plugin's action, in the repository.
+    // The second is the plugin's action, in the project.
     cx.simulate_click(second.center(), Modifiers::none());
     cx.run_until_parked();
     assert!(
@@ -163,7 +163,7 @@ fn a_plugin_s_list_is_on_home_and_its_rows_do_what_they_say(
             WorkspaceEvent::PluginAct { plugin, action, .. }
                 if plugin == "issues"
                     && action["issue"] == "T-36"
-                    && action["repo"] == REPO
+                    && action["project"] == REPO
         )),
         "{:?}",
         events.borrow()
@@ -182,7 +182,7 @@ struct Lister<const N: usize>;
 impl<const N: usize> UiPlugin for Lister<N> {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -211,7 +211,7 @@ fn row_id(lister: usize, n: usize) -> String {
 }
 
 fn listed<const N: usize>(
-    _: &points::AtRepo,
+    _: &points::AtProject,
     _: &mut ViewCx<'_, Lister<N>>,
 ) -> Option<HomeList> {
     let rows = LISTS.lock().unwrap()[N]?;

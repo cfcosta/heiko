@@ -96,7 +96,7 @@
     "on_event": false,
     "title": false,
     "notify": false,
-    "repo_data": false,
+    "project_data": false,
     "recover": false,
     "run_end": true,
     "view": true,
@@ -125,7 +125,7 @@
   "commands": [],
   "jobs": [],
   "pages": [],
-  "repo_nav": null,
+  "project_nav": null,
   "picker_auto": null,
   "continues": null,
   "listed_commands": false

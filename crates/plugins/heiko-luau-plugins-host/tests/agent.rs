@@ -31,6 +31,23 @@ use heiko_store::Store;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
 
+/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
+/// project with the id `project`, working in its one repository of the
+/// same name.
+fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
+    serde_json::json!({
+        "kind": kind,
+        "project": project,
+        "repos": [{
+            "id": project,
+            "name": project,
+            "path": format!("/{project}"),
+        }],
+        "model": model,
+    })
+}
+
+
 const EVERY_DAY: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui
@@ -169,7 +186,7 @@ fn a_plugin_takes_part_in_a_run() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("no-deploys", EVERY_DAY)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -546,7 +563,7 @@ fn a_plugin_that_becomes_active_mid_run_works_at_once() {
     let versions = Settable::default();
     let plugins = block_on_io(LuauPlugins::live(
         std::sync::Arc::new(versions.clone()),
-        json!({ "kind": "chat", "repo": "heiko-plugins", "model": "m" }),
+        run_of("chat", "heiko-plugins", "m"),
         None,
     ));
     let agent = Agent::new(llm.clone())
@@ -588,7 +605,7 @@ fn a_new_version_takes_over_with_its_state() {
     *versions.0.lock().unwrap() = vec![active("counter", COUNTER_V1)];
     let plugins = block_on_io(LuauPlugins::live(
         std::sync::Arc::new(versions.clone()),
-        json!({ "kind": "chat", "repo": "heiko-plugins", "model": "m" }),
+        run_of("chat", "heiko-plugins", "m"),
         None,
     ));
     let agent = Agent::new(llm)
@@ -767,7 +784,8 @@ impl AgentTool for Click {
                 action: "set",
                 args: &json!({ "n": 10 }),
                 run: &ctx.run.0,
-                repo: None,
+                project: None,
+                repos: &[],
                 state: &json!({}),
                 settings: None,
                 chats: None,
@@ -789,7 +807,7 @@ impl AgentTool for Click {
 #[test]
 fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
     let home = tempfile::tempdir().unwrap();
-    let repo = heiko_vcs_host::ProjectRepo::init(
+    let repo = heiko_vcs_host::CheckoutRepo::init(
         home.path().join("v1"),
         heiko_vcs_host::Identity::default(),
         &[
@@ -808,7 +826,7 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
         || {},
     );
     let jj = heiko_vcs_host::JjRepository::new(
-        heiko_vcs_host::Project::from(repo),
+        heiko_vcs_host::Checkout::from(repo),
         heiko_vcs_host::Identity::default(),
     );
     block_on_io(registry.reload(&jj, &trunk));
@@ -825,7 +843,7 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
         .plugin(
             LuauPlugins::new(
                 block_on_io(registry.active()),
-                json!({ "kind": "chat", "repo": "r", "model": "m" }),
+                run_of("chat", "r", "m"),
                 None,
             )
             .with_dispatch(
@@ -871,7 +889,7 @@ fn a_plugin_sets_a_turns_effort() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("think-later", THINK_LATER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -927,7 +945,7 @@ fn a_run_hook_calls_the_model_and_decide_it_uses() {
     let plugins = LuauPlugins::new(
         // The first plugin that picks an effort is the last asked.
         vec![active("plain", PLAIN), active("thinker", THINKER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         Some(std::sync::Arc::new(decide.clone())),
     );
     let agent = Agent::new(llm.clone()).plugin(plugins);
@@ -1029,7 +1047,7 @@ fn a_run_hook_reads_the_conversation_it_uses() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("blind", BLIND), active("reader", READER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1097,7 +1115,7 @@ fn start_sets_the_effort_on_auto_only() {
         let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
         let plugins = LuauPlugins::new(
             vec![active("picker", PICKER)],
-            json!({ "kind": "main", "repo": "r", "model": "m" }),
+            run_of("main", "r", "m"),
             None,
         );
         let mut agent = Agent::new(llm.clone())
@@ -1148,7 +1166,7 @@ fn a_plugin_hears_the_events_it_names() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("tally", TALLY)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1208,7 +1226,7 @@ fn a_plugin_changes_what_the_model_reads_of_a_result() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("short", SHORT)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1245,7 +1263,7 @@ fn a_plugin_adds_to_what_a_run_starts_with() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("house-rules", HOUSE_RULES)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).plugin(plugins);
@@ -1307,7 +1325,7 @@ fn a_plugin_rewrites_a_runs_context() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("forgetful", FORGETFUL)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1359,7 +1377,7 @@ fn a_stopped_run_still_ends_for_its_plugins() {
         std::sync::Arc::new(heiko_luau_plugins_host::store::Stores::memory());
     let plugins = LuauPlugins::new(
         vec![active("on-end", ON_END)],
-        json!({ "kind": "chat", "repo": "home", "model": "m" }),
+        run_of("chat", "home", "m"),
         None,
     )
     .with_stores(stores.clone());
@@ -1418,7 +1436,7 @@ fn each_plugin_continues_as_often_as_it_declares() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("insists", INSISTS), active("nags", NAGS)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     // As heiko's host runs it: the plugins keep their own counts.
@@ -1478,7 +1496,7 @@ return heiko.plugin { start = function(plan, model, env)
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("broken", BROKEN)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).plugin(plugins);
@@ -1520,7 +1538,7 @@ fn a_long_message_reaches_rewrite_context_whole() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("measurer", MEASURER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm).tool(ExecCommand).plugin(plugins);
@@ -1571,7 +1589,7 @@ fn infer_asks_in_the_runs_conversation() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("summer", SUMMER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -1663,7 +1681,7 @@ fn a_request_of_its_own_carries_earlier_turns() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("reteller", RETELLER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1755,7 +1773,7 @@ fn a_rewrite_drops_calls_and_replaces_texts() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("pruner", PRUNER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1841,7 +1859,7 @@ fn a_result_is_archived_and_shortened_unflagged() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("reader", ARCHIVER)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     )
     .with_archive(dir.path().to_owned());
@@ -1894,7 +1912,7 @@ fn an_archive_needs_its_use() {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("reader", &source)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -1937,7 +1955,7 @@ fn a_hook_under_way_when_its_run_stopped_goes_on_when_it_resumes() {
     let plugins = || {
         LuauPlugins::new(
             vec![active("noter", NOTER)],
-            json!({ "kind": "main", "repo": "r", "model": "m" }),
+            run_of("main", "r", "m"),
             Some(std::sync::Arc::new(decide.clone())),
         )
     };
@@ -2034,7 +2052,7 @@ fn a_run_keeps_a_journal_only_while_a_hook_awaits() {
     let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.5);
     let plugins = LuauPlugins::new(
         vec![active("checker", CHECKER), active("still", STILL)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         Some(std::sync::Arc::new(decide)),
     );
     let agent = Agent::new(llm).plugin(plugins);
@@ -2093,7 +2111,7 @@ return heiko.plugin { uses = { decide = true },
     let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.5);
     let plugins = LuauPlugins::new(
         vec![active("local", local_only), active("mixed", mixed)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         Some(std::sync::Arc::new(decide)),
     );
     let agent = Agent::new(llm).plugin(plugins);
@@ -2153,7 +2171,7 @@ return heiko.plugin {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("empty", empty_view), active("stable", stable_view)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm).plugin(plugins);
@@ -2302,7 +2320,7 @@ return heiko.plugin {
             active("compactor", compactor),
             active("unused", unused),
         ],
-        json!({ "kind": "main", "repo": "r", "model": model_id }),
+        run_of("main", "r", &model_id),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -2396,7 +2414,7 @@ return heiko.plugin {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("pruner", &pruner), active("broken", broken)],
-        json!({ "kind": "main", "repo": "r", "model": model_id }),
+        run_of("main", "r", &model_id),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -2572,7 +2590,7 @@ return heiko.plugin {{
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         plugins_vec,
-        json!({ "kind": "main", "repo": "r", "model": model_id }),
+        run_of("main", "r", &model_id),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -2720,7 +2738,7 @@ return heiko.plugin {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("rewriter", rewriter), active("observer", observer)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -2791,7 +2809,7 @@ return heiko.plugin {{
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("rewriter", &rewriter)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -2840,7 +2858,7 @@ return heiko.plugin {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("inspector", inspector)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm.clone())
@@ -2929,7 +2947,7 @@ return heiko.plugin {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         vec![active("watcher", watcher)],
-        json!({ "kind": "main", "repo": "r", "model": "m" }),
+        run_of("main", "r", "m"),
         None,
     );
     let agent = Agent::new(llm).tool(ExecCommand).plugin(plugins);

@@ -46,11 +46,109 @@ impl std::fmt::Display for RepoId {
     }
 }
 
+/// A project's own id: given once, when the project is made, and kept
+/// when it is renamed. A plugin keys what it keeps for a project on it:
+/// its store, its settings' copy, its pages.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+)]
+#[serde(transparent)]
+pub struct ProjectId(pub String);
+
+impl ProjectId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ProjectId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for ProjectId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for ProjectId {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<String> for ProjectId {
+    fn eq(&self, other: &String) -> bool {
+        &self.0 == other
+    }
+}
+
+impl From<String> for ProjectId {
+    fn from(id: String) -> Self {
+        Self(id)
+    }
+}
+
+impl From<&str> for ProjectId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
+/// A project: what the sidebar's switcher selects, the scope of every
+/// plugin's data and pages, and what a run belongs to (ADR 0075). It
+/// holds one or more repositories, the first its home.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProjectCtx {
+    pub id: ProjectId,
+    /// The name the switcher lists it under; it can change.
+    pub name: String,
+    /// Its repositories, in the project's order.
+    pub repos: Vec<RepoCtx>,
+}
+
+impl ProjectCtx {
+    /// A project of the one repository `repo`, under its name and the
+    /// project id it carries: heiko's own repositories of a kind are
+    /// each one.
+    pub fn of_one(repo: RepoCtx) -> Self {
+        Self {
+            id: repo.project.clone(),
+            name: repo.name.clone(),
+            repos: vec![repo],
+        }
+    }
+
+    /// The repository listed as `name` in the project.
+    pub fn repo(&self, name: &str) -> Option<&RepoCtx> {
+        self.repos.iter().find(|repo| repo.name == name)
+    }
+
+    /// The project's first repository: where a hook with no run works
+    /// when it needs one place.
+    pub fn first(&self) -> Option<&RepoCtx> {
+        self.repos.first()
+    }
+}
+
 /// A repository runs work in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoCtx {
     /// Its own id, which no path is made into.
     pub id: RepoId,
+    /// The project it belongs to: exactly one.
+    pub project: ProjectId,
     /// The name the sidebar lists it under.
     pub name: String,
     /// Where it is fetched from and pushed to, such as
@@ -173,7 +271,11 @@ impl std::fmt::Debug for RepoLauncher {
 #[derive(Debug, Clone)]
 pub struct RunCtx {
     pub kind: RunKind,
-    pub repo: RepoCtx,
+    /// The project the run belongs to, with all its repositories.
+    pub project: ProjectCtx,
+    /// The repositories the run works in, its home first. Exactly one
+    /// until a run may enter another of its project's.
+    pub repos: Vec<RepoCtx>,
     /// The model the run (or sub-agent) runs on.
     pub model: String,
     /// The reasoning effort picked by hand; `None` is auto.
@@ -181,6 +283,17 @@ pub struct RunCtx {
     /// What the host has for this run, and what plugins provide: the decider when there is a
     /// key, the run's workspace, and so on.
     pub services: Services,
+}
+
+impl RunCtx {
+    /// The repository the run started in, where its workspace is.
+    ///
+    /// # Panics
+    ///
+    /// When the run has no repository: the host starts none without.
+    pub fn home(&self) -> &RepoCtx {
+        self.repos.first().expect("a run works in a repository")
+    }
 }
 
 /// What a run's turn left in its workspace: its commit, and the paths
@@ -360,13 +473,15 @@ pub enum Push {
 pub const HOST_RECORD: &str = "heiko-host";
 
 /// What the host records under [`HOST_RECORD`] as a run starts: the
-/// repository it works in, and the plan a stored run shows as the live
-/// one did.
+/// project it belongs to, the repositories it works in (its home
+/// first), and the plan a stored run shows as the live one did.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
 )]
 pub struct HostRecord {
-    pub repo: String,
+    pub project: ProjectId,
+    /// Exactly one for now: the home.
+    pub repos: Vec<RepoId>,
     /// The reasoning effort picked, as the plan says it: `auto`, `high`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
@@ -435,6 +550,16 @@ pub trait Conversations: Send + Sync {
 
     /// The id of `repo`'s main chat, once it is made.
     fn main_of(&self, repo: &str) -> Option<String>;
+
+    /// The project that heiko's own repository `repo` is, once it is
+    /// made: each such repository is a project of that one repository,
+    /// under an id of its own. What a plugin keeps for it (its settings'
+    /// copy, its runs) is keyed on this id. A host that keeps no
+    /// projects says none.
+    fn project_of(&self, repo: &str) -> Option<ProjectId> {
+        let _ = repo;
+        None
+    }
 
     /// Whether `repo`'s main chat has a turn going.
     fn running(&self, repo: &str) -> bool;
@@ -757,8 +882,10 @@ pub struct HostCx {
     pub services: Services,
     /// heiko's directory for data shared by every repository.
     pub dir: PathBuf,
-    /// The repositories the host lists.
+    /// The repositories the host lists, of every project.
     pub repos: Vec<RepoCtx>,
+    /// The projects the host lists, each with its repositories.
+    pub projects: Vec<ProjectCtx>,
     push: Arc<dyn Fn(Push) + Send + Sync>,
 }
 
@@ -774,7 +901,7 @@ impl HostCx {
         runtime: tokio::runtime::Handle,
         services: Services,
         dir: PathBuf,
-        repos: Vec<RepoCtx>,
+        projects: Vec<ProjectCtx>,
         push: Arc<dyn Fn(Push) + Send + Sync>,
     ) -> Self {
         Self {
@@ -782,9 +909,18 @@ impl HostCx {
             runtime,
             services,
             dir,
-            repos,
+            repos: projects
+                .iter()
+                .flat_map(|project| project.repos.iter().cloned())
+                .collect(),
+            projects,
             push,
         }
+    }
+
+    /// The project with the id `id`.
+    pub fn project(&self, id: &str) -> Option<&ProjectCtx> {
+        self.projects.iter().find(|project| project.id.0 == id)
     }
 
     /// The repository listed as `name`.
@@ -805,6 +941,23 @@ impl HostCx {
             .collect())
     }
 
+    /// Every stored run of `project`.
+    pub async fn runs_of(
+        &self,
+        project: &ProjectId,
+    ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
+        Ok(self
+            .records_everywhere(HOST_RECORD)
+            .await?
+            .into_iter()
+            .filter(|(_, body)| {
+                serde_json::from_value::<HostRecord>(body.clone())
+                    .is_ok_and(|record| &record.project == project)
+            })
+            .map(|(run, _)| run)
+            .collect())
+    }
+
     /// Every stored run that works in `repo`.
     pub async fn runs_in(
         &self,
@@ -816,7 +969,7 @@ impl HostCx {
             .into_iter()
             .filter(|(_, body)| {
                 serde_json::from_value::<HostRecord>(body.clone())
-                    .is_ok_and(|record| record.repo == repo.name)
+                    .is_ok_and(|record| record.repos.contains(&repo.id))
             })
             .map(|(run, _)| run)
             .collect())

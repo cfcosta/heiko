@@ -263,10 +263,7 @@ impl Host {
                 base,
                 &choice,
                 window,
-                HostRecord {
-                    repo: repo.name.clone(),
-                    ..HostRecord::default()
-                },
+                self.record_for(&repo.name),
             )
         };
         let ctx = registered.run(kind, &choice, Services::default());

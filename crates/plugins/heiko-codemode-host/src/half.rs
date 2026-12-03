@@ -34,7 +34,7 @@ impl HostHalf for CodemodeHost {
         let decide = run.services.get::<Arc<dyn Decider>>().cloned();
         Ok(vec![Box::new(
             crate::Codemode::new(decide)
-                .with_repository(run.repo.dir.join("codemode-modules")),
+                .with_repository(run.home().dir.join("codemode-modules")),
         )])
     }
 
@@ -119,8 +119,11 @@ async fn approve_or_decline(
     }
     let host: HostRecord = serde_json::from_str(&own_hosts[0])
         .map_err(|_| "run host record is malformed".to_owned())?;
-    let repo = cx
-        .repo(&host.repo)
+    // The run's home: where its promoted modules are kept.
+    let repo = host
+        .repos
+        .first()
+        .and_then(|home| cx.repos.iter().find(|repo| repo.id == *home))
         .ok_or("run repository is not configured on this host")?;
     let repository = crate::repository_modules::RepositoryModules::new(
         repo.dir.join("codemode-modules"),

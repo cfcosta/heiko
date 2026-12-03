@@ -24,7 +24,7 @@ use heiko_agents::{Settings, Trigger, event::Message};
 use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
 use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -155,7 +155,7 @@ impl Fixture {
     /// in the store.
     async fn new(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        ProjectRepo::init(
+        CheckoutRepo::init(
             home.path().join("agents").join("watch"),
             Identity::default(),
             &heiko_agents_host::package("watch", source),
@@ -334,7 +334,7 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
     assert_eq!(f.trigger("feed").await.unwrap().error, None);
 
     // A new version without the stream closes it.
-    let next = ProjectRepo::init(
+    let next = CheckoutRepo::init(
         f.home.path().join("next"),
         Identity::default(),
         &heiko_agents_host::package(
@@ -346,7 +346,7 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
     .unwrap();
     let trunk = next.trunk().unwrap();
     let repo = heiko_vcs_host::JjRepository::new(
-        Project::from(next),
+        Checkout::from(next),
         Identity::default(),
     );
     f.agents.registry().reload("watch", &repo, &trunk).await;

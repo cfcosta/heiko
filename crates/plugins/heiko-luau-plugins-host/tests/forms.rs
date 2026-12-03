@@ -18,8 +18,25 @@ use heiko_luau_plugins_host::{
     registry::{ActionCall, Registry},
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
 use serde_json::{Value, json};
+
+/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
+/// project with the id `project`, working in its one repository of the
+/// same name.
+fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
+    serde_json::json!({
+        "kind": kind,
+        "project": project,
+        "repos": [{
+            "id": project,
+            "name": project,
+            "path": format!("/{project}"),
+        }],
+        "model": model,
+    })
+}
+
 
 const QUIZ: &str = r#"
 local heiko = require("heiko")
@@ -70,7 +87,7 @@ return heiko.plugin { tools = {
 "#;
 
 fn registry(home: &std::path::Path) -> Registry {
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         home.join("v1"),
         Identity::default(),
         &[
@@ -89,7 +106,7 @@ fn registry(home: &std::path::Path) -> Registry {
     let registry =
         Registry::at(home.join("x"), home.join("allowed.json"), || {});
     let jj = heiko_vcs_host::JjRepository::new(
-        Project::from(repo),
+        Checkout::from(repo),
         Identity::default(),
     );
     block_on_io(registry.reload(&jj, &trunk));
@@ -134,7 +151,7 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
     let plugins = LuauPlugins::new(
         block_on_io(registry.active()),
-        json!({ "kind": "chat", "repo": "home", "model": "m" }),
+        run_of("chat", "home", "m"),
         None,
     )
     .with_dispatch(Dispatch {
@@ -196,7 +213,8 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
                         action: click.action,
                         args: &click.args,
                         run: &id.0,
-                        repo: None,
+                        project: None,
+                repos: &[],
                         state: &state,
                         settings: None,
                         chats: None,
@@ -351,7 +369,7 @@ fn a_tool_that_waits_for_the_person_is_the_models_alone() {
     let registry = registry(home.path());
     let plugins = LuauPlugins::new(
         block_on_io(registry.active()),
-        json!({ "kind": "chat", "repo": "home", "model": "m" }),
+        run_of("chat", "home", "m"),
         None,
     );
     use heiko_agent::plugin::Plugin as _;

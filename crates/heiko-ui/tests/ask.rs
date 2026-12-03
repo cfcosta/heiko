@@ -37,7 +37,7 @@ use heiko_ui_remote::{
     update::HostUpdate,
     view::RunView,
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
@@ -83,19 +83,19 @@ fn own_dir() -> PathBuf {
     tempfile::tempdir().unwrap().keep()
 }
 
-fn project() -> Project {
+fn checkout() -> Checkout {
     let checkout = own_dir();
     git(&checkout, &["init", "--quiet"]);
     git(
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::ProjectRepo::import(
+    heiko_vcs_host::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         own_dir().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -113,7 +113,7 @@ fn host_on(llm: &ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -127,7 +127,7 @@ fn host_on(llm: &ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
         .with_repository(
             REPO,
             Arc::new(heiko_vcs_host::JjRepository::new(
-                project(),
+                checkout(),
                 Identity::default(),
             )),
         );
@@ -182,7 +182,8 @@ fn act(
         action: action.into(),
         args,
         run: run.0.to_string(),
-        repo: Some(REPO.into()),
+        project: host.project_of(REPO).map(|project| project.0),
+        repos: home_of(host),
         state: state.clone(),
         settings: None,
         live: true,
@@ -407,6 +408,7 @@ fn call(
 ) -> (Value, Value) {
     let context = Context {
         run: json!({ "id": run.0.as_ref(), "kind": "main", "call": "call_ask", "live": true }),
+        project: Value::Null,
         now: json!({}),
         settings: json!({}),
         state,
@@ -574,6 +576,7 @@ impl Serving {
                 let captured = Arc::new(std::sync::Mutex::new(None));
                 let context = Context {
                     run: json!({ "id": run.0.as_ref(), "kind": "main", "call": "call_ask", "live": true }),
+                    project: Value::Null,
                     now: json!({}),
                     settings: json!({}),
                     state: state.clone(),
@@ -877,4 +880,10 @@ fn two_waiting_runs_keep_their_own_answers(cx: &mut TestAppContext) {
         json!([{ "picked": ["End the turn"] }, { "picked": ["Run list badge"] }])
     );
     assert_eq!(of("second"), json!([{ "picked": ["Right"] }]));
+}
+
+/// The repository the runs work in, by id, as an action names it.
+fn home_of(host: &Host) -> Vec<String> {
+    let catalog = host.block_on(host.catalog());
+    catalog.repo(REPO).map(|repo| repo.id.0.clone()).into_iter().collect()
 }

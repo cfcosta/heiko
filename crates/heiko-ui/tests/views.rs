@@ -8,7 +8,7 @@ use heiko_demo as demo;
 use heiko_ui_plugin::{
     Point,
     PointCx,
-    points::{self, AtApp, AtRepo, AtRun},
+    points::{self, AtApp, AtProject, AtRun},
     wire::{Built, Contributed, Layout, View, ViewKey, Wired},
 };
 use heiko_ui_remote::{
@@ -124,14 +124,12 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
         count(same!(points::REPO_KIND, AtApp));
         count(same!(points::WAITING, AtApp));
         for repo in ws.catalog().repos.clone() {
-            let at = || AtRepo {
-                repo: repo.name.clone(),
-            };
-            count(same!(points::SIDEBAR_REPO, at()));
+            let at = || AtProject::new(repo.name.clone());
+            count(same!(points::SIDEBAR_PROJECT, at()));
             count(same!(points::HOME, at()));
             count(same!(points::COMPOSER_HINT, at()));
-            count(same!(points::REPO_MENU, at()));
-            count(same!(points::REPO_ACTIONS, at()));
+            count(same!(points::PROJECT_MENU, at()));
+            count(same!(points::PROJECT_ACTIONS, at()));
             count(same!(points::KIND_ROW_END, at()));
             count(same!(points::KIND_ROW_LINE, at()));
         }
@@ -322,7 +320,7 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
         }
         let Built::Commands { commands } = ws.build_view(&ViewKey {
             view: View::Commands {
-                repo: Some("heiko-agent".into()),
+                project: Some("heiko-agent".into()),
             },
             layout,
         }) else {
@@ -362,7 +360,7 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
 /// The demo run's page parameters: of its repository and its run.
 fn page_params() -> std::collections::BTreeMap<String, String> {
     [
-        ("repo".to_owned(), "heiko-agent".to_owned()),
+        ("project".to_owned(), "heiko-agent".to_owned()),
         ("run".to_owned(), demo::run_id().0.to_string()),
     ]
     .into()
@@ -456,12 +454,12 @@ fn some_pages_are_laid_out_for_the_phone(cx: &mut TestAppContext) {
 
 /// A phone's commands are the computer's, `goal` among them.
 #[gpui::test]
-fn a_phone_gets_the_repository_s_commands(cx: &mut TestAppContext) {
+fn a_phone_gets_the_project_s_commands(cx: &mut TestAppContext) {
     let (workspace, mut cx, _host) = open(cx);
     workspace.update(&mut cx, |ws, _| {
         let Built::Commands { commands } = ws.build_view(&ViewKey {
             view: View::Commands {
-                repo: Some("heiko-agent".into()),
+                project: Some("heiko-agent".into()),
             },
             layout: Layout::of(true, 400.),
         }) else {

@@ -186,13 +186,13 @@ impl Host {
         Ok(())
     }
 
-    /// Sweeps every listed repository's project of the workspaces and
+    /// Sweeps every listed repository's checkout of the workspaces and
     /// heads no open run owns (`Repository::sweep`): those of runs
     /// gone, landed, dropped, or of sub-agents that failed or were cut
     /// off, whose commits go too. A main chat's checkout, the default
     /// workspace, and the workspaces of open chats stay.
     pub async fn sweep(&self) -> anyhow::Result<()> {
-        // No run starts while the sweep reads what the projects hold and
+        // No run starts while the sweep reads what the checkouts hold and
         // who owns it: every repository's, taken in the list's order.
         let slots = self.repos.lock().expect("not poisoned").clone();
         let states: Vec<Arc<RepoState>> = slots
@@ -203,14 +203,14 @@ impl Host {
         for state in &states {
             _starting.push(state.starting.lock().await);
         }
-        // What the projects hold, before what the store says: a run that
+        // What the checkouts hold, before what the store says: a run that
         // starts after is in neither.
         let mut held = Vec::new();
         for slot in slots {
             match slot.repository().await {
                 Ok(repository) => {
                     let holds = repository.held().await?;
-                    held.push((slot.name.clone(), repository, holds));
+                    held.push((slot.id.clone(), repository, holds));
                 }
                 Err(error) => eprintln!("heiko-ui: cannot sweep: {error:#}"),
             }
@@ -267,7 +267,7 @@ impl Host {
     /// its workspaces and heads, and where each stands.
     fn owners(
         &self,
-        repo: &str,
+        repo: &RepoId,
         main: &str,
         runs: &Runs,
         live: &HashSet<String>,
@@ -300,7 +300,8 @@ impl Host {
             let Some(tag) = runs.tags.get(&record.id) else {
                 continue;
             };
-            if tag.repo != repo || main_ids.contains(&record.id) {
+            if tag.repos.first() != Some(repo) || main_ids.contains(&record.id)
+            {
                 continue;
             }
             let parent = match &record.kind {

@@ -81,29 +81,39 @@ fn catalog() -> Catalog {
     let mut catalog = Catalog {
         repos: vec![
             Repo {
-                name: REPO.into(),
                 main: Some(id("main")),
-                ..Default::default()
+                ..Repo::new(REPO, "")
             },
             Repo {
-                name: AGENT.into(),
                 main: Some(id("agent-main")),
                 kind: Some(heiko_agents::KIND.to_owned()),
-                ..Default::default()
+                ..Repo::new(AGENT, "")
             },
             Repo {
-                name: NEW.into(),
                 kind: Some(heiko_agents::KIND.to_owned()),
-                ..Default::default()
+                ..Repo::new(NEW, "")
             },
         ],
-        open_repos: vec![REPO.into()],
+        open_projects: vec![REPO.into()],
         ..Default::default()
     };
     catalog.plugin_data.insert(
         heiko_agents::NAME.into(),
         PluginValue::from_json(serde_json::to_value(overview()).unwrap()),
     );
+    // An agent's repository is a project of that one repository, whose
+    // data says whose it is.
+    catalog.settle_projects();
+    for name in [AGENT, NEW] {
+        let of = heiko_agents::OfProject {
+            agent: Some(name.to_owned()),
+        };
+        catalog
+            .project_mut(&name.into())
+            .unwrap()
+            .plugins
+            .insert(heiko_agents::NAME.into(), PluginValue::typed(of));
+    }
     catalog
 }
 
@@ -165,7 +175,7 @@ fn an_agent_s_tree_lists_its_crew(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, _| {
         let rows = ws.rows_named(AGENT).unwrap();
         let crew: Vec<String> = ws
-            .repo_tree(&rows)
+            .project_tree(&rows)
             .into_iter()
             .filter_map(|row| match row {
                 TreeRow::Run { run, .. } => Some(run.title.clone()),

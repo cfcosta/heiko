@@ -10,6 +10,14 @@
 //! Whenever every message has arrived, every phone shows what the
 //! computer shows ([`Workspace::synced`]), and the computer shows what
 //! the person asked for, from whichever device they asked.
+//!
+//! The host lists two or three projects of one to three repositories
+//! each (ADR 0075), and chats start in any of them. The person hides a
+//! project, renames one and removes a repository from one, from any
+//! device; the host moves a repository to another project. Then, on
+//! every device, every repository is in exactly one project, a
+//! project's runs are its repositories', a hidden project's runs are
+//! History's alone, and the computer shows the projects the host lists.
 
 #![allow(
     clippy::disallowed_methods,
@@ -23,8 +31,13 @@ use std::{
     rc::Rc,
 };
 
-use hegel::{HealthCheck, TestCase, generators as gs};
+use hegel::{
+    HealthCheck,
+    TestCase,
+    generators::{self as gs, Generator as _},
+};
 use heiko_agent::tool::RunId;
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_remote::{
     Workspace,
     WorkspaceEvent,
@@ -34,9 +47,9 @@ use heiko_ui_remote::{
     view::{Item, Origin, RunView},
     workspace::Synced,
 };
-use sync::{Keep, Net, Reply, Who, assert_synced, models, pick};
+use sync::{Keep, Layout, Net, Reply, Who, assert_synced, models, pick};
 
-use crate::sync;
+use crate::{common::projects, sync};
 
 /// What the person asked for, in the order the host got it from any
 /// device: what the computer must show once everything arrived.
@@ -63,8 +76,10 @@ struct Asked {
     ending: HashSet<RunId>,
     /// The branch kept last.
     kept: Option<RunId>,
-    /// Repositories hidden.
-    hidden_repos: HashSet<String>,
+    /// Projects hidden.
+    hidden_projects: HashSet<ProjectId>,
+    /// The name each project was given last, as the host got it.
+    names: HashMap<ProjectId, String>,
     /// Chats ever asked to land or be dropped, and the messages that came
     /// for them after: the host refuses those once the chat ended.
     asked_to_end: HashSet<RunId>,
@@ -82,13 +97,18 @@ impl Asked {
     /// The host got `event`.
     fn arrived(&mut self, event: &WorkspaceEvent) {
         match event {
-            WorkspaceEvent::NewRun { prompt, repo, .. } => {
+            WorkspaceEvent::NewRun {
+                prompt,
+                project,
+                repo,
+                ..
+            } => {
                 self.said_once(prompt);
-                // A repository hidden before cannot take a new chat, nor
+                // A project hidden before cannot take a new chat, nor
                 // can none, once two devices hid one each; the host says
                 // so.
-                let refused =
-                    repo.is_empty() || self.hidden_repos.contains(repo);
+                let refused = repo.is_empty()
+                    || self.hidden_projects.contains(project);
                 self.said.push((None, prompt.clone(), refused))
             }
             WorkspaceEvent::Fork { prompt, .. } => {
@@ -101,8 +121,11 @@ impl Asked {
                 self.asked_to_end.insert(run.clone());
             }
             WorkspaceEvent::KeepBranch { run } => self.kept = Some(run.clone()),
-            WorkspaceEvent::HideRepo { repo, .. } => {
-                self.hidden_repos.insert(repo.clone());
+            WorkspaceEvent::HideProject { project, .. } => {
+                self.hidden_projects.insert(project.clone());
+            }
+            WorkspaceEvent::RenameProject { project, name } => {
+                self.names.insert(project.clone(), name.clone());
             }
             WorkspaceEvent::Say { run, text, .. } => {
                 self.said_once(text);
@@ -294,15 +317,18 @@ impl Asked {
                 "the kept branch"
             );
         }
-        for repo in &self.hidden_repos {
+        for project in &self.hidden_projects {
             assert!(
-                computer
-                    .catalog
-                    .repos
-                    .iter()
-                    .all(|listed| &listed.name != repo),
-                "{repo} is still listed"
+                !computer.catalog.is_listed_project(project),
+                "{project} is still listed"
             );
+        }
+        // A project that still is has the name it was given last; one
+        // whose last repository moved away is gone.
+        for (id, name) in &self.names {
+            if let Some(project) = computer.catalog.project(id) {
+                assert_eq!(&project.name, name, "{id}'s name");
+            }
         }
         let settings = &computer.catalog.models.settings;
         for (id, hidden) in &self.hidden {
@@ -350,8 +376,13 @@ impl DerefMut for Heiko {
 }
 
 impl Heiko {
+    /// Two projects of one repository each.
     fn new(phones: usize) -> Self {
-        let mut net = Net::new(phones, Keep::Memory);
+        Self::in_layout(phones, Layout::default())
+    }
+
+    fn in_layout(phones: usize, layout: Layout) -> Self {
+        let mut net = Net::in_layout(phones, Keep::Memory, layout);
         // What the host gets: the computer's own requests, and phones'
         // as they arrive; and what it answers.
         let asked = Rc::new(RefCell::new(Asked::default()));
@@ -374,7 +405,7 @@ impl Heiko {
         };
         // The first repository's main chat has a turn, which new chats
         // can start from.
-        let main = heiko.computer.runs()[0].id.clone();
+        let main = heiko.main_of("repo");
         heiko.say_to(Who::Computer, &main, "the first turn".into());
         heiko.host_settles();
         heiko.gate.answer(0, Reply::Text);
@@ -396,7 +427,7 @@ impl Heiko {
 
 #[hegel::state_machine]
 impl Heiko {
-    /// The person starts a chat.
+    /// The person starts a chat, where the device is.
     #[rule]
     fn new_chat(&mut self, tc: TestCase) {
         let who = self.who(&tc);
@@ -408,6 +439,74 @@ impl Heiko {
         });
         device.cx.run_until_parked();
         self.after_action(who);
+    }
+
+    /// The person starts a chat in a project they pick, at home in one
+    /// of its repositories, as the device lists them.
+    #[rule(weight = 2)]
+    fn new_chat_in_a_project(&mut self, tc: TestCase) {
+        let who = self.who(&tc);
+        let catalog = self.catalog_on(who);
+        let Some(project) = projects::pick_listed(&tc, &catalog, None) else {
+            tc.reject()
+        };
+        let repos: Vec<String> = catalog
+            .repos_of(&project)
+            .into_iter()
+            .map(|repo| repo.name.clone())
+            .collect();
+        tc.assume(!repos.is_empty());
+        let repo = tc.draw(gs::sampled_from(repos));
+        let text = self.prompt();
+        tc.event("a chat starts in a picked project");
+        self.new_chat_in(who, &project, &repo, text);
+    }
+
+    /// The person gives a project another name.
+    #[rule]
+    fn rename_project(&mut self, tc: TestCase) {
+        let who = self.who(&tc);
+        let catalog = self.catalog_on(who);
+        let Some(project) = projects::pick_listed(&tc, &catalog, None) else {
+            tc.reject()
+        };
+        // No other project has it: the host keeps names apart.
+        let name = format!("named {}", self.prompt());
+        tc.event("a project renamed");
+        self.net.rename_project(who, &project, &name);
+    }
+
+    /// The person removes a repository from its project, which keeps
+    /// its last one.
+    #[rule]
+    fn remove_repo(&mut self, tc: TestCase) {
+        let who = self.who(&tc);
+        let catalog = self.catalog_on(who);
+        let Some(repo) = projects::pick_repo(&tc, &catalog) else {
+            tc.reject()
+        };
+        tc.event("a repository removed");
+        self.net.remove_repo(who, &repo);
+    }
+
+    /// The host moves a repository to another project: its runs go with
+    /// it, and a project it leaves empty goes.
+    #[rule]
+    fn host_moves_a_repo(&mut self, tc: TestCase) {
+        let catalog = self.catalog_on(Who::Computer);
+        let Some(repo) = projects::pick_repo(&tc, &catalog) else {
+            tc.reject()
+        };
+        let ids: Vec<ProjectId> = catalog
+            .projects
+            .iter()
+            .filter(|project| catalog.project_kind(&project.id).is_none())
+            .map(|project| project.id.clone())
+            .collect();
+        let to = tc.draw(gs::sampled_from(ids).print_as_debug());
+        if self.host_moves(&repo, &to) {
+            tc.event("a repository moved");
+        }
     }
 
     /// The person writes to a chat: a live one is steered, a finished
@@ -590,25 +689,24 @@ impl Heiko {
         self.after_action(who);
     }
 
-    /// The person stops listing a repository, while another is listed.
+    /// The person stops listing a project, while another is listed.
     #[rule]
-    fn hide_repo(&mut self, tc: TestCase) {
+    fn hide_project(&mut self, tc: TestCase) {
         let who = self.who(&tc);
         let device = self.device(who);
-        let repos: Vec<String> =
+        let projects: Vec<ProjectId> =
             device.workspace.read_with(&device.cx, |ws, _| {
                 ws.catalog()
-                    .repos
-                    .iter()
-                    .map(|repo| repo.name.clone())
+                    .listed_projects()
+                    .map(|project| project.id.clone())
                     .collect()
             });
-        tc.assume(repos.len() > 1);
-        let repo = tc.draw(gs::sampled_from(repos));
-        tc.event("a repository hidden");
+        tc.assume(projects.len() > 1);
+        let project = tc.draw(gs::sampled_from(projects).print_as_debug());
+        tc.event("a project hidden");
         device
             .workspace
-            .update(&mut device.cx, |ws, cx| ws.remove_repo(&repo, cx));
+            .update(&mut device.cx, |ws, cx| ws.remove_project(&project, cx));
         device.cx.run_until_parked();
         self.after_action(who);
     }
@@ -842,6 +940,7 @@ impl Heiko {
             assert_synced(&format!("phone {phone}"), &computer, &theirs);
         }
         self.asked.borrow().shown_by(&computer);
+        self.assert_projects();
     }
 }
 
@@ -849,7 +948,8 @@ impl Heiko {
 #[hegel::test(test_cases = 30, suppress_health_check = [HealthCheck::TooSlow])]
 fn every_device_shows_what_any_device_did(tc: TestCase) {
     let phones = tc.draw(gs::integers().min_value(1).max_value(2));
-    let heiko = Heiko::new(phones);
+    let layout = sync::layout(&tc);
+    let heiko = Heiko::in_layout(phones, layout);
     hegel::stateful::machine(heiko).steps(30).run(tc);
 }
 
@@ -920,24 +1020,19 @@ fn a_sub_agent_closed_on_a_phone_before_cancel_is_still_marked_dropped() {
 }
 
 #[test]
-fn saying_to_a_hidden_repo_main_from_a_phone_converges_crdt() {
+fn saying_to_a_hidden_project_s_main_from_a_phone_converges_crdt() {
     let mut heiko = Heiko::new(1);
-    let other_main = heiko
-        .computer
-        .runs()
-        .into_iter()
-        .find(|run| run.repo == "other")
-        .expect("other repo main")
-        .id;
+    let other = heiko.host.project_of("other").expect("listed");
+    let other_main = heiko.host.block_on(heiko.host.main_of("other")).unwrap();
 
-    // Phone hides "other" locally (so `phone.is_main(other_main)` becomes
-    // false) and then sends a message to `other_main`, stamping
-    // `closed(other_main) = false` in its Class A CRDT before the computer
-    // has processed `HideRepo`.
+    // Phone hides "other"'s project locally (so
+    // `phone.is_main(other_main)` becomes false) and then sends a message
+    // to `other_main`, stamping `closed(other_main) = false` in its Class
+    // A CRDT before the computer has processed `HideProject`.
     let phone = heiko.device(Who::Phone(0));
     phone
         .workspace
-        .update(&mut phone.cx, |ws, cx| ws.remove_repo("other", cx));
+        .update(&mut phone.cx, |ws, cx| ws.remove_project(&other, cx));
     phone.cx.run_until_parked();
     heiko.say_to(Who::Phone(0), &other_main, "hello after hide".into());
     heiko.settle();
@@ -1024,23 +1119,18 @@ fn a_sub_agent_cancelled_before_phone_say_converges_closed() {
 }
 
 #[test]
-fn closing_a_hidden_repo_main_from_a_phone_converges_closed() {
+fn closing_a_hidden_project_s_main_from_a_phone_converges_closed() {
     let mut heiko = Heiko::new(1);
-    let other_main = heiko
-        .computer
-        .runs()
-        .into_iter()
-        .find(|run| run.repo == "other")
-        .expect("other repo main")
-        .id;
+    let other = heiko.host.project_of("other").expect("listed");
+    let other_main = heiko.host.block_on(heiko.host.main_of("other")).unwrap();
 
-    // Computer hides "other", then phone closes `other_main` (which is no
-    // longer a visible repo's main chat in `catalog.repos`). Host must accept
+    // Computer hides "other"'s project, then phone closes `other_main`
+    // (which is no longer a listed project's main chat). Host must accept
     // the close so computer and phone converge on `closed` and `crdt`.
     let computer = heiko.device(Who::Computer);
     computer
         .workspace
-        .update(&mut computer.cx, |ws, cx| ws.remove_repo("other", cx));
+        .update(&mut computer.cx, |ws, cx| ws.remove_project(&other, cx));
     computer.cx.run_until_parked();
     heiko.settle();
 

@@ -1,7 +1,7 @@
 //! heiko's operations against the jj CLI's in one repository
 //! (`docs/reference/vcs.md`, "Tagged operations"; ADR 0043, decision
 //! 6): heiko's main chat and the jj CLI of jj-lib's version take turns in
-//! a project's main workspace, the CLI making changes, describing them,
+//! a checkout's main workspace, the CLI making changes, describing them,
 //! setting bookmarks and snapshotting, heiko running its tools and adding
 //! and forgetting run workspaces. The operations each turn wrote are
 //! exactly the ones `is_heikos` says are, or are not, heiko's, and
@@ -32,7 +32,7 @@ use heiko_vcs_host::{
     DESCRIPTION_PREFIX,
     Identity,
     JjEnv,
-    ProjectRepo,
+    CheckoutRepo,
     Vcs,
     VcsPlugin,
     is_heikos,
@@ -114,11 +114,11 @@ fn turn(tc: &TestCase) -> Turn {
     }
 }
 
-/// A project heiko made, its main chat's tools, and the jj CLI's world.
+/// A checkout heiko made, its main chat's tools, and the jj CLI's world.
 struct World {
     _dir: tempfile::TempDir,
     root: PathBuf,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     tools: Vec<Arc<dyn AgentTool>>,
     runs: Vec<String>,
     made: usize,
@@ -142,19 +142,19 @@ impl World {
                 vars: HashMap::new(),
             },
         };
-        let project = ProjectRepo::init(
+        let checkout = CheckoutRepo::init(
             root.join("p"),
             identity.clone(),
             &[("a.txt".into(), "one\n".into())],
         )
         .unwrap();
-        let vcs = block_on(Vcs::open(project.main_dir().to_owned(), identity))
+        let vcs = block_on(Vcs::open(checkout.main_dir().to_owned(), identity))
             .unwrap();
         let tools = VcsPlugin::new(vcs).tools();
         Self {
             _dir: dir,
             root,
-            project,
+            checkout,
             tools,
             runs: Vec::new(),
             made: 0,
@@ -162,7 +162,7 @@ impl World {
     }
 
     fn main(&self) -> PathBuf {
-        self.project.main_dir().to_owned()
+        self.checkout.main_dir().to_owned()
     }
 
     fn call(&self, name: &str, args: Value) {
@@ -206,13 +206,13 @@ impl World {
             Heiko::AddRun => {
                 self.made += 1;
                 let name = format!("r{}", self.made);
-                let trunk = self.project.trunk().unwrap();
-                self.project.add_workspace(&name, &trunk).unwrap();
+                let trunk = self.checkout.trunk().unwrap();
+                self.checkout.add_workspace(&name, &trunk).unwrap();
                 self.runs.push(name);
             }
             Heiko::ForgetRun => {
                 if let Some(name) = self.runs.pop() {
-                    self.project.forget_workspace(&name).unwrap();
+                    self.checkout.forget_workspace(&name).unwrap();
                 }
             }
         }

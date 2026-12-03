@@ -499,3 +499,25 @@ fn a_cap_reads_as_tokens() {
     assert_eq!(labels, ["250k", "500k", "1M", "2M", "5M"]);
     assert_eq!(cap_label(2_500_000), "2.5M");
 }
+
+/// An agent's rows open the Agents page for its project, by the
+/// project's id: an agent's repository is a project of one repository
+/// under an id of its own, which is not the agent's name.
+#[test]
+fn an_agents_rows_name_its_project_not_its_name() {
+    let greet = agent("greet", Vec::new());
+    let entry = heiko_agents::ui::wakes_entry(&greet, "p-7f3a");
+    assert_eq!(entry.to.params["project"], "p-7f3a");
+    assert_eq!(entry.to.params[heiko_agents::ui::SECTION], "wakes");
+    assert!(!entry.to.params.contains_key("repo"));
+    // What the host says of the project finds the agent in the overview.
+    let of = heiko_agents::OfProject {
+        agent: Some("greet".into()),
+    };
+    let overview = Overview {
+        agents: vec![greet],
+        ..Overview::default()
+    };
+    assert!(overview.agent(of.agent.as_deref().unwrap()).is_some());
+    assert!(overview.agent("p-7f3a").is_none());
+}

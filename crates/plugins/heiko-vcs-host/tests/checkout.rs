@@ -1,5 +1,5 @@
-//! Projects and run workspaces on real repositories: a Git repository
-//! imported into a project, a workspace per run, a commit per turn, and
+//! Checkouts and run workspaces on real repositories: a Git repository
+//! imported into a checkout, a workspace per run, a commit per turn, and
 //! a fork that starts from one turn's code.
 
 #![allow(
@@ -12,7 +12,7 @@ use std::path::Path;
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
-use heiko_vcs_host::{Identity, ProjectRepo, UpdateFrom};
+use heiko_vcs_host::{Identity, CheckoutRepo, UpdateFrom};
 
 /// A Git repository with one commit on `main`, and that commit's id.
 fn source(dir: &Path) -> String {
@@ -24,23 +24,23 @@ fn source(dir: &Path) -> String {
 }
 
 #[test]
-fn a_clone_imports_like_a_checkout() {
+fn a_clone_imports_like_a_clone() {
     let src = tempfile::tempdir().unwrap();
     let head = source(src.path());
     let home = tempfile::tempdir().unwrap();
     let url = format!("file://{}", src.path().display());
-    let project = heiko_vcs_host::ProjectRepo::clone(
+    let checkout = heiko_vcs_host::CheckoutRepo::clone(
         &url,
         Some("unused"),
         home.path().join("owner/clone"),
         Identity::default(),
     )
     .unwrap();
-    assert_eq!(project.trunk().unwrap(), head);
+    assert_eq!(checkout.trunk().unwrap(), head);
 
     // A failed clone leaves nothing behind.
     let missing = home.path().join("missing");
-    let error = heiko_vcs_host::ProjectRepo::clone(
+    let error = heiko_vcs_host::CheckoutRepo::clone(
         "file:///no/such/repository",
         None,
         &missing,
@@ -63,14 +63,14 @@ fn a_clone_is_colocated_with_its_main_workspace() {
     git(src.path(), &["branch", "feature"]);
     let home = tempfile::tempdir().unwrap();
     let url = format!("file://{}", src.path().display());
-    let project = heiko_vcs_host::ProjectRepo::clone(
+    let checkout = heiko_vcs_host::CheckoutRepo::clone(
         &url,
         None,
-        home.path().join("project"),
+        home.path().join("checkout"),
         Identity::default(),
     )
     .unwrap();
-    let main = project.main_dir().to_owned();
+    let main = checkout.main_dir().to_owned();
     assert!(main.join(".git").is_dir());
     assert!(main.join(".jj").is_dir());
     let branches = |prefix: &str| {
@@ -110,15 +110,15 @@ fn a_clone_is_colocated_with_its_main_workspace() {
 #[ignore = "needs the network"]
 fn clones_over_https() {
     let home = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::clone(
+    let checkout = heiko_vcs_host::CheckoutRepo::clone(
         "https://github.com/octocat/Hello-World.git",
         None,
-        home.path().join("project"),
+        home.path().join("checkout"),
         Identity::default(),
     )
     .unwrap();
-    assert!(!project.trunk().unwrap().is_empty());
-    let updated = project
+    assert!(!checkout.trunk().unwrap().is_empty());
+    let updated = checkout
         .update(UpdateFrom::Remote {
             url: "https://github.com/octocat/Hello-World.git",
             token: None,
@@ -139,7 +139,7 @@ fn commit(dir: &Path, file: &str) -> String {
 /// commits whose parents it lacks are where history starts. Updates
 /// bring its new commits.
 #[test]
-fn a_shallow_checkout_imports_and_updates() {
+fn a_shallow_clone_imports_and_updates() {
     let src = tempfile::tempdir().unwrap();
     source(src.path());
     commit(src.path(), "b.txt");
@@ -151,22 +151,22 @@ fn a_shallow_checkout_imports_and_updates() {
     );
     let shallow = home.path().join("shallow");
     let head = git(&shallow, &["rev-parse", "HEAD"]);
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         shallow.to_str().unwrap(),
-        home.path().join("project"),
+        home.path().join("checkout"),
         Identity::default(),
     )
     .unwrap();
-    assert_eq!(project.trunk().unwrap(), head);
+    assert_eq!(checkout.trunk().unwrap(), head);
     assert_eq!(
-        project.file_at(&head, "b.txt").unwrap().unwrap().0,
+        checkout.file_at(&head, "b.txt").unwrap().unwrap().0,
         b"more\n"
     );
 
     let next = commit(&shallow, "c.txt");
-    let updated = project.update(UpdateFrom::Checkout(&shallow)).unwrap();
+    let updated = checkout.update(UpdateFrom::Clone(&shallow)).unwrap();
     assert_eq!(updated.after, next);
-    assert_eq!(project.parent_of(&next).unwrap(), Some(head));
+    assert_eq!(checkout.parent_of(&next).unwrap(), Some(head));
 }
 
 #[test]
@@ -179,30 +179,30 @@ fn files_and_parents_are_read_at_a_commit() {
     git(src.path(), &["commit", "--quiet", "-m", "script"]);
     let second = git(src.path(), &["rev-parse", "HEAD"]);
     let home = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
-        home.path().join("project"),
+        home.path().join("checkout"),
         Identity::default(),
     )
     .unwrap();
-    assert_eq!(project.default_branch().as_deref(), Some("main"));
-    assert_eq!(project.parent_of(&second).unwrap(), Some(first.clone()));
+    assert_eq!(checkout.default_branch().as_deref(), Some("main"));
+    assert_eq!(checkout.parent_of(&second).unwrap(), Some(first.clone()));
     assert_eq!(
-        project.file_at(&second, "run.sh").unwrap(),
+        checkout.file_at(&second, "run.sh").unwrap(),
         Some((b"echo hi\n".to_vec(), true))
     );
     assert_eq!(
-        project.file_at(&first, "README.md").unwrap(),
+        checkout.file_at(&first, "README.md").unwrap(),
         Some((b"hello\n".to_vec(), false))
     );
-    assert_eq!(project.file_at(&first, "run.sh").unwrap(), None);
+    assert_eq!(checkout.file_at(&first, "run.sh").unwrap(), None);
 }
 
 #[test]
 fn a_bad_source_fails_to_import() {
     let home = tempfile::tempdir().unwrap();
     let missing = home.path().join("nothing-here");
-    let err = heiko_vcs_host::ProjectRepo::import(
+    let err = heiko_vcs_host::CheckoutRepo::import(
         missing.to_str().unwrap(),
         home.path().join("p"),
         Identity::default(),
@@ -301,13 +301,13 @@ fn diff_line_counts_match_a_minimal_edit(tc: TestCase) {
     DIFF_FIXTURE.with(|fixture| check_diff_counts(fixture, &files));
 }
 
-/// A project with one workspace, made once per test thread: importing
+/// A checkout with one workspace, made once per test thread: importing
 /// one per case is too slow. Each case writes every file it names on
 /// both sides, so what earlier cases left does not change its diff.
 struct DiffFixture {
     _src: tempfile::TempDir,
     _home: tempfile::TempDir,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     vcs: heiko_vcs_host::Vcs,
     runtime: tokio::runtime::Runtime,
 }
@@ -317,29 +317,29 @@ thread_local! {
         let src = tempfile::tempdir().unwrap();
         let head = source(src.path());
         let home = tempfile::tempdir().unwrap();
-        let project = heiko_vcs_host::ProjectRepo::import(
+        let checkout = heiko_vcs_host::CheckoutRepo::import(
             src.path().to_str().unwrap(),
             home.path().join("p"),
             Identity::default(),
         )
         .unwrap();
-        let vcs = project.add_workspace("w", &head).unwrap();
+        let vcs = checkout.add_workspace("w", &head).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        DiffFixture { _src: src, _home: home, project, vcs, runtime }
+        DiffFixture { _src: src, _home: home, checkout, vcs, runtime }
     };
 }
 
 fn check_diff_counts(fixture: &DiffFixture, files: &[Sides]) {
     let DiffFixture {
-        project,
+        checkout,
         vcs,
         runtime,
         ..
     } = fixture;
-    let dir = project.workspace_dir("w");
+    let dir = checkout.workspace_dir("w");
     let commit = |side: usize| {
         for (n, file) in files.iter().enumerate() {
             let (lines, end) = if side == 0 {
@@ -378,7 +378,7 @@ fn check_diff_counts(fixture: &DiffFixture, files: &[Sides]) {
         );
         expected.push((format!("f{n}.txt"), added, removed));
     }
-    let counted: Vec<(String, usize, usize)> = project
+    let counted: Vec<(String, usize, usize)> = checkout
         .diff(&before, &after)
         .unwrap()
         .into_iter()
@@ -387,7 +387,7 @@ fn check_diff_counts(fixture: &DiffFixture, files: &[Sides]) {
     assert_eq!(counted, expected);
 }
 
-/// Loads the project's jj repository at `root`, as the host would, to
+/// Loads the checkout's jj repository at `root`, as the host would, to
 /// rewrite commits behind the tools' backs.
 fn repo_at(root: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
     use jj_lib::{
@@ -433,14 +433,14 @@ fn links_follow_their_change() {
     let head = source(src.path());
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("p");
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         &root,
         Identity::default(),
     )
     .unwrap();
-    let vcs = project.add_workspace("w", &head).unwrap();
-    std::fs::write(project.workspace_dir("w").join("a.txt"), "a\n").unwrap();
+    let vcs = checkout.add_workspace("w", &head).unwrap();
+    std::fs::write(checkout.workspace_dir("w").join("a.txt"), "a\n").unwrap();
     let turn = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -456,7 +456,7 @@ fn links_follow_their_change() {
         from: None,
         snapshot: false,
     };
-    assert_eq!(project.current([link.clone()]).unwrap()[0], link);
+    assert_eq!(checkout.current([link.clone()]).unwrap()[0], link);
 
     // Rewrite the turn's commit: the change stays, the commit moves.
     let repo = repo_at(&root);
@@ -474,7 +474,7 @@ fn links_follow_their_change() {
     .unwrap();
     pollster::block_on(tx.repo_mut().rebase_descendants()).unwrap();
     let repo = pollster::block_on(tx.commit("rewrite turn 1")).unwrap();
-    let moved = project.current([link.clone()]).unwrap().remove(0);
+    let moved = checkout.current([link.clone()]).unwrap().remove(0);
     assert_eq!(moved.commit_id, new.id().hex());
     assert_eq!(moved.change_id, link.change_id);
 
@@ -488,45 +488,45 @@ fn links_follow_their_change() {
     )
     .unwrap();
     pollster::block_on(tx.commit("diverge")).unwrap();
-    let err = project.current([link]).unwrap_err().to_string();
+    let err = checkout.current([link]).unwrap_err().to_string();
     assert!(err.contains("divergent"), "{err}");
 }
 
 /// The main chat's workspace is `heiko-main`, in `main/`: it is not listed
-/// among the runs' workspaces, and it is never forgotten. A new project
+/// among the runs' workspaces, and it is never forgotten. A new checkout
 /// has no `default` workspace.
 #[test]
 fn the_main_chats_workspace_is_heiko_main() {
     let src = tempfile::tempdir().unwrap();
     let head = source(src.path());
     let home = tempfile::tempdir().unwrap();
-    let root = home.path().join("project");
-    let project = heiko_vcs_host::ProjectRepo::open_or_import(
+    let root = home.path().join("checkout");
+    let checkout = heiko_vcs_host::CheckoutRepo::open_or_import(
         src.path().to_str().unwrap(),
         &root,
         Identity::default(),
     )
     .unwrap();
-    let dir = project.main_dir().to_owned();
+    let dir = checkout.main_dir().to_owned();
     assert_eq!(dir, root.join("main"));
-    assert_eq!(project.main_workspace(), heiko_vcs_host::MAIN_WORKSPACE);
+    assert_eq!(checkout.main_workspace(), heiko_vcs_host::MAIN_WORKSPACE);
     assert_eq!(
-        project.workspace_head("default").unwrap(),
+        checkout.workspace_head("default").unwrap(),
         None,
         "default is never heiko's"
     );
-    let vcs = project
+    let vcs = checkout
         .add_workspace(heiko_vcs_host::MAIN_WORKSPACE, &head)
         .unwrap();
     assert_eq!(vcs.root(), dir);
-    assert!(project.workspaces().unwrap().is_empty());
+    assert!(checkout.workspaces().unwrap().is_empty());
 
-    project
+    checkout
         .forget_workspace(heiko_vcs_host::MAIN_WORKSPACE)
         .unwrap();
     assert!(dir.join(".jj").is_dir(), "it stays");
-    // The project still opens.
-    assert_eq!(project.trunk().unwrap(), head);
+    // The checkout still opens.
+    assert_eq!(checkout.trunk().unwrap(), head);
 }
 
 /// The head of run `run` (`Head::Run`).
@@ -542,26 +542,26 @@ fn cut_off(root: &Path) {
     std::fs::write(jj.join("heiko-making"), "").unwrap();
 }
 
-/// A project whose making a crash cut off is made again, not opened as
+/// A checkout whose making a crash cut off is made again, not opened as
 /// made: its main workspace's `.jj` is marked unfinished until its last
-/// step, where any `main/.jj` counted as a project.
+/// step, where any `main/.jj` counted as a checkout.
 #[test]
-fn a_project_cut_off_as_it_was_made_is_made_again() {
+fn a_checkout_cut_off_as_it_was_made_is_made_again() {
     let src = tempfile::tempdir().unwrap();
     let head = source(src.path());
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("p");
     let source = src.path().to_str().unwrap();
-    let project =
-        ProjectRepo::import(source, &root, Identity::default()).unwrap();
-    cut_off(project.main_dir());
-    drop(project);
-    assert!(!ProjectRepo::exists(&root));
-    let project =
-        ProjectRepo::open_or_import(source, &root, Identity::default())
+    let checkout =
+        CheckoutRepo::import(source, &root, Identity::default()).unwrap();
+    cut_off(checkout.main_dir());
+    drop(checkout);
+    assert!(!CheckoutRepo::exists(&root));
+    let checkout =
+        CheckoutRepo::open_or_import(source, &root, Identity::default())
             .unwrap();
-    assert_eq!(project.trunk().unwrap(), head);
-    assert!(ProjectRepo::exists(&root));
+    assert_eq!(checkout.trunk().unwrap(), head);
+    assert!(CheckoutRepo::exists(&root));
 }
 
 /// A run's workspace that a crash cut off as it was made is made again
@@ -571,17 +571,17 @@ fn a_run_workspace_cut_off_as_it_was_made_is_made_again() {
     let src = tempfile::tempdir().unwrap();
     source(src.path());
     let home = tempfile::tempdir().unwrap();
-    let project = ProjectRepo::import(
+    let checkout = CheckoutRepo::import(
         src.path().to_str().unwrap(),
         home.path().join("p"),
         Identity::default(),
     )
     .unwrap();
-    let base = project.trunk().unwrap();
-    drop(project.add_workspace("run", &base).unwrap());
-    let dir = project.workspace_dir("run");
+    let base = checkout.trunk().unwrap();
+    drop(checkout.add_workspace("run", &base).unwrap());
+    let dir = checkout.workspace_dir("run");
     cut_off(&dir);
-    drop(project.add_workspace("run", &base).unwrap());
+    drop(checkout.add_workspace("run", &base).unwrap());
     assert_eq!(
         std::fs::read_to_string(dir.join("README.md")).unwrap(),
         "hello\n"

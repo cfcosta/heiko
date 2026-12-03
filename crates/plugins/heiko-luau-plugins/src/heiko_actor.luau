@@ -57,32 +57,34 @@ cmd.store = {
 	end,
 }
 
--- A repository's store, in a job of a plugin with uses.chats.
-function cmd.stores(repo)
-	repo = tostring(repo)
+-- The plugin's store in the project with the id `project`, in a job of
+-- a plugin with uses.chats.
+function cmd.stores(project)
+	project = tostring(project)
 	return {
 		get = function(key)
-			return command("repo_store_get", { repo = repo, key = tostring(key) })
+			return command("project_store_get", { project = project, key = tostring(key) })
 		end,
 		list = function(prefix)
-			return command("repo_store_list", { repo = repo, prefix = tostring(prefix or "") })
+			return command("project_store_list", { project = project, prefix = tostring(prefix or "") })
 		end,
 		put = function(key, value)
-			return command("repo_store_put", { repo = repo, key = tostring(key), value = value })
+			return command("project_store_put", { project = project, key = tostring(key), value = value })
 		end,
 		delete = function(key)
-			return command("repo_store_delete", { repo = repo, key = tostring(key) })
+			return command("project_store_delete", { project = project, key = tostring(key) })
 		end,
 		commit = function(spec)
 			local args = commit_args(spec)
-			args.repo = repo
-			return command("repo_store_commit", args)
+			args.project = project
+			return command("project_store_commit", args)
 		end,
 	}
 end
 
-function cmd.repos()
-	return command("repo_stores")
+-- The ids of the projects the plugin keeps a store in.
+function cmd.projects()
+	return command("project_stores")
 end
 
 cmd.files = {
@@ -204,6 +206,9 @@ cmd.chats = {
 	end,
 	start = function(chat)
 		return command("chat_start", {
+			-- A project's id, and one of its repositories by name: the
+			-- hook's own project and its home without them.
+			project = chat.project and tostring(chat.project) or nil,
 			repo = chat.repo and tostring(chat.repo) or nil,
 			text = tostring(chat.text),
 		})

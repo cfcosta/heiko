@@ -30,6 +30,16 @@
 //! window. Each click, on any device, reaches the plugin that drew what
 //! was clicked. Once every message has arrived, every phone shows what
 //! the computer shows, and draws the trees the computer builds for it.
+//!
+//! The world is several projects of one to three repositories each (ADR
+//! 0075), the run's own first. Each probe's host half keeps a note for
+//! each project, which the project's menu shows, and the person keeps a
+//! probe's settings for one project; the person hides and renames
+//! projects and removes repositories, the host adds and moves them and
+//! has news of a project. Checked after every step: a plugin's data and
+//! settings for a project are that project's, whatever was hidden,
+//! renamed, moved or restarted, and what a probe draws on a project's
+//! menu is of that project and no other, down to where its link leads.
 
 #![allow(
     clippy::disallowed_methods,
@@ -53,7 +63,11 @@ use gpui::{
     px,
     size,
 };
-use hegel::{HealthCheck, TestCase, generators as gs};
+use hegel::{
+    HealthCheck,
+    TestCase,
+    generators::{self as gs, Generator as _},
+};
 use heiko_agent::tool::RunId;
 use heiko_remote::{
     Down,
@@ -73,15 +87,17 @@ use heiko_ui_plugin::{
     NavEntry,
     Page,
     PluginInfo,
+    PluginValue,
     Point,
     PointCx,
+    ProjectId,
     RunCtx,
     RunCx,
     Services,
     UiPlugin,
     UiState,
     ViewCx,
-    points::{self, AtApp, AtRepo, AtRun},
+    points::{self, AtApp, AtProject, AtRun},
     slots::{Fills, PICKS, Slot, chosen},
     tree::{Kind, Node, draft_key, open_key},
     wire::{Built, View, ViewKey, Wired},
@@ -101,6 +117,13 @@ use heiko_ui_remote::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::common::projects::{
+    self,
+    World,
+    assert_data_stays_home,
+    assert_projects_hold,
+};
 
 /// The repository the run is in, and the run: its main chat.
 const REPO: &str = "repo";
@@ -168,6 +191,19 @@ impl Fold for Bumps {
     }
 }
 
+/// What a probe's host half keeps of one project: whose it is, and a
+/// number that grows with each news of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Note {
+    project: String,
+    n: u64,
+}
+
+/// What a probe's line on a project's menu says of `note`.
+fn note_line(probe: &str, note: &Note) -> String {
+    format!("{probe} keeps {} of [{}]", note.n, note.project)
+}
+
 /// A plugin of the test's own: see the module docs.
 struct Probe<const N: usize>;
 
@@ -232,7 +268,7 @@ fn button(label: &str, action: &str, args: Value) -> Node {
 impl<const N: usize> UiPlugin for Probe<N> {
     type State = Bumps;
     type Data = ();
-    type RepoData = ();
+    type ProjectData = Note;
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -277,11 +313,20 @@ impl<const N: usize> UiPlugin for Probe<N> {
                     Link::page("page"),
                 ))
             })
-            .contribute(points::REPO_MENU, move |at: &AtRepo, _| {
-                Some(Node::Link {
-                    label: format!("{name} notes"),
-                    to: Link::page("page").param("repo", at.repo.clone()),
-                })
+            .contribute(points::PROJECT_MENU, move |at: &AtProject, view| {
+                // Its note for the project the menu is of, and no other.
+                let note = view
+                    .project(at.project.as_str())
+                    .cloned()
+                    .unwrap_or_default();
+                Some(Node::stack([
+                    Node::Link {
+                        label: format!("{name} notes"),
+                        to: Link::page("page")
+                            .param("project", at.project.as_str()),
+                    },
+                    Node::text(note_line(name, &note)),
+                ]))
             })
             .page(Page::new("page", move |view| {
                 Node::stack([
@@ -413,9 +458,27 @@ fn slot_table(fills: &Fills) -> BTreeMap<&'static str, Option<String>> {
     table
 }
 
-/// The catalog the computer starts with: one repository with its main
-/// chat, and every plugin of the registry, with its UI.
-fn catalog() -> Catalog {
+/// The catalog the host starts with: the run's repository with its main
+/// chat, a project of its own, then `world`'s projects; every plugin of
+/// the registry, with its UI; and each probe's note for each project.
+fn catalog(world: &World) -> Catalog {
+    let mut catalog = world.clone().after(own_catalog(), Vec::new()).catalog;
+    for project in &mut catalog.projects {
+        for probe in PROBES {
+            let note = Note {
+                project: project.id.0.clone(),
+                n: 0,
+            };
+            project
+                .plugins
+                .insert(probe.to_owned(), PluginValue::typed(note));
+        }
+    }
+    catalog
+}
+
+/// The catalog of the run's own repository alone.
+fn own_catalog() -> Catalog {
     Catalog {
         plugins: plugins::registry()
             .plugins()
@@ -437,9 +500,8 @@ fn catalog() -> Catalog {
             })
             .collect(),
         repos: vec![Repo {
-            name: REPO.into(),
             main: Some(main_run()),
-            ..Default::default()
+            ..Repo::new(REPO, "")
         }],
         slots: {
             let fills = hosted::fills(&HOSTING.hosted);
@@ -457,9 +519,15 @@ fn catalog() -> Catalog {
 }
 
 /// The runs as the host's history makes them: the main chat, with
-/// every record stored with it folded in order, and chats forked from
-/// it, whose rows lie under the repository's menu.
-fn runs_from(records: &[(RunId, String, Value)]) -> Vec<RunView> {
+/// every record stored with it folded in order, chats forked from it,
+/// whose rows lie under the project's menu, and then the `others`, of
+/// the other projects; before them the main chats of the repositories
+/// `added` since, the newest first.
+fn runs_from(
+    records: &[(RunId, String, Value)],
+    others: &[RunView],
+    added: &[RunView],
+) -> Vec<RunView> {
     let mut run =
         RunView::new(main_run(), "main", "coder", "gpt-5.5").in_repo(REPO);
     for (id, plugin, body) in records {
@@ -480,7 +548,11 @@ fn runs_from(records: &[(RunId, String, Value)]) -> Vec<RunView> {
             turn: 0,
         })
     });
-    std::iter::once(run).chain(chats).collect()
+    (added.iter().rev().cloned())
+        .chain(std::iter::once(run))
+        .chain(chats)
+        .chain(others.iter().cloned())
+        .collect()
 }
 
 /// How many chats the repository has besides its main.
@@ -673,12 +745,22 @@ struct Stored {
     /// What fills the slots, with the picks the host took, as `heiko-ui`'s
     /// host keeps them.
     slots: Fills,
+    /// The projects and repositories it lists, with each plugin's data
+    /// and settings for them: what its catalog says.
+    catalog: Catalog,
+    /// The other projects' runs, as its store has them.
+    others: Vec<RunView>,
+    /// The main chats of the repositories added since, in order.
+    added: Vec<RunView>,
 }
 
 impl Stored {
-    fn new() -> Self {
+    fn new(world: &World) -> Self {
         let ui = UiState::default();
         Self {
+            catalog: catalog(world),
+            others: world.runs.clone(),
+            added: Vec::new(),
             records: Vec::new(),
             saved: serde_json::to_string(&ui).unwrap(),
             crdt: heiko_ui_remote::class_a::ClassAState::default(),
@@ -723,27 +805,38 @@ struct Heiko {
     bumped: BTreeMap<&'static str, u32>,
     /// How many times the computer restarted, for its feed's numbers.
     restarts: u64,
+    /// The last number given to a note, a name or settings: each is
+    /// told apart.
+    news: u64,
 }
 
 /// The points the model looks at, each drawn at the run, the app or
-/// the repository.
-#[derive(Debug, Clone, Copy)]
+/// a project.
+#[derive(Debug, Clone, PartialEq)]
 enum Place {
     Banner,
     Status,
     Sidebar,
-    RepoMenu,
+    ProjectMenu(ProjectId),
 }
 
-const PLACES: [Place; 4] = [
-    Place::Banner,
-    Place::Status,
-    Place::Sidebar,
-    Place::RepoMenu,
-];
-
 impl Heiko {
-    fn new(phones: usize) -> Self {
+    /// The places the model looks at: the run's, the app's, and the menu
+    /// of each project the host lists.
+    fn places(&self) -> Vec<Place> {
+        [Place::Banner, Place::Status, Place::Sidebar]
+            .into_iter()
+            .chain(
+                self.host
+                    .catalog
+                    .projects
+                    .iter()
+                    .map(|project| Place::ProjectMenu(project.id.clone())),
+            )
+            .collect()
+    }
+
+    fn new(phones: usize, world: &World) -> Self {
         install();
         let app = TestAppContext::single();
         app.update(heiko_ui_remote::init);
@@ -764,7 +857,7 @@ impl Heiko {
         }));
         let inbox = Inbox::default();
         let refresh = Rc::new(RefCell::new(false));
-        let host = Stored::new();
+        let host = Stored::new(world);
         let computer = computer(&app, &host, &wire, &inbox, &refresh);
 
         let mut calls = Vec::new();
@@ -835,6 +928,7 @@ impl Heiko {
             calls,
             bumped: BTreeMap::new(),
             restarts: 0,
+            news: 0,
         };
         heiko.settle();
         for phone in 0..heiko.phones.len() {
@@ -958,9 +1052,89 @@ impl Heiko {
                         ws.drop_views(&format!("phone-{phone}"), &keys)
                     });
                 }
+                // The host's list of projects, as `heiko-ui`'s host keeps
+                // it: each request changes it, and a new catalog goes
+                // out. (A hiding's delta was joined above.)
+                WorkspaceEvent::HideProject { project, .. } => {
+                    self.host_lists(|catalog| {
+                        projects::host::hide(catalog, &project)
+                    });
+                }
+                WorkspaceEvent::RenameProject { project, name } => {
+                    self.host_lists(|catalog| {
+                        projects::host::rename(catalog, &project, &name)
+                    });
+                }
+                WorkspaceEvent::RemoveRepo { repo } => {
+                    self.host_lists(|catalog| {
+                        projects::host::remove_repo(catalog, &repo);
+                    });
+                }
+                // A project's own copy of a plugin's settings, kept
+                // under the project's id, or dropped.
+                WorkspaceEvent::PluginSettings {
+                    plugin,
+                    project: Some(project),
+                    settings,
+                } => {
+                    self.host_lists(|catalog| {
+                        let own = catalog
+                            .project_plugin_settings
+                            .entry(project.clone())
+                            .or_default();
+                        match settings {
+                            Some(settings) => {
+                                own.insert(
+                                    plugin,
+                                    PluginValue::from_json(settings),
+                                );
+                            }
+                            None => {
+                                own.remove(&plugin);
+                            }
+                        }
+                        if own.is_empty() {
+                            catalog.project_plugin_settings.remove(&project);
+                        }
+                    });
+                }
                 _ => {}
             }
         }
+    }
+
+    /// The host changes its list with `change` and sends the catalog it
+    /// has then, as `Host::catalog_changed` does.
+    fn host_lists(&mut self, change: impl FnOnce(&mut Catalog)) {
+        change(&mut self.host.catalog);
+        let catalog = self.host.catalog.clone();
+        let computer = &mut self.computer;
+        computer.workspace.update(&mut computer.cx, |ws, cx| {
+            ws.apply(HostUpdate::catalog(catalog), cx)
+        });
+    }
+
+    /// The projects `who` lists besides the run's own, which stays: the
+    /// model's run is drawn there.
+    fn other_projects(&mut self, who: Who) -> Vec<ProjectId> {
+        self.device(who).read(|ws| {
+            ws.catalog()
+                .listed_projects()
+                .map(|project| project.id.clone())
+                .filter(|id| id != REPO)
+                .collect()
+        })
+    }
+
+    /// The repositories `who` lists besides the run's own.
+    fn other_repos(&mut self, who: Who) -> Vec<String> {
+        self.device(who).read(|ws| {
+            ws.catalog()
+                .listed()
+                .map(|repo| repo.name.clone())
+                .filter(|name| name != REPO)
+                .collect()
+        })
     }
 
     /// `phone` connects again, and hears so as its remote tells it.
@@ -1075,8 +1249,8 @@ impl Heiko {
                 }
                 // Each frame draws the places the model looks at, and
                 // what it drew without a view, it asks for.
-                for place in PLACES {
-                    Self::drawn(&mut self.phones[phone], place);
+                for place in self.places() {
+                    Self::drawn(&mut self.phones[phone], &place);
                 }
                 let device = &mut self.phones[phone];
                 device
@@ -1097,7 +1271,7 @@ impl Heiko {
     /// What `device` draws at `place`, by plugin, as typed wire outputs.
     fn drawn(
         device: &mut Device,
-        place: Place,
+        place: &Place,
     ) -> Vec<(String, heiko_ui_plugin::wire::WireOut)> {
         let at = device.at_run();
         let wired =
@@ -1122,9 +1296,11 @@ impl Heiko {
                 Place::Banner => of(ws, points::RUN_BANNER, &at),
                 Place::Status => of(ws, points::STATUS, &at),
                 Place::Sidebar => of(ws, points::SIDEBAR, &AtApp),
-                Place::RepoMenu => {
-                    of(ws, points::REPO_MENU, &AtRepo { repo: REPO.into() })
-                }
+                Place::ProjectMenu(project) => of(
+                    ws,
+                    points::PROJECT_MENU,
+                    &AtProject::new(project.clone()),
+                ),
             })
         })
     }
@@ -1132,7 +1308,7 @@ impl Heiko {
     /// What `device` draws at `place` from `plugin` alone.
     fn drawn_alone(
         device: &mut Device,
-        place: Place,
+        place: &Place,
         plugin: &str,
     ) -> Vec<heiko_ui_plugin::wire::WireOut> {
         let at = device.at_run();
@@ -1154,10 +1330,10 @@ impl Heiko {
                 Place::Banner => of(ws, points::RUN_BANNER, &at, plugin),
                 Place::Status => of(ws, points::STATUS, &at, plugin),
                 Place::Sidebar => of(ws, points::SIDEBAR, &AtApp, plugin),
-                Place::RepoMenu => of(
+                Place::ProjectMenu(project) => of(
                     ws,
-                    points::REPO_MENU,
-                    &AtRepo { repo: REPO.into() },
+                    points::PROJECT_MENU,
+                    &AtProject::new(project.clone()),
                     plugin,
                 ),
             }
@@ -1167,20 +1343,22 @@ impl Heiko {
     /// The view the computer builds for `place` in `layout`.
     fn built(
         &mut self,
-        place: Place,
+        place: &Place,
         layout: heiko_ui_plugin::wire::Layout,
     ) -> Vec<(String, heiko_ui_plugin::wire::WireOut)> {
         let at = match place {
             Place::Banner | Place::Status => self.computer.at_run().wire(),
             Place::Sidebar => AtApp.wire(),
-            Place::RepoMenu => AtRepo { repo: REPO.into() }.wire(),
+            Place::ProjectMenu(project) => {
+                AtProject::new(project.clone()).wire()
+            }
         }
         .expect("the place crosses");
         let point = match place {
             Place::Banner => points::RUN_BANNER.name,
             Place::Status => points::STATUS.name,
             Place::Sidebar => points::SIDEBAR.name,
-            Place::RepoMenu => points::REPO_MENU.name,
+            Place::ProjectMenu(_) => points::PROJECT_MENU.name,
         };
         let key = ViewKey {
             view: View::Point {
@@ -1200,7 +1378,7 @@ impl Heiko {
     /// The buttons `who` draws over the run, with the plugin whose tree
     /// has each, where only one plugin's has that label.
     fn buttons(&mut self, who: Who) -> Vec<(String, String)> {
-        let banners = Self::drawn(self.device(who), Place::Banner);
+        let banners = Self::drawn(self.device(who), &Place::Banner);
         let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (plugin, tree) in &banners {
             if let Ok(json) = serde_json::to_value(tree) {
@@ -1261,9 +1439,10 @@ fn computer(
     refresh: &Rc<RefCell<bool>>,
 ) -> Device {
     let mut cx = app.clone();
-    let runs = runs_from(&host.records);
+    let runs = runs_from(&host.records, &host.others, &host.added);
+    let catalog = host.catalog.clone();
     let window = cx.add_window(|window, cx| {
-        Workspace::new("heiko", runs, catalog(), window, cx)
+        Workspace::new("heiko", runs, catalog, window, cx)
     });
     let workspace = window.root(&mut cx).unwrap();
     let mut computer_cx = VisualTestContext::from_window(window.into(), &cx);
@@ -1512,25 +1691,31 @@ impl Heiko {
         self.host_settles();
     }
 
-    /// An entry in the repository's menu, over the sidebar's rows, is
-    /// clicked on the computer: a probe's opens its page, and heiko's own
-    /// "New run" a new run; nothing under the menu takes the click.
-    #[rule]
-    fn repo_menu_entry(&mut self, tc: TestCase) {
+    /// An entry in a project's menu, over the sidebar's rows, is
+    /// clicked on the computer: a probe's opens its page of that project
+    /// and no other, and heiko's own "New run" a new run; nothing under
+    /// the menu takes the click.
+    #[rule(weight = 2)]
+    fn project_menu_entry(&mut self, tc: TestCase) {
         let n = tc.draw(gs::integers::<usize>().max_value(PROBES.len()));
         let (selector, label) = match PROBES.get(n) {
             Some(probe) => (format!("link:{probe} notes"), *probe),
             None => ("menu-new".to_owned(), "heiko's New run"),
         };
+        // The run's own project mostly, where the model's chats are.
+        let mut listed = self.other_projects(Who::Computer);
+        listed.extend(std::iter::repeat_n(REPO.into(), listed.len() + 1));
+        let project = tc.draw(gs::sampled_from(listed).print_as_debug());
         let device = &mut self.computer;
-        device
-            .workspace
-            .update(&mut device.cx, |ws, cx| ws.toggle_repo_menu(REPO, cx));
+        device.workspace.update(&mut device.cx, |ws, cx| {
+            ws.choose_project(&project, cx);
+            ws.toggle_project_menu(&project, cx)
+        });
         device.cx.run_until_parked();
         let Some(bounds) = device.bounds(&selector) else {
             device
                 .workspace
-                .update(&mut device.cx, |ws, cx| ws.close_repo_menu(cx));
+                .update(&mut device.cx, |ws, cx| ws.close_project_menu(cx));
             tc.event("the menu entry was not drawn");
             return;
         };
@@ -1539,16 +1724,162 @@ impl Heiko {
         let opened = match PROBES.get(n) {
             Some(probe) => matches!(
                 &route,
-                Route::Plugin { plugin, page, .. }
-                    if plugin == probe && page == "page"
+                Route::Plugin { plugin, page, params }
+                    if plugin == probe
+                        && page == "page"
+                        && params.get("project").map(String::as_str)
+                            == Some(project.as_str())
             ),
             None => route == Route::NewRun,
         };
-        assert!(opened, "{label}'s menu entry opened {route:?}");
-        device
-            .workspace
-            .update(&mut device.cx, |ws, cx| ws.close_repo_menu(cx));
+        assert!(
+            opened,
+            "{label}'s entry on {project}'s menu opened {route:?}"
+        );
+        device.workspace.update(&mut device.cx, |ws, cx| {
+            ws.close_project_menu(cx);
+            ws.choose_project(&REPO.into(), cx);
+        });
         device.open(Route::Run(main_run()));
+        self.host_settles();
+    }
+
+    /// The person hides a project, gives one another name, removes a
+    /// repository from one, or keeps a probe's settings for one project
+    /// alone: on the computer, or on a phone, connected or not.
+    #[rule(weight = 2)]
+    fn person_changes_a_project(&mut self, tc: TestCase) {
+        let who = self.who(&tc);
+        let projects = self.other_projects(who);
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => {
+                tc.assume(!projects.is_empty());
+                let id = tc.draw(gs::sampled_from(projects).print_as_debug());
+                tc.event("a project is hidden");
+                let device = self.device(who);
+                device
+                    .workspace
+                    .update(&mut device.cx, |ws, cx| ws.remove_project(&id, cx));
+            }
+            1 => {
+                tc.assume(!projects.is_empty());
+                let id = tc.draw(gs::sampled_from(projects).print_as_debug());
+                self.news += 1;
+                let name = format!("named {}", self.news);
+                let device = self.device(who);
+                device.workspace.update(&mut device.cx, |ws, cx| {
+                    ws.rename_project(&id, &name, cx)
+                });
+            }
+            2 => {
+                let repos = self.other_repos(who);
+                tc.assume(!repos.is_empty());
+                let repo = tc.draw(gs::sampled_from(repos));
+                let device = self.device(who);
+                device
+                    .workspace
+                    .update(&mut device.cx, |ws, cx| ws.remove_repo(&repo, cx));
+            }
+            _ => {
+                // The run's own project too: settings are a project's.
+                let mut projects = projects;
+                projects.push(REPO.into());
+                let id = tc.draw(gs::sampled_from(projects).print_as_debug());
+                let probe = tc.draw(gs::sampled_from(PROBES.to_vec()));
+                self.news += 1;
+                // They name the project they are kept for, or go.
+                let settings = tc.draw(gs::booleans()).then(|| {
+                    json!({ "project": id.as_str(), "n": self.news })
+                });
+                tc.event("a project's own settings are kept");
+                let device = self.device(who);
+                device.workspace.update(&mut device.cx, |ws, cx| {
+                    let handle = ws.plugin_handle(probe);
+                    match &settings {
+                        Some(settings) => {
+                            handle.save_settings_in(Some(id.as_str()), settings)
+                        }
+                        None => handle.drop_settings(id.as_str()),
+                    }
+                    ws.drain_plugin_requests(cx);
+                });
+            }
+        }
+        let device = self.device(who);
+        device.cx.run_until_parked();
+        self.host_settles();
+    }
+
+    /// The host has news of a project: a probe's host half a new note
+    /// for one, a new repository in one, or one moved to another. Each
+    /// is a new catalog.
+    #[rule(weight = 2)]
+    fn host_changes_projects(&mut self, tc: TestCase) {
+        self.news += 1;
+        let news = self.news;
+        let ids: Vec<ProjectId> = self
+            .host
+            .catalog
+            .projects
+            .iter()
+            .map(|project| project.id.clone())
+            .collect();
+        let to = tc.draw(gs::sampled_from(ids).print_as_debug());
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 | 1 => {
+                let probe = tc.draw(gs::sampled_from(PROBES.to_vec()));
+                tc.event("a probe has news of a project");
+                self.host_lists(|catalog| {
+                    let note = Note {
+                        project: to.0.clone(),
+                        n: news,
+                    };
+                    catalog
+                        .project_mut(&to)
+                        .expect("listed")
+                        .plugins
+                        .insert(probe.to_owned(), PluginValue::typed(note));
+                });
+            }
+            2 => {
+                tc.event("the host adds a repository");
+                let name = format!("added-{news}");
+                let mut main = None;
+                self.host_lists(|catalog| {
+                    let (_, view) =
+                        projects::host::add_repo(catalog, &to, &name);
+                    main = Some(view);
+                });
+                let main = main.expect("added");
+                self.host.added.push(main.clone());
+                let computer = &mut self.computer;
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.apply(HostUpdate::Run(Box::new(main)), cx)
+                });
+                // The person stays at the run the model draws.
+                self.computer.open(Route::Run(main_run()));
+            }
+            _ => {
+                // The run's own repository stays where the run is drawn.
+                let repos: Vec<String> = self
+                    .host
+                    .catalog
+                    .repos
+                    .iter()
+                    .filter(|repo| repo.name != REPO && !repo.hidden)
+                    .map(|repo| repo.name.clone())
+                    .collect();
+                tc.assume(!repos.is_empty());
+                let repo = tc.draw(gs::sampled_from(repos));
+                let mut moved = false;
+                self.host_lists(|catalog| {
+                    moved = projects::host::move_repo(catalog, &repo, &to);
+                });
+                if moved {
+                    tc.event("the host moves a repository");
+                }
+            }
+        }
         self.host_settles();
     }
 
@@ -1776,9 +2107,10 @@ impl Heiko {
             );
             assert_eq!(their, ours, "phone {phone}'s filler of {slot}");
             let layout = self.phones[phone].read(Workspace::view_layout);
-            for place in PLACES {
-                let built = self.built(place, layout);
-                let drawn = Self::drawn(&mut self.phones[phone], place);
+            self.phones[phone].read(assert_projects_hold);
+            for place in self.places() {
+                let built = self.built(&place, layout);
+                let drawn = Self::drawn(&mut self.phones[phone], &place);
                 assert_eq!(
                     drawn, built,
                     "phone {phone} draws {place:?} otherwise than the \
@@ -1845,7 +2177,11 @@ impl Heiko {
         assert_eq!(shown.ui_state, saved, "the computer's UI state");
         assert_eq!(
             shown.runs,
-            runs_from(&self.host.records),
+            runs_from(
+                &self.host.records,
+                &self.host.others,
+                &self.host.added
+            ),
             "the run, folded again from what was stored"
         );
         let bytes = heiko_crdt::canonical::encode_wire(&shown).unwrap();
@@ -1861,7 +2197,7 @@ impl Heiko {
     #[invariant(always_run)]
     fn plugins_compose(&mut self, _tc: TestCase) {
         let layout = self.computer.read(Workspace::view_layout);
-        for place in PLACES {
+        for place in &self.places() {
             let whole = Self::drawn(&mut self.computer, place);
             for plugin in plugins::registry().plugins() {
                 let part: Vec<heiko_ui_plugin::wire::WireOut> = whole
@@ -1900,6 +2236,64 @@ impl Heiko {
                 );
             }
         }
+    }
+
+    /// A plugin's data and settings for a project are that project's:
+    /// in what the host lists and on every device, whatever arrived; a
+    /// probe draws on each project's menu the note the host has for
+    /// that project, and none of another; and on every device every
+    /// repository is in one project, whose runs are its repositories'.
+    #[invariant(always_run)]
+    fn a_plugin_s_data_stays_in_its_project(&mut self, _tc: TestCase) {
+        assert_data_stays_home(&self.host.catalog, &PROBES);
+        self.computer
+            .read(|ws| assert_data_stays_home(ws.catalog(), &PROBES));
+        self.computer.read(assert_projects_hold);
+        for phone in &mut self.phones {
+            phone.read(|ws| assert_data_stays_home(ws.catalog(), &PROBES));
+            phone.read(assert_projects_hold);
+        }
+        let projects = self.host.catalog.projects.clone();
+        let hidden: Vec<ProjectId> = self.computer.read(|ws| {
+            let hidden = ws.catalog().projects.iter().filter(|p| p.hidden);
+            hidden.map(|project| project.id.clone()).collect()
+        });
+        for project in &projects {
+            let place = Place::ProjectMenu(project.id.clone());
+            for probe in PROBES {
+                let kept: Note = project.plugins[probe].get::<Note>().clone();
+                assert_eq!(kept.project, project.id.as_str());
+                // A hidden project's data is not a view's to draw: its
+                // menu shows no note, and still none of another's.
+                let note = if hidden.contains(&project.id) {
+                    Note::default()
+                } else {
+                    kept
+                };
+                let drawn = Self::drawn_alone(&mut self.computer, &place, probe);
+                let drawn = serde_json::to_string(&drawn).unwrap();
+                assert!(
+                    drawn.contains(&note_line(probe, &note)),
+                    "{probe} draws {drawn} on {}'s menu, not {note:?}",
+                    project.name
+                );
+                for other in &projects {
+                    assert!(
+                        other.id == project.id
+                            || !drawn.contains(&format!("[{}]", other.id)),
+                        "{probe} draws {}'s note on {}'s menu: {drawn}",
+                        other.name,
+                        project.name
+                    );
+                }
+            }
+        }
+        // The settings a project keeps are the ones kept for it, on the
+        // computer as the host has them.
+        let kept = self
+            .computer
+            .read(|ws| ws.catalog().project_plugin_settings.clone());
+        assert_eq!(kept, self.host.catalog.project_plugin_settings);
     }
 
     /// The probes' buttons over the run, where a window draws them, lie
@@ -1943,7 +2337,8 @@ impl Heiko {
 #[hegel::test(test_cases = 12, suppress_health_check = [HealthCheck::TooSlow])]
 fn plugins_build_the_same_screen_on_every_device(tc: TestCase) {
     let phones = tc.draw(gs::integers().min_value(1).max_value(2));
-    hegel::stateful::machine(Heiko::new(phones))
+    let world = projects::world(&tc, 3, 1);
+    hegel::stateful::machine(Heiko::new(phones, &world))
         .steps(20)
         .run(tc);
 }
@@ -1955,7 +2350,8 @@ fn plugins_build_the_same_screen_on_every_device(tc: TestCase) {
 #[ignore = "nightly"]
 fn plugins_build_the_same_screen_on_every_device_nightly(tc: TestCase) {
     let phones = tc.draw(gs::integers().min_value(1).max_value(2));
-    hegel::stateful::machine(Heiko::new(phones))
+    let world = projects::world(&tc, 3, 1);
+    hegel::stateful::machine(Heiko::new(phones, &world))
         .steps(40)
         .run(tc);
 }
@@ -1967,7 +2363,7 @@ struct Rival;
 impl UiPlugin for Rival {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

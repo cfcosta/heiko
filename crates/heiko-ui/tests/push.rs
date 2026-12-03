@@ -111,7 +111,7 @@ fn host(
         store: data.join("unused.db"),
         repos: data.join("repos"),
         settings: data.join("models.json"),
-        repo_list: data.join("repos.json"),
+        project_list: data.join("projects.json"),
         home: Some(data.join("home")),
         services: Default::default(),
     };
@@ -192,7 +192,7 @@ fn main_pushes_and_a_moved_main_fetches_first() {
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm, github.forge(), data.path());
     let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    let project = common::project(&host, &repo.name);
+    let checkout = common::checkout(&host, &repo.name);
     let main = host.block_on(host.main_of(&repo.name)).unwrap();
     assert_eq!(listed(&host, &repo.name).unpushed, 0);
 
@@ -205,13 +205,13 @@ fn main_pushes_and_a_moved_main_fetches_first() {
     assert_eq!(pushed.branch, "main");
     assert_eq!(pushed.changes.len(), 1);
     assert_eq!(pushed.changes[0].title, "feat: add m");
-    assert_eq!(github.branch("main"), project.blocking().trunk().unwrap());
-    assert_eq!(pushed.to, project.blocking().trunk().unwrap());
+    assert_eq!(github.branch("main"), checkout.blocking().trunk().unwrap());
+    assert_eq!(pushed.to, checkout.blocking().trunk().unwrap());
     assert!(github.has(&pushed.to, "m.txt"));
     assert_eq!(listed(&host, &repo.name).unpushed, 0);
 
     go_on(&host, &mut events, &main, "write n");
-    let waiting = project.blocking().unpushed().unwrap();
+    let waiting = checkout.blocking().unpushed().unwrap();
     assert_eq!(waiting.len(), 1);
     github.push_upstream("u.txt");
     let before = github.branch("main");
@@ -232,11 +232,11 @@ fn main_pushes_and_a_moved_main_fetches_first() {
     assert_eq!(pushed.changes.len(), 1);
     assert_eq!(pushed.changes[0].change_id, waiting[0].change_id);
     let head = github.branch("main");
-    assert_eq!(head, project.blocking().trunk().unwrap());
+    assert_eq!(head, checkout.blocking().trunk().unwrap());
     for path in ["m.txt", "n.txt", "u.txt"] {
         assert!(github.has(&head, path), "{path}");
     }
-    assert!(project.blocking().unpushed().unwrap().is_empty());
+    assert!(checkout.blocking().unpushed().unwrap().is_empty());
 }
 
 /// A chat forked after the main chat committed what GitHub does not
@@ -261,10 +261,10 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
     let forge = github.forge();
     let (host, mut events) = host(llm, forge.clone(), data.path());
     let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    let project = common::project(&host, &repo.name);
+    let checkout = common::checkout(&host, &repo.name);
     let main = host.block_on(host.main_of(&repo.name)).unwrap();
     go_on(&host, &mut events, &main, "write m");
-    let mains = project.blocking().trunk().unwrap();
+    let mains = checkout.blocking().trunk().unwrap();
     let origin = github.branch("main");
 
     let chat = host

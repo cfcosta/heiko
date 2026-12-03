@@ -1,10 +1,10 @@
-//! Pushing a project's work to its remote (`docs/reference/vcs.md`,
+//! Pushing a checkout's work to its remote (`docs/reference/vcs.md`,
 //! "Pushing", ADR 0023), against a bare repository reached through a
 //! `file://` URL, as GitHub would be.
 //!
 //! - The main chat's commits on trunk that the remote lacks are what
 //!   `unpushed` counts, and a push takes exactly those, as they are:
-//!   the remote gets the very commits, and a project made from the
+//!   the remote gets the very commits, and a checkout made from the
 //!   remote reads the same change ids. A push after the remote moved is
 //!   refused and changes nothing, until a fetch and a catch-up.
 //! - A chat's commits replay onto the remote's trunk by a three-way
@@ -25,19 +25,19 @@ use std::{
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::{Link, Remote};
-use heiko_vcs_host::{Identity, ProjectRepo, UpdateFrom, Vcs, VcsError};
+use heiko_vcs_host::{Identity, CheckoutRepo, UpdateFrom, Vcs, VcsError};
 
 use crate::common::ops;
 
 /// A bare repository standing for GitHub, a checkout that pushes to it
-/// as someone else would, and a project cloned from it whose main chat
+/// as someone else would, and a checkout cloned from it whose main chat
 /// has caught up with trunk.
 struct Origin {
     home: tempfile::TempDir,
     work: PathBuf,
     bare: PathBuf,
     url: String,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     main: Vcs,
 }
 
@@ -63,7 +63,7 @@ impl Origin {
         git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
         git(&work, &["push", "--quiet", "origin", "main"]);
         let url = format!("file://{}", bare.display());
-        let project = heiko_vcs_host::ProjectRepo::clone(
+        let checkout = heiko_vcs_host::CheckoutRepo::clone(
             &url,
             None,
             home.path().join("p"),
@@ -71,7 +71,7 @@ impl Origin {
         )
         .unwrap();
         let main = heiko_testing::block_on_io(heiko_vcs_host::Vcs::open(
-            project.main_dir().to_owned(),
+            checkout.main_dir().to_owned(),
             Identity::default(),
         ))
         .unwrap();
@@ -80,7 +80,7 @@ impl Origin {
             work,
             bare,
             url,
-            project,
+            checkout,
             main,
         };
         origin.catch_up();
@@ -113,8 +113,8 @@ impl Origin {
     /// before each of its turns.
     fn catch_up(&self) {
         block_on(self.main.move_onto(
-            self.project.trunk().unwrap(),
-            self.project.trunk_name().unwrap(),
+            self.checkout.trunk().unwrap(),
+            self.checkout.trunk_name().unwrap(),
             true,
         ))
         .unwrap();
@@ -123,15 +123,15 @@ impl Origin {
     /// The main chat makes `edits` in its workspace and commits them on
     /// trunk. Returns the commit's change id, if it made one.
     fn main_commit(&self, edits: &Files, removed: &[String]) -> Option<String> {
-        let dir = self.project.main_dir().to_owned();
+        let dir = self.checkout.main_dir().to_owned();
         edit(&dir, edits, removed);
         let committed =
             block_on(self.main.commit_all("main's change", "main")).unwrap();
         committed.changed.then_some(committed.change_id)
     }
 
-    /// Where the change `change_id` is now in `project`.
-    fn now(project: &ProjectRepo, change_id: &str) -> String {
+    /// Where the change `change_id` is now in `checkout`.
+    fn now(checkout: &CheckoutRepo, change_id: &str) -> String {
         let link = Link {
             turn: 0,
             workspace: String::new(),
@@ -141,12 +141,12 @@ impl Origin {
             from: None,
             snapshot: false,
         };
-        project.current([link]).unwrap().remove(0).commit_id
+        checkout.current([link]).unwrap().remove(0).commit_id
     }
 
     /// The change ids `unpushed` lists, oldest first.
     fn unpushed(&self) -> Vec<String> {
-        self.project
+        self.checkout
             .unpushed()
             .unwrap()
             .into_iter()
@@ -169,12 +169,12 @@ fn edit(dir: &Path, edits: &Files, removed: &[String]) {
     }
 }
 
-/// The files `commit` holds among `paths`, from the project's Git store.
-fn files_at(project: &ProjectRepo, commit: &str, paths: &[String]) -> Files {
+/// The files `commit` holds among `paths`, from the checkout's Git store.
+fn files_at(checkout: &CheckoutRepo, commit: &str, paths: &[String]) -> Files {
     paths
         .iter()
         .filter_map(|path| {
-            let (bytes, _) = project.file_at(commit, path).unwrap()?;
+            let (bytes, _) = checkout.file_at(commit, path).unwrap()?;
             Some((path.clone(), String::from_utf8(bytes).unwrap()))
         })
         .collect()
@@ -194,11 +194,11 @@ struct Machine {
     /// The main chat's commits the remote lacks, oldest first, by
     /// change id.
     unpushed: Vec<String>,
-    /// The remote moved since the project last fetched.
+    /// The remote moved since the checkout last fetched.
     moved: bool,
     /// Files written, for distinct names.
     files: usize,
-    /// The project's operation log, as another program reads it.
+    /// The checkout's operation log, as another program reads it.
     log: ops::OpLog,
 }
 
@@ -231,7 +231,7 @@ impl Machine {
     fn fetch(&mut self, _tc: TestCase) {
         let origin = &self.origin;
         origin
-            .project
+            .checkout
             .update(UpdateFrom::Remote {
                 url: &origin.url,
                 token: None,
@@ -245,7 +245,7 @@ impl Machine {
     fn push(&mut self, tc: TestCase) {
         let origin = &self.origin;
         let before = origin.origin_main();
-        let pushed = origin.project.push_trunk(origin.remote());
+        let pushed = origin.checkout.push_trunk(origin.remote());
         if self.unpushed.is_empty() {
             let pushed = pushed.unwrap();
             assert!(pushed.changes.is_empty(), "{pushed:?}");
@@ -271,7 +271,7 @@ impl Machine {
             .collect();
         assert_eq!(ids, self.unpushed, "what was pushed");
         assert_eq!(pushed.from.as_deref(), Some(before.as_str()));
-        let trunk = origin.project.trunk().unwrap();
+        let trunk = origin.checkout.trunk().unwrap();
         assert_eq!(pushed.to, trunk);
         // The remote has trunk's very commits: its branch is trunk's
         // commit, and every pushed commit is in its history.
@@ -283,9 +283,9 @@ impl Machine {
             );
             assert!(is_ancestor.status.success(), "{change:?}");
         }
-        // A project made from the remote reads the same change ids, at
+        // A checkout made from the remote reads the same change ids, at
         // the same commits.
-        let fresh = heiko_vcs_host::ProjectRepo::import(
+        let fresh = heiko_vcs_host::CheckoutRepo::import(
             origin.bare.to_str().unwrap(),
             origin.home.path().join(format!("fresh-{}", self.files)),
             Identity::default(),
@@ -303,7 +303,7 @@ impl Machine {
         tc.event("pushed");
     }
 
-    /// Every operation in the project's log is heiko's, the clone that
+    /// Every operation in the checkout's log is heiko's, the clone that
     /// made it, its pushes and its signing included.
     #[invariant(always_run)]
     fn every_operation_is_heikos(&mut self, _tc: TestCase) {
@@ -317,7 +317,7 @@ impl Machine {
     }
 }
 
-/// The main chat commits, others push, the project fetches and pushes,
+/// The main chat commits, others push, the checkout fetches and pushes,
 /// in any order: `unpushed` is always the main chat's commits the remote
 /// lacks, a push takes exactly those with their ids, and a push after
 /// the remote moved is refused.
@@ -328,7 +328,7 @@ impl Machine {
 fn pushes_take_the_main_chats_commits_as_they_are(tc: TestCase) {
     let origin = Origin::new(&Files::from([("a.txt".into(), "a\n".into())]));
     let log = ops::OpLog::open(
-        &origin.project.main_dir().to_owned().join(".jj/repo"),
+        &origin.checkout.main_dir().to_owned().join(".jj/repo"),
     );
     let machine = Machine {
         origin,
@@ -403,8 +403,8 @@ fn write_edits(dir: &Path, edits: &Edits) {
 /// A chat on trunk makes one commit per `edits`, where they change
 /// something. Returns the files after each commit it made.
 fn chat_commits(origin: &Origin, start: &Files, edits: &[Edits]) -> Vec<Files> {
-    let trunk = origin.project.trunk().unwrap();
-    let chat = origin.project.add_workspace("chat", &trunk).unwrap();
+    let trunk = origin.checkout.trunk().unwrap();
+    let chat = origin.checkout.add_workspace("chat", &trunk).unwrap();
     let mut files = start.clone();
     let mut made = Vec::new();
     for (n, edits) in edits.iter().enumerate() {
@@ -456,25 +456,25 @@ fn a_replay_is_the_three_way_merge_of_each_commit(tc: TestCase) {
     let mains = tc.draw(gs::vecs(edits(paths.clone())).max_size(2));
     let mut main_files = base.clone();
     for edits in &mains {
-        write_edits(origin.project.main_dir(), edits);
+        write_edits(origin.checkout.main_dir(), edits);
         block_on(origin.main.commit_all("main's change", "main")).unwrap();
         main_files = apply(&main_files, edits);
     }
     let chats = tc.draw(gs::vecs(edits(paths.clone())).min_size(1).max_size(3));
     let made = chat_commits(&origin, &main_files, &chats);
-    let head = origin.project.bookmark("heiko/chat").unwrap();
+    let head = origin.checkout.bookmark("heiko/chat").unwrap();
     let stack = match &head {
-        Some(head) => origin.project.stack(head).unwrap(),
+        Some(head) => origin.checkout.stack(head).unwrap(),
         None => Vec::new(),
     };
     assert_eq!(stack.len(), made.len());
-    let onto = origin.project.upstream().unwrap().unwrap();
+    let onto = origin.checkout.upstream().unwrap().unwrap();
     assert_eq!(onto, origin.origin_main());
     let ids: Vec<String> = stack
         .iter()
         .map(|change| change.commit_id.clone())
         .collect();
-    let replayed = origin.project.replay(&ids, &onto);
+    let replayed = origin.checkout.replay(&ids, &onto);
 
     // The model, commit by commit.
     let mut want = Vec::new();
@@ -510,13 +510,13 @@ fn a_replay_is_the_three_way_merge_of_each_commit(tc: TestCase) {
         (Ok(copies), None) => {
             tc.event_value("copies", copies.len() as f64);
             assert_eq!(copies.len(), want.len());
-            let store = origin.project.main_dir().to_owned().join(".git");
+            let store = origin.checkout.main_dir().to_owned().join(".git");
             let mut previous = onto.clone();
             for ((copy, files), change) in copies.iter().zip(&want).zip(&stack)
             {
-                assert_eq!(&files_at(&origin.project, copy, &paths), files);
+                assert_eq!(&files_at(&origin.checkout, copy, &paths), files);
                 assert_eq!(
-                    origin.project.parent_of(copy).unwrap().as_deref(),
+                    origin.checkout.parent_of(copy).unwrap().as_deref(),
                     Some(previous.as_str())
                 );
                 let message = git(&store, &["log", "-1", "--format=%B", copy]);
@@ -535,7 +535,7 @@ fn a_replay_is_the_three_way_merge_of_each_commit(tc: TestCase) {
 /// conflicts on the remote's `main`, whatever both do: its copies have
 /// the remote's files with the chat's on top, and none of the main
 /// chat's unpushed work. They push as a branch of their own, which the
-/// project does not take in; pushing over it needs its last commit.
+/// checkout does not take in; pushing over it needs its last commit.
 #[hegel::test(
     test_cases = 30,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
@@ -548,7 +548,7 @@ fn a_chat_apart_from_mains_unpushed_files_never_conflicts(tc: TestCase) {
     let origin = Origin::new(&base);
     let mut main_files = base.clone();
     for edits in tc.draw(gs::vecs(edits(ours.clone())).max_size(2)) {
-        write_edits(origin.project.main_dir(), &edits);
+        write_edits(origin.checkout.main_dir(), &edits);
         block_on(origin.main.commit_all("main's change", "main")).unwrap();
         main_files = apply(&main_files, &edits);
     }
@@ -558,16 +558,16 @@ fn a_chat_apart_from_mains_unpushed_files_never_conflicts(tc: TestCase) {
     if made.is_empty() {
         return;
     }
-    let head = origin.project.bookmark("heiko/chat").unwrap().unwrap();
+    let head = origin.checkout.bookmark("heiko/chat").unwrap().unwrap();
     let ids: Vec<String> = origin
-        .project
+        .checkout
         .stack(&head)
         .unwrap()
         .into_iter()
         .map(|change| change.commit_id)
         .collect();
-    let onto = origin.project.upstream().unwrap().unwrap();
-    let copies = origin.project.replay(&ids, &onto).unwrap();
+    let onto = origin.checkout.upstream().unwrap().unwrap();
+    let copies = origin.checkout.replay(&ids, &onto).unwrap();
     let last = copies.last().unwrap();
     let chat_files = made.last().unwrap();
     let mut want = base.clone();
@@ -578,15 +578,15 @@ fn a_chat_apart_from_mains_unpushed_files_never_conflicts(tc: TestCase) {
             .filter(|(path, _)| theirs.contains(path))
             .map(|(path, text)| (path.clone(), text.clone())),
     );
-    assert_eq!(files_at(&origin.project, last, &all), want);
+    assert_eq!(files_at(&origin.checkout, last, &all), want);
 
-    // The copies push as a branch; the project's bookmarks and what it
+    // The copies push as a branch; the checkout's bookmarks and what it
     // has not pushed stay as they were.
-    let bookmarks = origin.project.bookmarks("").unwrap();
+    let bookmarks = origin.checkout.bookmarks("").unwrap();
     let unpushed = origin.unpushed();
     let branch = "heiko/pr/chat";
     origin
-        .project
+        .checkout
         .push_branch(origin.remote(), branch, None, last)
         .unwrap();
     let pushed = git(
@@ -594,17 +594,17 @@ fn a_chat_apart_from_mains_unpushed_files_never_conflicts(tc: TestCase) {
         &["rev-parse", &format!("refs/heads/{branch}")],
     );
     assert_eq!(&pushed, last);
-    assert_eq!(origin.project.bookmarks("").unwrap(), bookmarks);
+    assert_eq!(origin.checkout.bookmarks("").unwrap(), bookmarks);
     assert_eq!(origin.unpushed(), unpushed);
     // Pushing as if the branch were new is refused; from its commit, it
     // goes, even back to where the copies started.
     let error = origin
-        .project
+        .checkout
         .push_branch(origin.remote(), branch, None, &onto)
         .unwrap_err();
     assert!(matches!(error, VcsError::PushRejected { .. }), "{error}");
     origin
-        .project
+        .checkout
         .push_branch(origin.remote(), branch, Some(last), &onto)
         .unwrap();
     assert_eq!(
@@ -624,7 +624,7 @@ fn a_conflicted_trunk_is_not_pushed() {
     origin.main_commit(&Files::from([("f".into(), "ours\n".into())]), &[]);
     origin.upstream_commit("f");
     origin
-        .project
+        .checkout
         .update(UpdateFrom::Remote {
             url: &origin.url,
             token: None,
@@ -632,7 +632,7 @@ fn a_conflicted_trunk_is_not_pushed() {
         .unwrap();
     origin.catch_up();
     let before = origin.origin_main();
-    let error = origin.project.push_trunk(origin.remote()).unwrap_err();
+    let error = origin.checkout.push_trunk(origin.remote()).unwrap_err();
     assert_eq!(
         error.to_string(),
         "Trunk's changes hold conflicts in f. Resolve them in the main chat \
@@ -658,7 +658,7 @@ fn a_refused_push_says_why() {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
         .unwrap();
-    let error = origin.project.push_trunk(origin.remote()).unwrap_err();
+    let error = origin.checkout.push_trunk(origin.remote()).unwrap_err();
     assert!(
         matches!(&error, VcsError::PushRefused { branch, .. } if branch == "main"),
         "{error}"
@@ -672,7 +672,7 @@ fn a_rejected_push_says_to_fetch() {
     let origin = Origin::new(&Files::new());
     origin.main_commit(&Files::from([("f".into(), "ours\n".into())]), &[]);
     origin.upstream_commit("g");
-    let error = origin.project.push_trunk(origin.remote()).unwrap_err();
+    let error = origin.checkout.push_trunk(origin.remote()).unwrap_err();
     assert_eq!(
         error.to_string(),
         "GitHub's main moved since the last fetch: nothing was pushed. \
@@ -682,7 +682,7 @@ fn a_rejected_push_says_to_fetch() {
     // the push goes.
     let before = origin.unpushed();
     origin
-        .project
+        .checkout
         .update(UpdateFrom::Remote {
             url: &origin.url,
             token: None,
@@ -690,8 +690,8 @@ fn a_rejected_push_says_to_fetch() {
         .unwrap();
     origin.catch_up();
     assert_eq!(origin.unpushed(), before, "the same change, restacked");
-    let pushed = origin.project.push_trunk(origin.remote()).unwrap();
+    let pushed = origin.checkout.push_trunk(origin.remote()).unwrap();
     assert_eq!(pushed.changes.len(), 1);
-    assert_eq!(origin.origin_main(), origin.project.trunk().unwrap());
+    assert_eq!(origin.origin_main(), origin.checkout.trunk().unwrap());
     assert!(origin.unpushed().is_empty());
 }

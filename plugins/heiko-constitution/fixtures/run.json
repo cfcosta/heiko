@@ -33,7 +33,7 @@
       "holds": 0,
       "live": true,
       "notes": {},
-      "repo": "heiko-agent",
+      "project": "heiko-agent",
       "said": {},
       "starting": "watching 6 rules",
       "stats": {
@@ -62,7 +62,7 @@
                     "to": {
                       "page": "rules",
                       "params": {
-                        "repo": "heiko-agent",
+                        "project": "heiko-agent",
                         "rule": "R2"
                       },
                       "plugin": null
@@ -224,7 +224,7 @@
       "holds": 0,
       "live": true,
       "notes": {},
-      "repo": "heiko-agent",
+      "project": "heiko-agent",
       "said": {},
       "starting": "watching 6 rules",
       "stats": {
@@ -253,7 +253,7 @@
                     "to": {
                       "page": "rules",
                       "params": {
-                        "repo": "heiko-agent",
+                        "project": "heiko-agent",
                         "rule": "R2"
                       },
                       "plugin": null
@@ -440,7 +440,7 @@
       "holds": 0,
       "live": true,
       "notes": {},
-      "repo": "heiko-agent",
+      "project": "heiko-agent",
       "said": {},
       "starting": "watching 6 rules",
       "stats": {
@@ -469,7 +469,7 @@
                     "to": {
                       "page": "rules",
                       "params": {
-                        "repo": "heiko-agent",
+                        "project": "heiko-agent",
                         "rule": "R2"
                       },
                       "plugin": null
@@ -549,7 +549,7 @@
                 "to": {
                   "page": "rules",
                   "params": {
-                    "repo": "heiko-agent",
+                    "project": "heiko-agent",
                     "rule": "R1"
                   },
                   "plugin": null
@@ -693,7 +693,7 @@
           "tone": "warn"
         }
       },
-      "repo": "heiko-agent",
+      "project": "heiko-agent",
       "said": {
         "Your answer breaks rule R6 (\"The final answer names the tests that ran and their result.\"). Revise it so it follows the rule, then answer again.": true
       },
@@ -725,7 +725,7 @@
                     "to": {
                       "page": "rules",
                       "params": {
-                        "repo": "heiko-agent",
+                        "project": "heiko-agent",
                         "rule": "R2"
                       },
                       "plugin": null
@@ -805,7 +805,7 @@
                 "to": {
                   "page": "rules",
                   "params": {
-                    "repo": "heiko-agent",
+                    "project": "heiko-agent",
                     "rule": "R1"
                   },
                   "plugin": null
@@ -963,7 +963,7 @@
           "tone": "warn"
         }
       },
-      "repo": "heiko-agent",
+      "project": "heiko-agent",
       "said": {
         "Your answer breaks rule R6 (\"The final answer names the tests that ran and their result.\"). Revise it so it follows the rule, then answer again.": true
       },
@@ -995,7 +995,7 @@
                     "to": {
                       "page": "rules",
                       "params": {
-                        "repo": "heiko-agent",
+                        "project": "heiko-agent",
                         "rule": "R2"
                       },
                       "plugin": null
@@ -1075,7 +1075,7 @@
                 "to": {
                   "page": "rules",
                   "params": {
-                    "repo": "heiko-agent",
+                    "project": "heiko-agent",
                     "rule": "R1"
                   },
                   "plugin": null

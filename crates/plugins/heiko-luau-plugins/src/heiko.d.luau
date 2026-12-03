@@ -45,10 +45,30 @@ type ModelInfo = {
 	efforts: { string },
 }
 
+-- A repository of a project: its id, the name the project lists it
+-- under, and its checkout.
+type RepoEnv = {
+	id: string,
+	name: string,
+	path: string,
+}
+
+-- The project a hook works in: its id, which keys what a plugin keeps of
+-- it, the name the switcher lists it under, and all its repositories.
+type ProjectEnv = {
+	id: string,
+	name: string,
+	repos: { RepoEnv },
+}
+
 type RunEnv = {
 	id: string?,
 	kind: ("main" | "chat" | "sub_agent" | "app")?,
-	repo: string?,
+	-- The project's id.
+	project: string?,
+	-- In a run, the repositories it works in, its home first; in a hook
+	-- of a project outside a run, all the project's.
+	repos: { RepoEnv }?,
 	repo_kind: string?,
 	model: string?,
 	turn: number?,
@@ -60,6 +80,8 @@ type RunEnv = {
 
 type Env = {
 	run: RunEnv,
+	-- In every hook that has a project.
+	project: ProjectEnv?,
 	now: Now,
 	settings: { [string]: any },
 	models: { ModelInfo },
@@ -164,7 +186,7 @@ type StoreHandle = {
 }
 
 type HeikoStore = StoreHandle & {
-	of: (repo: string) -> StoreHandle,
+	of: (project: string) -> StoreHandle,
 }
 
 type HeikoText = {
@@ -213,7 +235,7 @@ type HeikoFiles = {
 	frontmatter: (path: string) -> { keys: { { key: string, kind: string, text: string } }?, body: string?, error: string? },
 	roots: () -> { [string]: string },
 	remote: (path: string) -> { url: string, normalized: string }?,
-	repositories: () -> { { id: string, name: string, folder: string?, remote: string?, normalized: string? } },
+	repositories: () -> { { id: string, project: string, name: string, folder: string?, remote: string?, normalized: string? } },
 	repository: (name: string) -> string?,
 	write: (path: string, text: string) -> (),
 	remove: (path: string) -> (),
@@ -247,8 +269,8 @@ type CmdStore = {
 
 type HeikoCmd = {
 	store: CmdStore,
-	stores: (repo: string) -> CmdStore,
-	repos: () -> Command,
+	stores: (project: string) -> CmdStore,
+	projects: () -> Command,
 	files: {
 		read: (path: string, opts: { bytes: boolean?, limit: number?, offset: number?, lossy: boolean? }?) -> Command,
 		list: (path: string) -> Command,
@@ -291,7 +313,7 @@ type HeikoCmd = {
 	notice: (notice: { title: string, body: string? }) -> Command,
 	chats: {
 		wake: (run: string, text: string) -> Command,
-		start: (chat: { repo: string?, text: string }) -> Command,
+		start: (chat: { project: string?, repo: string?, text: string }) -> Command,
 		steer: (chat: { run: string, text: string }) -> Command,
 	},
 	agents: {
@@ -380,7 +402,7 @@ type HeikoUi = {
 	diff: (text: string, path: string?) -> UiPiece,
 	terminal: (id: string, text: string, opts: { cols: number?, rows: number?, live: boolean?, fold: boolean? }?) -> UiPiece,
 	ticker: (id: string, since: number, stopped: number?) -> UiPiece,
-	image: (blob: { id: string, [string]: any }, mime: string, repo: string, height: number?) -> UiPiece,
+	image: (blob: { id: string, [string]: any }, mime: string, project: string, height: number?) -> UiPiece,
 	due: (id: string, at: number) -> UiPiece,
 	ago: (id: string, at: number) -> UiPiece,
 	graph: (nodes: { { id: string, label: string?, x: number?, y: number?, tone: Tone?, focus: boolean?, page: string?, params: { [string]: any }? } }, edges: { { string } }, height: number?) -> UiPiece,

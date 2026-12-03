@@ -58,6 +58,7 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
     std::fs::write(workspace.join(".envrc"), "export HEIKO_PROBE=1\n").unwrap();
     let repo = RepoCtx {
         id: heiko_ui_plugin::RepoId("repo".into()),
+        project: heiko_ui_plugin::ProjectId("project".into()),
         remote: None,
         folder: None,
         name: "repo".into(),
@@ -70,7 +71,7 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
         runtime.handle().clone(),
         Services::default().with(SavedSettings::in_memory()),
         dir.path().join("heiko"),
-        vec![repo.clone()],
+        vec![heiko_ui_plugin::ProjectCtx::of_one(repo.clone())],
         Arc::new(|_| {}),
     )
     .scoped(heiko_direnv::NAME, &[]);

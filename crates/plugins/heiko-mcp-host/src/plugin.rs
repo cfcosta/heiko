@@ -54,6 +54,7 @@ pub const SERVERS_INTRO: &str = "MCP servers connected to this agent. Their dire
 pub struct McpPluginBuilder {
     user_dir: Option<PathBuf>,
     repo: Option<PathBuf>,
+    project: Option<String>,
     settings: Settings,
     env: Option<EnvLookup>,
     home: Option<Option<PathBuf>>,
@@ -79,8 +80,16 @@ impl McpPluginBuilder {
         self
     }
 
+    /// The project the repository belongs to, by its id: the approvals
+    /// and switches the settings keep for it apply. None by default:
+    /// then the repository's servers wait.
+    pub fn project(mut self, id: impl Into<String>) -> Self {
+        self.project = Some(id.into());
+        self
+    }
+
     /// The plugin's settings: the servers added in the interface, and the
-    /// approved repository servers.
+    /// repository servers approved in each project.
     pub fn settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
         self
@@ -135,15 +144,18 @@ impl McpPluginBuilder {
     ///
     /// Outside a Tokio runtime, which the connections run on.
     pub fn build(self) -> McpPlugin {
+        let repos: Vec<&std::path::Path> =
+            self.repo.iter().map(|repo| &**repo).collect();
         let mut sources = Sources::load(
             self.user_dir.as_deref(),
             &self.settings,
-            self.repo.as_deref(),
+            self.project.as_deref(),
+            &repos,
         );
         for server in self.servers {
             sources.add(server);
         }
-        sources.disable(&self.settings, self.repo.as_deref());
+        sources.disable(&self.settings, self.project.as_deref());
         let process = Environment::process(self.repo.clone());
         let environment = Environment {
             env: self.env.unwrap_or(process.env),
@@ -215,6 +227,7 @@ impl McpPlugin {
         McpPluginBuilder {
             user_dir: None,
             repo: None,
+            project: None,
             settings: Settings::default(),
             env: None,
             home: None,

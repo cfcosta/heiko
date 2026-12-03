@@ -8,26 +8,26 @@
 
 use std::path::Path;
 
-use heiko_vcs_host::{ProjectRepo, Vcs, VcsError};
+use heiko_vcs_host::{CheckoutRepo, Vcs, VcsError};
 
 use crate::common;
 
-/// A project with one commit on `main`: `a.txt` holding `a`.
-fn project(home: &Path) -> (ProjectRepo, String) {
-    let project = common::project_with(home, &[("a.txt", "a\n")]);
-    let trunk = project.trunk().unwrap();
-    (project, trunk)
+/// A checkout with one commit on `main`: `a.txt` holding `a`.
+fn checkout(home: &Path) -> (CheckoutRepo, String) {
+    let checkout = common::checkout_with(home, &[("a.txt", "a\n")]);
+    let trunk = checkout.trunk().unwrap();
+    (checkout, trunk)
 }
 
 struct Run<'a> {
-    project: &'a ProjectRepo,
+    checkout: &'a CheckoutRepo,
     name: &'static str,
     vcs: Vcs,
 }
 
 impl Run<'_> {
     fn write(&self, path: &str, text: &str) {
-        std::fs::write(self.project.workspace_dir(self.name).join(path), text)
+        std::fs::write(self.checkout.workspace_dir(self.name).join(path), text)
             .unwrap();
     }
 
@@ -57,12 +57,12 @@ fn block<T>(
 }
 
 fn run<'a>(
-    project: &'a ProjectRepo,
+    checkout: &'a CheckoutRepo,
     name: &'static str,
     base: &str,
 ) -> Run<'a> {
-    let vcs = project.add_workspace(name, base).unwrap();
-    Run { project, name, vcs }
+    let vcs = checkout.add_workspace(name, base).unwrap();
+    Run { checkout, name, vcs }
 }
 
 /// What a confirmed landing left in conflict stays on the parent's
@@ -71,9 +71,9 @@ fn run<'a>(
 #[test]
 fn conflicts_stay_on_the_stack_until_resolved() {
     let home = tempfile::tempdir().unwrap();
-    let (project, trunk) = project(home.path());
-    let parent = run(&project, "parent", &trunk);
-    let child = run(&project, "child", &trunk);
+    let (checkout, trunk) = checkout(home.path());
+    let parent = run(&checkout, "parent", &trunk);
+    let child = run(&checkout, "child", &trunk);
     assert!(block(parent.vcs.conflicts()).is_empty());
     parent.write("a.txt", "parent\n");
     parent.turn();

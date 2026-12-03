@@ -30,19 +30,17 @@ fn catalog() -> Catalog {
     Catalog {
         repos: vec![
             Repo {
-                name: REPO.into(),
                 main: Some(id("main")),
-                ..Default::default()
+                ..Repo::new(REPO, "")
             },
             Repo {
-                name: AGENT.into(),
                 main: Some(id("agent-main")),
                 kind: Some(heiko_agents::KIND.to_owned()),
                 model: Some(agents_model()),
-                ..Default::default()
+                ..Repo::new(AGENT, "")
             },
         ],
-        open_repos: vec![REPO.into()],
+        open_projects: vec![REPO.into()],
         ..Default::default()
     }
 }

@@ -24,7 +24,7 @@ use heiko_ui_plugin::{
         AtApp,
         AtCard,
         AtMessage,
-        AtRepo,
+        AtProject,
         AtRun,
         AtSetup,
     },
@@ -69,16 +69,16 @@ use chrome::{
     home_lists,
     models_section,
     nav_entries,
-    repo_menu,
-    repo_nav_entries,
+    project_menu,
+    project_nav_entries,
     setup_steps,
 };
 pub use commands::read_command;
 use commands::{command_popover, commands, run_command};
 pub(crate) use embed::rewrite;
-use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_REPO, allow_card};
-pub use embed::{PAGE_PARAM, REPO_PARAM, embed, embed_app, embed_repo};
-pub use pages::{app_page_link, entry_link, repo_page_link};
+use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_PROJECT, allow_card};
+pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_app, embed_project};
+pub use pages::{app_page_link, entry_link, project_page_link};
 use pages::{page, start_plugin_chat};
 use run::{
     declared,
@@ -108,7 +108,7 @@ pub struct LuauPluginsUi;
 impl UiPlugin for LuauPluginsUi {
     type State = State;
     type Data = Overview;
-    type RepoData = crate::RepoValues;
+    type ProjectData = crate::ProjectValues;
     type Settings = LuauSettings;
 
     fn name(&self) -> &'static str {
@@ -203,11 +203,11 @@ impl UiPlugin for LuauPluginsUi {
             ) {
                 return;
             }
-            let repo = view.run.map(|run| run.repo.clone());
+            let at = view.run.map(actions::RunAt::of);
             let run = run
                 .map(|run| run.0.to_string())
                 .zip(view.state.cloned())
-                .map(|(run, state)| (run, repo, state));
+                .map(|(run, state)| (run, at, state));
             luau_action(plugin, own, args, run, view);
             return;
         }
@@ -231,7 +231,7 @@ impl UiPlugin for LuauPluginsUi {
                 return;
             }
             let run = run.map(|(run, state, _)| {
-                (run.id.0.to_string(), Some(run.repo.clone()), state)
+                (run.id.0.to_string(), Some(actions::RunAt::of(&run)), state)
             });
             luau_action(plugin, own, args, run, view);
             return;
@@ -278,7 +278,7 @@ impl UiPlugin for LuauPluginsUi {
             return;
         }
         if let Some((plugin, own)) = action
-            .strip_prefix(LUAU_REPO)
+            .strip_prefix(LUAU_PROJECT)
             .and_then(|rest| rest.split_once('/'))
         {
             if open_own(plugin, own, args, &view.handle) {
@@ -294,7 +294,7 @@ impl UiPlugin for LuauPluginsUi {
             ) {
                 return;
             }
-            if let Some(repo) = view.params.get(REPO_PARAM) {
+            if let Some(project) = view.params.get(PROJECT_PARAM) {
                 // With the page's own params, as an input's text comes
                 // alone: which issue a page shows, say.
                 let mut args = args.clone();
@@ -303,15 +303,15 @@ impl UiPlugin for LuauPluginsUi {
                         .params
                         .iter()
                         .filter(|(name, _)| {
-                            *name != PAGE_PARAM && *name != REPO_PARAM
+                            *name != PAGE_PARAM && *name != PROJECT_PARAM
                         })
                         .map(|(name, value)| (name.clone(), json!(value)))
                         .collect();
                     fields.entry("params").or_insert(Value::Object(params));
                 }
-                view.handle.act(Act::RepoAction {
+                view.handle.act(Act::ProjectAction {
                     plugin: plugin.to_owned(),
-                    repo: repo.clone(),
+                    project: project.clone(),
                     action: own.to_owned(),
                     args,
                 });
@@ -561,10 +561,10 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
                 nav_entries(view.data).collect()
             })
-            // In each repository's menu, the plugins' entries for it, and
+            // In each project's menu, the plugins' entries for it, and
             // what their `app` adds there (ADR 0050, gap L).
-            .contribute_many_at(points::REPO_MENU, -10, |at: &AtRepo, view| {
-                repo_menu(view.data, &at.repo).collect()
+            .contribute_many_at(points::PROJECT_MENU, -10, |at: &AtProject, view| {
+                project_menu(view.data, at.project.as_str()).collect()
             })
             // Dynamic manifest-declared keys from active Luau plugins,
             // resolved in active plugin order (first claimant wins, ADR 0068).
@@ -587,7 +587,7 @@ impl UiPlugin for LuauPluginsUi {
                     keys
                 },
                 |key, at, view| {
-                    let Some(repo) = at.repo.clone() else {
+                    let Some(project) = at.project.clone() else {
                         return;
                     };
                     let bound = view.data.plugins.iter().find_map(|entry| {
@@ -595,27 +595,28 @@ impl UiPlugin for LuauPluginsUi {
                             return None;
                         }
                         let page = entry.declaration.as_ref()?.keys.get(key)?;
-                        Some(repo_page_link(&entry.name, page, &repo))
+                        Some(project_page_link(&entry.name, page, &project))
                     });
                     if let Some(link) = bound {
                         view.handle.navigate(link);
                     }
                 },
             )
-            // On Home, what each plugin lists of the selected repository.
-            .contribute_many(points::HOME, |at: &AtRepo, view| {
-                home_lists(view.data, view.repo(&at.repo)).collect()
+            // On Home, what each plugin lists of the project open.
+            .contribute_many(points::HOME, |at: &AtProject, view| {
+                home_lists(view.data, view.project(at.project.as_str()))
+                    .collect()
             })
             // The new run's composer: the first plugin's suggestion for the
-            // repository (ADR 0063).
-            .contribute(points::COMPOSER_HINT, |at: &AtRepo, view| {
-                composer_hint(view.data, view.repo(&at.repo))
+            // project (ADR 0063).
+            .contribute(points::COMPOSER_HINT, |at: &AtProject, view| {
+                composer_hint(view.data, view.project(at.project.as_str()))
             })
-            .contribute(points::KIND_ROW_END, |at: &AtRepo, view| {
-                chrome::app_kind_row(view.data, &at.repo, "end")
+            .contribute(points::KIND_ROW_END, |at: &AtProject, view| {
+                chrome::app_kind_row(view.data, at.project.as_str(), "end")
             })
-            .contribute(points::KIND_ROW_LINE, |at: &AtRepo, view| {
-                chrome::app_kind_row(view.data, &at.repo, "line")
+            .contribute(points::KIND_ROW_LINE, |at: &AtProject, view| {
+                chrome::app_kind_row(view.data, at.project.as_str(), "line")
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)
@@ -624,14 +625,17 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::REPO_KIND, |_: &AtApp, view| {
                 chrome::app_repo_kinds(view.data).collect()
             })
-            // App-backed run status badges (`app.run_status[repo]`, ADR 0071).
+            // App-backed run status badges (`app.run_status[project]`,
+            // ADR 0071).
             .contribute_many(points::STATUS, |at: &AtRun, view| {
-                chrome::app_run_status(view.data, &at.run.repo).collect()
+                chrome::app_run_status(view.data, at.run.project.as_str())
+                    .collect()
             })
-            // Under each repository, the plugins' entries for it.
-            .contribute_many(points::SIDEBAR_REPO, |at_repo: &AtRepo, view| {
-                let kept = view.repo(&at_repo.repo);
-                repo_nav_entries(view.data, kept, &at_repo.repo).collect()
+            // Under each project, the plugins' entries for it.
+            .contribute_many(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
+                let project = at.project.as_str();
+                project_nav_entries(view.data, view.project(project), project)
+                    .collect()
             })
     }
 }

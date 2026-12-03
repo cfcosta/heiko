@@ -43,7 +43,7 @@ impl Workspace {
     /// agent's, ADR 0037), else what its plan says ([`Self::model_of`]).
     pub fn default_of(&self, run: &RunView) -> ModelChoice {
         self.catalog
-            .repo(&run.repo)
+            .repo(self.repo_of(run))
             .and_then(|repo| repo.model.clone())
             .unwrap_or_else(|| Self::model_of(run))
     }

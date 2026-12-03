@@ -156,24 +156,42 @@ pub enum WorkspaceEvent {
     /// Remote peer's full Class A CRDT state received for heartbeat
     /// anti-entropy reconciliation (ADR 0072).
     SyncClassA(Box<crate::class_a::ClassAState>),
-    /// Start a new run with this prompt, on this model, in this
-    /// repository.
+    /// Start a new run with this prompt, on this model: a run of
+    /// `project`, which starts in its repository named `repo`.
     NewRun {
         prompt: String,
         model: ModelChoice,
+        project: heiko_ui_plugin::ProjectId,
         repo: String,
         /// Images that go with the prompt.
         #[serde(default)]
         images: Vec<heiko_ai::message::ImageContent>,
     },
-    /// The repositories the sidebar shows open, to open them the same
-    /// way next time.
-    OpenRepos(Vec<String>),
-    /// Stop listing the repository. Its runs and project stay.
-    HideRepo {
-        repo: String,
+    /// The projects the sidebar shows open, to open them the same way
+    /// next time.
+    OpenProjects(Vec<heiko_ui_plugin::ProjectId>),
+    /// Stop listing the project. Its runs and its repositories'
+    /// checkouts stay.
+    HideProject {
+        project: heiko_ui_plugin::ProjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         class_a: Option<ClassAStamp>,
+    },
+    /// Give the project another name. Its id stays.
+    RenameProject {
+        project: heiko_ui_plugin::ProjectId,
+        name: String,
+    },
+    /// Remove the repository from its project, which keeps another. Its
+    /// runs and checkout stay.
+    RemoveRepo {
+        repo: String,
+    },
+    /// Move the repository into another project: it leaves the one it
+    /// was in, which goes with its last repository.
+    MoveRepo {
+        repo: String,
+        project: heiko_ui_plugin::ProjectId,
     },
     /// Bring new commits into the repository from its source.
     UpdateRepo {
@@ -207,11 +225,11 @@ pub enum WorkspaceEvent {
         key: String,
         action: serde_json::Value,
     },
-    /// Save a plugin's settings: everywhere, or as `repo`'s own copy.
-    /// No settings drops the repository's copy (ADR 0029).
+    /// Save a plugin's settings: everywhere, or as `project`'s own copy.
+    /// No settings drops the project's copy (ADR 0029).
     PluginSettings {
         plugin: String,
-        repo: Option<String>,
+        project: Option<String>,
         settings: Option<serde_json::Value>,
     },
     /// Store `body` as `plugin`'s record with `run`; every interface
@@ -326,9 +344,11 @@ pub enum WorkspaceEvent {
     },
     /// Fetch the forge's repository list again during setup.
     RefreshRepos,
-    /// Clone these repositories (`owner/name`) into heiko's storage.
+    /// Clone these repositories (`owner/name`) into heiko's storage,
+    /// each into the project `into` says.
     CloneRepos {
         repos: Vec<String>,
+        into: AddTo,
     },
     /// The person reached the end of first-run setup, with these
     /// repositories picked: plugins' host halves hear it
@@ -365,10 +385,27 @@ pub enum WorkspaceEvent {
     },
 }
 
+/// The project a repository being added goes into.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum AddTo {
+    /// A project of its own, under the repository's name: what first-run
+    /// setup makes of each repository picked.
+    #[default]
+    Own,
+    /// A new project of this name, which the repositories added
+    /// together share: the first is its home.
+    New(String),
+    /// A project there already.
+    Project(heiko_ui_plugin::ProjectId),
+}
+
 /// What an onboarding step opened from the app is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupGoal {
-    /// Clone repositories from where they are hosted.
+    /// Clone repositories from where they are hosted, into the project
+    /// [`Workspace::adding_to`] says.
     Repos,
 }
 
@@ -500,10 +537,8 @@ pub struct Workspace {
     /// Where the interface's settings are saved; none keeps the zoom
     /// for this window only.
     interface_settings: Option<std::path::PathBuf>,
-    /// Which of a repository's runs its page lists.
-    pub(crate) runs_filter: crate::ui::screens::repo::RunsFilter,
-    /// The repository History shows the runs of; none shows all.
-    pub(crate) history_repo: Option<String>,
+    /// The project History shows the runs of; none shows all.
+    pub(crate) history_project: Option<heiko_ui_plugin::ProjectId>,
     /// Monotonic counter bumped whenever the structural shape of `runs` or
     /// `closed` changes (run added/removed/started/ended/closed/turn-changed),
     /// letting observers like `forecast::follow` skip work on streaming tokens
@@ -548,17 +583,34 @@ pub struct Workspace {
     pub(crate) first_task: Entity<TextInput>,
     pub(crate) pr_title: Entity<TextInput>,
     pub(crate) reviewers: Entity<TextInput>,
-    /// The repository new runs start in, and whose tree the sidebar
-    /// shows: the one last chosen on its rail, or the last screen's.
-    pub(crate) repo: Option<String>,
-    /// The repositories a phone's list shows open.
-    pub(crate) open_repos: HashSet<String>,
-    /// Repositories that list all their runs, not only the newest.
-    pub(crate) all_runs: HashSet<String>,
+    /// The project the switcher has selected, whose tree the sidebar
+    /// shows and whose repositories new runs start in: the one last
+    /// chosen, or the last screen's.
+    pub(crate) project: Option<heiko_ui_plugin::ProjectId>,
+    /// The repository the new run's sentence names, one of the open
+    /// project's; none is the project's first.
+    pub(crate) new_run_repo: Option<String>,
+    /// The projects a phone's list shows open.
+    pub(crate) open_projects: HashSet<heiko_ui_plugin::ProjectId>,
+    /// Projects that list all their runs, not only the newest.
+    pub(crate) all_runs: HashSet<heiko_ui_plugin::ProjectId>,
+    /// Whether the switcher's menu is open: every project, then New
+    /// project.
+    pub(crate) switcher_open: bool,
+    /// Whether the new run's sentence shows the open project's
+    /// repositories under its word for one.
+    pub(crate) repo_word_open: bool,
+    /// The repository whose row menu is open on the Repositories
+    /// screen.
+    pub(crate) repo_row_menu: Option<String>,
+    /// The project the repositories being added go into.
+    pub(crate) adding_to: AddTo,
+    /// The name of the project being made, typed.
+    pub(crate) project_name: Entity<TextInput>,
     /// Runs whose forks and sub-agents the sidebar folds away.
     pub(crate) folded: HashSet<RunId>,
-    /// The repository whose menu is open.
-    pub(crate) repo_menu: Option<String>,
+    /// The project whose menu is open.
+    pub(crate) project_menu: Option<heiko_ui_plugin::ProjectId>,
     /// Why an onboarding step was opened from the app, if it was: once
     /// that is done, go back rather than on through onboarding.
     pub(crate) setup_goal: Option<SetupGoal>,
@@ -685,10 +737,10 @@ impl Workspace {
                 .takes_images()
         });
         let history_filter = cx.new(|cx| {
-            TextInput::new("Filter by run, repository, model or stop", cx)
+            TextInput::new("Filter by run, project, repository, model or stop", cx)
         });
         let search = cx.new(|cx| {
-            TextInput::new("Search runs, repositories, actions", cx)
+            TextInput::new("Search runs, projects, actions", cx)
                 .keep_on_submit()
         });
         let query = cx.new(|cx| {
@@ -702,6 +754,7 @@ impl Workspace {
         // and clears them: they keep their text through Enter.
         let repo_filter =
             cx.new(|cx| TextInput::new("Filter your repositories", cx));
+        let project_name = cx.new(|cx| TextInput::new("Project name", cx));
         let pair_address = cx
             .new(|cx| TextInput::new("100.84.12.7:7443", cx).keep_on_submit());
         let pair_code =
@@ -823,8 +876,7 @@ impl Workspace {
             pane_title: None,
             zoom: 1.,
             interface_settings: None,
-            runs_filter: Default::default(),
-            history_repo: None,
+            history_project: None,
             runs_shape_version: 0,
             open_notes: HashSet::new(),
             open_cards: HashMap::new(),
@@ -847,11 +899,17 @@ impl Workspace {
             first_task,
             pr_title,
             reviewers,
-            repo: None,
-            open_repos: HashSet::new(),
+            project: None,
+            new_run_repo: None,
+            open_projects: HashSet::new(),
+            switcher_open: false,
+            repo_word_open: false,
+            repo_row_menu: None,
+            adding_to: AddTo::Own,
+            project_name,
             all_runs: HashSet::new(),
             folded: HashSet::new(),
-            repo_menu: None,
+            project_menu: None,
             setup_goal: None,
             setup_finished: false,
             setup_motion: Default::default(),
@@ -906,7 +964,8 @@ impl Workspace {
                 });
             });
         });
-        workspace.restore_repos();
+        workspace.catalog.settle_projects();
+        workspace.restore_projects();
         workspace.rebuild_plugin_keys();
         workspace.mark_all_seen();
         workspace.sync_placeholder(cx);

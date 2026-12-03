@@ -49,9 +49,11 @@ use heiko_ui::{
     host::{Host, HostConfig},
     mirror,
 };
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_remote::{
     Workspace,
     WorkspaceEvent,
+    catalog::Catalog,
     class_a::PersistedClassA,
     phones::PhoneUp,
     remote,
@@ -60,11 +62,14 @@ use heiko_ui_remote::{
     view::RunView,
     workspace::Synced,
 };
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
 use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 
-use crate::common::LuauSettings as _;
+use crate::common::{
+    LuauSettings as _,
+    projects::{self, assert_projects_hold},
+};
 
 /// The models people show, hide and pick: the plan's.
 pub fn models() -> Vec<String> {
@@ -76,8 +81,50 @@ pub fn models() -> Vec<String> {
         .collect()
 }
 
-/// The repositories the host lists.
+/// The repositories the host lists when a model asks for no layout of
+/// its own: a project each.
 pub const REPOS: [&str; 2] = ["repo", "other"];
+
+/// The projects the host lists as it first starts, each with its
+/// repositories by name, the home first (ADR 0075). The first project's
+/// home is `repo`, where the models' first chats are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout(pub Vec<Vec<String>>);
+
+impl Default for Layout {
+    /// Two projects of one repository each.
+    fn default() -> Self {
+        Self(REPOS.iter().map(|repo| vec![(*repo).to_owned()]).collect())
+    }
+}
+
+impl Layout {
+    /// Every repository, in the projects' order.
+    pub fn repos(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().flatten()
+    }
+}
+
+/// Two or three projects, each of one to three repositories: at most
+/// five repositories in all, since each is a real checkout with a main
+/// chat of its own.
+pub fn layout(tc: &TestCase) -> Layout {
+    const HOMES: [&str; 3] = ["repo", "other", "third"];
+    let projects = tc.draw(gs::integers::<usize>().min_value(2).max_value(3));
+    let mut left = 5 - projects;
+    let layout = HOMES[..projects]
+        .iter()
+        .map(|home| {
+            let more =
+                tc.draw(gs::integers::<usize>().max_value(left.min(2)));
+            left -= more;
+            std::iter::once((*home).to_owned())
+                .chain(["b", "c"][..more].iter().map(|n| format!("{home}-{n}")))
+                .collect()
+        })
+        .collect();
+    Layout(layout)
+}
 /// How long the host has to settle before the test fails.
 pub const SETTLE: Duration = Duration::from_secs(30);
 
@@ -395,10 +442,11 @@ pub enum Keep {
 
 /// What outlives the computer's host: its directory (the store, the
 /// repository list, the UI state, the models' settings) and the
-/// repositories' projects.
+/// repositories' checkouts.
 struct Disk {
     dir: PathBuf,
     keep: Keep,
+    layout: Layout,
     /// Removes `dir` once the test is done with it.
     _temp: tempfile::TempDir,
 }
@@ -417,7 +465,7 @@ fn copy_dir_all(src: &Path, dst: &Path) {
     }
 }
 
-/// Template containing a pre-built 1-commit `checkout` and imported `project`,
+/// Template containing a pre-built 1-commit `clone` and imported `checkout`,
 /// created once per test binary and copied into each case's isolated tempdir.
 fn seed_repo_template() -> &'static Path {
     static TEMPLATE: std::sync::OnceLock<tempfile::TempDir> =
@@ -425,23 +473,24 @@ fn seed_repo_template() -> &'static Path {
     TEMPLATE
         .get_or_init(|| {
             let root = tempfile::tempdir().unwrap();
-            new_project(&root.path().join("checkout"));
+            new_checkout(&root.path().join("clone"));
             root
         })
         .path()
 }
 
 impl Disk {
-    fn new(keep: Keep) -> Self {
+    fn new(keep: Keep, layout: Layout) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().to_owned();
         let template = seed_repo_template();
-        for repo in REPOS {
+        for repo in layout.repos() {
             copy_dir_all(template, &dir.join(repo));
         }
         Self {
             dir,
             keep,
+            layout,
             _temp: temp,
         }
     }
@@ -464,7 +513,8 @@ impl Disk {
         .unwrap();
         // heiko keeps the main chats of repositories from GitHub across
         // starts, as these stand for.
-        let list = dir.join("repos.json");
+        let list = dir.join("projects.json");
+        let first = !list.exists();
         if let Ok(text) = std::fs::read_to_string(&list) {
             let mut saved: Value = serde_json::from_str(&text).unwrap();
             for repo in saved["repos"].as_array_mut().into_iter().flatten() {
@@ -478,7 +528,7 @@ impl Disk {
             store: dir.join("unused.db"),
             repos: dir.join("repos"),
             settings: dir.join("models.json"),
-            repo_list: list,
+            project_list: list,
             home: Some(dir.join("home")),
             services: Default::default(),
         };
@@ -495,37 +545,48 @@ impl Disk {
         // Forecasts start at once: no person's burst of changes to wait
         // out.
         let host = host.with_forecast_wait(Duration::from_millis(1));
-        let host = REPOS.iter().fold(host, |host, repo| {
-            let project = ProjectRepo::open(
-                dir.join(repo).join("project"),
+        let host = self.layout.repos().fold(host, |host, repo| {
+            let checkout = CheckoutRepo::open(
+                dir.join(repo).join("checkout"),
                 Identity::default(),
             )
-            .map(Project::from)
+            .map(Checkout::from)
             .unwrap();
             host.with_repository(
                 repo,
                 Arc::new(heiko_vcs_host::JjRepository::new(
-                    project,
+                    checkout,
                     Identity::default(),
                 )),
             )
         });
+        // Each repository is listed as a project of its own: the first
+        // time, the others of a project join its home. Later starts
+        // find them where the person and the host left them.
+        if first {
+            for project in &self.layout.0 {
+                let home = host.project_of(&project[0]).expect("listed");
+                for repo in &project[1..] {
+                    host.block_on(host.move_repo(repo, &home)).unwrap();
+                }
+            }
+        }
         (host, events)
     }
 }
 
-/// A repository at `checkout` with one commit, imported beside it as
-/// `project`.
-fn new_project(checkout: &Path) {
-    std::fs::create_dir_all(checkout).unwrap();
-    git(checkout, &["init", "--quiet"]);
+/// A repository at `clone` with one commit, imported beside it as
+/// `checkout`.
+fn new_checkout(clone: &Path) {
+    std::fs::create_dir_all(clone).unwrap();
+    git(clone, &["init", "--quiet"]);
     git(
-        checkout,
+        clone,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    ProjectRepo::import(
-        checkout.to_str().unwrap(),
-        checkout.with_file_name("project"),
+    CheckoutRepo::import(
+        clone.to_str().unwrap(),
+        clone.with_file_name("checkout"),
         Identity::default(),
     )
     .unwrap();
@@ -581,12 +642,18 @@ fn feed(start: u64) -> Feed<u32> {
 }
 
 impl Net {
+    /// Two projects of one repository each.
     pub fn new(phones: usize, keep: Keep) -> Self {
+        Self::in_layout(phones, keep, Layout::default())
+    }
+
+    /// The host lists `layout`'s projects.
+    pub fn in_layout(phones: usize, keep: Keep, layout: Layout) -> Self {
         let app = TestAppContext::single();
         app.executor().allow_parking();
         app.update(heiko_ui_remote::init);
         let gate = Gate::default();
-        let disk = Disk::new(keep);
+        let disk = Disk::new(keep, layout);
         let wire = Rc::new(RefCell::new(Wire {
             feed: feed(0),
             links: (0..phones).map(|_| Link::new()).collect(),
@@ -873,6 +940,106 @@ impl Net {
             self.host_settles();
         }
         self.host_settles();
+    }
+}
+
+/// What the person and the host do with projects (ADR 0075), on any
+/// device, and what must hold of them everywhere.
+impl Net {
+    /// The main chat of the repository `repo`.
+    pub fn main_of(&self, repo: &str) -> RunId {
+        self.host.block_on(self.host.main_of(repo)).unwrap()
+    }
+
+    /// The catalog `who` shows.
+    pub fn catalog_on(&mut self, who: Who) -> Catalog {
+        let device = self.device(who);
+        device
+            .workspace
+            .read_with(&device.cx, |ws, _| ws.catalog().clone())
+    }
+
+    /// `who` hides the project `id`.
+    pub fn hide_project(&mut self, who: Who, id: &ProjectId) {
+        let device = self.device(who);
+        device
+            .workspace
+            .update(&mut device.cx, |ws, cx| ws.remove_project(id, cx));
+        device.cx.run_until_parked();
+        self.after_action(who);
+    }
+
+    /// `who` gives the project `id` the name `name`.
+    pub fn rename_project(&mut self, who: Who, id: &ProjectId, name: &str) {
+        let device = self.device(who);
+        device
+            .workspace
+            .update(&mut device.cx, |ws, cx| ws.rename_project(id, name, cx));
+        device.cx.run_until_parked();
+        self.after_action(who);
+    }
+
+    /// `who` removes the repository `name` from its project.
+    pub fn remove_repo(&mut self, who: Who, name: &str) {
+        let device = self.device(who);
+        device
+            .workspace
+            .update(&mut device.cx, |ws, cx| ws.remove_repo(name, cx));
+        device.cx.run_until_parked();
+        self.after_action(who);
+    }
+
+    /// `who` starts a chat with `text` in the project `id`, at home in
+    /// its repository `repo`.
+    pub fn new_chat_in(
+        &mut self,
+        who: Who,
+        id: &ProjectId,
+        repo: &str,
+        text: String,
+    ) {
+        let device = self.device(who);
+        device
+            .workspace
+            .update_in(&mut device.cx, |ws, window, cx| {
+                ws.new_run_in(id, window, cx);
+                ws.choose_new_run_repo(repo, cx);
+                ws.submit_prompt(text, cx);
+            });
+        device.cx.run_until_parked();
+        self.after_action(who);
+    }
+
+    /// The host moves the repository `repo` to the project `to`, and
+    /// sends the catalog it has then. Says whether it moved.
+    pub fn host_moves(&mut self, repo: &str, to: &ProjectId) -> bool {
+        let moved = self.host.block_on(self.host.move_repo(repo, to)).is_ok();
+        self.host.catalog_changed();
+        self.host_settles();
+        moved
+    }
+
+    /// On every device, every repository is in exactly one project, a
+    /// project's runs are its repositories' and what is hidden is
+    /// History's alone; and the computer shows the projects the host
+    /// lists, as it lists them.
+    pub fn assert_projects(&mut self) {
+        let computer = &mut self.computer;
+        computer
+            .workspace
+            .read_with(&computer.cx, |ws, _| assert_projects_hold(ws));
+        for phone in &mut self.phones {
+            phone
+                .workspace
+                .read_with(&phone.cx, |ws, _| assert_projects_hold(ws));
+        }
+        let listed = self.host.block_on(self.host.catalog());
+        let shown = self.catalog_on(Who::Computer);
+        assert_eq!(
+            projects::listing(&shown),
+            projects::listing(&listed),
+            "the computer shows other projects than the host lists"
+        );
     }
 }
 

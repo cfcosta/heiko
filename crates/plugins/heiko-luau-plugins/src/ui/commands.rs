@@ -166,7 +166,7 @@ pub(super) fn drafts(
 pub(super) fn run_command(
     command: &str,
     args: &str,
-    _repo: Option<&str>,
+    _project: Option<&str>,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) {
     let Some((plugin, drafts)) = command_of(view.data, command)
@@ -184,7 +184,7 @@ pub(super) fn run_command(
         &plugin,
         &format!("/{command}"),
         &json!({ "text": args, "drafts": drafts }),
-        Some((run, view.run.map(|run| run.repo.clone()), state)),
+        Some((run, view.run.map(super::actions::RunAt::of), state)),
         view,
     );
 }

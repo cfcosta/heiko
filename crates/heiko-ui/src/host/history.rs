@@ -59,8 +59,12 @@ pub(super) async fn stored_view(
         &record.model,
         &timeline,
     )
-    .in_repo(stored_repo(store, &record.id).await.unwrap_or_default())
     .started(started(&record.created_at));
+    let start = stored_start(store, &record.id).await;
+    if let Some(start) = &start {
+        view.project = start.project.clone();
+        view.repos = start.repos.clone();
+    }
     let plugin_cost = store
         .plugin_costs(&record.id)
         .await?
@@ -83,7 +87,7 @@ pub(super) async fn stored_view(
         None => view.interrupted_stored(record.cost_usd, plugin_cost),
     }
     // The plan it started with, as it showed live.
-    if let Some(start) = stored_start(store, &record.id).await {
+    if let Some(start) = start {
         view.set_base_plan(
             &record.model,
             start.effort.as_deref().unwrap_or("auto"),
@@ -314,10 +318,56 @@ impl Host {
 
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
         let mut views = history(&self.store, &self.mains()).await?;
+        self.fill_homes(&mut views);
         let models = self.models();
         for view in &mut views {
             self.fill_context_window(view, &models);
         }
         Ok(views)
+    }
+
+    /// Gives a home to each run heiko closed under before it recorded
+    /// where it works: a main chat is at home in the repository whose
+    /// main chat it is, and a chat or a sub-agent where the run it came
+    /// from is, as [`Self::slot_of_run`] has them work. Without it the
+    /// interface would list such a run under whichever project comes
+    /// first.
+    fn fill_homes(&self, views: &mut [RunView]) {
+        for view in views.iter_mut().filter(|view| view.repos.is_empty()) {
+            let main = self
+                .list
+                .lock()
+                .expect("not poisoned")
+                .repos
+                .iter()
+                .find(|listed| listed.main.as_deref() == Some(&*view.id.0))
+                .map(|listed| listed.name.clone());
+            if let Some(name) = main {
+                let record = self.record_for(&name);
+                view.project = record.project;
+                view.repos = record.repos;
+            }
+        }
+        // A sub-agent of a chat that had none either: once more.
+        for _ in 0..2 {
+            let homes: std::collections::HashMap<RunId, _> = views
+                .iter()
+                .filter(|view| !view.repos.is_empty())
+                .map(|view| {
+                    (view.id.clone(), (view.project.clone(), view.repos.clone()))
+                })
+                .collect();
+            for view in views.iter_mut().filter(|view| view.repos.is_empty()) {
+                let from = match &view.origin {
+                    Origin::Fork { from, .. } => from,
+                    Origin::SubAgent { parent } => parent,
+                    Origin::Root => continue,
+                };
+                if let Some((project, repos)) = homes.get(from) {
+                    view.project = project.clone();
+                    view.repos = repos.clone();
+                }
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
--- heiko-suggestions in a run, its tick and a repository's page: a run
+-- heiko-suggestions in a run, its tick and a project's page: a run
 -- that ends keeps a request and asks no model; the tick asks it and the
 -- composer says the newest; a run that starts with its prompt took it;
 -- the page dismisses one and asks again; a sub-agent, a cancelled run
@@ -20,7 +20,7 @@ local ANSWER = {
 	},
 }
 
--- A run in the repository "test" (the harness's), whose model is asked
+-- A run in the project "test" (the harness's), whose model is asked
 -- through `infer`, counted in `asked`.
 local function run(spec)
 	spec = spec or {}
@@ -40,7 +40,7 @@ t.case("a run that ends keeps a request and asks no model", function()
 	r:run_end({ stop = "Stop", text = "done" })
 	t.equal(asked.n, 0)
 	t.equal(r.store.request.digest.asks, { "why does the sync test fail?" })
-	t.equal(r:repo_data().composer, nil, "the composer keeps its words meanwhile")
+	t.equal(r:project_data().composer, nil, "the composer keeps its words meanwhile")
 end)
 
 t.case("the tick asks, and the composer says the newest", function()
@@ -51,7 +51,7 @@ t.case("the tick asks, and the composer says the newest", function()
 	t.equal(asked.last.effort, "low")
 	t.equal(r.store.request, nil, "asked once")
 	t.equal(r.job_state.answered, 1, "its state changed, so the interface draws again")
-	local data = r:repo_data()
+	local data = r:project_data()
 	t.equal(data.composer, {
 		placeholder = "Check the other clock users",
 		prompt = "Find other tests that read the wall clock.",
@@ -68,7 +68,7 @@ t.case("a run that starts with a suggestion's prompt took it", function()
 	r:run_end({ stop = "Stop", text = "done" })
 	r:job("suggest")
 	r:start({ input = "Find other tests that read the wall clock." })
-	t.equal(r:repo_data().composer.placeholder, "Add a regression test for the race")
+	t.equal(r:project_data().composer.placeholder, "Add a regression test for the race")
 	-- Taken, it is turned down for the next request.
 	r:run_end({ stop = "Stop", text = "done" })
 	r:job("suggest")
@@ -84,7 +84,7 @@ t.case("the page dismisses one, and asks again from the last run", function()
 	t.equal(string.find(page, "heiko.composer", 1, true) ~= nil, true)
 	local newest = r.store.suggestions[2].id
 	r:action("dismiss", { id = newest })
-	t.equal(r:repo_data().composer.placeholder, "Add a regression test for the race")
+	t.equal(r:project_data().composer.placeholder, "Add a regression test for the race")
 	t.equal(pcall(r.action, r, "dismiss", { id = newest }), false, "dismissed already")
 	r:action("again", {})
 	r:job("suggest")
@@ -109,7 +109,7 @@ t.case("a sub-agent, a cancelled run and the switch off keep nothing", function(
 	local off = run({ settings = { on = false, count = 3 } })
 	off:run_end({ stop = "Stop", text = "done" })
 	t.equal(off.store.request, nil)
-	t.equal(off:repo_data(), {})
+	t.equal(off:project_data(), {})
 end)
 
 t.case("a refused request keeps the list, and is not asked again", function()
@@ -122,7 +122,7 @@ t.case("a refused request keeps the list, and is not asked again", function()
 	r:run_end({ stop = "Stop", text = "done" })
 	r:job("suggest")
 	t.equal(r.store.request, nil)
-	t.equal(r:repo_data().composer.placeholder, "Older")
+	t.equal(r:project_data().composer.placeholder, "Older")
 	t.equal(r.job_state.answered, nil)
 end)
 
@@ -131,6 +131,8 @@ end)
 local function demo_run()
 	local r = t.run({
 		now = "2026-01-05T09:00:00Z",
+		project = "heiko-agent",
+		project_name = "heiko-agent",
 		models = { { id = "gpt-6-luna", family = "luna" } },
 		transcript = array({
 			{ role = "user", text = "Make the retry wait the server's Retry-After header." },
@@ -164,13 +166,13 @@ local function demo_run()
 end
 
 t.case("the demo's composer says the newest suggestion", function()
-	t.equal(demo_run():repo_data().composer.placeholder, "Add jitter on top of the Retry-After hint")
+	t.equal(demo_run():project_data().composer.placeholder, "Add jitter on top of the Retry-After hint")
 end)
 
 t.fixture("demo", function()
 	local r = demo_run()
 	return {
-		repo_data = { ["heiko-agent"] = r:repo_data() },
-		pages = { ["heiko-agent"] = r:page("suggested", { repo = "heiko-agent" }) },
+		project_data = { ["heiko-agent"] = r:project_data() },
+		pages = { ["heiko-agent"] = r:page("suggested", {}) },
 	}
 end)

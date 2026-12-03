@@ -70,7 +70,7 @@ loading:
   with jj-lib's `SecureConfig::maybe_load_config`, as any jj command
   does, and makes a config id only where `jj git clone` or
   `jj git init` would: when a clone, an import or a local repository's setup
-  writes the repository's `trunk()` (see "Projects" and "Setting up a
+  writes the repository's `trunk()` (see "Checkouts" and "Setting up a
   local repository").
 - `--when` scopes resolve once the repository is known, against the
   canonical workspace and repository paths, the home directory (for
@@ -79,11 +79,11 @@ loading:
 - Settings are built when a workspace loads, in its job: a `Vcs` finds
   its workspace's repository first (`WorkspaceLoader::repo_path`), as
   jj does, then loads it with the settings for that repository and
-  workspace. A `ProjectRepo` builds its main workspace's settings when
+  workspace. A `CheckoutRepo` builds its main workspace's settings when
   it opens, and a clone or an import again once it has written the
   repository's config. A run workspace that `add_workspace` makes is written with
   the main workspace's settings, as `jj workspace add` does, then opened
-  again with its own. Config changes reach a `Vcs` or `ProjectRepo`
+  again with its own. Config changes reach a `Vcs` or `CheckoutRepo`
   opened after them.
 - jj-lib builds the commit signer from the same settings, so with the
   person's `signing.*` heiko's commits are signed as jj would sign them.
@@ -109,21 +109,21 @@ loading:
   malformed `snapshot.auto-track` or `snapshot.max-new-file-size` fails
   the snapshot with an error naming the setting (and the file that set
   it), so every tool fails until it is fixed, as every jj command
-  would. A project's Git store is heiko's own, so its `info/exclude` is
+  would. A checkout's Git store is heiko's own, so its `info/exclude` is
   not the source checkout's.
 - Files are written and shown as jj writes them. jj-lib's working copy
   reads `ui.conflict-marker-style`, `working-copy.eol-conversion` and
   `working-copy.exec-bit-change` from the workspace's settings, so
   checkouts, restores and landings write conflicts, line ends and
   executable bits as the config says. `vcs_diff`, `vcs_status`'s diff
-  and a project's diff show a conflicted file's markers in
+  and a checkout's diff show a conflicted file's markers in
   `ui.conflict-marker-style` too, merged with the store's `merge.*`
   options, as `jj diff --git` does, with `diff.git.context` lines of
   context (three by default).
 - jj-cli settings heiko does not follow in a repository it owns, each
   because heiko's own design decides what they would:
   `remotes.<name>.auto-track-bookmarks` and
-  `git.track-default-bookmark-on-clone` (a project tracks every
+  `git.track-default-bookmark-on-clone` (a checkout tracks every
   upstream branch, so trunk follows upstream, ADR 0015);
   `git.abandon-unreachable-commits` and
   `git.record-synthetic-predecessors` on an update (an update keeps
@@ -133,10 +133,10 @@ loading:
   (ADR 0043, decision 4; see "Setting up a local repository");
   `snapshot.auto-update-stale` (heiko always moves a stale workspace's
   files, as `jj workspace update-stale` does, since the main chat's
-  catch-up restacks its chats); `git.colocate` (a project's layout is
+  catch-up restacks its chats); `git.colocate` (a checkout's layout is
   heiko's; jj 0.46 also reads it in `jj workspace add`, which makes the
   new workspace a Git worktree when the current one is colocated, and
-  heiko's run workspaces always are, see "Projects");
+  heiko's run workspaces always are, see "Checkouts");
   `git.push` and `revsets.git-push` (a push names its remote, `origin`,
   and the one branch it sends, as
   `jj git push --remote origin --bookmark <branch>` would, so neither the default remotes nor the
@@ -172,16 +172,16 @@ loading:
   `jj-lib panicked: <message>` as its error, and the next job loads the
   workspace again.
 - Clones of a `Vcs` share the workspace and its lock.
-- A `Project` is the repository's handle for async code: `run` takes
+- A `Checkout` is the repository's handle for async code: `run` takes
   the repository's turn, which every handle on it shares, and runs the
-  job on `ProjectRepo`, the blocking API, in `spawn_blocking`.
-  `ProjectRepo` is reached only there, and in tests.
+  job on `CheckoutRepo`, the blocking API, in `spawn_blocking`.
+  `CheckoutRepo` is reached only there, and in tests.
 - All tools are `ExecutionMode::Sequential`. A batch of calls runs in
   order, so `vcs_commit` and then `vcs_log` in one turn see each other.
 - Every operation that writes to a repository takes the repository's
   lock first, and holds it until the operation is written and the
   files are checked out: each tool's snapshot and transaction, and
-  each `ProjectRepo` write (`update`, `add_workspace`,
+  each `CheckoutRepo` write (`update`, `add_workspace`,
   `add_workspace_from_snapshot`, `forget_workspace`, `abandon_between`,
   `remove_head`, `push_trunk`, `push_branch`). Runs work in
   workspaces of one repository at the same time, and two operations
@@ -191,7 +191,7 @@ loading:
   Under the lock they happen one after another. The lock is
   `.jj/repo/heiko.lock`, held with `flock`, so it holds between threads
   and between processes. Reads take no lock.
-- In a local repository, each tool's snapshot and each `ProjectRepo`
+- In a local repository, each tool's snapshot and each `CheckoutRepo`
   write imports Git's refs first, under both locks, as the jj CLI does
   in a colocated workspace (see "Setting up a local repository").
 - Under it, heiko also takes the lock jj-cli 0.46.0 takes around its Git
@@ -227,15 +227,15 @@ person's own `jj` commands from its own in the operation log:
   | `heiko: import git head`                | a local setup, as `jj git init` imports `HEAD`         |
   | `heiko: checkpoint`                     | a turn's end (`end_turn`, `commit_all`)                |
   | `heiko: move onto`                      | a catch-up (`Vcs::move_onto`)                          |
-  | `heiko: make the repository`            | `Project::init`, `Vcs::init`                           |
+  | `heiko: make the repository`            | `Checkout::init`, `Vcs::init`                           |
   | `heiko: import`                         | a clone or an import                                   |
   | `heiko: update`                         | `update`                                               |
   | `heiko: add workspace <name>`           | `add_workspace`, a fork's, a local setup               |
-  | `heiko: name the main chat's workspace` | opening a project made before it had one               |
+  | `heiko: name the main chat's workspace` | opening a checkout made before it had one               |
   | `heiko: forget workspace <name>`        | a sweep, a landing, a dropped child, a sub-agent's end |
   | `heiko: abandon <n> changes`            | a sweep, a dropped child, a sub-agent's end            |
   | `heiko: remove bookmark <name>`         | `remove_head` of a branch                              |
-  | `heiko: move run heads to refs/heiko`   | opening a project whose runs' heads were bookmarks     |
+  | `heiko: move run heads to refs/heiko`   | opening a checkout whose runs' heads were bookmarks     |
   | `heiko: push <branch>`                  | `push_trunk`                                           |
   | `heiko: sign commits before pushing`    | `push_trunk` with `git.sign-on-push`                   |
 
@@ -544,9 +544,9 @@ model gave it, and the real message puts it in backquotes.
 | `vcs_undo`      | newest operation is not the tools' | `The last operation was not made by the vcs tools in this workspace ("<description>"); ...`                                                            |
 | `vcs_undo`      | concurrent operations              | `The operation log has concurrent operations here; ask the user to undo from the operation log`                                                        |
 
-## Projects
+## Checkouts
 
-A `Project` is a repository heiko owns, in a directory of its own
+A `Checkout` is a repository heiko owns, in a directory of its own
 (the host uses `$XDG_DATA_HOME/heiko/repos/github/<owner>/<name>/` for a
 clone from GitHub). Runs never work in
 the user's checkout.
@@ -556,9 +556,9 @@ the user's checkout.
 | `main/`        | The jj repository, colocated with its Git store (`.jj` beside `.git`), and the main chat's workspace |
 | `runs/<name>/` | One jj workspace per run, named by the host, and a Git worktree of `main/.git`.                      |
 
-A `Layout` says where these are (`ProjectRepo::layout`): the
+A `Layout` says where these are (`CheckoutRepo::layout`): the
 repository's directory, the runs' directory, and the main chat's
-workspace, its name and directory. A project heiko owns has the layout
+workspace, its name and directory. A checkout heiko owns has the layout
 above (`Layout::of_clone`): the repository's directory is the main
 chat's. A local repository (`Layout::local`, `local` set) is the
 person's folder, with the main chat's workspace and the runs' in heiko's
@@ -566,13 +566,13 @@ data directory, where the caller says (see "Setting up a local
 repository").
 
 The main chat works in a workspace of its own, `heiko-main`
-(`MAIN_WORKSPACE`, `ProjectRepo::main_workspace`, `main_dir`). jj's
-`default` workspace is never heiko's (ADR 0043): a new project has none.
+(`MAIN_WORKSPACE`, `CheckoutRepo::main_workspace`, `main_dir`). jj's
+`default` workspace is never heiko's (ADR 0043): a new checkout has none.
 Where `heiko-main` is taken, `main_workspace_name` picks `heiko-main-<n>`,
-the smallest `n` from 2 that is free; a project then keeps the name its
+the smallest `n` from 2 that is free; a checkout then keeps the name its
 main directory's working copy has.
 
-A project made before had its main chat in `default`, in `main/`.
+A checkout made before had its main chat in `default`, in `main/`.
 Opening it renames that workspace, as `jj workspace rename heiko-main`
 would in `main/` (jj-cli 0.46.0's `commands/workspace/rename.rs`):
 under heiko's lock, jj's Git import/export lock and the working copy's
@@ -634,7 +634,7 @@ one the workspace store gives `main/`.
   `HEAD` on a branch it moves, finds heiko's detached already.
 - A run workspace that is not a whole worktree (one made before runs
   had them, one whose making was cut off, one whose worktree the person
-  removed) is made one again when the project opens and when
+  removed) is made one again when the checkout opens and when
   `add_workspace` opens it again: the files it lacks are written, a
   worktree folder that names the workspace is used again, `HEAD`
   becomes the parent of the commit the workspace's files are at, and
@@ -665,7 +665,7 @@ one the workspace store gives `main/`.
   checkout is never one, and a source's record is read from a copy, so
   nothing in a source is written.
 
-- `Project::clone(url, token, root, identity)` makes the project at
+- `Checkout::clone(url, token, root, identity)` makes the checkout at
   `root` by fetching every branch and tag of `url` with gix, as
   `jj git clone --colocate` would. The token answers the server's
   request for credentials and is not written anywhere. A failed clone
@@ -683,7 +683,7 @@ one the workspace store gives `main/`.
   in the still-empty repository, without the fallback to `root()` its
   other commands have. heiko clones, and falls back as those commands
   do.
-- `Project::open_or_import(source, root, identity)` opens the project at
+- `Checkout::open_or_import(source, root, identity)` opens the checkout at
   `root`, or makes it from the local repository at `source` (a checkout,
   a linked worktree or a bare repository) as if cloned from it. No
   `git` is needed: the object files are hard-linked (they never change
@@ -786,8 +786,8 @@ Otherwise it returns `Found`:
 
 ## Setting up a local repository
 
-`Project::setup_local(found, layout, identity, progress)`
-(`ProjectRepo::setup_local`) sets jj up in the folder `local::inspect`
+`Checkout::setup_local(found, layout, identity, progress)`
+(`CheckoutRepo::setup_local`) sets jj up in the folder `local::inspect`
 found, where it is, colocated with its `.git` (ADR 0043). `layout` is
 `Layout::local(folder, main_dir, runs_dir)`: the caller picks both
 directories in heiko's data directory; `local::runs_dir_name(parent,
@@ -830,7 +830,7 @@ In a Git repository the steps are `jj git init --colocate`'s there
 - After setup, each tool's snapshot in a local repository imports Git's
   refs after it, as the jj CLI does (`heiko: import git refs`, written in
   the tool's workspace, whose files move when the import rebased its
-  `@`), and each `ProjectRepo` write imports them before it, with the
+  `@`), and each `CheckoutRepo` write imports them before it, with the
   person's `git.abandon-unreachable-commits`,
   `git.record-synthetic-predecessors` and `auto-track-bookmarks`; what
   stood on commits Git rewrote or abandoned is rebased unless it is
@@ -849,15 +849,15 @@ In a Git repository the steps are `jj git init --colocate`'s there
   found for trunk (`Found::trunk`) or the checked-out branch when one of
   them is there, else the first by name; when `trunk()` is the root
   commit or no bookmark is there, the checked-out branch; none with a
-  detached `HEAD`. A local `ProjectRepo`'s `trunk_name()` and `trunk()`
+  detached `HEAD`. A local `CheckoutRepo`'s `trunk_name()` and `trunk()`
   take it before the default branch and `main`, `master` or `trunk`.
   The main chat's workspace stays on the root commit until the host
   moves it onto trunk (`Vcs::move_onto`, as before each of its turns).
-- `ProjectRepo::open_local(layout, identity)` opens it again, with the
+- `CheckoutRepo::open_local(layout, identity)` opens it again, with the
   main chat's workspace `state.json` names (`NotSetUp` without one),
   making heiko's workspaces whole worktrees where they are not.
-- A local `ProjectRepo`'s `root()` is the person's folder: a caller
-  that keeps files of its own per project keeps them elsewhere.
+- A local `CheckoutRepo`'s `root()` is the person's folder: a caller
+  that keeps files of its own per checkout keeps them elsewhere.
 
 All or nothing (ADR 0043, decision 10): a setup that fails or is
 stopped takes away what it added, and the folder's refs, `HEAD`,
@@ -880,12 +880,12 @@ objects until Git collects them, and in a jj repository of the
 person's, the operations, index files and commit metadata it wrote stay
 in jj's content-addressed stores (`op_store`, `index`, `store/extra`),
 which no operation head reaches. Every `.jj` heiko makes (a setup's, a
-project's, a run's workspace's) appears whole with `.jj/heiko-making` and
+checkout's, a run's workspace's) appears whole with `.jj/heiko-making` and
 its `.gitignore` in it, made aside and renamed into place, and loses
 the mark as its maker's last step; one taken away is renamed aside
 first, so no `.jj` is left without its mark half deleted. A `.jj` that
-has the mark is one a crash cut off: a project whose `main/.jj` has it
-is not a project, and is made again; a run's workspace with it is made
+has the mark is one a crash cut off: a checkout whose `main/.jj` has it
+is not a checkout, and is made again; a run's workspace with it is made
 again on its next add. A setup keeps a journal of what it did in the
 Git store, `.git/heiko-setup.json`, written whole before each thing it
 notes is done: what the folder had (refs, reflogs, `HEAD`, the person's
@@ -908,9 +908,9 @@ computer as a local repository (ADR 0043). It inspects the folder (a
 refusal comes back as `NotAdded::Refused`, with what to add instead; a
 folder listed already as `NotAdded::Listed`; one the person removed
 from the list is listed again as it was), sets jj up in it with
-`Project::setup_local` under heiko's own directory for it
+`Checkout::setup_local` under heiko's own directory for it
 (`HostConfig::local_dir`: `main/`, the main chat's workspace, and
-`runs/`, the runs'), lists it in `repos.json` with its `Local` entry
+`runs/`, the runs'), lists it in `projects.json` with its `Local` entry
 (the folder, those two directories, the main chat's workspace's name,
 where pushes go, and the untracked paths linked into each run's
 workspace), makes its main chat, and moves the main chat's workspace
@@ -920,7 +920,7 @@ nothing is listed and the setup leaves the folder as it was.
 
 Started again, the host opens each listed local repository where it
 was set up (`Open::Local` through the `heiko.vcs` slot, never
-`Project::open`, which would take the person's `heiko/*` branches for
+`Checkout::open`, which would take the person's `heiko/*` branches for
 run heads of heiko's), with its main chat and its trunk, and fetches
 nothing for it. The checks are in heiko-ui's `tests/local.rs`.
 
@@ -956,11 +956,11 @@ run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
 
   `commit_id` is the snapshot: `@` as the turn left it. Later snapshots
   rewrite `@` under the same change id, so a snapshot link is found by
-  its commit id, and `Project::current` leaves it as it is. `changed`
+  its commit id, and `Checkout::current` leaves it as it is. `changed`
   says whether the turn changed files since the turn before, or, for a
   run's first turn, since the run started. Links a
   landing stores (`from` set, `snapshot` false) name changes, and
-  `Project::current` moves them to where their change is now. A failed
+  `Checkout::current` moves them to where their change is now. A failed
   snapshot stores `{ "turn": n, "error": "…" }` and the run goes on.
   Observers given with `on_turn` hear each `TurnSnapshot`, with the
   paths the turn changed. They count from the turn before's snapshot,
@@ -994,7 +994,7 @@ run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
   `Store::plugin_entries(run, "heiko-vcs")`, take the `seq` of the
   turn's link, and fork with `Checkpoint::at(run, seq)` and a new
   `RunWorkspace`. The fork inherits the transcript and links up to that
-  turn, and `Project::add_workspace_from_snapshot` starts it on a new
+  turn, and `Checkout::add_workspace_from_snapshot` starts it on a new
   change holding the snapshot's files, uncommitted, on the snapshot's
   parent as it is now: if a landing restacked that parent since, its
   new files and the turn's work are merged. A fork never stands on
@@ -1002,7 +1002,7 @@ run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
   (the run undid that commit with `vcs_undo`), the fork starts on that
   parent's parent, with the turn's files merged as above, and the undone
   commit's description is not the fork's.
-- `Project::stack(head)` lists a run's commits, oldest first: what
+- `Checkout::stack(head)` lists a run's commits, oldest first: what
   `head` has that trunk lacks. A pull request replays those onto
   GitHub's trunk (see "Pull requests").
 
@@ -1016,8 +1016,8 @@ moves or reads a head goes through `heiko_vcs_host::heads`:
 - In a job: `commit_all`, `end_turn`, `move_onto` and `land` take the
   head to point (`impl Into<Head>`; a name is a branch), and a step
   that follows an update reads its upstream (`heads::upstream`).
-- On `ProjectRepo`: `head(&Head)` (the commit it names), `remove_head`,
-  and `run_heads()`, the names of the runs' heads the project has,
+- On `CheckoutRepo`: `head(&Head)` (the commit it names), `remove_head`,
+  and `run_heads()`, the names of the runs' heads the checkout has,
   which `Head::run_of` reads back as run ids, for the sweep.
 - `RunWorkspace::head_of(run)` is the head a run's commits move:
   `commits_to`'s, else the run's own.
@@ -1058,11 +1058,11 @@ would be one of their branches. Instead:
   visible successor, abandoned, or missing names no head: the run's
   work was dropped, and nothing brings it back. The ref stays, for
   the sweep, and to report the drop.
-- `ProjectRepo::run_heads` lists the runs with a ref or a workspace
+- `CheckoutRepo::run_heads` lists the runs with a ref or a workspace
   that is theirs; `remove_head` deletes the ref and the workspace's
   record with no jj operation.
-- A project from before kept runs' heads as `heiko/<run id>` bookmarks.
-  Opening it (`ProjectRepo::open`) moves each local `heiko/<run id>`
+- A checkout from before kept runs' heads as `heiko/<run id>` bookmarks.
+  Opening it (`CheckoutRepo::open`) moves each local `heiko/<run id>`
   bookmark with no remote of that name (a pull request's branch fetched
   back has one, and stays) to its ref, at the same commit, and removes
   the bookmark, with the `refs/heads/heiko/<run id>` jj exported for it,
@@ -1109,7 +1109,7 @@ A child run (a fork, or a sub-agent) lands on its parent by restacking
   `landing-intent` record in the parent (the child, its head, both
   workspaces). The restack is one jj operation, which records what it
   did under the attribute `heiko.vcs.landing` (`{ child_head, landing }`),
-  so `Project::landed(child_head)` reads the `Landing` back from the
+  so `Checkout::landed(child_head)` reads the `Landing` back from the
   operation log (the newest `LANDING_LOOKBACK` operations). The links
   and the `landing` record go in one store write; forgetting the
   workspace and removing the head find nothing to do when done
@@ -1124,7 +1124,7 @@ A child run (a fork, or a sub-agent) lands on its parent by restacking
   that the next start leaves what a whole landing leaves.
 - `Host::drop_child` closes a child without landing it: its own
   changes (what its head has that its parent's lacks) are abandoned
-  with `Project::abandon_between`, and its workspace and head go.
+  with `Checkout::abandon_between`, and its workspace and head go.
   A main chat catches up with trunk first, and what it keeps is what
   its working copy stands on, not trunk's bookmark: an update may have
   moved trunk past the main chat's own commits under the child.
@@ -1221,11 +1221,11 @@ and its `Standing`:
   and its workspaces' working copies have that its `Keep` (its parent's
   head, or the main chat's working copy) lacks, as a drop does.
 
-The workspaces it looks at are the runs' (`ProjectRepo::workspaces`):
+The workspaces it looks at are the runs' (`CheckoutRepo::workspaces`):
 the main chat's and the person's never go. A workspace goes unless a
-kept run worked in it. A run's head (`ProjectRepo::run_heads`) goes
+kept run worked in it. A run's head (`CheckoutRepo::run_heads`) goes
 unless that run is kept; a name that is no run's head stays. What no
-owner names belongs to a run that is gone, and goes. `Project::sweep`
+owner names belongs to a run that is gone, and goes. `Checkout::sweep`
 carries a plan out: abandons, then forgets workspaces (their directories
 go), then removes heads. Each step is idempotent, so a sweep cut
 off is finished by the next, and a done sweep plans nothing.
@@ -1234,7 +1234,7 @@ The host sweeps each listed repository as it starts (`Host::recover`,
 off the interface's thread, before updates). A run of this session, or
 a sub-agent under one, is kept, and so is a workspace named after one
 of their workspaces with `-sub-`, which a `spawn` may be making; no run
-starts while the sweep reads what the projects hold. A chat that landed
+starts while the sweep reads what the checkouts hold. A chat that landed
 is landed, one dropped is discarded, and any other chat is open and
 kept, whatever its status: a chat that finished but has not landed,
 failed, or was cut off can go on. A sub-agent that failed, was
@@ -1267,9 +1267,9 @@ below).
 
 Each repository has a main chat, a top-level run that every other chat
 forks from. It works in the main workspace, `heiko-main` in `main/`
-(`Project::main_workspace`, `main_dir`), never in one of a run's, and
+(`Checkout::main_workspace`, `main_dir`), never in one of a run's, and
 `forget_workspace` never removes it. It commits on trunk: its
-`RunWorkspace` is built with `commits_to(project.trunk_name())`, so its
+`RunWorkspace` is built with `commits_to(checkout.trunk_name())`, so its
 commits, its turns'
 snapshots, the chats that land on it and its sub-agents all move
 trunk's branch (`Head::Branch`), not a head of its own. It has nothing to land: its
@@ -1279,7 +1279,7 @@ top-level run (ADR 0016), so nothing merges into trunk: a chat lands on
 the main chat, which moves trunk.
 
 Trunk can move without it, when an update brings commits from GitHub.
-When the main chat has moved trunk too, `Project::update` takes
+When the main chat has moved trunk too, `Checkout::update` takes
 upstream's trunk. So it does for any bookmark of the source's that it
 leaves with two targets: one the main chat moved, then upstream moved,
 renamed or deleted, goes where upstream has it, or goes. Before each of its turns, and before a chat lands on
@@ -1358,7 +1358,7 @@ effort the model does not take.
    that finished is `Ending::Kept` instead of `Done`: its workspace
    closes, its commits stay under its head, the ref
    `refs/heiko/runs/<run id>` now, and the ending lists its
-   own changes (`ProjectRepo::changes_between` its base and its head).
+   own changes (`CheckoutRepo::changes_between` its base and its head).
 4. heiko-ui takes each ended sub-agent (`SubAgents::take`) and queues it
    on the main chat's landing queue (ADR 0024) with how it ended
    (`Waiting::sub_agent`). It lands whatever it conflicts in. A drain
@@ -1388,8 +1388,8 @@ runs).
 ## Pushing
 
 [ADR 0023](../decisions/0023-main-pushes-with-git-chat-prs-replay-onto-origin.md).
-A project pushes to the repository it was cloned from with jj-lib's
-`push_updates`, which runs `git push` on the project's Git store. This
+A checkout pushes to the repository it was cloned from with jj-lib's
+`push_updates`, which runs `git push` on the checkout's Git store. This
 is the one place heiko runs `git`; the Nix package puts it on `heiko-ui`'s
 `PATH`, and `git.executable-path` in the person's jj config names
 another, as for jj. `Remote { url, token }` says where:
@@ -1403,12 +1403,12 @@ another, as for jj. `Remote { url, token }` says where:
 - The Git store's `origin` is rewritten before each push to hold the
   URL and nothing else. Without a fetch refspec, `git push` writes no
   remote-tracking ref of its own: a pull request's branch stays out of
-  the project until a fetch brings it.
-- `Project::upstream()` is GitHub's trunk as the last fetch or push
+  the checkout until a fetch brings it.
+- `Checkout::upstream()` is GitHub's trunk as the last fetch or push
   left it: what `<trunk>@origin` names.
-- `Project::unpushed()` lists trunk's commits that `upstream()` lacks,
+- `Checkout::unpushed()` lists trunk's commits that `upstream()` lacks,
   oldest first: the main chat's work waiting to go.
-- `Project::push_trunk(remote)` pushes trunk to the remote's branch of
+- `Checkout::push_trunk(remote)` pushes trunk to the remote's branch of
   the same name, with a lease on `upstream()`: the commits themselves,
   so commit and change ids stay. Nothing to push returns an empty
   `Pushed`. A commit with conflicts refuses the push. A remote whose
@@ -1422,7 +1422,7 @@ another, as for jj. `Remote { url, token }` says where:
   config's `immutable_heads()` names `<trunk>@origin`, as jj's default
   does for `main`, `master` and `trunk`, and for the default branch
   through the `trunk()` a clone writes (see "Scoping rules").
-- `Project::replay(commits, onto)` copies commits (oldest first, each on
+- `Checkout::replay(commits, onto)` copies commits (oldest first, each on
   the one before) onto `onto`: each copy's tree is jj's three-way merge
   of the copy before (`onto` for the first), the commit's parent tree,
   and the commit's tree. Copies keep the description and author and get
@@ -1431,7 +1431,7 @@ another, as for jj. `Remote { url, token }` says where:
   dropped, so no operation records them and they stay hidden; the Git
   store keeps them under jj's `refs/jj/keep/`. The first copy that would
   hold a conflict refuses with `VcsError::WouldConflict(paths)`.
-- `Project::push_branch(remote, branch, expected, head)` points the
+- `Checkout::push_branch(remote, branch, expected, head)` points the
   remote's `branch` at `head` if the remote has it at `expected` (absent
   for `None`), else `PushRejected`. No bookmark changes. It returns the
   head it pushed: `head`, unless signing on push made copies of it.
@@ -1499,7 +1499,7 @@ away. The model does not get them. The host calls jj-lib (or later
 ([jj-lib.md](../research/jj-lib.md), "Operations the user triggers from
 the UI"):
 
-- **Fetch and push.** Updating trunk (`Project::update`) and pushing
+- **Fetch and push.** Updating trunk (`Checkout::update`) and pushing
   (see "Pushing"). These need credentials.
 - **Pull requests.** Opening a PR after a push (see "Pull requests").
 - **Bookmarks, rebase, abandon and squash.** The study's

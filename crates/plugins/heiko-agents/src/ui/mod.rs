@@ -30,7 +30,7 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
-    points::{self, AtApp, AtRepo, AtRun},
+    points::{self, AtApp, AtProject, AtRun},
     tree::{self, Node, draft_key},
 };
 use serde_json::{Value, json};
@@ -386,7 +386,7 @@ pub(crate) fn on_action(
 impl UiPlugin for AgentsUi {
     type State = ();
     type Data = Overview;
-    type RepoData = ();
+    type ProjectData = crate::OfProject;
     type Settings = Settings;
 
     fn name(&self) -> &'static str {
@@ -478,9 +478,7 @@ impl UiPlugin for AgentsUi {
             )
             .listed_commands(|overview, _| commands(overview), fire)
             .contribute(points::STATUS, |at: &AtRun, view| {
-                let agent = view
-                    .data
-                    .agent_of_main(&at.run.repo, &at.run.id.to_string())?;
+                let agent = agent_of_run(&at.run, view)?;
                 Some(PluginStatus {
                     name: NAME.into(),
                     state: agent.status.label().into(),
@@ -498,27 +496,30 @@ impl UiPlugin for AgentsUi {
                     place: KindPlace::Section,
                 })
             })
-            .contribute(points::KIND_ROW_END, |at: &AtRepo, view| {
-                row_end(view.data.agent(&at.repo)?)
+            .contribute(points::KIND_ROW_END, |at: &AtProject, view| {
+                row_end(agent_of(at.project.as_str(), view)?)
             })
-            .contribute(points::KIND_ROW_LINE, |at: &AtRepo, view| {
-                let last = view.data.agent(&at.repo)?.last.as_ref()?;
+            .contribute(points::KIND_ROW_LINE, |at: &AtProject, view| {
+                let last =
+                    agent_of(at.project.as_str(), view)?.last.as_ref()?;
                 Some(Node::row([
                     Node::text(last.line.clone()),
                     Node::Spacer,
                     Node::Ago {
-                        id: format!("last-{}", at.repo),
+                        id: format!("last-{}", at.project),
                         at: last.at * 1000,
                     },
                 ]))
             })
-            // In an agent's tree, and wherever its repository's entries
+            // In an agent's tree, and wherever its project's entries
             // are listed: what wakes it, and the keys it needs.
-            .contribute(points::SIDEBAR_REPO, |at: &AtRepo, view| {
-                Some(wakes_entry(view.data.agent(&at.repo)?))
+            .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
+                let project = at.project.as_str();
+                Some(wakes_entry(agent_of(project, view)?, project))
             })
-            .contribute(points::SIDEBAR_REPO, |at: &AtRepo, view| {
-                keys_entry(view.data.agent(&at.repo)?)
+            .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
+                let project = at.project.as_str();
+                keys_entry(agent_of(project, view)?, project)
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 Some(crate::alert::waiting(view.data))
@@ -530,35 +531,55 @@ impl UiPlugin for AgentsUi {
 }
 
 /// The page parameter naming which part of an agent the Agents page is
-/// opened for: [`WAKES`] or [`KEYS`], of the agent its `repo` names.
+/// opened for: [`WAKES`] or [`KEYS`], of the agent whose project its
+/// `project` names, by id.
 pub const SECTION: &str = "section";
 pub const WAKES: &str = "wakes";
 pub const KEYS: &str = "keys";
 
-/// The Agents page, opened for `section` of `agent`.
-fn section_link(agent: &Agent, section: &str) -> Link {
+/// The agent the project with the id `project` is, when it is one's.
+pub(crate) fn agent_of<'a>(
+    project: &str,
+    view: &ViewCx<'a, AgentsUi>,
+) -> Option<&'a Agent> {
+    view.data.agent(view.project(project)?.agent.as_deref()?)
+}
+
+/// The agent whose conversation `run` is: the main chat of the agent
+/// its project is, not a chat or sub-agent beside it.
+pub(crate) fn agent_of_run<'a>(
+    run: &heiko_ui_plugin::RunInfo,
+    view: &ViewCx<'a, AgentsUi>,
+) -> Option<&'a Agent> {
+    let name = view.project(run.project.as_str())?.agent.as_deref()?;
+    view.data.agent_of_main(name, &run.id.to_string())
+}
+
+/// The Agents page, opened for `section` of the agent whose project
+/// has the id `project`.
+fn section_link(project: &str, section: &str) -> Link {
     Link::page(OVERVIEW)
-        .param("repo", agent.name.clone())
+        .param("project", project)
         .param(SECTION, section)
 }
 
 /// An agent's entry for what wakes it: how many triggers its live
 /// version declares and schedules it made itself.
-pub fn wakes_entry(agent: &Agent) -> NavEntry {
-    NavEntry::new("What wakes it", Icon::Clock, section_link(agent, WAKES))
+pub fn wakes_entry(agent: &Agent, project: &str) -> NavEntry {
+    NavEntry::new("What wakes it", Icon::Clock, section_link(project, WAKES))
         .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
 }
 
 /// An agent's entry for the keys its triggers name, with how many the
 /// store lacks as what waits on the person; none for an agent that
 /// names no key.
-pub fn keys_entry(agent: &Agent) -> Option<NavEntry> {
+pub fn keys_entry(agent: &Agent, project: &str) -> Option<NavEntry> {
     if agent.secrets.is_empty() {
         return None;
     }
     let missing = agent.secrets.iter().filter(|key| !key.set).count();
     Some(
-        NavEntry::new("Keys", Icon::Key, section_link(agent, KEYS))
+        NavEntry::new("Keys", Icon::Key, section_link(project, KEYS))
             .detail(agent.secrets.len().to_string())
             .badge((missing > 0).then(|| (missing.to_string(), Tone::Warn))),
     )
@@ -655,15 +676,19 @@ pub(crate) fn open(agent: &Agent, view: &mut ViewCx<'_, AgentsUi>) {
     }
 }
 
-/// The first run of the repository `name` the window knows.
+/// The first run the window knows of the project that is the agent
+/// `name`'s.
 pub(crate) fn conversation_of(
     name: &str,
     view: &ViewCx<'_, AgentsUi>,
 ) -> Option<RunId> {
+    let (project, _) = view
+        .projects()
+        .find(|(_, of)| of.agent.as_deref() == Some(name))?;
     view.runs()
         .into_iter()
         .map(|(run, _)| run)
-        .find(|run| run.repo == name)
+        .find(|run| run.project.as_str() == project)
         .map(|run| run.id)
 }
 

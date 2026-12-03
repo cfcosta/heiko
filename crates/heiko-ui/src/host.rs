@@ -8,11 +8,11 @@
 //!
 //! Repositories are cloned from the forge (`heiko.forge`'s plugin), or
 //! added from the person's folders: the VCS (`heiko.vcs`'s plugin) makes
-//! each a project under `$XDG_DATA_HOME/heiko/repos`, and
+//! each a checkout under `$XDG_DATA_HOME/heiko/repos`, and
 //! each run gets a workspace there from the VCS ([`RunWorkspace`]) with
 //! a commit per turn, so a fork starts from a turn's conversation and code. The
 //! repositories heiko lists, and which the sidebar shows open, are kept in
-//! `repos.json`; each run records its repository ([`RunTag`]), so past
+//! `projects.json`; each run records its repository ([`RunTag`]), so past
 //! runs come back from the store under theirs.
 
 use std::{
@@ -38,6 +38,7 @@ use heiko_sub_agents::{ChildModel, RefusingSpawn, Spawn, SubAgents};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
+    ProjectId,
     RepoId,
     Services,
     services::names,
@@ -63,7 +64,7 @@ use tokio::{runtime::Runtime, sync::mpsc};
 
 use crate::{
     accounts::Credentials,
-    catalog::{Catalog, PluginInfo, ProjectStatus, Repo, Seam, StoreInfo},
+    catalog::{Catalog, PluginInfo, CheckoutStatus, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
     pull_request::{PrCommit, PrState, PullRequest},
     setup::{CloneState, RepoClone, SetupUpdate},
@@ -86,7 +87,7 @@ use crate::{
         RunView,
         Stored,
     },
-    workspace::{Workspace, WorkspaceEvent},
+    workspace::{AddTo, Workspace, WorkspaceEvent},
 };
 
 /// Writes `bytes` to `path` atomically via a synced owner-only sibling
@@ -204,7 +205,7 @@ pub struct Host {
     /// The repositories of this session, in the list's order. Removed
     /// ones stay here, unlisted, for their runs.
     repos: Arc<Mutex<Vec<RepoSlot>>>,
-    list: Arc<Mutex<RepoList>>,
+    list: Arc<Mutex<ProjectList>>,
     /// What the host knows of each run of this session.
     sessions: Arc<Mutex<HashMap<RunId, SessionRun>>>,
     /// Repositories taking in new commits now.
@@ -266,16 +267,16 @@ pub struct Host {
     hosted: Vec<hosted::Hosted>,
     /// What can fill each slot once the plugins are hosted, with the
     /// person's picks (ADR 0045): `heiko.vcs` opens the repositories'
-    /// projects ([`Host::vcs`]), `heiko.forge` is where repositories are
+    /// checkouts ([`Host::vcs`]), `heiko.forge` is where repositories are
     /// cloned from, pushed to and opened pull requests on
     /// ([`Host::forge`]).
     slots: Arc<Mutex<heiko_ui_plugin::slots::Fills>>,
     /// A forge in place of the slot's: for tests.
     forge_override: Option<Arc<dyn heiko_ui_plugin::forge::Forge>>,
     /// Held while a run starts, and while a sweep reads what the
-    /// projects hold and who owns it, so a sweep never takes a starting
+    /// checkouts hold and who owns it, so a sweep never takes a starting
     /// run's workspace.
-    /// The saves of `repos.json`, and of the model settings, in order.
+    /// The saves of `projects.json`, and of the model settings, in order.
     list_saving: Saving,
     settings_saving: Saving,
     /// Every plugin's UI state, and its saves (ADR 0045).
@@ -438,7 +439,7 @@ impl Host {
             .or_default())
     }
 
-    /// Opens the store and the project and builds the agent. Returns the
+    /// Opens the store and the checkout and builds the agent. Returns the
     /// receiving end of the event channel for [`Host::attach`].
     #[allow(
         clippy::disallowed_methods,
@@ -471,7 +472,7 @@ impl Host {
         Ok((host, events))
     }
 
-    /// Opens the repositories `repos.json` lists, as heiko starts, each on
+    /// Opens the repositories `projects.json` lists, as heiko starts, each on
     /// the host's runtime, and makes their main chats where they have
     /// none: what [`Self::new`] does, for a host built elsewhere, as in
     /// tests.
@@ -488,19 +489,19 @@ impl Host {
             .collect();
         let mut slots = Vec::new();
         for listed in &listed {
-            let project_dir = if listed.local.is_some() {
+            let checkout_dir = if listed.local.is_some() {
                 self.config.local_dir(&listed.id)
             } else {
-                self.config.project_dir_of(&listed.path)
+                self.config.checkout_dir_of(&listed.path)
             };
             let slot = RepoSlot {
                 id: listed.id.clone(),
                 name: listed.name.clone(),
                 remote: self.remote_of(listed),
                 path: listed.path.clone(),
-                project_dir,
+                checkout_dir,
                 local: listed.local.clone(),
-                project: ProjectSlot::new(ProjectState::Importing),
+                checkout: CheckoutSlot::new(CheckoutState::Importing),
             };
             self.spawn_import(&slot);
             slots.push(slot);
@@ -612,7 +613,7 @@ impl Host {
                 (
                     load_settings(&config.settings, &config.default_model())
                         .await,
-                    RepoList::load(&config.repo_list).await,
+                    ProjectList::load(&config.project_list).await,
                     Self::load_ui_state(&config).await,
                     Self::load_crdt(&config).await,
                 )
@@ -631,7 +632,9 @@ impl Host {
         list.closed.sort();
         let replica_id = crdt.hlc.replica();
         let repos = Arc::default();
-        let plugin_jobs = Self::plugin_jobs(&runtime, &config, &repos, &pushes);
+        let list = Arc::new(Mutex::new(list));
+        let plugin_jobs =
+            Self::plugin_jobs(&runtime, &config, &repos, &list, &pushes);
         let host = Self {
             runtime,
             base: agent,
@@ -645,7 +648,7 @@ impl Host {
             settings: Arc::new(Mutex::new(settings)),
             config,
             repos,
-            list: Arc::new(Mutex::new(list)),
+            list,
             sessions: Arc::default(),
             updating: Arc::default(),
             last_update: Arc::default(),
@@ -884,8 +887,10 @@ impl Host {
         let crdt = self.crdt.lock().expect("not poisoned");
         let list = self.list.lock().expect("not poisoned");
         list.repos.iter().any(|listed| {
-            !listed.hidden
-                && !crdt.state.hidden_repos.contains(&listed.name)
+            list.shows(&listed.name)
+                && list.project_of(&listed.id).is_some_and(|project| {
+                    !crdt.state.hidden_projects.contains(&project.id.0)
+                })
                 && listed.main.as_deref() == Some(&*run.0)
         })
     }
@@ -913,9 +918,9 @@ impl Host {
         Ok(())
     }
 
-    /// Writes `repos.json` as the list is kept now (ADR 0028).
+    /// Writes `projects.json` as the list is kept now (ADR 0028).
     pub(super) async fn save_list(&self) -> anyhow::Result<()> {
-        let path = self.config.repo_list.clone();
+        let path = self.config.project_list.clone();
         self.list_saving
             .save(
                 || self.list.lock().expect("not poisoned").clone(),
@@ -999,7 +1004,7 @@ impl Host {
             self.slot_of_run(run)
                 .await
                 .ok()?
-                .project
+                .checkout
                 .wait()
                 .await?
                 .workspace_dir(&name),
@@ -1033,47 +1038,59 @@ impl Host {
         // An import going on shows first, then an update, then a failed
         // import.
         let importing = slots.iter().find(|slot| {
-            matches!(slot.project.peek(), ProjectState::Importing)
+            matches!(slot.checkout.peek(), CheckoutState::Importing)
         });
         let updating =
             self.updating.lock().expect("not poisoned").first().cloned();
         let failed = slots.iter().find(|slot| {
-            matches!(slot.project.peek(), ProjectState::Failed(_))
+            matches!(slot.checkout.peek(), CheckoutState::Failed(_))
         });
-        let project = match (importing, updating, failed) {
-            (Some(slot), _, _) => ProjectStatus::Importing(slot.name.clone()),
-            (None, Some(name), _) => ProjectStatus::Updating(name),
+        let checkout = match (importing, updating, failed) {
+            (Some(slot), _, _) => CheckoutStatus::Importing(slot.name.clone()),
+            (None, Some(name), _) => CheckoutStatus::Updating(name),
             (None, None, Some(slot)) => {
-                ProjectStatus::Failed(slot.name.clone())
+                CheckoutStatus::Failed(slot.name.clone())
             }
-            (None, None, None) => ProjectStatus::Unknown,
+            (None, None, None) => CheckoutStatus::Unknown,
         };
         // In the list's order, which adding a repository again keeps.
+        // A removed repository is among them, marked: History names it.
         let mut repos: Vec<Repo> = Vec::new();
-        for listed in list.repos.iter().filter(|listed| !listed.hidden) {
-            let Some(slot) = slots.iter().find(|slot| slot.name == listed.name)
-            else {
+        for listed in &list.repos {
+            let slot = slots.iter().find(|slot| slot.name == listed.name);
+            if slot.is_none() && !listed.hidden {
+                continue;
+            }
+            let Ok(mut repo) = self.repo_entry(&listed.name) else {
                 continue;
             };
-            let mut repo =
-                Repo::new(&listed.name, listed.path.display().to_string());
-            repo.id = listed.id.clone();
-            repo.main = listed.main.as_deref().map(|main| RunId(main.into()));
-            repo.kind = listed.kind.clone();
-            // What the main chat would push, for a repository from the
-            // forge (ADR 0023).
-            if listed.forge.is_some()
-                && let Some(repository) = slot.project.ready()
-            {
-                repo.unpushed = repository
-                    .unpushed()
-                    .await
-                    .map_or(0, |changes| changes.len() as u32);
-                repo.trunk = repository.trunk_name().await.ok();
+            if let Some(slot) = slot.filter(|_| !listed.hidden) {
+                // What the main chat would push, for a repository from
+                // the forge (ADR 0023).
+                if listed.forge.is_some()
+                    && let Some(repository) = slot.checkout.ready()
+                {
+                    repo.unpushed = repository
+                        .unpushed()
+                        .await
+                        .map_or(0, |changes| changes.len() as u32);
+                    repo.trunk = repository.trunk_name().await.ok();
+                }
+                repo.model = self.conversation_model(slot).await;
             }
-            repo.plugins = self.registered_repo_data(slot).await;
-            repo.model = self.conversation_model(slot).await;
             repos.push(repo);
+        }
+        // The projects, in the switcher's order, each with what plugins
+        // keep for it. A removed one is among them, marked.
+        let mut projects = Vec::new();
+        for listed in &list.projects {
+            let mut project = self.project_entry(&listed.id).await;
+            project
+                .repos
+                .retain(|id| repos.iter().any(|repo| &repo.id == id));
+            if !project.repos.is_empty() {
+                projects.push(project);
+            }
         }
         // The plugins with their UI, with their data and settings.
         let (registered, plugin_data, plugin_settings) =
@@ -1082,12 +1099,13 @@ impl Host {
         Catalog {
             plugin_data,
             plugin_settings,
-            repo_plugin_settings: self.repo_plugin_settings(),
+            project_plugin_settings: self.project_plugin_settings(),
             agent: "coder".into(),
             agent_source: Some(source.to_owned()),
             plugins,
+            projects,
             repos,
-            open_repos: list.open,
+            open_projects: list.open,
             closed_runs: list
                 .closed
                 .iter()
@@ -1109,7 +1127,7 @@ impl Host {
             },
             forge: self.forge().map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
-            project,
+            checkout,
             update: self.last_update.lock().expect("not poisoned").clone(),
             models: self.models(),
             jobs: self.plugin_jobs.running(),
@@ -1151,19 +1169,18 @@ impl Host {
                 .clone()
                 .instructions(registered.instructions(kind));
             let models = self.models();
-            let repo_name = repo.name.clone();
+            let record = self.record_for(&repo.name);
             move |choice: &ModelChoice, workspace: &dyn RunWorkspace| {
                 let window = models
                     .find(&choice.model)
                     .map(|option| option.context)
                     .or_else(|| find(&choice.model).map(|m| m.context_window));
                 let start = HostRecord {
-                    repo: repo_name.clone(),
                     access: Some(
                         models.provider_label_for(&choice.model).to_owned(),
                     ),
                     workspace: Some(workspace.dir().display().to_string()),
-                    ..HostRecord::default()
+                    ..record.clone()
                 };
                 for_model(base.clone(), choice, window, start)
             }
@@ -1883,8 +1900,10 @@ impl Host {
             "coder",
             &choice.model,
         )
-        .in_repo(repo.name.clone())
         .started("just now");
+        let record = self.record_for(&repo.name);
+        view.project = record.project;
+        view.repos = record.repos;
         view.push_user(prompt.text.clone());
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
         // What plugins say as it starts.
@@ -1902,7 +1921,7 @@ impl Host {
             ..ContextWindow::default()
         };
         let workspace = self.session_of(&view.id).workspace;
-        let dir = match (repo.project.ready(), &workspace) {
+        let dir = match (repo.checkout.ready(), &workspace) {
             (Some(repository), Some(name)) => {
                 Some(repository.workspace_dir(name).display().to_string())
             }
@@ -2224,101 +2243,171 @@ impl Drop for Job {
 mod tests {
     use super::*;
 
-    /// A saved list keeps only repositories from the forge, and heiko's own,
-    /// and opens only those it keeps: a local checkout listed before is
-    /// dropped, the plugins repository (ADR 0027) and agents (ADR 0037)
-    /// stay.
-    #[test]
-    fn a_saved_list_keeps_only_repositories_from_the_forge_and_heikos_own() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("repos.json");
-        let listed =
-            |name: &str, forge: Option<&str>, kind: Option<String>| Listed {
-                id: new_id(),
-                name: name.to_owned(),
-                path: dir.path().join(name),
-                hidden: false,
-                forge: forge.map(str::to_owned),
-                main: None,
-                kind,
-                local: None,
-            };
-        let saved = RepoList {
-            repos: vec![
-                listed("heiko-agent", None, None),
-                listed("ascend", Some("cfcosta/ascend"), None),
-                listed(
-                    "heiko-plugins",
-                    None,
-                    Some(heiko_luau_plugins::KIND.to_owned()),
-                ),
-                listed("triage", None, Some(heiko_agents::KIND.to_owned())),
-            ],
-            open: vec![
-                "heiko-agent".into(),
-                "ascend".into(),
-                "heiko-plugins".into(),
-            ],
-            ..RepoList::default()
-        };
-        heiko_testing::block_on_io(saved.save(&path)).unwrap();
-        let list = heiko_testing::block_on_io(RepoList::load(&path));
-        let names: Vec<&str> = list
-            .repos
-            .iter()
-            .map(|listed| listed.name.as_str())
-            .collect();
-        assert_eq!(names, ["ascend", "heiko-plugins", "triage"]);
-        assert_eq!(list.open, ["ascend", "heiko-plugins"]);
+    /// A repository at `/home/p/<name>`, from the forge.
+    fn a_listed(name: &str) -> PathBuf {
+        PathBuf::from(format!("/home/p/{name}"))
     }
 
-    /// Each repository listed gets an id of its own, and listing one
-    /// again gives it back. A saved list keeps the ids, and an entry
-    /// whose path changed keeps its own: the id is not made from it.
-    #[hegel::test(test_cases = 100)]
-    fn a_listed_repository_keeps_its_id(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let names: Vec<String> = tc
-            .draw(
-                gs::vecs(gs::integers::<u8>())
-                    .min_size(1)
-                    .max_size(6)
-                    .unique(true),
-            )
-            .iter()
-            .map(|n| format!("repo-{n}"))
-            .collect();
-        let moved = tc.draw(gs::integers::<usize>().max_value(names.len() - 1));
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("repos.json");
-        let mut list = RepoList::default();
-        for name in &names {
-            list.list_as(
-                &dir.path().join(name),
-                Some(heiko_agents::KIND.to_owned()),
+    /// Every repository is in exactly one project, each project names
+    /// only repositories the list has, none twice, and none is empty.
+    fn assert_one_project_each(list: &ProjectList) {
+        for listed in &list.repos {
+            let owners: Vec<&ListedProject> = list
+                .projects
+                .iter()
+                .filter(|project| project.repos.contains(&listed.id))
+                .collect();
+            assert_eq!(
+                owners.len(),
+                1,
+                "{} is in {} projects: {list:#?}",
+                listed.name,
+                owners.len()
             );
         }
-        let ids: Vec<RepoId> =
-            list.repos.iter().map(|listed| listed.id.clone()).collect();
-        let unique: std::collections::BTreeSet<&RepoId> = ids.iter().collect();
-        assert_eq!(unique.len(), names.len(), "{ids:?}");
-        let again = list.list_as(&dir.path().join(&names[0]), None);
-        assert_eq!(list.id_of(&again), ids[0]);
-
-        list.repos[moved].path = dir.path().join("elsewhere");
-        heiko_testing::block_on_io(list.save(&file)).unwrap();
-        let loaded = heiko_testing::block_on_io(RepoList::load(&file));
-        let reloaded: Vec<RepoId> = loaded
-            .repos
-            .iter()
-            .map(|listed| listed.id.clone())
-            .collect();
-        assert_eq!(reloaded, ids);
+        for project in &list.projects {
+            assert!(!project.repos.is_empty(), "{} is empty", project.name);
+            let mut seen = HashSet::new();
+            for id in &project.repos {
+                assert!(seen.insert(id), "{} names {id} twice", project.name);
+                assert!(
+                    list.repo_by_id(id).is_some(),
+                    "{} names {id}, which is not listed",
+                    project.name
+                );
+            }
+        }
+        let mut ids = HashSet::new();
+        for project in &list.projects {
+            assert!(ids.insert(&project.id), "two projects share an id");
+        }
+        for open in &list.open {
+            assert!(
+                list.project(open).is_some_and(|project| !project.hidden),
+                "an open project is not listed"
+            );
+        }
     }
 
-    /// A listed repository, any kind: from the forge, heiko's own, local
-    /// (ADR 0043), or a checkout copied before repositories came from
-    /// the forge alone.
+    /// A repository added to no project is a project of its own, under
+    /// its name; added to a new project by name, the first is its home
+    /// and the next ones join it; added to a project there, it is last.
+    #[test]
+    fn a_repository_goes_into_the_project_it_is_added_to() {
+        let mut list = ProjectList::default();
+        let own = list.list(&a_listed("docbert"), &AddTo::Own);
+        assert_eq!(own, "docbert");
+        let docbert = list.project_of_named("docbert").unwrap().clone();
+        assert_eq!(docbert.name, "docbert");
+        assert_eq!(docbert.repos, [list.id_of("docbert")]);
+        let new = AddTo::New("heiko".into());
+        list.list(&a_listed("heiko-agent"), &new);
+        list.list(&a_listed("heiko-plugins"), &new);
+        let heiko = list.project_of_named("heiko-agent").unwrap().clone();
+        assert_eq!(heiko.name, "heiko");
+        assert_eq!(
+            heiko.repos,
+            [list.id_of("heiko-agent"), list.id_of("heiko-plugins")],
+            "the first repository added is the home"
+        );
+        list.list(&a_listed("notes"), &AddTo::Project(docbert.id.clone()));
+        assert_eq!(
+            list.project(&docbert.id).unwrap().repos,
+            [list.id_of("docbert"), list.id_of("notes")]
+        );
+        assert_one_project_each(&list);
+    }
+
+    /// A project keeps its id under a new name, and with it its
+    /// repositories; a name another project has is made unique.
+    #[test]
+    fn a_renamed_project_keeps_its_id_and_repositories() {
+        let mut list = ProjectList::default();
+        list.list(&a_listed("a"), &AddTo::Own);
+        list.list(&a_listed("b"), &AddTo::Own);
+        let a = list.project_of_named("a").unwrap().clone();
+        assert_eq!(list.rename_project(&a.id, "work").as_deref(), Some("work"));
+        let renamed = list.project(&a.id).unwrap();
+        assert_eq!((renamed.name.as_str(), &renamed.repos), ("work", &a.repos));
+        assert_eq!(list.rename_project(&a.id, "b").as_deref(), Some("b-2"));
+        assert_eq!(list.rename_project(&a.id, "  "), None);
+        assert_one_project_each(&list);
+    }
+
+    /// A repository that moves leaves its project, which goes with its
+    /// last repository; a project's last repository is never removed
+    /// from it.
+    #[test]
+    fn a_moved_repository_is_in_its_new_project_alone() {
+        let mut list = ProjectList::default();
+        list.list(&a_listed("a"), &AddTo::Own);
+        list.list(&a_listed("b"), &AddTo::Own);
+        let a = list.project_of_named("a").unwrap().id.clone();
+        let b = list.project_of_named("b").unwrap().id.clone();
+        assert!(!list.remove_repo("b"), "a project keeps its last repository");
+        assert!(list.move_repo("b", &a));
+        assert!(list.project(&b).is_none(), "an emptied project goes");
+        assert_eq!(
+            list.project(&a).unwrap().repos,
+            [list.id_of("a"), list.id_of("b")]
+        );
+        assert!(!list.move_repo("b", &a), "it is there already");
+        assert!(list.remove_repo("b"));
+        assert_eq!(list.repos_of(&a).len(), 1);
+        assert!(!list.shows("b") && list.shows("a"));
+        assert_one_project_each(&list);
+    }
+
+    /// A removed project leaves the open ones; a repository of it added
+    /// again lists it again, where it was.
+    #[test]
+    fn a_hidden_project_is_listed_again_with_its_repository() {
+        let mut list = ProjectList::default();
+        list.list(&a_listed("a"), &AddTo::Own);
+        let a = list.project_of_named("a").unwrap().id.clone();
+        list.open = vec![a.clone()];
+        assert!(list.hide_project(&a, true));
+        assert!(list.open.is_empty() && !list.shows("a"));
+        // Added again, as a project of its own or into another: it is
+        // listed again in the project it was in.
+        list.list(&a_listed("a"), &AddTo::New("other".into()));
+        assert!(list.shows("a"));
+        assert_eq!(list.project_of_named("a").unwrap().id, a);
+        assert_eq!(list.projects.len(), 1);
+        assert_one_project_each(&list);
+    }
+
+    /// A list whose projects and repositories do not hold together is
+    /// settled as it loads: a repository no project names gets its own,
+    /// one two projects name stays in the first, and a project of
+    /// repositories that are not listed goes.
+    #[test]
+    fn a_loaded_list_is_settled() {
+        let mut list = ProjectList::default();
+        list.list(&a_listed("a"), &AddTo::Own);
+        list.list(&a_listed("b"), &AddTo::Own);
+        let (a, b) = (list.id_of("a"), list.id_of("b"));
+        let first = list.projects[0].id.clone();
+        list.projects[0].repos = vec![a.clone(), b.clone(), a.clone()];
+        list.projects.push(ListedProject {
+            id: new_project_id(),
+            name: "gone".into(),
+            repos: vec![RepoId("nothing".into())],
+            hidden: false,
+        });
+        list.list(&a_listed("c"), &AddTo::Own);
+        let c = list.id_of("c");
+        list.projects.retain(|project| !project.repos.contains(&c));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("projects.json");
+        heiko_testing::block_on_io(list.save(&file)).unwrap();
+        let loaded = heiko_testing::block_on_io(ProjectList::load(&file));
+        assert_one_project_each(&loaded);
+        assert_eq!(loaded.project(&first).unwrap().repos, [a, b]);
+        assert_eq!(loaded.project_of(&c).unwrap().name, "c");
+        assert!(loaded.projects.iter().all(|project| project.name != "gone"));
+    }
+
     #[hegel::composite]
     fn listed(tc: &hegel::TestCase) -> Listed {
         use hegel::generators as gs;
@@ -2365,137 +2454,233 @@ mod tests {
         }
     }
 
+    /// A list of several projects, each of one to three repositories.
     #[hegel::composite]
-    fn repo_list(tc: &hegel::TestCase) -> RepoList {
+    fn project_list(tc: &hegel::TestCase) -> ProjectList {
         use hegel::generators::{self as gs, Generator as _};
         let mut repos =
-            tc.draw(gs::vecs(listed().print_as_debug()).max_size(6));
+            tc.draw(gs::vecs(listed().print_as_debug()).max_size(8));
         let mut seen = HashSet::new();
         repos.retain(|listed| seen.insert(listed.name.clone()));
-        let names: Vec<String> =
-            repos.iter().map(|listed| listed.name.clone()).collect();
-        let picked = |tc: &hegel::TestCase| -> Vec<String> {
-            names
-                .iter()
-                .filter(|_| tc.draw(gs::booleans()))
-                .cloned()
-                .chain(tc.draw(gs::booleans()).then(|| "gone".to_owned()))
-                .collect()
-        };
-        RepoList {
-            open: picked(tc),
-            closed: tc.draw(gs::vecs(gs::text().max_size(6)).max_size(3)),
+        for (n, listed) in repos.iter_mut().enumerate() {
+            listed.id = RepoId(format!("r{n}"));
+        }
+        let mut projects: Vec<ListedProject> = Vec::new();
+        for listed in &repos {
+            let joins = projects.last().is_some_and(|last| {
+                last.repos.len() < 3 && tc.draw(gs::booleans())
+            });
+            if joins {
+                projects
+                    .last_mut()
+                    .expect("there is one")
+                    .repos
+                    .push(listed.id.clone());
+            } else {
+                projects.push(ListedProject {
+                    id: ProjectId(format!("p{}", projects.len())),
+                    name: format!("project-{}", projects.len()),
+                    repos: vec![listed.id.clone()],
+                    hidden: tc.draw(gs::booleans()),
+                });
+            }
+        }
+        let open = projects
+            .iter()
+            .filter(|project| !project.hidden && tc.draw(gs::booleans()))
+            .map(|project| project.id.clone())
+            .collect();
+        ProjectList {
+            projects,
             repos,
+            open,
+            closed: tc.draw(gs::vecs(gs::text().max_size(6)).max_size(3)),
         }
     }
 
-    /// `repos.json` keeps what it is given: a list saved and loaded is
-    /// the list, but for the checkouts copied before repositories came
-    /// from the forge alone, which loading leaves out, open or not; local
-    /// repositories stay, with what opens them again.
+    /// `projects.json` keeps what it is given: a list saved and loaded
+    /// is the list, projects, repositories, open ones and closed chats.
     #[hegel::test(test_cases = 200)]
     fn a_saved_list_loads_as_it_was(tc: hegel::TestCase) {
         use hegel::generators::Generator as _;
-        let list = tc.draw(repo_list().print_as_debug());
+        let list = tc.draw(project_list().print_as_debug());
+        assert_one_project_each(&list);
         let text = serde_json::to_string_pretty(&list).unwrap();
-        let read: RepoList = serde_json::from_str(&text).unwrap();
+        let read: ProjectList = serde_json::from_str(&text).unwrap();
         assert_eq!(read, list);
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("repos.json");
+        let file = dir.path().join("projects.json");
         heiko_testing::block_on_io(list.save(&file)).unwrap();
-        let loaded = heiko_testing::block_on_io(RepoList::load(&file));
-        let kept: Vec<Listed> = list
-            .repos
-            .iter()
-            .filter(|listed| {
-                listed.forge.is_some()
-                    || listed.kind.is_some()
-                    || listed.local.is_some()
-            })
-            .cloned()
-            .collect();
-        assert_eq!(loaded.repos, kept);
-        let open: Vec<String> = list
-            .open
-            .iter()
-            .filter(|name| kept.iter().any(|listed| listed.name == **name))
-            .cloned()
-            .collect();
-        assert_eq!(loaded.open, open);
-        assert_eq!(loaded.closed, list.closed);
+        let loaded = heiko_testing::block_on_io(ProjectList::load(&file));
+        assert_eq!(loaded, list);
     }
 
-    /// A `repos.json` written before repositories had ids, and before
-    /// local ones were listed, loads to the same entries, each with an
-    /// id of its own.
-    #[hegel::test(test_cases = 100)]
-    fn an_old_list_loads_unchanged(tc: hegel::TestCase) {
+    /// What the list's own operations may do to it, in any order.
+    struct Lists {
+        list: ProjectList,
+        added: usize,
+    }
+
+    impl Lists {
+        fn names(&self) -> Vec<String> {
+            self.list
+                .repos
+                .iter()
+                .map(|listed| listed.name.clone())
+                .collect()
+        }
+
+        fn projects(&self) -> Vec<ProjectId> {
+            self.list
+                .projects
+                .iter()
+                .map(|project| project.id.clone())
+                .collect()
+        }
+    }
+
+    #[hegel::state_machine]
+    impl Lists {
+        /// A repository is added: to a project of its own, a new one by
+        /// name, one there already, or one that is not there.
+        #[rule(weight = 4)]
+        fn add(&mut self, tc: hegel::TestCase) {
+            use hegel::generators::{self as gs, Generator as _};
+            self.added += 1;
+            let path = a_listed(&format!("added-{}", self.added));
+            let projects = self.projects();
+            let into = match tc.draw(gs::integers::<u8>().max_value(3)) {
+                0 => AddTo::Own,
+                1 => AddTo::New(
+                    tc.draw(gs::sampled_from(vec!["work", "play", " "]))
+                        .to_owned(),
+                ),
+                2 if !projects.is_empty() => {
+                    AddTo::Project(
+                        tc.draw(gs::sampled_from(projects).print_as_debug()),
+                    )
+                }
+                _ => AddTo::Project(ProjectId("nowhere".into())),
+            };
+            let name = if tc.draw(gs::booleans()) {
+                self.list.list(&path, &into)
+            } else {
+                self.list.list_as(&path, Some("agent".into()), &into)
+            };
+            assert!(self.list.shows(&name), "{name} was just listed");
+        }
+
+        /// A repository listed before is added again: it is listed
+        /// where it was, and so is its project.
+        #[rule(weight = 2)]
+        fn add_again(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let names = self.names();
+            if names.is_empty() {
+                tc.reject();
+            }
+            let name = tc.draw(gs::sampled_from(names));
+            let listed = self.list.repo(&name).unwrap().clone();
+            let before = self.list.project_of(&listed.id).unwrap().id.clone();
+            let again = self.list.list(&listed.path, &AddTo::Own);
+            assert_eq!(again, name);
+            assert!(self.list.shows(&name));
+            assert_eq!(self.list.project_of(&listed.id).unwrap().id, before);
+        }
+
+        #[rule(weight = 2)]
+        fn hide_or_show(&mut self, tc: hegel::TestCase) {
+            use hegel::generators::{self as gs, Generator as _};
+            let projects = self.projects();
+            if projects.is_empty() {
+                tc.reject();
+            }
+            let id = tc.draw(gs::sampled_from(projects).print_as_debug());
+            let hidden = tc.draw(gs::booleans());
+            assert!(self.list.hide_project(&id, hidden));
+            assert_eq!(self.list.project(&id).unwrap().hidden, hidden);
+        }
+
+        #[rule(weight = 2)]
+        fn rename(&mut self, tc: hegel::TestCase) {
+            use hegel::generators::{self as gs, Generator as _};
+            let projects = self.projects();
+            if projects.is_empty() {
+                tc.reject();
+            }
+            let id = tc.draw(gs::sampled_from(projects).print_as_debug());
+            let repos = self.list.project(&id).unwrap().repos.clone();
+            let name =
+                tc.draw(gs::sampled_from(vec!["work", "play", "", "added-1"]));
+            let renamed = self.list.rename_project(&id, name);
+            assert_eq!(renamed.is_none(), name.is_empty());
+            assert_eq!(self.list.project(&id).unwrap().repos, repos);
+        }
+
+        #[rule(weight = 2)]
+        fn remove(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let names = self.names();
+            if names.is_empty() {
+                tc.reject();
+            }
+            let name = tc.draw(gs::sampled_from(names));
+            let project = self.list.project_of_named(&name).unwrap().id.clone();
+            let shown = self.list.repos_of(&project).len();
+            let was = self.list.repo(&name).unwrap().hidden;
+            let removed = self.list.remove_repo(&name);
+            assert_eq!(removed, !was && shown > 1, "{name}: {:#?}", self.list);
+            if removed {
+                assert_eq!(self.list.repos_of(&project).len(), shown - 1);
+            }
+        }
+
+        #[rule(weight = 3)]
+        fn move_repo(&mut self, tc: hegel::TestCase) {
+            use hegel::generators::{self as gs, Generator as _};
+            let (names, projects) = (self.names(), self.projects());
+            if names.is_empty() {
+                tc.reject();
+            }
+            let name = tc.draw(gs::sampled_from(names));
+            let to = tc.draw(gs::sampled_from(projects).print_as_debug());
+            let id = self.list.id_of(&name);
+            let from = self.list.project_of(&id).unwrap().id.clone();
+            let moved = self.list.move_repo(&name, &to);
+            assert_eq!(moved, from != to);
+            assert_eq!(self.list.project_of(&id).unwrap().id, to);
+        }
+
+        #[rule]
+        fn save_and_load(&mut self, _tc: hegel::TestCase) {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("projects.json");
+            heiko_testing::block_on_io(self.list.save(&file)).unwrap();
+            let loaded = heiko_testing::block_on_io(ProjectList::load(&file));
+            assert_eq!(loaded, self.list);
+        }
+
+        #[invariant]
+        fn every_repository_is_in_exactly_one_project(
+            &mut self,
+            _tc: hegel::TestCase,
+        ) {
+            assert_one_project_each(&self.list);
+        }
+    }
+
+    /// After any sequence of adding, adding again, hiding, renaming,
+    /// removing and moving, every repository is in exactly one project
+    /// (ADR 0075).
+    #[hegel::test(test_cases = 300)]
+    fn every_repository_is_in_exactly_one_project(tc: hegel::TestCase) {
         use hegel::generators::Generator as _;
-        let mut list = tc.draw(repo_list().print_as_debug());
-        for listed in &mut list.repos {
-            listed.local = None;
-        }
-        let mut old = serde_json::to_value(&list).unwrap();
-        for listed in old["repos"].as_array_mut().unwrap() {
-            let listed = listed.as_object_mut().unwrap();
-            listed.remove("id");
-            listed.remove("local");
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("repos.json");
-        std::fs::write(&file, old.to_string()).unwrap();
-        let loaded = heiko_testing::block_on_io(RepoList::load(&file));
-        let ids: std::collections::BTreeSet<&RepoId> =
-            loaded.repos.iter().map(|listed| &listed.id).collect();
-        assert_eq!(ids.len(), loaded.repos.len());
-        // The checkouts copied before are left out, as they always were.
-        let mut kept: Vec<Listed> = list
-            .repos
-            .into_iter()
-            .filter(|listed| listed.forge.is_some() || listed.kind.is_some())
-            .collect();
-        assert_eq!(loaded.repos.len(), kept.len());
-        for (listed, given) in kept.iter_mut().zip(&loaded.repos) {
-            listed.id = given.id.clone();
-        }
-        assert_eq!(loaded.repos, kept);
-        let open: Vec<String> = list
-            .open
-            .into_iter()
-            .filter(|name| kept.iter().any(|listed| listed.name == *name))
-            .collect();
-        assert_eq!(loaded.open, open);
+        let list = tc.draw(project_list().print_as_debug());
+        hegel::stateful::machine(Lists { list, added: 0 })
+            .steps(30)
+            .run(tc);
     }
 
-    /// A list saved before repositories had ids gets one for each as it
-    /// loads, and keeps them from its next save on.
-    #[test]
-    fn a_list_without_ids_gets_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("repos.json");
-        let saved = serde_json::json!({
-            "repos": [
-                { "name": "a", "path": "/a", "forge": "o/a" },
-                { "name": "b", "path": "/b", "forge": "o/b" },
-            ],
-        });
-        std::fs::write(&file, saved.to_string()).unwrap();
-        let list = heiko_testing::block_on_io(RepoList::load(&file));
-        let ids: Vec<RepoId> =
-            list.repos.iter().map(|listed| listed.id.clone()).collect();
-        assert_eq!(ids.len(), 2);
-        assert_ne!(ids[0], ids[1]);
-        heiko_testing::block_on_io(list.save(&file)).unwrap();
-        let list = heiko_testing::block_on_io(RepoList::load(&file));
-        let kept: Vec<RepoId> =
-            list.repos.iter().map(|listed| listed.id.clone()).collect();
-        assert_eq!(kept, ids);
-    }
-
-    /// A sub-agent runs on the model its call asked for, else its
-    /// caller's. An effort it asked for is kept when the model takes it
-    /// and refused when not; without one, it gets the caller's, or auto
-    /// where the model does not take that.
     #[hegel::test(test_cases = 300)]
     fn a_sub_agent_runs_on_what_its_call_asked(tc: hegel::TestCase) {
         use hegel::generators::{self as gs, Generator as _};

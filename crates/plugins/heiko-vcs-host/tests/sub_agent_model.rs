@@ -40,7 +40,7 @@ use common::{
     heard_sub_agents,
     merge::*,
     notes,
-    project,
+    checkout,
     ready_child,
 };
 use hegel::{TestCase, generators as gs};
@@ -81,7 +81,7 @@ fn trunk_tree() -> Tree {
     Tree::from([("a.txt", Term::resolved(Some("one\n")))])
 }
 
-/// The project's repository at its head, read with jj-lib.
+/// The checkout's repository at its head, read with jj-lib.
 fn load(home: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
     use jj_lib::{
         config::{ConfigLayer, ConfigSource, StackedConfig},
@@ -409,7 +409,7 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
     };
 
     let home = tempfile::tempdir().unwrap();
-    let project = project(home.path());
+    let checkout = checkout(home.path());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -426,20 +426,20 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
 
     runtime.block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let trunk = project.trunk().unwrap();
+        let trunk = checkout.trunk().unwrap();
         let caller = if main_chat {
             tc.event("the caller is the main chat");
             JjRunWorkspace::new(
-                project.clone().into(),
+                checkout.clone().into(),
                 MAIN_WORKSPACE,
                 RunKind::Main,
                 Identity::default(),
             )
             .unwrap()
-            .commits_to(project.trunk_name().unwrap())
+            .commits_to(checkout.trunk_name().unwrap())
         } else {
             JjRunWorkspace::new(
-                project.clone().into(),
+                checkout.clone().into(),
                 "caller",
                 RunKind::Chat,
                 Identity::default(),
@@ -453,7 +453,7 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
             caller
                 .workspace()
                 .vcs()
-                .move_onto(trunk.clone(), project.trunk_name().unwrap(), true)
+                .move_onto(trunk.clone(), checkout.trunk_name().unwrap(), true)
                 .await
                 .unwrap();
         }
@@ -587,7 +587,7 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
             .collect();
         assert_eq!(spawned.len(), calls);
         let caller_head_of = caller.workspace().head_of(&outcome.run);
-        let caller_head = project.head(&caller_head_of).unwrap().unwrap();
+        let caller_head = checkout.head(&caller_head_of).unwrap().unwrap();
 
         // What each sub-agent left, as it ended.
         let mut kept_workspaces = Vec::new();
@@ -655,7 +655,7 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
             }
             // Its head holds its commits on the caller's head, ready to
             // land.
-            let head = project.head(&sub_head).unwrap().unwrap();
+            let head = checkout.head(&sub_head).unwrap().unwrap();
             let stack = walk(home.path(), &head, &caller_head);
             assert_eq!(stack.len(), commits.len(), "sub-agent {i}: {stack:?}");
             for (change, (desc, tree)) in stack.iter().zip(commits) {
@@ -663,7 +663,7 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
                 assert!(jj_conflicts(home.path(), &change.commit_id).is_empty());
                 for path in PATHS {
                     if let Some(value) = get(tree, path).value() {
-                        let got = project
+                        let got = checkout
                             .file_at(&change.commit_id, path)
                             .unwrap()
                             .map(|(bytes, _)| String::from_utf8(bytes).unwrap());
@@ -710,24 +710,24 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
         };
         heads.extend(kept_heads);
         heads.sort();
-        let mut got = project.workspaces().unwrap();
+        let mut got = checkout.workspaces().unwrap();
         got.sort();
         assert_eq!(got, workspaces);
-        assert_eq!(project.run_heads().unwrap(), heads);
+        assert_eq!(checkout.run_heads().unwrap(), heads);
         // Git has each as `refs/heiko/runs/<run>`, at its head: a kept
         // sub-agent's workspace is gone, and its ref is its head. No
         // run's head is a branch or a bookmark (ADR 0043).
-        let refs = common::git_refs(&project, "refs/heiko/");
+        let refs = common::git_refs(&checkout, "refs/heiko/");
         assert_eq!(refs.keys().cloned().collect::<Vec<_>>(), heads);
         for (name, id) in &refs {
             let run = Head::run_of(name).unwrap();
-            let head = project.head(&Head::Run(RunId(run.into()))).unwrap();
+            let head = checkout.head(&Head::Run(RunId(run.into()))).unwrap();
             assert_eq!(head.as_ref(), Some(id), "{name}");
         }
-        common::assert_no_run_branches(&project);
+        common::assert_no_run_branches(&checkout);
         // Every operation, each finalization's included, is heiko's.
         let mut log = common::ops::OpLog::open(
-            &project
+            &checkout
                 .main_dir().to_owned()
                 .join(".jj/repo"),
         );

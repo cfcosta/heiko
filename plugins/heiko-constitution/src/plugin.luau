@@ -1,4 +1,4 @@
--- Checks a run's tool calls and final answer against the repository's
+-- Checks a run's tool calls and final answer against the project's
 -- rules, asking the decider how likely each rule is broken (ADR 0050;
 -- docs/reference/constitution.md). Before a call, the rules that name
 -- one of its arguments are asked about in one request: the decider sees only
@@ -8,7 +8,7 @@
 -- answer are checked the same way, and a broken one sends the answer
 -- back, up to `max_holds` times. When the decider cannot answer, `on_error`
 -- decides. The rules, the review queue and what the checks did live in
--- the repository's store; the page edits them, and an edit applies from
+-- the project's store; the page edits them, and an edit applies from
 -- the next tool call.
 local heiko = require("heiko")
 local ui = heiko.ui
@@ -35,7 +35,7 @@ local MAX_RUNS = 200
 -- How long a run's title, its first message's first line, may be.
 local TITLE_CHARS = 60
 
--- The repository's constitution, checked; none stored is no rules.
+-- The project's constitution, checked; none stored is no rules.
 -- Else nil and why.
 local function constitution_of()
 	return rules.from_stored(store.get("constitution"))
@@ -154,7 +154,7 @@ local function prune_runs(keep_key)
 end
 
 -- Folds a check's `records` into the run's state and keeps what the
--- repository's page shows of them: the run's counts, what waits for a
+-- project's page shows of them: the run's counts, what waits for a
 -- person, and what the rules handled. `call` is the call checked (nil
 -- for the final answer), `shown` what its rules read, and `answer` the
 -- final answer. The run's state is folded first, in one step; the store's
@@ -237,22 +237,22 @@ end
 -- How many ticks a score's strip has.
 local TICKS = 20
 
--- The rule `rule` on the repository's page.
-local function rule_link(label, repo, rule)
-	return ui.link(label, "rules", { params = { repo = repo or "", rule = rule } })
+-- The rule `rule` on the page of the project with the id `project`.
+local function rule_link(label, project, rule)
+	return ui.link(label, "rules", { params = { project = project, rule = rule } })
 end
 
 -- What the checks draw on a call's card: beside its title, the rule
 -- that flagged it and its score with a way to review it, or quietly the
 -- scores that passed; under a blocked one, a row: the rule, then the decider's
 -- score against the rule's marks, which the card puts beside it.
-local function call_tree(call, repo)
+local function call_tree(call, project)
 	local verdict = call.verdict
 	if verdict and verdict.kind == "flagged" then
 		return {
 			badge = ui.row({
 				ui.mono(verdict.rule .. " " .. checks.two(verdict.score)),
-				rule_link("review", repo, verdict.rule),
+				rule_link("review", project, verdict.rule),
 			}),
 			mark = "flagged",
 		}
@@ -266,7 +266,7 @@ local function call_tree(call, repo)
 				table.insert(labels, { at = at, text = mark[1] })
 			end
 		end
-		local rule = { rule_link("Rule " .. verdict.rule, repo, verdict.rule) }
+		local rule = { rule_link("Rule " .. verdict.rule, project, verdict.rule) }
 		if verdict.text then
 			table.insert(rule, ui.text(verdict.text))
 		end
@@ -319,17 +319,16 @@ local function inspector(state)
 		}),
 	}
 	if #stats.flagged > 0 and not state.live then
-		table.insert(section, rule_link("review the flagged call", state.repo, stats.flagged[1]))
+		table.insert(section, rule_link("review the flagged call", state.project, stats.flagged[1]))
 	end
 	return ui.stack(section)
 end
 
--- The repository's page: its rules, the editor, and what waits for
+-- The project's page: its rules, the editor, and what waits for
 -- review, from its store.
 local function rules_page(params, _, env)
-	local repo = params.repo
 	local data = {
-		repo = repo,
+		name = env.project.name,
 		decide = env.run.decide == true,
 		focus = params.rule,
 		editor = store.get("editor"),
@@ -343,7 +342,7 @@ local function rules_page(params, _, env)
 	if constitution then
 		data.constitution = constitution
 	else
-		data.error = rules.errors.invalid(repo, why)
+		data.error = rules.errors.invalid(env.project.name, why)
 	end
 	local runs = {}
 	for _, entry in ipairs(store.list("run/")) do
@@ -356,13 +355,13 @@ local function rules_page(params, _, env)
 	return page.tree(data)
 end
 
--- Changes the repository's constitution with `edit`, which checks what
+-- Changes the project's constitution with `edit`, which checks what
 -- it changes, and saves it; `failed` says what could not be done.
 local function edit(env, failed, change)
 	local err = store.transact(function(tx)
 		local constitution, why = rules.from_stored(tx.get("constitution"))
 		if constitution == nil then
-			return failed .. ": " .. rules.errors.invalid(env.run.repo or "", why)
+			return failed .. ": " .. rules.errors.invalid(env.project.name, why)
 		end
 		local ok, refused = change(constitution)
 		if ok == nil then
@@ -572,7 +571,7 @@ return heiko.plugin({
 		local state = checks.state(model)
 		state.holds = 0
 		state.live = true
-		state.repo = env.run.repo
+		state.project = env.run.project
 		if state.title == nil then
 			local raw_input = heiko.values.opt(plan.input)
 			state.title = heiko.text.prefix(string.match(type(raw_input) == "string" and raw_input or "", "^[^\n]*"), TITLE_CHARS)
@@ -585,7 +584,7 @@ return heiko.plugin({
 		state = checks.state(model)
 		if constitution == nil then
 			state.starting = checks.starting(true, nil)
-			return heiko.fail(rules.errors.invalid(env.run.repo or "", why))
+			return heiko.fail(rules.errors.invalid(env.project.name, why))
 		end
 		state.starting = checks.starting(true, #constitution.rules)
 		return nil
@@ -673,13 +672,13 @@ return heiko.plugin({
 		end
 		local calls = {}
 		for id, call in pairs(state.calls or {}) do
-			calls[id] = call_tree(call, state.repo)
+			calls[id] = call_tree(call, state.project)
 		end
 		local messages = {}
 		for text in pairs(state.said or {}) do
 			messages[text] = ui.stack({})
 		end
-		local shown = { stats = state.stats or checks.stats(), starting = state.starting, live = state.live, repo = state.repo }
+		local shown = { stats = state.stats or checks.stats(), starting = state.starting, live = state.live, project = state.project }
 		local status, tone = checks.status(shown)
 		return {
 			notes = notes,
@@ -692,9 +691,9 @@ return heiko.plugin({
 
 	actions = actions,
 	pages = { rules = rules_page },
-	repo_nav = { label = "Constitution", page = "rules", icon = "blocked" },
+	project_nav = { label = "Constitution", page = "rules", icon = "blocked" },
 	-- The sidebar's entry: how many rules, and what waits for a person.
-	repo_data = function()
+	project_data = function()
 		local constitution = constitution_of()
 		local count = constitution and #constitution.rules or 0
 		local waiting = #store.list("review/")

@@ -163,6 +163,7 @@ impl GitHub {
         }
         session.commit().await.map_err(anyhow::Error::msg)?;
         let context = Context {
+            project: serde_json::Value::Null,
             run: json!({ "kind": "app" }),
             now: json!({}),
             settings: self.active.settings.clone(),

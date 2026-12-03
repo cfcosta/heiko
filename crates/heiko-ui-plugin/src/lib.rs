@@ -13,7 +13,7 @@
 //! - **On the host**, a plugin keeps its own state ([`HostHalf::Host`]),
 //!   builds its agent plugin for each run ([`HostHalf::agent_plugins`]),
 //!   describes itself ([`HostHalf::catalog`]), sends the interface its
-//!   data ([`HostHalf::data`], [`HostHalf::repo_data`]), carries out
+//!   data ([`HostHalf::data`], [`HostHalf::project_data`]), carries out
 //!   what its UI asks ([`HostHalf::act`]), starts again the jobs a
 //!   restart cut off ([`HostHalf::resume`]), and hears when first-run
 //!   setup ends ([`HostHalf::setup_finished`]). Outside any run it may ask
@@ -52,6 +52,8 @@ pub mod slots;
 pub mod step;
 pub mod store;
 pub mod sub_agent_policy;
+#[cfg(test)]
+mod project_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod title;
@@ -82,6 +84,8 @@ pub use host::{
     Prompt,
     Push,
     RepoCtx,
+    ProjectCtx,
+    ProjectId,
     RepoId,
     RepoLauncher,
     ResourceSource,
@@ -405,7 +409,7 @@ pub struct PluginInfo {
 pub trait UiPlugin: Sized + Send + Sync + 'static {
     /// What the plugin knows of one run, folded from what it publishes.
     type State: Fold;
-    /// What it knows across repositories, from the host.
+    /// What it knows across projects, from the host.
     type Data: Serialize
         + DeserializeOwned
         + Default
@@ -413,8 +417,8 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
         + Send
         + Sync
         + 'static;
-    /// What it knows of one repository, from the host.
-    type RepoData: Serialize
+    /// What it knows of one project, from the host.
+    type ProjectData: Serialize
         + DeserializeOwned
         + Default
         + Clone
@@ -614,12 +618,13 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(Default::default())
     }
 
-    fn repo_data(
+    /// What the plugin knows of `project`, across its repositories.
+    fn project_data(
         &self,
         _host: &Self::Host,
-        _repo: &RepoCtx,
+        _project: &ProjectCtx,
         _cx: &HostCx,
-    ) -> impl Future<Output = <Self::Plugin as UiPlugin>::RepoData> + Send {
+    ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send {
         std::future::ready(Default::default())
     }
 

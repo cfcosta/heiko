@@ -36,7 +36,8 @@ fn an_ask_draws_its_buttons_while_it_waits() {
     let at = |live: bool| AtCard {
         run: RunInfo {
             id: RunId("r1".into()),
-            repo: "home".into(),
+            project: "home".into(),
+            repos: vec![heiko_ui_plugin::RepoId("home".into())],
             live,
             title: String::new(),
             answer: None,
@@ -426,9 +427,9 @@ fn active_plugins_with_nav_are_in_the_sidebar() {
     assert_eq!(entries[0].to, entry_link("deploys"));
 }
 
-/// An active plugin's `home`, of what it keeps of a repository, is
+/// An active plugin's `home`, of what it keeps of a project, is
 /// its list on Home: each row writes in the composer or carries out
-/// the plugin's action in the repository. A list with no rows, and a
+/// the plugin's action in the project. A list with no rows, and a
 /// plugin that is not active, give none.
 #[test]
 fn what_a_plugin_keeps_as_home_is_its_list_there() {
@@ -463,7 +464,7 @@ fn what_a_plugin_keeps_as_home_is_its_list_there() {
             { "id": "td-3", "title": "Does nothing", "detail": "P2" },
         ],
     });
-    let kept = crate::RepoValues(
+    let kept = crate::ProjectValues(
         [
             ("todo".to_owned(), json!({ "home": home })),
             ("empty".to_owned(), json!({ "home": { "rows": [] } })),
@@ -489,7 +490,7 @@ fn what_a_plugin_keeps_as_home_is_its_list_there() {
                     title: "Jitter".into(),
                     detail: "P2".into(),
                     action: HomeAction::Act {
-                        action: "luau-repo/todo/start".into(),
+                        action: "luau-project/todo/start".into(),
                         args: json!({ "issue": "td-2" }),
                     },
                 },
@@ -500,7 +501,7 @@ fn what_a_plugin_keeps_as_home_is_its_list_there() {
 }
 
 /// The composer's suggestion is the first active plugin's `composer`
-/// of the repository with both its texts; a plugin that is not
+/// of the project with both its texts; a plugin that is not
 /// active, or gives an empty text, gives none (ADR 0063).
 #[test]
 fn the_composer_hint_is_the_first_active_plugins_composer() {
@@ -526,7 +527,7 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
         ..Overview::default()
     };
     let composer = |placeholder: &str, prompt: &str| json!({ "composer": { "placeholder": placeholder, "prompt": prompt } });
-    let kept = crate::RepoValues(
+    let kept = crate::ProjectValues(
         [
             ("failing".to_owned(), composer("Not this", "No")),
             ("blank".to_owned(), composer("  ", "Nothing to show")),
@@ -779,10 +780,11 @@ fn a_views_calls_mark_their_cards() {
 }
 
 /// A link in a run's view to one of the plugin's own pages that
-/// names a repository opens that page of the repository; one that
-/// names none, or another plugin's page, stays as it is.
+/// names a project, by its id as the param `project`, opens that page
+/// of the project; one that names none, or another plugin's page, stays
+/// as it is.
 #[test]
-fn a_views_link_to_its_page_of_a_repository_opens_it() {
+fn a_views_link_to_its_page_of_a_project_opens_it() {
     let link = |params: Value, plugin: Value| {
         json!({ "piece": "link", "label": "Review", "to": {
             "plugin": plugin, "page": "rules", "params": params,
@@ -793,28 +795,30 @@ fn a_views_link_to_its_page_of_a_repository_opens_it() {
         other => panic!("not a link: {other:?}"),
     };
     let opened = to(link(
-        json!({ "repo": "docbert", "rule": "R2" }),
+        json!({ "project": "p-docbert", "rule": "R2" }),
         Value::Null,
     ));
     assert_eq!(
         opened,
-        repo_page_link("rules-plugin", "rules", "docbert").param("rule", "R2")
+        project_page_link("rules-plugin", "rules", "p-docbert")
+            .param("rule", "R2")
     );
-    // One that names no repository opens its page of the app (ADR
-    // 0050, gap L).
+    // One that names no project opens its page of the app (ADR 0050,
+    // gap L).
     assert_eq!(
         to(link(json!({ "note": "a" }), Value::Null)),
         app_page_link("rules-plugin", "rules").param("note", "a")
     );
     assert_eq!(
-        to(link(json!({ "repo": "docbert" }), json!("heiko-decide"))).plugin,
+        to(link(json!({ "project": "p-docbert" }), json!("heiko-decide")))
+            .plugin,
         Some("heiko-decide".into())
     );
 }
 
 /// A plugin's pages of the app (ADR 0050, gap L): its sidebar entry
-/// opens the one `nav.page` names; its entry in a repository's menu
-/// opens its page of that repository, and what `app` keeps as `menu`
+/// opens the one `nav.page` names; its entry in a project's menu
+/// opens its page of that project, and what `app` keeps as `menu`
 /// follows it, as a tree of the app's; its setup step is drawn again
 /// of the repositories picked; a map's nodes open its pages.
 #[test]
@@ -842,7 +846,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
                     icon: "memory".into(),
                     page: Some("notes".into()),
                 }),
-                repo_menu: Some(crate::RepoNav {
+                project_menu: Some(crate::ProjectNav {
                     label: "Memory".into(),
                     page: "notes".into(),
                     icon: "memory".into(),
@@ -860,7 +864,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     };
     let nav: Vec<NavEntry> = nav_entries(&overview).collect();
     assert_eq!(nav[0].to, app_page_link("heiko-memory", "notes"));
-    let menu: Vec<Node> = repo_menu(&overview, "shop").collect();
+    let menu: Vec<Node> = project_menu(&overview, "shop").collect();
     assert_eq!(menu.len(), 2);
     let opens = |node: &Node| -> Vec<Link> {
         let mut found = Vec::new();
@@ -874,7 +878,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     };
     assert_eq!(
         opens(&menu[0]),
-        [repo_page_link("heiko-memory", "notes", "shop")]
+        [project_page_link("heiko-memory", "notes", "shop")]
     );
     match &menu[1] {
         Node::Button { action, .. } => {
@@ -1186,7 +1190,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
     let bare = Declaration::default();
     assert!(kernel_action(
         "heiko.start",
-        &json!({ "repo": "r", "text": "hi" }),
+        &json!({ "project": "p", "text": "hi" }),
         None,
         Some((&bare, false)),
         &handle
@@ -1325,6 +1329,9 @@ fn built_in_override_and_disable_ui_actions() {
 
 /// Pin (ADR 0071): `ui.ago`, `app.repo_kind`, `app.kind_rows`, `app.waiting`,
 /// and app-backed `app.run_status` project cleanly through `heiko-luau-plugins`.
+/// `app.kind_rows` and `app.run_status` are keyed by a project's id (ADR
+/// 0075): each of heiko's own repositories of a kind is a project of one,
+/// and its name keys nothing.
 #[test]
 fn adr_0071_app_points_and_ago_node_project_cleanly() {
     let ago = embed(
@@ -1361,7 +1368,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                         "place": "section",
                     },
                     "kind_rows": {
-                        "triage": {
+                        "p-triage": {
                             "end": { "piece": "due", "id": "next", "at": 900_000 },
                             "line": { "piece": "ago", "id": "last", "at": 500_000 },
                         }
@@ -1375,7 +1382,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                         }]
                     },
                     "run_status": {
-                        "triage": { "name": "agents", "state": "waiting", "tone": "good" }
+                        "p-triage": { "name": "agents", "state": "waiting", "tone": "good" }
                     }
                 }),
                 ..crate::AppView::default()
@@ -1391,14 +1398,14 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert!(kinds[0].new.is_some());
 
     assert_eq!(
-        chrome::app_kind_row(&overview, "triage", "end"),
+        chrome::app_kind_row(&overview, "p-triage", "end"),
         Some(Node::Due {
             id: "demo-agents/next".into(),
             at: 900_000,
         })
     );
     assert_eq!(
-        chrome::app_kind_row(&overview, "triage", "line"),
+        chrome::app_kind_row(&overview, "p-triage", "line"),
         Some(Node::Ago {
             id: "demo-agents/last".into(),
             at: 500_000,
@@ -1408,10 +1415,345 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert_eq!(waiting.groups.len(), 1);
     assert_eq!(waiting.groups[0].items[0].id, "q1");
 
+    // The repository's name is no key.
+    assert_eq!(chrome::app_kind_row(&overview, "triage", "end"), None);
+    assert_eq!(chrome::app_run_status(&overview, "triage").count(), 0);
     let statuses: Vec<_> =
-        chrome::app_run_status(&overview, "triage").collect();
+        chrome::app_run_status(&overview, "p-triage").collect();
     assert_eq!(statuses.len(), 1);
     assert_eq!(statuses[0].name, "agents");
     assert_eq!(statuses[0].state, "waiting");
     assert_eq!(statuses[0].tone, heiko_ui_data::theme::Tone::Good);
+}
+
+/// ADR 0075, the page param: the project a plugin's page shows is named
+/// by `PROJECT_PARAM`, `project`, whose value is the project's id. The
+/// old `repo` param names no project: a link carrying it opens the page
+/// of the app, with `repo` as any other param of the page.
+#[test]
+fn the_page_param_naming_a_project_is_project() {
+    assert_eq!(PROJECT_PARAM, "project");
+    let link = project_page_link("todo", "board", "p-1");
+    assert_eq!(link.params.get("project").map(String::as_str), Some("p-1"));
+    assert!(!link.params.contains_key("repo"));
+    let piece = json!({ "piece": "link", "label": "Board", "to": {
+        "plugin": null, "page": "board", "params": { "repo": "docbert" },
+    } });
+    match embed(&piece, "todo") {
+        Node::Link { to, .. } => assert_eq!(
+            to,
+            app_page_link("todo", "board").param("repo", "docbert")
+        ),
+        other => panic!("not a link: {other:?}"),
+    }
+    // A page of a project qualifies its plugin's own links with it.
+    let own = json!({ "piece": "link", "label": "Board", "to": {
+        "plugin": null, "page": "board", "params": {},
+    } });
+    match embed_project(&own, "todo", "p-1") {
+        Node::Link { to, .. } => {
+            assert_eq!(to, project_page_link("todo", "board", "p-1"));
+        }
+        other => panic!("not a link: {other:?}"),
+    }
+}
+
+/// ADR 0075, `heiko.start`: `{ project, repo?, text }` starts a run in
+/// the project with that id, in its repository named `repo`, or in its
+/// first when it names none. `heiko.open` opens a page of the project
+/// `project` names.
+#[test]
+fn heiko_start_and_open_take_a_project() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use heiko_ui_plugin::Request;
+    let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let sink = asked.clone();
+    let handle = Handle::new(
+        NAME,
+        Rc::new(move |_, request| sink.borrow_mut().push(request)),
+    );
+    let mut decl = Declaration::default();
+    decl.uses.chats = true;
+    let caps = Some((&decl, false));
+    assert!(kernel_action(
+        "heiko.start",
+        &json!({ "project": "p-1", "text": "go" }),
+        None,
+        caps,
+        &handle
+    ));
+    assert!(kernel_action(
+        "heiko.start",
+        &json!({ "project": "p-1", "repo": "docs", "text": "write" }),
+        None,
+        caps,
+        &handle
+    ));
+    assert!(open_own(
+        "todo",
+        "heiko.open",
+        &json!({ "page": "board", "project": "p-1", "params": { "id": 7 } }),
+        &handle
+    ));
+    // The old `repo` names no project: the page of the app.
+    assert!(open_own(
+        "todo",
+        "heiko.open",
+        &json!({ "page": "board", "repo": "docbert" }),
+        &handle
+    ));
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [
+            Request::Start {
+                project: "p-1".into(),
+                repo: None,
+                text: "go".into(),
+            },
+            Request::Start {
+                project: "p-1".into(),
+                repo: Some("docs".into()),
+                text: "write".into(),
+            },
+            Request::Navigate(
+                project_page_link("todo", "board", "p-1")
+                    .param("id", "7")
+                    .from(NAME)
+            ),
+            Request::Navigate(app_page_link("todo", "board").from(NAME)),
+        ]
+    );
+}
+
+/// ADR 0075, `ui.image`: an image's bytes are fetched by the project it
+/// was kept in, `fetch.project`, as `Act::Blob { project }`; and what a
+/// page of a project and a run's action ask the host name the project by
+/// id, as `project`, never a repository's name.
+#[test]
+fn an_image_and_the_acts_name_the_project() {
+    let piece = json!({
+        "piece": "image", "key": "b1", "mime": "image/png",
+        "fetch": { "blob": { "id": "b1" }, "project": "p-1" },
+        "height": 4.0,
+    });
+    match embed(&piece, "shots") {
+        Node::Image { fetch, .. } => assert_eq!(
+            fetch,
+            json!({
+                "act": "blob", "plugin": "shots", "project": "p-1",
+                "blob": { "id": "b1" },
+            })
+        ),
+        other => panic!("not an image: {other:?}"),
+    }
+    assert_eq!(
+        json!(Act::ProjectAction {
+            plugin: "todo".into(),
+            project: "p-1".into(),
+            action: "add".into(),
+            args: json!({}),
+        }),
+        json!({
+            "act": "project_action", "plugin": "todo", "project": "p-1",
+            "action": "add", "args": {},
+        })
+    );
+    let run = RunInfo {
+        id: RunId("r1".into()),
+        project: "p-1".into(),
+        repos: vec![
+            heiko_ui_plugin::RepoId("home".into()),
+            heiko_ui_plugin::RepoId("docs".into()),
+        ],
+        live: false,
+        title: String::new(),
+        answer: None,
+        context: 0,
+        window: None,
+    };
+    let at = super::actions::RunAt::of(&run);
+    assert_eq!(at.project.as_deref(), Some("p-1"));
+    assert_eq!(at.repos, ["home", "docs"]);
+    // An action of a run carries where it works: the old `repo` is no
+    // field of it.
+    let old: Result<Act, _> = serde_json::from_value(json!({
+        "act": "project_action", "plugin": "todo", "repo": "docbert",
+        "action": "add", "args": {},
+    }));
+    assert!(old.is_err(), "`repo` names no project: {old:?}");
+}
+
+/// ADR 0075, a declaration's field names: a package's declaration says
+/// `project_nav`, `project_menu` and `hooks.project_data`; the old
+/// `repo_nav`, `repo_menu` and `repo_data` are no fields of it, so one
+/// that says them has none of the three, as with any unknown name.
+#[test]
+fn a_declaration_names_its_project_entries() {
+    let declared: Declaration = serde_json::from_value(json!({
+        "name": "todo",
+        "pages": ["board"],
+        "project_nav": { "label": "Todo", "page": "board", "icon": "list" },
+        "project_menu": { "label": "Todo", "page": "board" },
+        "hooks": { "project_data": true },
+    }))
+    .unwrap();
+    assert_eq!(
+        declared.project_nav,
+        Some(crate::ProjectNav {
+            label: "Todo".into(),
+            page: "board".into(),
+            icon: "list".into(),
+        })
+    );
+    assert!(declared.project_menu.is_some());
+    assert!(declared.hooks.project_data);
+    let again = json!(declared);
+    assert!(again.get("project_nav").is_some());
+    assert!(again.get("repo_nav").is_none());
+
+    let old: Declaration = serde_json::from_value(json!({
+        "name": "todo",
+        "pages": ["board"],
+        "repo_nav": { "label": "Todo", "page": "board" },
+        "repo_menu": { "label": "Todo", "page": "board" },
+        "hooks": { "repo_data": true },
+    }))
+    .unwrap();
+    assert_eq!(old.project_nav, None);
+    assert_eq!(old.project_menu, None);
+    assert!(!old.hooks.project_data);
+
+    // Its entry under a project opens its page of that project, by id.
+    let overview = Overview {
+        plugins: vec![Entry {
+            name: "todo".into(),
+            description: String::new(),
+            version: String::new(),
+            standing: Standing::Active,
+            declaration: Some(declared),
+            tests: Vec::new(),
+            keeps_earlier: false,
+            built_in: false,
+            overrides_built_in: false,
+            app: None,
+        }],
+        ..Overview::default()
+    };
+    let entries: Vec<NavEntry> =
+        project_nav_entries(&overview, None, "p-1").collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].to, project_page_link("todo", "board", "p-1"));
+}
+
+/// ADR 0075, the plugins repository's own project and a setting's
+/// scope: a project's id says neither its name nor which project the
+/// plugins repository is, so the host says both (`Overview::projects`,
+/// `Overview::own_project`). "Applies to" names each project by its
+/// name and scopes by its id, without the plugins repository's own;
+/// the chats writing plugins are the runs of that project; and
+/// `/plugin` starts a chat in it, by id.
+#[test]
+fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
+    use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+    use heiko_ui_plugin::{PluginValue, Request, ViewCx};
+    let overview = |own: Option<&str>| Overview {
+        projects: vec![
+            crate::ProjectName {
+                id: "p-1".into(),
+                name: "Acme".into(),
+            },
+            crate::ProjectName {
+                id: "p-own".into(),
+                name: crate::REPO.into(),
+            },
+        ],
+        own_project: own.map(str::to_owned),
+        ..Overview::default()
+    };
+    let kept = heiko_ui_plugin::testing::ProjectValues::new(&BTreeMap::from([
+        ("p-1".to_owned(), crate::ProjectValues::default()),
+        ("p-own".to_owned(), crate::ProjectValues::default()),
+    ]));
+    let projects = kept.refs();
+    let run = |id: &str, project: &str| RunInfo {
+        id: RunId(id.into()),
+        project: project.into(),
+        repos: Vec::new(),
+        live: false,
+        title: format!("chat {id}"),
+        answer: None,
+        context: 0,
+        window: None,
+    };
+    let runs = || {
+        vec![
+            (run("r1", "p-1"), PluginValue::typed(State::default())),
+            (run("r2", "p-own"), PluginValue::typed(State::default())),
+        ]
+    };
+    let cards = |_: &RunId| Vec::new();
+    let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let settings = crate::LuauSettings::default();
+    let params = BTreeMap::new();
+    let plugin = LuauPluginsUi;
+    let data = overview(Some("p-own"));
+    let view_of = |data| {
+        let sink = asked.clone();
+        ViewCx::new(
+            &plugin,
+            None,
+            data,
+            &settings,
+            &projects,
+            None,
+            &params,
+            false,
+            1200.0,
+            Handle::new(
+                NAME,
+                Rc::new(move |_, request| sink.borrow_mut().push(request)),
+            ),
+            &runs,
+            &cards,
+        )
+    };
+    let mut view = view_of(&data);
+    let row = serde_json::to_value(pages::scopes("todo", &view)).unwrap();
+    let text = row.to_string();
+    assert!(text.contains(r#""label":"Acme""#), "{text}");
+    assert!(text.contains(r#""scope":"p-1""#), "{text}");
+    assert!(!text.contains("p-own"), "its own project is no scope: {text}");
+    assert!(!text.contains(crate::REPO), "{text}");
+    let listed = serde_json::to_value(pages::chats(&view)).unwrap().to_string();
+    assert!(listed.contains("chat r2"), "{listed}");
+    assert!(!listed.contains("chat r1"), "{listed}");
+    pages::start_plugin_chat("a todo list", &mut view);
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [Request::Start {
+            project: "p-own".into(),
+            repo: None,
+            text: format!("/{} a todo list", crate::SKILL),
+        }]
+    );
+    // Before the host lists the plugins repository, there is no project
+    // to start in: its name is no id.
+    asked.borrow_mut().clear();
+    let unlisted = overview(None);
+    let mut view = view_of(&unlisted);
+    pages::start_plugin_chat("a todo list", &mut view);
+    assert!(
+        matches!(asked.borrow().as_slice(), [Request::Note(_)]),
+        "{:?}",
+        asked.borrow()
+    );
+    assert!(
+        !serde_json::to_value(pages::chats(&view))
+            .unwrap()
+            .to_string()
+            .contains("chat r"),
+        "no run is the plugins repository's by name"
+    );
 }

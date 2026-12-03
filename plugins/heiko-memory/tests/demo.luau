@@ -1,11 +1,13 @@
 -- What heiko's demo shows of memory (crates/heiko-demo), drawn by the plugin
 -- here and kept as the fixture `demo`: the notes heiko-agent, docbert and
--- homelab.nix's runs kept, each repository's page and data, a note open,
--- the review page while an import reads chats, docbert's banner, the
+-- homelab.nix's runs kept, each project's page and data, by its id, a
+-- note open, the review page while an import reads chats, docbert's
+-- banner, the
 -- Memories step of first-run setup, the settings pane, and what the demo
 -- run recalled and saved. The imports are synthetic: no one's real notes.
 local heiko = require("heiko")
 local t = heiko.test
+local memory = require("memory")
 local note = require("note")
 local ui_notes = require("ui_notes")
 local ui_import = require("ui_import")
@@ -375,14 +377,33 @@ local function imports()
 	}
 end
 
--- A repository's notes as a scope's store lists them.
-local function book_of(repo)
-	local notes = NOTES[repo]
-	return ui_notes.notebook({
-		list = function()
-			return notes
-		end,
-	}, NOW)
+-- The demo's projects, by id, each with its repositories, the first
+-- its home: `NOTES` are by repository.
+local PROJECTS = {
+	["heiko-agent"] = { "heiko-agent", "heiko-plugins" },
+	docbert = { "docbert" },
+	homelab = { "homelab.nix" },
+}
+
+-- A project's notes, those of all its repositories, as its page lists
+-- them.
+local function book_of(project)
+	local repositories = {}
+	for at, name in ipairs(PROJECTS[project]) do
+		local notes = NOTES[name] or {}
+		table.insert(repositories, {
+			name = name,
+			prefix = at == 1 and "" or memory.qualifier(name),
+			scope = {
+				notes = {
+					list = function()
+						return notes
+					end,
+				},
+			},
+		})
+	end
+	return ui_notes.project_book(repositories, NOW)
 end
 
 -- The plan's models as the demo has them, newest of each family first.
@@ -426,20 +447,22 @@ local SAVED = {
 t.fixture("demo", function()
 	local all = imports()
 	local button = ui_import.import_button(all)
-	local pages, repo_data = {}, {}
-	for repo in pairs(NOTES) do
-		local book = book_of(repo)
-		local top = {}
-		local banner = ui_import.banner(repo, all)
-		if banner then
-			table.insert(top, banner)
+	local pages, project_data = {}, {}
+	for project, repositories in pairs(PROJECTS) do
+		local book = book_of(project)
+		local top, banners = {}, {}
+		for _, name in ipairs(repositories) do
+			if all.banners[name] then
+				table.insert(top, ui_import.banner(name, all))
+				table.insert(banners, { repository = name, banner = all.banners[name] })
+			end
 		end
-		pages[repo] = ui_notes.page(book, {}, top, button)
-		repo_data[repo] = {
+		pages[project] = ui_notes.page(book, {}, top, button)
+		project_data[project] = {
 			nav = { detail = #book .. " notes" },
 			notes = #book,
 			edited = book[1] and book[1].edited or nil,
-			banner = all.banners[repo],
+			banners = #banners > 0 and banners or nil,
 		}
 	end
 	pages["heiko-agent/rotation-must-drain-lanes-first"] =
@@ -465,7 +488,7 @@ t.fixture("demo", function()
 	}
 	local run = function(log)
 		local state = { notes = #NOTES["heiko-agent"], log = log }
-		return { state = state, view = t.run({ repo = "heiko-agent", state = state }):view() }
+		return { state = state, view = t.run({ project = "heiko-agent", run_repos = { { name = "heiko-agent" } }, state = state }):view() }
 	end
 	local settings = t.run({ models = MODELS }):settings_view({
 		family = "luna",
@@ -475,7 +498,7 @@ t.fixture("demo", function()
 	})
 	return {
 		pages = pages,
-		repo_data = repo_data,
+		project_data = project_data,
 		app = app,
 		setup = ui_import.setup(all, picked, ui_import.choice(nil)),
 		settings = settings,
@@ -512,7 +535,7 @@ end)
 -- The demo run's marks say what it recalled and saved.
 t.case("the demo run's view notes the recall, then the two notes saved", function()
 	local state = { notes = 8, log = { RECALLED, SAVED } }
-	local view = t.run({ repo = "heiko-agent", state = state }):view()
+	local view = t.run({ project = "heiko-agent", run_repos = { { name = "heiko-agent" } }, state = state }):view()
 	t.equal(view.status.text, "8 notes")
 	t.equal(view.notes.m0 ~= nil, true, "the recall")
 	t.equal(view.notes.m1 ~= nil, true, "the save")

@@ -24,7 +24,7 @@ use std::{
 
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs_host::{Identity, ProjectRepo, Vcs, VcsPlugin};
+use heiko_vcs_host::{Identity, CheckoutRepo, Vcs, VcsPlugin};
 use jj_lib::lock::FileLock;
 use serde_json::json;
 
@@ -63,17 +63,17 @@ fn wait_blocked(pid: u32, path: &Path) {
     }
 }
 
-/// A project, made by heiko, whose main workspace has a Git store beside
+/// A checkout, made by heiko, whose main workspace has a Git store beside
 /// it, as jj-cli looks for one before it takes the lock.
-fn project(home: &Path) -> ProjectRepo {
-    let project = ProjectRepo::init(
+fn checkout(home: &Path) -> CheckoutRepo {
+    let checkout = CheckoutRepo::init(
         home.join("p"),
         Identity::default(),
         &[("a.txt".into(), "one\n".into())],
     )
     .unwrap();
-    assert!(project.main_dir().to_owned().join(".git").is_dir());
-    project
+    assert!(checkout.main_dir().to_owned().join(".git").is_dir());
+    checkout
 }
 
 /// While something holds jj-cli's lock, as a `jj` command does, heiko's
@@ -81,17 +81,17 @@ fn project(home: &Path) -> ProjectRepo {
 #[test]
 fn heiko_waits_while_the_jj_cli_holds_its_git_lock() {
     let home = tempfile::tempdir().unwrap();
-    let project = project(home.path());
-    let main = project.main_dir().to_owned();
+    let checkout = checkout(home.path());
+    let main = checkout.main_dir().to_owned();
     let mut log = ops::OpLog::open(&main.join(".jj/repo"));
     log.new_ops();
     let before = log.head();
 
     let held = FileLock::lock(git_lock(&main)).unwrap();
-    let trunk = project.trunk().unwrap();
+    let trunk = checkout.trunk().unwrap();
     let adding = {
-        let project = project.clone();
-        std::thread::spawn(move || project.add_workspace("r", &trunk).map(drop))
+        let checkout = checkout.clone();
+        std::thread::spawn(move || checkout.add_workspace("r", &trunk).map(drop))
     };
     wait_blocked(std::process::id(), &git_lock(&main));
     assert_eq!(log.head().id(), before.id(), "heiko wrote under jj's lock");
@@ -116,11 +116,11 @@ fn the_jj_cli_waits_while_heiko_holds_its_git_lock() {
     };
     let home = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(home.path()).unwrap();
-    let project = project(&home);
-    let main = project.main_dir().to_owned();
-    let trunk = project.trunk().unwrap();
-    let run = project.workspace_dir("r");
-    project.add_workspace("r", &trunk).unwrap();
+    let checkout = checkout(&home);
+    let main = checkout.main_dir().to_owned();
+    let trunk = checkout.trunk().unwrap();
+    let run = checkout.workspace_dir("r");
+    checkout.add_workspace("r", &trunk).unwrap();
     std::fs::write(run.join("b.txt"), "two\n").unwrap();
 
     // The run's working copy, locked as jj-lib locks it: heiko's snapshot

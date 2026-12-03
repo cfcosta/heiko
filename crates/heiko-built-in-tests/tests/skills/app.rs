@@ -27,6 +27,7 @@ fn the_host_draws_its_commands_page_and_folders() {
     };
     let context = Context {
         run: json!({ "kind": "app" }),
+        project: serde_json::Value::Null,
         now: json!({}),
         settings: json!({}),
         state: json!({}),

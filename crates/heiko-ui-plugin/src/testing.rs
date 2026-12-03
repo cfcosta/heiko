@@ -94,20 +94,37 @@ impl RunCx for FakeRun {
     }
 }
 
-/// A run of `kind` in the repository `repo` at `/tmp/repo`, on
-/// `gpt-5.5`, with no services.
+/// The repository `name` at `/tmp/<name>`, in the project `project`.
+pub fn repo_ctx(project: &str, name: &str) -> RepoCtx {
+    RepoCtx {
+        id: crate::RepoId(name.into()),
+        project: crate::ProjectId(project.into()),
+        remote: None,
+        folder: None,
+        name: name.into(),
+        checkout: format!("/tmp/{name}").into(),
+        dir: format!("/tmp/heiko/{name}").into(),
+        workspaces: format!("/tmp/heiko/{name}").into(),
+    }
+}
+
+/// The project `id`, named the same, of the repositories `repos`.
+pub fn project_ctx(id: &str, repos: &[&str]) -> crate::ProjectCtx {
+    crate::ProjectCtx {
+        id: crate::ProjectId(id.into()),
+        name: id.into(),
+        repos: repos.iter().map(|name| repo_ctx(id, name)).collect(),
+    }
+}
+
+/// A run of `kind` in the repository `repo` at `/tmp/repo`, the one
+/// repository of the project `repo`, on `gpt-5.5`, with no services.
 pub fn run_ctx(kind: RunKind) -> RunCtx {
+    let project = project_ctx("repo", &["repo"]);
     RunCtx {
         kind,
-        repo: RepoCtx {
-            id: crate::RepoId("repo".into()),
-            remote: None,
-            folder: None,
-            name: "repo".into(),
-            checkout: "/tmp/repo".into(),
-            dir: "/tmp/heiko/repo".into(),
-            workspaces: "/tmp/heiko/repo".into(),
-        },
+        repos: project.repos.clone(),
+        project,
         model: "gpt-5.5".into(),
         effort: None,
         services: Services::default(),
@@ -133,12 +150,12 @@ pub fn fold<P: UiPlugin>(
     *state = value.get::<P::State>().clone();
 }
 
-/// Each repository's data as the interface holds it, for a
+/// Each project's data as the interface holds it, by id, for a
 /// [`crate::ViewCx`] made by hand: build it once, then pass
-/// [`RepoValues::refs`].
-pub struct RepoValues(BTreeMap<String, PluginValue>);
+/// [`ProjectValues::refs`].
+pub struct ProjectValues(BTreeMap<String, PluginValue>);
 
-impl RepoValues {
+impl ProjectValues {
     pub fn new<T>(repos: &BTreeMap<String, T>) -> Self
     where
         T: serde::Serialize + Clone + Send + Sync + 'static,

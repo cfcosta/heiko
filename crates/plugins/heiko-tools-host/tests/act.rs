@@ -64,7 +64,8 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
                     &[Entry::Plugin {
                         plugin: HOST_RECORD.into(),
                         body: json!(HostRecord {
-                            repo: "repo".into(),
+                            project: heiko_ui_plugin::ProjectId("project".into()),
+                            repos: vec![heiko_ui_plugin::RepoId("repo".into())],
                             ..HostRecord::default()
                         })
                         .to_string(),
@@ -83,15 +84,16 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
         runtime.handle().clone(),
         Services::default(),
         dir.path().into(),
-        vec![RepoCtx {
+        vec![heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
+            project: heiko_ui_plugin::ProjectId("project".into()),
             remote: None,
             folder: None,
             name: "repo".into(),
             checkout: project.clone(),
             workspaces: project.clone(),
             dir: project,
-        }],
+        })],
         Arc::new(|_| {}),
     );
     let tools = cx.runtime.block_on(Tools::new(&cx)).unwrap();

@@ -90,6 +90,20 @@ impl HostHalf for AgentsHost {
         host.overview().await
     }
 
+    /// The agent `project` is, when its one repository is an agent's.
+    async fn project_data(
+        &self,
+        host: &Agents,
+        project: &heiko_ui_plugin::ProjectCtx,
+        _cx: &HostCx,
+    ) -> heiko_agents::OfProject {
+        let agent = match project.repos.as_slice() {
+            [repo] => host.agent_at(&repo.checkout),
+            _ => None,
+        };
+        heiko_agents::OfProject { agent }
+    }
+
     async fn resume(&self, host: &Agents, cx: &HostCx) {
         host.bind(cx);
     }

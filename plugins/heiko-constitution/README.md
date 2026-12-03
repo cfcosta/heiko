@@ -1,6 +1,6 @@
 # heiko-constitution
 
-Checks a heiko run's tool calls and final answer against the repository's
+Checks a heiko run's tool calls and final answer against the project's
 rules, asking the decider how likely each rule is broken. A call past a rule's
 block mark is refused with the rule, so the model can fix it; one
 between its marks runs, flagged for a person; a final answer that
@@ -25,13 +25,13 @@ The Luau, under `src/`:
 | `plugin.luau`     | The plugin: `start`, `before_tool`, `before_stop`, its view, its page and actions |
 | `lib/rules.luau`  | Rules: targets, checking a rule, reading one back, editing, what a rule reads     |
 | `lib/checks.luau` | What the decider is asked, the records a check makes, their fold, the counts      |
-| `lib/page.luau`   | The repository's page: the editor's draft, Try it, and the page's tree            |
+| `lib/page.luau`   | The project's page: the editor's draft, Try it, and the page's tree               |
 | `tests/*.luau`    | Its tests: cases, properties and a state machine, against fake runs               |
 
 A rule applies to tool arguments (`edit.newText` is every `newText` in
 an `edit` call's arguments, however deep) or to the final answer
 (`final answer`). The rules, the review queue and what the checks did
-live in the plugin's store in each repository, and the page edits them.
+live in the plugin's store in each project, and the page edits them.
 
 ## How it fits
 

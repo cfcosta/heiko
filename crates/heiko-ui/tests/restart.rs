@@ -1,5 +1,5 @@
 //! What a host finishes as it starts, for what the last one left when
-//! it closed: a host over the same store, repository list and project
+//! it closed: a host over the same store, repository list and checkout
 //! stands for heiko started again.
 
 #![allow(
@@ -17,7 +17,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_remote::models::ModelChoice;
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -25,11 +25,11 @@ use crate::common::LuauSettings as _;
 const REPO: &str = "repo";
 const WAIT: Duration = Duration::from_secs(60);
 
-/// What outlives a host: its store, repository list and project.
+/// What outlives a host: its store, repository list and checkout.
 struct Disk {
     dir: tempfile::TempDir,
     _src: tempfile::TempDir,
-    project: Project,
+    checkout: Checkout,
 }
 
 impl Disk {
@@ -40,17 +40,17 @@ impl Disk {
         git(src.path(), &["add", "README.md"]);
         git(src.path(), &["commit", "--quiet", "-m", "first"]);
         let dir = tempfile::tempdir().unwrap();
-        let project = heiko_vcs_host::ProjectRepo::import(
+        let checkout = heiko_vcs_host::CheckoutRepo::import(
             src.path().to_str().unwrap(),
             dir.path().join("p"),
             Identity::default(),
         )
-        .map(Project::from)
+        .map(Checkout::from)
         .unwrap();
         Self {
             dir,
             _src: src,
-            project,
+            checkout,
         }
     }
 
@@ -70,7 +70,7 @@ impl Disk {
         let root = self.dir.path();
         // heiko lists only repositories from GitHub, as this one stands
         // for: so the list keeps its main chat across starts.
-        let list = root.join("repos.json");
+        let list = root.join("projects.json");
         if let Ok(text) = std::fs::read_to_string(&list) {
             let mut saved: serde_json::Value =
                 serde_json::from_str(&text).unwrap();
@@ -85,7 +85,7 @@ impl Disk {
             store: self.db(),
             repos: root.join("repos"),
             settings: root.join("models.json"),
-            repo_list: root.join("repos.json"),
+            project_list: root.join("projects.json"),
             home: Some(root.join("home")),
             services: Default::default(),
         };
@@ -102,7 +102,7 @@ impl Disk {
             host.with_repository(
                 REPO,
                 std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-                    self.project.clone(),
+                    self.checkout.clone(),
                     Identity::default(),
                 )),
             ),
@@ -169,7 +169,7 @@ fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
 /// was cut off after its record loses its workspace, head and commits,
 /// and a workspace no run owns goes. An open chat, finished but not
 /// landed, keeps its workspace and head, and goes on in them;
-/// the main chat's checkout stays.
+/// the main chat's clone stays.
 #[test]
 fn a_restart_sweeps_what_no_open_chat_owns() {
     let disk = Disk::new();
@@ -188,13 +188,13 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
             body: "{}".into(),
         },
     );
-    let trunk = disk.project.blocking().trunk().unwrap();
-    disk.project
+    let trunk = disk.checkout.blocking().trunk().unwrap();
+    disk.checkout
         .blocking()
         .add_workspace("stray-1", &trunk)
         .unwrap();
     let cut_head = disk
-        .project
+        .checkout
         .blocking()
         .head(&heiko_vcs_host::Head::Run(cut.clone()))
         .unwrap();
@@ -203,31 +203,31 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
     let llm = ScriptedModel::new().turn(|t| t.text("still here"));
     let (host, mut events) = disk.start(llm.clone());
     host.block_on(host.recover()).unwrap();
-    let project = &disk.project;
-    let workspaces = project.blocking().workspaces().unwrap();
+    let checkout = &disk.checkout;
+    let workspaces = checkout.blocking().workspaces().unwrap();
     let kept_name = kept_dir.file_name().unwrap().to_str().unwrap();
     assert_eq!(workspaces, [kept_name]);
     assert!(kept_dir.join("kept.txt").exists());
     assert!(!cut_dir.exists());
-    assert!(!project.workspace_dir("stray-1").exists());
-    assert!(project.main_dir().to_owned().exists());
+    assert!(!checkout.workspace_dir("stray-1").exists());
+    assert!(checkout.main_dir().to_owned().exists());
     assert_eq!(
-        project.blocking().run_heads().unwrap(),
+        checkout.blocking().run_heads().unwrap(),
         [heiko_vcs_host::heads::run_head_name(&kept)]
     );
-    assert_eq!(project.blocking().bookmarks("heiko/").unwrap().len(), 0);
+    assert_eq!(checkout.blocking().bookmarks("heiko/").unwrap().len(), 0);
     // The cut chat's commit is no longer on any stack: trunk's has not
     // got it, and sweeping again finds nothing.
-    let trunk = project.blocking().trunk().unwrap();
+    let trunk = checkout.blocking().trunk().unwrap();
     assert!(
-        project
+        checkout
             .blocking()
             .file_at(&trunk, "cut.txt")
             .unwrap()
             .is_none()
     );
     host.block_on(host.recover()).unwrap();
-    assert_eq!(project.blocking().workspaces().unwrap(), [kept_name]);
+    assert_eq!(checkout.blocking().workspaces().unwrap(), [kept_name]);
 
     // The open chat goes on where it was.
     host.block_on(host.resume(
@@ -325,12 +325,12 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
 type ChangeSeen = (String, bool, bool, Vec<String>);
 
 /// What a landing of a chat that wrote `a.txt` left, in terms that do
-/// not hang on ids, which differ from one project to the next.
+/// not hang on ids, which differ from one checkout to the next.
 #[derive(Debug, PartialEq)]
 struct Landed {
-    /// `a.txt` on trunk, and in the main chat's checkout.
+    /// `a.txt` on trunk, and in the main chat's clone.
     on_trunk: Option<Vec<u8>>,
-    in_checkout: bool,
+    in_clone: bool,
     workspaces: usize,
     run_heads: usize,
     /// The main chat's landing cards: the chat's title, and each change
@@ -344,8 +344,8 @@ struct Landed {
 
 fn landed_state(disk: &Disk, host: &Host, chat: &RunId) -> Landed {
     use heiko_ui_remote::view::{Ending, Item};
-    let project = &disk.project;
-    let trunk = project.blocking().trunk().unwrap();
+    let checkout = &disk.checkout;
+    let trunk = checkout.blocking().trunk().unwrap();
     let main = host.block_on(host.main_of(REPO)).unwrap();
     let history = host.block_on(host.history()).unwrap();
     let main_view = history.iter().find(|view| view.id == main).unwrap();
@@ -357,15 +357,15 @@ fn landed_state(disk: &Disk, host: &Host, chat: &RunId) -> Landed {
             .unwrap()
     });
     Landed {
-        on_trunk: project
+        on_trunk: checkout
             .blocking()
             .file_at(&trunk, "a.txt")
             .unwrap()
             .map(|(bytes, _)| bytes),
-        in_checkout: project.main_dir().to_owned().join("a.txt").exists(),
-        workspaces: project.blocking().workspaces().unwrap().len(),
-        run_heads: project.blocking().run_heads().unwrap().len()
-            + project.blocking().bookmarks("heiko/").unwrap().len(),
+        in_clone: checkout.main_dir().to_owned().join("a.txt").exists(),
+        workspaces: checkout.blocking().workspaces().unwrap().len(),
+        run_heads: checkout.blocking().run_heads().unwrap().len()
+            + checkout.blocking().bookmarks("heiko/").unwrap().len(),
         cards: main_view
             .items
             .iter()
@@ -452,13 +452,13 @@ fn land_cut_off(cut: Option<heiko_ui::host::LandingStep>) -> Landed {
 
 /// A landing cut off after any of its steps ends, once heiko starts again,
 /// as one that ran whole: main has the chat's change on trunk and in its
-/// checkout, the same card and links, and the chat is landed, without a
+/// clone, the same card and links, and the chat is landed, without a
 /// workspace or a head.
 #[test]
 fn a_landing_cut_off_at_any_step_finishes_at_start() {
     let whole = land_cut_off(None);
     assert_eq!(whole.on_trunk.as_deref(), Some(&b"x\n"[..]));
-    assert!(whole.in_checkout);
+    assert!(whole.in_clone);
     assert_eq!(whole.workspaces, 0);
     assert_eq!(whole.run_heads, 0);
     assert_eq!(whole.landed_links, 1);

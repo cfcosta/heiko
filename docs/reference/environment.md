@@ -34,7 +34,7 @@ them in the repository's direnv environment. Crates: `heiko-agent`
 ### When it applies
 
 - direnv is on heiko's `PATH` (`Direnv::find`). Without it the plugin
-  gives no launcher, and the repository menu's entry says "direnv is
+  gives no launcher, and the project menu's entry says "direnv is
   not installed".
 - The workspace a command runs in has an `.envrc`. Without one,
   commands start as they are and nothing waits.
@@ -47,7 +47,7 @@ them in the repository's direnv environment. Crates: `heiko-agent`
   the `.envrc` (its first 4 KiB), "Load it" and "Run without it".
   Commands wait for the answer.
 - The answer is the plugin's setting `{ "repos": { "<repo>": true } }`,
-  changed from the panel or the repository menu's toggle "Load .envrc
+  changed from the panel or its project menu's toggle "Load .envrc
   for agent commands" (`Act::Decide { repo, load }`). Turning it off
   stops loading every workspace of the repository (`off`); on loads
   them.

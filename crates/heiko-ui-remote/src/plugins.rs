@@ -263,14 +263,17 @@ pub struct Origin {
 pub enum PluginCall {
     /// A button, a switch, an input's Enter or a key in its tree.
     Action { action: String, args: Value },
-    /// A slash command typed in the composer, in `repo`.
+    /// A slash command typed in the composer, in the project `project`.
     Command {
         name: String,
         args: String,
-        repo: Option<String>,
+        project: Option<String>,
     },
-    /// A key it binds, pressed in `repo`.
-    Key { key: String, repo: Option<String> },
+    /// A key it binds, pressed in the project `project`.
+    Key {
+        key: String,
+        project: Option<String>,
+    },
 }
 
 /// A new call's id: apart from every other phone's, without a source of
@@ -332,7 +335,7 @@ impl Workspace {
     ) -> Vec<(&'static str, heiko_ui_plugin::registry::CommandInfo)> {
         if self.draws_remote_views() {
             let view = View::Commands {
-                repo: self.command_repo(),
+                project: self.command_project(),
             };
             let Some(Some(Built::Commands { commands })) =
                 self.remote_view(view)
@@ -470,27 +473,29 @@ impl Workspace {
             Request::Alert { title, message } => {
                 self.show_alert(title, message, cx);
             }
-            Request::Settings { repo, value } => {
-                match (&repo, &value) {
+            Request::Settings { project, value } => {
+                match (&project, &value) {
                     (None, Some(value)) => {
                         self.catalog.plugin_settings.insert(
                             plugin.to_owned(),
                             PluginValue::from_json(value.clone()),
                         );
                     }
-                    (Some(repo), Some(value)) => {
+                    (Some(project), Some(value)) => {
                         self.catalog
-                            .repo_plugin_settings
-                            .entry(repo.clone())
+                            .project_plugin_settings
+                            .entry(project.clone())
                             .or_default()
                             .insert(
                                 plugin.to_owned(),
                                 PluginValue::from_json(value.clone()),
                             );
                     }
-                    (Some(repo), None) => {
-                        if let Some(plugins) =
-                            self.catalog.repo_plugin_settings.get_mut(repo)
+                    (Some(project), None) => {
+                        if let Some(plugins) = self
+                            .catalog
+                            .project_plugin_settings
+                            .get_mut(project)
                         {
                             plugins.remove(plugin);
                         }
@@ -499,7 +504,7 @@ impl Workspace {
                 }
                 cx.emit(WorkspaceEvent::PluginSettings {
                     plugin: plugin.to_owned(),
-                    repo,
+                    project,
                     settings: value,
                 });
             }
@@ -542,13 +547,29 @@ impl Workspace {
                 }
                 None => self.send(text, cx),
             },
-            Request::Start { repo, text } => {
-                cx.emit(WorkspaceEvent::NewRun {
-                    prompt: text,
-                    model: self.next_model.clone(),
-                    repo,
-                    images: Vec::new(),
-                });
+            Request::Start {
+                project,
+                repo,
+                text,
+            } => {
+                let project = heiko_ui_plugin::ProjectId(project);
+                // The repository named, when it is the project's; else
+                // the project's first.
+                let repos = self.catalog.repos_of(&project);
+                let home = repos
+                    .iter()
+                    .find(|listed| Some(&listed.name) == repo.as_ref())
+                    .or(repos.first())
+                    .map(|listed| listed.name.clone());
+                if let Some(repo) = home {
+                    cx.emit(WorkspaceEvent::NewRun {
+                        prompt: text,
+                        model: self.next_model.clone(),
+                        project,
+                        repo,
+                        images: Vec::new(),
+                    });
+                }
             }
             Request::Composer(text) => {
                 // From a page with no composer, to a new run's.
@@ -714,11 +735,15 @@ impl Workspace {
                 plugin.on_action(action, args, env);
                 true
             }
-            PluginCall::Command { name, args, repo } => {
-                plugin.run_command(name, args, repo.as_deref(), env)
-            }
-            PluginCall::Key { key, repo } => {
-                let at = heiko_ui_plugin::KeyAt { repo: repo.clone() };
+            PluginCall::Command {
+                name,
+                args,
+                project,
+            } => plugin.run_command(name, args, project.as_deref(), env),
+            PluginCall::Key { key, project } => {
+                let at = heiko_ui_plugin::KeyAt {
+                    project: project.clone(),
+                };
                 plugin.press_key(key, &at, env);
                 true
             }
@@ -843,12 +868,13 @@ impl Workspace {
             .catalog
             .settings_in(name, scope)
             .unwrap_or(&no_settings);
-        let repos: BTreeMap<String, &PluginValue> = self
+        let projects: BTreeMap<String, &PluginValue> = self
             .catalog
-            .repos
+            .projects
             .iter()
-            .filter_map(|repo| {
-                Some((repo.name.clone(), repo.plugins.get(name)?))
+            .filter(|project| !project.hidden)
+            .filter_map(|project| {
+                Some((project.id.0.clone(), project.plugins.get(name)?))
             })
             .collect();
         let runs = || -> Vec<(RunInfo, PluginValue)> {
@@ -877,7 +903,7 @@ impl Workspace {
             state: state.or(run.map(|_| &no_state)),
             data,
             settings,
-            repos: &repos,
+            projects: &projects,
             run: info.as_ref(),
             params,
             compact: layout
@@ -1320,33 +1346,34 @@ impl Workspace {
         self.contributions(points::RUN_ROW, &points::AtRun { run: run.info() })
     }
 
-    /// The repository the composer is in: the open run's, else the one
-    /// new runs start in.
-    pub(crate) fn command_repo(&self) -> Option<String> {
+    /// The project the composer is in, by id: the open run's, else the
+    /// one selected.
+    pub(crate) fn command_project(&self) -> Option<String> {
         self.shown_run()
-            .map(|run| run.repo.clone())
-            .filter(|repo| !repo.is_empty())
-            .or_else(|| self.selected_repo().map(str::to_owned))
+            .map(|run| run.project.0.clone())
+            .filter(|project| !project.is_empty())
+            .or_else(|| self.selected_project().map(|id| id.0.clone()))
     }
 
     /// `plugin`'s commands where the composer is: its own, and those it
-    /// lists from its data and the composer's repository's.
+    /// lists from its data and the composer's project's.
     pub(crate) fn plugin_commands(
         &self,
         plugin: &dyn heiko_ui_plugin::ErasedPlugin,
     ) -> Vec<heiko_ui_plugin::registry::CommandInfo> {
-        self.plugin_commands_in(plugin, self.command_repo().as_deref())
+        self.plugin_commands_in(plugin, self.command_project().as_deref())
     }
 
-    /// `plugin`'s commands where the composer is in `repo`, or in none.
+    /// `plugin`'s commands where the composer is in the project
+    /// `project`, or in none.
     pub(crate) fn plugin_commands_in(
         &self,
         plugin: &dyn heiko_ui_plugin::ErasedPlugin,
-        repo: Option<&str>,
+        project: Option<&str>,
     ) -> Vec<heiko_ui_plugin::registry::CommandInfo> {
         let name = plugin.name();
         let remote = self.remote_view(View::Commands {
-            repo: repo.map(str::to_owned),
+            project: project.map(str::to_owned),
         });
         if let Some(remote) = remote {
             let Some(Built::Commands { commands }) = remote else {
@@ -1360,11 +1387,15 @@ impl Workspace {
         }
         let unset = PluginValue::default();
         let data = self.catalog.plugin_data.get(name).unwrap_or(&unset);
-        let repo = repo.and_then(|repo| {
-            let value = self.catalog.repo(repo)?.plugins.get(name)?;
-            Some((repo, value))
+        let project = project.and_then(|project| {
+            let value = self
+                .catalog
+                .project(&heiko_ui_plugin::ProjectId::from(project))?
+                .plugins
+                .get(name)?;
+            Some((project, value))
         });
-        plugin.commands(heiko_ui_plugin::CommandsAt { data, repo })
+        plugin.commands(heiko_ui_plugin::CommandsAt { data, project })
     }
 
     /// Runs `text` as a plugin's slash command (`/name args`), on the run
@@ -1394,7 +1425,7 @@ impl Workspace {
         let call = PluginCall::Command {
             name: name.to_owned(),
             args: args.trim().to_owned(),
-            repo: self.command_repo(),
+            project: self.command_project(),
         };
         self.dispatch_plugin_call(plugin, origin, call, cx)
     }
@@ -1409,7 +1440,7 @@ impl Workspace {
     ) {
         let call = PluginCall::Key {
             key: key.to_owned(),
-            repo: self.selected_repo().map(str::to_owned),
+            project: self.selected_project().map(|id| id.0.clone()),
         };
         self.dispatch_plugin_call(plugin, Origin::default(), call, cx);
     }

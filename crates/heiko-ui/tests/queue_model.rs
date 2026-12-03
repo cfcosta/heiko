@@ -10,6 +10,12 @@
 //! and it checks each landing as it happens: in the order the chats
 //! were queued, never while main runs or is conflicted, never with a
 //! conflict the person did not confirm, and never twice.
+//!
+//! There are several projects, of one to three repositories each (ADR
+//! 0075), and each repository has a main chat with a queue of its own.
+//! The person turns from one to another at any point; each queue is
+//! its model whatever happened in the others, and a chat lands on its
+//! own repository's main chat and no other.
 
 use std::collections::BTreeSet;
 
@@ -39,6 +45,8 @@ struct Chat {
 /// The repository and its main chat, as the queue sees them.
 #[derive(Debug, Default)]
 struct World {
+    /// The repository's name: its chats' ids start with it.
+    repo: String,
     chats: Vec<Chat>,
     busy: bool,
     /// Files main's stack holds in conflict.
@@ -57,7 +65,11 @@ struct World {
 
 impl World {
     fn chat(&mut self, run: &str) -> &mut Chat {
-        self.chats.iter_mut().find(|chat| chat.id == run).unwrap()
+        let repo = &self.repo;
+        self.chats
+            .iter_mut()
+            .find(|chat| chat.id == run)
+            .unwrap_or_else(|| panic!("{run} is no chat of {repo}'s"))
     }
 
     fn confirmed(&self, run: &str) -> BTreeSet<String> {
@@ -148,9 +160,59 @@ struct Machine {
     /// A landing left conflicts and the host is about to start heiko's
     /// turn resolving them: other events can come first.
     resolving: bool,
+    /// The other repositories' main chats, as they were left: the
+    /// rules act on the one the person is at.
+    aside: Vec<Aside>,
+}
+
+/// A repository's main chat, its queue and its world, set aside while
+/// the person is at another's.
+struct Aside {
+    lane: Lane,
+    world: World,
+    resolving: bool,
 }
 
 impl Machine {
+    /// The main chats of `repos`, the person at the first.
+    fn over(repos: Vec<String>) -> Self {
+        let mut worlds = repos.into_iter().map(|repo| World {
+            repo,
+            ..World::default()
+        });
+        Self {
+            lane: Lane::default(),
+            world: worlds.next().expect("a repository"),
+            next_id: 0,
+            resolving: false,
+            aside: worlds
+                .map(|world| Aside {
+                    lane: Lane::default(),
+                    world,
+                    resolving: false,
+                })
+                .collect(),
+        }
+    }
+
+    /// The queue of `lane` is `world`'s model, as it was stored.
+    fn lane_is_world(lane: &Lane, world: &World) {
+        let queued: Vec<&str> =
+            lane.waiting().iter().map(|w| w.run.as_str()).collect();
+        assert_eq!(queued, world.order, "{}'s order", world.repo);
+        assert_eq!(Lane::restore(&world.stored), lane.stored());
+        // A chat lands on its own repository's main chat, once.
+        let own = format!("{}/", world.repo);
+        for run in &world.landed {
+            assert!(run.starts_with(&own), "{run} landed on {}", world.repo);
+        }
+        for record in &world.stored {
+            if let Record::Left { run } = record {
+                assert!(run.starts_with(&own), "{run} left {}", world.repo);
+            }
+        }
+    }
+
     fn files(tc: &TestCase) -> BTreeSet<String> {
         tc.draw(gs::subsequences(FILES.to_vec()))
             .into_iter()
@@ -217,7 +279,7 @@ impl Machine {
         let conflicts = Self::files(&tc);
         self.next_id += 1;
         self.world.chats.push(Chat {
-            id: format!("c{}", self.next_id),
+            id: format!("{}/c{}", self.world.repo, self.next_id),
             conflicts,
             landed: false,
             dropped: false,
@@ -392,6 +454,40 @@ impl Machine {
         self.drain();
     }
 
+    /// The person turns to another repository's main chat, of the same
+    /// project or another: what was going on at this one stays as it
+    /// is.
+    #[rule(weight = 2)]
+    fn turn_to_another_repository(&mut self, tc: TestCase) {
+        if self.aside.is_empty() {
+            tc.reject();
+        }
+        let n = tc
+            .draw(gs::integers::<usize>().max_value(self.aside.len() - 1));
+        let aside = &mut self.aside[n];
+        std::mem::swap(&mut self.lane, &mut aside.lane);
+        std::mem::swap(&mut self.world, &mut aside.world);
+        std::mem::swap(&mut self.resolving, &mut aside.resolving);
+    }
+
+    /// Every repository's queue is its own model, the ones set aside
+    /// too, and no chat is in two.
+    #[invariant(always_run)]
+    fn each_repository_has_its_own_queue(&self, _tc: TestCase) {
+        Self::lane_is_world(&self.lane, &self.world);
+        let mut chats = BTreeSet::new();
+        let worlds = std::iter::once(&self.world)
+            .chain(self.aside.iter().map(|aside| &aside.world));
+        for world in worlds {
+            for chat in &world.chats {
+                assert!(chats.insert(&chat.id), "{} is in two", chat.id);
+            }
+        }
+        for aside in &self.aside {
+            Self::lane_is_world(&aside.lane, &aside.world);
+        }
+    }
+
     #[invariant(always_run)]
     fn the_lane_is_the_model(&self, _tc: TestCase) {
         let queued: Vec<&str> =
@@ -440,12 +536,10 @@ impl Machine {
 
 #[hegel::test(test_cases = 1000)]
 fn the_queue_lands_in_order_and_only_when_it_may(tc: TestCase) {
-    let machine = Machine {
-        lane: Lane::default(),
-        world: World::default(),
-        next_id: 0,
-        resolving: false,
-    };
+    // Several projects of one to three repositories each: a main chat,
+    // and a queue, for each repository.
+    let world = crate::common::projects::world(&tc, 3, 0);
+    let machine = Machine::over(world.repos());
     hegel::stateful::machine(machine).steps(40).run(tc);
 }
 

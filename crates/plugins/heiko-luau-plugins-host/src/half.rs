@@ -10,7 +10,15 @@ use heiko_luau_plugins::{
     ui::PAGE,
 };
 use heiko_ui_data::theme::Tone;
-use heiko_ui_plugin::{HostCx, HostHalf, Link, PluginInfo, RepoCtx, RunCtx};
+use heiko_ui_plugin::{
+    HostCx,
+    HostHalf,
+    Link,
+    PluginInfo,
+    ProjectCtx,
+    RepoCtx,
+    RunCtx,
+};
 use serde_json::Value;
 
 /// heiko-luau-plugins on the host.
@@ -153,10 +161,11 @@ impl HostHalf for LuauPluginsHost {
         settings: &LuauSettings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
-        host.knows_repositories(std::slice::from_ref(&run.repo));
+        host.knows_project(&run.project);
+        let home = run.home();
         // A run in the plugins repository tests plugins as its workspace
         // has them, and runs them from there as soon as they pass.
-        let workspace = (run.repo.name == crate::REPO)
+        let workspace = (home.name == crate::REPO)
             .then(|| run.services.get::<heiko_ui_plugin::WorkspaceDir>())
             .flatten()
             .map(|dir| dir.0.clone());
@@ -181,12 +190,15 @@ impl HostHalf for LuauPluginsHost {
             .services
             .get::<heiko_ui_plugin::AgentRepo>()
             .map(|_| "agent");
-        let info = serde_json::json!({
-            "kind": kind,
-            "repo": run.repo.name,
-            "repo_kind": repo_kind,
-            "model": run.model,
-        });
+        // `env.run`: the project's id, which keys each plugin's store,
+        // and the repositories the run works in, its home first.
+        let info = crate::place::run_info(
+            kind,
+            run.project.id.as_str(),
+            &run.repos,
+            repo_kind,
+            &run.model,
+        );
         let decide = run
             .services
             .get::<std::sync::Arc<dyn heiko_decide::Decider>>()
@@ -213,16 +225,16 @@ impl HostHalf for LuauPluginsHost {
         .await;
         // Their HTTP requests name secrets kept for each in heiko's
         // configuration directory.
-        let luau = luau.with_stores(host.stores());
+        let luau = luau.with_stores(host.stores()).with_project(&run.project);
         // What they cut from the context, archived in heiko's directory
-        // for the repository, readable by the person alone.
-        let luau = luau.with_archive(run.repo.dir.join("archive"));
+        // for the run's home repository, readable by the person alone.
+        let luau = luau.with_archive(home.dir.join("archive"));
         // What their tools read, relative to the run's workspace, and
         // the blobs they keep (`uses.files`).
         let workspace = run
             .services
             .get::<heiko_ui_plugin::WorkspaceDir>()
-            .map_or_else(|| run.repo.checkout.clone(), |dir| dir.0.clone());
+            .map_or_else(|| home.checkout.clone(), |dir| dir.0.clone());
         let luau = luau
             .with_files(Some(workspace), host.blobs())
             .with_skills(
@@ -247,11 +259,11 @@ impl HostHalf for LuauPluginsHost {
             Some(config) => luau.with_config(config.0.clone()),
             None => luau,
         };
-        // What they write of the repository is in heiko's directory for it
-        // (`uses.files`' `repository`, ADR 0050, gap L), and `data` comes
-        // from the host (`HostCx::dir`).
+        // What they write of the run's home repository is in heiko's
+        // directory for it (`uses.files`' `repository`, ADR 0050, gap L),
+        // and `data` comes from the host (`HostCx::dir`).
         let luau = luau
-            .with_folders(Some(run.repo.dir.clone()), host.data_dir())
+            .with_folders(Some(home.dir.clone()), host.data_dir())
             .with_files_changed(host.files_changed());
         // `turn_end` is told the commit the turn left.
         if let Some(hooks) = run.services.get::<heiko_ui_plugin::TurnHooks>() {
@@ -279,11 +291,14 @@ impl HostHalf for LuauPluginsHost {
         {
             host.bind_agents(agents);
         }
-        host.lists_repositories(&cx.repos);
+        host.lists_projects(&cx.projects);
         // What the plugins held for runs the last heiko left cut off goes.
-        let repos: Vec<String> =
-            cx.repos.iter().map(|repo| repo.name.clone()).collect();
-        host.recover(&repos, cx.interrupted()).await;
+        let projects: Vec<String> = cx
+            .projects
+            .iter()
+            .map(|project| project.id.0.clone())
+            .collect();
+        host.recover(&projects, cx.interrupted()).await;
         let Some(jobs) = cx.jobs().cloned() else {
             return;
         };
@@ -592,19 +607,36 @@ impl HostHalf for LuauPluginsHost {
     }
 
     async fn data(&self, host: &Self::Host, cx: &HostCx) -> Overview {
-        host.lists_repositories(&cx.repos);
-        host.app_overview().await
+        host.lists_projects(&cx.projects);
+        let mut overview = host.app_overview().await;
+        // What a page names a project by, and which one the plugins
+        // repository is: an id says neither.
+        overview.projects = cx
+            .projects
+            .iter()
+            .map(|project| heiko_luau_plugins::ProjectName {
+                id: project.id.0.clone(),
+                name: project.name.clone(),
+            })
+            .collect();
+        overview.own_project = cx
+            .repos
+            .iter()
+            .find(|repo| repo.name == crate::REPO)
+            .map(|repo| repo.project.0.clone());
+        overview
     }
 
-    /// What each Luau plugin keeps of `repo` (`repo_data`).
-    async fn repo_data(
+    /// What each Luau plugin keeps of `project` (`project_data`), by its
+    /// id.
+    async fn project_data(
         &self,
         host: &Self::Host,
-        repo: &RepoCtx,
+        project: &ProjectCtx,
         _cx: &HostCx,
-    ) -> heiko_luau_plugins::RepoValues {
-        host.knows_repositories(std::slice::from_ref(repo));
-        host.repo_data(&repo.name).await
+    ) -> heiko_luau_plugins::ProjectValues {
+        host.knows_project(project);
+        host.project_data(project.id.as_str()).await
     }
 
     async fn record_stored(
@@ -627,7 +659,7 @@ impl HostHalf for LuauPluginsHost {
         cx: &HostCx,
     ) -> anyhow::Result<Option<Value>> {
         let action: Act = serde_json::from_value(action)?;
-        host.lists_repositories(&cx.repos);
+        host.lists_projects(&cx.projects);
         let chats = cx.conversations();
         // The host's decider, for an action of a plugin that uses it.
         let host_decide = || {
@@ -636,9 +668,13 @@ impl HostHalf for LuauPluginsHost {
                 .cloned()
         };
         match action {
-            Act::Blob { plugin, repo, blob } => {
+            Act::Blob {
+                plugin,
+                project,
+                blob,
+            } => {
                 let dir =
-                    crate::files::blobs_dir(&host.blobs(), &plugin, &repo);
+                    crate::files::blobs_dir(&host.blobs(), &plugin, &project);
                 return Ok(Some(match crate::files::blob(dir, &blob).await {
                     Ok(data) => serde_json::json!({ "data": data }),
                     Err(error) => {
@@ -688,16 +724,16 @@ impl HostHalf for LuauPluginsHost {
                     return Ok(Some(reply));
                 }
             }
-            Act::RepoAction {
+            Act::ProjectAction {
                 plugin,
-                repo,
+                project,
                 action,
                 args,
             } => {
                 let (_, interface) = host
-                    .repo_action_with_interface(
+                    .project_action_with_interface(
                         &plugin,
-                        &repo,
+                        &project,
                         &action,
                         args,
                         chats,
@@ -743,7 +779,8 @@ impl HostHalf for LuauPluginsHost {
                 action,
                 args,
                 run,
-                repo,
+                project,
+                repos,
                 state,
                 settings,
                 live,
@@ -755,7 +792,8 @@ impl HostHalf for LuauPluginsHost {
                         action: &action,
                         args: &args,
                         run: &run,
-                        repo: repo.as_deref(),
+                        project: project.as_deref(),
+                        repos: &repos,
                         state: &state,
                         settings: settings.as_ref(),
                         chats,

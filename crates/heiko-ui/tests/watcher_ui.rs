@@ -28,9 +28,8 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, VisualTestContext) {
     cx.update(heiko_ui_remote::init);
     let window = cx.add_window(|window, cx| {
         let repo = Repo {
-            name: "heiko-agent".into(),
             main: Some(demo::run_id()),
-            ..Default::default()
+            ..Repo::new("heiko-agent", "")
         };
         let catalog = Catalog {
             repos: vec![repo],
@@ -74,6 +73,7 @@ fn fold(
 ) {
     let context = Context {
         run: json!({ "id": demo::run_id().0.as_ref(), "kind": "main" }),
+        project: Value::Null,
         now: json!({}),
         settings: json!({ "enabled": true, "family": "chat" }),
         state: state.clone(),

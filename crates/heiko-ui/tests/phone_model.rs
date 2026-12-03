@@ -48,6 +48,16 @@
 //!   and draws that computer's views;
 //! - a revoked phone says so and offers pairing, and stops knocking;
 //! - one that cannot reach its computer says so.
+//!
+//! Each computer lists projects of its own (ADR 0075), of one to three
+//! repositories each, with runs across them, under ids no other
+//! computer has. The person hides or renames a project at a computer or
+//! on the phone, here or while away, and a computer's host adds a
+//! repository to a project or moves one. A phone that reaches its
+//! computer shows that computer's projects, as it lists them now, and
+//! none of the other's; on the phone and on every computer, at every
+//! step, every repository is in exactly one project, whose runs are its
+//! repositories'.
 
 #![allow(
     clippy::disallowed_methods,
@@ -67,7 +77,11 @@ use std::{
 };
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use hegel::{HealthCheck, TestCase, generators as gs};
+use hegel::{
+    HealthCheck,
+    TestCase,
+    generators::{self as gs, Generator as _},
+};
 use heiko_agent::tool::RunId;
 use heiko_demo as demo;
 use heiko_phones::{Act, Phones};
@@ -105,6 +119,8 @@ use heiko_ui_remote::{
     update::HostUpdate,
 };
 use serde_json::json;
+
+use crate::common::projects::{self, World, assert_projects_hold};
 use tokio::{
     net::{TcpListener, TcpStream},
     runtime::Runtime,
@@ -136,7 +152,7 @@ struct Tag;
 impl UiPlugin for Tag {
     type State = ();
     type Data = ();
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -310,12 +326,21 @@ impl Computer {
         runtime: &Runtime,
         index: usize,
         up: Arc<AtomicBool>,
+        world: Option<World>,
     ) -> Self {
         let mut cx = app.clone();
         let runs = if index == 0 {
             demo::history()
         } else {
             Vec::new()
+        };
+        // Its projects, their repositories and their runs, after its
+        // own.
+        let world = world
+            .map(|world| world.after(Catalog::default(), runs.clone()));
+        let (listed, runs) = match world {
+            Some(world) => (world.catalog, world.runs),
+            None => (Catalog::default(), runs),
         };
         // The computer lists the test's plugin, so the phone draws it
         // from what the computer builds (ADR 0046).
@@ -330,7 +355,7 @@ impl Computer {
                 }))
                 .unwrap(),
             ],
-            ..Catalog::default()
+            ..listed
         };
         let window = cx.add_window(|window, cx| {
             Workspace::new("heiko", runs, catalog, window, cx)
@@ -352,6 +377,36 @@ impl Computer {
                 {
                     seen.borrow_mut().push(run.0.to_string());
                 }
+            })
+            .detach();
+            // What its host does with a project request, the person's
+            // at the computer or the phone's once it arrives: the hiding
+            // joins what every interface shares, its list changes, and
+            // the catalog it has then goes out.
+            cx.subscribe(&workspace, |workspace, event: &WorkspaceEvent, cx| {
+                let change: Box<dyn FnOnce(&mut Catalog)> = match event.clone()
+                {
+                    WorkspaceEvent::HideProject { project, .. } => {
+                        Box::new(move |catalog| {
+                            projects::host::hide(catalog, &project)
+                        })
+                    }
+                    WorkspaceEvent::RenameProject { project, name } => {
+                        Box::new(move |catalog| {
+                            projects::host::rename(catalog, &project, &name)
+                        })
+                    }
+                    _ => return,
+                };
+                let delta = event.class_a_stamp().and_then(|(_, delta)| delta);
+                workspace.update(cx, |ws, cx| {
+                    if let Some(delta) = delta {
+                        ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
+                    }
+                    let mut catalog = ws.catalog().clone();
+                    change(&mut catalog);
+                    ws.apply(HostUpdate::catalog(catalog), cx);
+                });
             })
             .detach();
             mirror::app(&workspace, cx)
@@ -522,6 +577,9 @@ struct Machine {
     requests: Vec<Request>,
     /// Bumped by every pairing and every start.
     life: u64,
+    /// The last number given to a project's name or a repository: each
+    /// is told apart.
+    changes: u64,
     said: Vec<u64>,
     app: TestAppContext,
     // Dropped last: the computers' and proxies' tasks run on it.
@@ -529,7 +587,14 @@ struct Machine {
 }
 
 impl Machine {
+    /// Computers that list no project.
     fn new(computers: usize) -> Self {
+        Self::with_worlds((0..computers).map(|_| None).collect())
+    }
+
+    /// A computer for each of `worlds`, listing its projects.
+    fn with_worlds(worlds: Vec<Option<World>>) -> Self {
+        let computers = worlds.len();
         trace(|| format!("a case with {computers} computers"));
         install();
         let app = TestAppContext::single();
@@ -541,8 +606,12 @@ impl Machine {
             .build()
             .unwrap();
         let up = Arc::new(AtomicBool::new(true));
-        let computers = (0..computers)
-            .map(|index| Computer::new(&app, &runtime, index, up.clone()))
+        let computers = worlds
+            .into_iter()
+            .enumerate()
+            .map(|(index, world)| {
+                Computer::new(&app, &runtime, index, up.clone(), world)
+            })
             .collect();
         let mut machine = Self {
             computers,
@@ -554,6 +623,7 @@ impl Machine {
             revoked: BTreeSet::new(),
             requests: Vec::new(),
             life: 0,
+            changes: 0,
             said: vec![0; 2],
             app,
             runtime,
@@ -1173,6 +1243,124 @@ impl Machine {
         computer.cx.run_until_parked();
     }
 
+    /// A computer's projects change: the person there hides one or
+    /// gives one another name, or its host lists a new repository in one
+    /// or moves one to another project.
+    #[rule(weight = 2)]
+    fn computer_changes_projects(&mut self, tc: TestCase) {
+        trace(|| "computer_changes_projects".into());
+        let c = self.pick(&tc);
+        self.changes += 1;
+        let n = self.changes;
+        let computer = &mut self.computers[c];
+        let mut catalog = computer
+            .workspace
+            .read_with(&computer.cx, |ws, _| ws.catalog().clone());
+        let ids: Vec<heiko_ui_plugin::ProjectId> =
+            catalog.projects.iter().map(|p| p.id.clone()).collect();
+        tc.assume(!ids.is_empty());
+        let project = tc.draw(gs::sampled_from(ids).print_as_debug());
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => {
+                tc.assume(
+                    catalog.listed_projects().count() > 1
+                        && catalog.is_listed_project(&project),
+                );
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.remove_project(&project, cx)
+                });
+            }
+            1 => {
+                let name = format!("named {n} at {c}");
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.rename_project(&project, &name, cx)
+                });
+            }
+            2 => {
+                let name = format!("{project}-added-{n}");
+                let (repo, main) =
+                    projects::host::add_repo(&mut catalog, &project, &name);
+                let project = catalog.project(&project).unwrap().clone();
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.apply(
+                        HostUpdate::Repo {
+                            project,
+                            repo,
+                            main: Some(Box::new(main)),
+                        },
+                        cx,
+                    )
+                });
+            }
+            _ => {
+                let Some(repo) = projects::pick_repo(&tc, &catalog) else {
+                    tc.reject()
+                };
+                projects::host::move_repo(&mut catalog, &repo, &project);
+                computer.workspace.update(&mut computer.cx, |ws, cx| {
+                    ws.apply(HostUpdate::catalog(catalog), cx)
+                });
+            }
+        }
+        computer.cx.run_until_parked();
+    }
+
+    /// The person hides a project on the phone, or gives one another
+    /// name: here, or while away, as the phone lists them.
+    #[rule(weight = 2)]
+    fn person_changes_a_project(&mut self, tc: TestCase) {
+        trace(|| "person_changes_a_project".into());
+        tc.assume(self.paired.is_some());
+        tc.assume(!matches!(self.expect(), Expect::Revoked(_)));
+        self.changes += 1;
+        let n = self.changes;
+        let phone = self.phone();
+        let catalog = phone
+            .workspace
+            .read_with(&phone.cx, |ws, _| ws.catalog().clone());
+        let Some(project) = projects::pick_listed(&tc, &catalog, None) else {
+            tc.reject()
+        };
+        let hide = tc.draw(gs::booleans());
+        // Another stays listed, as the sidebar asks before it hides one.
+        tc.assume(!hide || catalog.listed_projects().count() > 1);
+        phone.workspace.update(&mut phone.cx, |ws, cx| {
+            if hide {
+                ws.remove_project(&project, cx);
+            } else {
+                ws.rename_project(&project, &format!("phone's {n}"), cx);
+            }
+        });
+        phone.cx.run_until_parked();
+    }
+
+    /// On the phone and on every computer, whatever arrived: every
+    /// repository is in exactly one project, a project's runs are its
+    /// repositories', and what is hidden is History's alone. And a
+    /// computer lists its own projects only, whatever a phone that was
+    /// another's asked of it: a phone that reaches it shows what it
+    /// shows, so none of the other's either.
+    #[invariant(always_run)]
+    fn projects_hold_everywhere(&mut self, _tc: TestCase) {
+        for (c, computer) in self.computers.iter().enumerate() {
+            computer.workspace.read_with(&computer.cx, |ws, _| {
+                assert_projects_hold(ws);
+                let own = char::from(b'a' + c as u8);
+                for project in &ws.catalog().projects {
+                    assert!(
+                        project.id.as_str().starts_with(own),
+                        "computer {c} lists {}, of another",
+                        project.id
+                    );
+                }
+            });
+        }
+        let phone = self.phone.as_ref().expect("the app runs");
+        phone
+            .workspace
+            .read_with(&phone.cx, |ws, _| assert_projects_hold(ws));
+    }
+
     /// The person asks for something on the phone: here, or while away.
     #[rule(weight = 3)]
     fn person_asks(&mut self, tc: TestCase) {
@@ -1287,7 +1475,11 @@ fn run(tc: TestCase, steps: i64) {
         }))
     });
     // Two computers: a phone that never goes to the second is a case too.
-    let machine = Machine::new(2);
+    // Each lists projects of its own, `a0`… and `b0`….
+    let worlds = ["a", "b"]
+        .map(|prefix| Some(projects::world_of(&tc, prefix, 2, 1)))
+        .to_vec();
+    let machine = Machine::with_worlds(worlds);
     hegel::stateful::machine(machine).steps(steps).run(tc);
 }
 

@@ -1,13 +1,13 @@
 -- What a suggestion is asked from, and what is kept of the answer (ADR
 -- 0063): a run's conversation cut to what the model needs, the request
--- with its rules, and the repository's list, which an answer replaces
+-- with its rules, and the project's list, which an answer replaces
 -- the pending part of.
 local heiko = require("heiko")
 local text = heiko.text
 
 local suggest = {}
 
--- How many suggestions a repository keeps pending, by default and at most.
+-- How many suggestions a project keeps pending, by default and at most.
 suggest.COUNT = 3
 suggest.MAX_COUNT = 5
 
@@ -125,7 +125,7 @@ function suggest.request(digest, turned_down, count)
 	local out = {
 		"Suggest at most "
 			.. count
-			.. " next runs for a coding agent in this repository, from the conversation of the run that just ended. "
+			.. " next runs for a coding agent in this project, from the conversation of the run that just ended. "
 			.. "Each is something the person would plausibly ask for next. "
 			.. "Base each one only on what the conversation shows, and name that in `why`. "
 			.. "Do not suggest deleting, publishing, pushing, deploying or spending anything, "

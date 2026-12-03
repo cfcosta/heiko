@@ -254,7 +254,7 @@ t.case("the board's columns hold what the model says, and a move is its action",
 	run:action("move", { card = b, from = "blocked", to = "done" })
 	run:action("close", { text = "not needed" })
 	t.equal(run:tool("issue_show", { id = b }).issue.close_reason, "not needed")
-	t.equal(run:repo_data().ready, 0)
+	t.equal(run:project_data().ready, 0)
 end)
 
 t.case("a card moved on another device first is refused where it was moved second", function()

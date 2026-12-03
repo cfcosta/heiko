@@ -1,8 +1,8 @@
 //! heiko-direnv's UI (ADR 0017): the question in the composer's place
 //! ([`points::COMPOSER`]), the loading and failure lines above the
-//! transcript ([`points::RUN_BANNER`]), and the toggle on the
-//! repository's menu ([`points::REPO_MENU`]), each a view tree (ADR
-//! 0045).
+//! transcript ([`points::RUN_BANNER`]), and a toggle for each
+//! repository with an `.envrc` on its project's menu
+//! ([`points::PROJECT_MENU`]), each a view tree (ADR 0045).
 
 pub mod view;
 
@@ -10,7 +10,7 @@ use heiko_ui_plugin::{Fold, Manifest, RunCx, UiPlugin, ViewCx, points};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{NAME, Record, RepoData, Settings};
+use crate::{NAME, ProjectData, Record, Settings};
 
 /// heiko-direnv with its UI.
 #[derive(Debug, Clone, Copy, Default)]
@@ -34,7 +34,7 @@ impl Fold for State {
 impl UiPlugin for DirenvUi {
     type State = State;
     type Data = ();
-    type RepoData = RepoData;
+    type ProjectData = ProjectData;
     type Settings = Settings;
 
     fn name(&self) -> &'static str {
@@ -54,7 +54,7 @@ impl UiPlugin for DirenvUi {
         Manifest::new()
             .contribute(points::COMPOSER, view::question)
             .contribute(points::RUN_BANNER, view::card)
-            .contribute(points::REPO_MENU, view::menu_entry)
+            .contribute(points::PROJECT_MENU, view::menu_entry)
             .settings(view::settings_pane)
     }
 

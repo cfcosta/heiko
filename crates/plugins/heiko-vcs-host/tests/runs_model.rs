@@ -1,8 +1,8 @@
-//! Runs in a project against a model (`docs/reference/vcs.md`,
-//! "Projects", "Runs and turns", "Landing a child run", "Merging a run
+//! Runs in a checkout against a model (`docs/reference/vcs.md`,
+//! "Checkouts", "Runs and turns", "Landing a child run", "Merging a run
 //! into trunk"; ADR 0009, 0014): random sequences of runs, turns, edits
 //! left uncommitted, forks, landings, drops, merges into trunk and
-//! forgotten workspaces on a real project, checked after every step.
+//! forgotten workspaces on a real checkout, checked after every step.
 //!
 //! The model is a graph of commits, each a parent and a file tree, the
 //! runs that point into it, each with the tree of its `@`, and trunk.
@@ -33,7 +33,7 @@
 //!   to a merged run and never sideways;
 //! - dropping abandons the child's own changes; whatever descended from
 //!   a rewritten or abandoned commit follows it, as jj rebases it;
-//! - `ProjectRepo::current` moves each link to its change's commit now, and
+//! - `CheckoutRepo::current` moves each link to its change's commit now, and
 //!   leaves a link to an abandoned change, or to a snapshot, where it
 //!   was;
 //! - `forget_workspace` deletes the directory and keeps the commits and
@@ -61,7 +61,7 @@ use heiko_vcs_host::{
     Head,
     Identity,
     MAIN_WORKSPACE,
-    ProjectRepo,
+    CheckoutRepo,
     UpdateFrom,
     Vcs,
 };
@@ -109,7 +109,7 @@ struct Run {
     head: usize,
     /// The files on disk, committed or not.
     wc: Tree,
-    /// `@`'s tree at the last snapshot or checkout, as jj has it.
+    /// `@`'s tree at the last snapshot or update, as jj has it.
     seen: Tree,
     /// `@`'s tree as another workspace's operation rewrote it, until
     /// this workspace's next tool brings the files there.
@@ -133,15 +133,15 @@ struct Run {
 
 struct Machine {
     home: tempfile::TempDir,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     commits: Vec<Commit>,
     /// The main chat first, then its chats.
     runs: Vec<Run>,
     /// The commit trunk's bookmark names.
     trunk: usize,
-    /// The source checkout's `HEAD`, as the project last imported it.
+    /// The source clone's `HEAD`, as the checkout last imported it.
     upstream: usize,
-    /// The project's operation log, as another program reads it.
+    /// The checkout's operation log, as another program reads it.
     log: common::ops::OpLog,
 }
 
@@ -162,7 +162,7 @@ impl Machine {
                 std::fs::write(src.join("dir/b.txt"), "two\n").unwrap();
                 git(&src, &["add", "."]);
                 git(&src, &["commit", "--quiet", "-m", "first"]);
-                let _ = heiko_vcs_host::ProjectRepo::import(
+                let _ = heiko_vcs_host::CheckoutRepo::import(
                     src.to_str().unwrap(),
                     root.path().join("p"),
                     Identity::default(),
@@ -172,17 +172,17 @@ impl Machine {
             })
             .path();
         let home = tempfile::tempdir().unwrap();
-        let project = common::open_seeded_project(template, home.path());
-        let trunk = project.trunk().unwrap();
+        let checkout = common::open_seeded_checkout(template, home.path());
+        let trunk = checkout.trunk().unwrap();
         let mut tree = Tree::new();
         set(&mut tree, "a.txt", Term::resolved(Some("one\n")));
         set(&mut tree, "dir/b.txt", Term::resolved(Some("two\n")));
         let log = common::ops::OpLog::open(
-            &project.main_dir().to_owned().join(".jj/repo"),
+            &checkout.main_dir().to_owned().join(".jj/repo"),
         );
         let mut machine = Self {
             home,
-            project,
+            checkout,
             commits: vec![Commit {
                 change_id: None,
                 commit_id: trunk,
@@ -199,20 +199,20 @@ impl Machine {
         // on trunk (ADR 0015). The workspace starts empty, on jj's root
         // commit: the host's catch-up before its first turn moves it onto
         // trunk.
-        let dir = machine.project.main_dir().to_owned();
+        let dir = machine.checkout.main_dir().to_owned();
         let vcs = heiko_testing::block_on_io(heiko_vcs_host::Vcs::open(
             &dir,
             Identity::default(),
         ))
         .unwrap();
         let trunk = machine.commits[0].commit_id.clone();
-        let name = machine.project.trunk_name().unwrap();
+        let name = machine.checkout.trunk_name().unwrap();
         let moved = block_on(vcs.move_onto(trunk.clone(), name, true)).unwrap();
         assert_eq!(moved.head, trunk);
         let tree = machine.commits[0].tree.clone();
         machine.runs.push(Run {
             name: MAIN_WORKSPACE.to_owned(),
-            moves_head: Head::Branch(machine.project.trunk_name().unwrap()),
+            moves_head: Head::Branch(machine.checkout.trunk_name().unwrap()),
             parent: None,
             head: 0,
             wc: tree.clone(),
@@ -310,7 +310,7 @@ impl Machine {
     fn learn(&mut self, moved: &[usize]) {
         let links: Vec<Link> =
             moved.iter().map(|&at| self.link_to(at)).collect();
-        let now = self.project.current(links).unwrap();
+        let now = self.checkout.current(links).unwrap();
         for (&at, link) in moved.iter().zip(now) {
             self.commits[at].commit_id = link.commit_id;
         }
@@ -330,7 +330,7 @@ impl Machine {
     }
 
     fn disk(&self, run: usize) -> BTreeMap<&'static str, Vec<u8>> {
-        let dir = self.project.workspace_dir(&self.runs[run].name);
+        let dir = self.checkout.workspace_dir(&self.runs[run].name);
         PATHS
             .iter()
             .filter_map(|path| {
@@ -351,9 +351,9 @@ impl Machine {
         // Pending writes have not reached the repository. A stale workspace
         // has the rewritten repository tree but still the old disk bytes.
         let stored = r.stale.as_ref().unwrap_or(&r.seen);
-        let id = self.project.workspace_head(&r.name).unwrap().unwrap();
+        let id = self.checkout.workspace_head(&r.name).unwrap().unwrap();
         assert_eq!(
-            self.project.conflicts(&id).unwrap(),
+            self.checkout.conflicts(&id).unwrap(),
             conflicts(stored),
             "stored conflicts in {}",
             r.name
@@ -395,7 +395,7 @@ impl Machine {
             return;
         }
         for path in PATHS {
-            let got = self.project.file_at(&commit.commit_id, path).unwrap();
+            let got = self.checkout.file_at(&commit.commit_id, path).unwrap();
             let want = get(&commit.tree, path).value().unwrap();
             assert_eq!(
                 got.map(|(bytes, _)| bytes),
@@ -406,7 +406,7 @@ impl Machine {
         }
         let parent = commit.parent.map(|p| self.commits[p].commit_id.clone());
         assert_eq!(
-            self.project.parent_of(&commit.commit_id).unwrap(),
+            self.checkout.parent_of(&commit.commit_id).unwrap(),
             parent,
             "parent of {}",
             commit.commit_id
@@ -416,13 +416,13 @@ impl Machine {
     /// Closes `run` as the host does after landing or dropping it.
     fn close(&mut self, run: usize, state: State) {
         let name = self.runs[run].name.clone();
-        self.project.forget_workspace(&name).unwrap();
-        self.project
+        self.checkout.forget_workspace(&name).unwrap();
+        self.checkout
             .remove_head(&self.runs[run].moves_head)
             .unwrap();
-        assert!(!self.project.workspace_dir(&name).exists());
+        assert!(!self.checkout.workspace_dir(&name).exists());
         assert_eq!(
-            self.project.head(&self.runs[run].moves_head).unwrap(),
+            self.checkout.head(&self.runs[run].moves_head).unwrap(),
             None
         );
         self.runs[run].state = state;
@@ -485,11 +485,11 @@ impl Machine {
     /// The commit `run`'s working copy stands on, as jj has it.
     fn wc_parent(&self, run: usize) -> Option<String> {
         let wc = self
-            .project
+            .checkout
             .workspace_head(&self.runs[run].name)
             .unwrap()
             .unwrap();
-        self.project.parent_of(&wc).unwrap()
+        self.checkout.parent_of(&wc).unwrap()
     }
 }
 
@@ -569,7 +569,7 @@ impl Machine {
         run: usize,
         edits: &[(&'static str, Val)],
     ) -> Tree {
-        let dir = self.project.workspace_dir(&self.runs[run].name);
+        let dir = self.checkout.workspace_dir(&self.runs[run].name);
         let r = &mut self.runs[run];
         let mut tree = write_edits(tc, &dir, &r.wc.clone(), edits);
         retain_same_materializations(tc, &r.seen, &mut tree);
@@ -746,7 +746,7 @@ impl Machine {
         let link = linked.link.clone();
         // A change's link follows its change, which a move onto trunk
         // may have rewritten; a snapshot's is that very commit.
-        let now = self.project.current([link.clone()]).unwrap().remove(0);
+        let now = self.checkout.current([link.clone()]).unwrap().remove(0);
         let want = if link.snapshot {
             link.commit_id.clone()
         } else {
@@ -760,11 +760,11 @@ impl Machine {
             {
                 tc.event("a fork at a snapshot whose parent's files moved");
             }
-            self.project
+            self.checkout
                 .add_workspace_from_snapshot(&name, &link.commit_id)
                 .unwrap()
         } else {
-            self.project.add_workspace(&name, &now.commit_id).unwrap()
+            self.checkout.add_workspace(&name, &now.commit_id).unwrap()
         };
         let links = self.runs[parent].links[..=k].to_vec();
         let name_of_fork = name.clone();
@@ -781,7 +781,7 @@ impl Machine {
             // `RunWorkspace` counts a fork's first turn from its `@` as
             // it started.
             since: Some((
-                self.project.workspace_head(&name_of_fork).unwrap().unwrap(),
+                self.checkout.workspace_head(&name_of_fork).unwrap().unwrap(),
                 self.fork_tree(&linked),
             )),
             turns: link.turn,
@@ -805,7 +805,7 @@ impl Machine {
         tc.event("a chat starts on trunk");
         let name = format!("r{}", self.runs.len());
         let trunk = self.commits[self.trunk].commit_id.clone();
-        let vcs = self.project.add_workspace(&name, &trunk).unwrap();
+        let vcs = self.checkout.add_workspace(&name, &trunk).unwrap();
         self.runs.push(Run {
             moves_head: Head::Run(RunId(name.as_str().into())),
             name,
@@ -829,14 +829,14 @@ impl Machine {
     fn do_land(&mut self, tc: &TestCase, child: usize) {
         let parent = self.runs[child].parent.unwrap();
         let child_head = self
-            .project
+            .checkout
             .head(&self.runs[child].moves_head)
             .unwrap()
             .expect("a child's head");
         assert_eq!(child_head, self.commits[self.runs[child].head].commit_id);
         let p = &self.runs[parent];
         let files = self.disk(parent);
-        let parent_head = self.project.head(&p.moves_head).unwrap();
+        let parent_head = self.checkout.head(&p.moves_head).unwrap();
         let wc = self.wc_parent(parent);
 
         let preview =
@@ -844,7 +844,7 @@ impl Machine {
                 .unwrap();
         let p = &self.runs[parent];
         assert_eq!(self.disk(parent), files, "a preview changed files");
-        assert_eq!(self.project.head(&p.moves_head).unwrap(), parent_head);
+        assert_eq!(self.checkout.head(&p.moves_head).unwrap(), parent_head);
         // A preview snapshots `@`, which may rewrite it; it stays put.
         assert_eq!(self.wc_parent(parent), wc);
 
@@ -937,7 +937,7 @@ impl Machine {
         }
         if !moving.is_empty() {
             assert_eq!(
-                self.project.head(&self.runs[parent].moves_head).unwrap(),
+                self.checkout.head(&self.runs[parent].moves_head).unwrap(),
                 Some(landing.head.clone()),
                 "the parent's head"
             );
@@ -1000,7 +1000,7 @@ impl Machine {
         .unwrap();
         assert_eq!(self.disk(MAIN), files, "a preview changed files");
         assert_eq!(
-            self.project.trunk().unwrap(),
+            self.checkout.trunk().unwrap(),
             trunk_id,
             "a preview moved trunk"
         );
@@ -1119,14 +1119,14 @@ impl Machine {
             self.check_commit(at);
         }
         assert_eq!(
-            self.project.trunk().unwrap(),
+            self.checkout.trunk().unwrap(),
             moved.head,
             "trunk follows the main chat"
         );
     }
 
-    /// The source moves on: `edits` committed in the user's checkout,
-    /// then brought in with `ProjectRepo::update`. Trunk takes the source's
+    /// The source moves on: `edits` committed in the user's clone,
+    /// then brought in with `CheckoutRepo::update`. Trunk takes the source's
     /// branch, even when the main chat has moved it too.
     fn do_upstream(&mut self, tc: &TestCase, edits: &[(&'static str, Val)]) {
         let src = self.src();
@@ -1150,7 +1150,7 @@ impl Machine {
             tc.event("an update under the main chat's commits");
         }
         let before = self.commits[self.trunk].commit_id.clone();
-        let updated = self.project.update(UpdateFrom::Checkout(&src)).unwrap();
+        let updated = self.checkout.update(UpdateFrom::Clone(&src)).unwrap();
         assert_eq!((updated.before, updated.after), (before, id));
         self.upstream = at;
         self.trunk = at;
@@ -1165,12 +1165,12 @@ impl Machine {
         let keep = self.runs[parent].head;
         if self.runs[child].headed {
             let head = self
-                .project
+                .checkout
                 .head(&self.runs[child].moves_head)
                 .unwrap()
                 .unwrap();
             let count = self
-                .project
+                .checkout
                 .abandon_between(&self.commits[keep].commit_id, &head)
                 .unwrap();
             let own = self.own_changes(self.runs[child].head, keep);
@@ -1230,7 +1230,7 @@ impl Machine {
         let open = self.open();
         let run = tc.draw(gs::sampled_from(open));
         let edits = tc.draw(edits());
-        let dir = self.project.workspace_dir(&self.runs[run].name);
+        let dir = self.checkout.workspace_dir(&self.runs[run].name);
         let r = &mut self.runs[run];
         r.wc = write_edits(&tc, &dir, &r.wc, &edits);
     }
@@ -1297,23 +1297,23 @@ impl Machine {
         let run = tc.draw(gs::sampled_from(candidates));
         tc.event("a workspace forgotten");
         let name = self.runs[run].name.clone();
-        self.project.forget_workspace(&name).unwrap();
-        assert!(!self.project.workspace_dir(&name).exists());
+        self.checkout.forget_workspace(&name).unwrap();
+        assert!(!self.checkout.workspace_dir(&name).exists());
         self.runs[run].state = State::Forgotten;
     }
 
-    /// heiko closes and starts again: the project and each open run's
+    /// heiko closes and starts again: the checkout and each open run's
     /// workspace are opened anew, and the runs' heads read from Git
     /// where their workspaces are gone.
     #[rule]
     fn restart(&mut self, tc: TestCase) {
         tc.event("a restart");
-        let root = self.project.root().to_owned();
-        self.project = ProjectRepo::open(&root, Identity::default()).unwrap();
+        let root = self.checkout.root().to_owned();
+        self.checkout = CheckoutRepo::open(&root, Identity::default()).unwrap();
         for r in self.open() {
-            let dir = self.project.workspace_dir(&self.runs[r].name);
+            let dir = self.checkout.workspace_dir(&self.runs[r].name);
             let dir = if r == MAIN {
-                self.project.main_dir().to_owned()
+                self.checkout.main_dir().to_owned()
             } else {
                 dir
             };
@@ -1325,7 +1325,7 @@ impl Machine {
         }
     }
 
-    /// Every operation in the project's log is heiko's, the import that
+    /// Every operation in the checkout's log is heiko's, the import that
     /// made it included: each carries `heiko.op` and is described
     /// `heiko: …` (`docs/reference/vcs.md`, "Tagged operations").
     #[invariant(always_run)]
@@ -1334,7 +1334,7 @@ impl Machine {
     }
 
     #[invariant(always_run)]
-    fn the_project_is_the_model(&self, tc: TestCase) {
+    fn the_checkout_is_the_model(&self, tc: TestCase) {
         tc.event_value("runs", self.runs.len() as f64);
         // The main chat works in jj's own workspace, which is not a run's.
         let mut open: Vec<String> = self
@@ -1344,9 +1344,9 @@ impl Machine {
             .map(|r| self.runs[r].name.clone())
             .collect();
         open.sort();
-        assert_eq!(self.project.workspaces().unwrap(), open, "workspaces");
+        assert_eq!(self.checkout.workspaces().unwrap(), open, "workspaces");
         let trunk = &self.commits[self.trunk].commit_id;
-        assert_eq!(&self.project.trunk().unwrap(), trunk, "trunk");
+        assert_eq!(&self.checkout.trunk().unwrap(), trunk, "trunk");
 
         let mut refs = BTreeMap::new();
         for (r, run) in self.runs.iter().enumerate() {
@@ -1354,15 +1354,15 @@ impl Machine {
             if run.state == State::Open {
                 self.check_files(r);
                 let wc =
-                    self.project.workspace_head(&run.name).unwrap().unwrap();
+                    self.checkout.workspace_head(&run.name).unwrap().unwrap();
                 assert_eq!(
-                    self.project.parent_of(&wc).unwrap().as_ref(),
+                    self.checkout.parent_of(&wc).unwrap().as_ref(),
                     Some(&head.commit_id),
                     "{}'s working copy is not on its head",
                     run.name
                 );
             }
-            let head_now = self.project.head(&run.moves_head).unwrap();
+            let head_now = self.checkout.head(&run.moves_head).unwrap();
             // The main chat's head is trunk's branch, which an update
             // moves without it.
             let want = match run.state {
@@ -1382,11 +1382,11 @@ impl Machine {
         // Git has each run's head under `refs/heiko/runs/`, and no branch
         // of a run's; jj has no bookmark of a run's.
         assert_eq!(
-            common::git_refs(&self.project, "refs/heiko/"),
+            common::git_refs(&self.checkout, "refs/heiko/"),
             refs,
             "refs/heiko"
         );
-        common::assert_no_run_branches(&self.project);
+        common::assert_no_run_branches(&self.checkout);
 
         // Every link, of every run, is where its change is now; one to
         // an abandoned change stays where it was, and a snapshot is that
@@ -1394,7 +1394,7 @@ impl Machine {
         let links: Vec<&Linked> =
             self.runs.iter().flat_map(|run| &run.links).collect();
         let now = self
-            .project
+            .checkout
             .current(links.iter().map(|linked| linked.link.clone()))
             .unwrap();
         for (Linked { link, at, .. }, now) in links.into_iter().zip(now) {
@@ -1411,7 +1411,7 @@ impl Machine {
 }
 
 /// Runs, forks, landings and drops against the model: see the module
-/// docs. Each case imports a project and runs up to 40 steps.
+/// docs. Each case imports a checkout and runs up to 40 steps.
 #[hegel::test(
     test_cases = 30,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
@@ -1490,11 +1490,11 @@ fn chats_land_like_the_model(tc: TestCase) {
     for chat in tc.draw(gs::permutations(ids)) {
         m.do_catch_up(&tc);
         m.do_land(&tc, chat);
-        m.the_project_is_the_model(tc.clone());
+        m.the_checkout_is_the_model(tc.clone());
     }
     let last = tc.draw(edits());
     m.do_turn(&tc, MAIN, &last);
-    m.the_project_is_the_model(tc.clone());
+    m.the_checkout_is_the_model(tc.clone());
 }
 
 /// Updating, head on: the main chat takes turns, committed or left in
@@ -1534,22 +1534,22 @@ fn chats_follow_an_update_like_the_model(tc: TestCase) {
         }
     }
     m.do_upstream(&tc, &tc.draw(some_edits(1)));
-    m.the_project_is_the_model(tc.clone());
+    m.the_checkout_is_the_model(tc.clone());
     m.do_catch_up(&tc);
     m.do_snapshot(&tc, MAIN, &tc.draw(edits()));
-    m.the_project_is_the_model(tc.clone());
+    m.the_checkout_is_the_model(tc.clone());
 
     let ids: Vec<usize> = (1..=chats).collect();
     for &chat in &ids {
         // Edits made before the chat's next tool runs.
         if tc.draw(gs::booleans()) {
             let edits = tc.draw(edits());
-            let dir = m.project.workspace_dir(&m.runs[chat].name);
+            let dir = m.checkout.workspace_dir(&m.runs[chat].name);
             let r = &mut m.runs[chat];
             r.wc = write_edits(&tc, &dir, &r.wc, &edits);
         }
         m.do_turn(&tc, chat, &tc.draw(edits()));
-        m.the_project_is_the_model(tc.clone());
+        m.the_checkout_is_the_model(tc.clone());
     }
     if m.runs.len() < MAX_RUNS {
         // At a snapshot, when there is one: its parent may be a commit the
@@ -1564,12 +1564,12 @@ fn chats_follow_an_update_like_the_model(tc: TestCase) {
             tc.draw(gs::sampled_from(snapshots))
         };
         m.do_fork(&tc, MAIN, k);
-        m.the_project_is_the_model(tc.clone());
+        m.the_checkout_is_the_model(tc.clone());
     }
     for chat in tc.draw(gs::permutations(ids)) {
         m.do_catch_up(&tc);
         m.do_land(&tc, chat);
-        m.the_project_is_the_model(tc.clone());
+        m.the_checkout_is_the_model(tc.clone());
     }
 }
 
@@ -1583,10 +1583,10 @@ fn a_catchup_snapshot_does_not_count_reordered_conflict_terms() {
         m.do_snapshot(&tc, MAIN, &[("dir/b.txt", Some(""))]);
         m.do_fork(&tc, MAIN, 0);
         m.do_upstream(&tc, &[("dir/b.txt", None)]);
-        m.the_project_is_the_model(tc.clone());
+        m.the_checkout_is_the_model(tc.clone());
         m.do_catch_up(&tc);
         m.do_snapshot(&tc, MAIN, &[]);
-        m.the_project_is_the_model(tc);
+        m.the_checkout_is_the_model(tc);
     })
     .settings(hegel::Settings::new().test_cases(1))
     .run();
@@ -1604,10 +1604,10 @@ fn a_drop_after_an_update_keeps_upstreams_commits() {
         m.do_upstream(&tc, &[("a.txt", Some("one\n"))]);
         m.do_start(&tc);
         m.do_turn(&tc, 1, &[("c.txt", Some("two\n"))]);
-        m.the_project_is_the_model(tc.clone());
+        m.the_checkout_is_the_model(tc.clone());
         m.do_catch_up(&tc);
         m.do_drop(&tc, 1);
-        m.the_project_is_the_model(tc);
+        m.the_checkout_is_the_model(tc);
     })
     .settings(hegel::Settings::new().test_cases(1))
     .run();

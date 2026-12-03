@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "at", rename_all = "snake_case")]
 pub enum AtKey {
     App,
-    Repo {
-        repo: String,
+    Project {
+        project: crate::ProjectId,
     },
     Run {
         run: RunId,
@@ -82,7 +82,7 @@ pub enum View {
         run: Option<RunId>,
     },
     /// The commands every plugin lists where the composer is.
-    Commands { repo: Option<String> },
+    Commands { project: Option<String> },
     /// The title of `plugin`'s page `page`, with its parameters.
     Title {
         plugin: String,
@@ -292,7 +292,9 @@ mod tests {
         let index = tc.draw(gs::integers::<usize>().max_value(1_000));
         match tc.draw(gs::integers::<u8>().max_value(7)) {
             0 => AtKey::App,
-            1 => AtKey::Repo { repo: word(tc) },
+            1 => AtKey::Project {
+                project: crate::ProjectId(word(tc)),
+            },
             2 => AtKey::Run { run: run(tc) },
             3 => AtKey::Message {
                 run: run(tc),
@@ -365,7 +367,7 @@ mod tests {
                 args: word(tc),
                 run: tc.draw(gs::booleans()).then(|| run(tc)),
             },
-            4 => View::Commands { repo: maybe(tc) },
+            4 => View::Commands { project: maybe(tc) },
             _ => View::Title {
                 plugin: word(tc),
                 page: word(tc),
@@ -664,14 +666,14 @@ mod tests {
         let request = match tc.draw(gs::integers::<u8>().max_value(22)) {
             0 => Request::Act(serde_json::json!([word(&tc)])),
             1 => Request::Navigate(
-                Link::page(word(&tc)).param("repo", word(&tc)),
+                Link::page(word(&tc)).param("project", word(&tc)),
             ),
             2 => Request::Alert {
                 title: word(&tc),
                 message: word(&tc),
             },
             3 => Request::Settings {
-                repo: maybe(&tc),
+                project: maybe(&tc),
                 value: tc
                     .draw(gs::booleans())
                     .then(|| serde_json::json!({ "v": word(&tc) })),
@@ -689,7 +691,8 @@ mod tests {
                 text: word(&tc),
             },
             7 => Request::Start {
-                repo: word(&tc),
+                project: word(&tc),
+                repo: maybe(&tc),
                 text: word(&tc),
             },
             8 => Request::Composer(word(&tc)),

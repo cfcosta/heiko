@@ -51,7 +51,7 @@ every test must meet. It covers:
 | `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests         |
 | `cargo nextest`                | Test runner, locally and in CI                                            |
 | `heiko-testing`                | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue              |
-| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `RepoValues`             |
+| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`             |
 | `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation        |
 | `turmoil`                      | Deterministic simulated network and clock for the transport tests         |
 | `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                                |
@@ -541,6 +541,25 @@ It runs in about 6 s; its nightly twin (`nightly_slow`, 40 steps) in
 about 17 minutes. The layout check reads gpui's debug bounds in the test
 window, so it needs no GPU; the window draws a frame before each read.
 
+### Projects (ADR 0075)
+
+A project holds repositories, and a run belongs to a project. These
+hold under any sequence of adding, hiding, renaming, removing and
+moving, on the computer and on a phone, across reconnects and restarts:
+
+| Property | Where |
+| --- | --- |
+| Every repository is in exactly one project | `heiko-ui` `host.rs` tests, `every_repository_is_in_exactly_one_project` (the list alone, state machine); `tests/projects_model.rs` (the real `Host`: clones from a fake forge and local folders into a project of their own, a new one, one there, one that is not; restarts change no id); `heiko-ui-remote` `tests/project_laws.rs` (the catalog and the workspace) |
+| A project's runs are exactly the runs of its repositories, so a repository that moves takes its runs along | `project_laws.rs`; `common/projects.rs` `assert_projects_hold`, an invariant of `host_phone_parity_model`, `plugins_model`, `sync_model`, `offline_model`, `phone_model` |
+| Hiding a project, or removing a repository from one, takes its runs out of the sidebar, search and the need-you counts; History still lists them under the project's name | `project_laws.rs`; `assert_hidden_out_of_sight` in the models |
+| The phone's catalog converges to the computer's, projects included, under any interleaving and reconnect, a project hidden on a phone while away too | `sync_model`, `offline_model`, `host_phone_parity_model`, `phone_model` |
+| A plugin's data, settings copy and store of one project are never another's | `plugins_model` (`assert_data_stays_home`); `heiko-luau-plugins-host` `a_projects_store_never_returns_another_projects_keys`; each scoped package's `tests/projects.luau` |
+| After a crash every run keeps its home and the listing is unchanged | `crash_model` |
+
+The models draw their projects from `tests/common/projects.rs`
+(`world`): one to three repositories each, with runs across them. A
+case a property finds is pinned by a plain test beside it.
+
 `phone_model.rs` (state machine) is the phone's own state: the real
 phone `Workspace` and `remote::connect`, with its credentials directory
 kept across restarts, against two real computers (`Workspace`
@@ -854,7 +873,7 @@ running them, which is why each crate builds its tests as one binary
 - Copying a fake or a helper into each test file. Shared fakes live in
   `heiko-testing`, and a plugin's UI fakes in `heiko_ui_plugin::testing`:
   `FakeRun` (the run a fold reaches), `run_ctx`, `fold` (a body through
-  the registry, as the interface folds it) and `RepoValues`.
+  the registry, as the interface folds it) and `ProjectValues`.
 - One test that checks many unrelated rules. When it fails, the name
   should say which rule broke.
 - Committing a `reproduce_failure` blob instead of a readable

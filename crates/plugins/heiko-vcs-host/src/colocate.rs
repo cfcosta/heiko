@@ -1,4 +1,4 @@
-//! A project's Git store is colocated with its main workspace, as
+//! A checkout's Git store is colocated with its main workspace, as
 //! `jj git init --colocate` makes one: `main/.git` beside `main/.jj`,
 //! and each run's workspace is a worktree of it ([`crate::worktree`]).
 //! The jj CLI keeps such a store in step after each command; jj-lib

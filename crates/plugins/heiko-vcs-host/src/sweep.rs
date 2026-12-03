@@ -1,10 +1,10 @@
-//! Sweeping a project of what runs left behind: the workspaces and
+//! Sweeping a checkout of what runs left behind: the workspaces and
 //! heads ([`Head`]) of runs that are gone, closed or thrown away, which
 //! nothing cleans once the process that ran them is gone
 //! (`docs/reference/vcs.md`, "Sweeping at start").
 //!
 //! [`plan`] is the rule, a pure function of the runs' standings
-//! ([`Owner`]) and what the project holds; [`ProjectRepo::sweep`]
+//! ([`Owner`]) and what the checkout holds; [`CheckoutRepo::sweep`]
 //! carries a plan out.
 
 use std::collections::BTreeSet;
@@ -13,16 +13,16 @@ use heiko_agent::tool::RunId;
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
 
 pub use crate::heads::RUN_HEAD_PREFIX;
-use crate::{ProjectRepo, error::VcsError, heads::Head};
+use crate::{CheckoutRepo, error::VcsError, heads::Head};
 
 /// The commits of a discarded run to abandon: what `heads` have that
 /// `keep` lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Abandon {
     pub run: String,
-    /// The name of its head, if the project has it.
+    /// The name of its head, if the checkout has it.
     pub head: Option<String>,
-    /// Its workspaces the project still has: their working copies.
+    /// Its workspaces the checkout still has: their working copies.
     pub workspaces: Vec<String>,
     pub keep: Keep,
 }
@@ -44,10 +44,10 @@ impl Sweep {
     }
 }
 
-/// What to sweep from a project that holds the run workspaces
-/// `workspaces` ([`ProjectRepo::workspaces`]: never the main chat's, nor
+/// What to sweep from a checkout that holds the run workspaces
+/// `workspaces` ([`CheckoutRepo::workspaces`]: never the main chat's, nor
 /// one the person made) and the heads named `heads`
-/// ([`ProjectRepo::run_heads`]), given the runs that may own them:
+/// ([`CheckoutRepo::run_heads`]), given the runs that may own them:
 ///
 /// - a workspace goes unless a kept run worked in it;
 /// - a run's head goes unless that run is kept; a name that is no run's
@@ -121,9 +121,9 @@ fn head_of(run: &str) -> Head {
     Head::Run(RunId(run.into()))
 }
 
-impl ProjectRepo {
+impl CheckoutRepo {
     /// What [`plan`] says to sweep, given `owners`, from what the
-    /// project holds now.
+    /// checkout holds now.
     pub fn plan_sweep(&self, owners: &[Owner]) -> Result<Sweep, VcsError> {
         let workspaces = self.workspaces()?;
         let heads = self.run_heads()?;
@@ -218,7 +218,7 @@ mod tests {
         "main",
     ];
 
-    /// What the project holds after `sweep`.
+    /// What the checkout holds after `sweep`.
     fn after(
         sweep: &Sweep,
         workspaces: &[String],
@@ -281,7 +281,7 @@ mod tests {
                 "{name} stayed"
             );
         }
-        // Only what the project has goes, never a bookmark that is not a
+        // Only what the checkout has goes, never a bookmark that is not a
         // run's.
         assert!(sweep.forget.iter().all(|name| workspaces.contains(name)));
         assert!(sweep.remove.iter().all(|name| bookmarks.contains(name)));

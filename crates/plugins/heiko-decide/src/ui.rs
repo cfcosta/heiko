@@ -88,7 +88,7 @@ pub struct DecideUi;
 impl UiPlugin for DecideUi {
     type State = ();
     type Data = Data;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

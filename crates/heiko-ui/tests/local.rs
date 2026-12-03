@@ -40,8 +40,8 @@ use heiko_vcs_host::{
     Identity,
     JjEnv,
     Layout,
-    Project,
-    ProjectRepo,
+    Checkout,
+    CheckoutRepo,
     local::{Refusal, State, Step},
 };
 use serde_json::json;
@@ -242,7 +242,7 @@ impl Disk {
     }
 
     fn repo_list(&self) -> PathBuf {
-        self.root.join("repos.json")
+        self.root.join("projects.json")
     }
 
     /// A host started on what is on disk, as heiko starts: it opens what
@@ -261,7 +261,7 @@ impl Disk {
             store: self.root.join("runs.db"),
             repos: self.root.join("data/repos"),
             settings: self.root.join("models.json"),
-            repo_list: self.repo_list(),
+            project_list: self.repo_list(),
             home: Some(self.root.join("home")),
             services: heiko_ui_plugin::Services::default().offer(
                 heiko_ui_plugin::services::names::IDENTITY,
@@ -282,17 +282,17 @@ impl Disk {
         (host, events)
     }
 
-    /// What `repos.json` keeps of the repositories listed.
-    /// The project of the one repository listed, a local one, opened
+    /// What `projects.json` keeps of the repositories listed.
+    /// The checkout of the one repository listed, a local one, opened
     /// again where its listing says its workspaces are.
-    fn project(&self) -> Project {
+    fn checkout(&self) -> Checkout {
         let listed = self.listed();
         let local = &listed[0]["local"];
         let dir = |key: &str| PathBuf::from(local[key].as_str().unwrap());
         let layout =
             Layout::local(dir("folder"), dir("main_dir"), dir("runs_dir"));
-        ProjectRepo::open_local(layout, self.identity())
-            .map(Project::from)
+        CheckoutRepo::open_local(layout, self.identity())
+            .map(Checkout::from)
             .unwrap()
     }
 
@@ -476,9 +476,9 @@ fn adding_a_folder_lists_it_on_trunk_beside_the_persons_work(tc: TestCase) {
 
     // The main chat's workspace is on trunk: its `HEAD` is `@-`.
     let trunk = rev(&disk.folder, world.trunk());
-    let project = disk.project();
-    assert_eq!(project.blocking().trunk_name().unwrap(), world.trunk());
-    assert_eq!(project.blocking().trunk().unwrap(), trunk);
+    let checkout = disk.checkout();
+    assert_eq!(checkout.blocking().trunk_name().unwrap(), world.trunk());
+    assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
     assert_eq!(rev(&main_dir, "HEAD"), trunk);
     assert_eq!(
         std::fs::read(main_dir.join("README.md")).unwrap(),
@@ -655,19 +655,19 @@ fn a_restart_keeps_a_local_repository_and_fetches_nothing(
     assert_eq!(catalog.repos[0].id, added.id);
     assert_eq!(catalog.repos[0].main, added.main);
     assert_eq!(catalog.update, None);
-    let project = disk.project();
-    assert!(project.blocking().layout().local);
-    assert_eq!(project.blocking().trunk_name().unwrap(), "main");
-    assert_eq!(project.root(), disk.folder);
+    let checkout = disk.checkout();
+    assert!(checkout.blocking().layout().local);
+    assert_eq!(checkout.blocking().trunk_name().unwrap(), "main");
+    assert_eq!(checkout.root(), disk.folder);
     // The open chat keeps its workspace, and nothing was fetched.
     assert!(kept_dir.join("kept.txt").is_file());
     let name = kept_dir.file_name().unwrap().to_str().unwrap().to_owned();
-    assert!(project.blocking().workspaces().unwrap().contains(&name));
+    assert!(checkout.blocking().workspaces().unwrap().contains(&name));
     assert_eq!(git_view(&disk.folder), before);
 }
 
 #[test]
-fn relisting_a_hidden_local_repo_clears_crdt_hidden_repos() {
+fn relisting_a_local_repo_of_a_hidden_project_clears_crdt_hidden_projects() {
     let world = World {
         origin: Origin::Bare {
             pushed: Branch::Main,
@@ -680,25 +680,28 @@ fn relisting_a_hidden_local_repo_clears_crdt_hidden_repos() {
     let added = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
     let main = added.main.clone().expect("main chat");
 
-    // Hide the repository through both CRDT and list (as HideRepo does).
-    let _ = host.hide_repo_crdt(&added.name, None);
+    // Hide its project through both CRDT and list (as HideProject
+    // does).
+    let project = added.project.clone();
+    let _ = host.hide_project_crdt(&project.0, None);
     host.block_on(host.save_crdt()).unwrap();
-    host.block_on(host.hide_repo(&added.name)).unwrap();
-    assert!(host.crdt_state().hidden_repos.contains(&added.name));
+    host.block_on(host.hide_project(&project)).unwrap();
+    assert!(host.crdt_state().hidden_projects.contains(&project.0));
     assert!(
         host.mark_closed(&main, true).is_ok(),
-        "hidden repo's main chat may be closed"
+        "a hidden project's main chat may be closed"
     );
     host.mark_closed(&main, false).unwrap();
 
-    // Re-listing via `add_local` -> `list_again` must remove the repo from
-    // `crdt.hidden_repos`, persist `crdt.cbor`, and protect its main chat
-    // again.
+    // Re-listing via `add_local` -> `list_again` must remove its project
+    // from `crdt.hidden_projects`, persist `crdt.cbor`, and protect its
+    // main chat again.
     let relisted = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
     assert_eq!(relisted.name, added.name);
+    assert_eq!(relisted.project, project, "in the project it was in");
     assert!(
-        !host.crdt_state().hidden_repos.contains(&added.name),
-        "list_again must clear hidden_repos in CRDT"
+        !host.crdt_state().hidden_projects.contains(&project.0),
+        "list_again must clear hidden_projects in CRDT"
     );
     assert!(
         host.mark_closed(&main, true).is_err(),
@@ -708,6 +711,6 @@ fn relisting_a_hidden_local_repo_clears_crdt_hidden_repos() {
     // Persists across restart.
     drop(host);
     let (restarted, _events) = disk.start(ScriptedModel::new());
-    assert!(!restarted.crdt_state().hidden_repos.contains(&added.name));
+    assert!(!restarted.crdt_state().hidden_projects.contains(&project.0));
     assert!(restarted.mark_closed(&main, true).is_err());
 }

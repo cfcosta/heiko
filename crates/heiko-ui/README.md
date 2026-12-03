@@ -21,7 +21,7 @@ It is a library: the `heiko` app (`crates/heiko`) is the binary.
 
 `Host` owns a tokio runtime beside GPUI's executor. A new run starts on that
 runtime; a task reads its events and sends them to the workspace on the UI
-thread. Each repository is cloned into a project under
+thread. Each repository is cloned into a checkout under
 `$XDG_DATA_HOME/heiko/repos`, with a main chat per repository, and each run
 gets a jj workspace there with a commit per turn. Runs land on their parent
 as stacked diffs, queue while the parent works, and push to GitHub. The
@@ -33,8 +33,8 @@ Where it keeps its files (`HostConfig`):
 | --------------------------------------- | ----------------------------------------------------- |
 | `$XDG_DATA_HOME/heiko/runs.db`          | The run store                                         |
 | `$XDG_DATA_HOME/heiko/uploads`          | The images the person sent, by key, for interfaces    |
-| `$XDG_DATA_HOME/heiko/repos`            | The projects                                          |
-| `$XDG_DATA_HOME/heiko/repos.json`       | The repositories heiko lists                          |
+| `$XDG_DATA_HOME/heiko/repos`            | The checkouts                                         |
+| `$XDG_DATA_HOME/heiko/projects.json`       | The repositories heiko lists                          |
 | `$XDG_CONFIG_HOME/heiko/models.json`    | The person's model choices                            |
 | `$XDG_CONFIG_HOME/heiko/interface.json` | Interface settings (`reduce_motion`, `notifications`) |
 | `~/.agents/skills`                      | The person's skills (heiko-skills, a Luau package)    |

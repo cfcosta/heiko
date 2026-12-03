@@ -22,11 +22,12 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_remote::{
     models::ModelChoice,
     view::{Item, RunView, ToolState},
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -47,9 +48,9 @@ fn own_dir() -> PathBuf {
     tempfile::tempdir().unwrap().keep()
 }
 
-/// A project imported from a new repository with one commit, under
+/// A checkout imported from a new repository with one commit, under
 /// `dir`.
-fn project(dir: &Path) -> Project {
+fn checkout(dir: &Path) -> Checkout {
     let checkout = dir.join("checkout");
     if !checkout.exists() {
         std::fs::create_dir_all(&checkout).unwrap();
@@ -60,12 +61,12 @@ fn project(dir: &Path) -> Project {
         );
     }
     // Each host imports it afresh; its plugins' stores stay in `dir`.
-    heiko_vcs_host::ProjectRepo::import(
+    heiko_vcs_host::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         own_dir().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -89,7 +90,7 @@ fn host_at(
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -105,7 +106,7 @@ fn host_at(
         .with_repository(
             REPO,
             Arc::new(heiko_vcs_host::JjRepository::new(
-                project(dir),
+                checkout(dir),
                 Identity::default(),
             )),
         );
@@ -168,9 +169,9 @@ fn wait_until_done(host: &Host, run: &RunId) {
 /// Carries out the rules page's `action` with `args`, as a click on it
 /// does.
 fn page_act(host: &Host, action: &str, args: Value) {
-    let act = heiko_luau_plugins::Act::RepoAction {
+    let act = heiko_luau_plugins::Act::ProjectAction {
         plugin: heiko_luau_plugins::names::CONSTITUTION.into(),
-        repo: REPO.into(),
+        project: project(host).0,
         action: action.into(),
         args,
     };
@@ -186,7 +187,7 @@ fn page(host: &Host) -> String {
     let act = heiko_luau_plugins::Act::Page {
         plugin: heiko_luau_plugins::names::CONSTITUTION.into(),
         page: "rules".into(),
-        params: [("repo".to_owned(), REPO.to_owned())].into(),
+        params: [("project".to_owned(), project(host).0)].into(),
         decide: true,
         drafts: Default::default(),
     };
@@ -200,11 +201,16 @@ fn page(host: &Host) -> String {
     page["tree"].to_string()
 }
 
-/// What heiko-constitution keeps of the repository, for its sidebar entry.
+/// The project the repository is in, as the host lists it.
+fn project(host: &Host) -> ProjectId {
+    host.project_of(REPO).expect("the repository is listed")
+}
+
+/// What heiko-constitution keeps of the project, for its sidebar entry.
 fn kept(host: &Host) -> Value {
     let catalog = host.block_on(host.catalog());
-    let repo = catalog.repos.iter().find(|repo| repo.name == REPO).unwrap();
-    repo.plugins[heiko_luau_plugins::NAME].json()
+    let project = catalog.project_of_repo(REPO).unwrap();
+    project.plugins[heiko_luau_plugins::NAME].json()
         [heiko_luau_plugins::names::CONSTITUTION]
         .clone()
 }
@@ -336,9 +342,10 @@ fn a_broken_constitution_can_be_removed_and_settings_are_saved() {
     let stores = heiko_luau_plugins_host::store::Stores::at(
         host.plugin_dir(heiko_luau_plugins::NAME).join("stores"),
     );
+    let id = project(&host);
     host.block_on(async {
         let kv = stores
-            .of(heiko_luau_plugins::names::CONSTITUTION, REPO)
+            .of(heiko_luau_plugins::names::CONSTITUTION, id.as_str())
             .await
             .unwrap();
         let mut session = kv.session().await;
@@ -372,9 +379,9 @@ fn a_broken_constitution_can_be_removed_and_settings_are_saved() {
     page_act(&host, "open", json!({}));
     page_act(&host, "write", json!({ "text": "No unwrap." }));
     page_act(&host, "place", json!({ "place": "write.content" }));
-    let act = heiko_luau_plugins::Act::RepoAction {
+    let act = heiko_luau_plugins::Act::ProjectAction {
         plugin: heiko_luau_plugins::names::CONSTITUTION.into(),
-        repo: REPO.into(),
+        project: project(&host).0,
         action: "save".into(),
         args: json!({}),
     };
@@ -404,9 +411,9 @@ fn a_broken_constitution_can_be_removed_and_settings_are_saved() {
         // the one picked; and five answers may go back, a square each,
         // which sets it to that many.
         drawn.contains(
-            r#"{"piece":"segments","choices":[{"label":"let through","value":"allow"},{"label":"refuse","value":"block"}],"picked":"block","action":"luau-repo/heiko-constitution/settings","args":{}}"#
+            r#"{"piece":"segments","choices":[{"label":"let through","value":"allow"},{"label":"refuse","value":"block"}],"picked":"block","action":"luau-project/heiko-constitution/settings","args":{}}"#
         ) && drawn.contains(
-            r#"{"piece":"square","label":"5","style":"outlined","tone":"warn","action":"luau-repo/heiko-constitution/settings","args":{"max_holds":5}}"#
+            r#"{"piece":"square","label":"5","style":"outlined","tone":"warn","action":"luau-project/heiko-constitution/settings","args":{"max_holds":5}}"#
         ) && !drawn.contains(r#"{"piece":"square","label":"6","#),
         "{drawn}"
     );

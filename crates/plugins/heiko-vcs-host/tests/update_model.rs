@@ -1,10 +1,10 @@
-//! Updating a project while its main chat commits on trunk
-//! (`docs/reference/vcs.md`, "Projects" and "A repository's main chat").
+//! Updating a checkout while its main chat commits on trunk
+//! (`docs/reference/vcs.md`, "Checkouts" and "A repository's main chat").
 //!
-//! A Git checkout is changed by drawn `git` commands: commits, amends,
+//! A Git clone is changed by drawn `git` commands: commits, amends,
 //! resets, branches made, moved, renamed and deleted, a new `HEAD`,
-//! tags, packed refs and `git gc`. The project is made from it as a
-//! checkout, a linked worktree, a bare repository or a remote reached
+//! tags, packed refs and `git gc`. The checkout is made from it as a
+//! clone, a linked worktree, a bare repository or a remote reached
 //! through a `file://` URL, and is updated from it again and again. The
 //! main chat commits on trunk and catches up between updates, and chats
 //! sit on the trunk as it was.
@@ -29,7 +29,7 @@ use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
-use heiko_vcs_host::{Head, Identity, ProjectRepo, UpdateFrom, Vcs};
+use heiko_vcs_host::{Head, Identity, CheckoutRepo, UpdateFrom, Vcs};
 
 const BRANCHES: [&str; 5] = ["main", "master", "trunk", "feature", "feat/x"];
 const TAGS: [&str; 2] = ["v1", "v2"];
@@ -92,20 +92,20 @@ fn head_branch(git_dir: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Where the project comes from.
+/// Where the checkout comes from.
 #[derive(Debug, Clone, Copy, PartialEq, hegel::PrettyPrintable)]
 enum Kind {
-    /// The checkout itself, with a `core.worktree` key in its config.
-    Checkout,
-    /// A linked worktree of the checkout, on a detached `HEAD`.
+    /// The clone itself, with a `core.worktree` key in its config.
+    Clone,
+    /// A linked worktree of the clone, on a detached `HEAD`.
     Worktree,
-    /// A bare repository the checkout pushes to.
+    /// A bare repository the clone pushes to.
     Bare,
     /// A clone of that bare repository, updated over a `file://` URL.
     Remote,
 }
 
-/// Something done to the checkout.
+/// Something done to the clone.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
 enum Op {
     /// A commit on whatever `HEAD` is, rewriting `f.txt`.
@@ -116,7 +116,7 @@ enum Op {
     Reset,
     /// A branch at `HEAD`.
     Branch(String),
-    Checkout(String),
+    Switch(String),
     Detach,
     Delete(String),
     /// `git branch -m`: `HEAD` follows when it names the branch.
@@ -142,7 +142,7 @@ fn op(tc: &TestCase) -> Op {
         3 => Op::Amend,
         4 => Op::Reset,
         5 | 6 => Op::Branch(tc.draw(branch())),
-        7 => Op::Checkout(tc.draw(branch())),
+        7 => Op::Switch(tc.draw(branch())),
         8 => Op::Detach,
         9 | 10 => Op::Delete(tc.draw(branch())),
         11 => Op::Rename(tc.draw(branch()), tc.draw(branch())),
@@ -173,17 +173,17 @@ struct Chat {
 struct Machine {
     home: tempfile::TempDir,
     kind: Kind,
-    /// The checkout the drawn commands change.
+    /// The clone the drawn commands change.
     work: PathBuf,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     main: Vcs,
-    /// Commits made in the checkout, for distinct contents.
+    /// Commits made in the clone, for distinct contents.
     commits: usize,
     /// The source's branches as the last import or update saw them.
     imported: BTreeMap<String, String>,
     /// The branch trunk follows, as the copy's `HEAD` names it: the
     /// source's at the import, and a bare source's or a remote's after
-    /// each update. A checkout's `HEAD` is its checked-out branch, which
+    /// each update. A clone's `HEAD` is its checked-out branch, which
     /// an update leaves alone.
     head: Option<String>,
     /// Bookmarks the main chat moved since upstream last moved them:
@@ -195,23 +195,23 @@ struct Machine {
     /// The upstream commit the main chat's commits (or its `@`) stand
     /// on; the root commit before its first catch-up.
     base: String,
-    /// Trunk, as the project should report it.
+    /// Trunk, as the checkout should report it.
     trunk: String,
     chats: Vec<Chat>,
-    /// The checkout changed since the last update.
+    /// The clone changed since the last update.
     dirty: bool,
 }
 
 impl Machine {
     fn new(tc: &TestCase) -> Self {
         let kind = tc.draw(gs::sampled_from(vec![
-            Kind::Checkout,
+            Kind::Clone,
             Kind::Worktree,
             Kind::Bare,
             Kind::Remote,
         ]));
         tc.event(match kind {
-            Kind::Checkout => "from a checkout",
+            Kind::Clone => "from a clone",
             Kind::Worktree => "from a linked worktree",
             Kind::Bare => "from a bare repository",
             Kind::Remote => "from a remote",
@@ -220,7 +220,7 @@ impl Machine {
         Self::from_source(kind, initial)
     }
 
-    /// A project made from a source of `kind`, whose checkout has one
+    /// A checkout made from a source of `kind`, whose clone has one
     /// commit on branch `initial`.
     fn from_source(kind: Kind, initial: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
@@ -231,7 +231,7 @@ impl Machine {
         git(&work, &["add", "-A"]);
         git(&work, &["commit", "--quiet", "-m", "first"]);
         let source = match kind {
-            Kind::Checkout => {
+            Kind::Clone => {
                 let path = work.to_str().unwrap();
                 git(&work, &["config", "core.worktree", path]);
                 work.clone()
@@ -247,28 +247,28 @@ impl Machine {
                 let bare = home.path().join("bare.git");
                 std::fs::create_dir_all(&bare).unwrap();
                 git(&bare, &["init", "--quiet", "--bare"]);
-                // The checkout's pushes may delete the branch `HEAD`
+                // The clone's pushes may delete the branch `HEAD`
                 // names; the next push sets `HEAD` again.
                 git(&bare, &["config", "receive.denyDeleteCurrent", "ignore"]);
                 home.path().join("bare.git")
             }
         };
         publish(kind, &work, &home.path().join("bare.git"));
-        let project = match kind {
-            Kind::Remote => heiko_vcs_host::ProjectRepo::clone(
+        let checkout = match kind {
+            Kind::Remote => heiko_vcs_host::CheckoutRepo::clone(
                 &url(home.path()),
                 None,
                 home.path().join("p"),
                 Identity::default(),
             ),
-            _ => heiko_vcs_host::ProjectRepo::import(
+            _ => heiko_vcs_host::CheckoutRepo::import(
                 source.to_str().unwrap(),
                 home.path().join("p"),
                 Identity::default(),
             ),
         }
         .unwrap();
-        let dir = project.main_dir().to_owned();
+        let dir = checkout.main_dir().to_owned();
         let main = heiko_testing::block_on_io(heiko_vcs_host::Vcs::open(
             &dir,
             Identity::default(),
@@ -278,7 +278,7 @@ impl Machine {
             home,
             kind,
             work,
-            project,
+            checkout,
             main,
             commits: 0,
             imported: BTreeMap::new(),
@@ -297,10 +297,10 @@ impl Machine {
         machine
     }
 
-    /// The Git directory the project mirrors.
+    /// The Git directory the checkout mirrors.
     fn source_git(&self) -> PathBuf {
         match self.kind {
-            Kind::Checkout | Kind::Worktree => self.work.join(".git"),
+            Kind::Clone | Kind::Worktree => self.work.join(".git"),
             Kind::Bare | Kind::Remote => self.home.path().join("bare.git"),
         }
     }
@@ -310,7 +310,7 @@ impl Machine {
         refs(&self.source_git(), "refs/heads/")
     }
 
-    /// The bookmarks the project should have: the source's branches,
+    /// The bookmarks the checkout should have: the source's branches,
     /// with the main chat's moves on top. A run's head is none.
     fn want_bookmarks(&self) -> BTreeMap<String, Option<String>> {
         self.bookmarks_over(self.branches())
@@ -339,7 +339,7 @@ impl Machine {
         self.trunk_over(&self.want_bookmarks())
     }
 
-    /// [`Self::want_trunk`], over the `bookmarks` the project should have.
+    /// [`Self::want_trunk`], over the `bookmarks` the checkout should have.
     fn trunk_over(
         &self,
         bookmarks: &BTreeMap<String, Option<String>>,
@@ -357,9 +357,9 @@ impl Machine {
             })
     }
 
-    /// The project's Git store has the source's branches as
+    /// The checkout's Git store has the source's branches as
     /// remote-tracking branches, its tags and its `HEAD`, and the
-    /// project its bookmarks and trunk.
+    /// checkout its bookmarks and trunk.
     fn check_mirror(&self) {
         let store = self.store();
         let source = self.source_git();
@@ -376,25 +376,25 @@ impl Machine {
             "the Git store's tags"
         );
         assert_eq!(
-            self.project.default_branch(),
+            self.checkout.default_branch(),
             self.head,
             "the default branch"
         );
         let got: BTreeMap<String, Option<String>> = self
-            .project
+            .checkout
             .bookmarks("")
             .unwrap()
             .into_iter()
             .map(|name| {
-                let id = self.project.bookmark(&name).unwrap();
+                let id = self.checkout.bookmark(&name).unwrap();
                 (name, id)
             })
             .collect();
         let want = self.bookmarks_over(branches.clone());
         assert_eq!(got, want, "bookmarks");
         let (name, id) = self.trunk_over(&want);
-        assert_eq!(self.project.trunk_name().unwrap(), name, "trunk's name");
-        assert_eq!(self.project.trunk().unwrap(), id, "trunk");
+        assert_eq!(self.checkout.trunk_name().unwrap(), name, "trunk's name");
+        assert_eq!(self.checkout.trunk().unwrap(), id, "trunk");
         // Every branch's files are readable at its commit. Read the oracle
         // blob in-process via `gix` to avoid spawning `git show` per branch.
         let source_repo = gix::open(&source).unwrap();
@@ -405,7 +405,7 @@ impl Machine {
             let entry = tree.lookup_entry_by_path("f.txt").unwrap().unwrap();
             let blob = entry.object().unwrap();
             let want = std::str::from_utf8(&blob.data).unwrap().trim();
-            let (got, _) = self.project.file_at(id, "f.txt").unwrap().unwrap();
+            let (got, _) = self.checkout.file_at(id, "f.txt").unwrap().unwrap();
             assert_eq!(String::from_utf8(got).unwrap().trim(), want);
         }
     }
@@ -421,13 +421,13 @@ impl Machine {
             from: None,
             snapshot: false,
         };
-        let now = self.project.current([link]).unwrap().remove(0);
+        let now = self.checkout.current([link]).unwrap().remove(0);
         assert!(!now.commit_id.is_empty(), "change {change_id} is gone");
         now.commit_id
     }
 
     /// Whether `ancestor` is an ancestor of `of`, as `git` says in the
-    /// project's store.
+    /// checkout's store.
     fn git_ancestor(&self, ancestor: &str, of: &str) -> bool {
         if ancestor == ROOT {
             return true;
@@ -438,9 +438,9 @@ impl Machine {
         is_ancestor(&self.store(), ancestor, of)
     }
 
-    /// The project's Git store, colocated with its main workspace.
+    /// The checkout's Git store, colocated with its main workspace.
     fn store(&self) -> PathBuf {
-        self.project.main_dir().to_owned().join(".git")
+        self.checkout.main_dir().to_owned().join(".git")
     }
 
     /// Whether upstream dropped what the main chat stands on: the trunk
@@ -498,7 +498,7 @@ impl Machine {
                 }
                 git(&work, &["branch", name]);
             }
-            Op::Checkout(name) if branches.contains_key(name) => {
+            Op::Switch(name) if branches.contains_key(name) => {
                 git(&work, &["checkout", "--quiet", name]);
             }
             Op::Detach => {
@@ -560,20 +560,20 @@ impl Machine {
         self.dirty = true;
     }
 
-    /// `ProjectRepo::update`, against the model.
+    /// `CheckoutRepo::update`, against the model.
     fn do_update(&mut self, tc: &TestCase) {
         publish(self.kind, &self.work, &self.home.path().join("bare.git"));
         let from = match self.kind {
             Kind::Remote => None,
-            Kind::Checkout => Some(self.work.clone()),
+            Kind::Clone => Some(self.work.clone()),
             Kind::Worktree => Some(self.home.path().join("wt")),
             Kind::Bare => Some(self.source_git()),
         };
         let url = url(self.home.path());
         let before = self.trunk.clone();
         let updated = match &from {
-            Some(path) => self.project.update(UpdateFrom::Checkout(path)),
-            None => self.project.update(UpdateFrom::Remote {
+            Some(path) => self.checkout.update(UpdateFrom::Clone(path)),
+            None => self.checkout.update(UpdateFrom::Remote {
                 url: &url,
                 token: None,
             }),
@@ -590,7 +590,7 @@ impl Machine {
         if matches!(self.kind, Kind::Bare | Kind::Remote) {
             self.head = head_branch(&self.source_git());
         } else if self.head != head_branch(&self.source_git()) {
-            tc.event("an update from a checkout on another branch");
+            tc.event("an update from a clone on another branch");
         }
         let head = self.head.clone();
         for (name, id) in std::mem::take(&mut self.local) {
@@ -624,13 +624,13 @@ impl Machine {
         // Chats stay as they were.
         for chat in &self.chats {
             assert_eq!(
-                self.project.head(&run_head(&chat.name)).unwrap(),
+                self.checkout.head(&run_head(&chat.name)).unwrap(),
                 Some(chat.commit_id.clone()),
                 "an update moved {}",
                 chat.name
             );
             assert_eq!(
-                self.project.workspace_head(&chat.name).unwrap(),
+                self.checkout.workspace_head(&chat.name).unwrap(),
                 Some(chat.wc.clone())
             );
         }
@@ -645,7 +645,7 @@ impl Machine {
         if self.base_dropped() {
             tc.event("upstream dropped the main chat's base");
         }
-        let name = self.project.trunk_name().unwrap();
+        let name = self.checkout.trunk_name().unwrap();
         let trunk = self.trunk.clone();
         let ahead = self.own_ancestor_of_trunk();
         // Oldest first.
@@ -679,7 +679,7 @@ impl Machine {
         if let Some(oldest) = behind.first() {
             let first = self.now(&oldest.change_id);
             assert_eq!(
-                self.project.parent_of(&first).unwrap(),
+                self.checkout.parent_of(&first).unwrap(),
                 (trunk != ROOT).then(|| trunk.clone()),
                 "the main chat's commits go on top of trunk"
             );
@@ -699,7 +699,7 @@ impl Machine {
                     from: None,
                     snapshot: false,
                 };
-                *id = self.project.current([link]).unwrap().remove(0).commit_id;
+                *id = self.checkout.current([link]).unwrap().remove(0).commit_id;
             }
         }
         let head = moved.head.clone();
@@ -711,13 +711,13 @@ impl Machine {
             self.local.insert(name, head.clone());
         }
         self.trunk = head;
-        assert_eq!(self.project.trunk().unwrap(), self.trunk);
+        assert_eq!(self.checkout.trunk().unwrap(), self.trunk);
         // A chat on a commit the catch-up rewrote moves with it.
         for i in 0..self.chats.len() {
             let now = self.now(&self.chats[i].change_id);
             if now != self.chats[i].commit_id {
                 tc.event("a catch-up moves a chat");
-                let wc = self.project.workspace_head(&self.chats[i].name);
+                let wc = self.checkout.workspace_head(&self.chats[i].name);
                 self.chats[i].wc = wc.unwrap().unwrap();
                 self.chats[i].commit_id = now;
             }
@@ -729,13 +729,13 @@ impl Machine {
         for own in &self.own {
             let at = self.now(&own.change_id);
             assert!(
-                self.project.file_at(&at, &own.file).unwrap().is_some(),
+                self.checkout.file_at(&at, &own.file).unwrap().is_some(),
                 "{own:?} lost its file"
             );
         }
         for chat in &self.chats {
             let at = self.now(&chat.change_id);
-            assert!(self.project.file_at(&at, &chat.file).unwrap().is_some());
+            assert!(self.checkout.file_at(&at, &chat.file).unwrap().is_some());
         }
     }
 }
@@ -745,7 +745,7 @@ fn url(home: &Path) -> String {
     format!("file://{}", home.join("bare.git").display())
 }
 
-/// Copies the checkout's refs and `HEAD` to the bare repository, for
+/// Copies the clone's refs and `HEAD` to the bare repository, for
 /// the kinds that have one.
 fn publish(kind: Kind, work: &Path, bare: &Path) {
     if !matches!(kind, Kind::Bare | Kind::Remote) {
@@ -775,7 +775,7 @@ fn publish(kind: Kind, work: &Path, bare: &Path) {
 
 #[hegel::state_machine]
 impl Machine {
-    /// Upstream moves on: a few commands in the checkout.
+    /// Upstream moves on: a few commands in the clone.
     #[rule(weight = 3)]
     fn upstream(&mut self, tc: TestCase) {
         let ops = tc.draw(gs::vecs(op()).min_size(1).max_size(4));
@@ -794,16 +794,16 @@ impl Machine {
     #[rule(weight = 3)]
     fn main_commit(&mut self, tc: TestCase) {
         self.do_catch_up(&tc);
-        let name = self.project.trunk_name().unwrap();
+        let name = self.checkout.trunk_name().unwrap();
         let file = format!("m{}.txt", self.own.len());
-        let dir = self.project.main_dir().to_owned();
+        let dir = self.checkout.main_dir().to_owned();
         std::fs::write(dir.join(&file), "ours\n").unwrap();
         let before = self.trunk.clone();
         let committed =
             block_on(self.main.commit_all("ours", name.clone())).unwrap();
         assert!(committed.changed);
         assert_eq!(
-            self.project.parent_of(&committed.commit_id).unwrap(),
+            self.checkout.parent_of(&committed.commit_id).unwrap(),
             (before != ROOT).then_some(before)
         );
         self.own.push(Own {
@@ -827,13 +827,13 @@ impl Machine {
             return;
         }
         let name = format!("chat{}", self.chats.len());
-        let vcs = self.project.add_workspace(&name, &self.trunk).unwrap();
+        let vcs = self.checkout.add_workspace(&name, &self.trunk).unwrap();
         let file = format!("{name}.txt");
-        std::fs::write(self.project.workspace_dir(&name).join(&file), "c\n")
+        std::fs::write(self.checkout.workspace_dir(&name).join(&file), "c\n")
             .unwrap();
         let committed =
             block_on(vcs.commit_all("chat", run_head(&name))).unwrap();
-        let wc = self.project.workspace_head(&name).unwrap().unwrap();
+        let wc = self.checkout.workspace_head(&name).unwrap().unwrap();
         self.chats.push(Chat {
             name,
             commit_id: committed.commit_id,
@@ -845,9 +845,9 @@ impl Machine {
     }
 
     #[invariant(always_run)]
-    fn the_project_follows(&self, tc: TestCase) {
+    fn the_checkout_follows(&self, tc: TestCase) {
         tc.event_value("main chat commits", self.own.len() as f64);
-        assert_eq!(self.project.trunk().unwrap(), self.trunk, "trunk");
+        assert_eq!(self.checkout.trunk().unwrap(), self.trunk, "trunk");
         self.check_own();
     }
 }
@@ -873,9 +873,9 @@ fn updates_follow_the_source_nightly(tc: TestCase) {
     hegel::stateful::machine(machine).steps(40).run(tc);
 }
 
-/// A checkout with one commit on `main`, writing `f.txt`, and a
-/// project made from it whose main chat has caught up with trunk.
-fn caught_up() -> (tempfile::TempDir, PathBuf, ProjectRepo, Vcs) {
+/// A clone with one commit on `main`, writing `f.txt`, and a
+/// checkout made from it whose main chat has caught up with trunk.
+fn caught_up() -> (tempfile::TempDir, PathBuf, CheckoutRepo, Vcs) {
     let home = tempfile::tempdir().unwrap();
     let work = home.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
@@ -883,22 +883,22 @@ fn caught_up() -> (tempfile::TempDir, PathBuf, ProjectRepo, Vcs) {
     std::fs::write(work.join("f.txt"), "0\n").unwrap();
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "--quiet", "-m", "first"]);
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         work.to_str().unwrap(),
         home.path().join("p"),
         Identity::default(),
     )
     .unwrap();
-    let dir = project.main_dir().to_owned();
+    let dir = checkout.main_dir().to_owned();
     let main = heiko_testing::block_on_io(heiko_vcs_host::Vcs::open(
         &dir,
         Identity::default(),
     ))
     .unwrap();
-    let trunk = project.trunk().unwrap();
-    block_on(main.move_onto(trunk, project.trunk_name().unwrap(), true))
+    let trunk = checkout.trunk().unwrap();
+    block_on(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
         .unwrap();
-    (home, work, project, main)
+    (home, work, checkout, main)
 }
 
 /// Upstream drops a commit the main chat stands on, and the main chat
@@ -906,21 +906,21 @@ fn caught_up() -> (tempfile::TempDir, PathBuf, ProjectRepo, Vcs) {
 /// has it: what upstream dropped stays dropped.
 #[test]
 fn a_catch_up_leaves_what_upstream_dropped() {
-    let (_home, work, project, main) = caught_up();
+    let (_home, work, checkout, main) = caught_up();
     std::fs::write(work.join("f.txt"), "1\n").unwrap();
     git(&work, &["commit", "--quiet", "-am", "second"]);
-    project.update(UpdateFrom::Checkout(&work)).unwrap();
-    let name = project.trunk_name().unwrap();
-    block_on(main.move_onto(project.trunk().unwrap(), name.clone(), true))
+    checkout.update(UpdateFrom::Clone(&work)).unwrap();
+    let name = checkout.trunk_name().unwrap();
+    block_on(main.move_onto(checkout.trunk().unwrap(), name.clone(), true))
         .unwrap();
 
     git(&work, &["reset", "--quiet", "--hard", "HEAD~1"]);
     let first = git(&work, &["rev-parse", "HEAD"]);
-    let updated = project.update(UpdateFrom::Checkout(&work)).unwrap();
+    let updated = checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(updated.after, first);
     let moved = block_on(main.move_onto(first.clone(), name, true)).unwrap();
     assert_eq!(moved.changes, [], "the catch-up moved upstream's commits");
-    assert_eq!(project.trunk().unwrap(), first);
+    assert_eq!(checkout.trunk().unwrap(), first);
 }
 
 /// Upstream amends the commit the main chat's own commit stands on.
@@ -928,10 +928,10 @@ fn a_catch_up_leaves_what_upstream_dropped() {
 /// not the commit the amend replaced, so nothing conflicts.
 #[test]
 fn a_catch_up_onto_an_amend_moves_only_the_main_chats_commits() {
-    let (_home, work, project, main) = caught_up();
-    let dir = project.main_dir().to_owned();
+    let (_home, work, checkout, main) = caught_up();
+    let dir = checkout.main_dir().to_owned();
     std::fs::write(dir.join("ours.txt"), "ours\n").unwrap();
-    let name = project.trunk_name().unwrap();
+    let name = checkout.trunk_name().unwrap();
     let ours = block_on(main.commit_all("ours", name.clone())).unwrap();
 
     std::fs::write(work.join("f.txt"), "amended\n").unwrap();
@@ -940,15 +940,15 @@ fn a_catch_up_onto_an_amend_moves_only_the_main_chats_commits() {
         &["commit", "--quiet", "-a", "--amend", "-m", "amended"],
     );
     let amended = git(&work, &["rev-parse", "HEAD"]);
-    project.update(UpdateFrom::Checkout(&work)).unwrap();
-    assert_eq!(project.trunk().unwrap(), amended);
+    checkout.update(UpdateFrom::Clone(&work)).unwrap();
+    assert_eq!(checkout.trunk().unwrap(), amended);
     let moved = block_on(main.move_onto(amended.clone(), name, true)).unwrap();
     let ids: Vec<&str> =
         moved.changes.iter().map(|c| c.change_id.as_str()).collect();
     assert_eq!(ids, [ours.change_id.as_str()]);
     assert!(moved.conflicts.is_empty(), "{moved:?}");
-    assert_eq!(project.parent_of(&moved.head).unwrap(), Some(amended));
-    assert_eq!(project.trunk().unwrap(), moved.head);
+    assert_eq!(checkout.parent_of(&moved.head).unwrap(), Some(amended));
+    assert_eq!(checkout.trunk().unwrap(), moved.head);
 }
 
 /// The main chat commits on `main`, and upstream renames `main` to
@@ -959,18 +959,18 @@ fn a_catch_up_onto_an_amend_moves_only_the_main_chats_commits() {
 /// the new trunk.
 #[test]
 fn a_bookmark_the_main_chat_moved_takes_upstreams_side() {
-    let (_home, work, project, main) = caught_up();
-    let dir = project.main_dir().to_owned();
+    let (_home, work, checkout, main) = caught_up();
+    let dir = checkout.main_dir().to_owned();
     std::fs::write(dir.join("ours.txt"), "ours\n").unwrap();
     let ours = block_on(main.commit_all("ours", "main")).unwrap();
 
     git(&work, &["branch", "--quiet", "-m", "main", "trunk"]);
-    project.update(UpdateFrom::Checkout(&work)).unwrap();
-    assert_eq!(project.trunk_name().unwrap(), "trunk");
-    assert_eq!(project.bookmarks("").unwrap(), ["trunk"]);
+    checkout.update(UpdateFrom::Clone(&work)).unwrap();
+    assert_eq!(checkout.trunk_name().unwrap(), "trunk");
+    assert_eq!(checkout.bookmarks("").unwrap(), ["trunk"]);
     let moved = block_on(main.move_onto(
-        project.trunk().unwrap(),
-        project.trunk_name().unwrap(),
+        checkout.trunk().unwrap(),
+        checkout.trunk_name().unwrap(),
         true,
     ))
     .unwrap();
@@ -984,16 +984,16 @@ fn a_bookmark_the_main_chat_moved_takes_upstreams_side() {
 /// trunk's bookmark on a commit upstream never had.
 #[test]
 fn a_catch_up_onto_no_trunk_points_no_bookmark_at_the_root() {
-    let (_home, work, project, main) = caught_up();
+    let (_home, work, checkout, main) = caught_up();
     git(&work, &["checkout", "--quiet", "--detach"]);
     git(&work, &["branch", "--quiet", "-D", "main"]);
-    let updated = project.update(UpdateFrom::Checkout(&work)).unwrap();
+    let updated = checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(updated.after, ROOT);
-    let name = project.trunk_name().unwrap();
+    let name = checkout.trunk_name().unwrap();
     let moved = block_on(main.move_onto(ROOT, name, true)).unwrap();
     assert_eq!(moved.head, ROOT);
-    assert_eq!(project.bookmarks("").unwrap(), Vec::<String>::new());
-    assert_eq!(project.trunk().unwrap(), ROOT);
+    assert_eq!(checkout.bookmarks("").unwrap(), Vec::<String>::new());
+    assert_eq!(checkout.trunk().unwrap(), ROOT);
 }
 
 /// The main chat commits twice on `main`, then the source's `HEAD`
@@ -1010,14 +1010,14 @@ fn a_catch_up_leaves_the_main_chats_commits_under_trunk() {
         m.main_commit(tc.clone());
         m.main_commit(tc.clone());
         m.do_op(&tc, &Op::Branch("master".into()));
-        m.do_op(&tc, &Op::Checkout("master".into()));
+        m.do_op(&tc, &Op::Switch("master".into()));
         m.do_update(&tc);
         m.main_commit(tc.clone());
-        m.do_op(&tc, &Op::Checkout("main".into()));
+        m.do_op(&tc, &Op::Switch("main".into()));
         m.do_update(&tc);
-        m.the_project_follows(tc.clone());
+        m.the_checkout_follows(tc.clone());
         m.catch_up(tc.clone());
-        m.the_project_follows(tc);
+        m.the_checkout_follows(tc);
     })
     .settings(hegel::Settings::new().test_cases(1))
     .run();
@@ -1072,9 +1072,9 @@ fn refs_and_ancestry_read_as_git_does() {
 #[test]
 fn a_bookmark_upstream_moved_under_the_main_chats_commit_takes_upstreams_side()
 {
-    let (_home, work, project, main) = caught_up();
-    let name = project.trunk_name().unwrap();
-    let dir = project.main_dir().to_owned();
+    let (_home, work, checkout, main) = caught_up();
+    let name = checkout.trunk_name().unwrap();
+    let dir = checkout.main_dir().to_owned();
     std::fs::write(dir.join("ours.txt"), "ours\n").unwrap();
     block_on(main.commit_all("ours", name.clone())).unwrap();
 
@@ -1084,14 +1084,14 @@ fn a_bookmark_upstream_moved_under_the_main_chats_commit_takes_upstreams_side()
     std::fs::write(work.join("f.txt"), "1\n").unwrap();
     git(&work, &["commit", "--quiet", "-am", "side"]);
     let side = git(&work, &["rev-parse", "HEAD"]);
-    project.update(UpdateFrom::Checkout(&work)).unwrap();
+    checkout.update(UpdateFrom::Clone(&work)).unwrap();
     let moved =
         block_on(main.move_onto(side.clone(), name.clone(), true)).unwrap();
-    assert_eq!(project.parent_of(&moved.head).unwrap(), Some(side.clone()));
-    assert_eq!(project.bookmark(&name).unwrap(), Some(moved.head.clone()));
+    assert_eq!(checkout.parent_of(&moved.head).unwrap(), Some(side.clone()));
+    assert_eq!(checkout.bookmark(&name).unwrap(), Some(moved.head.clone()));
 
     // Upstream moves trunk's branch there too.
     git(&work, &["branch", "--quiet", "-f", &name, "side"]);
-    project.update(UpdateFrom::Checkout(&work)).unwrap();
-    assert_eq!(project.bookmark(&name).unwrap(), Some(side));
+    checkout.update(UpdateFrom::Clone(&work)).unwrap();
+    assert_eq!(checkout.bookmark(&name).unwrap(), Some(side));
 }

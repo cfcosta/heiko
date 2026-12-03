@@ -12,8 +12,8 @@
 //!   `heiko_demo::SCREENS`: run, plugins, constitution, pr-opened,
 //!   pair-scan, rules-broken, and so on.
 //!   With a sign-in, only `page:<plugin>/<page>[?key=value&...]`, a
-//!   plugin's page, such as `page:heiko-mcp/servers?repo=` for the MCP
-//!   servers outside a repository.
+//!   plugin's page, such as `page:heiko-mcp/servers?project=` for the MCP
+//!   servers outside a project.
 //! - `--phone`: the phone layout in a 390×844 frame.
 //! - `--frame <w>x<h>`: lay out at exactly that size in the top-left
 //!   corner, to compare with the designs.
@@ -281,7 +281,7 @@ fn install_panic_hook(data_dir: std::path::PathBuf) {
 }
 
 /// Acquires an exclusive non-blocking lock on `data_dir/heiko.lock` so two
-/// live desktop instances cannot race on SQLite, `repos.json`, or `crdt.cbor`.
+/// live desktop instances cannot race on SQLite, `projects.json`, or `crdt.cbor`.
 fn acquire_instance_lock(
     data_dir: &std::path::Path,
 ) -> Result<std::fs::File, String> {
@@ -375,7 +375,7 @@ fn run_serve(args: ServeArgs) {
         store: data_dir.join("runs.db"),
         repos: data_dir.join("repos"),
         settings,
-        repo_list: data_dir.join("repos.json"),
+        project_list: data_dir.join("projects.json"),
         home: home.clone(),
         services: heiko::app_services(home.as_deref()),
     };
@@ -481,7 +481,7 @@ fn main() {
         store: data_dir.join("runs.db"),
         repos: data_dir.join("repos"),
         settings: credentials.dir.join("models.json"),
-        repo_list: data_dir.join("repos.json"),
+        project_list: data_dir.join("projects.json"),
         home: home.clone(),
         services: heiko::app_services(home.as_deref()),
     };
@@ -627,7 +627,7 @@ fn main() {
 }
 
 /// The plugin page `--open page:<plugin>/<page>[?key=value&...]` names,
-/// such as `page:heiko-mcp/servers?repo=`.
+/// such as `page:heiko-mcp/servers?project=`.
 fn plugin_page(open: &str) -> Option<Route> {
     let rest = open.strip_prefix("page:")?;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));

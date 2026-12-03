@@ -11,6 +11,10 @@
 //!   computer took first; the other move is refused, not applied.
 //! - Once everything arrives, every phone shows what the computer does,
 //!   the band's fold among it.
+//! - The board is its project's (ADR 0075): heiko lists the issues'
+//!   project, of two repositories, and another; the board's store is
+//!   under the project's id, a new name for the project keeps it, and
+//!   the other project keeps no issue whatever is done.
 
 #![allow(
     clippy::disallowed_methods,
@@ -24,16 +28,60 @@ use heiko_luau_plugins_host::store::{Fuse, Kv};
 use heiko_testing::block_on_io;
 use heiko_ui_remote::WorkspaceEvent;
 use serde_json::{Value, json};
-use sync::{Keep, Net, Who, assert_synced};
+use heiko_ui_plugin::ProjectId;
+use sync::{Keep, Layout, Net, Who, assert_synced};
 
 use crate::sync;
 
+/// The repository the issues' project has first, its other one, and
+/// another project's.
 const REPO: &str = "repo";
+const SIBLING: &str = "repo-b";
+const OTHER: &str = "other";
 const LUAU: &str = "heiko-luau-plugins";
+
+/// The projects heiko lists: the issues' own, of two repositories, and
+/// another, which keeps none (ADR 0075).
+fn layout() -> Layout {
+    Layout(vec![
+        vec![REPO.into(), SIBLING.into()],
+        vec![OTHER.into()],
+    ])
+}
+
+/// Where heiko-issues keeps the project `id`'s store: its own database,
+/// under the project's id.
+fn store_of(net: &Net, id: &ProjectId) -> PathBuf {
+    net.dir()
+        .join("plugins")
+        .join(LUAU)
+        .join("stores")
+        .join(heiko_luau_plugins::names::ISSUES)
+        .join(format!("{id}.db"))
+}
+
+/// The other project's store holds no issue: what one project keeps is
+/// not another's.
+fn assert_other_keeps_none(net: &Net) {
+    let other = net.host.project_of(OTHER).expect("listed");
+    let path = store_of(net, &other);
+    if !path.exists() {
+        return;
+    }
+    let store = block_on_io(Kv::open(&path, Fuse::never())).unwrap();
+    let kept = block_on_io(store.everything()).unwrap();
+    let issues: Vec<&String> =
+        kept.keys().filter(|key| key.starts_with("issue/")).collect();
+    assert!(issues.is_empty(), "the other project keeps {issues:?}");
+}
 
 struct Board {
     net: Net,
+    /// The issues' project.
+    project: ProjectId,
     store: Arc<Kv>,
+    /// How many names the project was given.
+    names: usize,
     /// Each issue's column, as the model has it.
     columns: BTreeMap<String, &'static str>,
     /// The band's fold, as the person left it.
@@ -52,14 +100,9 @@ fn issue(id: &str) -> Value {
 impl Board {
     fn new() -> Self {
         heiko::install();
-        let net = Net::new(2, Keep::Disk);
-        let path: PathBuf = net
-            .dir()
-            .join("plugins")
-            .join(LUAU)
-            .join("stores")
-            .join(heiko_luau_plugins::names::ISSUES)
-            .join(format!("{REPO}.db"));
+        let net = Net::in_layout(2, Keep::Disk, layout());
+        let project = net.host.project_of(REPO).expect("listed");
+        let path = store_of(&net, &project);
         let store =
             Arc::new(block_on_io(Kv::open(&path, Fuse::never())).unwrap());
         let ids: Vec<String> = (1..=3).map(|n| format!("is-000{n}")).collect();
@@ -72,7 +115,9 @@ impl Board {
         });
         Self {
             net,
+            project,
             store,
+            names: 0,
             columns: ids.into_iter().map(|id| (id, "ready")).collect(),
             folded: None,
         }
@@ -100,7 +145,9 @@ impl Board {
     /// button or drag does.
     fn act(&mut self, who: Who, action: &str, args: Value) {
         let act = json!({
-            "act": "repo_action", "plugin": heiko_luau_plugins::names::ISSUES, "repo": REPO,
+            "act": "project_action",
+            "plugin": heiko_luau_plugins::names::ISSUES,
+            "project": self.project.as_str(),
             "action": action, "args": args,
         });
         let device = self.net.device(who);
@@ -126,6 +173,8 @@ impl Board {
     fn check(&mut self) {
         self.net.settle();
         assert_eq!(self.kept(), self.columns, "the board's columns");
+        assert_other_keeps_none(&self.net);
+        self.net.assert_projects();
         // In progress is a chat's: one the computer shows holds it.
         let runs: Vec<String> = self
             .net
@@ -271,6 +320,22 @@ impl Board {
         });
         self.folded = Some(!open);
         self.check();
+    }
+
+    /// The person gives the issues' project another name, on any
+    /// device: its id stays, and the board with it.
+    #[rule(weight = 1)]
+    fn rename_the_project(&mut self, tc: TestCase) {
+        let who = self.net.who(&tc, 0.5);
+        self.names += 1;
+        let name = format!("board {}", self.names);
+        let project = self.project.clone();
+        self.net.rename_project(who, &project, &name);
+        self.check();
+        assert_eq!(
+            self.net.catalog_on(Who::Computer).project_name(&project),
+            name
+        );
     }
 
     /// heiko closes and starts again: the chats it cut off let go of what

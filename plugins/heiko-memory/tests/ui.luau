@@ -1,4 +1,4 @@
--- What memory draws: the notes pages, a repository's and the person's,
+-- What memory draws: the notes pages, a project's and the person's,
 -- the note open with its links, what a run recalled and saved in its
 -- transcript and its line in the plugin list, the review page of what
 -- imports propose, the banner and menu entry that lead to it, the
@@ -28,7 +28,9 @@ local ROOTS = {
 local function run_with(spec)
 	spec = spec or {}
 	spec.roots = spec.roots or ROOTS
-	spec.repo = spec.repo or "shop"
+	-- The project `the-shop`, with the one repository `shop`.
+	spec.project = spec.project or "the-shop"
+	spec.run_repos = spec.run_repos or { { id = "id-shop", name = "shop" } }
 	spec.repos = spec.repos or { { id = "id-shop", name = "shop", folder = SHOP } }
 	spec.repositories = spec.repositories or { shop = "/heiko/repos/shop" }
 	spec.files = spec.files or {}
@@ -392,11 +394,11 @@ t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
 	t.equal(note.text, "Recalled 2 notes")
 	local mark = note.body
 	t.equal(find(mark, "slip", "Retries").dashed, false)
-	-- Each opens its note: the repository's on its page, the person's
+	-- Each opens its note: the project's on its page, the person's
 	-- on theirs.
 	local retries, terse = find(mark, "slip", "Retries").to, find(mark, "slip", "Terse").to
 	t.equal(retries.page, "notes")
-	t.equal(retries.params, { note = "retry", repo = "shop" })
+	t.equal(retries.params, { note = "retry", project = "the-shop" })
 	t.equal(terse.page, "notes")
 	t.equal(terse.params, { note = "terse" })
 
@@ -406,10 +408,10 @@ t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
 	t.equal(saving:view().notes.m0.text, "Saved 1 note")
 	local saved = find(saving:view().notes.m0.body, "slip", "Retries")
 	t.equal(saved.dashed, true)
-	t.equal(saved.to.params, { note = "retry", repo = "shop" })
+	t.equal(saved.to.params, { note = "retry", project = "the-shop" })
 end)
 
-t.case("a run starts with how many notes its repository has", function()
+t.case("a run starts with how many notes its project has", function()
 	local run = run_with()
 	write(run, fact("one"))
 	write(run, fact("two"))
@@ -417,11 +419,11 @@ t.case("a run starts with how many notes its repository has", function()
 	t.equal(run:view().status.text, "2 notes")
 end)
 
-t.case("a repository's notes page lists, filters, searches and opens its notes", function()
+t.case("a project's notes page lists, filters, searches and opens its notes", function()
 	local run = run_with()
 	write(run, fact("lanes drain", { links = { { to = "src/lane.rs", type = "about" } } }))
 	write(run, fact("cache keys", { type = "gotcha", links = { { to = "lanes-drain", type = "refines", why = "it says when" } } }))
-	local page = run:page("notes", { repo = "shop" })
+	local page = run:page("notes", {})
 	t.equal(#slips(page), 2)
 	t.equal(find(page, "header").title, "Memory")
 	t.equal(find(page, "header").meta, "2 notes")
@@ -439,17 +441,17 @@ t.case("a repository's notes page lists, filters, searches and opens its notes",
 	t.equal(shows(page, "1 link"), true)
 	t.equal(shows(page, "no links"), false)
 
-	local gotchas = run:page("notes", { repo = "shop", kind = "gotcha" })
+	local gotchas = run:page("notes", { kind = "gotcha" })
 	t.equal(#slips(gotchas), 1)
 	t.equal(find(gotchas, "pill").text, "Gotchas 1")
 
-	local searched = run:page("notes", { repo = "shop", drafts = { search = "LANES" } })
+	local searched = run:page("notes", { drafts = { search = "LANES" } })
 	t.equal(#slips(searched), 1)
 	t.equal(shows(searched, "lanes drain"), true, "the note that matches")
-	local none = run:page("notes", { repo = "shop", drafts = { search = "nothing like it" } })
+	local none = run:page("notes", { drafts = { search = "nothing like it" } })
 	t.equal(find(none, "empty").text, "No notes match.")
 
-	local open = run:page("notes", { repo = "shop", note = "lanes-drain" })
+	local open = run:page("notes", { note = "lanes-drain" })
 	t.equal(find(open, "title").text, "lanes drain")
 	t.equal(shows(open, "lanes-drain · fact by the agent, on test · edited just now"), true, "who wrote it, and when")
 	t.equal(find(open, "stamp").label, "src/lane.rs")
@@ -459,7 +461,7 @@ t.case("a repository's notes page lists, filters, searches and opens its notes",
 	t.equal(#graph.nodes, 2)
 	t.equal(graph.nodes[2].to.params, { note = "cache-keys" })
 
-	local empty = run_with():page("notes", { repo = "shop" })
+	local empty = run_with():page("notes", {})
 	t.equal(find(empty, "empty").text, "No notes yet.")
 end)
 
@@ -470,7 +472,7 @@ t.case("the person's notes are a page of the app, and its sidebar entry counts t
 	t.equal(find(page, "header").title, "Your notes")
 	t.equal(#slips(page), 1)
 	t.equal(run:app().nav.detail, "1 note")
-	t.equal(run:repo_data().nav.detail, "0 notes")
+	t.equal(run:project_data().nav.detail, "0 notes")
 end)
 
 t.case("an imported note says where it came from", function()
@@ -489,7 +491,7 @@ t.case("an imported note says where it came from", function()
 	end
 	t.equal(#ids, 1)
 	run:action("act", { act = { act = "keep", ids = ids } })
-	local page = run:page("notes", { repo = "shop", note = "make-check" })
+	local page = run:page("notes", { note = "make-check" })
 	t.equal(shows(page, "fact from Claude Code"), true, "from Claude Code")
 	t.equal(shows(run:app_page_of("import", {}), "Kept 1 note."), true, "what keeping did")
 end)
@@ -513,7 +515,7 @@ t.case("the review page shows what waits, by tab, and keeps what is ticked", fun
 	t.equal(find(page, "link", "About you 1") ~= nil, true, "the person's tab")
 	t.equal(find(page, "link", "shop 1") ~= nil, true, "the repository's tab")
 	t.equal(find(page, "link", "Need a look 0"), nil)
-	t.equal(shows(page, "About you · 1 · saved for every repository"), true, "the person's section")
+	t.equal(shows(page, "About you · 1 · saved for every project"), true, "the person's section")
 	t.equal(shows(page, "2 to keep · 0 left for you to decide"), true, "both ticked")
 	local yours = run:app_page_of("import", { repo = "you" })
 	t.equal(find(yours, "pill").text, "About you 1")
@@ -541,12 +543,12 @@ t.case("the review page shows what waits, by tab, and keeps what is ticked", fun
 	t.equal(run:action("act", {}), nil)
 end)
 
-t.case("a banner on a repository's notes leads to what its tools kept", function()
+t.case("a banner on a project's notes leads to what its repository's tools kept", function()
 	local files = {}
 	claude_note(files, SHOP, "make-check", "project", "Run `make check`.")
 	local run = run_with({ files = files })
 	run:job("import")
-	local page = run:page("notes", { repo = "shop" })
+	local page = run:page("notes", {})
 	t.equal(shows(page, "Claude Code and Codex know this repository"), true, "the banner")
 	t.equal(shows(page, "Claude Code kept 1 note for ~/work/shop."), true, "what they kept")
 	local bring = find(page, "button", "Bring what they kept")
@@ -555,16 +557,34 @@ t.case("a banner on a repository's notes leads to what its tools kept", function
 	run:action(bring.action, bring.args)
 	t.equal(run.interfaces[#run.interfaces].action, "open")
 	settle(run)
-	local ready = run:page("notes", { repo = "shop" })
+	local ready = run:page("notes", {})
 	t.equal(shows(ready, "1 note is ready to look at."), true, "ready")
 	local review = find(ready, "button", "Review 1 note")
 	t.equal(review.action, "heiko.open")
 	t.equal(review.args, { page = "import", params = { repo = "shop" } })
 	t.equal(find(ready, "button", "Read its 1 chat too"), nil, "no chat to read")
 	run:action("act", find(ready, "button", "Not now").args)
-	t.equal(not shows(run:page("notes", { repo = "shop" }), "know this repository"), true, "not now hides it")
-	-- In the repository's menu, the way to import.
+	t.equal(not shows(run:page("notes", {}), "know this repository"), true, "not now hides it")
+	-- In the project's menu, the way to import.
 	t.equal(find(run:app().menu, "button", "Import from Claude Code or Codex…") ~= nil, true, "the menu's entry")
+end)
+
+t.case("a banner is on the notes of the project its repository is in, and no other's", function()
+	local files = {}
+	claude_note(files, SHOP, "make-check", "project", "Run `make check`.")
+	local repos = {
+		{ id = "id-shop", name = "shop", folder = SHOP, project = "the-shop" },
+		{ id = "id-site", name = "site", folder = HOME .. "/work/site", project = "the-site" },
+		{ id = "id-tools", name = "tools", folder = HOME .. "/work/tools", project = "the-shop" },
+	}
+	-- From the shop's other repository too: the banner is the project's.
+	local shop = run_with({ files = files, repos = repos, run_repos = { { name = "tools" }, { name = "shop" } } })
+	shop:job("import")
+	t.equal(shows(shop:page("notes", {}), "Claude Code kept 1 note for ~/work/shop."), true, "the project's banner")
+	t.equal(shop:project_data().banners[1].repository, "shop")
+	local site = run_with({ files = files, repos = repos, project = "the-site", run_repos = { { name = "site" } } })
+	t.equal(shows(site:page("notes", {}), "know this repository"), false, "another project's page")
+	t.equal(site:project_data().banners, nil)
 end)
 
 t.case("a banner offers to read the repository's chats too, once notes are ready", function()
@@ -580,12 +600,12 @@ t.case("a banner offers to read the repository's chats too, once notes are ready
 	local run = run_with({ files = files })
 	run:job("import")
 	-- Nothing is ready yet: the banner brings what they kept, chats too.
-	local before = run:page("notes", { repo = "shop" })
+	local before = run:page("notes", {})
 	t.equal(find(before, "button", "Bring what they kept") ~= nil, true, "the way to bring them")
 	t.equal(find(before, "button", "Read its 1 chat too"), nil, "no chats offered before notes are ready")
 	run:action("import", { request = { parts = { claude_saved = true, claude_chats = false, codex_saved = false, codex_chats = false } } })
 	settle(run)
-	local page = run:page("notes", { repo = "shop" })
+	local page = run:page("notes", {})
 	t.equal(find(page, "button", "Review 1 note") ~= nil, true, "ready")
 	local chats = find(page, "button", "Read its 1 chat too")
 	t.equal(chats ~= nil, true, "the chat to read")

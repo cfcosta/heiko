@@ -20,7 +20,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_remote::{models::ModelChoice, view::Item};
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -42,22 +42,22 @@ fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
     host_on(llm, &tempfile::tempdir().unwrap().keep())
 }
 
-/// A project imported from `checkout`, which is made a Git repository
+/// A checkout imported from `clone`, which is made a Git repository
 /// with one commit first if it is not one.
-fn project_of(checkout: &Path) -> Project {
-    if !checkout.join(".git").exists() {
-        git(checkout, &["init", "--quiet"]);
+fn checkout_of(clone: &Path) -> Checkout {
+    if !clone.join(".git").exists() {
+        git(clone, &["init", "--quiet"]);
         git(
-            checkout,
+            clone,
             &["commit", "--quiet", "--allow-empty", "-m", "first"],
         );
     }
-    heiko_vcs_host::ProjectRepo::import(
-        checkout.to_str().unwrap(),
+    heiko_vcs_host::CheckoutRepo::import(
+        clone.to_str().unwrap(),
         tempfile::tempdir().unwrap().keep().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -106,7 +106,7 @@ fn host_of(
         repos: own.join("repos"),
         // The test's own: a test that saves settings leaves others be.
         settings: fresh_repo_list().with_extension("models"),
-        repo_list: fresh_repo_list(),
+        project_list: fresh_repo_list(),
         home: Some(own.join("home")),
         services: Default::default(),
     };
@@ -121,7 +121,7 @@ fn host_of(
         host.with_repository(
             REPO,
             std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-                project_of(root),
+                checkout_of(root),
                 Identity::default(),
             )),
         ),
@@ -141,7 +141,7 @@ fn fresh_repo_list() -> std::path::PathBuf {
         COUNT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir.join("repos.json")
+    dir.join("projects.json")
 }
 
 /// Receives until `RunEnd`, with a timeout so a hang fails the test.
@@ -446,7 +446,7 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
         store: data.path().join("runs.db"),
         repos: data.path().join("repos"),
         settings: data.path().join("models.json"),
-        repo_list: data.path().join("repos.json"),
+        project_list: data.path().join("projects.json"),
         home: Some(data.path().join("home")),
         services: Default::default(),
     };
@@ -461,7 +461,7 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project_of(dir.path()),
+            checkout_of(dir.path()),
             Identity::default(),
         )),
     );

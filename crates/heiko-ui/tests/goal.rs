@@ -25,7 +25,7 @@ use heiko_ui_remote::{
     models::ModelChoice,
     view::{Item, RunView},
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -46,20 +46,20 @@ fn own_dir() -> PathBuf {
     tempfile::tempdir().unwrap().keep()
 }
 
-/// A project imported from a new repository with one commit.
-fn project() -> Project {
+/// A checkout imported from a new repository with one commit.
+fn checkout() -> Checkout {
     let checkout = own_dir();
     git(&checkout, &["init", "--quiet"]);
     git(
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::ProjectRepo::import(
+    heiko_vcs_host::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         own_dir().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -93,7 +93,7 @@ fn host_with(
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -109,7 +109,7 @@ fn host_with(
         .with_repository(
             REPO,
             Arc::new(heiko_vcs_host::JjRepository::new(
-                project(),
+                checkout(),
                 Identity::default(),
             )),
         );
@@ -195,7 +195,8 @@ fn click(host: &Host, run: &RunId, what: &str, state: Value) {
         action: "act".into(),
         args: json!({ "what": what }),
         run: run.0.to_string(),
-        repo: Some(REPO.into()),
+        project: host.project_of(REPO).map(|project| project.0),
+        repos: home_of(host),
         state,
         settings: None,
         live: false,
@@ -459,4 +460,10 @@ fn a_goal_keeps_the_chat_going_until_it_holds() {
     assert_eq!(goal["status"], "paused");
     assert_eq!(goal["max_continuations"], 10);
     llm.assert_exhausted();
+}
+
+/// The repository the runs work in, by id, as an action names it.
+fn home_of(host: &Host) -> Vec<String> {
+    let catalog = host.block_on(host.catalog());
+    catalog.repo(REPO).map(|repo| repo.id.0.clone()).into_iter().collect()
 }

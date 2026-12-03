@@ -43,8 +43,10 @@ page and the cards. This crate re-exports `heiko_mcp::NAME`.
 It builds on `heiko-agent`, `heiko-ai`, `heiko-mcp` and `heiko-ui-plugin`.
 `heiko-ui` depends on it and registers `McpHost` in
 `heiko_ui::hosted::halves`. On the host, the user's servers run once in a
-pool shared by every repository; a repository's servers, and user
-servers with a relative `cwd`, run in that repository's own pool.
+pool shared by every project; a repository's servers, and user
+servers with a relative `cwd`, run in that repository's own pool. A
+project's runs have the servers of all its repositories' files
+(`Place`).
 
 Add `McpPlugin` before `Codemode` (`heiko-codemode-host`): Codemode lists
 the signatures of the tools in the run's plan at `start`, and heiko-mcp

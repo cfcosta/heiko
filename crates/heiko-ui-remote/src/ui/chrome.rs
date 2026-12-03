@@ -24,11 +24,12 @@ use gpui::{
     prelude::*,
 };
 use heiko_ui_plugin::{
+    ProjectId,
     KindPlace,
     Link,
     NavEntry,
     RepoKind,
-    points::{self, AtApp, AtRepo},
+    points::{self, AtApp, AtProject},
 };
 
 use super::{
@@ -68,8 +69,8 @@ use super::{
 use crate::{
     assets::{Icon, State},
     attention::{self, Attention, Queued, count, rest_state},
-    catalog::{ProjectStatus, Repo},
-    repos::{RepoRows, TreeOf, TreeRow},
+    catalog::{CheckoutStatus, Repo},
+    repos::{ProjectRows, TreeOf, TreeRow},
     route::{Route, Tab},
     theme::{Design as _, IconSize, Theme, Type, size, sp, weight},
     view::{ChildRun, Origin, RunView},
@@ -109,10 +110,10 @@ fn glyph(glyph: Icon, t: &Theme) -> AnyElement {
 
 /// The desktop sidebar.
 pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
-    let open = ws.open_repo();
+    let open = ws.open_project();
     let listed = open
-        .as_deref()
-        .is_some_and(|name| ws.catalog.is_listed(name));
+        .as_ref()
+        .is_some_and(|id| ws.catalog.is_listed_project(id));
     let home = div()
         .id("home")
         .flex_shrink_0()
@@ -145,19 +146,19 @@ pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     .on_click(cx.listener(|ws, _, window, cx| ws.open_search(window, cx)));
     let mut body: Vec<AnyElement> = Vec::new();
     match &open {
-        Some(name) => {
+        Some(id) => {
             body.push(side_section("Runs", t).into_any_element());
-            body.extend(runs(ws, name, t, cx));
+            body.extend(runs(ws, id, t, cx));
             body.push(side_section("Project", t).into_any_element());
-            body.extend(project_rows(ws, name, t, cx));
+            body.extend(project_rows(ws, id, t, cx));
         }
-        None => body.push(quiet("No repositories yet.", t)),
+        None => body.push(quiet("No projects yet.", t)),
     }
     body.extend(agents(ws, t, cx));
     side_column(t)
         .h_full()
         .child(home)
-        .child(switcher(ws, open.as_deref(), false, t, cx))
+        .child(switcher(ws, open.as_ref(), false, t, cx))
         .children(new_run)
         .child(search)
         .child(inbox(ws, t, cx))
@@ -188,7 +189,7 @@ fn quiet(text: impl Into<SharedString>, t: &Theme) -> AnyElement {
 }
 
 /// Inbox, with how many things wait on the person in the open
-/// repository. Until the inbox is a screen of its own it opens Home.
+/// project. Until the inbox is a screen of its own it opens Home.
 fn inbox(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> AnyElement {
     let waits = ws.inbox_count();
     to(
@@ -209,9 +210,9 @@ fn inbox(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> AnyElement {
     )
 }
 
-/// The letters on each repository's square, by its name: its first
-/// letter, and a second one where two names start alike, the first of
-/// its letters that tells it from the others.
+/// The letters on each project's square, by its name: its first
+/// letter, and a second one for a name that starts as one before it
+/// does, the first of its letters that tells it from the others.
 pub fn switcher_letters<'a>(
     names: impl Iterator<Item = &'a str>,
 ) -> HashMap<String, String> {
@@ -232,12 +233,8 @@ pub fn switcher_letters<'a>(
             shown.insert((*name).to_owned(), "?".to_owned());
             continue;
         };
-        let alike = names
-            .iter()
-            .filter(|(_, other)| other.first() == Some(first))
-            .count();
         let capital: String = first.to_uppercase().collect();
-        let label = if alike < 2 {
+        let label = if !taken.contains(&capital) {
             capital
         } else {
             // The first pair no square before it took; with none left,
@@ -257,22 +254,40 @@ pub fn switcher_letters<'a>(
     shown
 }
 
-/// The letters of every listed repository, and of `open`.
-fn letters(ws: &Workspace, open: Option<&str>) -> HashMap<String, String> {
-    switcher_letters(
-        ws.catalog
-            .listed()
-            .map(|repo| repo.name.as_str())
-            .chain(open.filter(|name| !ws.catalog.is_listed(name))),
-    )
+/// The letters of every listed project, and of `open`, by project id.
+fn letters(
+    ws: &Workspace,
+    open: Option<&ProjectId>,
+) -> HashMap<ProjectId, String> {
+    let projects: Vec<&crate::catalog::Project> = ws
+        .catalog
+        .listed_projects()
+        .chain(
+            open.filter(|id| !ws.catalog.is_listed_project(id))
+                .and_then(|id| ws.catalog.project(id)),
+        )
+        .collect();
+    // By name, as two projects may share one: the same letters then.
+    let by_name =
+        switcher_letters(projects.iter().map(|project| project.name.as_str()));
+    projects
+        .into_iter()
+        .map(|project| {
+            let letters = by_name
+                .get(&project.name)
+                .cloned()
+                .unwrap_or_else(|| "?".into());
+            (project.id.clone(), letters)
+        })
+        .collect()
 }
 
-/// The switcher: the open repository's square and name, the others as
-/// squares, and one that adds a repository. Pressing it opens its menu.
-/// `phone` is the phone's top bar: the name and a chevron alone.
+/// The switcher: the open project's square and name, the others as
+/// squares, and one that starts a new project. Pressing it opens its
+/// menu. `phone` is the phone's top bar: the name and a chevron alone.
 fn switcher(
     ws: &Workspace,
-    open: Option<&str>,
+    open: Option<&ProjectId>,
     phone: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
@@ -280,49 +295,49 @@ fn switcher(
     let adds = !ws.draws_remote_views();
     let Some(open) = open else {
         let head = if phone {
-            phone_project("+", "Add a repository", t)
+            phone_project("+", "New project", t)
         } else {
-            project_switcher("+", "Add a repository", Vec::new(), t)
+            project_switcher("+", "New project", Vec::new(), t)
         };
         return div()
-            .id("add-repo")
+            .id("new-project")
             .flex_shrink_0()
             .min_w(size::NONE)
             .cursor_pointer()
             .child(head)
             .when(adds, |head| {
-                head.on_click(cx.listener(|ws, _, _, cx| ws.pick_repos(cx)))
+                head.on_click(cx.listener(|ws, _, _, cx| ws.new_project(cx)))
             })
             .into_any_element();
     };
     let letters = letters(ws, Some(open));
-    let of =
-        |name: &str| letters.get(name).cloned().unwrap_or_else(|| "?".into());
-    let menu = ws.repo_menu.clone();
-    let name = open.to_owned();
+    let of = |id: &ProjectId| {
+        letters.get(id).cloned().unwrap_or_else(|| "?".into())
+    };
+    let name = ws.catalog.project_name(open).to_owned();
     let head = if phone {
-        phone_project(of(open), open.to_owned(), t)
+        phone_project(of(open), name, t)
     } else {
         let mut rest: Vec<AnyElement> = ws
             .catalog
-            .listed()
-            .filter(|repo| repo.name != open)
+            .listed_projects()
+            .filter(|project| &project.id != open)
             .take(SQUARES_SHOWN)
-            .map(|repo| {
-                let (choose, more) = (repo.name.clone(), repo.name.clone());
+            .map(|project| {
+                let (choose, more) = (project.id.clone(), project.id.clone());
                 div()
-                    .id(SharedString::from(format!("tile-{}", repo.name)))
+                    .id(SharedString::from(format!("tile-{}", project.name)))
                     .cursor_pointer()
-                    .child(project_square(of(&repo.name), SquareLook::Dim, t))
+                    .child(project_square(of(&project.id), SquareLook::Dim, t))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         cx.stop_propagation();
-                        ws.choose_repo(&choose, cx)
+                        ws.choose_project(&choose, cx)
                     }))
                     // The other button opens its menu.
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |ws, _, _, cx| {
-                            ws.toggle_repo_menu(&more, cx)
+                            ws.toggle_project_menu(&more, cx)
                         }),
                     )
                     .into_any_element()
@@ -331,7 +346,7 @@ fn switcher(
         if adds {
             rest.push(
                 div()
-                    .id("add-repo")
+                    .id("new-project")
                     .cursor_pointer()
                     .child(project_square(
                         icon(Icon::Plus, IconSize::TINY, t.text_soft),
@@ -340,50 +355,53 @@ fn switcher(
                     ))
                     .on_click(cx.listener(|ws, _, _, cx| {
                         cx.stop_propagation();
-                        ws.pick_repos(cx)
+                        ws.new_project(cx)
                     }))
                     .into_any_element(),
             );
         }
-        project_switcher(of(open), open.to_owned(), rest, t)
+        project_switcher(of(open), name, rest, t)
     };
+    // The menu is about the project a square's other button named, else
+    // the open one.
+    let about = ws
+        .project_menu
+        .clone()
+        .or_else(|| ws.switcher_open.then(|| open.clone()));
     div()
         .id("switcher")
         .flex_shrink_0()
         .min_w(size::NONE)
         .cursor_pointer()
         .child(head)
-        .on_click(
-            cx.listener(move |ws, _, _, cx| ws.toggle_repo_menu(&name, cx)),
-        )
-        .when_some(menu, |head, about| {
+        .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_switcher(cx)))
+        .when_some(about, |head, about| {
             head.child(switcher_popup(ws, open, &about, phone, t, cx))
         })
         .into_any_element()
 }
 
-/// The switcher's menu: every repository with how many things wait in
-/// it, then what can be done with the one it is `about`, and adding
-/// another.
+/// The switcher's menu: every project with how many things wait in it,
+/// New project, then what is the one it is `about`'s own: what plugins
+/// keep per project, and removing it.
 fn switcher_popup(
     ws: &Workspace,
-    open: &str,
-    about: &str,
+    open: &ProjectId,
+    about: &ProjectId,
     phone: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let letters = letters(ws, Some(open));
-    let needs = ws.need_you_by_repo();
     let mut rows: Vec<AnyElement> = ws
         .catalog
-        .listed()
-        .map(|repo| {
-            let name = repo.name.clone();
-            let current = name == open;
-            let waits = needs.get(name.as_str()).copied().unwrap_or(0);
+        .listed_projects()
+        .map(|project| {
+            let id = project.id.clone();
+            let current = &id == open;
+            let waits = ws.need_you(&id);
             let square = project_square(
-                letters.get(&name).cloned().unwrap_or_else(|| "?".into()),
+                letters.get(&id).cloned().unwrap_or_else(|| "?".into()),
                 if current {
                     SquareLook::Current
                 } else {
@@ -392,10 +410,10 @@ fn switcher_popup(
                 t,
             );
             pressed(
-                format!("menu-repo-{name}"),
+                format!("menu-project-{}", project.name),
                 menu_row(
                     Some(square.into_any_element()),
-                    name.clone(),
+                    project.name.clone(),
                     (waits > 0).then(|| {
                         badge(waits.to_string(), true, t).into_any_element()
                     }),
@@ -405,7 +423,7 @@ fn switcher_popup(
             )
             .on_click(cx.listener(move |ws, _, _, cx| {
                 cx.stop_propagation();
-                ws.choose_repo(&name, cx)
+                ws.choose_project(&id, cx)
             }))
             .into_any_element()
         })
@@ -417,74 +435,53 @@ fn switcher_popup(
         )
         .debug_selector(|| id.to_owned())
     };
-    if ws.catalog.is_listed(about) {
-        let owned = |name: &str| name.to_owned();
-        let (new, update, files, remove) =
-            (owned(about), owned(about), owned(about), owned(about));
+    if !ws.draws_remote_views() {
         rows.push(menu_rule(t).into_any_element());
         rows.push(
-            entry("menu-new", None, format!("New run in {about}"))
-                .on_click(cx.listener(move |ws, _, window, cx| {
+            entry("menu-new-project", Some(Icon::Plus), "New project".into())
+                .on_click(cx.listener(|ws, _, _, cx| {
                     cx.stop_propagation();
-                    ws.new_run_in(&new, window, cx)
+                    ws.new_project(cx)
                 }))
                 .into_any_element(),
         );
-        if !phone {
-            rows.push(
-                entry("menu-update", None, "Fetch new commits".into())
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        cx.stop_propagation();
-                        ws.update_repo(&update, cx)
-                    }))
-                    .into_any_element(),
-            );
-            rows.push(
-                entry("menu-files", None, "Show in files".into())
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        cx.stop_propagation();
-                        ws.show_in_files(&files, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
-        // What plugins keep per repository: their entries, after heiko's.
-        rows.extend(ws.drawn(
-            points::REPO_MENU,
-            &AtRepo {
-                repo: about.to_owned(),
+    }
+    if ws.catalog.is_listed_project(about) {
+        // What plugins keep per project: their entries, then heiko's
+        // own way to stop listing it.
+        let mut own = ws.drawn(
+            points::PROJECT_MENU,
+            &AtProject {
+                project: about.clone(),
             },
             cx,
-        ));
+        );
         if !phone {
-            rows.push(
+            let remove = about.clone();
+            own.push(
                 entry("menu-remove", None, "Remove from heiko".into())
                     .text_color(t.red)
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         cx.stop_propagation();
-                        ws.remove_repo(&remove, cx)
+                        ws.remove_project(&remove, cx)
                     }))
                     .into_any_element(),
             );
         }
-    }
-    if !ws.draws_remote_views() {
-        rows.push(menu_rule(t).into_any_element());
-        rows.push(
-            entry("menu-add", Some(Icon::Plus), "Add a repository".into())
-                .on_click(cx.listener(|ws, _, _, cx| {
-                    cx.stop_propagation();
-                    ws.close_repo_menu(cx);
-                    ws.pick_repos(cx)
-                }))
-                .into_any_element(),
-        );
+        if !own.is_empty() {
+            rows.push(menu_rule(t).into_any_element());
+            rows.extend(own);
+        }
     }
     let menu = div()
-        .id("repo-menu")
+        .id("project-menu")
         .child(switcher_menu(rows, t))
         .occlude()
-        .on_mouse_down_out(cx.listener(|ws, _, _, cx| ws.close_repo_menu(cx)));
+        .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
+            ws.switcher_open = false;
+            ws.close_project_menu(cx);
+            cx.notify();
+        }));
     deferred(
         anchored()
             .anchor(Anchor::TopLeft)
@@ -517,23 +514,23 @@ fn nest(
     out
 }
 
-/// The open repository's runs: each root run with its forks and
+/// The open project's runs: each root run with its forks and
 /// sub-agents under it, then the way to the older ones.
 fn runs(
     ws: &Workspace,
-    name: &str,
+    project: &ProjectId,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let Some(chats) = ws.rows_named(name) else {
+    let Some(chats) = ws.rows_of_project(project) else {
         return Vec::new();
     };
     let mut rows = run_rows(ws, &chats, 0, None, t, cx);
     if chats.older > 0 {
-        let name = name.to_owned();
+        let name = project.clone();
         rows.push(
             pressed(
-                format!("older-{name}"),
+                format!("older-{}", chats.project.name),
                 side_row(None, count(chats.older, "older run"), None, false, t)
                     .typeset(Type::CAPTION)
                     .font_weight(weight::REGULAR)
@@ -548,12 +545,12 @@ fn runs(
     rows
 }
 
-/// The rows of a repository's chats, as a tree. `shift` levels are
+/// The rows of a project's chats, as a tree. `shift` levels are
 /// taken off every row, and `skip` is left out: an agent's rows leave
 /// out its conversation, whose row stands above them.
 fn run_rows(
     ws: &Workspace,
-    chats: &RepoRows<'_>,
+    chats: &ProjectRows<'_>,
     shift: usize,
     skip: Option<&heiko_agent::tool::RunId>,
     t: &Theme,
@@ -562,7 +559,7 @@ fn run_rows(
     let current = ws.shown_run().map(|run| ws.listed_as(run).clone());
     let on_run = matches!(ws.route, Route::Run(_));
     let rows: Vec<(usize, AnyElement)> = ws
-        .repo_tree(chats)
+        .project_tree(chats)
         .into_iter()
         .filter(|row| {
             !matches!(row, TreeRow::Run { run, .. } if Some(&run.id) == skip)
@@ -711,34 +708,39 @@ fn nav_row(id: String, entry: &NavEntry, on: bool, t: &Theme) -> Stateful<Div> {
     )
 }
 
-/// The route of a link a plugin lists under `repo`: its page, about
-/// that repository.
-fn repo_link(ws: &Workspace, link: &Link, repo: &str) -> Option<Route> {
+/// The route of a link a plugin lists under `project`: its page, of
+/// that project.
+fn project_link(
+    ws: &Workspace,
+    link: &Link,
+    project: &ProjectId,
+) -> Option<Route> {
     let mut link = link.clone();
-    if let Some(value) = link.params.get_mut("repo")
+    if let Some(value) = link.params.get_mut(crate::route::PROJECT_PARAM)
         && value.is_empty()
     {
-        *value = repo.to_owned();
+        *value = project.0.clone();
     }
     ws.link_route(&link, None)
 }
 
-/// The rows of what plugins keep for `repo` (`points::SIDEBAR_REPO`):
-/// issues, memory, the constitution, MCP servers, each with its count.
-fn repo_pages(
+/// The rows of what plugins keep for `project`
+/// (`points::SIDEBAR_PROJECT`): issues, memory, the constitution, MCP
+/// servers, each with its count.
+fn project_pages(
     ws: &Workspace,
-    repo: &str,
+    project: &ProjectId,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let at = AtRepo {
-        repo: repo.to_owned(),
+    let at = AtProject {
+        project: project.clone(),
     };
-    ws.contributions(points::SIDEBAR_REPO, &at)
+    ws.contributions(points::SIDEBAR_PROJECT, &at)
         .into_iter()
         .enumerate()
         .filter_map(|(n, entry)| {
-            let route = repo_link(ws, &entry.to, repo)?;
+            let route = project_link(ws, &entry.to, project)?;
             Some(to(
                 nav_row(format!("nav-{n}"), &entry, ws.route == route, t),
                 route,
@@ -748,26 +750,37 @@ fn repo_pages(
         .collect()
 }
 
-/// The Project section: the repository's own screen, then what plugins
-/// keep for it. Step 5 of the redesign lists the project's
-/// repositories on the first row's screen.
+/// The Project section: Repositories, with how many the project has,
+/// then what plugins keep for the project. One of heiko's own
+/// repositories has no such screen: its project is that one repository.
 fn project_rows(
     ws: &Workspace,
-    name: &str,
+    project: &ProjectId,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let page = Route::Repo(name.to_owned());
-    let open = name.to_owned();
-    let mut rows = vec![
-        pressed(
-            format!("repo-{name}"),
-            side_row(None, "Repository", None, ws.route == page, t),
-        )
-        .on_click(cx.listener(move |ws, _, _, cx| ws.open_repo_page(&open, cx)))
-        .into_any_element(),
-    ];
-    rows.extend(repo_pages(ws, name, t, cx));
+    let mut rows = Vec::new();
+    if ws.catalog.is_listed_project(project) {
+        let open = project.clone();
+        let repos = ws.catalog.repos_of(project).len();
+        rows.push(
+            pressed(
+                "repositories-row",
+                side_row(
+                    None,
+                    "Repositories",
+                    Some(badge(repos.to_string(), false, t).into_any_element()),
+                    ws.route == Route::Repositories,
+                    t,
+                ),
+            )
+            .on_click(
+                cx.listener(move |ws, _, _, cx| ws.open_repositories(&open, cx)),
+            )
+            .into_any_element(),
+        );
+    }
+    rows.extend(project_pages(ws, project, t, cx));
     rows
 }
 
@@ -857,7 +870,10 @@ fn kind_rows(
 /// How many of an agent's things wait on the person: what it left for
 /// them (`points::WAITING`), and its chats that need them.
 fn agent_needs(ws: &Workspace, name: &str) -> usize {
-    ws.agent_waits(name) + ws.need_you(name)
+    ws.agent_waits(name)
+        + ws.catalog
+            .project_of_repo(name)
+            .map_or(0, |project| ws.need_you(&project.id))
 }
 
 /// An agent's row: its conversation's icon, its name, and how many of
@@ -892,8 +908,8 @@ fn agent_row(
     .into_any_element()
 }
 
-/// Under the open agent: its sub-agents at work, what plugins keep for
-/// it, and its repository.
+/// Under the open agent: its sub-agents at work, and what plugins keep
+/// for it.
 fn agent_rows(
     ws: &Workspace,
     name: &str,
@@ -916,20 +932,13 @@ fn agent_rows(
             cx,
         ));
     }
-    rows.extend(repo_pages(ws, name, t, cx));
-    let page = Route::Repo(name.to_owned());
-    rows.push(to(
-        pressed(
-            "agent-repo",
-            side_row(None, "Its repository", None, ws.route == page, t),
-        ),
-        page,
-        cx,
-    ));
+    if let Some(project) = ws.catalog.project_of_repo(name) {
+        rows.extend(project_pages(ws, &project.id, t, cx));
+    }
     rows
 }
 
-/// What is the same under every repository: plugins, history, what
+/// What is the same under every project: plugins, history, what
 /// plugins list everywhere, and models and accounts.
 fn foot(
     ws: &Workspace,
@@ -998,7 +1007,7 @@ pub fn activity(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
-    let busy = !matches!(ws.catalog.project, ProjectStatus::Unknown);
+    let busy = !matches!(ws.catalog.checkout, CheckoutStatus::Unknown);
     let added = ws.drawn(points::ACTIVITY, &AtApp, cx);
     let jobs = &ws.catalog.jobs;
     if !busy
@@ -1025,15 +1034,15 @@ pub fn activity(
             .pt(sp(2.))
             .typeset(Type::CAPTION)
             .text_color(t.dim)
-            .children(match &ws.catalog.project {
-                ProjectStatus::Unknown => None,
-                ProjectStatus::Importing(name) => {
+            .children(match &ws.catalog.checkout {
+                CheckoutStatus::Unknown => None,
+                CheckoutStatus::Importing(name) => {
                     Some(line().child(format!("Importing {name}…")))
                 }
-                ProjectStatus::Updating(name) => {
+                CheckoutStatus::Updating(name) => {
                     Some(line().child(format!("Updating {name}…")))
                 }
-                ProjectStatus::Failed(name) => Some(
+                CheckoutStatus::Failed(name) => Some(
                     line()
                         .text_color(t.red)
                         .child(format!("{name} could not be imported")),
@@ -1257,10 +1266,10 @@ pub fn phone_header(
             t,
         );
     }
-    let open = ws.open_repo();
+    let open = ws.open_project();
     let listed = open
-        .as_deref()
-        .is_some_and(|name| ws.catalog.is_listed(name));
+        .as_ref()
+        .is_some_and(|id| ws.catalog.is_listed_project(id));
     let mut actions: Vec<AnyElement> = unsent.into_iter().collect();
     actions.push(
         touch("phone-search", Icon::Search, t)
@@ -1280,24 +1289,23 @@ pub fn phone_header(
                 .into_any_element(),
         );
     }
-    phone_top_bar(switcher(ws, open.as_deref(), true, t, cx), None, actions, t)
+    phone_top_bar(switcher(ws, open.as_ref(), true, t, cx), None, actions, t)
 }
 
 /// The phone's home: Runs and Project as a row of tabs, then the open
-/// repository's runs, then the agents. Project opens the repository's
-/// screen, with what plugins keep for it.
+/// project's runs, then the agents. Project opens the project's
+/// repositories.
 pub fn phone_run_list(
     ws: &Workspace,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let open = ws.open_repo();
+    let open = ws.open_project();
     let mut tabs =
         vec![tab_with(None, "Runs", None, true, true, t).into_any_element()];
     let mut rows: Vec<AnyElement> = Vec::new();
     if let Some(name) = &open {
-        // What plugins keep for the repository is on its own screen:
-        // a row of tabs has room for two, and a tab never runs off the
+        // A row of tabs has room for two, and a tab never runs off the
         // phone's side.
         let page = name.clone();
         tabs.push(
@@ -1307,13 +1315,13 @@ pub fn phone_run_list(
                 .child(tab_with(None, "Project", None, false, true, t))
                 .on_click(
                     cx.listener(move |ws, _, _, cx| {
-                        ws.open_repo_page(&page, cx)
+                        ws.open_repositories(&page, cx)
                     }),
                 )
                 .into_any_element(),
         );
-        if let Some(chats) = ws.rows_named(name) {
-            for row in ws.repo_tree(&chats) {
+        if let Some(chats) = ws.rows_of_project(name) {
+            for row in ws.project_tree(&chats) {
                 rows.push(match row {
                     TreeRow::Run { run, .. } => phone_run_row(ws, run, t, cx),
                     TreeRow::Child { child, .. } => {
@@ -1359,7 +1367,7 @@ pub fn phone_run_list(
                 .children(rows)
                 .when(ws.catalog.listed().next().is_none(), |list| {
                     list.child(div().px(sp(4.)).child(super::empty(
-                        "No repositories yet. Add one to start runs in it.",
+                        "No projects yet. Add one to start runs in it.",
                         t,
                     )))
                 })
@@ -1405,7 +1413,13 @@ fn phone_kind(
         let main = repo.main.as_ref().and_then(|id| ws.run(id));
         // What a plugin says of it, else where its conversation stands.
         let line = ws
-            .drawn(points::KIND_ROW_LINE, &AtRepo { repo: name.clone() }, cx)
+            .drawn(
+                points::KIND_ROW_LINE,
+                &AtProject {
+                    project: repo.project.clone(),
+                },
+                cx,
+            )
             .into_iter()
             .next()
             .unwrap_or_else(|| {

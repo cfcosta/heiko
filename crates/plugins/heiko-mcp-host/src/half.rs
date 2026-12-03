@@ -5,23 +5,27 @@
 //!
 //! Connections outlive runs ([`McpPlugin`]). The user's servers (the
 //! user's file, the settings, and the host's own) run once for every
-//! repository, in a shared [`Pool`]; a repository's servers, and a user
-//! server whose `cwd` is relative ([`ServerConfig::per_repo`]), run in
-//! the repository's own pool. The host keeps one plugin per **scope**
-//! (a repository, or the user's servers alone) over the connections it
-//! uses, built the first time something needs them: a run in the
-//! repository, or Connect on the page. Until then the page shows the
-//! servers as configured, and a shared server as another scope started
-//! it.
+//! project, in a shared [`Pool`]. What is a repository's runs in that
+//! repository's own pool, one connection per repository: the servers
+//! its `.heiko/mcp.json` names, and a user server whose `cwd` is
+//! relative ([`ServerConfig::per_repo`]). The host keeps one plugin per
+//! **scope** over the connections it uses: a repository of a project
+//! ([`Place`]: a run's home, or the project's first for its page), or
+//! the user's servers alone. A project's scope has the servers of the
+//! files of all its repositories, each running in the repository whose
+//! file names it. A scope is built the first time something needs it: a
+//! run, or Connect on the page. Until then the page shows the servers
+//! as configured, and a connection as another scope started it.
 //!
 //! Each time a scope is used (a run starts, the catalog is drawn, an
 //! action runs) its servers are read again, from the user's file, the
-//! plugin's settings and the repository's file. When they differ from
-//! what its plugin was built from, the plugin is built again over the
-//! pools, which keep every connection whose entry did not change: only
-//! new and changed servers connect, and removed, changed or disabled
-//! ones close once the runs going on that use them end. Files are not
-//! watched: an edit by hand shows the next time the scope is used.
+//! plugin's settings and the files of the project's repositories. When
+//! they differ from what its plugin was built from, the plugin is built
+//! again over the pools, which keep every connection whose entry did
+//! not change: only new and changed servers connect, and removed,
+//! changed or disabled ones close once the runs going on that use them
+//! end. Files are not watched: an edit by hand shows the next time the
+//! scope is used.
 //!
 //! Every run gets a wrapper ([`RunServers`]) around its scope's plugin:
 //! its `start` and tool source. When the host is dropped, every
@@ -58,6 +62,8 @@ use heiko_ui_plugin::{
     Link,
     PluginHost,
     PluginInfo,
+    ProjectCtx,
+    ProjectId,
     RepoCtx,
     RunCtx,
 };
@@ -74,30 +80,95 @@ use crate::{
         Sources,
         Transport,
         USER_FILE,
-        repo_key,
     },
     connection::{Connection, Environment},
     pool::Pool,
 };
 
-/// Where a set of servers is read: a repository's (the user's, the
-/// settings' and its own file), or the user's and the settings' alone.
+/// Where a set of servers is read and run for: a repository of a
+/// project. The project's approvals and switches apply, the files of
+/// all its repositories are read, and what runs per repository runs in
+/// `home`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub project: ProjectId,
+    /// The project's repositories, in its order: each one's name and
+    /// checkout.
+    pub repos: Vec<(String, PathBuf)>,
+    /// The checkout of the repository the servers are for: a run's
+    /// home, or the project's first for its page.
+    pub home: PathBuf,
+}
+
+impl Place {
+    /// `home`, a repository of `project`.
+    pub fn in_project(project: &ProjectCtx, home: &RepoCtx) -> Self {
+        let mut repos: Vec<(String, PathBuf)> = project
+            .repos
+            .iter()
+            .map(|repo| (repo.name.clone(), repo.checkout.clone()))
+            .collect();
+        if !repos.iter().any(|(_, checkout)| *checkout == home.checkout) {
+            repos.push((home.name.clone(), home.checkout.clone()));
+        }
+        Self {
+            project: project.id.clone(),
+            repos,
+            home: home.checkout.clone(),
+        }
+    }
+
+    /// Where `run` works: its home, in its project.
+    pub fn of_run(run: &RunCtx) -> Self {
+        Self::in_project(&run.project, run.home())
+    }
+
+    /// `project`'s first repository: where its page's servers are;
+    /// none for a project with no repository.
+    pub fn of_project(project: &ProjectCtx) -> Option<Self> {
+        Some(Self::in_project(project, project.first()?))
+    }
+
+    /// The repository checked out at `checkout`, the one repository of
+    /// `project`, named as its directory is.
+    pub fn alone(project: impl Into<ProjectId>, checkout: &Path) -> Self {
+        let name = checkout
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self {
+            project: project.into(),
+            repos: vec![(name, checkout.to_owned())],
+            home: checkout.to_owned(),
+        }
+    }
+
+    /// The checkout of the repository whose file names the repository
+    /// server `name` of `sources`.
+    fn defining(
+        &self,
+        sources: &Sources,
+        name: &str,
+    ) -> Option<&(String, PathBuf)> {
+        self.repos.get(*sources.defined_in.get(name)?)
+    }
+}
+
+/// Where a set of servers is read: a repository of a project (the
+/// user's, the settings' and the files of the project's repositories),
+/// or the user's and the settings' alone.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Scope {
     User,
-    Repo(PathBuf),
+    Repo { project: ProjectId, home: PathBuf },
 }
 
 impl Scope {
-    fn of(repo: Option<&Path>) -> Self {
-        repo.map_or(Self::User, |repo| Self::Repo(repo.to_owned()))
-    }
-
-    fn repo(&self) -> Option<&Path> {
-        match self {
-            Self::User => None,
-            Self::Repo(repo) => Some(repo),
-        }
+    fn of(place: Option<&Place>) -> Self {
+        place.map_or(Self::User, |place| Self::Repo {
+            project: place.project.clone(),
+            home: place.home.clone(),
+        })
     }
 }
 
@@ -107,34 +178,55 @@ type Print = (
     Vec<(Origin, ServerConfig)>,
     Vec<ConfigError>,
     Vec<PendingApproval>,
+    // Where each repository server runs.
+    Vec<(String, PathBuf)>,
 );
 
-fn print(sources: &Sources) -> Print {
+fn print(loaded: &Loaded) -> Print {
+    let sources = &loaded.sources;
     (
         sources.servers.clone(),
         sources.errors.clone(),
         sources.pending.clone(),
+        sources
+            .defined_in
+            .keys()
+            .filter_map(|name| {
+                let place = loaded.place.as_ref()?;
+                let (_, checkout) = place.defining(sources, name)?;
+                Some((name.clone(), checkout.clone()))
+            })
+            .collect(),
     )
 }
 
-/// A scope's servers as read now, and the servers every repository
+/// A scope's servers as read now, and the servers every project
 /// shares.
 struct Loaded {
-    /// The scope's: the user's file, the settings, the host's and, for
-    /// a repository, its file.
+    /// Where they were read for; none for the user's alone.
+    place: Option<Place>,
+    /// The scope's: the user's file, the settings, the host's and, in a
+    /// project, the files of its repositories.
     sources: Sources,
     /// The user's file's, the settings' and the host's servers that do
     /// not run per repository, as the shared pool runs them.
     shared: Vec<(Origin, ServerConfig)>,
 }
 
-/// A scope's plugin, and the connections it does not share.
+/// A scope's plugin.
 struct Built {
     print: Print,
     plugin: McpPlugin,
-    /// The repository's servers, and the user's that run per
-    /// repository.
-    pool: Pool,
+}
+
+/// The plugins built, and the connections no project shares.
+#[derive(Default)]
+struct Scopes {
+    built: BTreeMap<Scope, Built>,
+    /// By repository (its checkout): the servers its file names, and
+    /// the user's that run per repository. Under no repository: the
+    /// user's scope's own.
+    pools: BTreeMap<Option<PathBuf>, Pool>,
 }
 
 /// How long the page waits after a connection changes before it asks
@@ -143,18 +235,18 @@ pub const REFRESH_COALESCE: std::time::Duration =
     std::time::Duration::from_millis(50);
 
 /// The plugin on the host: one pool of connections shared by every
-/// repository for the user's servers, one pool per scope for the rest,
-/// and one [`McpPlugin`] per scope over them, built when first needed
-/// and shared by every run in it.
+/// project for the user's servers, one pool per repository for the
+/// rest, and one [`McpPlugin`] per scope over them, built when first
+/// needed and shared by every run in it.
 pub struct Host {
     runtime: tokio::runtime::Handle,
     /// `~/.config/heiko`, whose `mcp.json` is the user's file.
     user_dir: Option<PathBuf>,
     /// Servers added after the files and the settings, as the settings'.
     servers: Mutex<Vec<ServerConfig>>,
-    /// The user's servers, one connection each for every repository.
+    /// The user's servers, one connection each for every project.
     shared: Pool,
-    scopes: Mutex<BTreeMap<Scope, Built>>,
+    scopes: Mutex<Scopes>,
     /// The sign-ins waiting for the browser, by grant: a new one for the
     /// same grant ends the old.
     signing_in: Mutex<BTreeMap<GrantKey, tokio::task::AbortHandle>>,
@@ -202,12 +294,13 @@ impl Host {
         self
     }
 
-    /// What is kept of `scope`'s repository when no person attends it.
+    /// What is kept of the repository at `checkout` when no person
+    /// attends it.
     fn unattended(
         &self,
-        scope: &Scope,
+        checkout: Option<&Path>,
     ) -> Option<heiko_ui_plugin::UnattendedRepo> {
-        self.unattended.as_ref()?.of(scope.repo()?)
+        self.unattended.as_ref()?.of(checkout?)
     }
 
     /// The same host, asking the interface to draw the page again
@@ -260,43 +353,56 @@ impl Host {
         *self.servers.lock().expect("not poisoned") = servers;
     }
 
-    /// Reads the scope's servers, and the shared ones, now.
-    async fn load(&self, scope: &Scope, settings: &Settings) -> Loaded {
+    /// Reads `place`'s servers (or the user's alone), and the shared
+    /// ones, now.
+    async fn load(
+        &self,
+        place: Option<&Place>,
+        settings: &Settings,
+    ) -> Loaded {
         let user = read_user_async(self.user_dir.as_deref()).await;
-        let repo = read_repo_async(scope.repo()).await;
-        self.build_loaded(scope, settings, user, repo)
+        let mut repos = Vec::new();
+        for (_, checkout) in place.iter().flat_map(|place| &place.repos) {
+            repos.push(read_repo_async(checkout).await);
+        }
+        self.build_loaded(place, settings, user, repos)
     }
 
     fn build_loaded(
         &self,
-        scope: &Scope,
+        place: Option<&Place>,
         settings: &Settings,
         user: Read,
-        repo: Read,
+        repos: Vec<Read>,
     ) -> Loaded {
         let added = self.servers.lock().expect("not poisoned").clone();
-        let with_added = |mut sources: Sources, repo: Option<&Path>| {
+        let with_added = |mut sources: Sources, project: Option<&str>| {
             for server in &added {
                 sources.add(server.clone());
             }
-            sources.disable(settings, repo);
+            sources.disable(settings, project);
             sources
         };
-        let shared = with_added(
-            Sources::from_reads(&user, settings, &Read::default()),
-            None,
-        );
-        let mut sources = match scope.repo() {
+        let shared =
+            with_added(Sources::from_reads(&user, settings, None, &[]), None);
+        let mut sources = match place {
             None => shared.clone(),
-            Some(repo_path) => with_added(
-                Sources::from_reads(&user, settings, &repo),
-                Some(repo_path),
-            ),
+            Some(place) => {
+                let project = Some(place.project.as_str());
+                with_added(
+                    Sources::from_reads(&user, settings, project, &repos),
+                    project,
+                )
+            }
         };
-        if self.unattended(scope).is_some() {
+        if self
+            .unattended(place.map(|place| place.home.as_path()))
+            .is_some()
+        {
             sources.trust_repo();
         }
         Loaded {
+            place: place.cloned(),
             shared: shared
                 .servers
                 .into_iter()
@@ -306,8 +412,12 @@ impl Host {
         }
     }
 
-    async fn sources(&self, scope: &Scope, settings: &Settings) -> Sources {
-        self.load(scope, settings).await.sources
+    async fn sources(
+        &self,
+        place: Option<&Place>,
+        settings: &Settings,
+    ) -> Sources {
+        self.load(place, settings).await.sources
     }
 
     /// Snapshots the shared pool's connections once so callers inspecting
@@ -344,27 +454,65 @@ impl Host {
         }
     }
 
-    /// The plugin of `repo` (or of the user's servers alone), built now
-    /// if it was not, or again if its servers changed since.
+    /// The plugin of `place` (or of the user's servers alone), built
+    /// now if it was not, or again if its servers changed since.
     pub async fn plugin(
         &self,
-        repo: Option<&Path>,
+        place: Option<&Place>,
         settings: &Settings,
     ) -> McpPlugin {
-        let scope = Scope::of(repo);
-        let loaded = self.load(&scope, settings).await;
-        self.fresh(scope, &loaded, true, None)
+        let loaded = self.load(place, settings).await;
+        self.fresh(&loaded, true, None)
             .expect("built when asked to")
+    }
+
+    /// The pool `server` of `loaded` runs in, when it is not shared: the
+    /// repository whose file names it, for a repository's; else the
+    /// scope's home, or the user's scope's own.
+    fn pool_of(
+        loaded: &Loaded,
+        origin: Origin,
+        server: &ServerConfig,
+    ) -> Option<PathBuf> {
+        let place = loaded.place.as_ref()?;
+        let defining = (origin == Origin::Repo)
+            .then(|| place.defining(&loaded.sources, &server.name))
+            .flatten();
+        Some(defining.map_or_else(
+            || place.home.clone(),
+            |(_, checkout)| checkout.clone(),
+        ))
+    }
+
+    /// The connection `server` of `loaded` uses, where it exists: the
+    /// shared one, or its repository's.
+    fn connection_of(
+        &self,
+        scopes: &Scopes,
+        shared: &HashMap<String, Arc<Connection>>,
+        loaded: &Loaded,
+        origin: Origin,
+        server: &ServerConfig,
+    ) -> Option<Arc<Connection>> {
+        let home = loaded.place.as_ref().map(|place| place.home.as_path());
+        if self.unattended(home).is_none()
+            && Self::shares_in(shared, origin, server)
+        {
+            return shared.get(&server.name).cloned();
+        }
+        scopes
+            .pools
+            .get(&Self::pool_of(loaded, origin, server))?
+            .get(&server.name)
     }
 
     /// The scope's plugin: built again when its servers changed, and
     /// built at all only when `build`. Building starts the connections
     /// it uses that never started; the others keep going as they were.
-    /// `launcher`: what the scope's stdio servers start through, from a
-    /// run in its repository; the pool keeps the last one given.
+    /// `launcher`: what the stdio servers of the scope's home start
+    /// through, from a run in it; its pool keeps the last one given.
     fn fresh(
         &self,
-        scope: Scope,
         loaded: &Loaded,
         build: bool,
         launcher: Option<&heiko_ui_plugin::RepoLauncher>,
@@ -373,57 +521,87 @@ impl Host {
         // run lets go of them, on the host's runtime.
         let _runtime = self.runtime.enter();
         self.shared.update(loaded.shared.clone());
-        let print = print(&loaded.sources);
+        let scope = Scope::of(loaded.place.as_ref());
+        let print = print(loaded);
         let mut scopes = self.scopes.lock().expect("not poisoned");
-        match scopes.get(&scope) {
+        match scopes.built.get(&scope) {
             Some(built) if built.print == print => {
                 return Some(built.plugin.clone());
             }
             None if !build => return None,
             _ => {}
         }
-        let pool = scopes.remove(&scope).map_or_else(
-            || {
-                Pool::new(
-                    Environment::process(scope.repo().map(Path::to_owned))
-                        .with_auth(self.token_store()),
-                )
-            },
-            |built| built.pool,
-        );
-        // A repository no person attends starts its stdio servers in its
-        // sandbox whoever asks, a run or not, and none without one — never
-        // sharing the unsandboxed user-level pool.
-        let unattended = self.unattended(&scope);
-        let isolated = unattended.is_some();
-        match unattended.map(|unattended| unattended.sandbox) {
-            Some(Ok(sandbox)) => pool.environment().set_launcher(sandbox),
-            Some(Err(why)) => pool.environment().refuse_stdio(why),
-            None => {
-                if let Some(launcher) = launcher {
-                    pool.environment().set_launcher(launcher.clone());
+        let home = loaded.place.as_ref().map(|place| place.home.clone());
+        // Every pool the project's scopes use, each with all it runs
+        // whichever scope asks: a pool is one repository's, not one
+        // scope's.
+        let mut own: BTreeMap<Option<PathBuf>, Vec<(Origin, ServerConfig)>> =
+            match &loaded.place {
+                None => BTreeMap::from([(None, Vec::new())]),
+                Some(place) => place
+                    .repos
+                    .iter()
+                    .map(|(_, checkout)| (Some(checkout.clone()), Vec::new()))
+                    .chain([(home.clone(), Vec::new())])
+                    .collect(),
+            };
+        let shared_connections = self.shared_snapshot();
+        for (origin, server) in &loaded.sources.servers {
+            if *origin == Origin::Repo {
+                own.entry(Self::pool_of(loaded, *origin, server))
+                    .or_default()
+                    .push((*origin, server.clone()));
+                continue;
+            }
+            // The user's: in the pool of each repository that does not
+            // take the shared connection. Alone, one that starts in
+            // each repository starts in none.
+            let shares = Self::shares_in(&shared_connections, *origin, server);
+            for (dir, servers) in &mut own {
+                let isolated = self.unattended(dir.as_deref()).is_some();
+                if (shares && !isolated)
+                    || (dir.is_none() && server.per_repo())
+                {
+                    continue;
                 }
+                servers.push((*origin, server.clone()));
             }
         }
-        let shared_connections = self.shared_snapshot();
-        let shared = |origin: Origin, server: &ServerConfig| {
-            !isolated && Self::shares_in(&shared_connections, origin, server)
-        };
-        let servers = &loaded.sources.servers;
-        let own: Vec<(Origin, ServerConfig)> = servers
+        for (dir, servers) in own {
+            let pool = scopes.pools.entry(dir.clone()).or_insert_with(|| {
+                Pool::new(
+                    Environment::process(dir.clone())
+                        .with_auth(self.token_store()),
+                )
+            });
+            // A repository no person attends starts its stdio servers
+            // in its sandbox whoever asks, a run or not, and none
+            // without one — never sharing the unsandboxed user-level
+            // pool.
+            let unattended = self.unattended(dir.as_deref());
+            match unattended.map(|unattended| unattended.sandbox) {
+                Some(Ok(sandbox)) => pool.environment().set_launcher(sandbox),
+                Some(Err(why)) => pool.environment().refuse_stdio(why),
+                None => {
+                    if let Some(launcher) = launcher.filter(|_| dir == home) {
+                        pool.environment().set_launcher(launcher.clone());
+                    }
+                }
+            }
+            pool.update(servers);
+        }
+        let connections: Vec<Arc<Connection>> = loaded
+            .sources
+            .servers
             .iter()
-            .filter(|(origin, server)| {
-                !shared(*origin, server)
-                    && (scope.repo().is_some() || !server.per_repo())
-            })
-            .cloned()
-            .collect();
-        pool.update(own);
-        let connections: Vec<Arc<Connection>> = servers
-            .iter()
-            .filter_map(|(origin, server)| match shared(*origin, server) {
-                true => shared_connections.get(&server.name).cloned(),
-                false => pool.get(&server.name),
+            .filter_map(|(origin, server)| {
+                self.connection_of(
+                    &scopes,
+                    &shared_connections,
+                    loaded,
+                    *origin,
+                    server,
+                )
             })
             .collect();
         let plugin = McpPlugin::from_connections(
@@ -431,12 +609,11 @@ impl Host {
             loaded.sources.errors.clone(),
             loaded.sources.pending.clone(),
         );
-        scopes.insert(
+        scopes.built.insert(
             scope,
             Built {
                 print,
                 plugin: plugin.clone(),
-                pool,
             },
         );
         drop(scopes);
@@ -447,16 +624,15 @@ impl Host {
         Some(plugin)
     }
 
-    /// What the page shows of `repo`'s servers (or of the user's alone):
-    /// as configured, and as connected where they started, for this
-    /// scope or, for a shared server, for any.
+    /// What the page shows of `place`'s servers (or of the user's
+    /// alone): as configured, and as connected where they started, for
+    /// this scope or, for a connection scopes share, for any.
     pub async fn servers(
         &self,
-        repo: Option<&Path>,
+        place: Option<&Place>,
         settings: &Settings,
     ) -> Servers {
-        let scope = Scope::of(repo);
-        let loaded = self.load(&scope, settings).await;
+        let loaded = self.load(place, settings).await;
         let user_names = self.user_names().await;
         let grants = match self.user_dir.as_deref() {
             Some(dir) => {
@@ -464,26 +640,17 @@ impl Host {
             }
             None => None,
         };
-        self.build_servers(
-            scope,
-            loaded,
-            settings,
-            user_names,
-            grants.as_deref(),
-            repo,
-        )
+        self.build_servers(loaded, settings, user_names, grants.as_deref())
     }
 
     fn build_servers(
         &self,
-        scope: Scope,
         loaded: Loaded,
         settings: &Settings,
         user_names: BTreeSet<String>,
         grants: Option<&[Grant]>,
-        repo: Option<&Path>,
     ) -> Servers {
-        let built = self.fresh(scope, &loaded, false, None);
+        let built = self.fresh(&loaded, false, None);
         let started = built.is_some();
         let sources = &loaded.sources;
         let shared_connections = self.shared_snapshot();
@@ -495,13 +662,23 @@ impl Host {
             })
             .map(|(_, server)| server.name.clone())
             .collect();
-        // Before the scope is built, the shared servers that started for
-        // another.
+        // Before the scope is built, the connections it would use that
+        // started for another.
         let plugin = built.unwrap_or_else(|| {
+            let scopes = self.scopes.lock().expect("not poisoned");
             McpPlugin::from_connections(
-                shared
+                sources
+                    .servers
                     .iter()
-                    .filter_map(|name| shared_connections.get(name).cloned())
+                    .filter_map(|(origin, server)| {
+                        self.connection_of(
+                            &scopes,
+                            &shared_connections,
+                            &loaded,
+                            *origin,
+                            server,
+                        )
+                    })
                     .filter(|connection| connection.started())
                     .collect(),
                 Vec::new(),
@@ -509,7 +686,7 @@ impl Host {
             )
         });
         servers_view(
-            sources,
+            &loaded,
             &plugin,
             started,
             &shared,
@@ -517,15 +694,14 @@ impl Host {
             user_names,
             grants,
             self.user_dir.as_deref(),
-            repo,
         )
     }
 
     /// Every connection signing in with `key`, in every pool.
     fn signed_with(&self, key: &GrantKey) -> Vec<Arc<Connection>> {
         let mut connections = self.shared.connections();
-        for built in self.scopes.lock().expect("not poisoned").values() {
-            connections.extend(built.pool.connections());
+        for pool in self.scopes.lock().expect("not poisoned").pools.values() {
+            connections.extend(pool.connections());
         }
         connections
             .into_iter()
@@ -533,15 +709,15 @@ impl Host {
             .collect()
     }
 
-    /// The connection of `server` in `repo`'s scope (or the user's
+    /// The connection of `server` in `place`'s scope (or the user's
     /// alone), its scope built if it was not.
     async fn connection_async(
         &self,
-        repo: Option<&Path>,
+        place: Option<&Place>,
         settings: &Settings,
         server: &str,
     ) -> Result<Arc<Connection>, String> {
-        self.plugin(repo, settings)
+        self.plugin(place, settings)
             .await
             .connections()
             .iter()
@@ -550,7 +726,7 @@ impl Host {
             .ok_or_else(|| format!("No server `{server}` is on here."))
     }
 
-    /// Starts signing in to `server` in `repo`'s scope: finds its
+    /// Starts signing in to `server` in `place`'s scope: finds its
     /// authorization server, registers a client if it must, and returns
     /// the URL to open. The browser has [`SIGN_IN_TIMEOUT`] to come
     /// back; then the grant is saved, every connection that uses it
@@ -558,12 +734,12 @@ impl Host {
     /// waiting for the same grant is dropped.
     pub async fn sign_in(
         &self,
-        repo: Option<&Path>,
+        place: Option<&Place>,
         settings: &Settings,
         server: &str,
         done: impl FnOnce(Result<Grant, String>) + Send + 'static,
     ) -> Result<String, String> {
-        let connection = self.connection_async(repo, settings, server).await?;
+        let connection = self.connection_async(place, settings, server).await?;
         let (store, request) = connection.sign_in_request()?;
         let key = request.key();
         let sign_in = tokio::time::timeout(
@@ -610,16 +786,16 @@ impl Host {
         Ok(url)
     }
 
-    /// Signs out of `server` in `repo`'s scope: forgets the grant's
+    /// Signs out of `server` in `place`'s scope: forgets the grant's
     /// tokens, keeping its client, and connects every connection that
     /// used it again. Whether it was signed in.
     pub async fn sign_out(
         &self,
-        repo: Option<&Path>,
+        place: Option<&Place>,
         settings: &Settings,
         server: &str,
     ) -> Result<bool, String> {
-        let connection = self.connection_async(repo, settings, server).await?;
+        let connection = self.connection_async(place, settings, server).await?;
         let (store, key) = connection
             .oauth()
             .ok_or_else(|| format!("`{server}` has no sign-in."))?;
@@ -653,8 +829,10 @@ impl Drop for Host {
             &mut *self.scopes.lock().unwrap_or_else(|e| e.into_inner()),
         );
         let mut connections = self.shared.connections();
-        for built in scopes.values() {
-            connections.extend(built.pool.connections());
+        for pool in scopes.pools.values() {
+            connections.extend(pool.connections());
+        }
+        for built in scopes.built.values() {
             connections.extend(built.plugin.connections().iter().cloned());
         }
         let _runtime = self.runtime.enter();
@@ -676,14 +854,8 @@ async fn read_user_async(user_dir: Option<&Path>) -> Read {
     }
 }
 
-async fn read_repo_async(repo: Option<&Path>) -> Read {
-    match repo {
-        Some(dir) => {
-            read_file_async(&dir.join(crate::config::REPO_FILE), Origin::Repo)
-                .await
-        }
-        None => Read::default(),
-    }
+async fn read_repo_async(repo: &Path) -> Read {
+    read_file_async(&repo.join(crate::config::REPO_FILE), Origin::Repo).await
 }
 
 /// The names in `<dir>/mcp.json`'s `mcpServers`, whether their entries
@@ -772,7 +944,7 @@ pub fn transport(server: &ServerConfig) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn servers_view(
-    sources: &Sources,
+    loaded: &Loaded,
     plugin: &McpPlugin,
     started: bool,
     shared: &BTreeSet<String>,
@@ -780,8 +952,15 @@ fn servers_view(
     user_names: BTreeSet<String>,
     grants: Option<&[Grant]>,
     user_dir: Option<&Path>,
-    repo: Option<&Path>,
 ) -> Servers {
+    let sources = &loaded.sources;
+    let place = loaded.place.as_ref();
+    // The repository whose file names a repository server.
+    let defining = |name: &str| {
+        place
+            .and_then(|place| place.defining(sources, name))
+            .map(|(repo, _)| repo.clone())
+    };
     let tools = plugin.tools();
     let prompts = plugin.prompts();
     let servers = sources
@@ -824,6 +1003,9 @@ fn servers_view(
                     }
                 },
                 shared: shared.contains(&config.name),
+                repo: (*origin == Origin::Repo)
+                    .then(|| defining(&config.name))
+                    .flatten(),
                 off: sources.off.get(&config.name).copied(),
                 error: status.and_then(|status| status.error),
                 tools: listed
@@ -863,6 +1045,7 @@ fn servers_view(
             .iter()
             .map(|pending| PendingRow {
                 name: pending.server.name.clone(),
+                repo: defining(&pending.server.name).unwrap_or_default(),
                 transport: transport(&pending.server),
                 entry: pending.server.to_entry().unwrap_or(Value::Null),
                 hash: pending.hash.clone(),
@@ -872,9 +1055,16 @@ fn servers_view(
         user_names,
         user_file: user_dir
             .map(|dir| dir.join(USER_FILE).display().to_string()),
-        repo_file: repo.map(|repo| {
-            repo.join(crate::config::REPO_FILE).display().to_string()
-        }),
+        repo_files: place
+            .iter()
+            .flat_map(|place| &place.repos)
+            .map(|(_, checkout)| {
+                checkout
+                    .join(crate::config::REPO_FILE)
+                    .display()
+                    .to_string()
+            })
+            .collect(),
     }
 }
 
@@ -884,15 +1074,15 @@ pub const PROMPT_WAIT: std::time::Duration =
     std::time::Duration::from_secs(120);
 
 impl Host {
-    /// Gets the prompt whose command is `command` in `repo`'s scope.
+    /// Gets the prompt whose command is `command` in `place`'s scope.
     pub async fn prompt(
         &self,
-        repo: Option<&Path>,
+        place: Option<&Place>,
         settings: &Settings,
         command: &str,
         arguments: &str,
     ) -> Result<String, String> {
-        let plugin = self.plugin(repo, settings).await;
+        let plugin = self.plugin(place, settings).await;
         let cancel = tokio_util::sync::CancellationToken::new();
         tokio::time::timeout(
             PROMPT_WAIT,
@@ -910,13 +1100,13 @@ impl Host {
 
 /// The settings after `act`, or why it is refused. `user_names` are the
 /// names the user's file has; `pending` the servers of the act's
-/// repository waiting for approval, as the host reads them now;
-/// `repo_key` the act's repository's [`repo_key`].
+/// project waiting for approval, as the host reads them now. An
+/// approval and a switch are saved under the act's project, and hold in
+/// it alone.
 pub fn apply(
     settings: &Settings,
     user_names: &BTreeSet<String>,
     pending: &[PendingApproval],
-    repo_key: Option<&str>,
     act: &Act,
 ) -> Result<Settings, String> {
     let mut next = settings.clone();
@@ -927,7 +1117,11 @@ pub fn apply(
             .ok_or_else(|| format!("No server `{name}` was added here."))
     };
     match act {
-        Act::Approve { server, hash, .. } => {
+        Act::Approve {
+            project,
+            server,
+            hash,
+        } => {
             let waiting = pending
                 .iter()
                 .find(|pending| pending.server.name == *server)
@@ -940,7 +1134,7 @@ pub fn apply(
                      it. Look at it again before approving."
                 ));
             }
-            next.approved.insert(hash.clone());
+            next.approve(project, hash);
         }
         Act::Add { name, entry } => {
             if user_names.contains(name) {
@@ -977,11 +1171,15 @@ pub fn apply(
             settings_entry(name)?;
             next.servers.remove(name);
         }
-        Act::Enable { name, enabled, .. } => {
+        Act::Enable {
+            project,
+            name,
+            enabled,
+        } => {
             if !valid_name(name) {
                 return Err(format!("`{name}` is not a server name."));
             }
-            next.disabled.set(repo_key, name, !enabled);
+            next.disabled.set(project.as_deref(), name, !enabled);
         }
         Act::Reconnect { .. }
         | Act::Prompt { .. }
@@ -992,13 +1190,13 @@ pub fn apply(
 }
 
 /// Whether the page may turn `name` on or off in `sources`, a
-/// repository's (`in_repo`) or the user's alone: it must be one of
+/// project's (`in_project`) or the user's alone: it must be one of
 /// them, and turning it on must turn it on. One its entry turns off is
-/// turned on there; one turned off for every repository, on the page of
+/// turned on there; one turned off for every project, on the page of
 /// the user's servers.
 fn enabling(
     sources: &Sources,
-    in_repo: bool,
+    in_project: bool,
     name: &str,
     enabled: bool,
 ) -> Result<(), String> {
@@ -1013,18 +1211,26 @@ fn enabling(
         Some(Off::Entry) if enabled => Err(format!(
             "`{name}` says `\"enabled\": false` in its entry: turn it on there."
         )),
-        Some(Off::Everywhere) if enabled && in_repo => Err(format!(
-            "`{name}` is turned off for every repository: turn it on in your \
+        Some(Off::Everywhere) if enabled && in_project => Err(format!(
+            "`{name}` is turned off for every project: turn it on in your \
              servers."
         )),
         _ => Ok(()),
     }
 }
 
-/// The repository listed as `name`.
-fn repo<'a>(cx: &'a HostCx, name: &str) -> anyhow::Result<&'a RepoCtx> {
-    cx.repo(name)
-        .ok_or_else(|| anyhow::anyhow!("No repository {name}"))
+/// Where the servers of the project with the id `project` are, for its
+/// page: none for the user's alone.
+fn place(cx: &HostCx, project: Option<&str>) -> anyhow::Result<Option<Place>> {
+    let Some(id) = project else {
+        return Ok(None);
+    };
+    let project = cx
+        .project(id)
+        .ok_or_else(|| anyhow::anyhow!("No project {id}"))?;
+    Place::of_project(project)
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!("{} has no repository", project.name))
 }
 
 /// A run's servers: its scope's plugin, shared with every run in it.
@@ -1116,7 +1322,10 @@ impl heiko_ui_plugin::ToolSource for Outside {
         }
         Some(Box::pin(async move {
             let settings = self.settings();
-            let plugin = self.host.plugin(Some(checkout), &settings).await;
+            let plugin = self
+                .host
+                .plugin(Some(&Self::place(checkout)), &settings)
+                .await;
             // A server that only now started lists its tools once it
             // connects.
             let cancel = tokio_util::sync::CancellationToken::new();
@@ -1133,6 +1342,14 @@ impl heiko_ui_plugin::ToolSource for Outside {
 }
 
 impl Outside {
+    /// The repository at `checkout`, on its own: outside any run the
+    /// host says where, not for which project, so no project's
+    /// approvals or switches reach it. A repository no person attends
+    /// needs no approval.
+    fn place(checkout: &Path) -> Place {
+        Place::alone(ProjectId::default(), checkout)
+    }
+
     /// heiko-mcp's settings as they are saved now.
     fn settings(&self) -> Settings {
         self.saved
@@ -1151,7 +1368,7 @@ impl Outside {
     ) -> Option<Arc<crate::connection::Connection>> {
         let settings = self.settings();
         self.host
-            .plugin(Some(checkout), &settings)
+            .plugin(Some(&Self::place(checkout)), &settings)
             .await
             .connections()
             .iter()
@@ -1214,15 +1431,14 @@ impl heiko_ui_plugin::ResourceSource for Outside {
     }
 }
 
-/// The repository's servers, started on its first run, when it has
-/// any that would connect.
+/// The servers of the run's project, for its home, started on its
+/// first run, when it has any that would connect.
 async fn agent_plugins(
     host: &Host,
     run: &RunCtx,
     settings: &Settings,
 ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-    let scope = Scope::of(Some(&run.repo.checkout));
-    let loaded = host.load(&scope, settings).await;
+    let loaded = host.load(Some(&Place::of_run(run)), settings).await;
     if !loaded
         .sources
         .servers
@@ -1232,7 +1448,6 @@ async fn agent_plugins(
         return Ok(Vec::new());
     }
     let plugin = host.fresh(
-        scope,
         &loaded,
         true,
         run.services.get::<heiko_ui_plugin::RepoLauncher>(),
@@ -1244,16 +1459,16 @@ async fn agent_plugins(
 }
 
 async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
-    // Servers by name, connected where any repository connected it.
+    // Servers by name, connected where any project connected it.
     let mut names = BTreeSet::new();
     let mut connected = BTreeSet::new();
     let mut sign_in = BTreeSet::new();
     let mut started = false;
     let mut pending = 0;
-    let scopes = std::iter::once(None)
-        .chain(cx.repos.iter().map(|repo| Some(repo.checkout.as_path())));
-    for repo in scopes {
-        let servers = host.servers(repo, settings).await;
+    let places = std::iter::once(None)
+        .chain(cx.projects.iter().map(Place::of_project));
+    for place in places {
+        let servers = host.servers(place.as_ref(), settings).await;
         started |= servers.started;
         pending += servers.pending.len();
         for server in &servers.servers {
@@ -1281,7 +1496,7 @@ async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     };
     PluginInfo {
         description,
-        page: Some(Link::page("servers").param("repo", "")),
+        page: Some(Link::page("servers").param("project", "")),
         ..Default::default()
     }
 }
@@ -1290,8 +1505,15 @@ async fn data(host: &Host, cx: &HostCx) -> Servers {
     host.servers(None, &cx.settings(NAME)).await
 }
 
-async fn repo_data(host: &Host, repo: &RepoCtx, cx: &HostCx) -> Servers {
-    host.servers(Some(&repo.checkout), &cx.settings(NAME)).await
+/// The project's servers: those of the files of all its repositories,
+/// as its first repository has them.
+async fn project_data(
+    host: &Host,
+    project: &ProjectCtx,
+    cx: &HostCx,
+) -> Servers {
+    host.servers(Place::of_project(project).as_ref(), &cx.settings(NAME))
+        .await
 }
 
 async fn act(
@@ -1303,16 +1525,13 @@ async fn act(
     let settings: Settings = cx.settings(NAME);
     match &act {
         Act::Prompt {
-            repo: name,
+            project,
             command,
             arguments,
         } => {
-            let checkout = match name {
-                Some(name) => Some(repo(cx, name)?.checkout.clone()),
-                None => None,
-            };
+            let place = place(cx, project.as_deref())?;
             let reply = match host
-                .prompt(checkout.as_deref(), &settings, command, arguments)
+                .prompt(place.as_ref(), &settings, command, arguments)
                 .await
             {
                 Ok(text) => Reply::Prompt { text },
@@ -1325,14 +1544,11 @@ async fn act(
             };
             return Ok(Some(serde_json::to_value(reply)?));
         }
-        Act::SignIn { repo: name, server } => {
-            let checkout = match name {
-                Some(name) => Some(repo(cx, name)?.checkout.clone()),
-                None => None,
-            };
+        Act::SignIn { project, server } => {
+            let place = place(cx, project.as_deref())?;
             let (done_cx, name) = (cx.clone(), server.clone());
             let url = host
-                .sign_in(checkout.as_deref(), &settings, server, move |done| {
+                .sign_in(place.as_ref(), &settings, server, move |done| {
                     if let Err(error) = done {
                         done_cx.alert(
                             format!("Signing in to {name} did not finish"),
@@ -1350,21 +1566,15 @@ async fn act(
             };
             return Ok(Some(serde_json::to_value(reply)?));
         }
-        Act::SignOut { repo: name, server } => {
-            let checkout = match name {
-                Some(name) => Some(repo(cx, name)?.checkout.clone()),
-                None => None,
-            };
-            host.sign_out(checkout.as_deref(), &settings, server)
+        Act::SignOut { project, server } => {
+            let place = place(cx, project.as_deref())?;
+            host.sign_out(place.as_ref(), &settings, server)
                 .await
                 .map_err(anyhow::Error::msg)?;
         }
-        Act::Reconnect { repo: name, server } => {
-            let checkout = match name {
-                Some(name) => Some(repo(cx, name)?.checkout.clone()),
-                None => None,
-            };
-            let plugin = host.plugin(checkout.as_deref(), &settings).await;
+        Act::Reconnect { project, server } => {
+            let place = place(cx, project.as_deref())?;
+            let plugin = host.plugin(place.as_ref(), &settings).await;
             let _runtime = host.runtime.enter();
             match server {
                 Some(server) => plugin.reconnect(server),
@@ -1376,28 +1586,22 @@ async fn act(
             }
         }
         act => {
-            let checkout = match act {
-                Act::Approve { repo: name, .. }
+            let place = match act {
+                Act::Approve { project, .. }
                 | Act::Enable {
-                    repo: Some(name), ..
-                } => Some(repo(cx, name)?.checkout.clone()),
+                    project: Some(project),
+                    ..
+                } => place(cx, Some(project))?,
                 _ => None,
             };
-            let scope = Scope::of(checkout.as_deref());
-            let sources = host.sources(&scope, &settings).await;
+            let sources = host.sources(place.as_ref(), &settings).await;
             if let Act::Enable { name, enabled, .. } = act {
-                enabling(&sources, scope.repo().is_some(), name, *enabled)
+                enabling(&sources, place.is_some(), name, *enabled)
                     .map_err(anyhow::Error::msg)?;
             }
             let user_names = host.user_names().await;
-            let next = apply(
-                &settings,
-                &user_names,
-                &sources.pending,
-                checkout.as_deref().map(repo_key).as_deref(),
-                act,
-            )
-            .map_err(anyhow::Error::msg)?;
+            let next = apply(&settings, &user_names, &sources.pending, act)
+                .map_err(anyhow::Error::msg)?;
             cx.save_settings(NAME, &next).await?;
         }
     }
@@ -1413,8 +1617,8 @@ impl HostHalf for McpHost {
     type Plugin = McpUi;
     type Host = Host;
 
-    /// The repository's servers, started on its first run, when it has
-    /// any that would connect.
+    /// The servers of the run's project, started on its first run,
+    /// when it has any that would connect.
     async fn agent_plugins(
         &self,
         host: &Host,
@@ -1437,13 +1641,13 @@ impl HostHalf for McpHost {
         data(host, cx).await
     }
 
-    async fn repo_data(
+    async fn project_data(
         &self,
         host: &Host,
-        repo: &RepoCtx,
+        project: &ProjectCtx,
         cx: &HostCx,
     ) -> Servers {
-        repo_data(host, repo, cx).await
+        project_data(host, project, cx).await
     }
 
     async fn act(

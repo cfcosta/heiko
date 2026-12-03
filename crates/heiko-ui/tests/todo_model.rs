@@ -30,14 +30,53 @@ use heiko_ui_remote::{
     view::{Item, ToolState},
 };
 use serde_json::{Value, json};
-use sync::{Keep, Net, Reply, Who};
+use heiko_ui_plugin::ProjectId;
+use sync::{Keep, Layout, Net, Reply, Who};
 
 use crate::sync;
 
-/// The repository the issues are kept in.
+/// The repository the issues' project has first, its other one, where
+/// chats start too, and another project's.
 const REPO: &str = "repo";
+const SIBLING: &str = "repo-b";
+const OTHER: &str = "other";
 /// heiko-luau-plugins, whose host half runs heiko-todo.
 const LUAU: &str = "heiko-luau-plugins";
+
+/// The projects heiko lists: the issues' own, of two repositories, and
+/// another, which keeps none (ADR 0075).
+fn layout() -> Layout {
+    Layout(vec![
+        vec![REPO.into(), SIBLING.into()],
+        vec![OTHER.into()],
+    ])
+}
+
+/// Where heiko-issues keeps the project `id`'s store: its own database,
+/// under the project's id.
+fn store_of(net: &Net, id: &ProjectId) -> PathBuf {
+    net.dir()
+        .join("plugins")
+        .join(LUAU)
+        .join("stores")
+        .join(heiko_luau_plugins::names::ISSUES)
+        .join(format!("{id}.db"))
+}
+
+/// The other project's store holds no issue: what one project keeps is
+/// not another's.
+fn assert_other_keeps_none(net: &Net) {
+    let other = net.host.project_of(OTHER).expect("listed");
+    let path = store_of(net, &other);
+    if !path.exists() {
+        return;
+    }
+    let store = block_on_io(Kv::open(&path, Fuse::never())).unwrap();
+    let kept = block_on_io(store.everything()).unwrap();
+    let issues: Vec<&String> =
+        kept.keys().filter(|key| key.starts_with("issue/")).collect();
+    assert!(issues.is_empty(), "the other project keeps {issues:?}");
+}
 
 /// A chat the test started: what its first message holds, and its run.
 #[derive(Debug, Clone)]
@@ -48,6 +87,9 @@ struct Chat {
 
 struct Todo {
     net: Net,
+    /// The issues' project: chats in either of its repositories claim
+    /// from the one store it has.
+    project: ProjectId,
     store: Arc<Kv>,
     issues: Vec<String>,
     /// The chats going on: each waits for the model.
@@ -72,14 +114,9 @@ fn issue(id: &str) -> Value {
 impl Todo {
     fn new() -> Self {
         heiko::install();
-        let net = Net::new(1, Keep::Disk);
-        let path: PathBuf = net
-            .dir()
-            .join("plugins")
-            .join(LUAU)
-            .join("stores")
-            .join(heiko_luau_plugins::names::ISSUES)
-            .join(format!("{REPO}.db"));
+        let net = Net::in_layout(1, Keep::Disk, layout());
+        let project = net.host.project_of(REPO).expect("listed");
+        let path = store_of(&net, &project);
         let store =
             Arc::new(block_on_io(Kv::open(&path, Fuse::never())).unwrap());
         let issues: Vec<String> =
@@ -93,6 +130,7 @@ impl Todo {
         });
         Self {
             net,
+            project,
             store,
             issues,
             chats: Vec::new(),
@@ -243,6 +281,7 @@ impl Todo {
     }
 
     fn check(&mut self) {
+        assert_other_keeps_none(&self.net);
         let kept = self.held();
         let live: Vec<RunId> =
             self.chats.iter().map(|chat| chat.run.clone()).collect();
@@ -265,12 +304,13 @@ impl Todo {
 
 #[hegel::state_machine]
 impl Todo {
-    /// The person starts a chat in the repository.
+    /// The person starts a chat in one of the project's repositories.
     #[rule(weight = 3)]
-    fn start_chat(&mut self, _tc: TestCase) {
+    fn start_chat(&mut self, tc: TestCase) {
         if self.chats.len() >= 4 {
             return;
         }
+        let repo = tc.draw(gs::sampled_from(vec![REPO, SIBLING]));
         self.next += 1;
         let mark = format!("«chat {}»", self.next);
         let device = &mut self.net.computer;
@@ -278,11 +318,14 @@ impl Todo {
             .workspace
             .read_with(&device.cx, |ws, _| ws.next_model().clone());
         let prompt = format!("{mark} work");
+        let project = self.project.clone();
+        let device = &mut self.net.computer;
         device.workspace.update(&mut device.cx, |_, cx| {
             cx.emit(WorkspaceEvent::NewRun {
                 prompt,
                 model,
-                repo: REPO.into(),
+                project,
+                repo: repo.into(),
                 images: Vec::new(),
             })
         });

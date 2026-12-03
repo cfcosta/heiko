@@ -19,7 +19,7 @@ use heiko_luau_plugins_host::{
     runtime::{Files, Loaded, Manifest, load},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, JjRepository, JjVcs, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, JjRepository, JjVcs, Checkout, CheckoutRepo};
 
 const TOOL_ONLY: &str = r#"
 local heiko = require("heiko")
@@ -67,9 +67,9 @@ fn jj_vcs() -> Arc<dyn heiko_ui_plugin::vcs::Vcs> {
     })
 }
 
-/// A project whose trunk holds the plugin `greet` with `plugin` and,
+/// A checkout whose trunk holds the plugin `greet` with `plugin` and,
 /// when given, a test file.
-fn project(
+fn checkout(
     home: &std::path::Path,
     n: usize,
     plugin: &str,
@@ -85,7 +85,7 @@ fn project(
     if let Some(test) = test {
         files.push(("greet/tests/basic.luau".to_owned(), test.to_owned()));
     }
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         home.join(format!("v{n}")),
         Identity::default(),
         &files,
@@ -93,7 +93,7 @@ fn project(
     .unwrap();
     let trunk = repo.trunk().unwrap();
     (
-        JjRepository::new(Project::from(repo), Identity::default()),
+        JjRepository::new(Checkout::from(repo), Identity::default()),
         trunk,
     )
 }
@@ -135,7 +135,7 @@ fn versions_activate_wait_or_keep_the_one_before() {
     );
 
     // A tool, reaching nothing: it activates by itself.
-    let (v1, trunk) = project(home.path(), 1, TOOL_ONLY, Some(PASSING));
+    let (v1, trunk) = checkout(home.path(), 1, TOOL_ONLY, Some(PASSING));
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
     assert_eq!(
@@ -148,7 +148,7 @@ fn versions_activate_wait_or_keep_the_one_before() {
     assert_eq!(refreshed.load(Ordering::SeqCst), 1);
 
     // It gains `before_tool`: it waits, and the version before stays.
-    let (v2, trunk) = project(home.path(), 2, BLOCKING, Some(PASSING));
+    let (v2, trunk) = checkout(home.path(), 2, BLOCKING, Some(PASSING));
     block_on_io(registry.reload(&v2, &trunk));
     match standing(&registry) {
         Standing::Waiting { grown } => assert_eq!(grown, ["`before_tool`"]),
@@ -177,7 +177,7 @@ fn versions_activate_wait_or_keep_the_one_before() {
 
     // Its tests fail: the version before stays, and it cannot be
     // allowed, as from a page that still showed it waiting.
-    let (v3, trunk) = project(home.path(), 3, BLOCKING, Some(FAILING));
+    let (v3, trunk) = checkout(home.path(), 3, BLOCKING, Some(FAILING));
     block_on_io(registry.reload(&v3, &trunk));
     assert_eq!(standing(&registry), Standing::Failing);
     assert!(
@@ -191,7 +191,7 @@ fn versions_activate_wait_or_keep_the_one_before() {
     );
 
     // It does not load: the version before stays, and the error shows.
-    let (v4, trunk) = project(home.path(), 4, "return heiko.plugin {", None);
+    let (v4, trunk) = checkout(home.path(), 4, "return heiko.plugin {", None);
     block_on_io(registry.reload(&v4, &trunk));
     assert!(matches!(standing(&registry), Standing::Broken { .. }));
     assert_eq!(block_on_io(registry.active()).len(), 1);
@@ -203,7 +203,7 @@ fn versions_activate_wait_or_keep_the_one_before() {
 fn what_was_allowed_is_kept() {
     let home = tempfile::tempdir().unwrap();
     let allowed = home.path().join("allowed.json");
-    let (v1, trunk) = project(home.path(), 1, BLOCKING, None);
+    let (v1, trunk) = checkout(home.path(), 1, BLOCKING, None);
     let first = Registry::at(home.path().join("x"), allowed.clone(), || {});
     block_on_io(first.reload(&v1, &trunk));
     assert!(matches!(standing(&first), Standing::Waiting { .. }));
@@ -237,7 +237,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, PAGED, None);
+    let (v1, trunk) = checkout(home.path(), 1, PAGED, None);
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
     let page = block_on_io(
@@ -344,16 +344,16 @@ fn a_workspace_is_ready_when_what_it_changes_passes() {
     assert!(!ready(), "one that reaches further than allowed");
     // Once the person allows that reach, for trunk's version, the same
     // workspace version, unchanged, may land.
-    let (blocking, trunk) = project(home.path(), 9, BLOCKING, Some(PASSING));
+    let (blocking, trunk) = checkout(home.path(), 9, BLOCKING, Some(PASSING));
     block_on_io(registry.reload(&blocking, &trunk));
     allow(&registry).unwrap();
     assert!(ready(), "it reaches only what is allowed now");
     // Trunk goes back to the version that reaches nothing.
-    let (plain, trunk) = project(home.path(), 10, TOOL_ONLY, Some(PASSING));
+    let (plain, trunk) = checkout(home.path(), 10, TOOL_ONLY, Some(PASSING));
     block_on_io(registry.reload(&plain, &trunk));
 
     // Trunk's failing version, unchanged in the workspace.
-    let (failing, trunk) = project(home.path(), 1, TOOL_ONLY, Some(FAILING));
+    let (failing, trunk) = checkout(home.path(), 1, TOOL_ONLY, Some(FAILING));
     block_on_io(registry.reload(&failing, &trunk));
     write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
     assert!(ready(), "trunk's own version");
@@ -391,7 +391,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, COUNTER, None);
+    let (v1, trunk) = checkout(home.path(), 1, COUNTER, None);
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
     let act = |action: &str, state: serde_json::Value| {
@@ -401,7 +401,8 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
                 action,
                 args: &serde_json::json!({ "times": 2 }),
                 run: "r1",
-                repo: None,
+                project: None,
+                repos: &[],
                 state: &state,
                 settings: Some(&serde_json::json!({ "step": 5 })),
                 chats: None,
@@ -457,7 +458,7 @@ fn a_plugin_fills_the_title_and_compaction_slots() {
     );
     let title = LuauTitle(registry.clone());
     let compaction = LuauCompaction(registry.clone());
-    let (v1, trunk) = project(home.path(), 1, TITLES, None);
+    let (v1, trunk) = checkout(home.path(), 1, TITLES, None);
     block_on_io(registry.reload(&v1, &trunk));
     match standing(&registry) {
         Standing::Waiting { grown } => assert_eq!(
@@ -547,7 +548,7 @@ return heiko.plugin {{
         || {},
     )
     .with_runtime(runtime.handle().clone());
-    let (v1, trunk) = project(home.path(), 1, &source, None);
+    let (v1, trunk) = checkout(home.path(), 1, &source, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
     LuauNotify(registry).show(
@@ -598,7 +599,7 @@ fn a_plugin_fills_the_forge_slot() {
         || {},
     )
     .with_config(home.path().join("config"));
-    let (v1, trunk) = project(home.path(), 1, FORGE, None);
+    let (v1, trunk) = checkout(home.path(), 1, FORGE, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
     let forge = LuauForge(registry.clone());
@@ -723,7 +724,7 @@ fn a_title_hook_asks_the_persons_model() {
         || {},
     )
     .with_model(model);
-    let (v1, trunk) = project(home.path(), 1, ASKS_THE_MODEL, None);
+    let (v1, trunk) = checkout(home.path(), 1, ASKS_THE_MODEL, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
     let title =
@@ -759,7 +760,7 @@ fn a_plugins_job_runs_when_due_and_keeps_its_state() {
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, COUNTS, None);
+    let (v1, trunk) = checkout(home.path(), 1, COUNTS, None);
     block_on_io(registry.reload(&v1, &trunk));
     match standing(&registry) {
         Standing::Waiting { grown } => assert_eq!(grown, ["the job `count`"]),
@@ -862,7 +863,7 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, STEPS, None);
+    let (v1, trunk) = checkout(home.path(), 1, STEPS, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
     block_on_io(registry.app_action(
@@ -933,7 +934,7 @@ return heiko.plugin {
   },
 }
 "#;
-    let (v1, trunk) = project(home.path(), 1, source_v1, None);
+    let (v1, trunk) = checkout(home.path(), 1, source_v1, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
     let dir = home.path().join("jobs");
@@ -986,7 +987,7 @@ return heiko.plugin {
   },
 }
 "#;
-    let (v2, trunk2) = project(home.path(), 2, source_v2, None);
+    let (v2, trunk2) = checkout(home.path(), 2, source_v2, None);
     block_on_io(registry.reload(&v2, &trunk2));
     for _ in 0..2 {
         assert!(
@@ -1048,7 +1049,7 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     // The repository's `greet` loads beside it; an unapproved folder named
     // `shipped` waits for approval and fails closed (neither shipped nor
     // override is active until allowed).
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         home.path().join("v1"),
         Identity::default(),
         &[
@@ -1069,7 +1070,7 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    let jj = JjRepository::new(Project::from(repo), Identity::default());
+    let jj = JjRepository::new(Checkout::from(repo), Identity::default());
     block_on_io(registry.reload(&jj, &trunk));
     assert_eq!(names(&registry), ["greet"]);
     let overview = block_on_io(registry.overview());
@@ -1103,7 +1104,7 @@ const LISTS: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui
 return heiko.plugin { uses = { store = true },
-  repo_nav = { label = "List", page = "list" },
+  project_nav = { label = "List", page = "list" },
   pages = {
     list = function(params, model, env)
       local rows = {}
@@ -1114,7 +1115,7 @@ return heiko.plugin { uses = { store = true },
       return ui.stack(rows)
     end,
   },
-  repo_data = function(_, model, env)
+  project_data = function(_, model, env)
     return { nav = { detail = tostring(#heiko.await(heiko.cmd.store.list("item/"))) .. " items" } }
   end,
   actions = {
@@ -1124,22 +1125,22 @@ return heiko.plugin { uses = { store = true },
 }
 "#;
 
-/// A plugin's page of a repository and what it keeps of it read its
+/// A plugin's page of a project and what it keeps of it read its
 /// store there, and whether a decider key is saved; an action from the page
-/// writes it, and another repository's store is its own.
+/// writes it, and another project's store is its own (ADR 0075).
 #[test]
-fn a_plugins_page_of_a_repository_reads_and_writes_its_store_there() {
+fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     let home = tempfile::tempdir().unwrap();
     let registry = Registry::at(
         home.path().join("x"),
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, LISTS, None);
+    let (v1, trunk) = checkout(home.path(), 1, LISTS, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
     for text in ["milk", "eggs"] {
-        block_on_io(registry.repo_action(
+        block_on_io(registry.project_action(
             "greet",
             "home",
             "add",
@@ -1149,14 +1150,14 @@ fn a_plugins_page_of_a_repository_reads_and_writes_its_store_there() {
         ))
         .unwrap();
     }
-    let kept = block_on_io(registry.repo_data("home"));
+    let kept = block_on_io(registry.project_data("home"));
     assert_eq!(kept.0["greet"]["nav"]["detail"], "2 items");
-    let elsewhere = block_on_io(registry.repo_data("work"));
+    let elsewhere = block_on_io(registry.project_data("work"));
     assert_eq!(elsewhere.0["greet"]["nav"]["detail"], "0 items");
 
     let params = std::collections::BTreeMap::from([
         ("entry".to_owned(), "greet".to_owned()),
-        ("repo".to_owned(), "home".to_owned()),
+        ("project".to_owned(), "home".to_owned()),
     ]);
     let page = block_on_io(registry.page(
         "greet",
@@ -1176,9 +1177,25 @@ fn a_plugins_page_of_a_repository_reads_and_writes_its_store_there() {
         &Default::default(),
     ));
     assert!(keyed["tree"].to_string().contains("keyed"), "{keyed}");
-    // Its buttons act in the repository the page shows.
-    assert!(tree.contains("luau-repo/greet/drop"), "{tree}");
-    block_on_io(registry.repo_action(
+    // Its buttons act in the project the page shows.
+    assert!(tree.contains("luau-project/greet/drop"), "{tree}");
+    // The old param names no project: the page is the app's, on the
+    // app's store, which holds none of the project's items.
+    let old = std::collections::BTreeMap::from([
+        ("entry".to_owned(), "greet".to_owned()),
+        ("repo".to_owned(), "home".to_owned()),
+    ]);
+    let app = block_on_io(registry.page(
+        "greet",
+        "list",
+        &old,
+        false,
+        &Default::default(),
+    ))["tree"]
+        .to_string();
+    assert!(!app.contains("eggs") && !app.contains("milk"), "{app}");
+    assert!(app.contains("no key"), "{app}");
+    block_on_io(registry.project_action(
         "greet",
         "home",
         "drop",
@@ -1188,7 +1205,7 @@ fn a_plugins_page_of_a_repository_reads_and_writes_its_store_there() {
     ))
     .unwrap();
     assert_eq!(
-        block_on_io(registry.repo_data("home")).0["greet"]["nav"]["detail"],
+        block_on_io(registry.project_data("home")).0["greet"]["nav"]["detail"],
         "1 items"
     );
 }
@@ -1210,7 +1227,7 @@ return heiko.plugin { uses = { store = true },
 "#;
 
 /// As heiko starts, `recover` lets go of what a plugin held for the runs
-/// found cut off, in each repository, and keeps what it holds for
+/// found cut off, in each project, and keeps what it holds for
 /// others.
 #[test]
 fn recover_lets_go_of_what_dead_runs_held() {
@@ -1220,17 +1237,17 @@ fn recover_lets_go_of_what_dead_runs_held() {
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, CLAIMS, None);
+    let (v1, trunk) = checkout(home.path(), 1, CLAIMS, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
-    for (repo, issue, run) in [
+    for (project, issue, run) in [
         ("a", "td-1", "r-dead"),
         ("a", "td-2", "r-live"),
         ("b", "td-3", "r-dead"),
     ] {
-        block_on_io(registry.repo_action(
+        block_on_io(registry.project_action(
             "greet",
-            repo,
+            project,
             "claim",
             serde_json::json!({ "issue": issue, "run": run }),
             None,
@@ -1241,8 +1258,8 @@ fn recover_lets_go_of_what_dead_runs_held() {
     block_on_io(
         registry.recover(&["a".into(), "b".into()], &["r-dead".into()]),
     );
-    let held = |repo: &str| -> Vec<String> {
-        let kv = block_on_io(registry.stores().of("greet", repo)).unwrap();
+    let held = |project: &str| -> Vec<String> {
+        let kv = block_on_io(registry.stores().of("greet", project)).unwrap();
         block_on_io(kv.everything()).unwrap().into_keys().collect()
     };
     assert_eq!(held("a"), ["claim/td-2"]);
@@ -1259,10 +1276,21 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
     notes = function(params, model, env)
       local names = {}
       for _, repo in ipairs(heiko.await(heiko.cmd.files.repositories())) do
-        table.insert(names, repo.name .. "=" .. (repo.normalized ~= json.null and repo.normalized or "none"))
+        table.insert(names, repo.name .. "@" .. repo.project .. "=" .. (repo.normalized ~= json.null and repo.normalized or "none"))
+      end
+      local repos = {}
+      for _, repo in ipairs(env.run.repos or {}) do
+        table.insert(repos, repo.id .. ":" .. repo.name .. ":" .. repo.path)
+      end
+      local of = {}
+      for _, repo in ipairs(env.project and env.project.repos or {}) do
+        table.insert(of, repo.name)
       end
       return ui.stack({
-        ui.text("repo " .. tostring(params.repo)),
+        ui.text("project " .. tostring(params.project) .. "/" .. tostring(env.run.project)),
+        ui.text("named " .. tostring(env.project and env.project.name) .. " of " .. table.concat(of, "+")),
+        ui.text("repos " .. table.concat(repos, ",")),
+        ui.text("other " .. tostring(heiko.await(heiko.cmd.files.repository("docs")))),
         ui.text("search " .. tostring((params.drafts or {}).search)),
         ui.text("listed " .. table.concat(names, ",")),
         ui.text("here " .. tostring(heiko.await(heiko.cmd.files.roots())["repository/greet"])),
@@ -1281,9 +1309,13 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 "#;
 
 /// A plugin's page of the app (ADR 0050, gap L): drawn with no
-/// repository, what its `drafts` hold as `params.drafts`, the
-/// repositories heiko lists, its links opening its pages of the app; and
-/// its setup step drawn of the repositories picked.
+/// project, what its `drafts` hold as `params.drafts`, the
+/// repositories heiko lists, each with its project's id, its links
+/// opening its pages of the app; and its setup step drawn of the
+/// repositories picked. Its page of a project (ADR 0075) has
+/// `env.run = { project, repos }` with all the project's repositories in
+/// order, `env.project` with its name, and as its `repository` folder
+/// the project's first repository's.
 #[test]
 fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     let home = tempfile::tempdir().unwrap();
@@ -1292,21 +1324,35 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, APP_PAGES, None);
+    let (v1, trunk) = checkout(home.path(), 1, APP_PAGES, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
-    let repo = |name: &str, remote: Option<&str>| heiko_ui_plugin::RepoCtx {
-        id: heiko_ui_plugin::RepoId(format!("id-{name}")),
-        name: name.to_owned(),
-        remote: remote.map(str::to_owned),
-        folder: None,
-        checkout: home.path().join(name),
-        dir: home.path().join("heiko").join(name),
-        workspaces: home.path().join("ws"),
+    let repo = |project: &str, name: &str, remote: Option<&str>| {
+        heiko_ui_plugin::RepoCtx {
+            id: heiko_ui_plugin::RepoId(format!("id-{name}")),
+            project: project.into(),
+            name: name.to_owned(),
+            remote: remote.map(str::to_owned),
+            folder: None,
+            checkout: home.path().join(name),
+            dir: home.path().join("heiko").join(name),
+            workspaces: home.path().join("ws"),
+        }
     };
-    registry.lists_repositories(&[
-        repo("shop", Some("git@github.com:Acme/Shop.git")),
-        repo("web", None),
+    registry.lists_projects(&[
+        heiko_ui_plugin::ProjectCtx {
+            id: "p-1".into(),
+            name: "Acme".into(),
+            repos: vec![
+                repo("p-1", "shop", Some("git@github.com:Acme/Shop.git")),
+                repo("p-1", "docs", None),
+            ],
+        },
+        heiko_ui_plugin::ProjectCtx {
+            id: "p-2".into(),
+            name: "Web".into(),
+            repos: vec![repo("p-2", "web", None)],
+        },
     ]);
     let params = std::collections::BTreeMap::from([
         ("entry".to_owned(), "greet".to_owned()),
@@ -1319,21 +1365,24 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     let page =
         block_on_io(registry.page("greet", "notes", &params, false, &drafts));
     let tree = page["tree"].to_string();
-    assert!(tree.contains("repo nil"), "{tree}");
+    assert!(tree.contains("project nil/nil"), "{tree}");
+    assert!(tree.contains("named nil of "), "{tree}");
     assert!(tree.contains("search milk"), "{tree}");
     assert!(
-        tree.contains("listed shop=github.com/Acme/Shop,web=none"),
+        tree.contains(
+            "listed shop@p-1=github.com/Acme/Shop,docs@p-1=none,web@p-2=none"
+        ),
         "{tree}"
     );
     // No repository's own folder: outside one, the plugin reaches each's.
     assert!(tree.contains("here nil"), "{tree}");
     // Its links open its pages of the app, its switches its actions.
     assert!(tree.contains(r#""page":"notes""#), "{tree}");
-    assert!(!tree.contains(r#""repo":"#), "{tree}");
+    assert!(!tree.contains(r#""project":"#), "{tree}");
     assert!(tree.contains("luau-app/greet/tick"), "{tree}");
 
     let mut of_shop = params.clone();
-    of_shop.insert("repo".into(), "shop".into());
+    of_shop.insert("project".into(), "p-1".into());
     let shop = block_on_io(registry.page(
         "greet",
         "notes",
@@ -1342,10 +1391,26 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
         &Default::default(),
     ));
     let tree = shop["tree"].to_string();
-    assert!(tree.contains("repo shop"), "{tree}");
+    assert!(tree.contains("project p-1/p-1"), "{tree}");
+    assert!(tree.contains("named Acme of shop+docs"), "{tree}");
+    let path = |name: &str| home.path().join(name).display().to_string();
+    assert!(
+        tree.contains(&format!(
+            "repos id-shop:shop:{},id-docs:docs:{}",
+            path("shop"),
+            path("docs")
+        )),
+        "{tree}"
+    );
+    // Its `repository` folder is the project's first repository's; the
+    // others' are reached by name.
     let folder = home.path().join("heiko/shop/greet").display().to_string();
     assert!(tree.contains(&format!("here {folder}")), "{tree}");
-    assert!(tree.contains("luau-repo/greet/tick"), "{tree}");
+    let docs = home.path().join("heiko/docs").display().to_string();
+    assert!(tree.contains(&format!("other {docs}")), "{tree}");
+    assert!(tree.contains("luau-project/greet/tick"), "{tree}");
+    // Its links open its pages of that project.
+    assert!(tree.contains(r#""project":"p-1""#), "{tree}");
 
     let picked = [serde_json::json!({ "name": "acme/shop" })];
     let step = block_on_io(registry.setup("greet", &picked));
@@ -1376,7 +1441,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         home.path().join("allowed.json"),
         || {},
     );
-    let (v1, trunk) = project(home.path(), 1, SLOW, None);
+    let (v1, trunk) = checkout(home.path(), 1, SLOW, None);
     block_on_io(registry.reload(&v1, &trunk));
     let folded = serde_json::json!({ "n": 0 });
     let act = || {
@@ -1385,7 +1450,8 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             action: "add",
             args: &serde_json::Value::Null,
             run: "r1",
-            repo: None,
+            project: None,
+            repos: &[],
             state: &folded,
             settings: None,
             chats: None,
@@ -1491,9 +1557,9 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     assert!(!overview.plugins[1].overrides_built_in);
 
     // Code-only edit (no new capabilities) activates automatically.
-    let project =
-        block_on_io(Project::open(root.clone(), Identity::default())).unwrap();
-    let jj = JjRepository::new(project.clone(), Identity::default());
+    let checkout =
+        block_on_io(Checkout::open(root.clone(), Identity::default())).unwrap();
+    let jj = JjRepository::new(checkout.clone(), Identity::default());
     let edited_files = vec![
         (
             "heiko.toml".to_owned(),
@@ -1502,7 +1568,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
         ("tests/ok.luau".to_owned(), PASSING.as_bytes().to_vec()),
     ];
-    let trunk = block_on_io(project.run(move |repo| {
+    let trunk = block_on_io(checkout.run(move |repo| {
         repo.commit_folder_on_trunk("alpha", &edited_files, "Edit alpha")
     }))
     .unwrap();
@@ -1520,7 +1586,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         ),
         ("src/plugin.luau".to_owned(), BLOCKING.as_bytes().to_vec()),
     ];
-    let trunk = block_on_io(project.run(move |repo| {
+    let trunk = block_on_io(checkout.run(move |repo| {
         repo.commit_folder_on_trunk("alpha", &grown_files, "Grow alpha")
     }))
     .unwrap();
@@ -1559,7 +1625,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         ),
         ("src/plugin.luau".to_owned(), BROKEN.as_bytes().to_vec()),
     ];
-    let trunk = block_on_io(project.run(move |repo| {
+    let trunk = block_on_io(checkout.run(move |repo| {
         repo.commit_folder_on_trunk("alpha", &broken_files, "Break alpha")
     }))
     .unwrap();
@@ -1593,7 +1659,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
         ),
         ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
     ];
-    let trunk = block_on_io(project.run(move |repo| {
+    let trunk = block_on_io(checkout.run(move |repo| {
         repo.commit_folder_on_trunk("alpha", &manual, "Manual alpha")
     }))
     .unwrap();
@@ -1612,7 +1678,7 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
     let allowed = home.path().join("allowed.json");
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         root.clone(),
         Identity::default(),
         &[
@@ -1625,7 +1691,7 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     )
     .unwrap();
     let trunk = repo.trunk().unwrap();
-    let project = JjRepository::new(Project::from(repo), Identity::default());
+    let checkout = JjRepository::new(Checkout::from(repo), Identity::default());
 
     let make_registry = || {
         Registry::at(root.clone(), allowed.clone(), || {})
@@ -1634,7 +1700,7 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     };
     let registry = make_registry();
     block_on_io(registry.load_built_in());
-    block_on_io(registry.reload(&project, &trunk));
+    block_on_io(registry.reload(&checkout, &trunk));
     assert_eq!(block_on_io(registry.active()).len(), 2);
 
     // Disable both the shipped built-in and the user plugin.
@@ -1659,7 +1725,7 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     // Persistence across restart: a fresh Registry sees both disabled.
     let restarted = make_registry();
     block_on_io(restarted.load_built_in());
-    block_on_io(restarted.reload(&project, &trunk));
+    block_on_io(restarted.reload(&checkout, &trunk));
     assert!(block_on_io(restarted.active()).is_empty());
 
     // Re-enabling restores both in canonical order.
@@ -1827,7 +1893,7 @@ const OVERRIDE_SHIPPED: [&str; 2] = ["Shipped alpha.", "Shipped beta."];
 struct OverrideRegistryMachine {
     _home: tempfile::TempDir,
     broken_ws: tempfile::TempDir,
-    project: Project,
+    checkout: Checkout,
     jj: JjRepository,
     registry: Registry,
     model: [OverrideModelSlot; 2],
@@ -1845,13 +1911,13 @@ impl OverrideRegistryMachine {
             };
             block_on_io(load(name, files)).unwrap()
         };
-        let project = block_on_io(Project::open_or_init(
+        let checkout = block_on_io(Checkout::open_or_init(
             root.clone(),
             Identity::default(),
             Vec::new(),
         ))
         .unwrap();
-        let jj = JjRepository::new(project.clone(), Identity::default());
+        let jj = JjRepository::new(checkout.clone(), Identity::default());
         let registry =
             Registry::at(root, home.path().join("allowed.json"), || {})
                 .with_vcs(jj_vcs())
@@ -1876,7 +1942,7 @@ impl OverrideRegistryMachine {
         Self {
             _home: home,
             broken_ws,
-            project,
+            checkout,
             jj,
             registry,
             model: [OverrideModelSlot::default(), OverrideModelSlot::default()],
@@ -1898,7 +1964,7 @@ impl OverrideRegistryMachine {
         msg: &'static str,
     ) {
         let folder = OVERRIDE_NAMES[idx].to_owned();
-        let trunk = block_on_io(self.project.run(move |repo| {
+        let trunk = block_on_io(self.checkout.run(move |repo| {
             repo.commit_folder_on_trunk(&folder, &files, msg)
         }))
         .unwrap();

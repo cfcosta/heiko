@@ -15,6 +15,7 @@ mod install;
 mod machines;
 mod package;
 mod parity;
+mod projects;
 mod properties;
 mod registry;
 mod rewrite;

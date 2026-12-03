@@ -1,6 +1,6 @@
 -- What a check asks the decider and decides, as records (`kind`: `checked`,
 -- `blocked`, `flagged`, `held`, `error`), and what they come to: a
--- run's state as its view draws it, and the counts the repository's
+-- run's state as its view draws it, and the counts the project's
 -- page shows.
 local heiko = require("heiko")
 
@@ -215,7 +215,7 @@ function checks.answer_failed(why, on_error, holds, max_holds)
 	end
 	return record,
 		checks.NAME
-			.. " could not check your answer against this repository's rules ("
+			.. " could not check your answer against this project's rules ("
 			.. message
 			.. "), and it does not let an unchecked answer stand. Answer again."
 end
@@ -411,7 +411,7 @@ function checks.status(state)
 	return checks.summary(stats), #stats.blocked > 0 and "bad" or "neutral"
 end
 
--- What a repository's runs say about its rules, from each run's stats:
+-- What a project's runs say about its rules, from each run's stats:
 -- runs, checks, failures, blocks, flags, runs held, what the decider cost, and
 -- per rule `{ blocked, flagged, held }`.
 function checks.totals(runs)

@@ -1577,7 +1577,7 @@ return heiko.plugin({
             "desktop_notice",
             "store_get",
             "store_put",
-            "repo_store_get",
+            "project_store_get",
             "time_local",
             "files_read",
             "blobs_put",
@@ -1655,7 +1655,7 @@ return heiko.plugin({{
     }
 
     /// Property oracle (ADR 0067): across hook kinds outside a run
-    /// (`app_action`, `repo_action`, `repo_data`, `page`, `job`), capabilities
+    /// (`app_action`, `project_action`, `project_data`, `page`, `job`), capabilities
     /// (`decide`, `store`, `files`) are granted symmetrically and strictly
     /// according to `declaration.uses.*`.
     #[hegel::test(test_cases = 24)]
@@ -1726,7 +1726,7 @@ return heiko.plugin({{
     files = {files_clause},
   }},
   actions = {{ check = function() return probe() end }},
-  repo_data = function() return probe() end,
+  project_data = function() return probe() end,
   jobs = {{
     tick = {{
       every = 60,
@@ -1760,15 +1760,20 @@ return heiko.plugin({{
         .with_built_in(vec![loaded])
         .with_decide(Arc::new(ConstantDecider));
         block_on_io(registry.load_built_in());
-        registry.knows_repositories(&[heiko_ui_plugin::RepoCtx {
-            id: heiko_ui_plugin::RepoId("r1".into()),
+        registry.knows_project(&heiko_ui_plugin::ProjectCtx {
+            id: "r1".into(),
             name: "r1".into(),
-            remote: None,
-            folder: None,
-            dir: repo_dir.clone(),
-            checkout: repo_dir.clone(),
-            workspaces: repo_dir,
-        }]);
+            repos: vec![heiko_ui_plugin::RepoCtx {
+                id: heiko_ui_plugin::RepoId("r1".into()),
+                project: "r1".into(),
+                name: "r1".into(),
+                remote: None,
+                folder: None,
+                dir: repo_dir.clone(),
+                checkout: repo_dir.clone(),
+                workspaces: repo_dir,
+            }],
+        });
 
         let expected = json!({
             "decide": uses_decide,
@@ -1788,7 +1793,7 @@ return heiko.plugin({{
                 assert_eq!(out, expected, "app_action mismatch");
             }
             1 => {
-                let out = block_on_io(registry.repo_action(
+                let out = block_on_io(registry.project_action(
                     "probe",
                     "r1",
                     "check",
@@ -1797,11 +1802,11 @@ return heiko.plugin({{
                     None,
                 ))
                 .unwrap();
-                assert_eq!(out, expected, "repo_action mismatch");
+                assert_eq!(out, expected, "project_action mismatch");
             }
             2 => {
-                let out = block_on_io(registry.repo_data("r1"));
-                assert_eq!(out.0["probe"], expected, "repo_data mismatch");
+                let out = block_on_io(registry.project_data("r1"));
+                assert_eq!(out.0["probe"], expected, "project_data mismatch");
             }
             _ => {
                 let dir = home.path().join("jobs");

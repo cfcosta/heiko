@@ -1,5 +1,5 @@
 //! The host runs agents and reports their events; the view folds them.
-//! With a project, each run works in a workspace of its own, forks
+//! With a checkout, each run works in a workspace of its own, forks
 //! start from a turn's code, and past runs come back as history.
 
 #![allow(
@@ -24,12 +24,12 @@ use heiko_ui_remote::{
     models::{Effort, ModelChoice},
     view::{DiffKind, FileStat, Item, Origin, RunStatus, ToolState},
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};
 
-/// The repository a host under test lists, made from the checkout it
+/// The repository a host under test lists, made from the clone it
 /// is given, as a clone from GitHub would be.
 const REPO: &str = "repo";
 
@@ -37,22 +37,22 @@ fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
     host_on(llm, &tempfile::tempdir().unwrap().keep())
 }
 
-/// A project imported from `checkout`, which is made a Git repository
+/// A checkout imported from `clone`, which is made a Git repository
 /// with one commit first if it is not one.
-fn project_of(checkout: &Path) -> Project {
-    if !checkout.join(".git").exists() {
-        git(checkout, &["init", "--quiet"]);
+fn checkout_of(clone: &Path) -> Checkout {
+    if !clone.join(".git").exists() {
+        git(clone, &["init", "--quiet"]);
         git(
-            checkout,
+            clone,
             &["commit", "--quiet", "--allow-empty", "-m", "first"],
         );
     }
-    heiko_vcs_host::ProjectRepo::import(
-        checkout.to_str().unwrap(),
+    heiko_vcs_host::CheckoutRepo::import(
+        clone.to_str().unwrap(),
         tempfile::tempdir().unwrap().keep().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -134,7 +134,7 @@ fn host_of(
         repos: own.join("repos"),
         // The test's own: a test that saves settings leaves others be.
         settings: fresh_repo_list().with_extension("models"),
-        repo_list: fresh_repo_list(),
+        project_list: fresh_repo_list(),
         home: Some(own.join("home")),
         services: Default::default(),
     };
@@ -150,7 +150,7 @@ fn host_of(
         host.with_repository(
             REPO,
             std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-                project_of(root),
+                checkout_of(root),
                 Identity::default(),
             )),
         ),
@@ -170,7 +170,7 @@ fn fresh_repo_list() -> std::path::PathBuf {
         COUNT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir.join("repos.json")
+    dir.join("projects.json")
 }
 
 /// Receives until `RunEnd`, with a timeout so a hang fails the test.
@@ -227,7 +227,8 @@ fn new_chats_fork_the_repository_main_chat() {
     let view = listed.iter().find(|view| view.id == main).unwrap();
     assert_eq!((view.title.as_str(), &view.origin), ("main", &Origin::Root));
     assert_eq!(view.status, RunStatus::Finished(StopReason::Stop));
-    assert_eq!(view.repo, REPO);
+    assert_eq!(home_of(&host, view), REPO);
+    assert_eq!(Some(&view.project), host.project_of(REPO).as_ref());
     assert!(
         host.block_on(host.set_closed(&main, true)).is_err(),
         "main stays open"
@@ -243,7 +244,7 @@ fn new_chats_fork_the_repository_main_chat() {
         (
             &sent.id,
             sent.title.as_str(),
-            sent.repo.as_str(),
+            home_of(&host, &sent).as_str(),
             &sent.origin
         ),
         (&main, "main", REPO, &Origin::Root)
@@ -298,11 +299,11 @@ fn new_chats_fork_the_repository_main_chat() {
         std::fs::read_to_string(dir.join("a.txt")).unwrap(),
         "a.txt\n"
     );
-    let project = common::project(&host, REPO);
+    let checkout = common::checkout(&host, REPO);
     let on_trunk = |path: &str| {
-        project
+        checkout
             .blocking()
-            .file_at(&project.blocking().trunk().unwrap(), path)
+            .file_at(&checkout.blocking().trunk().unwrap(), path)
             .unwrap()
             .map(|(bytes, _)| bytes)
     };
@@ -324,9 +325,9 @@ fn written_titles_come_back_in_history() {
     let llm = ScriptedModel::new().turn(|t| t.text("Hello from heiko"));
     let data = tempfile::tempdir().unwrap();
     let db = data.path().join("runs.db");
-    // A checkout of its own: `project_of` makes it a Git repository.
-    let checkout = tempfile::tempdir().unwrap();
-    let (host, mut events) = host_with_store(llm, checkout.path(), &db);
+    // A clone of its own: `checkout_of` makes it a Git repository.
+    let clone = tempfile::tempdir().unwrap();
+    let (host, mut events) = host_with_store(llm, clone.path(), &db);
     let view = host
         .block_on(host.start(
             "Say hello\nto everyone",
@@ -618,12 +619,12 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
 
     let write = |content: &str| serde_json::json!({ "path": "a.txt", "content": content });
@@ -640,7 +641,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project,
+            checkout,
             Identity::default(),
         )),
     );
@@ -653,7 +654,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
         std::fs::read_to_string(main_dir.join("a.txt")).unwrap(),
         "two\n"
     );
-    // The user's checkout is untouched.
+    // The user's clone is untouched.
     assert!(!src.path().join("a.txt").exists());
 
     let other = ModelChoice::new("gpt-6-sol", Effort::High);
@@ -693,7 +694,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     assert_eq!(history[0].title, "try it another way");
     assert_eq!(history[0].origin, fork.origin);
     assert_eq!(history[0].status, RunStatus::Finished(StopReason::Stop));
-    assert!(history.iter().all(|view| view.repo == REPO));
+    assert!(history.iter().all(|view| home_of(&host, view) == REPO));
     let old_main = &history[1];
     assert_eq!(old_main.children.len(), 1);
     assert_eq!(old_main.turn, 4);
@@ -745,7 +746,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
         "{refused}"
     );
 
-    // Keeping the fork keeps the main chat's checkout: it is the main
+    // Keeping the fork keeps the main chat's clone: it is the main
     // workspace, which never goes.
     host.block_on(host.keep_branch(&fork.id)).unwrap();
     assert!(main_dir.exists());
@@ -762,12 +763,12 @@ fn a_fork_lands_on_its_parent_and_closes() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
 
     let write =
@@ -785,7 +786,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project.clone(),
+            checkout.clone(),
             Identity::default(),
         )),
     );
@@ -843,10 +844,10 @@ fn a_fork_lands_on_its_parent_and_closes() {
     // The fork is closed: no workspace, no head.
     assert!(!fork_dir.exists());
     let fork_head = heiko_vcs_host::Head::Run(fork.id.clone());
-    assert_eq!(project.blocking().head(&fork_head).unwrap(), None);
-    assert!(project.blocking().run_heads().unwrap().is_empty());
+    assert_eq!(checkout.blocking().head(&fork_head).unwrap(), None);
+    assert!(checkout.blocking().run_heads().unwrap().is_empty());
     // The main chat commits on trunk: landing on it moves main.
-    assert_eq!(project.blocking().trunk().unwrap(), landed.head);
+    assert_eq!(checkout.blocking().trunk().unwrap(), landed.head);
     // Landing again finds nothing to land.
     assert!(host.block_on(host.land(&fork.id)).is_err());
 
@@ -875,7 +876,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
 /// not caught up yet.
 struct AfterUpdate {
     host: Host,
-    project: Project,
+    checkout: Checkout,
     main_dir: std::path::PathBuf,
     chat: heiko_agent::tool::RunId,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -888,12 +889,12 @@ fn a_chat_after_an_update() -> AfterUpdate {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
 
     let write =
@@ -910,7 +911,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project.clone(),
+            checkout.clone(),
             Identity::default(),
         )),
     );
@@ -928,13 +929,13 @@ fn a_chat_after_an_update() -> AfterUpdate {
     std::fs::write(src.path().join("NEW.md"), "new\n").unwrap();
     git(src.path(), &["add", "NEW.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "second"]);
-    project
+    checkout
         .blocking()
-        .update(heiko_vcs_host::UpdateFrom::Checkout(src.path()))
+        .update(heiko_vcs_host::UpdateFrom::Clone(src.path()))
         .unwrap();
     AfterUpdate {
         host,
-        project,
+        checkout,
         main_dir,
         chat: chat.id,
         _dirs: (src, repos),
@@ -949,10 +950,10 @@ fn a_chat_lands_after_an_update() {
     let after = a_chat_after_an_update();
     let landed = after.host.block_on(after.host.land(&after.chat)).unwrap();
     assert_eq!(landed.changes.len(), 1);
-    let trunk = after.project.blocking().trunk().unwrap();
+    let trunk = after.checkout.blocking().trunk().unwrap();
     assert_eq!(trunk, landed.head);
     for file in ["README.md", "NEW.md", "a.txt", "c.txt"] {
-        let at = after.project.blocking().file_at(&trunk, file).unwrap();
+        let at = after.checkout.blocking().file_at(&trunk, file).unwrap();
         assert!(at.is_some(), "{file}");
     }
 }
@@ -972,9 +973,9 @@ fn a_chat_drops_after_an_update() {
         assert!(after.main_dir.join(file).exists(), "{file}");
     }
     assert!(!after.main_dir.join("c.txt").exists());
-    let trunk = after.project.blocking().trunk().unwrap();
+    let trunk = after.checkout.blocking().trunk().unwrap();
     for file in ["NEW.md", "a.txt"] {
-        let at = after.project.blocking().file_at(&trunk, file).unwrap();
+        let at = after.checkout.blocking().file_at(&trunk, file).unwrap();
         assert!(at.is_some(), "{file} on trunk");
     }
 }
@@ -1107,12 +1108,12 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
     let main_llm = ScriptedModel::new()
         .turn(|t| {
@@ -1151,7 +1152,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project.clone(),
+            checkout.clone(),
             Identity::default(),
         )),
     );
@@ -1182,7 +1183,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "c\n");
     assert!(report.queue.is_empty(), "{:?}", report.queue);
     // The main chat works in the main workspace, in `main/`.
-    assert_eq!(dir, project.main_dir().to_owned());
+    assert_eq!(dir, checkout.main_dir().to_owned());
     // From history, the sub-agent's chat comes back under main.
     let history = host.block_on(host.history()).unwrap();
     let main_view = history.iter().find(|view| view.id == main).unwrap();
@@ -1216,9 +1217,9 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
         "{prompt}"
     );
     // The sub-agent is closed, landed on main.
-    assert!(project.blocking().workspaces().unwrap().is_empty());
-    assert!(project.blocking().run_heads().unwrap().is_empty());
-    assert!(project.blocking().bookmarks("heiko/").unwrap().is_empty());
+    assert!(checkout.blocking().workspaces().unwrap().is_empty());
+    assert!(checkout.blocking().run_heads().unwrap().is_empty());
+    assert!(checkout.blocking().bookmarks("heiko/").unwrap().is_empty());
     assert!(matches!(
         host.block_on(host.ending_of(&child)).unwrap(),
         Some(heiko_ui_remote::view::Ending::Landed { .. })
@@ -1253,12 +1254,12 @@ fn detached_sub_agent(
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -1274,7 +1275,7 @@ fn detached_sub_agent(
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project,
+            checkout,
             Identity::default(),
         )),
     );
@@ -1471,14 +1472,14 @@ fn changes_nothing_and_is_reported(without_head: bool) {
     let (host, mut events, main, child, dirs) =
         detached_sub_agent(&main_llm, &child_llm);
     if without_head {
-        let project = heiko_vcs_host::ProjectRepo::open(
+        let checkout = heiko_vcs_host::CheckoutRepo::open(
             dirs[1].path().join("p"),
             Identity::default(),
         )
         .unwrap();
         let head = heiko_vcs_host::Head::Run(child.clone());
-        project.remove_head(&head).unwrap();
-        assert_eq!(project.head(&head).unwrap(), None);
+        checkout.remove_head(&head).unwrap();
+        assert_eq!(checkout.head(&head).unwrap(), None);
     }
     host.block_on(host.main_turn_ended(&main)).unwrap();
     let report = host
@@ -1553,12 +1554,12 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
     let main_llm = ScriptedModel::new()
         .turn(|t| {
@@ -1587,7 +1588,7 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project,
+            checkout,
             Identity::default(),
         )),
     );
@@ -1662,7 +1663,7 @@ fn runs_come_back_under_their_repository() {
     let host = host.with_repository(
         "other",
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project_of(other.path()),
+            checkout_of(other.path()),
             Identity::default(),
         )),
     );
@@ -1670,13 +1671,14 @@ fn runs_come_back_under_their_repository() {
     let here = host
         .block_on(host.start("in the first", &ModelChoice::default(), REPO))
         .unwrap();
-    assert_eq!(here.repo, REPO);
+    assert_eq!(home_of(&host, &here), REPO);
     until_end(&mut events);
     wait_until_done(&host, &here.id);
     let there = host
         .block_on(host.start("in the other", &ModelChoice::default(), "other"))
         .unwrap();
-    assert_eq!(there.repo, "other");
+    assert_eq!(home_of(&host, &there), "other");
+    assert_ne!(here.project, there.project, "each in its own project");
     until_end(&mut events);
     wait_until_done(&host, &there.id);
 
@@ -1685,16 +1687,29 @@ fn runs_come_back_under_their_repository() {
         history
             .iter()
             .find(|view| view.id == id)
-            .map(|view| view.repo.clone())
+            .map(|view| (home_of(&host, view), view.project.clone()))
             .unwrap()
     };
-    assert_eq!(repo_of(here.id.clone()), REPO);
-    assert_eq!(repo_of(there.id.clone()), "other");
+    assert_eq!(repo_of(here.id.clone()), (REPO.to_owned(), here.project));
+    assert_eq!(
+        repo_of(there.id.clone()),
+        ("other".to_owned(), there.project)
+    );
     // A repository that is not listed runs nothing.
     assert!(
         host.block_on(host.start("nowhere", &ModelChoice::default(), "none"))
             .is_err()
     );
+}
+
+/// The name of the repository `view` is at home in, as `host` lists it.
+fn home_of(
+    host: &Host,
+    view: &heiko_ui_remote::view::RunView,
+) -> String {
+    let catalog = host.block_on(host.catalog());
+    let home = view.repos.first().expect("a run has a home");
+    catalog.repo_by_id(home).expect("listed").name.clone()
 }
 
 /// What GitHub would serve for `full_name`: a repository with one
@@ -1729,6 +1744,12 @@ fn repositories_are_listed_and_remembered() {
             .map(|repo| repo.name.clone())
             .collect()
     };
+    // Those the person's sidebar shows: not heiko's own, nor a hidden
+    // project's.
+    let shown = |host: &Host| -> Vec<String> {
+        let catalog = host.block_on(host.catalog());
+        catalog.listed().map(|repo| repo.name.clone()).collect()
+    };
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
@@ -1755,7 +1776,12 @@ fn repositories_are_listed_and_remembered() {
         "proj"
     );
     assert!(host.block_on(host.clone_from_forge("c/missing")).is_err());
-    host.block_on(host.set_open_repos(vec!["proj-2".into()]))
+    let (first_project, second_project) = (
+        host.project_of("proj").unwrap(),
+        host.project_of("proj-2").unwrap(),
+    );
+    assert_ne!(first_project, second_project, "a project each");
+    host.block_on(host.set_open_projects(vec![second_project.clone()]))
         .unwrap();
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
     drop(host);
@@ -1763,9 +1789,15 @@ fn repositories_are_listed_and_remembered() {
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
-    assert_eq!(host.block_on(host.catalog()).open_repos, ["proj-2"]);
-    host.block_on(host.hide_repo("proj")).unwrap();
-    assert_eq!(names(&host), ["heiko-plugins", "proj-2"]);
+    assert_eq!(
+        host.block_on(host.catalog()).open_projects,
+        std::slice::from_ref(&second_project)
+    );
+    assert_eq!(host.project_of("proj"), Some(first_project.clone()));
+    host.block_on(host.hide_project(&first_project)).unwrap();
+    // A hidden project stays in the catalog, for History to name.
+    assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
+    assert_eq!(shown(&host), ["proj-2"]);
     // Closed conversations are remembered too, until opened again.
     let (first, second) = (
         heiko_agent::tool::RunId("a".into()),
@@ -1778,15 +1810,18 @@ fn repositories_are_listed_and_remembered() {
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
-    assert_eq!(names(&host), ["heiko-plugins", "proj-2"]);
+    assert_eq!(shown(&host), ["proj-2"]);
     let catalog = host.block_on(host.catalog());
+    assert!(catalog.project(&first_project).unwrap().hidden);
     assert_eq!(catalog.closed_runs, std::slice::from_ref(&first));
-    // Cloning a removed one lists it again, under its name.
+    // Cloning one of a hidden project lists the project again, under
+    // its name and id.
     assert_eq!(
         host.block_on(host.clone_from_forge("a/proj")).unwrap().name,
         "proj"
     );
-    assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
+    assert_eq!(shown(&host), ["proj", "proj-2"]);
+    assert_eq!(host.project_of("proj"), Some(first_project));
 }
 
 /// A repository gets its id once, as it is listed, and keeps it: the
@@ -1837,9 +1872,11 @@ fn a_listed_repository_keeps_its_id() {
     assert_eq!(ids(&host), listed);
     assert_eq!(host.repo("proj-2").unwrap().id, b.id);
     assert!(host.repo("proj-2").unwrap().remote.is_some());
-    host.block_on(host.hide_repo("proj")).unwrap();
+    let project = host.project_of("proj").unwrap();
+    host.block_on(host.hide_project(&project)).unwrap();
     let again = host.block_on(host.clone_from_forge("a/proj")).unwrap();
     assert_eq!(again.id, a.id, "listed again under its id");
+    assert_eq!(again.project, project, "in the project it was in");
 }
 
 fn config_on(data: &Path) -> HostConfig {
@@ -1850,7 +1887,7 @@ fn config_on(data: &Path) -> HostConfig {
         store: data.join("runs.db"),
         repos: data.join("repos"),
         settings: data.join("models.json"),
-        repo_list: data.join("repos.json"),
+        project_list: data.join("projects.json"),
         home: Some(data.join("home")),
         services: Default::default(),
     }
@@ -1942,7 +1979,7 @@ fn runs_use_the_plan_and_never_a_declined_one() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project_of(&tempfile::tempdir().unwrap().keep()),
+            checkout_of(&tempfile::tempdir().unwrap().keep()),
             Identity::default(),
         )),
     );
@@ -2002,14 +2039,14 @@ fn github_repositories_clone_into_heiko() {
             .iter()
             .any(|listed| listed.name == "hello")
     );
-    // Waiting for the project is what blocks, not cloning.
-    let project = common::project(&host, "hello");
-    assert!(project.root().starts_with(data.path().join("repos")));
-    assert!(!project.blocking().trunk().unwrap().is_empty());
+    // Waiting for the checkout is what blocks, not cloning.
+    let checkout = common::checkout(&host, "hello");
+    assert!(checkout.root().starts_with(data.path().join("repos")));
+    assert!(!checkout.blocking().trunk().unwrap().is_empty());
     assert!(!host.is_importing());
     assert_eq!(
-        host.block_on(host.catalog()).project,
-        heiko_ui_remote::catalog::ProjectStatus::Unknown
+        host.block_on(host.catalog()).checkout,
+        heiko_ui_remote::catalog::CheckoutStatus::Unknown
     );
     // Cloning it again lists the same repository, without fetching.
     assert_eq!(
@@ -2025,7 +2062,7 @@ fn github_repositories_clone_into_heiko() {
     git(&src, &["commit", "--quiet", "-m", "second"]);
     let updated = host.block_on(host.update_repo("hello")).unwrap();
     assert!(updated.changed());
-    assert_eq!(project.blocking().trunk().unwrap(), updated.after);
+    assert_eq!(checkout.blocking().trunk().unwrap(), updated.after);
     assert!(!host.block_on(host.update_repo("hello")).unwrap().changed());
 }
 
@@ -2037,12 +2074,12 @@ fn a_finished_run_goes_on_in_its_workspace() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
@@ -2058,7 +2095,7 @@ fn a_finished_run_goes_on_in_its_workspace() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project,
+            checkout,
             Identity::default(),
         )),
     );
@@ -2146,12 +2183,12 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     git(src.path(), &["add", "a.txt"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let project = heiko_vcs_host::ProjectRepo::import(
+    let checkout = heiko_vcs_host::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap();
     let note = serde_json::json!({
         "type": "fact",
@@ -2170,20 +2207,19 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     let host = host.with_repository(
         REPO,
         std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
-            project,
+            checkout,
             Identity::default(),
         )),
     );
-    // What memory keeps of the repository, and its notes page as text.
+    // What memory keeps of the project, and its notes page as text.
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
-        let repo = catalog
-            .repos
-            .iter()
-            .find(|repo| repo.name == REPO)
+        let project = catalog
+            .project_of_repo(REPO)
             .expect("the repository is listed")
             .clone();
-        repo.plugins
+        project
+            .plugins
             .get(heiko_luau_plugins::NAME)
             .map(|data| {
                 data.json()[heiko_luau_plugins::names::MEMORY]["notes"]
@@ -2193,10 +2229,11 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             .unwrap_or(0)
     };
     let page = |host: &Host| {
+        let project = host.project_of(REPO).expect("listed");
         let act = heiko_luau_plugins::Act::Page {
             plugin: heiko_luau_plugins::names::MEMORY.into(),
             page: "notes".into(),
-            params: [("repo".to_owned(), REPO.to_owned())].into(),
+            params: [("project".to_owned(), project.0)].into(),
             decide: false,
             drafts: Default::default(),
         };
@@ -2265,8 +2302,8 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
     until_end(&mut events);
     wait_until_done(&host, &chat.id);
     let dir = host.block_on(host.workspace(&chat.id)).unwrap();
-    let project = common::project(&host, REPO);
-    let trunk = project.blocking().trunk().unwrap();
+    let checkout = common::checkout(&host, REPO);
+    let trunk = checkout.blocking().trunk().unwrap();
     for action in [
         host.block_on(host.preview_landing(&chat.id)),
         host.block_on(host.land(&chat.id)),
@@ -2274,7 +2311,7 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
         let error = action.unwrap_err().to_string();
         assert!(error.contains("workspace is retained"), "{error}");
     }
-    assert_eq!(project.blocking().trunk().unwrap(), trunk);
+    assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
     assert_eq!(
         std::fs::read(dir.join("pending.txt")).unwrap(),
         b"pending\n"
@@ -2284,7 +2321,7 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
         b"committed\n"
     );
     assert!(
-        project
+        checkout
             .blocking()
             .head(&heiko_vcs_host::Head::Run(chat.id.clone()))
             .unwrap()
@@ -2449,7 +2486,7 @@ fn a_chat_lands_and_goes_on() {
         .turn(|t| t.text("wrote c"));
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
-    let project = common::project(&host, REPO);
+    let checkout = common::checkout(&host, REPO);
     let main = host.block_on(host.main_of(REPO)).unwrap();
     let chat = host
         .block_on(host.start("write a", &ModelChoice::default(), REPO))
@@ -2458,9 +2495,9 @@ fn a_chat_lands_and_goes_on() {
     until_end(&mut events);
     wait_until_done(&host, &chat);
     let on_trunk = |file: &str| {
-        let project = project.blocking();
-        let trunk = project.trunk().unwrap();
-        project
+        let checkout = checkout.blocking();
+        let trunk = checkout.trunk().unwrap();
+        checkout
             .files_under(&trunk, "")
             .unwrap()
             .iter()
@@ -2478,12 +2515,12 @@ fn a_chat_lands_and_goes_on() {
 
     let landed = host.block_on(host.land_and_go_on(&chat)).unwrap();
     assert_eq!(landed.changes.len(), 1);
-    assert_eq!(project.blocking().trunk().unwrap(), landed.head);
+    assert_eq!(checkout.blocking().trunk().unwrap(), landed.head);
     assert!(on_trunk("a.txt"));
     // It goes on: no ending, its head and workspace stay.
     let head = heiko_vcs_host::Head::Run(chat.clone());
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
-    assert!(project.blocking().head(&head).unwrap().is_some());
+    assert!(checkout.blocking().head(&head).unwrap().is_some());
     let dir = host.block_on(host.workspace(&chat)).unwrap();
     assert!(dir.join("a.txt").exists());
 
@@ -2507,7 +2544,7 @@ fn a_chat_lands_and_goes_on() {
     assert!(on_trunk("c.txt"));
     assert!(host.block_on(host.finish_landings()).unwrap().is_empty());
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
-    assert!(project.blocking().head(&head).unwrap().is_some());
+    assert!(checkout.blocking().head(&head).unwrap().is_some());
 
     // From history, main and the chat each show the three landings, and
     // the chat has not ended.
@@ -2547,7 +2584,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
         .turn(|t| t.text("wrote b"));
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
-    let project = common::project(&host, REPO);
+    let checkout = common::checkout(&host, REPO);
     let main = host.block_on(host.main_of(REPO)).unwrap();
     let mut chat = |prompt: &str| {
         let view = host
@@ -2573,7 +2610,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
         Some(Ending::Dropped)
     );
 
-    let workspaces = project.blocking().workspaces().unwrap();
+    let workspaces = checkout.blocking().workspaces().unwrap();
     for (run, why) in [(&landed, "landed on main"), (&dropped, "was dropped")] {
         let refused = host
             .block_on(host.resume(
@@ -2592,7 +2629,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
         assert!(refused.contains(why), "{refused}");
         assert!(!host.is_running(run));
         assert_eq!(
-            project
+            checkout
                 .blocking()
                 .head(&heiko_vcs_host::Head::Run(run.clone()))
                 .unwrap(),
@@ -2603,7 +2640,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
     }
     assert!(host.block_on(host.drop_child(&landed)).is_err());
     assert_eq!(
-        project.blocking().workspaces().unwrap(),
+        checkout.blocking().workspaces().unwrap(),
         workspaces,
         "none made"
     );
@@ -2857,7 +2894,7 @@ fn an_idle_chat_compacts_late_and_only_when_long(tc: hegel::TestCase) {
 }
 
 /// Agents live beside the plugins repository, a repository each (ADR
-/// 0037), and each is its own project, as the plugins repository is.
+/// 0037), and each is its own checkout, as the plugins repository is.
 #[test]
 fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
     let root = tempfile::tempdir().unwrap();
@@ -2867,7 +2904,7 @@ fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
         store: root.path().join("runs.db"),
         repos: root.path().join("repos"),
         settings: root.path().join("models.json"),
-        repo_list: root.path().join("repos.json"),
+        project_list: root.path().join("projects.json"),
         home: Some(root.path().join("home")),
         services: Default::default(),
     };
@@ -2885,10 +2922,10 @@ fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
     assert_eq!(kind(&triage.join("lib")), None);
     let plugins = config.kind_dir(heiko_luau_plugins::repository::ROOT);
     assert_eq!(kind(&plugins), Some(heiko_luau_plugins::KIND));
-    assert_eq!(config.project_dir_of(&triage), triage);
+    assert_eq!(config.checkout_dir_of(&triage), triage);
 }
 
-/// A new agent gets a repository of heiko's own, opened as a project with
+/// A new agent gets a repository of heiko's own, opened as a checkout with
 /// what an agent starts with, and a main chat: the agent's
 /// conversation. Its name must name a directory, once.
 #[test]
@@ -2901,10 +2938,10 @@ fn a_new_agent_is_a_repository_of_heiko_s_own_with_a_main_chat() {
     assert_eq!(repo.kind, Some(heiko_agents::KIND.to_owned()));
     let main = repo.main.clone().expect("a main chat");
 
-    let project = common::project(&host, "triage");
-    let dir = project.root().to_owned();
+    let checkout = common::checkout(&host, "triage");
+    let dir = checkout.root().to_owned();
     assert!(dir.ends_with("agents/triage"), "{dir:?}");
-    let repo_files = project.blocking();
+    let repo_files = checkout.blocking();
     let trunk = repo_files.trunk().unwrap();
     let files: Vec<String> = repo_files
         .files_under(&trunk, "")
@@ -3142,7 +3179,7 @@ fn the_interfaces_state_comes_back_after_a_restart() {
             store: repo_list.with_file_name("runs.db"),
             repos: repo_list.with_file_name("repos"),
             settings: fresh_repo_list().with_extension("models"),
-            repo_list: repo_list.clone(),
+            project_list: repo_list.clone(),
             home: Some(repo_list.with_file_name("home")),
             services: Default::default(),
         };

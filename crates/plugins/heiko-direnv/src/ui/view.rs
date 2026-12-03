@@ -1,12 +1,12 @@
 //! What heiko-direnv draws: the question that takes the composer's place,
 //! the lines above a run's transcript while its environment loads or
-//! after it failed, and the repository menu's toggle. Each is a view
+//! after it failed, and the project menu's toggles. Each is a view
 //! tree (ADR 0045): the loading card's clock is a ticker the interface
 //! keeps, from when the load started.
 
 use heiko_ui_plugin::{
     ViewCx,
-    points::{AtRepo, AtRun},
+    points::{AtProject, AtRun},
     tree::{ButtonSize, Ink, Kind, MarkState, Node, SquareLook, Tone},
 };
 use serde_json::Value;
@@ -165,35 +165,50 @@ pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
     }
 }
 
-/// The repository menu's entry, for a repository with an `.envrc`: the
-/// toggle, or why there is none.
+/// The project menu's entry, for a project with an `.envrc` in one of
+/// its repositories: a toggle for each such repository, or why there is
+/// none. Whether an `.envrc` loads is each repository's own.
 pub fn menu_entry(
-    at: &AtRepo,
+    at: &AtProject,
     view: &mut ViewCx<'_, DirenvUi>,
 ) -> Option<Node> {
-    let data = view.repo(&at.repo)?.clone();
-    if !data.envrc {
-        return None;
-    }
-    let on = view.settings.repos.get(&at.repo) == Some(&true);
-    Some(menu_tree(&at.repo, data.direnv, on))
+    let data = view.project(at.project.as_str())?;
+    let repos: Vec<(String, bool)> = data
+        .envrc
+        .iter()
+        .map(|repo| {
+            (repo.clone(), view.settings.repos.get(repo) == Some(&true))
+        })
+        .collect();
+    menu_tree(&repos, data.direnv)
 }
 
-/// The menu entry's tree: the setting's two segments, or, without
-/// direnv, why there is none.
-pub fn menu_tree(repo: &str, direnv: bool, on: bool) -> Node {
+/// The menu entry's tree, given each repository with an `.envrc` and
+/// whether it loads: the one repository's two segments, or under the
+/// label a row of them for each by name; without direnv, why there is
+/// none; nothing for a project with no `.envrc`.
+pub fn menu_tree(repos: &[(String, bool)], direnv: bool) -> Option<Node> {
     const LABEL: &str = "Load .envrc for agent commands";
+    if repos.is_empty() {
+        return None;
+    }
     if !direnv {
-        return Node::stack([
+        return Some(Node::stack([
             Node::text(LABEL),
             Node::Toned {
                 text: "direnv is not installed".into(),
                 tone: Tone::Neutral,
                 mono: false,
             },
-        ]);
+        ]));
     }
-    setting(LABEL, None, repo, on)
+    if let [(repo, on)] = repos {
+        return Some(setting(LABEL, None, repo, *on));
+    }
+    let mut children = vec![Node::text(LABEL)];
+    children
+        .extend(repos.iter().map(|(repo, on)| setting(repo, None, repo, *on)));
+    Some(Node::Stack { children })
 }
 
 /// Whether `repo`'s `.envrc` loads, as a row: `label` over `detail`,
@@ -237,52 +252,47 @@ fn setting(label: &str, detail: Option<&str>, repo: &str, on: bool) -> Node {
 
 /// Its settings pane (ADR 0029): whether each repository's `.envrc`
 /// loads for agent commands. The choice is a repository's own, so the
-/// pane shows the repository in scope, or every one with an `.envrc`.
+/// pane lists the repositories with an `.envrc` of the project in
+/// scope, or of every project.
 pub fn settings_pane(view: &mut ViewCx<'_, DirenvUi>) -> Node {
     let scope = view.scope().map(str::to_owned);
-    let repos: Vec<(String, crate::RepoData, bool)> = view
-        .repos()
-        .filter(|(name, _)| scope.as_deref().is_none_or(|scope| scope == *name))
-        .map(|(name, data)| {
-            let on = view.settings.repos.get(name) == Some(&true);
-            (name.to_owned(), data.clone(), on)
-        })
-        .collect();
-    settings_tree(&repos, scope.is_some())
+    let mut direnv = true;
+    let mut repos: Vec<(String, bool)> = Vec::new();
+    for (project, data) in view.projects() {
+        if scope.as_deref().is_some_and(|scope| scope != project) {
+            continue;
+        }
+        direnv &= data.direnv;
+        for repo in &data.envrc {
+            let on = view.settings.repos.get(repo) == Some(&true);
+            repos.push((repo.clone(), on));
+        }
+    }
+    settings_tree(&repos, direnv)
 }
 
-/// The pane's tree: a row for each repository with an `.envrc` (or the
-/// one in scope, with or without), its segments when it can load.
-pub fn settings_tree(
-    repos: &[(String, crate::RepoData, bool)],
-    scoped: bool,
-) -> Node {
+/// The pane's tree: a row for each repository with an `.envrc`, its
+/// segments when it can load.
+pub fn settings_tree(repos: &[(String, bool)], direnv: bool) -> Node {
     let rows: Vec<Node> = repos
         .iter()
-        .filter(|(_, data, _)| data.envrc || scoped)
-        .map(|(repo, data, on)| {
-            let why = if !data.envrc {
-                Some("No .envrc in this repository.")
-            } else if !data.direnv {
-                Some("direnv is not installed.")
-            } else {
-                None
-            };
-            match why {
-                Some(why) => Node::stack([
-                    Node::Mono { text: repo.clone() },
-                    Node::Toned {
-                        text: why.into(),
-                        tone: Tone::Neutral,
-                        mono: false,
-                    },
-                ]),
-                None => setting(
+        .map(|(repo, on)| {
+            if direnv {
+                setting(
                     repo,
                     Some("Load its .envrc for agent commands."),
                     repo,
                     *on,
-                ),
+                )
+            } else {
+                Node::stack([
+                    Node::Mono { text: repo.clone() },
+                    Node::Toned {
+                        text: "direnv is not installed.".into(),
+                        tone: Tone::Neutral,
+                        mono: false,
+                    },
+                ])
             }
         })
         .collect();
@@ -357,7 +367,7 @@ mod tests {
 
     #[test]
     fn the_segment_not_chosen_asks_for_the_other_answer() {
-        let tree = menu_tree("heiko", true, true);
+        let tree = menu_tree(&[("heiko".into(), true)], true).unwrap();
         let segments: Vec<_> = pieces(&tree)
             .into_iter()
             .filter_map(|piece| match piece {
@@ -382,5 +392,53 @@ mod tests {
                 ("on", SquareLook::Outlined, None, &Value::Null),
             ]
         );
+    }
+
+    /// A project's menu holds one toggle per repository with an
+    /// `.envrc`: each asks for that repository alone.
+    #[test]
+    fn a_project_of_several_repositories_gets_a_toggle_for_each() {
+        let repos = [("app".to_owned(), true), ("site".to_owned(), false)];
+        let tree = menu_tree(&repos, true).unwrap();
+        let asked: Vec<Value> = pieces(&tree)
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Node::Square {
+                    action: Some(_),
+                    args,
+                    ..
+                } => Some(args.clone()),
+                _ => None,
+            })
+            .collect();
+        let decide = |repo: &str, load| {
+            args(&Act::Decide {
+                repo: repo.into(),
+                load,
+            })
+        };
+        assert_eq!(asked, [decide("app", false), decide("site", true)]);
+    }
+
+    #[test]
+    fn a_project_with_no_envrc_has_no_menu_entry() {
+        assert_eq!(menu_tree(&[], true), None);
+        assert_eq!(menu_tree(&[], false), None);
+    }
+
+    #[test]
+    fn the_settings_pane_lists_repositories() {
+        let repos = [("app".to_owned(), true), ("site".to_owned(), false)];
+        let tree = settings_tree(&repos, true);
+        let named: Vec<&str> = pieces(&tree)
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Node::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .filter(|text| ["app", "site"].contains(text))
+            .collect();
+        assert_eq!(named, ["app", "site"]);
+        assert!(matches!(settings_tree(&[], true), Node::Empty { .. }));
     }
 }

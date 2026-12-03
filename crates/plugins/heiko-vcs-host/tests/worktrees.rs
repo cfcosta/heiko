@@ -1,5 +1,5 @@
-//! Run workspaces are Git worktrees of the project's Git store
-//! (`docs/reference/vcs.md`, "Projects"; ADR 0043, decision 11), made
+//! Run workspaces are Git worktrees of the checkout's Git store
+//! (`docs/reference/vcs.md`, "Checkouts"; ADR 0043, decision 11), made
 //! and removed without `git`, and checked here against the git CLI and
 //! the jj CLI of jj-lib's version.
 //!
@@ -10,7 +10,7 @@
 //!   main chat's commits stale), the person's `git worktree prune`, and
 //!   the person's `jj` in a run's workspace, against a model of each
 //!   workspace's `@-` and files:
-//!   - `git worktree list --porcelain` lists the main checkout and
+//!   - `git worktree list --porcelain` lists the main clone and
 //!     exactly the live runs' workspaces, each detached at the `@-` the
 //!     model has for it: the one the workspace's own last tool left, so
 //!     an operation elsewhere moves no other workspace's `HEAD`, and a
@@ -29,7 +29,7 @@
 //!   person after, is made whole again by the next open or the next
 //!   use of the workspace, with one worktree folder per workspace.
 //! - A run workspace from before runs had worktrees, made by the jj CLI
-//!   with no worktree, gains one when the project opens.
+//!   with no worktree, gains one when the checkout opens.
 //!
 //! Where the jj CLI is not installed, the steps that need it are
 //! skipped and the tests say so. Each world lives in a temporary
@@ -57,7 +57,7 @@ use heiko_testing::{block_on_io, git::git};
 use heiko_vcs_host::{
     Identity,
     JjEnv,
-    ProjectRepo,
+    CheckoutRepo,
     UpdateFrom,
     Vcs,
     VcsPlugin,
@@ -92,7 +92,7 @@ fn trunk_files() -> Files {
     Files::from([("a.txt".to_owned(), "one\n".to_owned())])
 }
 
-/// A source repository, and the config every project and the jj CLI
+/// A source repository, and the config every checkout and the jj CLI
 /// read here.
 struct World {
     _dir: tempfile::TempDir,
@@ -137,31 +137,31 @@ impl World {
         self.root.join("src")
     }
 
-    /// The project imported from the source, with its main chat caught
+    /// The checkout imported from the source, with its main chat caught
     /// up with trunk as the host does before its first turn.
-    fn import(&self) -> (ProjectRepo, Tools) {
-        let project = ProjectRepo::import(
+    fn import(&self) -> (CheckoutRepo, Tools) {
+        let checkout = CheckoutRepo::import(
             self.src().to_str().unwrap(),
             self.root.join("p"),
             self.identity.clone(),
         )
         .unwrap();
         let main = Tools::new(
-            block_on_io(Vcs::open(project.main_dir(), self.identity.clone()))
+            block_on_io(Vcs::open(checkout.main_dir(), self.identity.clone()))
                 .unwrap(),
         );
-        let trunk = project.trunk().unwrap();
+        let trunk = checkout.trunk().unwrap();
         block_on_io(main.vcs.move_onto(
             trunk,
-            project.trunk_name().unwrap(),
+            checkout.trunk_name().unwrap(),
             true,
         ))
         .unwrap();
-        (project, main)
+        (checkout, main)
     }
 
-    fn open(&self) -> ProjectRepo {
-        ProjectRepo::open(self.root.join("p"), self.identity.clone()).unwrap()
+    fn open(&self) -> CheckoutRepo {
+        CheckoutRepo::open(self.root.join("p"), self.identity.clone()).unwrap()
     }
 
     /// The jj CLI in `dir`, with this world's home and config and no
@@ -410,7 +410,7 @@ fn admin_dirs_naming(main: &Path, dir: &Path) -> Vec<PathBuf> {
 
 struct Machine {
     world: World,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
     main: Tools,
     /// The main chat's `@-`, as its last tool left it.
     main_head: String,
@@ -423,11 +423,11 @@ struct Machine {
 impl Machine {
     fn new() -> Self {
         let world = World::new();
-        let (project, main) = world.import();
+        let (checkout, main) = world.import();
         let main_head = main.parent();
         Self {
             world,
-            project,
+            checkout,
             main,
             main_head,
             main_commits: 0,
@@ -437,7 +437,7 @@ impl Machine {
     }
 
     fn dir(&self, name: &str) -> PathBuf {
-        self.project.workspace_dir(name)
+        self.checkout.workspace_dir(name)
     }
 
     /// One of the live runs, by name.
@@ -470,9 +470,9 @@ impl Machine {
         let base = if tc.draw(gs::booleans()) {
             self.main_head.clone()
         } else {
-            self.project.trunk().unwrap()
+            self.checkout.trunk().unwrap()
         };
-        let vcs = self.project.add_workspace(&name, &base).unwrap();
+        let vcs = self.checkout.add_workspace(&name, &base).unwrap();
         let on_main = !self.is_upstream(&base);
         if on_main {
             tc.event("a run on the main chat's commits");
@@ -509,7 +509,7 @@ impl Machine {
         let status = from.tools.ok("vcs_status", json!({}));
         let snapshot = status["working_copy"]["commit_id"].as_str().unwrap();
         let vcs = self
-            .project
+            .checkout
             .add_workspace_from_snapshot(&name, snapshot)
             .unwrap();
         tc.event("a fork");
@@ -562,13 +562,13 @@ impl Machine {
     /// The main chat commits a file of its own.
     fn do_main_commit(&mut self) {
         let path = format!("main-{}.txt", self.main_commits);
-        std::fs::write(self.project.main_dir().join(path), "main\n").unwrap();
+        std::fs::write(self.checkout.main_dir().join(path), "main\n").unwrap();
         self.main.ok("vcs_commit", json!({ "message": "main" }));
         self.main_commits += 1;
         self.main_head = self.main.parent();
     }
 
-    /// Upstream moves, the project updates, and the main chat catches
+    /// Upstream moves, the checkout updates, and the main chat catches
     /// up, rebasing its own commits and the runs on them.
     fn do_catch_up(&mut self, tc: &TestCase) {
         let src = self.world.src();
@@ -577,9 +577,9 @@ impl Machine {
         self.upstream += 1;
         git(&src, &["add", "-A"]);
         git(&src, &["commit", "--quiet", "-m", "upstream"]);
-        self.project.update(UpdateFrom::Checkout(&src)).unwrap();
-        let trunk = self.project.trunk().unwrap();
-        let name = self.project.trunk_name().unwrap();
+        self.checkout.update(UpdateFrom::Clone(&src)).unwrap();
+        let trunk = self.checkout.trunk().unwrap();
+        let name = self.checkout.trunk_name().unwrap();
         block_on_io(self.main.vcs.move_onto(trunk, name, true)).unwrap();
         self.main_head = self.main.parent();
         for run in self.runs.values_mut() {
@@ -595,9 +595,9 @@ impl Machine {
             return;
         };
         let dir = self.dir(&name);
-        self.project.forget_workspace(&name).unwrap();
+        self.checkout.forget_workspace(&name).unwrap();
         self.runs.remove(&name);
-        let main = self.project.main_dir().to_owned();
+        let main = self.checkout.main_dir().to_owned();
         assert!(!dir.exists(), "{name}'s workspace stays");
         assert_eq!(
             admin_dirs_naming(&main, &dir),
@@ -608,7 +608,7 @@ impl Machine {
     }
 
     fn do_prune(&mut self) {
-        git(self.project.main_dir(), &["worktree", "prune"]);
+        git(self.checkout.main_dir(), &["worktree", "prune"]);
     }
 
     /// The person edits files in a run's workspace and runs `jj` there.
@@ -644,7 +644,7 @@ impl Machine {
     /// See the module docs: Git's worktrees, `HEAD`s, status and index
     /// against the model.
     fn check(&self) {
-        let main = self.project.main_dir().to_owned();
+        let main = self.checkout.main_dir().to_owned();
         let mut expected = BTreeMap::from([(
             main.clone(),
             (self.main_head.clone(), vec!["detached".to_owned()]),
@@ -658,7 +658,7 @@ impl Machine {
         assert_eq!(worktree_list(&main), expected, "git worktree list");
         let recorded = view_heads(&self.world, &main);
         assert_eq!(
-            recorded.get(self.project.main_workspace()),
+            recorded.get(self.checkout.main_workspace()),
             Some(&self.main_head),
             "the main chat's HEAD in jj's view"
         );
@@ -824,7 +824,7 @@ fn admin_dirs(main: &Path) -> usize {
 /// After a repair: one worktree folder per run, Git and the jj CLI see
 /// the model, `git fsck` is clean, and run `name`'s next tool works.
 fn check_repaired(m: &mut Machine, tc: &TestCase, name: &str, cut: Cut) {
-    let main = m.project.main_dir().to_owned();
+    let main = m.checkout.main_dir().to_owned();
     let dir = m.dir(name);
     assert_eq!(
         admin_dirs_naming(&main, &dir).len(),
@@ -877,10 +877,10 @@ fn a_worktree_cut_off_is_made_whole(tc: TestCase) {
         tc.event("the person prunes after the cut");
     }
     if tc.draw(gs::booleans()) {
-        m.project = m.world.open();
+        m.checkout = m.world.open();
     } else {
-        let base = m.project.trunk().unwrap();
-        let vcs = m.project.add_workspace(&name, &base).unwrap();
+        let base = m.checkout.trunk().unwrap();
+        let vcs = m.checkout.add_workspace(&name, &base).unwrap();
         m.runs.get_mut(&name).unwrap().tools = Tools::new(vcs);
         tc.event("the next use makes it whole");
     }
@@ -911,14 +911,14 @@ fn a_run_cut_off_while_made_is_finished(tc: TestCase) {
         Cut::Gitlink,
         Cut::EmptyGitlink,
     ]));
-    let main = m.project.main_dir().to_owned();
+    let main = m.checkout.main_dir().to_owned();
     write_cut(&main.join(".git").join("worktrees").join(&name), &dir, cut);
     if tc.draw(gs::booleans()) {
         m.do_prune();
         tc.event("the person prunes after the cut");
     }
-    let trunk = m.project.trunk().unwrap();
-    let vcs = m.project.add_workspace(&name, &trunk).unwrap();
+    let trunk = m.checkout.trunk().unwrap();
+    let vcs = m.checkout.add_workspace(&name, &trunk).unwrap();
     m.runs.insert(
         name.clone(),
         Run {
@@ -935,7 +935,7 @@ fn a_run_cut_off_while_made_is_finished(tc: TestCase) {
 
 /// A run's workspace made before runs had worktrees, as jj makes a
 /// workspace that is not one (`jj workspace add --no-colocate`), with
-/// work left in it, gains its worktree when the project opens: `HEAD`
+/// work left in it, gains its worktree when the checkout opens: `HEAD`
 /// at its `@-`, the work in `git status`, and the jj CLI calls it
 /// colocated.
 #[test]
@@ -945,13 +945,13 @@ fn a_run_from_before_worktrees_gains_one() {
         eprintln!("no jj of jj-lib's version: not compared");
         return;
     };
-    let (project, _main) = world.import();
-    let dir = project.workspace_dir("old");
+    let (checkout, _main) = world.import();
+    let dir = checkout.workspace_dir("old");
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
-    let trunk = project.trunk().unwrap();
+    let trunk = checkout.trunk().unwrap();
     world.jj(
         &jj,
-        project.main_dir(),
+        checkout.main_dir(),
         &[
             "workspace",
             "add",
@@ -967,9 +967,9 @@ fn a_run_from_before_worktrees_gains_one() {
     std::fs::write(dir.join("b.txt"), "two!\n").unwrap();
     std::fs::write(dir.join("a.txt"), "two!\n").unwrap();
     world.jj(&jj, &dir, &["status"]);
-    let project = world.open();
-    assert_eq!(project.workspaces().unwrap(), vec!["old".to_owned()]);
-    let main = project.main_dir().to_owned();
+    let checkout = world.open();
+    assert_eq!(checkout.workspaces().unwrap(), vec!["old".to_owned()]);
+    let main = checkout.main_dir().to_owned();
     let list = worktree_list(&main);
     assert_eq!(list[&dir], (trunk.clone(), vec!["detached".to_owned()]));
     assert_eq!(view_heads(&world, &main).get("old"), Some(&trunk));

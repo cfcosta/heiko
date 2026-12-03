@@ -15,7 +15,7 @@ t.screen("failed repo fetch can retry and skip", function(app)
 	t.equal(events[1], "RefreshRepos", "clicking Try again emits RefreshRepos")
 
 	app:click("Skip for now")
-	-- After Repos, onboarding advances to the post-repo Memories step (or Ready/NewRun).
+	-- After Repos, onboarding advances to the Memories step (or Ready/NewRun).
 	local route = app:route()
 	t.equal(route ~= "Setup(Repos)", true, "Skip for now leaves the Repos step")
 end)
@@ -38,7 +38,8 @@ t.screen("failed clone on Ready can retry or skip to app", function(app)
 	local events = app:take_events()
 	t.equal(
 		events[1],
-		{ CloneRepos = { repos = { "cfcosta/heiko-agent" } } },
+		-- First-run setup makes a project of its own of each repository.
+		{ CloneRepos = { repos = { "cfcosta/heiko-agent" }, into = "Own" } },
 		"clicking Retry clone re-emits CloneRepos"
 	)
 

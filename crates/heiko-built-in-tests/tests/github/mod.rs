@@ -119,6 +119,7 @@ impl Luau {
         }
         let context = Context {
             run: json!({ "kind": "app" }),
+            project: Value::Null,
             now: json!({ "unix": self.now.get() }),
             settings: json!({}),
             state: json!({}),

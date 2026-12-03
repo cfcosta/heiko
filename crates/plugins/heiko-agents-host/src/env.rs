@@ -12,9 +12,7 @@ use heiko_net::secrets::SecretStore;
 use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
 use heiko_ui_plugin::{
     Conversations,
-    HOST_RECORD,
     HostCx,
-    HostRecord,
     ResourceWatch,
     WatchError,
     agent_policy::AgentPolicy,
@@ -158,6 +156,11 @@ pub struct HostEnv {
 }
 
 impl HostEnv {
+    /// The project `agent`'s repository is, once the host made it.
+    fn project_of(&self, agent: &str) -> Option<heiko_ui_plugin::ProjectId> {
+        self.cx.conversations()?.project_of(agent)
+    }
+
     pub fn new(cx: HostCx) -> Self {
         let grants = OnceLock::new();
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
@@ -213,8 +216,12 @@ impl Env for HostEnv {
             .unwrap_or_default()
     }
 
+    /// An agent's settings are its project's copy (ADR 0029).
     fn settings(&self, agent: &str) -> Settings {
-        self.cx.settings_in(NAME, agent)
+        match self.project_of(agent) {
+            Some(project) => self.cx.settings_in(NAME, project.as_str()),
+            None => self.cx.settings(NAME),
+        }
     }
 
     fn save_settings(
@@ -222,9 +229,15 @@ impl Env for HostEnv {
         agent: &str,
         settings: Settings,
     ) -> HostFuture<'_, anyhow::Result<()>> {
+        let project = self.project_of(agent);
         let agent = agent.to_owned();
         Box::pin(async move {
-            self.cx.save_settings_in(NAME, &agent, &settings).await
+            let project = project.ok_or_else(|| {
+                anyhow::anyhow!("{agent} has no project yet")
+            })?;
+            self.cx
+                .save_settings_in(NAME, project.as_str(), &settings)
+                .await
         })
     }
 
@@ -233,20 +246,19 @@ impl Env for HostEnv {
         agent: &str,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
-        let agent = agent.to_owned();
+        let project = self.project_of(agent);
         Box::pin(async move {
+            let Some(project) = project else {
+                return Ok(0);
+            };
             let mut runs: Vec<String> = self
                 .cx
-                .records_everywhere(HOST_RECORD)
+                .runs_of(&project)
                 .await?
                 .into_iter()
-                .filter(|(_, body)| {
-                    serde_json::from_value::<HostRecord>(body.clone())
-                        .is_ok_and(|record| record.repo == agent)
-                })
-                .map(|(run, _)| run.0.to_string())
+                .map(|run| run.0.to_string())
                 .collect();
-            // A run's sub-agents, and theirs, are its repository's too.
+            // A run's sub-agents, and theirs, are its project's too.
             let mut seen = std::collections::BTreeSet::new();
             while let Some(run) = runs.pop() {
                 if !seen.insert(run.clone()) {

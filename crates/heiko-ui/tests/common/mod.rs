@@ -1,4 +1,4 @@
-//! What tests share of a host's repositories: their projects, opened as
+//! What tests share of a host's repositories: their checkouts, opened as
 //! the VCS keeps them.
 
 #![allow(
@@ -7,16 +7,18 @@
 )]
 
 pub mod forge;
+#[allow(dead_code)]
+pub mod projects;
 
 use std::time::{Duration, Instant};
 
 use heiko_ui::host::Host;
-use heiko_vcs_host::{Identity, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
 
-/// The project of the repository `host` lists as `repo`, once every
+/// The checkout of the repository `host` lists as `repo`, once every
 /// import ends, opened again where its workspaces are: for checks that
 /// read it. A clone's, not a local one's (ADR 0043).
-pub fn project(host: &Host, repo: &str) -> Project {
+pub fn checkout(host: &Host, repo: &str) -> Checkout {
     let started = Instant::now();
     while host.is_importing() {
         assert!(
@@ -29,9 +31,9 @@ pub fn project(host: &Host, repo: &str) -> Project {
         .repo(repo)
         .expect("the repository is listed")
         .workspaces;
-    ProjectRepo::open(root, Identity::default())
-        .map(Project::from)
-        .expect("its project opens")
+    CheckoutRepo::open(root, Identity::default())
+        .map(Checkout::from)
+        .expect("its checkout opens")
 }
 
 /// A host's settings for the Luau plugin `plugin` (one of

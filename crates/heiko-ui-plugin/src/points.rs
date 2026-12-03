@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    host::RepoId,
+    host::{ProjectId, RepoId},
     manifest::{Point, PointCx},
     tree::Node,
     view::{
@@ -29,20 +29,28 @@ impl PointCx for AtApp {
     }
 }
 
-/// A repository.
+/// A project (ADR 0075): the scope of a plugin's data and pages.
 #[derive(Debug, Clone)]
-pub struct AtRepo {
-    pub repo: String,
+pub struct AtProject {
+    pub project: ProjectId,
 }
 
-impl PointCx for AtRepo {
+impl AtProject {
+    pub fn new(project: impl Into<ProjectId>) -> Self {
+        Self {
+            project: project.into(),
+        }
+    }
+}
+
+impl PointCx for AtProject {
     fn key(&self) -> String {
-        self.repo.clone()
+        self.project.0.clone()
     }
 
     fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Repo {
-            repo: self.repo.clone(),
+        Some(AtKey::Project {
+            project: self.project.clone(),
         })
     }
 }
@@ -401,10 +409,10 @@ pub const CHANGES: Point<AtChanges> = Point::new("heiko.run.changes");
 pub const REPO_KIND: Point<AtApp, RepoKind> = Point::new("heiko.sidebar.kind");
 /// At the end of a repository's row in its kind's section: where it
 /// stands, as an agent's `working` or when it wakes.
-pub const KIND_ROW_END: Point<AtRepo> = Point::new("heiko.sidebar.kind.end");
+pub const KIND_ROW_END: Point<AtProject> = Point::new("heiko.sidebar.kind.end");
 /// Under a repository's row in its kind's section while the row is
 /// open, and under its name on the phone: its last word.
-pub const KIND_ROW_LINE: Point<AtRepo> = Point::new("heiko.sidebar.kind.line");
+pub const KIND_ROW_LINE: Point<AtProject> = Point::new("heiko.sidebar.kind.line");
 /// What waits on the person among the plugin's things: each new one is
 /// a notice while they are away, on the computer and on the phone.
 pub const WAITING: Point<AtApp, Waiting> = Point::new("heiko.app.waiting");
@@ -442,12 +450,12 @@ pub const EVERYWHERE: Point<AtApp, NavEntry> =
     Point::new("heiko.sidebar.everywhere");
 /// Entries under each repository in the sidebar and the phone's Runs
 /// list.
-pub const SIDEBAR_REPO: Point<AtRepo, NavEntry> =
-    Point::new("heiko.sidebar.repo");
+pub const SIDEBAR_PROJECT: Point<AtProject, NavEntry> =
+    Point::new("heiko.sidebar.project");
 /// A section of Home on a desktop, under the new run's composer: what
 /// the plugin has of the selected repository for the person to pick up,
 /// as its ready issues. Every contribution with rows is drawn, in order.
-pub const HOME: Point<AtRepo, HomeList> = Point::new("heiko.home.list");
+pub const HOME: Point<AtProject, HomeList> = Point::new("heiko.home.list");
 /// A section of the Models screen.
 pub const MODELS: Point<AtApp> = Point::new("heiko.models.section");
 /// Hits search offers besides the navigation's entries.
@@ -469,15 +477,15 @@ pub const COMPOSER_BAND: Point<AtRun> = Point::new("heiko.run.composer.band");
 /// empty, and the prompt Tab puts in it: a suggestion of the next run
 /// (ADR 0063). The first contribution is shown; with none, the composer
 /// keeps its own.
-pub const COMPOSER_HINT: Point<AtRepo, ComposerHint> =
-    Point::new("heiko.repo.composer.hint");
+pub const COMPOSER_HINT: Point<AtProject, ComposerHint> =
+    Point::new("heiko.project.composer.hint");
 /// Entries in a repository's menu in the sidebar, after heiko's own: a
 /// setting the plugin keeps per repository.
-pub const REPO_MENU: Point<AtRepo> = Point::new("heiko.sidebar.repo.menu");
+pub const PROJECT_MENU: Point<AtProject> = Point::new("heiko.sidebar.project.menu");
 /// Buttons in a repository page's header, before its New run: what the
 /// plugin does for the whole repository. Every contribution is drawn, in
 /// order.
-pub const REPO_ACTIONS: Point<AtRepo> = Point::new("heiko.repo.actions");
+pub const PROJECT_ACTIONS: Point<AtProject> = Point::new("heiko.project.actions");
 
 /// An item in the status bar under the desktop, after heiko's own news and
 /// the jobs going on: what the plugin has to say that is not a job,
@@ -523,7 +531,7 @@ pub const ALL: [&str; 37] = [
     USER_MESSAGE.name,
     SIDEBAR.name,
     EVERYWHERE.name,
-    SIDEBAR_REPO.name,
+    SIDEBAR_PROJECT.name,
     HOME.name,
     MODELS.name,
     SEARCH.name,
@@ -532,8 +540,8 @@ pub const ALL: [&str; 37] = [
     COMPOSER.name,
     COMPOSER_BAND.name,
     COMPOSER_HINT.name,
-    REPO_MENU.name,
-    REPO_ACTIONS.name,
+    PROJECT_MENU.name,
+    PROJECT_ACTIONS.name,
     ACTIVITY.name,
     SETUP.name,
     PANE.name,

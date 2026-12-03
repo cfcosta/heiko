@@ -671,35 +671,63 @@ heiko-luau-plugins the plugins repository.
   host joins its own first sentence, the plugins' parts in the
   registry's order, then its last sentence: heiko-tools says to use the
   tools, heiko-vcs to use the vcs tools and commit.
+- **The project.** A project is the scope of a plugin's data, settings
+  copy and pages
+  ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
+  `ProjectCtx` says which project a host half works for: its `id`
+  (`ProjectId`), its `name`, and its `repos`, each a `RepoCtx`, the
+  first its home. The id is a UUID given once, as the project is made
+  in `projects.json`; a new name keeps it, so a plugin keys what it
+  keeps for a project on the id, never on the name.
+  `HostHalf::project_data(host, project, cx)` gives what the plugin
+  knows of one project across its repositories
+  (`UiPlugin::ProjectData`), which the catalog's `Project` carries to
+  every interface; `ViewCx::project(id)` reads it. `HostCx::projects`
+  lists every project, `HostCx::runs_of(project)` its stored runs.
+  A page of a project carries the param `project`, the project's id.
+  A plugin's settings may have a project's own copy (`SCOPE` is a
+  project's id, ADR 0029).
+  Test: `project_tests` in `heiko-ui-plugin`.
 - **The repository.** `RepoCtx` says which repository a run or a host
-  half works for: its `id` (`RepoId`), its sidebar `name`, its
-  `remote` (GitHub's URL for a clone from there, else `None`), the
-  person's `folder` for a repository worked on in place
+  half works in: its `id` (`RepoId`), the `project` it belongs to
+  (exactly one), its `name`, its `remote` (GitHub's URL for a clone from
+  there, else `None`), the person's `folder` for a repository worked on
+  in place
   ([0043](../decisions/0043-local-repositories-in-place.md); `None` for
   a clone heiko keeps), its `checkout`, heiko's `dir` for it, and its
-  `workspaces`. The id is a UUID given once, as the repository is
-  listed in `repos.json`, and never made from a path, so it survives a
-  move: a plugin keys what it keeps for a repository on it. The
-  catalog's `Repo` carries it too, for pages and the phone
-  ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).
-- **Per-repository settings.** `points::REPO_MENU` (`Point<AtRepo>`)
-  takes entries for a repository's menu in the sidebar, after heiko's
-  own: a toggle the plugin keeps per repository, or a page of its own
-  for it (memory's Memory entry, which opens the repository's notes).
-- **A repository's actions.** `points::REPO_ACTIONS` (`Point<AtRepo>`)
-  takes buttons for a repository page's header, before New run: what
-  the plugin does for the whole repository. Every contribution is
-  drawn, in order. Core names no plugin in either place
-  ([0006](../decisions/0006-plugin-crates.md)).
+  `workspaces`. Its id is a UUID given once, as the repository is
+  listed, and never made from a path, so it survives a move. What is a
+  repository's own stays keyed on it: its checkout, its main chat, its
+  forge, what is not pushed.
+- **A run's project and repositories.** `RunCtx::project` is the
+  project a run belongs to, with all its repositories; `RunCtx::repos`
+  the repositories the run works in, its home first (`RunCtx::home()`).
+  A run works in exactly one repository, its home. The host records
+  both as the run starts (`HostRecord { project, repos }`).
+- **A project's menu.** `points::PROJECT_MENU` (`Point<AtProject>`)
+  takes entries for a project's menu in the switcher, before heiko's
+  own: a toggle the plugin keeps, or a page of its own for the project
+  (memory's Memory entry, which opens the project's notes).
+- **A project's actions.** `points::PROJECT_ACTIONS` (`Point<AtProject>`)
+  takes buttons for the top bar of the project's Repositories screen,
+  before Add a repository: what the plugin does for the whole project.
+  Every contribution is drawn, in order. Core names no plugin in either
+  place ([0006](../decisions/0006-plugin-crates.md)).
+  `points::SIDEBAR_PROJECT` (`Point<AtProject, NavEntry>`) takes the
+  rows of the sidebar's Project section, under Repositories.
+  Tests: `the_points_at_a_project_are_named_for_it`,
+  `at_project_is_keyed_by_the_projects_id` (heiko-ui-plugin),
+  `project_actions` and `repositories` (heiko-ui-remote).
 - **Kinds of repository.** `points::REPO_KIND`
   (`Point<AtApp, RepoKind>`) gives the repositories of one kind their
   own tiles on the sidebar's rail, a tree of the kind's pages, and a
   section of the phone's list: its `kind` as the catalog's `Repo::own`
   names it (`agent`), its `title`, the `page` its heading opens, the
   `new` page its `+` opens, and the line it shows while there are none.
-  `points::KIND_ROW_END` (`Point<AtRepo>`) is drawn at a row's end
-  (where an agent stands), unless the repository's main chat is going,
-  which reads `working`; `points::KIND_ROW_LINE` (`Point<AtRepo>`)
+  `points::KIND_ROW_END` (`Point<AtProject>`) is drawn at a row's end
+  (where an agent stands; such a repository is a project of that one
+  repository, so the context is its project), unless its main chat is going,
+  which reads `working`; `points::KIND_ROW_LINE` (`Point<AtProject>`)
   under an open row and under its name on the phone (its last word).
   heiko-agents fills all three
   ([0037](../decisions/0037-agents.md)).
@@ -912,11 +940,12 @@ check gets.
 ### Hooks, the model and commands
 
 A Luau plugin is Elm written as coroutines (ADR 0056). Each plugin has
-one model per run (and one per repository for its jobs, and one of the
+one model per run (and one for each of its jobs, and one of the
 app), and every hook is `(input, model, env)`: `input` what it is given
-(`nil` for a job's `run`, `repo_data` and `app`), `model` the model
-itself, changed in place, and `env` the run's `run`, `now`, `settings`,
-`models` and a command's `drafts`. `view` is `(model, env)`, a tool's
+(`nil` for a job's `run`, `project_data` and `app`), `model` the model
+itself, changed in place, and `env` the run's `run`, the `project` of a
+hook that has one, `now`, `settings`, `models` and a command's
+`drafts`. `view` is `(model, env)`, a tool's
 `step` `(input, model, env)` with `input = { call, result }`, and
 `settings.view` `(settings, model, env)`: each draws a frozen copy of the
 model and cannot await. A tool's `step` runs once, when its call ends
@@ -973,6 +1002,89 @@ before_stop = function(stop, model)
 end,
 ```
 
+### A project is the scope of a Luau plugin
+
+A project holds the work (ADR 0075): what a Luau plugin keeps and draws
+is scoped by a project's id, never by a repository's name, and a project
+holds one or more repositories. The `heiko-plugins` skill
+(`heiko-luau-plugins-host/skill/SKILL.md`) is what a plugin's author
+reads; these are the rules the host keeps, each with the test that
+names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
+
+- **The store.** A plugin's store is one SQLite database per plugin and
+  project, `<plugin>/<project id>.db`, and its store of the app `.app`.
+  A store for one project never returns another project's keys, under
+  any order of puts, deletes and commits through `store_*` (the hook's
+  own project) and `project_store_*` (any project, by id, in a job):
+  `runtime::tests::a_projects_store_never_returns_another_projects_keys`,
+  pinned by `projects_whose_ids_meet_in_a_files_name_keep_apart` and
+  `a_plugins_store_is_one_per_project_by_id`. `cmd.projects()` lists
+  the ids it keeps a store in (`Stores::projects_of`,
+  `store::a_plugins_projects_are_read_back_from_its_files`).
+- **A run.** `env.run` is `{ id, kind, project, repos, repo_kind, model,
+  turn }`: `project` the id of the run's project, `repos` the
+  repositories it works in as `{ id, name, path }`, its home first.
+  `env.project` is `{ id, name, repos }` with all the project's
+  repositories. There is no `env.run.repo`
+  (`a_runs_env_names_its_project_and_the_repositories_it_works_in`).
+  An action on a run has the run's project and repositories too, and
+  starts chats in the run's home
+  (`an_action_on_a_run_works_in_the_runs_repositories`).
+- **A hook of a project outside a run** (`project_data`, a page with
+  the `project` param, an action from it, `recover`) has
+  `env.run = { project, repos }` with exactly the project's
+  repositories, in the project's order, and the same `env.project`
+  (`a_project_hook_works_in_exactly_its_projects_repositories`, pinned
+  by `a_project_of_three_repositories_gives_its_hooks_all_three_in_order`
+  and `a_project_known_before_it_is_listed_has_its_repositories`;
+  `recover_runs_in_each_project_by_id`). `app`, `setup`, a page of the
+  app and a job have no project.
+- **Files.** `uses.files`' `repository` is heiko's directory for one
+  repository: a run's home, or outside a run the project's first. A
+  `repository/…` folder is reached in the project's other repositories
+  by the path `cmd.files.repository(name)` gives, and in no other
+  project's (`writes::a_repository_folder_is_reached_in_each_of_the_projects`).
+  `cmd.files.repositories()` lists every repository heiko lists with
+  the id of its `project`; filtered by a project it gives exactly that
+  project's repositories (the property above).
+- **Pages and entries.** A plugin declares `project_nav`,
+  `project_menu` and `project_data`; the page param naming a project is
+  `project`, its id (`PROJECT_PARAM`); an action of a page of a project
+  starts with `luau-project/`. The old names are unknown names
+  (`a_plugin_declares_its_project_entries_and_the_old_names_are_unknown`,
+  `registry::a_plugins_page_of_a_project_reads_and_writes_its_store_there`,
+  and in `heiko-luau-plugins`' `ui::tests`,
+  `a_declaration_names_its_project_entries` and
+  `the_page_param_naming_a_project_is_project`).
+  `heiko.start` takes `{ project, repo?, text }`, `heiko.open`
+  `{ page, params, project }`, and `ui.image(blob, mime, project,
+  height)` fetches by project (`ui::tests`'
+  `heiko_start_and_open_take_a_project` and
+  `an_image_and_the_acts_name_the_project`). `app.kind_rows` and
+  `app.run_status` are keyed by a project's id: each of heiko's own
+  repositories of a kind (`repo_kinds`) is a project of one repository
+  (`ui::tests::adr_0071_app_points_and_ago_node_project_cleanly`).
+- **Names.** A project's id says neither its name nor which project
+  the plugins repository is (its id is given, as any project's), so the
+  host half gives both with its data: `Overview::projects` (`{ id,
+  name }` each) and `Overview::own_project`. A setting's scope is a
+  project's id, shown by its name; `/plugin` starts its chat in the
+  plugins repository's project
+  (`ui::tests::the_host_names_the_projects_and_the_plugins_repositorys_own`).
+- **Chats.** `heiko.cmd.chats.start{ project?, repo?, text }` answers
+  `{ run, project, repo }`: by default the hook's own project and its
+  repository there (a run's home, else the project's first); `repo` is
+  one of the project's repositories by name, or the start is refused, as
+  is a project heiko does not list
+  (`a_chat_starts_in_a_project_and_one_of_its_repositories`,
+  `a_runs_chat_starts_in_its_home_by_default`).
+- **Tests.** A fake run (`t.run`) takes `project` (`test` by default),
+  `project_name`, `run_repos` (`env.run.repos`; one repository `test` at
+  `/test` by default) and `project_repos` (`env.project.repos`; the
+  run's by default); `spec.repos` stays what `cmd.files.repositories()`
+  lists. A loop (`t.loop`) takes `project`
+  (`the_fake_run_of_a_test_is_in_a_project`, `a_loops_run_is_in_a_project`).
+
 ### The standard part of `heiko`
 
 `require("heiko")` also gives what most plugins would else write again
@@ -980,7 +1092,7 @@ end,
 `one_line`, `prefix`, `cut`, `codes`), `heiko.count` (`plural`,
 `tokens`), `heiko.values` (`count`, `copy`, `same`, `is_array`,
 `contains`), `heiko.store` (`get`, `list`, `put`, `delete`, `bump`,
-`of(repo)`: the store's commands awaited and given), `heiko.decide` (`ask`
+`of(project)`: the store's commands awaited and given), `heiko.decide` (`ask`
 and `scores`, a failure as `nil` and why), `heiko.infer` (the model's
 answer as `{ ok, value, error, reason }`) and `heiko.now(env)`.
 
@@ -1288,8 +1400,20 @@ gap L; it was the Rust crates `heiko-memory` and `heiko-memory-host` until
   the chat's model instead". A family the plan lacks, or an effort the
   model does not take, falls back on the run's model or the model's
   default.
-- **Scope:** per repository, plus a user scope for preferences across
-  projects; a fact lives in exactly one.
+- **Scope:** a note lives in one repository, or in the user scope for
+  preferences everywhere; a fact lives in exactly one. A project's
+  notes are the union of its repositories' notes plus the person's
+  (ADR 0075): search, recall, the count as a run starts and the
+  project's notes page read all of them.
+  - A new note goes to the run's home repository
+    (`env.run.repos[1]`); outside a run, to the project's first. An
+    update or a supersede of a note stays in the note's repository.
+  - An id alone names a note of the home repository,
+    `@<repository>:<id>` one of another repository of the project, and
+    `user:<id>` one of the person's. Another project's notes are never
+    reachable.
+  - Stale marks, the index note and links are a repository's own.
+  - Tests: `plugins/heiko-memory/tests/projects.luau`.
   - In the app, a repository's notes are in `heiko-memory/` in heiko's
     directory for it (`uses.files`' `repository/heiko-memory`), and the
     user's in `heiko-memory/` in heiko's data directory (`data/heiko-memory`):

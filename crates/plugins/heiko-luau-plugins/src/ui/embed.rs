@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{
     actions::SUBMIT,
-    pages::{app_page_link, mark, repo_page_link, small},
+    pages::{app_page_link, mark, project_page_link, small},
 };
 
 /// What the actions of a Luau plugin's tree start with, once it sits in
@@ -22,9 +22,9 @@ pub(super) const LUAU: &str = "luau/";
 /// run that drew one ([`page_run`]).
 pub(super) const LUAU_PAGE: &str = "luau-page/";
 
-/// What the actions of a Luau plugin's page of a repository start with
-/// ([`embed_repo`]): carried out in the repository the page shows.
-pub(super) const LUAU_REPO: &str = "luau-repo/";
+/// What the actions of a Luau plugin's page of a project start with
+/// ([`embed_project`]): carried out in the project the page shows.
+pub(super) const LUAU_PROJECT: &str = "luau-project/";
 
 /// The mark of an action of a plugin's page of the app (ADR 0050, gap K).
 pub(super) const LUAU_APP: &str = "luau-app/";
@@ -36,8 +36,9 @@ pub(super) const ANSWER: &str = "luau-answer";
 /// The page parameter naming which of a plugin's pages it shows.
 pub const PAGE_PARAM: &str = "page";
 
-/// The page parameter naming the repository a plugin's page shows.
-pub const REPO_PARAM: &str = "repo";
+/// The page parameter naming the project a plugin's page shows, by its
+/// id.
+pub const PROJECT_PARAM: &str = "project";
 
 /// `node`, with each child rewritten first, then itself by `f`.
 pub(crate) fn rewrite(node: Node, f: &mut dyn FnMut(Node) -> Node) -> Node {
@@ -208,19 +209,19 @@ fn rewrite_links(node: Node, map_link: &impl Fn(Link) -> Link) -> Node {
 fn qualify_own_link(
     to: Link,
     plugin: &str,
-    default_repo: Option<&str>,
+    default_project: Option<&str>,
 ) -> Link {
     if to.plugin.is_some() {
         return to;
     }
-    let mut link = match default_repo
-        .or_else(|| to.params.get(REPO_PARAM).map(String::as_str))
+    let mut link = match default_project
+        .or_else(|| to.params.get(PROJECT_PARAM).map(String::as_str))
     {
-        Some(repo) => repo_page_link(plugin, &to.page, repo),
+        Some(project) => project_page_link(plugin, &to.page, project),
         None => app_page_link(plugin, &to.page),
     };
     for (name, value) in to.params {
-        if name != PAGE_PARAM && name != REPO_PARAM {
+        if name != PAGE_PARAM && name != PROJECT_PARAM {
             link = link.param(name, value);
         }
     }
@@ -228,26 +229,26 @@ fn qualify_own_link(
 }
 
 /// `node`'s links to `plugin`'s own pages, opening them: of the
-/// repository a link names, or of the app when it names none (ADR 0050,
+/// project a link names, or of the app when it names none (ADR 0050,
 /// gap L).
 fn own_links(node: Node, plugin: &str) -> Node {
     rewrite_links(node, &|to| qualify_own_link(to, plugin, None))
 }
 
 /// `piece`, a Luau plugin's page of the app (ADR 0050, gap L), as a tree
-/// whose actions are the plugin's outside any run and repository, and
-/// whose links open its pages: of a repository a link names, or of the
+/// whose actions are the plugin's outside any run and project, and
+/// whose links open its pages: of a project a link names, or of the
 /// app.
 pub fn embed_app(piece: &Value, plugin: &str) -> Node {
     own_links(embed_as(piece, plugin, LUAU_APP), plugin)
 }
 
-/// `piece`, a Luau plugin's page of `repo`, as a tree whose actions are
-/// carried out in that repository, and whose links to the plugin's own
-/// pages open them of that repository.
-pub fn embed_repo(piece: &Value, plugin: &str, repo: &str) -> Node {
-    rewrite_links(embed_as(piece, plugin, LUAU_REPO), &|to| {
-        qualify_own_link(to, plugin, Some(repo))
+/// `piece`, a Luau plugin's page of the project with the id `project`,
+/// as a tree whose actions are carried out in that project, and whose
+/// links to the plugin's own pages open them of that project.
+pub fn embed_project(piece: &Value, plugin: &str, project: &str) -> Node {
+    rewrite_links(embed_as(piece, plugin, LUAU_PROJECT), &|to| {
+        qualify_own_link(to, plugin, Some(project))
     })
 }
 
@@ -349,7 +350,10 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
             mime,
             fetch: serde_json::to_value(crate::Act::Blob {
                 plugin: plugin.to_owned(),
-                repo: fetch["repo"].as_str().unwrap_or_default().to_owned(),
+                project: fetch["project"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
                 blob: fetch["blob"].clone(),
             })
             .unwrap_or_default(),

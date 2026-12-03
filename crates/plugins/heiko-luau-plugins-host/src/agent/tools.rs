@@ -131,7 +131,11 @@ impl AgentTool for LuauTool {
                     .dispatch
                     .as_ref()
                     .and_then(|d| d.registry.agents()),
-                repo: inner.run["repo"].as_str().map(str::to_owned),
+                place: inner.place(),
+                listed: inner
+                    .dispatch
+                    .as_ref()
+                    .map(|dispatch| dispatch.registry.clone()),
             });
         let reach: Arc<dyn Reach> = Arc::new(ToolReach {
             plugin_name: self.plugin.clone(),
@@ -141,7 +145,7 @@ impl AgentTool for LuauTool {
             files,
             run,
             dispatch: inner.dispatch.clone(),
-            repo: inner.run["repo"].as_str().map(str::to_owned),
+            place: inner.place(),
         });
         let shared = inner.run_state(&ctx.run);
         let failures_map =

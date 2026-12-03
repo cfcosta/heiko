@@ -84,7 +84,7 @@ pub struct GoogleUi;
 impl UiPlugin for GoogleUi {
     type State = ();
     type Data = Data;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {

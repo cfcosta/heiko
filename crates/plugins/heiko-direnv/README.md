@@ -16,7 +16,7 @@ whitelists the repositories the person allowed.
 | `DirenvUi`           | The plugin's `UiPlugin`: the question, loading and failure cards, menu toggle, settings pane               |
 | `Record`             | What the plugin publishes about a run's workspace: `Asked`, `Loading`, `Loaded`, `Failed`, `Denied`, `Off` |
 | `Settings`           | The person's answer per repository (`repos`)                                                               |
-| `RepoData`           | Whether a repository has an `.envrc`, and whether direnv is on `PATH`                                      |
+| `ProjectData`        | A project's repositories that have an `.envrc`, and whether direnv is on `PATH`                            |
 | `Act`                | What the UI asks the host half: `Decide` for a repository, `Reload` a failed load                          |
 | `NAME`               | `"heiko-direnv"`, the name both halves go by                                                               |
 | `DirenvHost`         | The `HostHalf`: the agent plugin and the launcher (feature `host`)                                         |

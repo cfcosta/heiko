@@ -8,5 +8,5 @@ pub mod pairing;
 pub mod plan;
 pub mod plugins;
 pub mod pull_request;
-pub mod repo;
+pub mod repositories;
 pub mod setup;

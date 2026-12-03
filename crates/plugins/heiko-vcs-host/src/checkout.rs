@@ -1,7 +1,7 @@
-//! [`ProjectRepo`]: a repository heiko owns, with a jj workspace per run
-//! (`docs/reference/vcs.md`, "Projects").
+//! [`CheckoutRepo`]: a repository heiko owns, with a jj workspace per run
+//! (`docs/reference/vcs.md`, "Checkouts").
 //!
-//! A project lives in a directory of its own, usually under
+//! A checkout lives in a directory of its own, usually under
 //! `$XDG_DATA_HOME/heiko/repos/`:
 //!
 //! - `main/`: the jj repository, colocated with its Git store as
@@ -16,10 +16,10 @@
 //!
 //! [`Layout`] says where each is. Runs never touch the user's own
 //! checkout. A local repository ([`Layout::local`]) is the person's
-//! folder instead, set up in place (`ProjectRepo::setup_local`), with
+//! folder instead, set up in place (`CheckoutRepo::setup_local`), with
 //! the main chat's workspace and the runs' in heiko's data directory.
-//! [`ProjectRepo`]'s functions block; async code reaches them through
-//! [`Project`], which runs each job in `spawn_blocking`, one at a time
+//! [`CheckoutRepo`]'s functions block; async code reaches them through
+//! [`Checkout`], which runs each job in `spawn_blocking`, one at a time
 //! per repository (ADR 0028).
 
 #![allow(
@@ -61,7 +61,7 @@ mod push;
 
 pub use push::REMOTE;
 
-/// How many operations back [`ProjectRepo::landed`] looks for a landing.
+/// How many operations back [`CheckoutRepo::landed`] looks for a landing.
 pub const LANDING_LOOKBACK: usize = 1000;
 
 /// The name of the workspace a repository's main chat works in, unless
@@ -82,8 +82,8 @@ pub fn main_workspace_name(taken: impl Fn(&str) -> bool) -> String {
         .expect("some number is free")
 }
 
-/// Where a project keeps its repository and its workspaces
-/// (`docs/reference/vcs.md`, "Projects").
+/// Where a checkout keeps its repository and its workspaces
+/// (`docs/reference/vcs.md`, "Checkouts").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     /// The repository's directory: `.jj`, with the repository itself in
@@ -103,7 +103,7 @@ pub struct Layout {
 
 impl Layout {
     /// A repository heiko owns at `root`, as a clone, an import or
-    /// [`ProjectRepo::init`] makes it: `main/` is the repository and the
+    /// [`CheckoutRepo::init`] makes it: `main/` is the repository and the
     /// main chat's workspace, `main_workspace`, and `runs/` holds the
     /// runs' workspaces.
     pub fn of_clone(root: &Path, main_workspace: impl Into<String>) -> Self {
@@ -121,8 +121,8 @@ impl Layout {
     /// 0043): the main chat's workspace at `main_dir` and the runs' under
     /// `runs_dir`, both outside the folder, in heiko's data directory. The
     /// main chat's workspace's name is [`MAIN_WORKSPACE`] until setting
-    /// the repository up picks one ([`ProjectRepo::setup_local`]) or
-    /// opening it reads the one it picked ([`ProjectRepo::open_local`]).
+    /// the repository up picks one ([`CheckoutRepo::setup_local`]) or
+    /// opening it reads the one it picked ([`CheckoutRepo::open_local`]).
     pub fn local(
         folder: impl Into<PathBuf>,
         main_dir: impl Into<PathBuf>,
@@ -160,55 +160,55 @@ impl Layout {
 
 /// A repository heiko owns. Cheap to clone.
 #[derive(Clone)]
-pub struct ProjectRepo {
+pub struct CheckoutRepo {
     inner: Arc<Inner>,
 }
 
-/// A project, for async code: each job on it runs in tokio's
+/// A checkout, for async code: each job on it runs in tokio's
 /// `spawn_blocking`, after the jobs on the same repository that asked
 /// before it (ADR 0028). Cheap to clone; every handle on one repository,
 /// however it was made, shares its turn.
 #[derive(Clone)]
-pub struct Project {
-    repo: ProjectRepo,
+pub struct Checkout {
+    repo: CheckoutRepo,
     turn: Arc<tokio::sync::Mutex<()>>,
 }
 
-impl std::fmt::Debug for Project {
+impl std::fmt::Debug for Checkout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.repo.fmt(f)
     }
 }
 
-impl From<ProjectRepo> for Project {
-    fn from(repo: ProjectRepo) -> Self {
+impl From<CheckoutRepo> for Checkout {
+    fn from(repo: CheckoutRepo) -> Self {
         let turn = turn_of(repo.root());
         Self { repo, turn }
     }
 }
 
-impl Project {
-    /// Opens the project at `root`. See [`ProjectRepo::open`].
+impl Checkout {
+    /// Opens the checkout at `root`. See [`CheckoutRepo::open`].
     pub async fn open(
         root: impl Into<PathBuf>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let root = root.into();
-        Self::make(move || ProjectRepo::open(root, identity)).await
+        Self::make(move || CheckoutRepo::open(root, identity)).await
     }
 
-    /// Makes a project from a local repository. See
-    /// [`ProjectRepo::import`].
+    /// Makes a checkout from a local repository. See
+    /// [`CheckoutRepo::import`].
     pub async fn import(
         source: impl Into<String>,
         root: impl Into<PathBuf>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let (source, root) = (source.into(), root.into());
-        Self::make(move || ProjectRepo::import(&source, root, identity)).await
+        Self::make(move || CheckoutRepo::import(&source, root, identity)).await
     }
 
-    /// Makes a project by cloning a remote. See [`ProjectRepo::clone`].
+    /// Makes a checkout by cloning a remote. See [`CheckoutRepo::clone`].
     pub async fn clone(
         url: impl Into<String>,
         token: Option<String>,
@@ -217,37 +217,37 @@ impl Project {
     ) -> Result<Self, VcsError> {
         let (url, root) = (url.into(), root.into());
         Self::make(move || {
-            ProjectRepo::clone(&url, token.as_deref(), root, identity)
+            CheckoutRepo::clone(&url, token.as_deref(), root, identity)
         })
         .await
     }
 
-    /// Opens the project at `root`, or makes it there. See
-    /// [`ProjectRepo::open_or_import`].
+    /// Opens the checkout at `root`, or makes it there. See
+    /// [`CheckoutRepo::open_or_import`].
     pub async fn open_or_import(
         source: impl Into<String>,
         root: impl Into<PathBuf>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let (source, root) = (source.into(), root.into());
-        Self::make(move || ProjectRepo::open_or_import(&source, root, identity))
+        Self::make(move || CheckoutRepo::open_or_import(&source, root, identity))
             .await
     }
 
-    /// Opens the project at `root`, or makes an empty one there. See
-    /// [`ProjectRepo::open_or_init`].
+    /// Opens the checkout at `root`, or makes an empty one there. See
+    /// [`CheckoutRepo::open_or_init`].
     pub async fn open_or_init(
         root: impl Into<PathBuf>,
         identity: Identity,
         files: Vec<(String, String)>,
     ) -> Result<Self, VcsError> {
         let root = root.into();
-        Self::make(move || ProjectRepo::open_or_init(root, identity, &files))
+        Self::make(move || CheckoutRepo::open_or_init(root, identity, &files))
             .await
     }
 
     /// Sets jj up in the person's folder, in place. See
-    /// [`ProjectRepo::setup_local`].
+    /// [`CheckoutRepo::setup_local`].
     pub async fn setup_local(
         found: crate::local::Found,
         layout: Layout,
@@ -257,22 +257,22 @@ impl Project {
         + 'static,
     ) -> Result<Self, VcsError> {
         Self::make(move || {
-            ProjectRepo::setup_local(&found, layout, identity, &mut progress)
+            CheckoutRepo::setup_local(&found, layout, identity, &mut progress)
         })
         .await
     }
 
     /// Opens a local repository set up before. See
-    /// [`ProjectRepo::open_local`].
+    /// [`CheckoutRepo::open_local`].
     pub async fn open_local(
         layout: Layout,
         identity: Identity,
     ) -> Result<Self, VcsError> {
-        Self::make(move || ProjectRepo::open_local(layout, identity)).await
+        Self::make(move || CheckoutRepo::open_local(layout, identity)).await
     }
 
     async fn make(
-        open: impl FnOnce() -> Result<ProjectRepo, VcsError> + Send + 'static,
+        open: impl FnOnce() -> Result<CheckoutRepo, VcsError> + Send + 'static,
     ) -> Result<Self, VcsError> {
         tokio::task::spawn_blocking(move || open().map(Self::from))
             .await
@@ -286,7 +286,7 @@ impl Project {
     /// panics panics here too.
     pub async fn run<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&ProjectRepo) -> T + Send + 'static,
+        job: impl FnOnce(&CheckoutRepo) -> T + Send + 'static,
     ) -> T {
         let turn = self.turn.clone().lock_owned().await;
         let repo = self.repo.clone();
@@ -303,7 +303,7 @@ impl Project {
     /// repository at its newest operation and need no lock.
     pub async fn read<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&ProjectRepo) -> T + Send + 'static,
+        job: impl FnOnce(&CheckoutRepo) -> T + Send + 'static,
     ) -> T {
         let repo = self.repo.clone();
         tokio::task::spawn_blocking(move || job(&repo))
@@ -316,11 +316,11 @@ impl Project {
     /// The repository, to call synchronously, without waiting for the
     /// jobs on it: for tests, which are synchronous, and disallowed
     /// elsewhere by `clippy.toml`.
-    pub fn blocking(&self) -> &ProjectRepo {
+    pub fn blocking(&self) -> &CheckoutRepo {
         &self.repo
     }
 
-    /// The project's directory.
+    /// The checkout's directory.
     pub fn root(&self) -> &Path {
         self.repo.root()
     }
@@ -370,23 +370,23 @@ struct Inner {
     trunk: Option<String>,
 }
 
-impl std::fmt::Debug for ProjectRepo {
+impl std::fmt::Debug for CheckoutRepo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProjectRepo")
+        f.debug_struct("CheckoutRepo")
             .field("root", &self.inner.root)
             .finish()
     }
 }
 
-impl ProjectRepo {
-    /// Whether `root` holds a project.
+impl CheckoutRepo {
+    /// Whether `root` holds a checkout.
     pub fn exists(root: &Path) -> bool {
         crate::workspace_init::is_made(
             &Layout::of_clone(root, MAIN_WORKSPACE).repo_root,
         )
     }
 
-    /// Opens the project at `root`, or makes it there from the local
+    /// Opens the checkout at `root`, or makes it there from the local
     /// repository at `source` when there is none.
     pub fn open_or_import(
         source: &str,
@@ -400,7 +400,7 @@ impl ProjectRepo {
         Self::import(source, root, identity)
     }
 
-    /// Opens the project at `root`, or makes an empty one there, with
+    /// Opens the checkout at `root`, or makes an empty one there, with
     /// `files` in its first commit on `main`: a repository of heiko's own,
     /// such as the plugins repository (ADR 0027).
     pub fn open_or_init(
@@ -415,7 +415,7 @@ impl ProjectRepo {
         Self::init(root, identity, files)
     }
 
-    /// Makes a project at `root` (which must not hold one) with a
+    /// Makes a checkout at `root` (which must not hold one) with a
     /// colocated Git store of its own, and `files` in a first commit
     /// that `main` names. The checkout holds them, with an empty working
     /// copy on top.
@@ -430,8 +430,8 @@ impl ProjectRepo {
             op_store::RefTarget,
             repo_path::RepoPathBuf,
         };
-        let project = Self::new(root.into(), identity)?;
-        let main = project.inner.layout.main_dir.clone();
+        let checkout = Self::new(root.into(), identity)?;
+        let main = checkout.inner.layout.main_dir.clone();
         // A `main/` with no whole repository is what a make that died
         // part way left.
         if main.exists() {
@@ -446,16 +446,16 @@ impl ProjectRepo {
             path: main.clone(),
             source,
         })?;
-        let name = WorkspaceNameBuf::from(project.main_workspace());
+        let name = WorkspaceNameBuf::from(checkout.main_workspace());
         let (begun, repo) = crate::workspace_init::begin_repo(
-            &project.inner.settings,
+            &checkout.inner.settings,
             &main,
             crate::workspace_init::GitStore::Colocated,
         )
         .map_err(VcsError::MakeRepo)?;
         crate::colocate::ignore_jj_dir(&main)?;
         begun.list(&repo, &name).map_err(VcsError::MakeRepo)?;
-        let lock = project.lock()?;
+        let lock = checkout.lock()?;
         let git = lock.git()?;
         let mut tx = repo.start_transaction();
         let store = tx.repo().store().clone();
@@ -503,7 +503,7 @@ impl ProjectRepo {
         block_on(workspace.check_out(repo.op_id().clone(), None, &wc))
             .map_err(VcsError::CheckOut)?;
         made(&main)?;
-        Ok(project)
+        Ok(checkout)
     }
 
     /// Every file under the folder `prefix` at `commit` (a full id in
@@ -561,7 +561,7 @@ impl ProjectRepo {
         Ok(found)
     }
 
-    /// Opens the project at `root`, with each run's workspace made a
+    /// Opens the checkout at `root`, with each run's workspace made a
     /// whole Git worktree where it is not one (`Self::link_worktree`),
     /// and runs' heads that were bookmarks moved to their refs
     /// (`Self::move_run_heads`). Only a clone has those: a local
@@ -573,24 +573,24 @@ impl ProjectRepo {
     ) -> Result<Self, VcsError> {
         let root = root.into();
         if !Self::exists(&root) {
-            return Err(VcsError::NoProject(root));
+            return Err(VcsError::NoCheckout(root));
         }
-        let mut project = Self::new(root, identity)?;
-        if project.name_main_workspace()? {
+        let mut checkout = Self::new(root, identity)?;
+        if checkout.name_main_workspace()? {
             // Opened again, to load the workspace by its new name.
-            project = Self::new(
-                project.inner.root.clone(),
-                project.inner.identity.clone(),
+            checkout = Self::new(
+                checkout.inner.root.clone(),
+                checkout.inner.identity.clone(),
             )?;
         }
-        project.move_run_heads()?;
+        checkout.move_run_heads()?;
         // At best: a workspace that cannot be mended now (one whose
         // making died before its working copy) does not keep the
-        // project shut; its next use tries again, and says why.
-        for name in project.workspaces()? {
-            let _ = project.link_worktree(&name);
+        // checkout shut; its next use tries again, and says why.
+        for name in checkout.workspaces()? {
+            let _ = checkout.link_worktree(&name);
         }
-        Ok(project)
+        Ok(checkout)
     }
 
     /// Sets jj up in the person's Git repository that `found` describes
@@ -627,17 +627,17 @@ impl ProjectRepo {
         let state = crate::local::State::read(&layout.repo_root)?
             .ok_or_else(|| VcsError::NotSetUp(layout.repo_root.clone()))?;
         layout.main_workspace = state.main_workspace;
-        let project =
+        let checkout =
             Self::with_layout(layout.repo_root.clone(), layout, identity)?;
-        let main = project.main_workspace().to_owned();
+        let main = checkout.main_workspace().to_owned();
         // At best, as `Self::open` mends them.
-        for name in std::iter::once(main).chain(project.workspaces()?) {
-            let _ = project.link_worktree(&name);
+        for name in std::iter::once(main).chain(checkout.workspaces()?) {
+            let _ = checkout.link_worktree(&name);
         }
-        Ok(project)
+        Ok(checkout)
     }
 
-    /// Makes a project at `root` (which must not hold one) from a copy of
+    /// Makes a checkout at `root` (which must not hold one) from a copy of
     /// the local repository at `source`, as if cloned from it: its
     /// branches become remote-tracking branches, imported as bookmarks
     /// that track them, and `origin` names the source. Needs no `git`:
@@ -663,7 +663,7 @@ impl ProjectRepo {
         })
     }
 
-    /// Makes a project at `root` (which must not hold one) by fetching
+    /// Makes a checkout at `root` (which must not hold one) by fetching
     /// every branch and tag of `url`, as `jj git clone --colocate` does:
     /// the branches become remote-tracking branches, imported as
     /// bookmarks that track them, and the repository's `trunk()` names
@@ -698,7 +698,7 @@ impl ProjectRepo {
         made
     }
 
-    /// Makes a project at `root`, which holds none: a Git repository in
+    /// Makes a checkout at `root`, which holds none: a Git repository in
     /// `main/`, which `fill` fills with upstream's objects and refs and
     /// whose `origin` it names, then the jj repository on it, with
     /// upstream's branches imported and its `trunk()` in the
@@ -708,8 +708,8 @@ impl ProjectRepo {
         identity: Identity,
         fill: impl FnOnce(&Path) -> Result<String, VcsError>,
     ) -> Result<Self, VcsError> {
-        let project = Self::new(root, identity)?;
-        let main = project.inner.layout.main_dir.clone();
+        let checkout = Self::new(root, identity)?;
+        let main = checkout.inner.layout.main_dir.clone();
         let made = (|| {
             // A `main/` with no jj repository is what a make that died
             // part way left.
@@ -731,7 +731,7 @@ impl ProjectRepo {
                 path: main.clone(),
                 source: std::io::Error::other(error.to_string()),
             })?;
-            let git_dir = project.git_dir();
+            let git_dir = checkout.git_dir();
             let origin = fill(&git_dir)?;
             crate::clone::set_remote(&git_dir, &origin).map_err(|error| {
                 VcsError::Create {
@@ -740,15 +740,15 @@ impl ProjectRepo {
                 }
             })?;
             let (begun, repo) = crate::workspace_init::begin_repo(
-                &project.inner.settings,
+                &checkout.inner.settings,
                 &main,
                 crate::workspace_init::GitStore::External(&git_dir),
             )
             .map_err(VcsError::MakeRepo)?;
             crate::colocate::ignore_jj_dir(&main)?;
-            let name = WorkspaceNameBuf::from(project.main_workspace());
+            let name = WorkspaceNameBuf::from(checkout.main_workspace());
             begun.list(&repo, &name).map_err(VcsError::MakeRepo)?;
-            let lock = project.lock()?;
+            let lock = checkout.lock()?;
             let git = lock.git()?;
             let mut tx = repo.start_transaction();
             // The main workspace, on an empty commit on the root, as
@@ -762,7 +762,7 @@ impl ProjectRepo {
             let repo =
                 crate::colocate::commit_in(tx, "import", &git, &name, &main)?;
             begun.finish(&repo, name).map_err(VcsError::MakeRepo)?;
-            project.write_trunk_alias(&repo)?;
+            checkout.write_trunk_alias(&repo)?;
             made(&main)
         })();
         if let Err(error) = made {
@@ -771,7 +771,7 @@ impl ProjectRepo {
         }
         // The settings it was made with were read before the repository
         // had a config of its own.
-        Self::new(project.inner.root.clone(), project.inner.identity.clone())
+        Self::new(checkout.inner.root.clone(), checkout.inner.identity.clone())
     }
 
     /// Sets the repository's `trunk()` to the default branch on
@@ -795,7 +795,7 @@ impl ProjectRepo {
         )
     }
 
-    /// The project at `root`, with the jj config its main workspace
+    /// The checkout at `root`, with the jj config its main workspace
     /// loads, which need not exist yet. Its main workspace's name is the
     /// one its working copy has, or [`MAIN_WORKSPACE`] for one to make.
     /// Blocks.
@@ -804,7 +804,7 @@ impl ProjectRepo {
         Self::with_layout(root, layout, identity)
     }
 
-    /// The project at `root` laid out as `layout` says, with the jj
+    /// The checkout at `root` laid out as `layout` says, with the jj
     /// config its main workspace loads, and that workspace's name when
     /// it exists. Blocks.
     fn with_layout(
@@ -839,7 +839,7 @@ impl ProjectRepo {
         })
     }
 
-    /// Brings in what changed at the source since the project was made
+    /// Brings in what changed at the source since the checkout was made
     /// or last updated: new commits, and branches where the source has
     /// them now. Trunk follows a remote's or a bare repository's new
     /// default branch, but not a checkout's checked-out branch. Runs keep their workspaces and commits; new runs start
@@ -849,7 +849,7 @@ impl ProjectRepo {
         let before = self.trunk()?;
         let git_dir = self.git_dir();
         match from {
-            UpdateFrom::Checkout(source) => update_git_store(source, &git_dir)?,
+            UpdateFrom::Clone(source) => update_git_store(source, &git_dir)?,
             UpdateFrom::Remote { url, token } => {
                 crate::clone::fetch_into(&git_dir, url, token)?
             }
@@ -946,7 +946,7 @@ impl ProjectRepo {
         })
     }
 
-    /// The project's directory.
+    /// The checkout's directory.
     pub fn root(&self) -> &Path {
         &self.inner.root
     }
@@ -957,7 +957,7 @@ impl ProjectRepo {
         self.inner.layout.workspace_dir(name)
     }
 
-    /// Where the project keeps its repository and workspaces.
+    /// Where the checkout keeps its repository and workspaces.
     pub fn layout(&self) -> &Layout {
         &self.inner.layout
     }
@@ -1638,7 +1638,7 @@ impl ProjectRepo {
         Ok(sources)
     }
 
-    /// Makes the main chat's workspace heiko's own in a project made
+    /// Makes the main chat's workspace heiko's own in a checkout made
     /// before it had one, where it was jj's `default` workspace: renames
     /// it to [`main_workspace_name`]'s, as jj-cli 0.46.0's `jj workspace
     /// rename` does, in the workspace store, the view (one operation,
@@ -1704,7 +1704,7 @@ impl ProjectRepo {
     }
 
     /// Makes run `name`'s workspace a whole Git worktree of the
-    /// project's Git store again, when it is not one: a workspace made
+    /// checkout's Git store again, when it is not one: a workspace made
     /// before runs had worktrees, or one whose making was cut off, or
     /// whose worktree the person pruned (`crate::worktree`). Git's
     /// `HEAD` and index there then follow the files the workspace has
@@ -1756,7 +1756,7 @@ impl ProjectRepo {
 
     fn main(&self) -> Result<Workspace, VcsError> {
         load_workspace(&self.inner.settings, self.main_dir()).map_err(
-            |source| VcsError::ProjectLoad {
+            |source| VcsError::CheckoutLoad {
                 root: self.inner.root.clone(),
                 source,
             },
@@ -1828,11 +1828,11 @@ fn is_at(recorded: Option<PathBuf>, dir: &Path) -> bool {
     recorded.is_some_and(|path| crate::colocate::same_dir(&path, dir))
 }
 
-/// Where [`ProjectRepo::update`] brings changes from.
+/// Where [`CheckoutRepo::update`] brings changes from.
 #[derive(Debug, Clone, Copy)]
 pub enum UpdateFrom<'a> {
-    /// The local repository the project was imported from.
-    Checkout(&'a Path),
+    /// The local repository the checkout was imported from.
+    Clone(&'a Path),
     /// A remote, over HTTPS, with a token if it needs one.
     Remote {
         url: &'a str,
@@ -1888,7 +1888,7 @@ fn split_files(text: &str, changes: Vec<FileChange>) -> Vec<FileDiff> {
         .collect()
 }
 
-/// How a project imports upstream's refs: each remote-tracking branch
+/// How a checkout imports upstream's refs: each remote-tracking branch
 /// tracked, so its bookmark follows it, and, at the first import,
 /// commits no ref reaches abandoned.
 fn import_options(abandon_unreachable_commits: bool) -> GitImportOptions {
@@ -2327,9 +2327,9 @@ mod tests {
             ..Identity::default()
         };
         let url = format!("file://{}", bare.display());
-        let project =
-            ProjectRepo::clone(&url, None, root.join("p"), identity).unwrap();
-        let trunk = project
+        let checkout =
+            CheckoutRepo::clone(&url, None, root.join("p"), identity).unwrap();
+        let trunk = checkout
             .inner
             .settings
             .get_string(["revset-aliases", "trunk()"])

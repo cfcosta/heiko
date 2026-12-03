@@ -1,4 +1,4 @@
-//! The host's repositories: importing and opening their projects, their
+//! The host's repositories: importing and opening their checkouts, their
 //! main chats, and tagging each run with how it started.
 
 use super::*;
@@ -55,9 +55,11 @@ pub(super) async fn stored_start(
         .find_map(|(_, body)| serde_json::from_str::<HostRecord>(body).ok())
 }
 
-/// The repository a stored run recorded, if it did.
-pub(super) async fn stored_repo(store: &Store, run: &str) -> Option<String> {
-    stored_start(store, run).await.map(|record| record.repo)
+/// The repository a stored run recorded as its home, if it did.
+pub(super) async fn stored_repo(store: &Store, run: &str) -> Option<RepoId> {
+    stored_start(store, run)
+        .await
+        .and_then(|record| record.repos.into_iter().next())
 }
 
 /// A stable 32-bit FNV-1a hash, for directory names.
@@ -67,40 +69,40 @@ pub(super) fn fnv(text: &str) -> u32 {
     })
 }
 
-/// The project runs work in, which may still be importing. Anything
-/// that needs it awaits [`ProjectSlot::wait`].
-pub(super) struct ProjectSlot {
-    state: tokio::sync::watch::Sender<ProjectState>,
+/// The checkout runs work in, which may still be importing. Anything
+/// that needs it awaits [`CheckoutSlot::wait`].
+pub(super) struct CheckoutSlot {
+    state: tokio::sync::watch::Sender<CheckoutState>,
 }
 
 #[derive(Clone)]
-pub(super) enum ProjectState {
+pub(super) enum CheckoutState {
     Importing,
     Ready(Arc<dyn Repository>),
-    /// The clone could not be made a project, for this reason; runs
+    /// The clone could not be imported, for this reason; runs
     /// cannot start in it.
     Failed(String),
 }
 
-impl ProjectSlot {
-    pub(super) fn new(state: ProjectState) -> Arc<Self> {
+impl CheckoutSlot {
+    pub(super) fn new(state: CheckoutState) -> Arc<Self> {
         Arc::new(Self {
             state: tokio::sync::watch::Sender::new(state),
         })
     }
 
-    pub(super) fn set(&self, state: ProjectState) {
+    pub(super) fn set(&self, state: CheckoutState) {
         self.state.send_replace(state);
     }
 
-    pub(super) fn peek(&self) -> ProjectState {
+    pub(super) fn peek(&self) -> CheckoutState {
         self.state.borrow().clone()
     }
 
     /// The repository if it is imported now, without waiting.
     pub(super) fn ready(&self) -> Option<Arc<dyn Repository>> {
         match &*self.state.borrow() {
-            ProjectState::Ready(repository) => Some(repository.clone()),
+            CheckoutState::Ready(repository) => Some(repository.clone()),
             _ => None,
         }
     }
@@ -109,11 +111,11 @@ impl ProjectSlot {
     pub(super) async fn wait(&self) -> Option<Arc<dyn Repository>> {
         let mut state = self.state.subscribe();
         let state = state
-            .wait_for(|state| !matches!(state, ProjectState::Importing))
+            .wait_for(|state| !matches!(state, CheckoutState::Importing))
             .await
             .ok()?;
         match &*state {
-            ProjectState::Ready(repository) => Some(repository.clone()),
+            CheckoutState::Ready(repository) => Some(repository.clone()),
             _ => None,
         }
     }
@@ -131,7 +133,7 @@ pub(super) struct RepoState {
     pub(super) draining: tokio::sync::Mutex<()>,
 }
 
-/// A listed repository: its clone, and the project runs in it work in.
+/// A listed repository: its clone, and the checkout runs in it work in.
 #[derive(Clone)]
 pub(super) struct RepoSlot {
     pub(super) id: RepoId,
@@ -140,35 +142,35 @@ pub(super) struct RepoSlot {
     /// and for a local repository whose pushes go there.
     pub(super) remote: Option<String>,
     pub(super) path: PathBuf,
-    /// Resolved project directory (cached once at slot creation so reading
+    /// Resolved checkout directory (cached once at slot creation so reading
     /// slots under `self.repos` never runs blocking `canonicalize`).
-    pub(super) project_dir: PathBuf,
+    pub(super) checkout_dir: PathBuf,
     /// A local repository, worked in the person's folder (ADR 0043).
     pub(super) local: Option<Local>,
-    pub(super) project: Arc<ProjectSlot>,
+    pub(super) checkout: Arc<CheckoutSlot>,
 }
 
 impl RepoSlot {
-    /// The repository's project, as the kernel asks it, once imported.
+    /// The repository's checkout, as the kernel asks it, once imported.
     pub(super) async fn repository(
         &self,
     ) -> anyhow::Result<Arc<dyn Repository>> {
-        self.project
+        self.checkout
             .wait()
             .await
-            .ok_or_else(|| match self.project.peek() {
-                ProjectState::Failed(why) => {
+            .ok_or_else(|| match self.checkout.peek() {
+                CheckoutState::Failed(why) => {
                     anyhow::anyhow!(
                         "{} could not be imported: {why}",
                         self.name
                     )
                 }
-                _ => anyhow::anyhow!("{} has no project", self.name),
+                _ => anyhow::anyhow!("{} is not imported", self.name),
             })
     }
 }
 
-/// Why a repository's project cannot be opened: no plugin fills the
+/// Why a repository's checkout cannot be opened: no plugin fills the
 /// `heiko.vcs` slot.
 pub(super) fn no_vcs() -> anyhow::Error {
     anyhow::anyhow!(
@@ -229,6 +231,7 @@ pub(super) fn workspace_name(slug: &str) -> String {
 pub(super) fn clone_into_heiko(
     host: &Arc<Host>,
     name: &str,
+    into: &AddTo,
     out: &super::driver::OutTx,
 ) {
     let report = |state| {
@@ -247,11 +250,12 @@ pub(super) fn clone_into_heiko(
         HostUpdate::Setup(report(CloneState::Cloning { share: 0.3, detail })),
     );
     let job = {
-        let name = name.to_owned();
+        let (name, into) = (name.to_owned(), into.clone());
         host.spawn(async move |cloner| {
-            let repo = cloner.clone_from_forge(&name).await?;
+            let repo = cloner.clone_from_forge_into(&name, &into).await?;
             let main = cloner.main_view(&repo).await?;
-            anyhow::Ok((repo, main))
+            let project = cloner.project_entry(&repo.project).await;
+            anyhow::Ok((project, repo, main))
         })
     };
     let name = name.to_owned();
@@ -262,12 +266,16 @@ pub(super) fn clone_into_heiko(
             Err(error) => Err(error.to_string()),
         };
         let (state, id) = match cloned {
-            Ok((repo, main)) => {
+            Ok((project, repo, main)) => {
                 let main = main.map(Box::new);
                 let id = repo.id.clone();
                 super::driver::send_update(
                     &out,
-                    HostUpdate::Repo { repo, main },
+                    HostUpdate::Repo {
+                        project,
+                        repo,
+                        main,
+                    },
                 );
                 (CloneState::Ready, Some(id))
             }
@@ -279,15 +287,15 @@ pub(super) fn clone_into_heiko(
 }
 
 impl Host {
-    /// Opens or copies a repository's project on the host's runtime;
+    /// Opens or copies a repository's checkout on the host's runtime;
     /// the catalog follows once it is done. A local repository opens
     /// where it was set up, laid out as it was listed.
     pub(super) fn spawn_import(&self, slot: &RepoSlot) {
-        let project = slot.project.clone();
+        let checkout = slot.checkout.clone();
         let source = slot.path.to_string_lossy().into_owned();
-        let dir = slot.project_dir.clone();
+        let dir = slot.checkout_dir.clone();
         // heiko's own repositories are made here the first time, each with
-        // what it starts with; a clone is a project from the start.
+        // what it starts with; a clone is a checkout from the start.
         let first_files = self
             .config
             .kind_of(&slot.path)
@@ -312,11 +320,11 @@ impl Host {
                 Some(vcs) => vcs.open(&dir, how).await,
                 None => Err(no_vcs()),
             };
-            project.set(match opened {
-                Ok(repository) => ProjectState::Ready(repository),
+            checkout.set(match opened {
+                Ok(repository) => CheckoutState::Ready(repository),
                 Err(error) => {
                     eprintln!("heiko-ui: cannot import {source}: {error:#}");
-                    ProjectState::Failed(format!("{error:#}"))
+                    CheckoutState::Failed(format!("{error:#}"))
                 }
             });
             catalog.notify_one();
@@ -337,20 +345,24 @@ impl Host {
             let before = list.repos.iter().find(|listed| listed.name == name);
             let main = before.and_then(|listed| listed.main.clone());
             let id = before.map_or_else(new_id, |listed| listed.id.clone());
+            // Removed from its project before, it stays removed.
+            let hidden = before.is_some_and(|listed| listed.hidden);
             list.repos.retain(|listed| listed.name != name);
             list.repos.push(Listed {
                 id: id.clone(),
                 name: name.to_owned(),
                 path: path.clone(),
-                hidden: false,
+                hidden,
                 forge: None,
                 main,
                 kind: None,
                 local: None,
             });
+            // In the project it was in, or one of its own.
+            list.settle();
             id
         };
-        let project_dir = self.config.project_dir_of(&path);
+        let checkout_dir = self.config.checkout_dir_of(&path);
         let mut repos = self.repos.lock().expect("not poisoned");
         repos.retain(|slot| slot.name != name);
         repos.push(RepoSlot {
@@ -358,9 +370,9 @@ impl Host {
             name: name.to_owned(),
             remote: None,
             path,
-            project_dir,
+            checkout_dir,
             local: None,
-            project: ProjectSlot::new(ProjectState::Ready(repository)),
+            checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
         });
         drop(repos);
         if let Err(error) = self.setting_up(self.main_of(name)) {
@@ -403,10 +415,7 @@ impl Host {
             // Tagged with its repository, as a run's first turn would.
             let tag = Entry::Plugin {
                 plugin: HOST_RECORD.to_owned(),
-                body: serde_json::to_string(&HostRecord {
-                    repo: repo.to_owned(),
-                    ..HostRecord::default()
-                })?,
+                body: serde_json::to_string(&self.record_for(repo))?,
             };
             self.store
                 .append_turn(&id, &[tag], TurnUsage::default())
@@ -495,7 +504,7 @@ impl Host {
         let name = match self.session_of(run).repo {
             Some(name) => Some(name),
             None => match stored_repo(&self.store, &run.0).await {
-                Some(name) => Some(name),
+                Some(id) => self.name_of(&id),
                 None => self.repo_of_parent(run).await,
             },
         };
@@ -525,7 +534,46 @@ impl Host {
             .map(|listed| listed.name.clone());
         match listed {
             Some(name) => Some(name),
-            None => stored_repo(&self.store, &parent).await,
+            None => {
+                let id = stored_repo(&self.store, &parent).await?;
+                self.name_of(&id)
+            }
+        }
+    }
+
+    /// The id of the project the repository listed as `repo` is in.
+    pub fn project_of(&self, repo: &str) -> Option<ProjectId> {
+        self.list
+            .lock()
+            .expect("not poisoned")
+            .project_of_named(repo)
+            .map(|project| project.id.clone())
+    }
+
+    /// The name of the repository listed with the id `id`.
+    pub(super) fn name_of(&self, id: &RepoId) -> Option<String> {
+        self.list
+            .lock()
+            .expect("not poisoned")
+            .repo_by_id(id)
+            .map(|listed| listed.name.clone())
+    }
+
+    /// What a run that starts in the repository `repo` records of where
+    /// it works: the project the repository is in now, and the
+    /// repository as its home.
+    pub(super) fn record_for(&self, repo: &str) -> HostRecord {
+        let list = self.list.lock().expect("not poisoned");
+        let Some(listed) = list.repo(repo) else {
+            return HostRecord::default();
+        };
+        HostRecord {
+            project: list
+                .project_of(&listed.id)
+                .map(|project| project.id.clone())
+                .unwrap_or_default(),
+            repos: vec![listed.id.clone()],
+            ..HostRecord::default()
         }
     }
 
@@ -535,25 +583,24 @@ impl Host {
             .lock()
             .expect("not poisoned")
             .iter()
-            .any(|slot| matches!(slot.project.peek(), ProjectState::Importing))
+            .any(|slot| matches!(slot.checkout.peek(), CheckoutState::Importing))
     }
 
-    /// Lists the clone of `full_name` at `dir` and starts importing it.
-    /// Returns it as the sidebar shows it.
+    /// Lists the clone of `full_name` at `dir`, in the project `into`
+    /// says, and starts importing it. Returns it as the sidebar shows it.
     pub(super) async fn list_clone(
         &self,
         dir: &Path,
         full_name: &str,
+        into: &AddTo,
     ) -> anyhow::Result<Repo> {
         let dir = tokio::fs::canonicalize(dir)
             .await
             .unwrap_or_else(|_| dir.to_owned());
         let (name, id) = {
             let mut list = self.list.lock().expect("not poisoned");
-            let name = list.list(&dir);
-            if let Some(listed) =
-                list.repos.iter_mut().find(|listed| listed.name == name)
-            {
+            let name = list.list(&dir, into);
+            if let Some(listed) = list.repo_mut(&name) {
                 listed.forge = Some(full_name.to_owned());
             }
             let id = list.id_of(&name);
@@ -561,23 +608,89 @@ impl Host {
         };
         self.save_list().await?;
         if self.slot(&name).is_none() {
-            let project_dir = self.config.project_dir_of_async(&dir).await;
+            let checkout_dir = self.config.checkout_dir_of_async(&dir).await;
             let slot = RepoSlot {
                 id: id.clone(),
                 name: name.clone(),
                 remote: self.forge().map(|forge| forge.clone_url(full_name)),
                 path: dir.clone(),
-                project_dir,
+                checkout_dir,
                 local: None,
-                project: ProjectSlot::new(ProjectState::Importing),
+                checkout: CheckoutSlot::new(CheckoutState::Importing),
             };
             self.spawn_import(&slot);
             self.repos.lock().expect("not poisoned").push(slot);
         }
-        let mut repo = Repo::new(&name, dir.display().to_string());
-        repo.id = id;
+        let _ = (dir, id);
+        self.show_project_of_repo(&name).await;
+        let mut repo = self.repo_entry(&name)?;
         repo.main = Some(self.main_of(&name).await?);
         Ok(repo)
+    }
+
+    /// The repository listed as `name`, as the catalog has it, without
+    /// what is read from its checkout (its main chat, trunk, and what is
+    /// not pushed).
+    pub(super) fn repo_entry(&self, name: &str) -> anyhow::Result<Repo> {
+        let list = self.list.lock().expect("not poisoned");
+        let listed = list
+            .repo(name)
+            .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
+        let mut repo =
+            Repo::new(&listed.name, listed.path.display().to_string());
+        repo.id = listed.id.clone();
+        repo.project = list
+            .project_of(&listed.id)
+            .map(|project| project.id.clone())
+            .unwrap_or_default();
+        repo.main = listed.main.as_deref().map(|main| RunId(main.into()));
+        repo.kind = listed.kind.clone();
+        repo.forge = listed.forge.clone();
+        repo.hidden = listed.hidden;
+        Ok(repo)
+    }
+
+    /// The project `id` as the catalog has it, with each plugin's data
+    /// for it; an empty one when it is not listed.
+    pub async fn project_entry(
+        &self,
+        id: &ProjectId,
+    ) -> crate::catalog::Project {
+        let listed = self.list.lock().expect("not poisoned").project(id).cloned();
+        let Some(listed) = listed else {
+            return crate::catalog::Project::default();
+        };
+        let mut project = crate::catalog::Project::new(
+            listed.id.clone(),
+            listed.name,
+            listed.repos,
+        );
+        project.hidden = listed.hidden;
+        if let Some(ctx) = self.project_ctx(id) {
+            project.plugins = self.registered_project_data(&ctx).await;
+        }
+        project
+    }
+
+    /// Lists the project of the repository `name` again when it was
+    /// removed: in the list, and in the hidden set every interface
+    /// shares.
+    async fn show_project_of_repo(&self, name: &str) {
+        let project = {
+            let mut list = self.list.lock().expect("not poisoned");
+            let Some(id) = list.repo(name).map(|listed| listed.id.clone())
+            else {
+                return;
+            };
+            list.show_project_of(&id);
+            list.project_of(&id).map(|project| project.id.clone())
+        };
+        if let Some(project) = project {
+            let _ = self.show_project_crdt(&project.0);
+            if let Err(error) = self.save_crdt().await {
+                eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
+            }
+        }
     }
 
     /// The repositories the forge's sign-in reaches, for setup to pick
@@ -589,12 +702,23 @@ impl Host {
         forge.repos().await
     }
 
-    /// Clones `full_name` (`owner/name`) from the forge with its
-    /// sign-in, unless it was cloned before, and lists it. Waits for the
-    /// clone; the import goes on in the background.
+    /// Clones `full_name` from the forge as
+    /// [`Self::clone_from_forge_into`] does, as a project of its own.
     pub async fn clone_from_forge(
         &self,
         full_name: &str,
+    ) -> anyhow::Result<Repo> {
+        self.clone_from_forge_into(full_name, &AddTo::Own).await
+    }
+
+    /// Clones `full_name` (`owner/name`) from the forge with its
+    /// sign-in, unless it was cloned before, and lists it in the project
+    /// `into` says. Waits for the clone; the import goes on in the
+    /// background.
+    pub async fn clone_from_forge_into(
+        &self,
+        full_name: &str,
+        into: &AddTo,
     ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
         let remote = forge.remote(full_name).await?;
@@ -610,15 +734,15 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("{full_name} is not owner/name"))?;
         let vcs = self.vcs().ok_or_else(no_vcs)?;
         let dir = self.config.forge_dir(forge.id()).join(owner).join(name);
-        if !vcs.is_project(&dir) {
-            // What is there without a project is a clone that never
+        if !vcs.is_checkout(&dir) {
+            // What is there without a checkout is a clone that never
             // finished, and heiko's own.
             if tokio::fs::try_exists(&dir).await? {
                 tokio::fs::remove_dir_all(&dir).await?;
             }
             vcs.clone_repository(remote, &dir).await?;
         }
-        self.list_clone(&dir, full_name).await
+        self.list_clone(&dir, full_name, into).await
     }
 
     /// Adds the folder `folder` on this computer as a local repository,
@@ -646,6 +770,21 @@ impl Host {
         + Send
         + 'static,
     ) -> Result<Repo, NotAdded> {
+        self.add_local_into(folder, AddTo::Own, progress).await
+    }
+
+    /// Adds the local repository at `folder` as [`Self::add_local`]
+    /// does, in the project `into` says.
+    pub async fn add_local_into(
+        &self,
+        folder: &Path,
+        into: AddTo,
+        progress: impl FnMut(
+            heiko_ui_plugin::vcs::SetupStep,
+        ) -> std::ops::ControlFlow<()>
+        + Send
+        + 'static,
+    ) -> Result<Repo, NotAdded> {
         let vcs = self.vcs().ok_or_else(no_vcs);
         let vcs = vcs.map_err(NotAdded::Failed)?;
         let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
@@ -659,7 +798,9 @@ impl Host {
                         .as_ref()
                         .is_some_and(|local| local.folder == found.root)
                 })
-                .map(|listed| (listed.name.clone(), listed.hidden))
+                // Removed from its project, or its project hidden:
+                // adding it again lists it again.
+                .map(|listed| (listed.name.clone(), !list.shows(&listed.name)))
         };
         match listed {
             Some((name, false)) => {
@@ -701,16 +842,16 @@ impl Host {
             .list
             .lock()
             .expect("not poisoned")
-            .list_local(id.clone(), local.clone());
-        let project_dir = self.config.local_dir(&id);
+            .list_local(id.clone(), local.clone(), &into);
+        let checkout_dir = self.config.local_dir(&id);
         let slot = RepoSlot {
             id: id.clone(),
             name: name.clone(),
             remote: self.listed(&name).and_then(|l| self.remote_of(&l)),
             path: folder.clone(),
-            project_dir,
+            checkout_dir,
             local: Some(local),
-            project: ProjectSlot::new(ProjectState::Ready(repository.clone())),
+            checkout: CheckoutSlot::new(CheckoutState::Ready(repository.clone())),
         };
         self.repos.lock().expect("not poisoned").push(slot);
         let main = match self.main_of(&name).await {
@@ -720,6 +861,9 @@ impl Host {
                 return Err(NotAdded::Failed(error));
             }
         };
+        // Added into a project hidden before, it shows the project
+        // again, for every interface too.
+        self.show_project_of_repo(&name).await;
         // The setup leaves the main chat's workspace on the root commit:
         // its first turn would catch up too, but its files are trunk's
         // from the start.
@@ -730,8 +874,8 @@ impl Host {
             );
         }
         self.catalog_changed();
-        let mut repo = Repo::new(&name, folder.display().to_string());
-        repo.id = id;
+        let _ = (folder, id);
+        let mut repo = self.repo_entry(&name).map_err(NotAdded::Failed)?;
         repo.main = Some(main);
         Ok(repo)
     }
@@ -749,34 +893,31 @@ impl Host {
             listed.hidden = false;
             (listed.id.clone(), listed.path.clone())
         };
-        let _ = self.show_repo_crdt(name);
-        if let Err(error) = self.save_crdt().await {
-            eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
-        }
+        self.show_project_of_repo(name).await;
         self.save_list().await?;
         if self.slot(name).is_none()
             && let Some(listed) = self.listed(name)
         {
-            let project_dir = if listed.local.is_some() {
+            let checkout_dir = if listed.local.is_some() {
                 self.config.local_dir(&id)
             } else {
-                self.config.project_dir_of_async(&path).await
+                self.config.checkout_dir_of_async(&path).await
             };
             let slot = RepoSlot {
                 id: id.clone(),
                 name: name.to_owned(),
                 remote: self.remote_of(&listed),
                 path: path.clone(),
-                project_dir,
+                checkout_dir,
                 local: listed.local.clone(),
-                project: ProjectSlot::new(ProjectState::Importing),
+                checkout: CheckoutSlot::new(CheckoutState::Importing),
             };
             self.spawn_import(&slot);
             self.repos.lock().expect("not poisoned").push(slot);
         }
         self.catalog_changed();
-        let mut repo = Repo::new(name, path.display().to_string());
-        repo.id = id;
+        let _ = path;
+        let mut repo = self.repo_entry(name)?;
         repo.main = Some(self.main_of(name).await?);
         Ok(repo)
     }
@@ -795,11 +936,11 @@ impl Host {
     /// Takes the repository `name` off the list and the host, for an add
     /// that failed after listing it.
     async fn unlist(&self, name: &str) {
-        self.list
-            .lock()
-            .expect("not poisoned")
-            .repos
-            .retain(|listed| listed.name != name);
+        {
+            let mut list = self.list.lock().expect("not poisoned");
+            list.repos.retain(|listed| listed.name != name);
+            list.settle();
+        }
         self.repos
             .lock()
             .expect("not poisoned")
@@ -836,7 +977,7 @@ impl Host {
         }
     }
 
-    /// Brings new commits from the forge into a repository's project.
+    /// Brings new commits from the forge into a repository's checkout.
     /// New runs start from the new trunk; runs going on keep their code.
     /// Signed out, it fetches without a token.
     pub async fn update_repo(&self, name: &str) -> anyhow::Result<Updated> {
@@ -918,12 +1059,18 @@ impl Host {
                     for path in &found {
                         if !list.repos.iter().any(|listed| listed.path == *path)
                         {
-                            list.list_as(path, Some(kind.kind.to_owned()));
+                            list.list_as(
+                                path,
+                                Some(kind.kind.to_owned()),
+                                &AddTo::Own,
+                            );
                         }
                     }
                 }
             }
         }
+        // Each of heiko's own repositories is a project of one.
+        self.list.lock().expect("not poisoned").settle();
         if let Err(error) = self.save_list().await {
             eprintln!(
                 "heiko-ui: cannot list heiko's own repositories: {error:#}"
@@ -933,7 +1080,7 @@ impl Host {
 
     /// Makes the repository `name` of `kind`, one a plugin keeps one per
     /// folder (an agent's, ADR 0037), lists it, starts opening its
-    /// project and makes its main chat. Returns it as the sidebar shows
+    /// checkout and makes its main chat. Returns it as the sidebar shows
     /// it.
     pub async fn make_repo(
         &self,
@@ -963,20 +1110,20 @@ impl Host {
         tokio::fs::create_dir_all(&dir).await?;
         let (name, id) = {
             let mut list = self.list.lock().expect("not poisoned");
-            let name = list.list_as(&dir, Some(kind.to_owned()));
+            let name = list.list_as(&dir, Some(kind.to_owned()), &AddTo::Own);
             let id = list.id_of(&name);
             (name, id)
         };
         self.save_list().await?;
-        let project_dir = self.config.project_dir_of_async(&dir).await;
+        let checkout_dir = self.config.checkout_dir_of_async(&dir).await;
         let slot = RepoSlot {
             id: id.clone(),
             name: name.clone(),
             remote: None,
             path: dir.clone(),
-            project_dir,
+            checkout_dir,
             local: None,
-            project: ProjectSlot::new(ProjectState::Importing),
+            checkout: CheckoutSlot::new(CheckoutState::Importing),
         };
         self.spawn_import(&slot);
         self.repos.lock().expect("not poisoned").push(slot);
@@ -1050,24 +1197,65 @@ impl Host {
             .and_then(|listed| listed.forge.clone())
     }
 
-    /// Stops listing a repository. Its project and runs stay.
-    pub async fn hide_repo(&self, name: &str) -> anyhow::Result<()> {
-        {
-            let mut list = self.list.lock().expect("not poisoned");
-            for listed in &mut list.repos {
-                if listed.name == name {
-                    listed.hidden = true;
-                }
-            }
-            list.open.retain(|open| open != name);
-        }
+    /// Stops listing a project. Its repositories' checkouts and its runs
+    /// stay, and History still names it.
+    pub async fn hide_project(&self, id: &ProjectId) -> anyhow::Result<()> {
+        self.list
+            .lock()
+            .expect("not poisoned")
+            .hide_project(id, true);
         self.save_list().await
     }
 
-    /// Remembers which repositories the sidebar shows open.
-    pub async fn set_open_repos(
+    /// Gives the project another name. Its id, and with it every
+    /// plugin's store and settings for it, stays.
+    pub async fn rename_project(
         &self,
-        open: Vec<String>,
+        id: &ProjectId,
+        name: &str,
+    ) -> anyhow::Result<()> {
+        let renamed = self
+            .list
+            .lock()
+            .expect("not poisoned")
+            .rename_project(id, name);
+        anyhow::ensure!(renamed.is_some(), "No project to name {name}");
+        self.save_list().await
+    }
+
+    /// Removes the repository `name` from its project. Its checkout and
+    /// runs stay. A project's last repository stays: the project is
+    /// removed instead.
+    pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
+        let removed =
+            self.list.lock().expect("not poisoned").remove_repo(name);
+        anyhow::ensure!(
+            removed,
+            "{name} is its project's only repository: remove the project"
+        );
+        self.save_list().await
+    }
+
+    /// Moves the repository `name` into the project `to`. The project it
+    /// leaves goes when that was its last repository.
+    pub async fn move_repo(
+        &self,
+        name: &str,
+        to: &ProjectId,
+    ) -> anyhow::Result<()> {
+        let moved = self
+            .list
+            .lock()
+            .expect("not poisoned")
+            .move_repo(name, to);
+        anyhow::ensure!(moved, "{name} cannot move there");
+        self.save_list().await
+    }
+
+    /// Remembers which projects the sidebar shows open.
+    pub async fn set_open_projects(
+        &self,
+        open: Vec<ProjectId>,
     ) -> anyhow::Result<()> {
         self.list.lock().expect("not poisoned").open = open;
         self.save_list().await

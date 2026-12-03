@@ -529,11 +529,11 @@ fn settings(
         return ui::empty(format!("{} has nothing to set.", row.name()), t)
             .into_any_element();
     }
-    // A repository no longer listed shows everywhere.
-    let scope = selection
-        .scope
-        .clone()
-        .filter(|repo| ws.catalog.repo(repo).is_some());
+    // A project no longer listed shows everywhere.
+    let scope = selection.scope.clone().filter(|project| {
+        ws.catalog
+            .is_listed_project(&heiko_ui_plugin::ProjectId::from(&**project))
+    });
     let drawn = ws.plugin_settings_pane(
         &plugin,
         scope.as_deref(),
@@ -557,9 +557,10 @@ fn settings(
         .into_any_element()
 }
 
-/// "Applies to", then everywhere and each repository as square
-/// segments, the one shown outlined; a repository with its own copy of
-/// `plugin`'s settings is marked.
+/// "Applies to", then everywhere and each project as square segments,
+/// the one shown outlined; a project with its own copy of `plugin`'s
+/// settings is marked. A scope is a project's id; its segment says the
+/// project's name.
 pub fn scope_switch(
     ws: &Workspace,
     plugin: &str,
@@ -570,8 +571,11 @@ pub fn scope_switch(
     + Clone
     + 'static,
 ) -> AnyElement {
-    let options = std::iter::once(None)
-        .chain(ws.catalog.listed().map(|repo| Some(repo.name.clone())));
+    let options = std::iter::once((None, "everywhere".to_owned())).chain(
+        ws.catalog
+            .listed_projects()
+            .map(|project| (Some(project.id.0.clone()), project.name.clone())),
+    );
     div()
         .flex()
         .flex_wrap()
@@ -588,13 +592,11 @@ pub fn scope_switch(
                 .child("Applies to"),
         )
         .child(div().flex().flex_wrap().gap(sp(1.)).children(options.map(
-            |option| {
+            |(option, label)| {
                 let on = option.as_deref() == scope;
-                let own = option.as_deref().is_some_and(|repo| {
-                    ws.catalog.has_own_settings(repo, plugin)
+                let own = option.as_deref().is_some_and(|project| {
+                    ws.catalog.has_own_settings(project, plugin)
                 });
-                let label =
-                    option.clone().unwrap_or_else(|| "everywhere".into());
                 let pick = pick.clone();
                 div()
                     .id(SharedString::from(format!("scope-{label}")))
@@ -636,7 +638,7 @@ pub fn scope_switch(
 }
 
 /// Under the settings: the way back to the value everywhere for a
-/// repository with its own copy, and when a change applies.
+/// project with its own copy, and when a change applies.
 pub fn scope_line(
     ws: &Workspace,
     plugin: &str,
@@ -648,11 +650,15 @@ pub fn scope_line(
         .filter(|repo| ws.catalog.has_own_settings(repo, plugin))
         .map(|repo| {
             let (plugin, repo) = (plugin.to_owned(), repo.to_owned());
+            let name = ws
+                .catalog
+                .project_name(&heiko_ui_plugin::ProjectId::from(&*repo))
+                .to_owned();
             div()
                 .flex()
                 .items_baseline()
                 .gap(sp(2.))
-                .child(format!("{repo} keeps its own copy"))
+                .child(format!("{name} keeps its own copy"))
                 .child(
                     div()
                         .id("drop-own-settings")
@@ -690,7 +696,7 @@ fn work(
     }) = ws.plugin_route(row.plugin)
     else {
         let text = if row.plugin.page.is_some() {
-            "Open a repository to see what it did there."
+            "Open a project to see what it did there."
         } else {
             "It keeps no page of what it did."
         };

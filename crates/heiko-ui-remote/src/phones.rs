@@ -56,10 +56,13 @@ impl WorkspaceEvent {
     /// new one is decided before it builds.
     pub fn from_phone(&self) -> bool {
         match self {
-            Self::Pair(_) | Self::OpenRepos(_) => false,
+            Self::Pair(_) | Self::OpenProjects(_) => false,
             Self::Ui { .. }
             | Self::NewRun { .. }
-            | Self::HideRepo { .. }
+            | Self::HideProject { .. }
+            | Self::RenameProject { .. }
+            | Self::RemoveRepo { .. }
+            | Self::MoveRepo { .. }
             | Self::UpdateRepo { .. }
             | Self::PluginAct { .. }
             | Self::PluginCall { .. }
@@ -108,8 +111,8 @@ mod tests {
         match event {
             E::Ui { .. } => 0,
             E::NewRun { .. } => 1,
-            E::OpenRepos(_) => 2,
-            E::HideRepo { .. } => 3,
+            E::OpenProjects(_) => 2,
+            E::HideProject { .. } => 3,
             E::UpdateRepo { .. } => 4,
             E::PluginAct { .. } => 5,
             E::PluginCall { .. } => 6,
@@ -143,6 +146,9 @@ mod tests {
             E::Push { .. } => 34,
             E::CreatePullRequest { .. } => 35,
             E::SyncClassA(_) => 36,
+            E::RenameProject { .. } => 37,
+            E::RemoveRepo { .. } => 38,
+            E::MoveRepo { .. } => 39,
         }
     }
 
@@ -171,16 +177,37 @@ mod tests {
                 E::NewRun {
                     prompt: "go".into(),
                     model: Default::default(),
+                    project: "heiko".into(),
                     repo: "heiko".into(),
                     images: Vec::new(),
                 },
                 true,
             ),
-            (E::OpenRepos(vec!["heiko".into()]), false),
+            (E::OpenProjects(vec!["heiko".into()]), false),
             (
-                E::HideRepo {
-                    repo: "heiko".into(),
+                E::HideProject {
+                    project: "heiko".into(),
                     class_a: None,
+                },
+                true,
+            ),
+            (
+                E::RenameProject {
+                    project: "heiko".into(),
+                    name: "work".into(),
+                },
+                true,
+            ),
+            (
+                E::RemoveRepo {
+                    repo: "heiko".into(),
+                },
+                true,
+            ),
+            (
+                E::MoveRepo {
+                    repo: "heiko".into(),
+                    project: "work".into(),
                 },
                 true,
             ),
@@ -206,7 +233,7 @@ mod tests {
                     layout: Default::default(),
                     call: crate::plugins::PluginCall::Key {
                         key: "j".into(),
-                        repo: None,
+                        project: None,
                     },
                 },
                 true,
@@ -224,7 +251,7 @@ mod tests {
             (
                 E::PluginSettings {
                     plugin: "todo".into(),
-                    repo: None,
+                    project: None,
                     settings: Some(json!({})),
                 },
                 true,
@@ -311,6 +338,7 @@ mod tests {
             (
                 E::CloneRepos {
                     repos: vec!["owner/name".into()],
+                    into: crate::workspace::AddTo::Own,
                 },
                 true,
             ),
@@ -353,7 +381,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=36).collect();
+        let every: Vec<usize> = (0..=39).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

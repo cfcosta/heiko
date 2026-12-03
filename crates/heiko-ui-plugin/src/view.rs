@@ -14,8 +14,10 @@ use crate::UiPlugin;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunInfo {
     pub id: RunId,
-    /// The repository it works in.
-    pub repo: String,
+    /// The project it belongs to.
+    pub project: crate::ProjectId,
+    /// The repositories it works in, its home first.
+    pub repos: Vec<crate::RepoId>,
     /// Whether it is going now.
     pub live: bool,
     /// Its title.
@@ -29,7 +31,7 @@ pub struct RunInfo {
 
 /// A page to open: a plugin's page and its parameters. A parameter
 /// left empty is the one at hand where the link is followed: `run` the
-/// run in view, `repo` the repository selected.
+/// run in view, `project` the project open.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Link {
@@ -213,10 +215,10 @@ pub enum Request {
         title: String,
         message: String,
     },
-    /// Saves the plugin's settings: everywhere, or `repo`'s own copy.
-    /// No value drops a repository's copy (ADR 0029).
+    /// Saves the plugin's settings: everywhere, or `project`'s own copy.
+    /// No value drops a project's copy (ADR 0029).
     Settings {
-        repo: Option<String>,
+        project: Option<String>,
         value: Option<Value>,
     },
     /// Folds `body` into the run's state now, and stores it as the
@@ -236,10 +238,12 @@ pub enum Request {
         run: Option<RunId>,
         text: String,
     },
-    /// Starts a run in the repository named `repo` with `text` as its
-    /// first message, and opens it.
+    /// Starts a run in the project `project` with `text` as its first
+    /// message, and opens it: in its repository named `repo`, or its
+    /// first.
     Start {
-        repo: String,
+        project: String,
+        repo: Option<String>,
         text: String,
     },
     /// Puts `text` in the composer.
@@ -373,24 +377,25 @@ impl Handle {
         self.save_settings_in(None, settings);
     }
 
-    /// Saves the plugin's settings everywhere, or as `repo`'s own copy.
+    /// Saves the plugin's settings everywhere, or as `project`'s own
+    /// copy.
     pub fn save_settings_in(
         &self,
-        repo: Option<&str>,
+        project: Option<&str>,
         settings: &impl Serialize,
     ) {
         let value = serde_json::to_value(settings).unwrap_or_default();
         self.request(Request::Settings {
-            repo: repo.map(str::to_owned),
+            project: project.map(str::to_owned),
             value: Some(value),
         });
     }
 
-    /// Drops `repo`'s own copy of the plugin's settings: its runs take
-    /// the value everywhere again.
-    pub fn drop_settings(&self, repo: &str) {
+    /// Drops `project`'s own copy of the plugin's settings: its runs
+    /// take the value everywhere again.
+    pub fn drop_settings(&self, project: &str) {
         self.request(Request::Settings {
-            repo: Some(repo.to_owned()),
+            project: Some(project.to_owned()),
             value: None,
         });
     }
@@ -417,9 +422,25 @@ impl Handle {
         });
     }
 
-    pub fn start(&self, repo: impl Into<String>, text: impl Into<String>) {
+    /// Starts a run in `project`'s first repository.
+    pub fn start(&self, project: impl Into<String>, text: impl Into<String>) {
         self.request(Request::Start {
-            repo: repo.into(),
+            project: project.into(),
+            repo: None,
+            text: text.into(),
+        });
+    }
+
+    /// Starts a run in `project`'s repository named `repo`.
+    pub fn start_in(
+        &self,
+        project: impl Into<String>,
+        repo: impl Into<String>,
+        text: impl Into<String>,
+    ) {
+        self.request(Request::Start {
+            project: project.into(),
+            repo: Some(repo.into()),
             text: text.into(),
         });
     }
@@ -482,7 +503,7 @@ impl Handle {
     }
 }
 
-/// A settings pane's parameter: the repository whose copy it shows.
+/// A settings pane's parameter: the project whose copy it shows, by id.
 pub const SCOPE: &str = "scope";
 
 /// A settings pane's parameter: the plugin's own entry it is of.
@@ -498,9 +519,9 @@ pub struct ViewCx<'a, P: UiPlugin> {
     pub state: Option<&'a P::State>,
     pub data: &'a P::Data,
     pub settings: &'a P::Settings,
-    /// The plugin's data for each repository, by name: see
-    /// [`Self::repo`] and [`Self::repos`].
-    repos: &'a BTreeMap<String, &'a crate::PluginValue>,
+    /// The plugin's data for each project, by id: see
+    /// [`Self::project`] and [`Self::projects`].
+    projects: &'a BTreeMap<String, &'a crate::PluginValue>,
     /// The run drawn, when there is one.
     pub run: Option<&'a RunInfo>,
     /// A page's parameters; empty elsewhere.
@@ -530,7 +551,7 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
         state: Option<&'a P::State>,
         data: &'a P::Data,
         settings: &'a P::Settings,
-        repos: &'a BTreeMap<String, &'a crate::PluginValue>,
+        projects: &'a BTreeMap<String, &'a crate::PluginValue>,
         run: Option<&'a RunInfo>,
         params: &'a BTreeMap<String, String>,
         compact: bool,
@@ -544,7 +565,7 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             state,
             data,
             settings,
-            repos,
+            projects,
             run,
             params,
             compact,
@@ -586,14 +607,14 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
         self
     }
 
-    /// What the plugin `plugin` knows across repositories, as JSON: one
+    /// What the plugin `plugin` knows across projects, as JSON: one
     /// plugin reads another's data without depending on its crate, so
     /// it reads only what it needs and takes none as nothing there.
     pub fn data_of(&self, plugin: &str) -> Option<&'a serde_json::Value> {
         self.others.get(plugin).map(crate::PluginValue::json)
     }
 
-    /// The scope a settings pane shows: a repository's name, or none
+    /// The scope a settings pane shows: a project's id, or none
     /// for everywhere.
     pub fn scope(&self) -> Option<&str> {
         self.params.get(SCOPE).map(String::as_str)
@@ -623,16 +644,20 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             .collect()
     }
 
-    /// The plugin's data for the repository `name`.
-    pub fn repo(&self, name: &str) -> Option<&'a P::RepoData> {
-        self.repos.get(name).map(|value| value.get::<P::RepoData>())
+    /// The plugin's data for the project with the id `id`.
+    pub fn project(&self, id: &str) -> Option<&'a P::ProjectData> {
+        self.projects
+            .get(id)
+            .map(|value| value.get::<P::ProjectData>())
     }
 
-    /// The plugin's data for each repository, by name.
-    pub fn repos(&self) -> impl Iterator<Item = (&'a str, &'a P::RepoData)> {
-        self.repos
+    /// The plugin's data for each project, by id.
+    pub fn projects(
+        &self,
+    ) -> impl Iterator<Item = (&'a str, &'a P::ProjectData)> {
+        self.projects
             .iter()
-            .map(|(name, value)| (name.as_str(), value.get::<P::RepoData>()))
+            .map(|(id, value)| (id.as_str(), value.get::<P::ProjectData>()))
     }
 
     /// The page's parameter `name`, or nothing.

@@ -1,6 +1,6 @@
 -- What an import shows (ADR 0044; heiko-memory's `ui::banner`, `ui::review`
--- and `ui::setup`): the ways into an import, the banner on a repository's
--- notes when the tools know it, the review page of what imports propose,
+-- and `ui::setup`): the ways into an import, the banner on the notes of a
+-- project whose repository the tools know, the review page of what imports propose,
 -- and the Memories step of first-run setup. Each draws from `imports`,
 -- what `import.imports` says.
 --
@@ -59,7 +59,7 @@ function M.import_button(imports)
 	return start(M.IMPORT_SHORT, "secondary")
 end
 
--- A repository menu's entry, when either tool is on this computer.
+-- A project menu's entry, when either tool is on this computer.
 function M.menu(imports)
 	if not M.any_found(imports) then
 		return nil
@@ -389,7 +389,7 @@ local function list(shown, imports)
 	for _, section in ipairs(sections) do
 		local heading = (section.repo or "About you") .. " · " .. #section.rows
 		if section.repo == nil then
-			heading ..= " · saved for every repository"
+			heading ..= " · saved for every project"
 		end
 		local rows = {}
 		for _, pending in ipairs(section.rows) do

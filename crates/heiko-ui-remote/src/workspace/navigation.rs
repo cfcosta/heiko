@@ -53,22 +53,30 @@ impl Workspace {
             }
             self.current = Some(run);
         }
-        // The screen's repository becomes the selected one, open in the
+        // The screen's project becomes the selected one, open in the
         // sidebar so the selection shows.
-        let repo = match (&self.route, self.route.run()) {
-            (route, _) if route.repo().is_some() => {
-                route.repo().map(str::to_owned)
+        let project = match (&self.route, self.route.run()) {
+            (route, _) if route.project().is_some() => {
+                route.project().map(heiko_ui_plugin::ProjectId::from)
             }
             (_, Some(run)) => {
-                self.run(run).map(|run| self.repo_of(run).to_owned())
+                self.run(run).map(|run| self.project_of(run).clone())
             }
             _ => None,
         };
-        if let Some(repo) = repo.filter(|repo| self.catalog.is_listed(repo)) {
-            if self.open_repos.insert(repo.clone()) {
-                self.emit_open_repos(cx);
+        if let Some(project) =
+            project.filter(|id| self.catalog.is_listed_project(id))
+        {
+            if self.open_projects.insert(project.clone()) {
+                self.emit_open_projects(cx);
             }
-            self.repo = Some(repo);
+            if self.project.as_ref() != Some(&project) {
+                self.new_run_repo = None;
+            }
+            self.project = Some(project);
+        }
+        if self.route != Route::Repositories {
+            self.repo_row_menu = None;
         }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = None;
@@ -82,7 +90,7 @@ impl Workspace {
             cx.emit(WorkspaceEvent::Pair(PairRequest::Cancel));
         }
         self.mark_open_seen();
-        self.repo_menu = None;
+        self.project_menu = None;
         // Comparing two branches shows their code; ask for it once.
         if let Route::Compare { main, fork } = &self.route {
             let (main, fork) = (main.clone(), fork.clone());
@@ -114,8 +122,8 @@ impl Workspace {
     }
 
     /// The route a plugin's link opens, its empty parameters filled from
-    /// what is at hand: `run`, else the current run, and the selected
-    /// repository.
+    /// what is at hand: `run`, else the current run, and the open
+    /// project's id.
     pub fn link_route(
         &self,
         link: &heiko_ui_plugin::Link,
@@ -128,7 +136,7 @@ impl Workspace {
             }
             *value = match name.as_str() {
                 "run" => run.or(self.current.as_ref())?.0.to_string(),
-                "repo" => self.selected_repo()?.to_owned(),
+                crate::route::PROJECT_PARAM => self.open_project()?.0,
                 _ => continue,
             };
         }

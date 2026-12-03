@@ -67,7 +67,9 @@ impl Inner {
     /// names it; else nothing.
     /// What `ctx.files` and `ctx.blobs` reach for `active`, with
     /// `uses.files`: its folders, the run's workspace, its package when it
-    /// is one of heiko's own, and its blobs in the run's repository.
+    /// is one of heiko's own, and its blobs in the run's project. A
+    /// `repository` folder is the run's home's, and reached in the
+    /// project's other repositories too.
     pub(super) fn files_of(
         &self,
         active: &Active,
@@ -80,8 +82,26 @@ impl Inner {
         let blobs = self
             .blobs
             .as_ref()
-            .zip(self.run["repo"].as_str())
-            .map(|(root, repo)| crate::files::blobs_dir(root, name, repo));
+            .zip(self.project_id())
+            .map(|(root, project)| {
+                crate::files::blobs_dir(root, name, project)
+            });
+        // The project's repositories: all the host listed of it.
+        let repos = self
+            .project
+            .as_ref()
+            .map_or(&[][..], |project| project.repos.as_slice());
+        let siblings = repos
+            .iter()
+            .map(|repo| repo.dir.clone())
+            .filter(|dir| Some(dir) != self.repository.as_ref())
+            .collect();
+        let listed = self
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.registry.listed())
+            .filter(|listed| !listed.is_empty())
+            .unwrap_or_else(|| repos.to_vec());
         let files = crate::files::Files::new(
             &uses.files,
             self.workspace.clone(),
@@ -91,7 +111,15 @@ impl Inner {
         .with_package(crate::runtime::package_dir(name))
         .with_skills(self.skills.clone())
         .with_home(self.home.clone())
-        .with_repository(self.repository.clone());
+        .with_repository(self.repository.clone())
+        .with_siblings(siblings)
+        .with_repositories(
+            repos
+                .iter()
+                .map(|repo| (repo.name.clone(), repo.dir.clone()))
+                .collect(),
+        )
+        .with_listed(&listed);
         let files = match &self.data {
             Some(data) => files.with_data(data.clone()),
             None => files,
@@ -156,7 +184,11 @@ impl Inner {
                     .dispatch
                     .as_ref()
                     .and_then(|d| d.registry.agents()),
-                repo: self.run["repo"].as_str().map(str::to_owned),
+                place: self.place(),
+                listed: self
+                    .dispatch
+                    .as_ref()
+                    .map(|dispatch| dispatch.registry.clone()),
             })
         };
         match self.files_of(active) {
@@ -165,6 +197,27 @@ impl Inner {
             }
             None => base,
         }
+    }
+
+    /// The id of the run's project: what keys each plugin's store and
+    /// blobs.
+    pub(super) fn project_id(&self) -> Option<&str> {
+        self.run["project"].as_str()
+    }
+
+    /// The run's project as a hook reads it (`env.project`): as the host
+    /// gave it, else under its id with the repositories the run works in.
+    pub(super) fn project_at(&self) -> Option<crate::place::ProjectAt> {
+        self.project
+            .as_ref()
+            .map(crate::place::ProjectAt::from)
+            .or_else(|| crate::place::project_of_run(&self.run))
+    }
+
+    /// Where the run's hooks start chats when they name no other place:
+    /// its project, and its home.
+    pub(super) fn place(&self) -> crate::place::Place {
+        crate::place::Place::of_run(&self.run, self.project_at())
     }
 
     fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {
@@ -180,6 +233,9 @@ impl Inner {
         let name = &active.loaded.declaration.name;
         Context {
             run: info,
+            project: self
+                .project_at()
+                .map_or(Value::Null, |project| project.value()),
             now: now(),
             settings: active.settings.clone(),
             state: Value::Null,
@@ -192,7 +248,7 @@ impl Inner {
         }
     }
 
-    /// `active`'s store in the run's repository, when it uses one.
+    /// `active`'s store in the run's project, when it uses one.
     async fn store_of(
         &self,
         active: &Active,
@@ -201,12 +257,15 @@ impl Inner {
         if !declaration.uses.store {
             return None;
         }
-        let repo = self.run["repo"].as_str()?;
+        let project = self.project_id()?;
         let stores = self.stores.as_ref()?;
-        match stores.of(&declaration.name, repo).await {
+        match stores.of(&declaration.name, project).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
-                eprintln!("{}'s store in {repo}: {error}", declaration.name);
+                eprintln!(
+                    "{}'s store in {project}: {error}",
+                    declaration.name
+                );
                 None
             }
         }
@@ -285,12 +344,7 @@ impl Inner {
             .map_or_else(crate::runtime::plan_models, |dispatch| {
                 dispatch.registry.models_env()
             });
-        let env = json!({
-            "run": context.run,
-            "now": context.now,
-            "settings": context.settings,
-            "models": models,
-        });
+        let env = context.env(models);
         let limit = hook.limit_for(&active.loaded.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(input);
@@ -616,6 +670,7 @@ impl Inner {
             };
             run_base.insert("id".into(), json!(ctx.run.0));
             run_base.insert("decide".into(), json!(self.decide.is_some()));
+            let project = self.project_at().map(|project| project.value());
             let active_ref = self.active.clone();
             let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
@@ -640,12 +695,16 @@ impl Inner {
                     crate::runtime::plan_models,
                     crate::registry::Registry::models_env,
                 );
-                json!({
+                let mut env = json!({
                     "run": Value::Object(run),
                     "now": now(),
                     "settings": settings,
                     "models": models,
-                })
+                });
+                if let Some(project) = &project {
+                    env["project"] = project.clone();
+                }
+                env
             });
         }
         mailbox

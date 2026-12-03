@@ -461,8 +461,12 @@ fn files_are_read_from_their_places() {
         "mcpServers": {"a": {"command": "settings"}}
     }))
     .unwrap();
-    let sources =
-        Sources::load(Some(user.path()), &settings, Some(repo.path()));
+    let sources = Sources::load(
+        Some(user.path()),
+        &settings,
+        Some("project"),
+        &[repo.path()],
+    );
     assert!(sources.errors.is_empty(), "{:?}", sources.errors);
     assert_eq!(sources.servers.len(), 1);
     assert_eq!(sources.servers[0].0, Origin::Settings);
@@ -470,8 +474,255 @@ fn files_are_read_from_their_places() {
     assert_eq!(sources.pending[0].server.name, "b");
 
     let empty = tempfile::tempdir().unwrap();
-    let sources = Sources::load(Some(empty.path()), &Settings::default(), None);
+    let sources =
+        Sources::load(Some(empty.path()), &Settings::default(), None, &[]);
     assert!(sources.servers.is_empty() && sources.errors.is_empty());
+}
+
+/// The files of a project's repositories: one to three, each naming
+/// some of five servers, none of which clash.
+#[hegel::composite]
+fn repo_files(tc: &TestCase) -> Vec<McpConfig> {
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    (0..count)
+        .map(|_| {
+            let names: Vec<&str> = tc.draw(
+                gs::vecs(gs::sampled_from(vec!["a", "b", "c", "d", "e"]))
+                    .max_size(4)
+                    .unique(true),
+            );
+            McpConfig {
+                servers: names
+                    .into_iter()
+                    .map(|name| tc.draw_silent(server(name.to_owned())))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The servers `repos` name, each as the last repository to name it
+/// writes it, with that repository's place.
+fn union(repos: &[McpConfig]) -> BTreeMap<String, (usize, ServerConfig)> {
+    let mut all = BTreeMap::new();
+    for (at, repo) in repos.iter().enumerate() {
+        for server in &repo.servers {
+            all.insert(server.name.clone(), (at, server.clone()));
+        }
+    }
+    all
+}
+
+fn merged_in(
+    settings: &Settings,
+    project: &str,
+    repos: &[McpConfig],
+) -> Sources {
+    let repos: Vec<Option<&McpConfig>> = repos.iter().map(Some).collect();
+    Sources::merge(None, settings, Some(project), &repos)
+}
+
+/// A project's servers are the union of its repositories' files: every
+/// server any file names, once, as the last repository to name it
+/// writes it, known to come from that repository; waiting until
+/// approved, and all running once the project trusts them.
+#[hegel::test(test_cases = 300)]
+fn a_projects_servers_are_the_union_of_its_repositories_files(tc: TestCase) {
+    let repos = tc.draw(repo_files().print_as_debug());
+    let expected = union(&repos);
+    let mut sources = merged_in(&Settings::default(), "p", &repos);
+    assert!(sources.errors.is_empty(), "{:?}", sources.errors);
+    assert!(sources.servers.is_empty());
+    let waiting: BTreeMap<String, ServerConfig> = sources
+        .pending
+        .iter()
+        .map(|pending| (pending.server.name.clone(), pending.server.clone()))
+        .collect();
+    assert_eq!(sources.pending.len(), waiting.len());
+    let entries: BTreeMap<String, ServerConfig> = expected
+        .iter()
+        .map(|(name, (_, server))| (name.clone(), server.clone()))
+        .collect();
+    assert_eq!(waiting, entries);
+    let places: BTreeMap<String, usize> = expected
+        .iter()
+        .map(|(name, (at, _))| (name.clone(), *at))
+        .collect();
+    assert_eq!(sources.defined_in, places);
+
+    sources.trust_repo();
+    let running: BTreeMap<String, ServerConfig> = sources
+        .servers
+        .iter()
+        .map(|(origin, server)| {
+            assert_eq!(*origin, Origin::Repo);
+            (server.name.clone(), server.clone())
+        })
+        .collect();
+    assert_eq!(running, entries);
+}
+
+/// What one project was told is never seen in another: an approval
+/// given in project A leaves the same entry waiting in project B, and a
+/// server turned off in A is on in B, even when both projects hold the
+/// very same files.
+#[hegel::test(test_cases = 300)]
+fn one_projects_approvals_and_switches_are_not_anothers(tc: TestCase) {
+    let repos = tc.draw(repo_files().print_as_debug());
+    let all = union(&repos);
+    let names: Vec<String> = all.keys().cloned().collect();
+    let approved: Vec<String> = tc.draw(
+        gs::vecs(gs::sampled_from(vec!["a", "b", "c", "d", "e"]))
+            .max_size(5)
+            .unique(true)
+            .map(|names| names.into_iter().map(str::to_owned).collect()),
+    );
+    let off: Vec<String> = tc.draw(
+        gs::vecs(gs::sampled_from(vec!["a", "b", "c", "d", "e"]))
+            .max_size(5)
+            .unique(true)
+            .map(|names| names.into_iter().map(str::to_owned).collect()),
+    );
+    let mut settings = Settings::default();
+    for name in approved.iter().filter(|name| all.contains_key(*name)) {
+        settings.approve("a", &all[name].1.approval_hash());
+    }
+    for name in &off {
+        settings.disabled.set(Some("a"), name, true);
+    }
+
+    // In A: what was approved runs, and what was turned off is off.
+    let mut mine = merged_in(&settings, "a", &repos);
+    mine.disable(&settings, Some("a"));
+    let running: Vec<&str> = mine
+        .servers
+        .iter()
+        .map(|(_, server)| server.name.as_str())
+        .collect();
+    let mut expected: Vec<&str> = names
+        .iter()
+        .filter(|name| approved.contains(name))
+        .map(String::as_str)
+        .collect();
+    expected.sort_unstable();
+    let mut sorted = running.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, expected);
+    for (_, server) in &mine.servers {
+        let entry_on = all[&server.name].1.enabled;
+        assert_eq!(server.enabled, entry_on && !off.contains(&server.name));
+    }
+
+    // In B, with the same files: nothing is approved, and once B trusts
+    // them all, nothing A turned off is off.
+    let mut theirs = merged_in(&settings, "b", &repos);
+    assert!(theirs.servers.is_empty());
+    assert_eq!(theirs.pending.len(), names.len());
+    theirs.trust_repo();
+    theirs.disable(&settings, Some("b"));
+    for (_, server) in &theirs.servers {
+        assert_eq!(server.enabled, all[&server.name].1.enabled);
+    }
+    assert!(
+        !theirs
+            .off
+            .values()
+            .any(|off| *off == heiko_mcp::config::Off::Project)
+    );
+}
+
+fn stdio_file(servers: &[(&str, &str)]) -> McpConfig {
+    let entries: serde_json::Map<String, Value> = servers
+        .iter()
+        .map(|(name, command)| {
+            ((*name).to_owned(), json!({ "command": command }))
+        })
+        .collect();
+    let (config, errors) =
+        McpConfig::from_value(&json!({ "mcpServers": entries }));
+    assert!(errors.is_empty(), "{errors:?}");
+    config
+}
+
+/// Two repositories of one project, each with a file: the project has
+/// the servers of both, the later repository's entry for a name both
+/// have, each known by the repository it runs in.
+#[test]
+fn two_repositories_files_make_one_projects_servers() {
+    let app = stdio_file(&[("db", "app-db"), ("lint", "app-lint")]);
+    let site = stdio_file(&[("db", "site-db"), ("docs", "site-docs")]);
+    let mut sources =
+        merged_in(&Settings::default(), "p", &[app.clone(), site.clone()]);
+    sources.trust_repo();
+    let commands: Vec<(String, String)> = sources
+        .servers
+        .iter()
+        .map(|(_, server)| match &server.transport {
+            Transport::Stdio(stdio) => {
+                (server.name.clone(), stdio.command.clone())
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("db".to_owned(), "site-db".to_owned()),
+            ("lint".to_owned(), "app-lint".to_owned()),
+            ("docs".to_owned(), "site-docs".to_owned()),
+        ]
+    );
+    assert_eq!(
+        sources.defined_in,
+        BTreeMap::from([
+            ("db".to_owned(), 1),
+            ("lint".to_owned(), 0),
+            ("docs".to_owned(), 1),
+        ])
+    );
+}
+
+/// The same entry in two projects: approving it in one leaves it
+/// waiting in the other.
+#[test]
+fn an_approval_holds_in_its_project_alone() {
+    let file = stdio_file(&[("db", "db")]);
+    let hash = file.servers[0].approval_hash();
+    let mut settings = Settings::default();
+    settings.approve("a", &hash);
+    assert_eq!(
+        serde_json::to_value(&settings).unwrap(),
+        json!({ "approvedServers": { "a": [hash] } })
+    );
+
+    let mine = merged_in(&settings, "a", std::slice::from_ref(&file));
+    assert_eq!(mine.servers.len(), 1);
+    assert!(mine.pending.is_empty());
+    let theirs = merged_in(&settings, "b", std::slice::from_ref(&file));
+    assert!(theirs.servers.is_empty());
+    assert_eq!(theirs.pending[0].hash, hash);
+    // The user's servers alone have no repository's.
+    let none = Sources::merge(None, &settings, None, &[]);
+    assert!(none.servers.is_empty() && none.pending.is_empty());
+}
+
+/// A server turned off for one project is on in another, and the
+/// switch is saved under the project's id.
+#[test]
+fn a_server_turned_off_in_a_project_is_on_in_another() {
+    let settings: Settings = serde_json::from_value(json!({
+        "mcpServers": { "db": { "command": "db" } },
+        "disabledServers": { "projects": { "a": ["db"] } }
+    }))
+    .unwrap();
+    let off_in = |project| {
+        let mut sources = Sources::merge(None, &settings, project, &[]);
+        sources.disable(&settings, project);
+        sources.off.get("db").copied()
+    };
+    assert_eq!(off_in(Some("a")), Some(heiko_mcp::config::Off::Project));
+    assert_eq!(off_in(Some("b")), None);
+    assert_eq!(off_in(None), None);
 }
 
 /// The ways an `oauth` block goes wrong, each with words only its own

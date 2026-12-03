@@ -1,4 +1,4 @@
 name = "heiko-issues"
 version = "0.1.0"
-description = "Persistent project issues a repository keeps across chats, like beads."
+description = "Persistent issues a project keeps across chats, like beads."
 entry = "src/plugin.luau"

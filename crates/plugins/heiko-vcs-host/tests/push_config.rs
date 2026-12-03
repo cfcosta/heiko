@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io as block_on, git::git};
 use heiko_ui_plugin::vcs::Remote;
-use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, Vcs, VcsError};
+use heiko_vcs_host::{Identity, JjEnv, CheckoutRepo, Vcs, VcsError};
 
 const PERSON: &str = "person@example.com";
 const OTHER: &str = "other@example.com";
@@ -34,13 +34,13 @@ const OTHER: &str = "other@example.com";
 const SIGNATURE: &str = "JJ-TEST-SIGNATURE";
 
 /// A person with a jj config, a bare repository standing for GitHub
-/// whose `main` has one commit, and a project cloned from it.
+/// whose `main` has one commit, and a checkout cloned from it.
 struct Origin {
     _home: tempfile::TempDir,
     root: PathBuf,
     bare: PathBuf,
     url: String,
-    project: ProjectRepo,
+    checkout: CheckoutRepo,
 }
 
 impl Origin {
@@ -72,14 +72,14 @@ impl Origin {
         git(&work, &["push", "--quiet", "origin", "HEAD:main"]);
         let url = format!("file://{}", bare.display());
         let identity = Self::identity_in(&root, PERSON);
-        let project =
-            ProjectRepo::clone(&url, None, root.join("p"), identity).unwrap();
+        let checkout =
+            CheckoutRepo::clone(&url, None, root.join("p"), identity).unwrap();
         Self {
             _home: home,
             root,
             bare,
             url,
-            project,
+            checkout,
         }
     }
 
@@ -209,12 +209,12 @@ fn a_trunk_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
     authors(&mut commits);
     let sign = tc.draw(gs::booleans());
     let origin = Origin::new(&format!("{PRIVATE}git.sign-on-push = {sign}\n"));
-    let main = origin.project.main_dir().to_owned();
-    let trunk = origin.project.trunk_name().unwrap();
+    let main = origin.checkout.main_dir().to_owned();
+    let trunk = origin.checkout.trunk_name().unwrap();
     let before = origin.origin_ref("main");
     let ids = commit_all(&origin, &main, &trunk, "m", &commits);
-    let local = origin.project.trunk().unwrap();
-    let result = origin.project.push_trunk(origin.remote());
+    let local = origin.checkout.trunk().unwrap();
+    let result = origin.checkout.push_trunk(origin.remote());
     match commits.iter().rposition(|made| made.private) {
         Some(newest) => {
             let error = result.unwrap_err();
@@ -227,7 +227,7 @@ fn a_trunk_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
             assert!(text.contains(&ids[newest][..12]), "{text}");
             assert_eq!(origin.origin_ref("main"), before, "nothing sent");
             assert_eq!(
-                origin.project.trunk().unwrap(),
+                origin.checkout.trunk().unwrap(),
                 local,
                 "nothing signed"
             );
@@ -245,7 +245,7 @@ fn a_trunk_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
             let before = before.clone().unwrap();
             assert_eq!(origin.arrived(&format!("{before}..main")), expected);
             assert_eq!(origin.origin_ref("main"), Some(pushed.to.clone()));
-            assert_eq!(origin.project.trunk().unwrap(), pushed.to);
+            assert_eq!(origin.checkout.trunk().unwrap(), pushed.to);
             if !sign {
                 assert_eq!(pushed.to, local, "nothing rewritten");
             }
@@ -271,12 +271,12 @@ fn a_branch_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
     );
     let sign = tc.draw(gs::booleans());
     let origin = Origin::new(&format!("{PRIVATE}git.sign-on-push = {sign}\n"));
-    let trunk = origin.project.trunk().unwrap();
-    let chat = origin.project.add_workspace("chat", &trunk).unwrap();
+    let trunk = origin.checkout.trunk().unwrap();
+    let chat = origin.checkout.add_workspace("chat", &trunk).unwrap();
     let dir = chat.root().to_owned();
     let ids = commit_all(&origin, &dir, "heiko/chat", "c", &first);
-    let onto = origin.project.upstream().unwrap().unwrap();
-    let replayed = origin.project.replay(&ids, &onto);
+    let onto = origin.checkout.upstream().unwrap().unwrap();
+    let replayed = origin.checkout.replay(&ids, &onto);
     let branch = "refs/heads/heiko/chat";
     if let Some(newest) = first.iter().rposition(|made| made.private) {
         let error = replayed.unwrap_err();
@@ -290,7 +290,7 @@ fn a_branch_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
     }
     let copies = replayed.unwrap();
     let head = origin
-        .project
+        .checkout
         .push_branch(
             origin.remote(),
             "heiko/chat",
@@ -322,9 +322,9 @@ fn a_branch_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
     // The chat's `@` now was made by the person (see `commit_all`).
     authors(&mut later);
     let more = commit_all(&origin, &dir, "heiko/chat", "d", &later);
-    let copies = origin.project.replay(&more, &head).unwrap();
+    let copies = origin.checkout.replay(&more, &head).unwrap();
     let new_head = origin
-        .project
+        .checkout
         .push_branch(
             origin.remote(),
             "heiko/chat",
@@ -369,8 +369,8 @@ fn a_push_runs_the_configured_git() {
     };
     let origin =
         Origin::new(&format!("git.executable-path = {}\n", quoted(&wrapper)));
-    let main = origin.project.main_dir().to_owned();
-    let trunk = origin.project.trunk_name().unwrap();
+    let main = origin.checkout.main_dir().to_owned();
+    let trunk = origin.checkout.trunk_name().unwrap();
     commit_all(
         &origin,
         &main,
@@ -381,7 +381,7 @@ fn a_push_runs_the_configured_git() {
             private: false,
         }],
     );
-    let pushed = origin.project.push_trunk(origin.remote()).unwrap();
+    let pushed = origin.checkout.push_trunk(origin.remote()).unwrap();
     assert_eq!(origin.origin_ref("main"), Some(pushed.to));
     let ran = std::fs::read_to_string(&log).unwrap();
     assert!(ran.lines().any(|line| line == "push"), "{ran}");
@@ -389,8 +389,8 @@ fn a_push_runs_the_configured_git() {
     let missing = probe.path().join("no-git");
     let origin =
         Origin::new(&format!("git.executable-path = {}\n", quoted(&missing)));
-    let main = origin.project.main_dir().to_owned();
-    let trunk = origin.project.trunk_name().unwrap();
+    let main = origin.checkout.main_dir().to_owned();
+    let trunk = origin.checkout.trunk_name().unwrap();
     commit_all(
         &origin,
         &main,
@@ -401,7 +401,7 @@ fn a_push_runs_the_configured_git() {
             private: false,
         }],
     );
-    let error = origin.project.push_trunk(origin.remote()).unwrap_err();
+    let error = origin.checkout.push_trunk(origin.remote()).unwrap_err();
     assert!(error.to_string().contains("no-git"), "{error}");
 }
 
@@ -468,8 +468,8 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
     let on: Option<usize> =
         tc.draw(gs::optional(gs::integers().max_value(count - 1)));
     let origin = Origin::new("");
-    let main = origin.project.main_dir().to_owned();
-    let trunk = origin.project.trunk_name().unwrap();
+    let main = origin.checkout.main_dir().to_owned();
+    let trunk = origin.checkout.trunk_name().unwrap();
     let before = origin.origin_ref("main").unwrap();
     let commits = vec![
         Made {
@@ -487,13 +487,13 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
         "git.private-commits = 'at_operation({operation}, ::{aside})'\n"
     ));
     std::fs::write(&config, text).unwrap();
-    // The config is read when a project opens.
-    let project = ProjectRepo::open(
-        origin.project.root(),
+    // The config is read when a checkout opens.
+    let checkout = CheckoutRepo::open(
+        origin.checkout.root(),
         Origin::identity_in(&origin.root, PERSON),
     )
     .unwrap();
-    let result = project.push_trunk(origin.remote());
+    let result = checkout.push_trunk(origin.remote());
     match on {
         Some(k) => {
             let error = result.unwrap_err();

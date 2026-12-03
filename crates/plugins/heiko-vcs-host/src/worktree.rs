@@ -1,4 +1,4 @@
-//! Run workspaces as Git worktrees of the project's Git store (ADR
+//! Run workspaces as Git worktrees of the checkout's Git store (ADR
 //! 0043, decision 11), so `git`, nix flakes and build scripts that ask
 //! Git work in a run's directory.
 //!

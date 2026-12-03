@@ -92,7 +92,7 @@ pub struct Uses {
     /// run's own when it names none.
     #[serde(default)]
     pub model: Option<String>,
-    /// A store of its own in each repository (`ctx.store`).
+    /// A store of its own in each project (`ctx.store`).
     #[serde(default)]
     pub store: bool,
     /// The run's conversation, read whole (`ctx.transcript()`).
@@ -103,7 +103,7 @@ pub struct Uses {
     #[serde(default)]
     pub archive: bool,
     /// Its jobs wake chats (`ctx.chats.wake`), and reach its store in
-    /// every repository (ADR 0050, gap D).
+    /// every project (ADR 0050, gap D).
     #[serde(default)]
     pub chats: bool,
     /// Reaches autonomous-agent runtime control (`cmd.agents.*`, ADR 0071).
@@ -337,10 +337,10 @@ pub struct Hooks {
     /// batching, and hop rules, for `heiko.agent-policy`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_policy: bool,
-    /// `repo_data`: what it keeps of a repository, for its sidebar entry
+    /// `project_data`: what it keeps of a project, for its sidebar entry
     /// and pages there.
     #[serde(default)]
-    pub repo_data: bool,
+    pub project_data: bool,
     /// `recover`: what it lets go of for runs heiko found cut off as it
     /// started.
     #[serde(default)]
@@ -462,10 +462,10 @@ pub struct CommandPopover {
     pub no_decide: Value,
 }
 
-/// Its entry under each repository in the sidebar, which opens one of
-/// its pages for that repository.
+/// Its entry under each project in the sidebar, which opens one of
+/// its pages for that project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepoNav {
+pub struct ProjectNav {
     pub label: String,
     /// The page it opens, one of `pages`.
     pub page: String,
@@ -473,11 +473,11 @@ pub struct RepoNav {
     pub icon: String,
 }
 
-/// What each Luau plugin's `repo_data` gave of one repository, by plugin:
+/// What each Luau plugin's `project_data` gave of one project, by plugin:
 /// what its sidebar entry and pages there read.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct RepoValues(pub BTreeMap<String, Value>);
+pub struct ProjectValues(pub BTreeMap<String, Value>);
 
 /// One of its jobs: work it does by itself, every `every` seconds, while
 /// heiko runs.
@@ -592,12 +592,12 @@ pub struct Declaration {
     /// Its jobs.
     #[serde(default)]
     pub jobs: Vec<JobSpec>,
-    /// Its pages of a repository, by name (`pages`).
+    /// Its pages of a project, by name (`pages`).
     #[serde(default)]
     pub pages: Vec<String>,
-    /// Its entry under each repository in the sidebar.
+    /// Its entry under each project in the sidebar.
     #[serde(default)]
-    pub repo_nav: Option<RepoNav>,
+    pub project_nav: Option<ProjectNav>,
     /// What the effort picker's Auto says, with a decider key saved and
     /// without (`picker_auto`).
     #[serde(default)]
@@ -610,16 +610,16 @@ pub struct Declaration {
     /// each run as the action `/name` (ADR 0050, gap K).
     #[serde(default)]
     pub listed_commands: bool,
-    /// Its entry in each repository's menu, opening one of its pages of
-    /// that repository (`repo_menu`, ADR 0050, gap L).
+    /// Its entry in each project's menu, opening one of its pages of
+    /// that project (`project_menu`, ADR 0050, gap L).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo_menu: Option<RepoNav>,
+    pub project_menu: Option<ProjectNav>,
     /// The inputs its pages read as typed (`drafts`): each page is drawn
     /// again as what one holds changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
     /// The keys it binds, as gpui spells them (e.g. `ctrl-2`, `alt-g`),
-    /// each to one of its pages of the repository the person is in
+    /// each to one of its pages of the project the person is in
     /// (`keys`, ADR 0068).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
@@ -807,6 +807,21 @@ pub struct Overview {
     pub plugins: Vec<Entry>,
     /// Why the repository could not be read, if it could not.
     pub error: Option<String>,
+    /// The projects the host lists, as a page names them: a project's
+    /// name is not in its id.
+    #[serde(default)]
+    pub projects: Vec<ProjectName>,
+    /// The project the plugins repository is, once the host lists it:
+    /// its id is given, never made from its name.
+    #[serde(default)]
+    pub own_project: Option<String>,
+}
+
+/// A project the host lists: its id, and what the switcher calls it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectName {
+    pub id: String,
+    pub name: String,
 }
 
 impl Overview {
@@ -860,8 +875,9 @@ pub enum Act {
         name: String,
         value: String,
     },
-    /// Draws `plugin`'s page `page` of `params`: of the repository `repo`
-    /// among them, or of the app without one (ADR 0050, gap L);
+    /// Draws `plugin`'s page `page` of `params`: of the project whose
+    /// id `project` is among them, or of the app without one (ADR 0050,
+    /// gap L);
     /// the answer is a fetched tree.
     Page {
         plugin: String,
@@ -879,11 +895,11 @@ pub enum Act {
     /// L); the answer is a fetched tree, the step's body.
     Setup { plugin: String, picked: Vec<Value> },
     /// Carries out `plugin`'s `actions[action]` with `args` from one of
-    /// its pages of the repository `repo`: no run's state, its store
-    /// there.
-    RepoAction {
+    /// its pages of the project with the id `project`: no run's state,
+    /// its store there.
+    ProjectAction {
         plugin: String,
-        repo: String,
+        project: String,
         action: String,
         args: Value,
     },
@@ -894,12 +910,12 @@ pub enum Act {
         action: String,
         args: Value,
     },
-    /// The bytes of `plugin`'s blob `blob` in the repository `repo`, for
-    /// a `ui.image` the interface draws: `{ data }` in base64, or
-    /// `{ error }`.
+    /// The bytes of `plugin`'s blob `blob` in the project with the id
+    /// `project`, for a `ui.image` the interface draws: `{ data }` in
+    /// base64, or `{ error }`.
     Blob {
         plugin: String,
-        repo: String,
+        project: String,
         blob: Value,
     },
     /// The person's answer to what the call `call` of `run` asked them
@@ -919,9 +935,13 @@ pub enum Act {
         action: String,
         args: Value,
         run: String,
-        /// The repository the run works in, for the plugin's store.
+        /// The project the run belongs to, by id, for the plugin's
+        /// store.
         #[serde(default)]
-        repo: Option<String>,
+        project: Option<String>,
+        /// The repositories the run works in, by id, its home first.
+        #[serde(default)]
+        repos: Vec<String>,
         state: Value,
         settings: Option<Value>,
         /// Whether the run is going on, as the interface sees it.
@@ -1170,7 +1190,7 @@ pub struct SettingsPage {
 }
 
 /// What the person set for each Luau plugin, by plugin: heiko-luau-plugins'
-/// own settings, kept everywhere or as a repository's copy (ADR 0029).
+/// own settings, kept everywhere or as a project's copy (ADR 0029).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct LuauSettings {
     #[serde(default)]
@@ -1331,11 +1351,11 @@ mod tests {
             commands: Vec::new(),
             jobs: Vec::new(),
             pages: Vec::new(),
-            repo_nav: None,
+            project_nav: None,
             picker_auto: None,
             continues: None,
             listed_commands: false,
-            repo_menu: None,
+            project_menu: None,
             drafts: Vec::new(),
             keys: BTreeMap::new(),
             accent: None,
@@ -1376,7 +1396,7 @@ mod tests {
             notify: true,
             pr_draft: true,
             agent_policy: true,
-            repo_data: true,
+            project_data: true,
             recover: true,
             run_end: true,
             view: true,

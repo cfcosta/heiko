@@ -5,6 +5,10 @@ use heiko_agent::tool::RunId;
 
 use crate::{pairing::PairStep, setup::SetupStep};
 
+/// The parameter a plugin's page of a project carries: the project's
+/// id.
+pub const PROJECT_PARAM: &str = "project";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     /// Home. On a desktop, a new run's composer beside what happened
@@ -31,9 +35,9 @@ pub enum Route {
     PullRequest(RunId),
     /// Model settings: defaults, what the picker shows, what to ask about.
     Models,
-    /// A repository's page: its runs, with tabs for what plugins keep
-    /// for it.
-    Repo(String),
+    /// The open project's repositories: each one's branch, the runs
+    /// working in it, and what is not pushed.
+    Repositories,
     /// A plugin's page (ADR 0017).
     Plugin {
         plugin: String,
@@ -87,13 +91,13 @@ impl Route {
         }
     }
 
-    /// The repository a screen is about, if it names one.
-    pub fn repo(&self) -> Option<&str> {
+    /// The project a screen is about, by id, if it names one: a
+    /// plugin's page of a project.
+    pub fn project(&self) -> Option<&str> {
         match self {
             Self::Plugin { params, .. } => {
-                params.get("repo").map(String::as_str)
+                params.get(PROJECT_PARAM).map(String::as_str)
             }
-            Self::Repo(repo) => Some(repo),
             _ => None,
         }
     }
@@ -122,7 +126,7 @@ impl Route {
             Self::Pair(step) => step.title(),
             Self::PullRequest(_) => "Pull request",
             Self::Models => "Models",
-            Self::Repo(_) => "Repository",
+            Self::Repositories => "Repositories",
             // The page names itself; see `Workspace::route_title`.
             Self::Plugin { .. } => "",
         }
@@ -155,13 +159,13 @@ mod tests {
 
     use super::*;
 
-    /// Every screen knows its run, its repository, its tab, and whether
+    /// Every screen knows its run, its project, its tab, and whether
     /// it is top-level or focused: the table lists each kind of screen.
     /// A pull request is focused on a phone alone. Each tab leads to a
     /// top-level screen under itself.
     #[test]
-    fn every_screen_knows_its_run_repository_and_tab() {
-        // (screen, run, repository, tab, top-level, focused on a phone)
+    fn every_screen_knows_its_run_project_and_tab() {
+        // (screen, run, project, tab, top-level, focused on a phone)
         type Row<'a> =
             (Route, Option<&'a RunId>, Option<&'a str>, Tab, bool, bool);
         let (main, fork) = (RunId(Arc::from("main")), RunId(Arc::from("fork")));
@@ -231,15 +235,15 @@ mod tests {
             ),
             (Route::Models, None, None, Tab::Models, true, false),
             (
-                Route::Repo("docbert".into()),
+                Route::Repositories,
                 None,
-                Some("docbert"),
+                None,
                 Tab::Runs,
                 false,
                 false,
             ),
             (
-                plugin(&[("repo", "docbert")]),
+                plugin(&[("project", "docbert")]),
                 None,
                 Some("docbert"),
                 Tab::Runs,
@@ -255,16 +259,16 @@ mod tests {
                 false,
             ),
         ];
-        for (route, run, repo, tab, top, focused) in &table {
+        for (route, run, project, tab, top, focused) in &table {
             assert_eq!(
                 (
                     route.run(),
-                    route.repo(),
+                    route.project(),
                     route.tab(),
                     route.is_top_level(),
                     route.is_focused(true)
                 ),
-                (*run, *repo, *tab, *top, *focused),
+                (*run, *project, *tab, *top, *focused),
                 "{route:?}"
             );
             // A desktop keeps the sidebar beside a pull request.

@@ -104,7 +104,7 @@ struct Shared {
     model: Option<heiko_ui_plugin::Model>,
     /// The host's decider, for `decide` in hooks outside any run (ADR 0067).
     decide: Option<Arc<dyn heiko_decide::Decider>>,
-    /// Each plugin's store in each repository.
+    /// Each plugin's store in each project.
     stores: Arc<crate::store::Stores>,
     /// Where each plugin's blobs are kept (`ctx.blobs`).
     blobs: PathBuf,
@@ -118,7 +118,8 @@ struct Shared {
     /// a tempdir in tests so plugins never write into `~/.local/share/heiko`.
     data: Option<PathBuf>,
     /// Known repository directories (`uses.files`' `repository`, ADR 0050
-    /// gap L) and the repositories heiko currently lists, updated together.
+    /// gap L), the repositories heiko currently lists and the projects
+    /// they are in (ADR 0075), updated together.
     repos: RwLock<RepoSnapshot>,
     /// What runs' tools ask the person to allow, waiting for an answer.
     allows: crate::chats::Allows,
@@ -132,14 +133,19 @@ struct Shared {
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
     /// Monotonic counter bumped whenever any plugin's SQLite store commits a
-    /// write or plugin state changes, invalidating cached `repo_data` views.
-    repo_data_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// write or plugin state changes, invalidating cached `project_data` views.
+    project_data_gen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[derive(Default)]
 struct RepoSnapshot {
+    /// heiko's directory for each repository it was told of, by name.
     known: Vec<(String, PathBuf)>,
+    /// The repositories heiko lists, of every project.
     listed: Vec<heiko_ui_plugin::RepoCtx>,
+    /// The projects it was told of, each with its repositories: what a
+    /// project's id is resolved to.
+    projects: Vec<heiko_ui_plugin::ProjectCtx>,
 }
 
 /// A weak handle to a [`Registry`] for background tasks that should stop
@@ -219,17 +225,17 @@ struct State {
         std::time::Instant,
         BTreeMap<String, heiko_luau_plugins::AppView>,
     )>,
-    /// Cached `repo_data` per repository, keyed by store-write generation,
+    /// Cached `project_data` per project id, keyed by store-write generation,
     /// timestamp (`APP_EVERY` TTL for external file changes), and effective
     /// Luau settings so catalog rebuilds unrelated to plugin stores avoid
     /// re-running Luau VMs.
-    repo_data: BTreeMap<
+    project_data: BTreeMap<
         String,
         (
             u64,
             std::time::Instant,
             heiko_luau_plugins::LuauSettings,
-            heiko_luau_plugins::RepoValues,
+            heiko_luau_plugins::ProjectValues,
         ),
     >,
 }
@@ -238,15 +244,17 @@ struct State {
 const APP_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// One of a plugin's actions to carry out ([`Registry::action`]): on the
-/// `state` the plugin has in `run`, which works in `repo`, under the
-/// person's `settings` for it.
+/// `state` the plugin has in `run`, which belongs to the project with
+/// the id `project` and works in its repositories with the ids `repos`
+/// (its home first), under the person's `settings` for it.
 #[derive(Clone)]
 pub struct ActionCall<'a> {
     pub plugin: &'a str,
     pub action: &'a str,
     pub args: &'a serde_json::Value,
     pub run: &'a str,
-    pub repo: Option<&'a str>,
+    pub project: Option<&'a str>,
+    pub repos: &'a [String],
     pub state: &'a serde_json::Value,
     pub settings: Option<&'a serde_json::Value>,
     /// What it asks of the chats goes to.
@@ -310,11 +318,11 @@ impl PluginHost for Registry {
         };
         // What draws from a store draws again once a hook wrote it.
         let changer = cx.refresher();
-        let repo_data_gen = registry.0.repo_data_gen.clone();
+        let project_data_gen = registry.0.project_data_gen.clone();
         let registry = registry.with_stores(Arc::new(
             crate::store::Stores::at(cx.plugin_dir(crate::NAME).join("stores"))
                 .with_changed(Arc::new(move || {
-                    repo_data_gen
+                    project_data_gen
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     changer();
                 })),
@@ -353,8 +361,8 @@ impl Registry {
         refresh: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let disabled_path = allowed.with_file_name("disabled.json");
-        let repo_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let bump = repo_data_gen.clone();
+        let project_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let bump = project_data_gen.clone();
         Self(Arc::new(Shared {
             root,
             vcs: std::sync::OnceLock::new(),
@@ -388,7 +396,7 @@ impl Registry {
             chats: None,
             agents: std::sync::OnceLock::new(),
             background: BackgroundTasks::default(),
-            repo_data_gen,
+            project_data_gen,
         }))
     }
 
@@ -439,43 +447,121 @@ impl Registry {
         }
     }
 
-    /// Takes heiko's directory for each of `repos`, by name: what hooks
-    /// outside a run reach of them (`ctx.files.repository`), and a repo's
-    /// hooks as its `repository`.
-    pub fn knows_repositories(&self, repos: &[heiko_ui_plugin::RepoCtx]) {
-        Self::record_known_repositories(
-            &mut self.0.repos.write().expect("not poisoned").known,
-            repos,
-        );
+    /// Takes `project` as it is now, with its repositories and heiko's
+    /// directory for each: what a hook of the project reads as
+    /// `env.project` and `env.run.repos`, and reaches as its `repository`
+    /// folders. A run's host and a project's `project_data` tell it of
+    /// theirs before the host lists them all.
+    pub fn knows_project(&self, project: &heiko_ui_plugin::ProjectCtx) {
+        let mut snapshot = self.0.repos.write().expect("not poisoned");
+        Self::record_known_repositories(&mut snapshot.known, &project.repos);
+        match snapshot
+            .projects
+            .iter_mut()
+            .find(|known| known.id == project.id)
+        {
+            Some(known) => *known = project.clone(),
+            None => snapshot.projects.push(project.clone()),
+        }
     }
 
-    /// Takes `repos` as the repositories heiko lists, which
-    /// `ctx.files.repositories` gives, and heiko's directory for each.
-    pub fn lists_repositories(&self, repos: &[heiko_ui_plugin::RepoCtx]) {
+    /// Takes `projects` as the projects heiko lists, each with its
+    /// repositories: what a project's id is resolved to, what
+    /// `ctx.files.repositories` gives (every repository, with its
+    /// project's id), and heiko's directory for each.
+    pub fn lists_projects(&self, projects: &[heiko_ui_plugin::ProjectCtx]) {
         let mut snapshot = self.0.repos.write().expect("not poisoned");
-        Self::record_known_repositories(&mut snapshot.known, repos);
-        snapshot.listed = repos.to_vec();
+        let listed: Vec<heiko_ui_plugin::RepoCtx> = projects
+            .iter()
+            .flat_map(|project| project.repos.iter().cloned())
+            .collect();
+        Self::record_known_repositories(&mut snapshot.known, &listed);
+        snapshot.listed = listed;
+        snapshot.projects = projects.to_vec();
+    }
+
+    /// The project with the id `id`, as the registry was last told of it.
+    pub fn project_ctx(
+        &self,
+        id: &str,
+    ) -> Option<heiko_ui_plugin::ProjectCtx> {
+        self.0
+            .repos
+            .read()
+            .expect("not poisoned")
+            .projects
+            .iter()
+            .find(|project| project.id.0 == id)
+            .cloned()
+    }
+
+    /// The project with the id `id` as a hook reads it: as the registry
+    /// was told of it, else under its id with no repositories.
+    pub(crate) fn project_at(&self, id: &str) -> crate::place::ProjectAt {
+        self.project_ctx(id).map_or_else(
+            || crate::place::ProjectAt::unlisted(id),
+            |project| crate::place::ProjectAt::from(&project),
+        )
+    }
+
+    /// The repositories heiko lists, of every project.
+    pub fn listed(&self) -> Vec<heiko_ui_plugin::RepoCtx> {
+        self.0.repos.read().expect("not poisoned").listed.clone()
     }
 
     /// What `ctx.files` reaches of `declaration`'s folders in a hook
-    /// outside a run, in the repository `repo` when it is in one: none
-    /// when `uses.files` names none.
+    /// outside a run, in the project with the id `project` when it is in
+    /// one: none when `uses.files` names none. Its `repository` folders
+    /// are the project's first repository's, and reached in its others
+    /// too.
     pub fn files_for(
         &self,
         declaration: &heiko_luau_plugins::Declaration,
-        repo: Option<&str>,
+        project: Option<&str>,
+    ) -> Option<crate::files::Files> {
+        self.files_at(declaration, project, None)
+    }
+
+    /// [`Self::files_for`], its `repository` folders those of the
+    /// project's repository with the id `home` when it has one: the home
+    /// of the run an action is carried out on.
+    fn files_at(
+        &self,
+        declaration: &heiko_luau_plugins::Declaration,
+        project: Option<&str>,
+        home: Option<&str>,
     ) -> Option<crate::files::Files> {
         if declaration.uses.files.is_empty() {
             return None;
         }
         let snapshot = self.0.repos.read().expect("not poisoned");
-        let repository = repo.and_then(|repo| {
-            snapshot
-                .known
+        let mut repos: Vec<&heiko_ui_plugin::RepoCtx> = project
+            .and_then(|id| {
+                snapshot.projects.iter().find(|known| known.id.0 == id)
+            })
+            .map(|project| project.repos.iter().collect())
+            .unwrap_or_default();
+        if let Some(at) = home.and_then(|home| {
+            repos.iter().position(|repo| &*repo.id.0 == home)
+        }) {
+            let home = repos.remove(at);
+            repos.insert(0, home);
+        }
+        // By name, the repositories a hook finds: its project's own, or
+        // outside any project every one heiko knows.
+        let by_name = match project {
+            Some(_) => repos
                 .iter()
-                .find(|(name, _)| name == repo)
-                .map(|(_, dir)| dir.clone())
-        });
+                .map(|repo| (repo.name.clone(), repo.dir.clone()))
+                .collect(),
+            None => snapshot.known.clone(),
+        };
+        let mut dirs = repos
+            .into_iter()
+            .map(|repo| repo.dir.clone())
+            .collect::<Vec<_>>()
+            .into_iter();
+        let repository = dirs.next();
         let files =
             crate::files::Files::new(&declaration.uses.files, None, None)
                 .writing(&declaration.uses.writes)
@@ -483,7 +569,8 @@ impl Registry {
                 .with_skills(self.0.skills.clone())
                 .with_home(self.0.home.clone())
                 .with_repository(repository)
-                .with_repositories(snapshot.known.clone())
+                .with_siblings(dirs.collect())
+                .with_repositories(by_name)
                 .with_listed(&snapshot.listed)
                 .with_changed(self.files_changed());
         drop(snapshot);
@@ -493,14 +580,14 @@ impl Registry {
         })
     }
 
-    /// Callback that invalidates cached `repo_data` and `app_views` whenever a
+    /// Callback that invalidates cached `project_data` and `app_views` whenever a
     /// plugin mutates files under `uses.writes`.
     pub fn files_changed(&self) -> Arc<dyn Fn() + Send + Sync> {
         let weak = Arc::downgrade(&self.0);
         Arc::new(move || {
             if let Some(shared) = weak.upgrade() {
                 shared
-                    .repo_data_gen
+                    .project_data_gen
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 shared.state.write().expect("not poisoned").app = None;
             }
@@ -508,14 +595,25 @@ impl Registry {
     }
 
     /// `reach`, with `ctx.files` too when `declaration`'s `uses.files`
-    /// names folders, in the repository `repo` when the hook is in one.
+    /// names folders, in the project with the id `project` when the hook
+    /// is in one.
     pub fn with_files(
         &self,
         declaration: &heiko_luau_plugins::Declaration,
-        repo: Option<&str>,
+        project: Option<&str>,
         reach: Arc<dyn crate::runtime::Reach>,
     ) -> Arc<dyn crate::runtime::Reach> {
-        match self.files_for(declaration, repo) {
+        self.with_files_at(declaration, project, None, reach)
+    }
+
+    fn with_files_at(
+        &self,
+        declaration: &heiko_luau_plugins::Declaration,
+        project: Option<&str>,
+        home: Option<&str>,
+        reach: Arc<dyn crate::runtime::Reach>,
+    ) -> Arc<dyn crate::runtime::Reach> {
+        match self.files_at(declaration, project, home) {
             Some(files) => Arc::new(crate::runtime::WithFiles {
                 reach,
                 files: Arc::new(files),
@@ -536,7 +634,7 @@ impl Registry {
         Self(Arc::new(Shared { stores, ..shared }))
     }
 
-    /// Each plugin's store in each repository.
+    /// Each plugin's store in each project.
     pub fn stores(&self) -> Arc<crate::store::Stores> {
         self.0.stores.clone()
     }
@@ -574,7 +672,7 @@ impl Registry {
         }))
     }
 
-    /// Where each plugin's blobs are, by plugin and repository.
+    /// Where each plugin's blobs are, by plugin and project.
     pub fn blobs(&self) -> PathBuf {
         self.0.blobs.clone()
     }
@@ -604,17 +702,19 @@ impl Registry {
         self.0.agents.get().cloned()
     }
 
-    /// `plugin`'s store in `repo`, when its declaration uses one.
+    /// `plugin`'s store in the project with the id `project`, or of the
+    /// app with none, when its declaration uses one.
     pub async fn store_of(
         &self,
         declaration: &crate::Declaration,
-        repo: Option<&str>,
+        project: Option<&str>,
     ) -> Option<crate::runtime::StoreRef> {
         if !declaration.uses.store {
             return None;
         }
-        let repo = repo.unwrap_or(crate::store::APP);
-        let store = self.0.stores.of(&declaration.name, repo).await.ok()?;
+        let project = project.unwrap_or(crate::store::APP);
+        let store =
+            self.0.stores.of(&declaration.name, project).await.ok()?;
         Some(crate::runtime::StoreRef(store))
     }
 
@@ -691,13 +791,14 @@ impl Registry {
     pub fn reach(
         &self,
         active: &Active,
-        repo: Option<&str>,
+        project: Option<&str>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
     ) -> Arc<dyn crate::runtime::Reach> {
         self.action_reach(
             active,
-            repo,
+            project,
+            None,
             decide,
             fallback_model,
             None,
@@ -706,11 +807,36 @@ impl Registry {
         )
     }
 
+    /// Where a hook of the project with the id `project` starts chats
+    /// when it names no other place: in that project, in its repository
+    /// with the id `home` (a run's), else its first.
+    fn place_of(
+        &self,
+        project: Option<&str>,
+        home: Option<&str>,
+    ) -> crate::place::Place {
+        let Some(project) = project else {
+            return crate::place::Place::default();
+        };
+        let at = self.project_at(project);
+        let home = home
+            .and_then(|home| at.repos.iter().find(|repo| repo.id == home))
+            .map(|repo| repo.name.clone());
+        let mut place = crate::place::Place::of_project(at);
+        if home.is_some() {
+            place.home = home;
+        }
+        place
+    }
+
+    /// [`Self::reach`] for an action: `home` is the id of the repository
+    /// the run it is carried out on started in, when it is one's.
     #[allow(clippy::too_many_arguments)]
     fn action_reach(
         &self,
         active: &Active,
-        repo: Option<&str>,
+        project: Option<&str>,
+        home: Option<&str>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -720,14 +846,14 @@ impl Registry {
         let base = crate::slots::ModelReach::full(
             self,
             active,
-            repo,
+            self.place_of(project, home),
             fallback_model,
             decide,
             chats,
             forms,
             interface,
         );
-        self.with_files(&active.loaded.declaration, repo, base)
+        self.with_files_at(&active.loaded.declaration, project, home, base)
     }
 
     /// The registry, calling hooks asked from outside the host's runtime
@@ -809,7 +935,7 @@ impl Registry {
         state.built_in = loaded;
         state.disabled = disabled;
         state.app = None;
-        state.repo_data.clear();
+        state.project_data.clear();
         merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
@@ -864,7 +990,7 @@ impl Registry {
         {
             let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
-            state.repo_data.clear();
+            state.project_data.clear();
         }
         (self.0.refresh)();
         Ok(())
@@ -907,20 +1033,26 @@ impl Registry {
         Some(self.with_effective_settings(active, &(self.0.settings)()))
     }
 
-    /// A hook's context in the repository `repo`, outside any run: the
-    /// person's settings for `active`, and its store there.
-    async fn repo_context(
+    /// A hook's context in the project with the id `project`, outside
+    /// any run: `env.run` is `{ project, repos }` with all the project's
+    /// repositories in its order, `env.project` the project, and with
+    /// them the person's settings for `active` and its store there.
+    async fn project_context(
         &self,
         active: &Active,
-        repo: &str,
+        project: &str,
     ) -> crate::runtime::Context {
+        let at = self.project_at(project);
         crate::runtime::Context {
-            run: serde_json::json!({ "repo": repo }),
+            run: at.run(),
+            project: at.value(),
             now: crate::agent::now(),
             settings: active.settings.clone(),
             state: serde_json::json!({}),
             secrets: self.secrets_of(&active.loaded.declaration.name),
-            store: self.store_of(&active.loaded.declaration, Some(repo)).await,
+            store: self
+                .store_of(&active.loaded.declaration, Some(project))
+                .await,
             job: None,
         }
     }
@@ -985,11 +1117,12 @@ impl Registry {
         app_view_with(active, files.root_paths(), reach, &context).await
     }
 
-    /// What an `app` hook of `active`'s runs in: no run, no repository.
+    /// What an `app` hook of `active`'s runs in: no run, no project.
     async fn app_context(&self, active: &Active) -> crate::runtime::Context {
         let declaration = &active.loaded.declaration;
         crate::runtime::Context {
             run: serde_json::json!({ "kind": "app" }),
+            project: serde_json::Value::Null,
             now: crate::agent::now(),
             settings: active.settings.clone(),
             state: serde_json::json!({}),
@@ -1034,7 +1167,7 @@ impl Registry {
     async fn scoped_action_with_interface(
         &self,
         plugin: &str,
-        repo: Option<&str>,
+        project: Option<&str>,
         action: &str,
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -1045,8 +1178,8 @@ impl Registry {
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
         let built_in = self.is_built_in(plugin);
-        let mut context = match repo {
-            Some(repo) => self.repo_context(&active, repo).await,
+        let mut context = match project {
+            Some(project) => self.project_context(&active, project).await,
             None => self.app_context(&active).await,
         };
         if let Some(run) = context.run.as_object_mut() {
@@ -1063,7 +1196,8 @@ impl Registry {
         };
         let reach = self.action_reach(
             &active,
-            repo,
+            project,
+            None,
             decide,
             None,
             chats,
@@ -1083,11 +1217,11 @@ impl Registry {
         {
             let mut state = self.0.state.write().expect("not poisoned");
             state.app = None;
-            match repo {
-                Some(repo) => {
-                    state.repo_data.remove(repo);
+            match project {
+                Some(project) => {
+                    state.project_data.remove(project);
                 }
-                None => state.repo_data.clear(),
+                None => state.project_data.clear(),
             }
         }
         match outcome.error {
@@ -1100,21 +1234,22 @@ impl Registry {
         }
     }
 
-    /// What each active plugin keeps of `repo` (`repo_data`), by plugin.
-    /// One whose hook fails gives nothing, and says why.
-    pub async fn repo_data(
+    /// What each active plugin keeps of the project with the id
+    /// `project` (`project_data`), by plugin. One whose hook fails gives
+    /// nothing, and says why.
+    pub async fn project_data(
         &self,
-        repo: &str,
-    ) -> heiko_luau_plugins::RepoValues {
+        project: &str,
+    ) -> heiko_luau_plugins::ProjectValues {
         let gen_before = self
             .0
-            .repo_data_gen
+            .project_data_gen
             .load(std::sync::atomic::Ordering::SeqCst);
         let settings = (self.0.settings)();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             if let Some((cached_gen, at, cached_settings, cached)) =
-                state.repo_data.get(repo)
+                state.project_data.get(project)
                 && *cached_gen == gen_before
                 && at.elapsed() < APP_EVERY
                 && *cached_settings == settings
@@ -1124,7 +1259,7 @@ impl Registry {
             state
                 .active
                 .iter()
-                .filter(|active| active.loaded.declaration.hooks.repo_data)
+                .filter(|active| active.loaded.declaration.hooks.project_data)
                 .cloned()
                 .collect()
         };
@@ -1132,12 +1267,12 @@ impl Registry {
         for active in plugins {
             let name = active.loaded.declaration.name.clone();
             let active = self.with_effective_settings(active, &settings);
-            let context = self.repo_context(&active, repo).await;
-            let reach = self.reach(&active, Some(repo), None, None);
+            let context = self.project_context(&active, project).await;
+            let reach = self.reach(&active, Some(project), None, None);
             let outcome = active
                 .loaded
                 .call(
-                    &crate::runtime::Hook::RepoData,
+                    &crate::runtime::Hook::ProjectData,
                     serde_json::Value::Null,
                     &context,
                     reach,
@@ -1149,14 +1284,14 @@ impl Registry {
                     values.insert(name, outcome.value);
                 }
                 Some(error) => {
-                    eprintln!("{name}'s repo_data in {repo}: {error}")
+                    eprintln!("{name}'s project_data in {project}: {error}")
                 }
             }
         }
-        let result = heiko_luau_plugins::RepoValues(values);
+        let result = heiko_luau_plugins::ProjectValues(values);
         if self
             .0
-            .repo_data_gen
+            .project_data_gen
             .load(std::sync::atomic::Ordering::SeqCst)
             == gen_before
         {
@@ -1164,9 +1299,9 @@ impl Registry {
                 .state
                 .write()
                 .expect("not poisoned")
-                .repo_data
+                .project_data
                 .insert(
-                    repo.to_owned(),
+                    project.to_owned(),
                     (
                         gen_before,
                         std::time::Instant::now(),
@@ -1179,9 +1314,9 @@ impl Registry {
     }
 
     /// heiko started, having found `runs` cut off: each active plugin's
-    /// `recover` lets go of what it held for them, in each repository of
-    /// `repos`, on its store there.
-    pub async fn recover(&self, repos: &[String], runs: &[String]) {
+    /// `recover` lets go of what it held for them, in each project of
+    /// `projects` (ids), on its store there.
+    pub async fn recover(&self, projects: &[String], runs: &[String]) {
         let settings = (self.0.settings)();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
@@ -1195,44 +1330,45 @@ impl Registry {
         for active in plugins {
             let name = active.loaded.declaration.name.clone();
             let active = self.with_effective_settings(active, &settings);
-            // Every repository it keeps a store in, listed now or not
+            // Every project it keeps a store in, listed now or not
             // yet, as heiko starts before it lists them.
-            let mut all: Vec<String> = repos.to_vec();
-            for kept in self.0.stores.repos_of(&name).await {
+            let mut all: Vec<String> = projects.to_vec();
+            for kept in self.0.stores.projects_of(&name).await {
                 if !all.contains(&kept) {
                     all.push(kept);
                 }
             }
-            for repo in &all {
-                let context = self.repo_context(&active, repo).await;
+            for project in &all {
+                let context = self.project_context(&active, project).await;
                 let outcome = active
                     .loaded
                     .call(
                         &crate::runtime::Hook::Recover,
                         serde_json::json!({ "runs": runs }),
                         &context,
-                        self.reach(&active, Some(repo), None, None),
+                        self.reach(&active, Some(project), None, None),
                         CancellationToken::new(),
                     )
                     .await;
                 if let Some(error) = outcome.error {
-                    eprintln!("{name}'s recover in {repo}: {error}");
+                    eprintln!("{name}'s recover in {project}: {error}");
                 }
             }
         }
         self.0
-            .repo_data_gen
+            .project_data_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0
             .state
             .write()
             .expect("not poisoned")
-            .repo_data
+            .project_data
             .clear();
     }
 
     /// Draws `plugin`'s page `page` of `params` as a fetched tree: of the
-    /// repository `repo` among them, its actions carried out there, or
+    /// project whose id `project` is among them, its actions carried out
+    /// there, or
     /// of the app without one (ADR 0050, gap L). `decide` says whether a decider
     /// key is saved, as `ctx.run.decide`; `drafts`, what the inputs its
     /// `drafts` names hold, as `params.drafts`.
@@ -1252,9 +1388,11 @@ impl Registry {
         let Some(active) = self.plugin(plugin).await else {
             return failed(format!("{plugin} is not active"));
         };
-        let repo = params.get("repo").filter(|repo| !repo.is_empty());
-        let mut context = match repo {
-            Some(repo) => self.repo_context(&active, repo).await,
+        let project = params
+            .get(heiko_luau_plugins::ui::PROJECT_PARAM)
+            .filter(|project| !project.is_empty());
+        let mut context = match project {
+            Some(project) => self.project_context(&active, project).await,
             None => self.app_context(&active).await,
         };
         context.run["decide"] = serde_json::json!(decide);
@@ -1262,7 +1400,8 @@ impl Registry {
         if !drafts.is_empty() {
             input["drafts"] = serde_json::json!(drafts);
         }
-        let reach = self.reach(&active, repo.map(String::as_str), None, None);
+        let reach =
+            self.reach(&active, project.map(String::as_str), None, None);
         let outcome = active
             .loaded
             .call(
@@ -1276,11 +1415,11 @@ impl Registry {
         match outcome.error {
             Some(error) => failed(error),
             None => {
-                let tree = match repo {
-                    Some(repo) => heiko_luau_plugins::ui::embed_repo(
+                let tree = match project {
+                    Some(project) => heiko_luau_plugins::ui::embed_project(
                         &outcome.value,
                         plugin,
-                        repo,
+                        project,
                     ),
                     None => heiko_luau_plugins::ui::embed_app(
                         &outcome.value,
@@ -1342,31 +1481,31 @@ impl Registry {
     }
 
     /// Carries out `plugin`'s `actions[action]` with `args` from one of
-    /// its pages of `repo`: on its store there, with no run's state
-    /// (ADR 0067).
-    pub async fn repo_action(
+    /// its pages of the project with the id `project`: on its store
+    /// there, with no run's state (ADR 0067).
+    pub async fn project_action(
         &self,
         plugin: &str,
-        repo: &str,
+        project: &str,
         action: &str,
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
     ) -> anyhow::Result<serde_json::Value> {
         let (value, _) = self
-            .repo_action_with_interface(
-                plugin, repo, action, args, chats, decide,
+            .project_action_with_interface(
+                plugin, project, action, args, chats, decide,
             )
             .await?;
         Ok(value)
     }
 
-    /// Like [`Self::repo_action`], also returning any interface action
+    /// Like [`Self::project_action`], also returning any interface action
     /// requested via `heiko.cmd.interface` (ADR 0067).
-    pub async fn repo_action_with_interface(
+    pub async fn project_action_with_interface(
         &self,
         plugin: &str,
-        repo: &str,
+        project: &str,
         action: &str,
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -1374,7 +1513,7 @@ impl Registry {
     ) -> anyhow::Result<(serde_json::Value, Option<serde_json::Value>)> {
         self.scoped_action_with_interface(
             plugin,
-            Some(repo),
+            Some(project),
             action,
             args,
             chats,
@@ -1669,8 +1808,7 @@ impl Registry {
         let mut state = State {
             overview: Overview {
                 commit: Some(trunk.to_owned()),
-                plugins: Vec::new(),
-                error: None,
+                ..Overview::default()
             },
             disabled: disabled.clone(),
             ..State::default()
@@ -1792,7 +1930,7 @@ impl Registry {
         let mut held = self.0.state.write().expect("not poisoned");
         state.built_in = std::mem::take(&mut held.built_in);
         state.app = None;
-        state.repo_data.clear();
+        state.project_data.clear();
         merge_built_in(&mut state);
         *held = state;
         drop(held);
@@ -1982,7 +2120,8 @@ impl Registry {
             action,
             args,
             run,
-            repo,
+            project,
+            repos,
             state,
             settings,
             chats,
@@ -2024,8 +2163,24 @@ impl Registry {
             ));
             return done;
         }
+        // The run's project, and of its repositories those the run works
+        // in, its home first.
+        let at = project.map(|project| self.project_at(project));
+        let mut info =
+            serde_json::json!({ "id": run, "live": live, "decide": keyed });
+        if let Some(at) = &at {
+            info["project"] = serde_json::json!(at.id);
+            let works_in: Vec<&crate::place::RepoAt> = repos
+                .iter()
+                .filter_map(|id| at.repos.iter().find(|repo| &repo.id == id))
+                .collect();
+            info["repos"] = serde_json::json!(works_in);
+        }
         let context = Context {
-            run: serde_json::json!({ "id": run, "live": live, "decide": keyed }),
+            run: info,
+            project: at
+                .as_ref()
+                .map_or(serde_json::Value::Null, |at| at.value()),
             now: crate::agent::now(),
             settings: heiko_luau_plugins::settings::effective(
                 &loaded.declaration,
@@ -2034,7 +2189,7 @@ impl Registry {
             .0,
             state: state.clone(),
             secrets: self.secrets_of(plugin),
-            store: self.store_of(&loaded.declaration, repo).await,
+            store: self.store_of(&loaded.declaration, project).await,
             job: None,
         };
         let built_in = self.is_built_in(plugin);
@@ -2050,7 +2205,8 @@ impl Registry {
         };
         let reach = self.action_reach(
             &active_for_reach,
-            repo,
+            project,
+            repos.first().map(String::as_str),
             decide.clone(),
             None,
             chats,
@@ -2079,12 +2235,7 @@ impl Registry {
             .or(idle.as_deref().map(|idle| &idle.mailbox))
             .expect("one of the two");
         let executor = crate::runtime::Executor::new(&loaded, &context, reach);
-        let env = serde_json::json!({
-            "run": context.run,
-            "now": context.now,
-            "settings": context.settings,
-            "models": self.models_env(),
-        });
+        let env = context.env(self.models_env());
         let (ended, kept) = mailbox
             .call_kept(
                 hook.path(),
@@ -2132,12 +2283,8 @@ impl Registry {
         if loaded.declaration.hooks.view && live.is_none() {
             // Fresh `env` right before drawing `view()` so `env.now` reflects
             // the time after any awaited commands completed (ADR 0067).
-            let draw_env = serde_json::json!({
-                "run": context.run,
-                "now": crate::agent::now(),
-                "settings": context.settings,
-                "models": self.models_env(),
-            });
+            let mut draw_env = context.env(self.models_env());
+            draw_env["now"] = crate::agent::now();
             match mailbox
                 .draw(
                     &Hook::View.path(),
@@ -2214,7 +2361,7 @@ impl Registry {
                 }
             }
             state.app = None;
-            state.repo_data.clear();
+            state.project_data.clear();
             merge_built_in(&mut state);
         }
         (self.0.refresh)();
@@ -2252,7 +2399,7 @@ impl Registry {
             let mut state = self.0.state.write().expect("not poisoned");
             state.disabled = disabled;
             state.app = None;
-            state.repo_data.clear();
+            state.project_data.clear();
             merge_built_in(&mut state);
             drop(state);
             (self.0.refresh)();

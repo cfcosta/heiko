@@ -68,7 +68,7 @@ pub(super) fn overview(view: &mut ViewCx<'_, AgentsUi>) -> Node {
 /// The agent and the part of it the page is opened for, when its
 /// parameters name both: an agent's sidebar rows send them.
 fn asked<'a>(view: &ViewCx<'a, AgentsUi>) -> Option<(&'a Agent, &'a str)> {
-    let agent = view.data.agent(view.params.get("repo")?)?;
+    let agent = super::agent_of(view.params.get("project")?, view)?;
     let section = view.params.get(SECTION)?.as_str();
     matches!(section, WAKES | KEYS).then_some((agent, section))
 }

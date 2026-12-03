@@ -13,7 +13,6 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    path::Path,
     rc::Rc,
     sync::Arc,
 };
@@ -53,7 +52,7 @@ use heiko_mcp::{
         page,
     },
 };
-use heiko_mcp_host::{Host, McpHost, NAME};
+use heiko_mcp_host::{Host, McpHost, NAME, Place};
 use heiko_ui_plugin::{
     CallData,
     CallResult,
@@ -61,6 +60,7 @@ use heiko_ui_plugin::{
     Handle,
     HostCx,
     HostHalf as _,
+    ProjectCtx,
     RepoCtx,
     Request,
     RunInfo,
@@ -68,7 +68,7 @@ use heiko_ui_plugin::{
     Services,
     UiPlugin as _,
     ViewCx,
-    points::{AtCard, AtRepo, AtRun},
+    points::{AtCard, AtProject, AtRun},
     step::{Body, Receipt},
     tree,
 };
@@ -177,7 +177,7 @@ fn settings_follow_the_actions(tc: TestCase) {
                 };
                 (
                     Act::Enable {
-                        repo: None,
+                        project: None,
                         name,
                         enabled,
                     },
@@ -185,7 +185,7 @@ fn settings_follow_the_actions(tc: TestCase) {
                 )
             }
         };
-        let result = heiko_mcp_host::apply(&settings, &user, &[], None, &act);
+        let result = heiko_mcp_host::apply(&settings, &user, &[], &act);
         match expected {
             Some(next) => {
                 settings = result
@@ -263,12 +263,12 @@ fn an_approval_holds_for_the_entry_shown(tc: TestCase) {
     assert_eq!(reread.servers[0].approval_hash(), server.approval_hash());
 
     let settings = Settings::default();
-    let sources = Sources::merge(None, &settings, Some(&reread));
+    let sources = Sources::merge(None, &settings, Some("r"), &[Some(&reread)]);
     assert_eq!(sources.pending.len(), 1);
     assert_eq!(sources.pending[0].hash, server.approval_hash());
     assert!(sources.servers.is_empty());
     let approve = |hash: &str| Act::Approve {
-        repo: "r".into(),
+        project: "r".into(),
         server: server.name.clone(),
         hash: hash.to_owned(),
     };
@@ -279,7 +279,6 @@ fn an_approval_holds_for_the_entry_shown(tc: TestCase) {
                 &settings,
                 &none,
                 &sources.pending,
-                None,
                 &approve(&wrong)
             )
             .is_err()
@@ -289,21 +288,31 @@ fn an_approval_holds_for_the_entry_shown(tc: TestCase) {
         &settings,
         &none,
         &sources.pending,
-        None,
         &approve(&server.approval_hash()),
     )
     .unwrap();
-    assert_eq!(approved.approved, BTreeSet::from([server.approval_hash()]));
-    let sources = Sources::merge(None, &approved, Some(&reread));
+    assert_eq!(
+        approved.approved,
+        BTreeMap::from([(
+            "r".to_owned(),
+            BTreeSet::from([server.approval_hash()])
+        )])
+    );
+    let sources = Sources::merge(None, &approved, Some("r"), &[Some(&reread)]);
     assert!(sources.pending.is_empty());
     assert_eq!(sources.servers, [(Origin::Repo, server.clone())]);
+    // It was approved in its project, and in no other.
+    let elsewhere =
+        Sources::merge(None, &approved, Some("other"), &[Some(&reread)]);
+    assert_eq!(elsewhere.pending.len(), 1);
+    assert!(elsewhere.servers.is_empty());
     // A commit changes the entry: it waits again.
     let mut changed = server.clone();
     changed.timeout += 1.0;
     let file = McpConfig {
         servers: vec![changed],
     };
-    let sources = Sources::merge(None, &approved, Some(&file));
+    let sources = Sources::merge(None, &approved, Some("r"), &[Some(&file)]);
     assert_eq!(sources.pending.len(), 1);
     assert!(sources.servers.is_empty(), "the changed entry does not run");
 }
@@ -318,7 +327,6 @@ fn bad_entries_are_refused() {
             &Settings::default(),
             &none,
             &[],
-            None,
             &Act::Add {
                 name: name.into(),
                 entry,
@@ -335,13 +343,14 @@ fn bad_entries_are_refused() {
 
 // Turning servers off.
 
-const REPOS: [&str; 2] = ["/src/one", "/src/two"];
+/// Two projects, by id.
+const PROJECTS: [&str; 2] = ["one", "two"];
 
 /// Turning a server on or off at a level: everywhere (`None`) or in one
-/// repository.
+/// project.
 #[derive(Debug, Clone)]
 struct Toggle {
-    repo: Option<usize>,
+    project: Option<usize>,
     name: usize,
     enabled: bool,
 }
@@ -351,7 +360,8 @@ hegel::pretty_print_as_debug!(Toggle);
 #[hegel::composite]
 fn toggle(tc: &TestCase) -> Toggle {
     Toggle {
-        repo: tc.draw(gs::optional(gs::integers().max_value(REPOS.len() - 1))),
+        project: tc
+            .draw(gs::optional(gs::integers().max_value(PROJECTS.len() - 1))),
         name: tc.draw(gs::integers().max_value(NAMES.len() - 1)),
         enabled: tc.draw(gs::booleans()),
     }
@@ -368,39 +378,40 @@ fn toggles_round_trip_through_the_settings(tc: TestCase) {
     let mut settings = Settings::default();
     let mut model: BTreeMap<(Option<&str>, &str), bool> = BTreeMap::new();
     for toggle in &toggles {
-        let (repo, name) = (toggle.repo.map(|r| REPOS[r]), NAMES[toggle.name]);
+        let (project, name) =
+            (toggle.project.map(|p| PROJECTS[p]), NAMES[toggle.name]);
         let act = Act::Enable {
-            repo: repo.map(|_| "listed by name".to_owned()),
+            project: project.map(str::to_owned),
             name: name.to_owned(),
             enabled: toggle.enabled,
         };
         settings =
-            heiko_mcp_host::apply(&settings, &none, &[], repo, &act).unwrap();
-        model.insert((repo, name), !toggle.enabled);
+            heiko_mcp_host::apply(&settings, &none, &[], &act).unwrap();
+        model.insert((project, name), !toggle.enabled);
         let saved = serde_json::to_value(&settings).unwrap();
         assert_eq!(
             serde_json::from_value::<Settings>(saved).unwrap(),
             settings
         );
     }
-    for repo in std::iter::once(None).chain(REPOS.map(Some)) {
+    for project in std::iter::once(None).chain(PROJECTS.map(Some)) {
         for name in NAMES {
             assert_eq!(
-                settings.disabled.is_off(repo, name),
-                model.get(&(repo, name)).copied().unwrap_or(false),
-                "{name} at {repo:?}"
+                settings.disabled.is_off(project, name),
+                model.get(&(project, name)).copied().unwrap_or(false),
+                "{name} at {project:?}"
             );
         }
     }
     assert!(settings.servers.is_empty() && settings.approved.is_empty());
-    for ((repo, name), _) in model {
+    for ((project, name), _) in model {
         let act = Act::Enable {
-            repo: repo.map(str::to_owned),
+            project: project.map(str::to_owned),
             name: name.to_owned(),
             enabled: true,
         };
         settings =
-            heiko_mcp_host::apply(&settings, &none, &[], repo, &act).unwrap();
+            heiko_mcp_host::apply(&settings, &none, &[], &act).unwrap();
     }
     assert_eq!(serde_json::to_value(&settings).unwrap(), json!({}));
 }
@@ -408,22 +419,22 @@ fn toggles_round_trip_through_the_settings(tc: TestCase) {
 /// For every server, wherever it comes from: it is on exactly when its
 /// entry says so and the settings do not turn it off, where turning it
 /// off everywhere holds for the user's servers and turning it off in a
-/// repository for that repository's view of any server. The reason
-/// given is the first of the entry, everywhere, the repository.
+/// project for that project's view of any server, and for no other
+/// project's. The reason given is the first of the entry, everywhere,
+/// the project.
 #[hegel::test(test_cases = 200)]
 fn a_server_is_on_when_its_entry_and_the_settings_say_so(tc: TestCase) {
     let origin = tc.draw(
         gs::sampled_from(vec![Origin::User, Origin::Settings, Origin::Repo])
             .print_as_debug(),
     );
-    let in_repo = origin == Origin::Repo || tc.draw(gs::booleans());
+    let in_project = origin == Origin::Repo || tc.draw(gs::booleans());
     let (flag, everywhere, here, elsewhere) = (
         tc.draw(gs::booleans()),
         tc.draw(gs::booleans()),
         tc.draw(gs::booleans()),
         tc.draw(gs::booleans()),
     );
-    let repo = Path::new(REPOS[0]);
     let mut server = ServerConfig::new(
         "srv",
         Transport::Stdio(StdioConfig {
@@ -443,31 +454,32 @@ fn a_server_is_on_when_its_entry_and_the_settings_say_so(tc: TestCase) {
                 .insert("srv".into(), server.to_entry().unwrap());
         }
         Origin::Repo => {
-            settings.approved.insert(server.approval_hash());
+            settings.approve(PROJECTS[0], &server.approval_hash());
         }
         Origin::User => {}
     }
     settings.disabled.set(None, "srv", everywhere);
-    settings.disabled.set(Some(REPOS[0]), "srv", here);
-    settings.disabled.set(Some(REPOS[1]), "srv", elsewhere);
+    settings.disabled.set(Some(PROJECTS[0]), "srv", here);
+    settings.disabled.set(Some(PROJECTS[1]), "srv", elsewhere);
     let (user, repo_file) = match origin {
         Origin::User => (Some(&file), None),
         Origin::Settings => (None, None),
         Origin::Repo => (None, Some(&file)),
     };
-    let mut sources = Sources::merge(user, &settings, repo_file);
+    let project = in_project.then_some(PROJECTS[0]);
+    let mut sources = Sources::merge(user, &settings, project, &[repo_file]);
     assert!(sources.pending.is_empty());
-    sources.disable(&settings, in_repo.then_some(repo));
+    sources.disable(&settings, project);
     let user_server = origin != Origin::Repo;
-    let off = !flag || (user_server && everywhere) || (in_repo && here);
+    let off = !flag || (user_server && everywhere) || (in_project && here);
     assert_eq!(sources.servers.len(), 1);
     assert_eq!(sources.servers[0].1.enabled, !off);
     let reason = if !flag {
         Some(Off::Entry)
     } else if user_server && everywhere {
         Some(Off::Everywhere)
-    } else if in_repo && here {
-        Some(Off::Repo)
+    } else if in_project && here {
+        Some(Off::Project)
     } else {
         None
     };
@@ -476,8 +488,8 @@ fn a_server_is_on_when_its_entry_and_the_settings_say_so(tc: TestCase) {
 
 // The host.
 
-/// A host over a temporary user directory and one repository, with its
-/// settings in memory.
+/// A host over a temporary user directory and the project `r` of one
+/// repository, with its settings in memory.
 struct Fixture {
     _dirs: (tempfile::TempDir, tempfile::TempDir),
     /// What the host asked the interface, in order.
@@ -485,7 +497,7 @@ struct Fixture {
     runtime: tokio::runtime::Runtime,
     host: Option<Host>,
     cx: HostCx,
-    repo: RepoCtx,
+    project: ProjectCtx,
 }
 
 impl Fixture {
@@ -512,6 +524,7 @@ impl Fixture {
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
+            project: heiko_ui_plugin::ProjectId("r".into()),
             remote: None,
             folder: None,
             name: "r".into(),
@@ -528,7 +541,7 @@ impl Fixture {
                 .with(SavedSettings::in_memory())
                 .with(ConfigDir(user_dir.path().to_owned())),
             user_dir.path().join("data"),
-            vec![repo.clone()],
+            vec![ProjectCtx::of_one(repo.clone())],
             Arc::new(move |push| pushed.lock().unwrap().push(push)),
         );
         let host = cx
@@ -541,8 +554,13 @@ impl Fixture {
             runtime,
             host: Some(host),
             cx,
-            repo,
+            project: ProjectCtx::of_one(repo),
         }
+    }
+
+    /// Where the project's servers are: its one repository.
+    fn place(&self) -> Place {
+        Place::of_project(&self.project).unwrap()
     }
 
     fn host(&self) -> &Host {
@@ -578,10 +596,10 @@ impl Fixture {
         self.cx.settings(NAME)
     }
 
-    fn repo_data(&self) -> Servers {
-        self.cx.runtime.block_on(McpHost.repo_data(
+    fn project_data(&self) -> Servers {
+        self.cx.runtime.block_on(McpHost.project_data(
             self.host(),
-            &self.repo,
+            &self.project,
             &self.cx,
         ))
     }
@@ -611,19 +629,22 @@ fn approving_saves_the_hash_shown() {
             json!({ "mcpServers": { "git": { "command": MISSING, "args": ["x"] } } }),
         ),
     );
-    let data = fixture.repo_data();
+    let data = fixture.project_data();
     assert_eq!(data.pending.len(), 1);
     let pending = data.pending[0].clone();
     assert_eq!(pending.entry, json!({ "command": MISSING, "args": ["x"] }));
     fixture
         .act(Act::Approve {
-            repo: "r".into(),
+            project: "r".into(),
             server: "git".into(),
             hash: pending.hash.clone(),
         })
         .unwrap();
-    assert_eq!(fixture.settings().approved, BTreeSet::from([pending.hash]));
-    let data = fixture.repo_data();
+    assert_eq!(
+        fixture.settings().approved,
+        BTreeMap::from([("r".to_owned(), BTreeSet::from([pending.hash]))])
+    );
+    let data = fixture.project_data();
     assert!(data.pending.is_empty());
     assert_eq!(data.servers.len(), 1);
     assert_eq!(data.servers[0].defined, Defined::Repo);
@@ -657,7 +678,7 @@ fn the_page_edits_only_its_own_servers() {
         .unwrap();
     fixture
         .act(Act::Enable {
-            repo: None,
+            project: None,
             name: "git".into(),
             enabled: false,
         })
@@ -704,22 +725,22 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         } })),
         None,
     );
-    let checkout = fixture.repo.checkout.clone();
-    assert!(!fixture.repo_data().started);
+    let place = fixture.place();
+    assert!(!fixture.project_data().started);
     let settings = fixture.settings();
     let first = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+        .block_on(fixture.host().plugin(Some(&place), &settings));
     let again = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+        .block_on(fixture.host().plugin(Some(&place), &settings));
     assert!(Arc::ptr_eq(
         &first.connections()[0],
         &again.connections()[0]
     ));
-    assert!(fixture.repo_data().started);
+    assert!(fixture.project_data().started);
     // The user's servers alone share `a`; `here` runs only in a
     // repository.
     let user = fixture
@@ -728,7 +749,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         .block_on(fixture.host().plugin(None, &settings));
     assert!(Arc::ptr_eq(&first.connections()[0], &user.connections()[0]));
     assert_eq!(user.connections().len(), 1);
-    let shown = fixture.repo_data();
+    let shown = fixture.project_data();
     assert_eq!(
         shown.servers.iter().map(|s| s.shared).collect::<Vec<_>>(),
         [true, false]
@@ -745,7 +766,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     let rebuilt = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+        .block_on(fixture.host().plugin(Some(&place), &settings));
     assert_eq!(rebuilt.connections().len(), 3);
     assert!(Arc::ptr_eq(
         &first.connections()[0],
@@ -768,7 +789,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     let edited = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+        .block_on(fixture.host().plugin(Some(&place), &settings));
     assert!(!Arc::ptr_eq(
         &rebuilt.connections()[0],
         &edited.connections()[0]
@@ -785,7 +806,8 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     let empty = Fixture::new(None, None);
     let run = heiko_ui_plugin::RunCtx {
         kind: heiko_ui_plugin::RunKind::Main,
-        repo: empty.repo.clone(),
+        repos: empty.project.repos.clone(),
+        project: empty.project.clone(),
         model: "m".into(),
         effort: None,
         services: Services::default(),
@@ -801,7 +823,8 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         .unwrap();
     assert!(plugins.is_empty());
     let run = heiko_ui_plugin::RunCtx {
-        repo: fixture.repo.clone(),
+        repos: fixture.project.repos.clone(),
+        project: fixture.project.clone(),
         ..run
     };
     let plugins = fixture
@@ -821,20 +844,20 @@ fn connect_starts_a_repository_servers() {
         Some(json!({ "mcpServers": { "a": { "command": MISSING } } })),
         None,
     );
-    assert!(!fixture.repo_data().started);
+    assert!(!fixture.project_data().started);
     fixture
         .act(Act::Reconnect {
-            repo: Some("r".into()),
+            project: Some("r".into()),
             server: None,
         })
         .unwrap();
-    let data = fixture.repo_data();
+    let data = fixture.project_data();
     assert!(data.started);
     assert!(data.servers[0].state.is_some());
     assert!(
         fixture
             .act(Act::Reconnect {
-                repo: Some("nowhere".into()),
+                project: Some("nowhere".into()),
                 server: None,
             })
             .is_err()
@@ -857,30 +880,29 @@ fn the_page_turns_any_server_off() {
     let user_file =
         std::fs::read_to_string(fixture._dirs.0.path().join("mcp.json"))
             .unwrap();
-    let checkout = fixture.repo.checkout.clone();
-    let enable = |repo: Option<&str>, name: &str, enabled: bool| {
+    let place = fixture.place();
+    let enable = |project: Option<&str>, name: &str, enabled: bool| {
         fixture.act(Act::Enable {
-            repo: repo.map(str::to_owned),
+            project: project.map(str::to_owned),
             name: name.into(),
             enabled,
         })
     };
     enable(Some("r"), "a", false).unwrap();
-    let key = checkout.display().to_string();
-    assert!(fixture.settings().disabled.is_off(Some(&key), "a"));
+    assert!(fixture.settings().disabled.is_off(Some("r"), "a"));
     let settings = fixture.settings();
     let here = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&checkout), &settings));
+        .block_on(fixture.host().plugin(Some(&place), &settings));
     let user = fixture
         .cx
         .runtime
         .block_on(fixture.host().plugin(None, &settings));
     assert!(!here.connections()[0].config().enabled);
     assert!(user.connections()[0].config().enabled);
-    let shown = fixture.repo_data();
-    assert_eq!(shown.servers[0].off, Some(Off::Repo));
+    let shown = fixture.project_data();
+    assert_eq!(shown.servers[0].off, Some(Off::Project));
     assert!(!shown.servers[0].shared);
     assert_eq!(shown.servers[1].off, Some(Off::Entry));
     // The entry's own `enabled: false` holds.
@@ -889,11 +911,11 @@ fn the_page_turns_any_server_off() {
     // Off everywhere: the repository cannot turn it on alone.
     enable(Some("r"), "a", true).unwrap();
     enable(None, "a", false).unwrap();
-    assert_eq!(fixture.repo_data().servers[0].off, Some(Off::Everywhere));
+    assert_eq!(fixture.project_data().servers[0].off, Some(Off::Everywhere));
     assert!(enable(Some("r"), "a", true).is_err());
     enable(None, "a", true).unwrap();
-    assert_eq!(fixture.repo_data().servers[0].off, None);
-    assert!(fixture.repo_data().servers[0].shared);
+    assert_eq!(fixture.project_data().servers[0].off, None);
+    assert!(fixture.project_data().servers[0].shared);
     assert!(enable(None, "nowhere", false).is_err());
     assert_eq!(
         std::fs::read_to_string(fixture._dirs.0.path().join("mcp.json"))
@@ -1052,14 +1074,20 @@ impl Window_ {
         }
     }
 
-    /// Clicks what is labelled `label` on `repo`'s page of `servers`,
-    /// or the user's page of them without one: finds it in the page's
-    /// tree, and carries out its action as the interface would.
-    fn click(&mut self, repo: Option<&str>, servers: &Servers, label: &str) {
-        let (repos, params, data) = match repo {
-            Some(repo) => (
-                BTreeMap::from([(repo.to_owned(), servers.clone())]),
-                BTreeMap::from([("repo".to_owned(), repo.to_owned())]),
+    /// Clicks what is labelled `label` on the page of `servers` of the
+    /// project `project`, or the user's page of them without one: finds
+    /// it in the page's tree, and carries out its action as the
+    /// interface would.
+    fn click(
+        &mut self,
+        project: Option<&str>,
+        servers: &Servers,
+        label: &str,
+    ) {
+        let (repos, params, data) = match project {
+            Some(project) => (
+                BTreeMap::from([(project.to_owned(), servers.clone())]),
+                BTreeMap::from([("project".to_owned(), project.to_owned())]),
                 Servers::default(),
             ),
             None => (BTreeMap::new(), BTreeMap::new(), servers.clone()),
@@ -1170,31 +1198,33 @@ fn the_editor_sends_what_it_may() {
             },
             Act::Remove { name: "git".into() },
             Act::Enable {
-                repo: None,
+                project: None,
                 name: "git".into(),
                 enabled: false,
             },
             Act::Approve {
-                repo: "r".into(),
+                project: "r".into(),
                 server: "db".into(),
                 hash: "abc".into(),
             },
             Act::Reconnect {
-                repo: Some("r".into()),
+                project: Some("r".into()),
                 server: Some("git".into()),
             },
             Act::Reconnect {
-                repo: Some("r".into()),
+                project: Some("r".into()),
                 server: None,
             },
         ]
     );
 }
 
-fn info(repo: &str) -> RunInfo {
+/// A run of the project `project`, in its repository of the same name.
+fn info(project: &str) -> RunInfo {
     RunInfo {
         id: RunId("run".into()),
-        repo: repo.into(),
+        project: heiko_ui_plugin::ProjectId(project.into()),
+        repos: vec![heiko_ui_plugin::RepoId(project.into())],
         live: true,
         title: "run".into(),
         answer: None,
@@ -1203,7 +1233,7 @@ fn info(repo: &str) -> RunInfo {
     }
 }
 
-/// A repository with a connected server and its tools, one that failed,
+/// A project with a connected server and its tools, one that failed,
 /// and one waiting for approval.
 fn servers() -> Servers {
     Servers {
@@ -1290,6 +1320,7 @@ fn servers() -> Servers {
         ],
         pending: vec![PendingRow {
             name: "db".into(),
+            repo: "r".into(),
             transport: "./scripts/db-mcp".into(),
             entry: json!({ "command": "./scripts/db-mcp" }),
             hash: "abc".into(),
@@ -1299,11 +1330,11 @@ fn servers() -> Servers {
         ],
         user_names: BTreeSet::from(["linear".to_owned()]),
         user_file: Some("~/.config/heiko/mcp.json".into()),
-        repo_file: Some("/src/r/.heiko/mcp.json".into()),
+        repo_files: vec!["/src/r/.heiko/mcp.json".into()],
     }
 }
 
-/// Where a view of the plugin is made: the repositories' servers, the
+/// Where a view of the plugin is made: the projects' servers, the
 /// page's parameters, the user's servers, the UI state, the run, and
 /// whether on a phone.
 struct At<'a> {
@@ -1325,7 +1356,7 @@ impl At<'_> {
         let list = Vec::new;
         let cards = |_: &RunId| Vec::new();
         let settings = Settings::default();
-        let repos = heiko_ui_plugin::testing::RepoValues::new(self.repos);
+        let repos = heiko_ui_plugin::testing::ProjectValues::new(self.repos);
         let repos = repos.refs();
         let mut view = ViewCx::new(
             &McpUi,
@@ -1432,20 +1463,20 @@ fn draw_page(
     draw_page_in(repos, params, compact, BTreeMap::new())
 }
 
-/// The page draws a repository's servers on a computer and a phone, the
+/// The page draws a project's servers on a computer and a phone, the
 /// user's alone without one; the sidebar counts the servers and what
 /// waits; the run's line sums them up.
 #[test]
 fn the_page_and_the_sidebar_draw_the_servers() {
     let repos = BTreeMap::from([("r".to_owned(), servers())]);
-    let at_repo = BTreeMap::from([("repo".to_owned(), "r".to_owned())]);
-    with_view(&repos, &at_repo, None, false, |view| {
+    let at_project = BTreeMap::from([("project".to_owned(), "r".to_owned())]);
+    with_view(&repos, &at_project, None, false, |view| {
         let (repo, shown) = page::servers_of(view);
         assert_eq!(repo.as_deref(), Some("r"));
         assert_eq!(shown.servers.len(), 2);
     });
     for compact in [false, true] {
-        let shown = draw_page(&repos, at_repo.clone(), compact);
+        let shown = draw_page(&repos, at_project.clone(), compact);
         for name in ["git", "linear", "db", "status", "push"] {
             assert!(shown.contains(name), "{name} in {shown}");
         }
@@ -1469,10 +1500,10 @@ fn the_page_and_the_sidebar_draw_the_servers() {
     assert_eq!(page::locked(&servers().servers[0], true), None);
     let off_repos = BTreeMap::from([("r".to_owned(), off)]);
     for compact in [false, true] {
-        let shown = draw_page(&off_repos, at_repo.clone(), compact);
+        let shown = draw_page(&off_repos, at_project.clone(), compact);
         assert!(shown.contains("off in its entry"), "{shown}");
     }
-    // Without a repository, the user's servers alone; the editor, open,
+    // Without a project, the user's servers alone; the editor, open,
     // draws over the page.
     with_view(&repos, &BTreeMap::new(), None, false, |view| {
         let (repo, shown) = page::servers_of(view);
@@ -1485,13 +1516,13 @@ fn the_page_and_the_sidebar_draw_the_servers() {
     let shown = draw_page_in(&repos, BTreeMap::new(), false, window.ui);
     assert!(shown.contains("Add server"), "the editor: {shown}");
     let entry = with_view(&repos, &BTreeMap::new(), None, false, |view| {
-        ui::sidebar(&AtRepo { repo: "r".into() }, view)
+        ui::sidebar(&AtProject::new("r"), view)
     })
     .unwrap();
     assert_eq!(entry.label, "MCP servers");
     assert_eq!(entry.detail.as_deref(), Some("2"));
     assert_eq!(entry.badge.as_ref().map(|(n, _)| n.as_str()), Some("1"));
-    assert_eq!(entry.to.params["repo"], "r");
+    assert_eq!(entry.to.params["project"], "r");
     let run = info("r");
     let status =
         with_view(&repos, &BTreeMap::new(), Some(&run), false, |view| {
@@ -1499,7 +1530,7 @@ fn the_page_and_the_sidebar_draw_the_servers() {
         })
         .unwrap();
     assert_eq!(status.state, "2 servers · 1 connected · 1 needs approval");
-    // A repository without servers says nothing in the run's list.
+    // A project without servers says nothing in the run's list.
     let quiet = info("elsewhere");
     let repos = BTreeMap::from([("elsewhere".to_owned(), Servers::default())]);
     assert!(
@@ -1549,9 +1580,9 @@ fn the_page_signs_in_and_out() {
         "2 servers · 1 connected · 1 needs sign-in"
     );
     let repos = BTreeMap::from([("r".to_owned(), servers)]);
-    let at_repo = BTreeMap::from([("repo".to_owned(), "r".to_owned())]);
+    let at_project = BTreeMap::from([("project".to_owned(), "r".to_owned())]);
     for compact in [false, true] {
-        let shown = draw_page(&repos, at_repo.clone(), compact);
+        let shown = draw_page(&repos, at_project.clone(), compact);
         for label in ["Sign in", "sign out", "ada@example.com"] {
             assert!(shown.contains(label), "{label} in {shown}");
         }
@@ -1580,11 +1611,11 @@ fn the_page_signs_in_and_out() {
         window.acts,
         [
             Act::SignIn {
-                repo: Some("r".into()),
+                project: Some("r".into()),
                 server: "linear".into(),
             },
             Act::SignOut {
-                repo: None,
+                project: None,
                 server: "git".into(),
             },
         ]
@@ -1712,7 +1743,7 @@ fn the_card_shows_the_server_and_the_result() {
     );
 }
 
-/// A repository's prompts are the composer's commands there, with their
+/// A project's prompts are the composer's commands there, with their
 /// arguments; outside it, the user's servers' are. Running one checks
 /// its arguments first: a mistake says so and puts the command back;
 /// otherwise the host is asked, and its answer fills the composer, or
@@ -1725,7 +1756,7 @@ fn prompts_are_commands_that_fill_the_composer() {
     let empty = heiko_ui_plugin::PluginValue::typed(Servers::default());
     let commands = plugin.commands(heiko_ui_plugin::CommandsAt {
         data: &empty,
-        repo: Some(("r", &repo)),
+        project: Some(("r", &repo)),
     });
     let prompt = commands
         .iter()
@@ -1737,7 +1768,7 @@ fn prompts_are_commands_that_fill_the_composer() {
         plugin
             .commands(heiko_ui_plugin::CommandsAt {
                 data: &empty,
-                repo: None,
+                project: None,
             })
             .is_empty()
     );
@@ -1784,7 +1815,7 @@ fn prompts_are_commands_that_fill_the_composer() {
         })
         .unwrap(),
         Act::Prompt {
-            repo: Some("r".into()),
+            project: Some("r".into()),
             command: "mcp__git__commit_message".into(),
             arguments: "changes=\"a fix\"".into(),
         }
@@ -1828,7 +1859,7 @@ fn the_host_gets_prompts_and_lists_what_servers_offer() {
         Transport::Stream(server.dial()),
     )]);
     let greet = |arguments: &str| Act::Prompt {
-        repo: Some("r".into()),
+        project: Some("r".into()),
         command: "mcp__srv__greet".into(),
         arguments: arguments.into(),
     };
@@ -1847,7 +1878,7 @@ fn the_host_gets_prompts_and_lists_what_servers_offer() {
             command: "/mcp__srv__greet style=shy".into(),
         }
     );
-    let data = fixture.repo_data();
+    let data = fixture.project_data();
     let row = &data.servers[0];
     assert_eq!(row.resources.len(), 4);
     assert_eq!(row.templates.len(), 1);
@@ -1900,7 +1931,7 @@ fn the_page_is_drawn_again_when_connections_change() {
     };
     fixture
         .act(Act::Reconnect {
-            repo: None,
+            project: None,
             server: None,
         })
         .unwrap();

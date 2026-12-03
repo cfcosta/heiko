@@ -413,19 +413,19 @@ impl Workspace {
         run_state(&self.attention(run), &run.status, goal)
     }
 
-    /// How many things wait on the person in the open repository: what
-    /// the sidebar's Inbox counts. Until the inbox holds items of its
-    /// own, the chats that need the person.
+    /// How many things wait on the person in the open project: what the
+    /// sidebar's Inbox counts. Until the inbox holds items of its own,
+    /// the chats that need the person.
     pub fn inbox_count(&self) -> usize {
-        self.open_repo().map_or(0, |repo| self.need_you(&repo))
+        self.open_project()
+            .map_or(0, |project| self.need_you(&project))
     }
 
-    /// How many of `repo`'s open chats need the person
+    /// How many of `project`'s open chats need the person
     /// ([`Attention::needs_you`]).
-    pub fn need_you(&self, repo: &str) -> usize {
-        self.runs
-            .iter()
-            .filter(|run| self.repo_of(run) == repo && !self.is_closed(&run.id))
+    pub fn need_you(&self, project: &heiko_ui_plugin::ProjectId) -> usize {
+        self.runs_of(project)
+            .filter(|run| !self.is_closed(&run.id) && !self.in_removed_repo(run))
             .filter(|run| self.attention(run).needs_you())
             .count()
     }
@@ -441,30 +441,17 @@ impl Workspace {
             .sum()
     }
 
-    /// Per-repository count of open chats that need the person, computed in a
-    /// single pass over `self.runs`.
-    pub(crate) fn need_you_by_repo(
-        &self,
-    ) -> std::collections::HashMap<&str, usize> {
-        let mut counts = std::collections::HashMap::new();
-        for run in &self.runs {
-            if !self.is_closed(&run.id) && self.attention(run).needs_you() {
-                *counts.entry(self.repo_of(run)).or_insert(0) += 1;
-            }
-        }
-        counts
-    }
-
     /// How many things need the person, everywhere: the chats that do
-    /// in every repository, what agents left for them, and their own
+    /// in every project, what agents left for them, and their own
     /// plugins that wait on them. Home's badge.
     pub fn need_you_everywhere(&self) -> usize {
-        let by_repo = self.need_you_by_repo();
+        // A hidden project's chats are History's alone.
         let chats: usize = self
             .catalog
-            .repos
+            .projects
             .iter()
-            .map(|repo| by_repo.get(repo.name.as_str()).copied().unwrap_or(0))
+            .filter(|project| !project.hidden)
+            .map(|project| self.need_you(&project.id))
             .sum();
         let left: usize = self
             .waiting()
@@ -485,7 +472,11 @@ impl Workspace {
         let mut runs: Vec<(bool, &RunView, Happened)> = self
             .runs
             .iter()
-            .filter(|run| !self.is_closed(&run.id) && run.ending.is_none())
+            .filter(|run| {
+                !self.is_closed(&run.id)
+                    && run.ending.is_none()
+                    && !self.in_removed_repo(run)
+            })
             .filter_map(|run| {
                 let happened = self.happened(run)?;
                 Some((run.status.is_live(), run, happened))

@@ -27,14 +27,14 @@ use heiko_agent::{
     plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
     tool::RunId,
 };
-use heiko_ui_plugin::{HostCx, PluginHost, RepoCtx};
+use heiko_ui_plugin::{HostCx, PluginHost, ProjectCtx, RepoCtx};
 use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::{
     NAME,
     Record,
-    RepoData,
+    ProjectData,
     Settings,
     launch::{Direnv, Status, launch_for},
 };
@@ -159,12 +159,19 @@ impl Host {
         }
     }
 
-    /// What the repository's menu shows.
-    pub async fn repo_data(&self, repo: &RepoCtx) -> RepoData {
-        let envrc = tokio::fs::metadata(repo.checkout.join(ENVRC))
-            .await
-            .is_ok_and(|meta| meta.is_file());
-        RepoData {
+    /// What the project's menu shows: each of its repositories with an
+    /// `.envrc`.
+    pub async fn project_data(&self, project: &ProjectCtx) -> ProjectData {
+        let mut envrc = Vec::new();
+        for repo in &project.repos {
+            if tokio::fs::metadata(repo.checkout.join(ENVRC))
+                .await
+                .is_ok_and(|meta| meta.is_file())
+            {
+                envrc.push(repo.name.clone());
+            }
+        }
+        ProjectData {
             envrc,
             direnv: self.installed(),
         }

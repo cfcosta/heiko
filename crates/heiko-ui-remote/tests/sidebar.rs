@@ -47,11 +47,10 @@ fn interrupted() -> RunView {
 fn catalog() -> Catalog {
     Catalog {
         repos: vec![Repo {
-            name: REPO.into(),
             main: Some(id("main")),
-            ..Default::default()
+            ..Repo::new(REPO, "")
         }],
-        open_repos: vec![REPO.into()],
+        open_projects: vec![REPO.into()],
         ..Default::default()
     }
 }
@@ -61,7 +60,7 @@ fn catalog() -> Catalog {
 fn with_memory(mut catalog: Catalog) -> Catalog {
     let declaration = heiko_luau_plugins::Declaration {
         name: heiko_luau_plugins::names::MEMORY.into(),
-        repo_menu: Some(heiko_luau_plugins::RepoNav {
+        project_menu: Some(heiko_luau_plugins::ProjectNav {
             label: "Memory".into(),
             page: "notes".into(),
             icon: "memory".into(),
@@ -105,10 +104,10 @@ fn runs() -> Vec<RunView> {
 
 /// What each listed row of the repository says, in the sidebar's order.
 fn rows(ws: &Workspace) -> Vec<(String, Attention)> {
-    let all = ws.repo_rows("");
+    let all = ws.project_rows("");
     let tree: Vec<RunView> = all
         .iter()
-        .flat_map(|rows| ws.repo_tree(rows))
+        .flat_map(|rows| ws.project_tree(rows))
         .filter_map(|row| match row {
             TreeRow::Run { run, .. } => Some(run.clone()),
             TreeRow::Child { .. } => None,
@@ -198,7 +197,7 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
         said.iter().map(|(title, _)| title.clone()).collect();
     assert_eq!(order, order_before);
     // Asking, ready to land and would conflict need the person.
-    let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(REPO));
+    let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(&REPO.into()));
     assert_eq!(need_you, 3);
     // Each row says it with one icon, the Inbox counts the three that
     // need the person, and Home lists them as waiting on the person.
@@ -232,7 +231,7 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
     phone.update(&mut cx, |ws, cx| ws.apply(snapshot, cx));
     cx.run_until_parked();
     let on_phone = phone.update(&mut cx, |ws, _| {
-        let need_you = ws.need_you(REPO);
+        let need_you = ws.need_you(&REPO.into());
         (rows(ws), need_you)
     });
     assert_eq!(on_phone, (said, 3));
@@ -264,7 +263,7 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
             cx,
         );
         assert!(ws.is_closed(&id("ready")) && ws.is_closed(&id("conflict")));
-        assert_eq!(ws.need_you(REPO), 0);
+        assert_eq!(ws.need_you(&REPO.into()), 0);
         let said = rows(ws);
         let order: Vec<&str> =
             said.iter().map(|(title, _)| title.as_str()).collect();
@@ -409,7 +408,7 @@ fn queued_chats_and_conflicts_on_main_say_so(cx: &mut TestAppContext) {
     assert_eq!(said_of("idle"), Attention::Idle);
     // Main's conflicts and the chat waiting for a confirmation need the
     // person; the clean one waits on main alone.
-    let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(REPO));
+    let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(&REPO.into()));
     assert_eq!(need_you, 2);
 
     let snapshot = workspace.read_with(&cx, |ws, _| ws.snapshot());
@@ -459,7 +458,7 @@ fn queued_chats_and_conflicts_on_main_say_so(cx: &mut TestAppContext) {
                 needs_confirmation: false
             }))
         );
-        assert_eq!(ws.need_you(REPO), 0);
+        assert_eq!(ws.need_you(&REPO.into()), 0);
     });
 }
 
@@ -482,9 +481,9 @@ fn a_run_folds_its_children_away(cx: &mut TestAppContext) {
     let workspace = window.root(cx).unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     let tree = |ws: &Workspace| -> Vec<(String, Option<bool>)> {
-        let all = ws.repo_rows("");
+        let all = ws.project_rows("");
         all.iter()
-            .flat_map(|rows| ws.repo_tree(rows))
+            .flat_map(|rows| ws.project_tree(rows))
             .filter_map(|row| match row {
                 TreeRow::Run { run, folded, .. } => {
                     Some((run.title.clone(), folded))
@@ -580,7 +579,7 @@ fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(listed, ["working", "new", "old"]);
         // Sub-agents at work do not count toward the chats shown.
-        let rows = ws.repo_rows("");
+        let rows = ws.project_rows("");
         assert_eq!(rows[0].older, 0);
         assert_eq!(rows[0].main_children, None);
         assert_eq!(rows[0].total, 3, "main and the two that ended");
@@ -614,7 +613,7 @@ fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
     // The tree's rows: each run's title, how deep it is, and its route.
     let tree = |ws: &Workspace| -> Vec<(String, usize, Option<Route>)> {
         let rows = ws.rows_named(REPO).unwrap();
-        ws.repo_tree(&rows)
+        ws.project_tree(&rows)
             .into_iter()
             .filter_map(|row| match row {
                 TreeRow::Run { run, depth, .. } => {
@@ -735,17 +734,18 @@ fn a_spawned_sub_agent_is_listed_under_its_run(cx: &mut TestAppContext) {
 /// The switcher's squares tell repositories apart: one letter, and two
 /// where names start alike.
 #[test]
-fn squares_whose_names_start_alike_show_two_letters() {
+fn a_square_whose_name_starts_as_one_before_it_shows_two_letters() {
     let letters = heiko_ui_remote::ui::chrome::switcher_letters(
         ["heiko-agent", "docbert", "homelab.nix", "heiko-design", "…"]
             .into_iter(),
     );
     let shown = |name: &str| letters[name].as_str();
     assert_eq!(shown("docbert"), "D");
-    // The first pair none before it took.
-    assert_eq!(shown("heiko-agent"), "He");
+    // The first keeps its letter; one after it takes the first pair
+    // none before it took.
+    assert_eq!(shown("heiko-agent"), "H");
     assert_eq!(shown("homelab.nix"), "Ho");
-    assert_eq!(shown("heiko-design"), "Hi");
+    assert_eq!(shown("heiko-design"), "He");
     assert_eq!(shown("…"), "?");
 }
 
@@ -828,12 +828,12 @@ fn a_row_says_where_its_run_stands_with_one_icon() {
     assert_eq!(rests(RunStatus::Planning, None), State::Working);
 }
 
-/// A repository menu's entry does what it says, not what the row drawn
-/// under the menu does: Memory, memory's own entry, opens the
-/// repository's notes, and Fetch new commits asks the host to fetch,
-/// and the menu closes after each.
+/// A project menu's entry does what it says, not what the row drawn
+/// under the menu does: Memory, memory's own entry, opens the project's
+/// notes, and Remove from heiko asks the host to stop listing the
+/// project, and the menu closes after each.
 #[gpui::test]
-fn the_repo_menu_entries_do_what_they_say(cx: &mut TestAppContext) {
+fn the_project_menu_entries_do_what_they_say(cx: &mut TestAppContext) {
     use std::{cell::RefCell, rc::Rc};
 
     use gpui::{Modifiers, size};
@@ -856,7 +856,7 @@ fn the_repo_menu_entries_do_what_they_say(cx: &mut TestAppContext) {
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.simulate_resize(size(gpui::px(1200.), gpui::px(800.)));
     let click = |cx: &mut VisualTestContext, id: &'static str| {
-        workspace.update(cx, |ws, cx| ws.toggle_repo_menu(REPO, cx));
+        workspace.update(cx, |ws, cx| ws.toggle_project_menu(&REPO.into(), cx));
         cx.run_until_parked();
         let entry = cx.debug_bounds(id).expect("the menu is drawn");
         cx.simulate_click(entry.center(), Modifiers::none());
@@ -864,14 +864,18 @@ fn the_repo_menu_entries_do_what_they_say(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(id).is_none(), "the menu closed");
     };
 
-    let notes = heiko_luau_plugins::ui::repo_page_link(
+    let notes = heiko_luau_plugins::ui::project_page_link(
         heiko_luau_plugins::names::MEMORY,
         "notes",
         REPO,
     );
     click(&mut cx, "link:Memory");
     workspace.update(&mut cx, |ws, _| {
-        assert_eq!(ws.selected_repo(), Some(REPO), "its repository's");
+        assert_eq!(
+            ws.selected_project(),
+            Some(&REPO.into()),
+            "its project's"
+        );
         assert!(
             matches!(
                 ws.route(),
@@ -886,10 +890,13 @@ fn the_repo_menu_entries_do_what_they_say(cx: &mut TestAppContext) {
     });
 
     events.borrow_mut().clear();
-    click(&mut cx, "menu-update");
-    assert_eq!(
-        events.borrow().as_slice(),
-        [WorkspaceEvent::UpdateRepo { repo: REPO.into() }]
+    click(&mut cx, "menu-remove");
+    assert!(
+        events.borrow().iter().any(|event| matches!(
+            event,
+            WorkspaceEvent::HideProject { project, .. } if *project == REPO
+        )),
+        "removing asks the host to stop listing the project"
     );
 }
 

@@ -351,7 +351,7 @@ pub(super) fn hook_name(hook: &Hook) -> String {
         Hook::AgentPolicy(name) => format!("agent_policy.{name}"),
         Hook::Forge(name) => format!("forge.{name}"),
         Hook::Job(name) => format!("jobs.{name}"),
-        Hook::RepoData => "repo_data".into(),
+        Hook::ProjectData => "project_data".into(),
         Hook::App => "app".into(),
         Hook::AppPage => "page".into(),
         Hook::AppSetup => "setup".into(),

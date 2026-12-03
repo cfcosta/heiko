@@ -35,7 +35,7 @@ impl UiPlugin for Worker {
     type State = ();
     /// What it has to say there, if anything.
     type Data = String;
-    type RepoData = ();
+    type ProjectData = ();
     type Settings = ();
 
     fn name(&self) -> &'static str {
@@ -93,7 +93,7 @@ fn open(
     let window = cx.add_window(|window, cx| {
         let mut catalog = Catalog {
             repos: vec![Repo::new(REPO, "~/heiko-agent")],
-            open_repos: vec![REPO.into()],
+            open_projects: vec![REPO.into()],
             plugins: vec![PluginInfo {
                 name: NAME.into(),
                 description: String::new(),
@@ -141,7 +141,7 @@ fn route(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Route {
 /// page it names.
 #[gpui::test]
 fn a_running_job_shows_and_opens_its_page(cx: &mut TestAppContext) {
-    let page = Link::page("review").param("repo", REPO);
+    let page = Link::page("review").param("project", REPO);
     let (workspace, mut cx) = open(vec![job("import", Some(page))], "", cx);
     click("status-job-worker-import", &mut cx);
     assert_eq!(
@@ -149,7 +149,7 @@ fn a_running_job_shows_and_opens_its_page(cx: &mut TestAppContext) {
         Route::Plugin {
             plugin: NAME.into(),
             page: "review".into(),
-            params: [("repo".to_owned(), REPO.to_owned())].into(),
+            params: [("project".to_owned(), REPO.to_owned())].into(),
         }
     );
 }

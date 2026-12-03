@@ -906,10 +906,35 @@ fn repos(
         ),
         _ => None,
     };
+    // A new project is named here, above its first repository.
+    let naming =
+        matches!(ws.adding_to, crate::workspace::AddTo::New(_)).then(|| {
+            div()
+                .debug_selector(|| "project-name".to_owned())
+                .flex()
+                .flex_col()
+                .mb(sp(6.))
+                .child(section_header("Project", None, t))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(rems(2.75))
+                        .border_b_1()
+                        .border_color(t.hairline)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(rems(0.))
+                                .child(ws.project_name.clone()),
+                        ),
+                )
+        });
     let list = div()
         .w_full()
         .flex()
         .flex_col()
+        .children(naming)
         .child(section_header("Repositories", header_meta, t))
         .child(
             div()
@@ -954,7 +979,11 @@ fn repos(
         .child(headline(
             motion,
             (
-                "Pick repositories",
+                match &ws.adding_to {
+                    crate::workspace::AddTo::New(_) => "New project",
+                    crate::workspace::AddTo::Project(_) => "Add a repository",
+                    crate::workspace::AddTo::Own => "Pick repositories",
+                },
                 "heiko clones each into its own storage, as a jj \
                  repository. Runs work there, never in your checkouts.",
             ),

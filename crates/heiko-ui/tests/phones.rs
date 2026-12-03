@@ -384,7 +384,7 @@ fn root_digests_for_phones_scopes_views_per_device(cx: &mut TestAppContext) {
         layout: Layout::of(true, 390.),
     };
     let key_b = ViewKey {
-        view: View::Commands { repo: None },
+        view: View::Commands { project: None },
         layout: Layout::of(true, 412.),
     };
 

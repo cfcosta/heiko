@@ -1,4 +1,4 @@
-//! Pushing a project's work to the remote it came from, with `git`
+//! Pushing a checkout's work to the remote it came from, with `git`
 //! through jj-lib (`docs/reference/vcs.md`, "Pushing", ADR 0023):
 //! trunk's own commits as they are, so their commit and change ids stay,
 //! and a chat's commits replayed onto the remote's trunk for a pull
@@ -48,14 +48,14 @@ use jj_lib::{
 };
 use pollster::block_on;
 
-use super::{ProjectRepo, commit, import_options, range};
+use super::{CheckoutRepo, commit, import_options, range};
 use crate::{
     error::VcsError,
     revsets::{ConfigRevsets, remote_heads},
     session::{SHORT_ID, short_commit},
 };
 
-/// The remote a project comes from and pushes to. Its branches are the
+/// The remote a checkout comes from and pushes to. Its branches are the
 /// Git store's remote-tracking branches, `<branch>@origin` to jj; its
 /// config holds only its URL, with no fetch refspec, so a push never
 /// writes remote-tracking refs on its own: a pull request's branch
@@ -69,7 +69,7 @@ const HELPER: &str = "!f() { if [ \"$1\" = get ]; then echo \
                       username=x-access-token; echo \
                       \"password=$HEIKO_GIT_TOKEN\"; fi; }; f";
 
-impl ProjectRepo {
+impl CheckoutRepo {
     /// The remote's trunk as the last fetch or push left it: what
     /// `<trunk>@origin` names, a full commit id in hex. `None` when the
     /// remote has no such branch.
@@ -223,9 +223,9 @@ impl ProjectRepo {
 
     /// Points the remote's branch `branch` at `head` (a full commit id
     /// in hex) if the remote has it at `expected` (absent when `None`),
-    /// a pull request's branch. Nothing of the project changes: the
+    /// a pull request's branch. Nothing of the checkout changes: the
     /// branch is not a bookmark here. With `git.sign-on-push`, the
-    /// copies [`ProjectRepo::replay`] made that the person wrote are
+    /// copies [`CheckoutRepo::replay`] made that the person wrote are
     /// signed first, as copies again: returns the head pushed, `head`
     /// when nothing needed signing.
     pub fn push_branch(
@@ -349,7 +349,7 @@ impl ProjectRepo {
     }
 
     /// With `git.sign-on-push`, signs the copies under `head` that
-    /// [`ProjectRepo::replay`] made, down to `expected` or the first
+    /// [`CheckoutRepo::replay`] made, down to `expected` or the first
     /// commit jj records, where the person wrote them and they are
     /// unsigned: each a copy again, on the one before, in a transaction
     /// that is dropped, as `replay` writes them. Returns the new head.

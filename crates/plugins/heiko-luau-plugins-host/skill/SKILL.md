@@ -86,13 +86,13 @@ return heiko.plugin {
   view = function(model, env) end,
   actions = { name = function(args, model, env) end },
   nav = { label = "Deploys", icon = "plug", page = "deploys" },  -- its sidebar entry
-  pages = { board = function(params, model, env) end },  -- its pages, of a repository or of the app
-  repo_nav = { label = "Todo", page = "board", icon = "list" },
-  repo_menu = { label = "Todo", page = "board", icon = "list" },  -- in each repository's menu
-  keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the repository
+  pages = { board = function(params, model, env) end },  -- its pages, of a project or of the app
+  project_nav = { label = "Todo", page = "board", icon = "list" },  -- its entry under each project
+  project_menu = { label = "Todo", page = "board", icon = "list" },  -- in each project's menu
+  keys = { ["alt-g"] = "board" },  -- any non-reserved shortcut, to a page of the project
   accent = "teal",                 -- optional theme accent: orange, teal, yellow, cyan, blue, sky, purple, green (also allowed in heiko.toml)
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
-  repo_data = function(_, model, env) end,   -- what its entry under a repository shows
+  project_data = function(_, model, env) end,   -- what its entry under a project shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
   commands = { name = { description, args, icon, popover, run = function(text, model, env) end } },
   jobs = { name = { every = 3600, label = "...", run = function(_, model, env) end } },
@@ -118,7 +118,7 @@ tool's `call`, `env.run.call` is the call's id.
 Every hook is a function of `(input, model, env)`:
 
 - `input` is what the hook is given, as the table below says, and `nil`
-  for a hook that is given nothing (a job's `run`, `repo_data`, `app`).
+  for a hook that is given nothing (a job's `run`, `project_data`, `app`).
 - `model` is the plugin's model for this run (a job's is its own): the
   model itself, not a copy. Change it in place. Never put a new table in its place
   (`model = {}` changes nothing); to reset it, clear its keys.
@@ -342,7 +342,7 @@ heiko.log("read " .. #text .. " bytes")                    -- a line in its log
 awaits, nothing else touches the model: that stretch of code is one
 step. While a hook waits, other things run on the same model: an
 action the person pressed, another hook, a job's tick. Another run in
-the repository may write the store. So after each await, read the model
+the project may write the store. So after each await, read the model
 fields and the store keys you use again. Do not keep a value from
 before an await and then decide on it, or write it back. `t.hooks`
 (below) finds a hook that does.
@@ -375,13 +375,14 @@ why it failed. One that fails does not raise.
 
 `env` holds:
 
-| Field          | What it is                                                                                                                                                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `env.run`      | `{ id, kind = "main" or "chat" or "sub_agent", repo, model, turn }`; in a tool's `call`, `call` too; in an action, `{ id, live, decide }`: whether the run is going on, and a decider key is saved |
-| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970         |
-| `env.settings` | what the person set, over `settings.default`; per repository when one keeps its own copy                                                                                                           |
-| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                |
-| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                   |
+| Field          | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env.run`      | `{ id, kind = "main" or "chat" or "sub_agent", project, repos, repo_kind, model, turn }`: `project` is its project's id, `repos` the repositories it works in, `{ id, name, path }` each, its home first; in a tool's `call`, `call` too; in an action, `{ id, project, repos, live, decide }`: whether the run is going on, and a decider key is saved; in a hook of a project outside a run, `{ project, repos }` with all the project's repositories |
+| `env.project`  | in every hook that has a project: `{ id, name, repos }`, its id, the name the switcher lists it under, and all its repositories, `{ id, name, path }` each (below)                                                                                                                                                                                                                                                                                      |
+| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970                                                                                                                                                                                                                                                              |
+| `env.settings` | what the person set, over `settings.default`; per project when one keeps its own copy                                                                                                                                                                                                                                                                                                                                                                   |
+| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                                                                                                                                                                                                                                                                     |
+| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                                                                                                                                                                                                                                                                        |
 
 The commands, in `heiko.cmd`:
 
@@ -391,16 +392,16 @@ The commands, in `heiko.cmd`:
 | `cmd.infer(request)`                                                         | with `uses.infer`: the person's model (below); awaited                                                                                                                                                                              |
 | `cmd.decide.ask(request)`                                                    | with `uses.decide`: the decider, in a tool's `call` and every run hook but `on_event`, booked to the run; awaited, it gives `(answers, cost)`                                                                                       |
 | `cmd.http.request(request)`                                                  | with `uses.network`: an HTTP request (below); awaited                                                                                                                                                                               |
-| `cmd.store.get(key)`, `list(prefix)`, `commit(spec)`; `put`, `delete`        | with `uses.store`: the plugin's store in the repository (below); reads and CAS `commit` awaited, `put`/`delete` given                                                                                                               |
+| `cmd.store.get(key)`, `list(prefix)`, `commit(spec)`; `put`, `delete`        | with `uses.store`: the plugin's store in the project (below); reads and CAS `commit` awaited, `put`/`delete` given                                                                                                                  |
 | `cmd.transcript()`                                                           | with `uses.transcript`, in `before_request`, `after_tool_result` and `rewrite_context`: the run's conversation, whole (below); in `rewritten`, what the rewrite replaced; in `run_end`, the run's conversation as it ended; awaited |
 | `cmd.measure(rewrite)`                                                       | in `rewrite_context`: the bytes of JSON before and after `rewrite` (above); awaited                                                                                                                                                 |
-| `cmd.archive.path(kind)`; `cmd.archive.write(path, text)`                    | with `uses.archive`: a new file's path in heiko's archive of the repository, awaited; and writing it, once, for its owner alone, given                                                                                              |
+| `cmd.archive.path(kind)`; `cmd.archive.write(path, text)`                    | with `uses.archive`: a new file's path in heiko's archive of the run's home repository, awaited; and writing it, once, for its owner alone, given                                                                                   |
 | `cmd.files.*`                                                                | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` (below)                                                                            |
-| `cmd.blobs.put_file(path)`                                                   | with `uses.files`: keeps a file's bytes in the run's repository, for `ui.image` (below); awaited                                                                                                                                    |
+| `cmd.blobs.put_file(path)`                                                   | with `uses.files`: keeps a file's bytes in the run's project, for `ui.image` (below); awaited                                                                                                                                       |
 | `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)` | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                          | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                  | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
-| `cmd.repos()`, `cmd.stores(repo)`, `cmd.chats.{wake, start, steer}`          | with `uses.chats`: repositories with stores, another repository's store, and waking, starting or steering chats (below)                                                                                                             |
+| `cmd.projects()`, `cmd.stores(project)`, `cmd.chats.{wake, start, steer}`    | with `uses.chats`: the ids of the projects with stores, another project's store, and waking, starting or steering chats (below)                                                                                                     |
 | `cmd.agents.*`                                                               | with `uses.agents`: autonomous-agent control (`overview`, `notify`, `asked`, `ask`, `waiting`, `hops_of`, `send`, `schedule`, `scheduled`, `unschedule`, `act`); awaited                                                            |
 | `cmd.allow{ title, text? }`                                                  | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
 | `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`            | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
@@ -592,7 +593,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.store.commit({ expect, put, delete })` | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                                                            |
 | `heiko.store.transact(fn, opts)`              | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete}` with read-your-writes and deep-copied `expect`)                                    |
 | `heiko.store.bump(key?, by?)`                 | atomically increments `key` (default `"rev"`, by `1`) via CAS and returns the new value                                                                               |
-| `heiko.store.of(repo)`                        | the same store helpers on another repository's store, in a job                                                                                                        |
+| `heiko.store.of(project)`                     | the same store helpers on the plugin's store in the project with the id `project`, in a job                                                                           |
 | `heiko.files.*`                               | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` |
 | `heiko.http.request(request)`                 | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                                                                 |
 | `heiko.time.format(at)`, `parse`, `duration`  | awaited host local-time formatting (`YYYY-MM-DD HH:MM`), parsing, and duration parsing                                                                                |
@@ -698,9 +699,10 @@ Plain tables, drawn by heiko on the computer and on the phone:
   model
 - `ui.due(id, at)` and `ui.ago(id, at)`: live countdown (`in 5m`, then `now`)
   or elapsed time (`5m ago`) for `at` (milliseconds since 1970)
-- `ui.image(blob, mime, repo, height)`: a blob `cmd.blobs.put_file` kept
-  in the repository `repo` (`env.run.repo`), `height` rems tall; the
-  interface asks for its bytes once and keeps them
+- `ui.image(blob, mime, project, height)`: a blob `cmd.blobs.put_file`
+  kept in the project with the id `project` (`env.run.project`),
+  `height` rems tall; the interface asks for its bytes once and keeps
+  them
 - `ui.graph(nodes, edges, height)`: a small map of nodes
   (`{ id, label, x, y, tone, focus, page }`, `x` and `y` from 0 to 1)
   joined by `{ from, to }` edges
@@ -747,12 +749,15 @@ App-level views returned from `app()` may also populate:
 
 - `app.repo_kind`: `{ kind, title, page, new?, empty?, place? }`, a sidebar
   section for a repository kind.
-- `app.kind_rows`: `{ [repo] = { end?, line? } }`, trailing status node and
-  sub-line for a repository in its kind's sidebar section.
+- `app.kind_rows`: `{ [project] = { end?, line? } }`, trailing status node
+  and sub-line for a repository in its kind's sidebar section, by the id
+  of the project it is: each of heiko's own repositories of a kind is a
+  project of one repository, whose id is given, never its name
+  (`cmd.files.repositories()` says each repository's `project`).
 - `app.waiting`: `{ groups = { { name, run?, items = { ... }, away? } } }`,
   pending items waiting on the person for desktop/phone notifications.
-- `app.run_status`: `{ [repo] = { name?, state, tone? } }`, app-backed run
-  status line entry.
+- `app.run_status`: `{ [project] = { name?, state, tone? } }`, app-backed
+  run status line entry for the runs of the project with that id.
 
 `view` is drawn after each step that changed the model, from a frozen
 copy of it: `view(model, env)` reads, and cannot change the model nor
@@ -815,7 +820,9 @@ A button whose action starts with `heiko.` asks heiko, not the plugin, on
 the run the tree is drawn in (or its page shows):
 `ui.button("Ship it", "heiko.send", { text = "ship it" })` sends the next
 message; `heiko.steer` cuts into a turn going on; `heiko.composer` puts
-`text` in the composer; `heiko.start` starts a run in `repo` with `text`;
+`text` in the composer; `heiko.start` (`{ project, repo?, text }`) starts
+a run with `text` in the project with the id `project`, in its
+repository named `repo`, or in its first when it names none;
 `heiko.alert` shows `title` and `message`; `heiko.details` opens the run's
 details; `heiko.pane` opens the run's pane; `heiko.open_run` opens the run
 `run`; `heiko.cancel` stops the run, as its Stop button does. An action of the
@@ -847,15 +854,15 @@ A plugin's `jobs` are work it does by itself while heiko runs: each
 `run(_, model, env)` once `every` seconds passed since it last ran (at least 1),
 heiko's restarts or not, shown with the person's other jobs. One that
 runs more often than every minute is a tick: it is not shown, and when
-it last ran is kept only while heiko runs. Its `model` is its own, one
-per repository, kept from run to run; `env.run` is empty. A job reaches what the
+it last ran is kept only while heiko runs. Its `model` is its own,
+kept from run to run; `env.run` is empty, and it has no `env.project`. A job reaches what the
 plugin's other hooks outside a run do: HTTP to its hosts, and `infer`
 with `uses.model`. A new job is new reach. In tests, `run:job(name)`.
 
-With `uses = { chats = true }`, a job reaches every chat: `heiko.await(cmd.repos())`
-lists the repositories the plugin keeps a store in, `cmd.stores(repo)`
-is one's store, as `cmd.store` is in a hook (`heiko.await(cmd.stores(repo).get(key))`,
-`heiko.give(cmd.stores(repo).put(key, value))`), and
+With `uses = { chats = true }`, a job reaches every chat: `heiko.await(cmd.projects())`
+lists the ids of the projects the plugin keeps a store in, `cmd.stores(project)`
+is one's store, as `cmd.store` is in a hook (`heiko.await(cmd.stores(project).get(key))`,
+`heiko.give(cmd.stores(project).put(key, value))`), and
 `heiko.await(cmd.chats.wake(run, text))` starts a turn of the chat `run`
 on heiko's message `text`. It answers `"started"`, `"busy"` when a turn of the chat is going, or
 `"gone"` when the chat takes no more messages, and fails when the turn
@@ -866,16 +873,38 @@ turns, which cost.
 A plugin with `nav`, `{ label, icon? }`, has an entry in the sidebar that
 opens its page; `icon` names one of the interface's icons.
 
-### A repository's store, pages and chats
+### A project: its repositories, store, pages and chats
+
+A project is what the sidebar's switcher selects, and the scope of
+everything a plugin keeps and draws: its store, its pages, its entry in
+the sidebar, its settings' copy. It holds one or more repositories. A
+project is known by its id, a string heiko gives it once: its name can
+change, so a name is never a key. A repository belongs to exactly one
+project.
+
+- In a run, `env.run.project` is the id of the run's project and
+  `env.run.repos` the repositories the run works in, `{ id, name, path }`
+  each (`path` its checkout), its home first: the repository it started
+  in. There is no `env.run.repo`.
+- In a hook of a project outside a run (`project_data`, a page of the
+  project, an action from one, `recover`), `env.run` is
+  `{ project, repos }` with all the project's repositories, in the
+  project's order.
+- In both, `env.project` is `{ id, name, repos }`: the project's id, the
+  name the switcher lists it under, and all its repositories. `app`,
+  `setup`, a page of the app and a job have no project, and no
+  `env.project`.
 
 With `uses = { store = true }`, a plugin keeps a store in each
-repository, apart from heiko's and from every other plugin's: keys and
+project, apart from heiko's and from every other plugin's and from its
+own in any other project: keys and
 JSON values. Reads are awaited, `heiko.await(cmd.store.get(key))` (`nil`
 when the key is not there) and `heiko.await(cmd.store.list(prefix))`
 (each `{ key, value }`, in key order); writes are given,
 `heiko.give(cmd.store.put(key, value))` and
 `heiko.give(cmd.store.delete(key))`. A read after a write sees it. The
-store is shared by every run in the repository, and taken a step at a
+store is shared by every run in the project, whichever of its
+repositories each works in, and taken a step at a
 time: a step's writes are kept when it ends, all of them or, when it
 fails, none. Across an await, another run may write. So a hook that
 reads, then writes, as claiming something does, reads again after any
@@ -893,30 +922,35 @@ local function claim(id, env)
 end
 ```
 
-`pages` are the plugin's pages of a repository: each `page(params,
-model, env)` returns a view tree, `params.repo` the repository, its
+`pages` are the plugin's pages of a project: each `page(params,
+model, env)` returns a view tree, `params.project` the project's id, its
 store in `cmd.store`, and `env.run.decide` whether a decider key is saved. A
 page is a hook: it may await its store and files. A run's view
-links to one of them with `params.repo`:
-`ui.link("Review", "rules", { params = { repo = env.run.repo } })`. `repo_nav`, `{ label, page, icon? }`, is its entry under
-each repository in the sidebar, opening that page; `repo_data(_, model, env)`
+links to one of them with `params.project`:
+`ui.link("Review", "rules", { params = { project = env.run.project } })`. `project_nav`, `{ label, page, icon? }`, is its entry under
+each project in the sidebar, opening that page of that project; `project_data(_, model, env)`
 returns what the entry shows, `{ nav = { detail?, badge?, tone? } }`
-among it. Its `repo_data.composer`, `{ placeholder, prompt }`, is a
+among it. Its `project_data.composer`, `{ placeholder, prompt }`, is a
 suggestion for the next run there: the empty composer of a new run says
 `placeholder`, and Tab puts `prompt` in it. The first active plugin's
 shows. A page's buttons and inputs carry out the plugin's `actions`
-in that repository, on its store there, with the page's own params in
+in that project, on its store there, with the page's own params in
 `args.params`. Its links to its own pages (`ui.link(label, page, {
-params })`) open them of that repository.
+params })`) open them of that project.
 
 `recover(input, model, env)` is called once as heiko starts, in each
-repository, with `input.runs`, the runs heiko found cut off when it last
+project, with `input.runs`, the runs heiko found cut off when it last
 closed: what the plugin keeps for them it lets go of there.
 
 With `uses = { chats = true }`, hooks and actions start or steer chats
 directly via Elm commands: `local started = heiko.await(heiko.cmd.chats.start{
-repo?, text })` starts a chat in `repo` (the hook's own when it names none)
-and returns `{ run, repo }`; `heiko.await(heiko.cmd.chats.steer{ run, text })`
+project?, repo?, text })` starts a chat and returns `{ run, project, repo }`.
+`project` is a project's id, the hook's own when it names none; `repo` is
+one of that project's repositories, by name. With no `repo`, a chat in the
+hook's own project starts in the hook's repository (a run's home, else the
+project's first), and one in another project in that project's first. A
+`repo` that is not the project's, and a project heiko does not list, are
+refused. `heiko.await(heiko.cmd.chats.steer{ run, text })`
 says `text` to the chat `run`, cutting into a turn going on, and returns
 `{ run }`.
 
@@ -950,7 +984,7 @@ it reads (8 MiB without one); `cmd.files.list(path)` what a folder
 holds, `{ name, dir, size }` each; `cmd.files.image(path)` its `size`
 and, when heiko draws it, its `mime`, `width` and `height` (none for an
 SVG). `cmd.blobs.put_file(path)` keeps a file of at most 8 MiB in the
-run's repository and gives `{ id, digest, size_bytes }`, for
+run's project and gives `{ id, digest, size_bytes }`, for
 `ui.image`: its bytes never pass through the plugin. Each folder is new
 reach.
 
@@ -971,15 +1005,21 @@ the folders it is in; `cmd.files.remove(path)` removes a file or an
 empty folder; `cmd.files.rename(from, to)` moves one, in place of a file
 there; `cmd.files.mkdir(path)` makes a folder. A path is written where
 it really is, and nothing past the written folders, nor the folder
-itself, is. `"repository"` names heiko's own folder for the run's
-repository, beside its rules; a plugin's own folders, `"data/<name>"`
-and `"repository/<name>"`, are written with no Allow, and any other it
-writes waits for an Allow of its own. Outside a run (a job, an action
-of the app) `cmd.files.repository(name)` is that folder for each
-repository heiko has, by name, or `nil`; a `"repository/..."` folder is
-that folder of each of them there, and `cmd.files.repositories()` lists
-them, `{ id, name, folder, remote, normalized }` each, for a plugin
-whose `uses.files` names `repository`. `cmd.files.remote(path)` is the
+itself, is. `"repository"` names heiko's own folder for one repository,
+beside its rules: in a run, the run's home repository's; in a hook of a
+project outside a run, the project's first repository's. A plugin's own
+folders, `"data/<name>"` and `"repository/<name>"`, are written with no
+Allow, and any other it writes waits for an Allow of its own.
+`cmd.files.repository(name)` is that folder of the repository `name`, or
+`nil`: in a hook with a project, of each of the project's repositories;
+outside one (a job, an action of the app), of each repository heiko
+has. A `"repository/..."` folder is reached in each of them by that
+path: in the other repositories of the hook's project, and outside a
+project in every repository. `cmd.files.repositories()` lists every
+repository heiko lists, `{ id, project, name, folder, remote,
+normalized }` each, `project` the id of the project it is in, for a
+plugin whose `uses.files` names `repository`: those whose `project` is
+`env.run.project` are the project's own. `cmd.files.remote(path)` is the
 Git remote of the repository a folder it reads is in (a checkout, a
 worktree or a jj repository), `origin` first: `{ url, normalized }`,
 `normalized` its host lowercased and its path, with no scheme, user,
@@ -1008,21 +1048,21 @@ commands = {                         -- in place of a table of commands
 The host runs `app` as it draws the catalog, at most once a second; its
 `nav` gives the sidebar entry's `detail` and `badge`. `page` draws in
 place of the plugin's card on the plugins page, and its buttons are its
-actions, run with no run and no repository; `heiko.reveal` shows a folder
+actions, run with no run and no project; `heiko.reveal` shows a folder
 `uses.files` names in the file manager. `commands.list` gives the
 composer's commands by name, and `run` carries one out. A test reaches
 them with `run:app()`, `run:app_page(app)` and `run:commands(app)`, its
 `spec.roots` saying where each folder is.
 
-A page of `pages` is drawn outside any repository too, as a page of
-the app: a link that names no `repo` opens it there, as `nav.page`
+A page of `pages` is drawn outside any project too, as a page of
+the app: a link that names no `project` opens it there, as `nav.page`
 does, with `cmd.files` and the plugin's store of the app, and it is
 drawn again as what `app` keeps changes. A page reads what the inputs
 `drafts` names hold as `params.drafts`, drawn again as they change. A
-button may name `heiko.open` (`{ page, params, repo }`), and an action
+button may name `heiko.open` (`{ page, params, project }`), and an action
 give `heiko.give(heiko.cmd.interface("open", { ... }))`: one of the plugin's own pages,
-of `repo` or of the app. What `app` keeps as `menu`, a piece, is drawn
-in each repository's menu, after its `repo_menu` entry.
+of the project with the id `project` or of the app. What `app` keeps as `menu`, a piece, is drawn
+in each project's menu, after its `project_menu` entry.
 `ui.switch(label, detail, on, action, args)` is a switch whose flip
 carries out `actions[action]`. A test draws a page of the app with
 `run:app_page_of(name, params)`.
@@ -1034,7 +1074,7 @@ repositories picked so far, `env.run.picked` (`{ name, id, folder,
 remote }` each); `run:setup(app, picked)` in a test. `models(app)` its
 section of the Models screen. Their buttons may name `heiko.copy` (`text`,
 and a `url` to open after), `heiko.open_url` (an `https` one) and
-`heiko.setup_done`. Outside a repository, `cmd.store` in `app`, a page of
+`heiko.setup_done`. Outside a project, `cmd.store` in `app`, a page of
 the app, its actions and a job is the plugin's store of the app. A test
 reaches them with `run:setup(app)`, `run:models(app)`, and a forge's
 hooks with `run:forge(name, input)`.
@@ -1063,7 +1103,7 @@ chat's side panel. Three pieces are bound to a key of the settings
 - `ui.field(key, { kind = "number", placeholder = "..." })`: a line of
   text, or a number; Enter saves it.
 
-The person sets them everywhere or per repository. A value the schema
+The person sets them everywhere or per project. A value the schema
 no longer accepts gives way to the defaults, and the pane says so.
 
 ### Modules
@@ -1148,7 +1188,11 @@ local t = heiko.test
 t.case("what it checks", function()
   local run = t.run {
     now = "2026-10-09T10:00:00Z",  -- an ISO date: a Friday
-    id = "r1", repo = "heiko",       -- the run's id and repository, else "test"
+    id = "r1", project = "p-1",    -- the run's id and its project's id, else "test"
+    project_name = "heiko",        -- env.project.name, else the project's id
+    run_repos = { { id = "r", name = "heiko", path = "/heiko" } },
+                                   -- env.run.repos, home first; else the one repository "test" at "/test"
+    project_repos = { ... },       -- env.project.repos, else the run's
     settings = { ... },            -- else the defaults
     state = { ... },               -- the model, else {}
     tools = { read = "text" },     -- what cmd.tool answers, by name (declared in uses.tools)
@@ -1166,7 +1210,7 @@ t.case("what it checks", function()
     http = function(request) return { status = 200, json = { ... } } end,  -- cmd.http.request
     secrets = { github = true },   -- which secrets are set
     offset = 3 * 3600,             -- the host's seconds from UTC, else 0
-    stores = { other = { ... } },  -- a job's cmd.stores, by repository; the run's own is "test"
+    stores = { other = { ... } },  -- a job's cmd.stores, by project id; the run's own is under its project's
     wake = "started",              -- what cmd.chats.wake answers: a value, or a function of run and text
     job_state = { ... },           -- a job's own model, else {}
     files = { ["plot.png"] = { size = 120, image = { mime = "image/png", width = 4, height = 3 } },
@@ -1174,7 +1218,8 @@ t.case("what it checks", function()
     roots = { data = "d" },        -- what cmd.files.roots() answers
     remotes = { ["."] = "git@host:o/n.git" },  -- cmd.files.remote, by path
     repositories = { heiko = "r" },  -- cmd.files.repository, by name
-    repos = { { name = "heiko", folder = "/f", remote = "..." } },  -- cmd.files.repositories()
+    repos = { { name = "heiko", folder = "/f", remote = "..." } },
+                                   -- cmd.files.repositories(); `project` is the run's unless given
     -- For `infer{ tools }`, pass a list of rounds in `infer` instead:
     -- infer = { { calls = { { name = "note_search", args = {} } } }, { text = "done" } },
   }
@@ -1195,6 +1240,15 @@ end)
   `run:view()`; each takes what the hook is given, and runs it to its
   end, answering each await from the fakes. `run:call(f)` runs
   `f(model, env)` as a hook, for a module's function that awaits.
+- `run:page(name, params)` draws a page of the run's project
+  (`params.project` is its id unless given), `run:project_data()` what
+  the plugin keeps of it and `run:recover(input)` its `recover`: each
+  with the run's `env.run` and `env.project`. `run.chats` is each chat
+  asked for, `{ kind = "start", project, repo, text }` or
+  `{ kind = "steer", run, text }`; a start that names no place is in the
+  run's project and its first repository (`run_repos`), and one in
+  another project names its `repo`. `run.stores` is every project's
+  store by id, the run's own (`run.store`) among them.
 - `run:at(iso)` moves the run's clock, `env.now`.
 - `run.notices` is each notice `cmd.notice` showed, in order.
 - `run.files` is `files` as the plugin left them, what it wrote too;
@@ -1347,7 +1401,8 @@ end)
   `model` (each turn a part or a list: `{ text }`, `{ thinking }`,
   `{ tool, args }`, `{ usage = { input, output } }`,
   `{ error = { code, message } }`, `{ stop = "length" }`), `name` (the
-  model's id), `settings`, `kind`, `repo`, `files` (text,
+  model's id), `settings`, `kind`, `project` (the run's project's id,
+  `test` unless given; it works in the one repository `test`), `files` (text,
   `t.bytes(base64)` or `t.png(w, h)`), `tools` (fake tools: a name to a
   text, a list taken in order, or `{ error }`; `{path}` in a text is the
   call's argument, `{x*size}` is `x` that many times), `decide` (rules,
@@ -1355,7 +1410,7 @@ end)
   `{ has = "error[", predicate = 0.95 }`, or `{ error = 503 }`), and `then`
   (forks, each from where the run before it ended, with its own
   `prompt`, `steer`, `settings` and `decide`), `data` and `repository`
-  (what heiko's data folder and its folder for the repository hold, as
+  (what heiko's data folder and its folder for the run's home repository hold, as
   `files`), and `commits` (`{ turn, change, paths }`, the commit a turn
   leaves, for `turn_end`).
 - What the check gets: `results` (each call's `text` and `error`),

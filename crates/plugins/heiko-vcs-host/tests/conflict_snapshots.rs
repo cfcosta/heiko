@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::project_with;
+use common::checkout_with;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
@@ -121,9 +121,9 @@ fn accepting_markerless_contents_keeps_native_executable_choice() {
         (true, true, true),
     ] {
         let home = tempfile::tempdir().unwrap();
-        let project = project_with(home.path(), &[("script", "")]);
-        let trunk = project.trunk().unwrap();
-        let parent = project.add_workspace("parent", &trunk).unwrap();
+        let checkout = checkout_with(home.path(), &[("script", "")]);
+        let trunk = checkout.trunk().unwrap();
+        let parent = checkout.add_workspace("parent", &trunk).unwrap();
         let base = if base_exec {
             std::fs::set_permissions(
                 parent.root().join("script"),
@@ -136,7 +136,7 @@ fn accepting_markerless_contents_keeps_native_executable_choice() {
         } else {
             trunk
         };
-        let child = project.add_workspace("child", &base).unwrap();
+        let child = checkout.add_workspace("child", &base).unwrap();
         std::fs::remove_file(parent.root().join("script")).unwrap();
         block_on(parent.commit_all("delete script", run_head("parent")))
             .unwrap();
@@ -171,10 +171,10 @@ fn accepting_markerless_contents_keeps_native_executable_choice() {
             resolve.call(json!({"paths": ["script"]}), ToolCtx::detached()),
         )
         .unwrap();
-        let head = project.workspace_head("parent").unwrap().unwrap();
-        assert!(project.conflicts(&head).unwrap().is_empty());
+        let head = checkout.workspace_head("parent").unwrap().unwrap();
+        assert!(checkout.conflicts(&head).unwrap().is_empty());
         assert_eq!(
-            project.file_at(&head, "script").unwrap(),
+            checkout.file_at(&head, "script").unwrap(),
             Some((bytes, expected_exec))
         );
     }
@@ -201,14 +201,14 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             })
         })
         .collect();
-    let project = project_with(home.path(), &base);
-    let trunk = project.trunk().unwrap();
-    let mut parent = project.add_workspace("parent", &trunk).unwrap();
+    let checkout = checkout_with(home.path(), &base);
+    let trunk = checkout.trunk().unwrap();
+    let mut parent = checkout.add_workspace("parent", &trunk).unwrap();
     let dir = parent.root().to_owned();
     write(&dir, &conflicts[0].path, &conflicts[0].base);
     let checkpoint =
         block_on(parent.commit_all("common base", run_head("parent"))).unwrap();
-    let child = project
+    let child = checkout
         .add_workspace("child", &checkpoint.commit_id)
         .unwrap();
     for case in &conflicts {
@@ -257,7 +257,7 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             .unwrap();
     expected.remove(&conflicts[0].path);
     assert_eq!(
-        project
+        checkout
             .conflicts(&edited.commit_id)
             .unwrap()
             .into_iter()
@@ -331,9 +331,9 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             copy.paths.is_empty(),
             "prefix {index}: no uncommitted semantic changes"
         );
-        let head = project.workspace_head("parent").unwrap().unwrap();
+        let head = checkout.workspace_head("parent").unwrap().unwrap();
         assert_eq!(
-            project
+            checkout
                 .conflicts(&head)
                 .unwrap()
                 .into_iter()
@@ -372,7 +372,7 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
         .skip(1)
         .find(|case| case.materialized.is_none())
     {
-        let before = project.workspace_head("parent").unwrap().unwrap();
+        let before = checkout.workspace_head("parent").unwrap().unwrap();
         let error = block_on(resolve.call(
             json!({"paths": [conflicts[1].path, marked.path]}),
             ToolCtx::detached(),
@@ -380,7 +380,7 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
         .unwrap_err();
         assert!(error.to_string().contains("has markers"));
         assert_eq!(
-            project.workspace_head("parent").unwrap().unwrap(),
+            checkout.workspace_head("parent").unwrap().unwrap(),
             before,
             "mixed resolution must be atomic"
         );
@@ -411,9 +411,9 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             let undone =
                 block_on(undo.call(json!({}), ToolCtx::detached())).unwrap();
             assert_eq!(undone.details.unwrap()["tool"], "resolve");
-            let id = project.workspace_head("parent").unwrap().unwrap();
+            let id = checkout.workspace_head("parent").unwrap().unwrap();
             assert_eq!(
-                project
+                checkout
                     .conflicts(&id)
                     .unwrap()
                     .into_iter()
@@ -442,9 +442,9 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
         )
         .unwrap();
         assert_eq!(committed.paths, std::slice::from_ref(&case.path));
-        let head = project.workspace_head("parent").unwrap().unwrap();
+        let head = checkout.workspace_head("parent").unwrap().unwrap();
         assert_eq!(
-            project
+            checkout
                 .conflicts(&head)
                 .unwrap()
                 .into_iter()
@@ -458,10 +458,10 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             None => assert!(!dir.join(&case.path).exists()),
         }
     }
-    let head = project.head(&run_head("parent")).unwrap().unwrap();
+    let head = checkout.head(&run_head("parent")).unwrap().unwrap();
     for case in &conflicts {
         assert_eq!(
-            project.file_at(&head, &case.path).unwrap(),
+            checkout.file_at(&head, &case.path).unwrap(),
             selected[&case.path]
                 .as_ref()
                 .map(|bytes| (bytes.clone(), false))

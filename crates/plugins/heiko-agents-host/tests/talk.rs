@@ -43,7 +43,7 @@ use heiko_ui_plugin::{
     Turn,
     registry::HostFuture,
 };
-use heiko_vcs_host::{Identity, ProjectRepo};
+use heiko_vcs_host::{Identity, CheckoutRepo};
 use serde_json::{Value, json};
 
 /// 2026-10-12T08:00:00Z.
@@ -184,7 +184,7 @@ impl Fixture {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         for (name, source) in [("triage", LISTENS), ("digest", DEAF)] {
-            ProjectRepo::init(
+            CheckoutRepo::init(
                 home.path().join("agents").join(name),
                 Identity::default(),
                 &heiko_agents_host::package(name, source),
@@ -348,17 +348,21 @@ fn only_an_agents_runs_have_its_tools() {
                 heiko_ui_plugin::AgentRepo,
             );
         }
+        // An agent's repository is a project of that one repository.
+        let project = heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
+            id: heiko_ui_plugin::RepoId("repo".into()),
+            project: heiko_ui_plugin::ProjectId("project".into()),
+            remote: None,
+            folder: None,
+            name: checkout.file_name().unwrap().to_str().unwrap().into(),
+            checkout: checkout.to_owned(),
+            dir: f.home.path().join("dir"),
+            workspaces: f.home.path().join("workspaces"),
+        });
         RunCtx {
             kind: RunKind::Main,
-            repo: RepoCtx {
-                id: heiko_ui_plugin::RepoId("repo".into()),
-                remote: None,
-                folder: None,
-                name: checkout.file_name().unwrap().to_str().unwrap().into(),
-                checkout: checkout.to_owned(),
-                dir: f.home.path().join("dir"),
-                workspaces: f.home.path().join("workspaces"),
-            },
+            repos: project.repos.clone(),
+            project,
             model: "gpt-6-luna".into(),
             effort: None,
             services,

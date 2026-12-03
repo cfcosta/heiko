@@ -50,9 +50,9 @@ fn merge_incoming(
 
 impl Host {
     /// Where the host's Class A CRDT state is persisted: `crdt.cbor` beside
-    /// `repos.json`.
+    /// `projects.json`.
     fn crdt_path(config: &HostConfig) -> PathBuf {
-        config.repo_list.with_file_name("crdt.cbor")
+        config.project_list.with_file_name("crdt.cbor")
     }
 
     /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable
@@ -324,22 +324,24 @@ impl Host {
         (won, delta)
     }
 
-    /// Merges a `HideRepo` edit into `Host.crdt` and returns the delta to
-    /// broadcast.
-    pub fn hide_repo_crdt(
+    /// Merges a `HideProject` edit into `Host.crdt` and returns the delta
+    /// to broadcast.
+    pub fn hide_project_crdt(
         &self,
-        repo: &str,
+        project: &str,
         incoming: Option<(Hlc, Option<ClassAState>)>,
     ) -> ClassAState {
         let mut guard = self.crdt.lock().expect("not poisoned");
-        merge_incoming(&mut guard, incoming, |s, r, _| s.hide_repo(repo, r))
+        merge_incoming(&mut guard, incoming, |s, r, _| {
+            s.hide_project(project, r)
+        })
     }
 
-    /// Removes `repo` from `Host.crdt.hidden_repos` when a previously hidden
-    /// repository is listed again, returning the delta to broadcast.
-    pub fn show_repo_crdt(&self, repo: &str) -> ClassAState {
+    /// Removes `project` from `Host.crdt.hidden_projects` when a project
+    /// hidden before is listed again, returning the delta to broadcast.
+    pub fn show_project_crdt(&self, project: &str) -> ClassAState {
         let mut guard = self.crdt.lock().expect("not poisoned");
-        guard.state.show_repo(repo)
+        guard.state.show_project(project)
     }
 
     /// Joins a remote peer's Class A CRDT state into `Host.crdt` during
@@ -390,6 +392,19 @@ impl Host {
                     closed.into_iter().map(|id| id.0.to_string()).collect();
                 ids.sort();
                 list.closed = ids;
+                // A project another interface hid while this one was
+                // away is hidden here too.
+                let hidden: Vec<ProjectId> = list
+                    .projects
+                    .iter()
+                    .filter(|project| {
+                        joined.hidden_projects.contains(&project.id.0)
+                    })
+                    .map(|project| project.id.clone())
+                    .collect();
+                for id in hidden {
+                    list.hide_project(&id, true);
+                }
             }
             self.catalog_changed();
         }

@@ -323,7 +323,8 @@ impl Plugin {
     ) -> Result<Value, String> {
         use heiko_luau_plugins_host::runtime::{Context, NoReach, StoreRef};
         let context = Context {
-            run: json!({ "id": run, "kind": "chat", "repo": "home", "model": "m", "turn": 1 }),
+            run: json!({ "id": run, "kind": "chat", "project": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "model": "m", "turn": 1 }),
+            project: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
             now: json!({ "unix": now, "iso": "", "weekday": "Monday" }),
             settings: json!({}),
             state: json!({}),

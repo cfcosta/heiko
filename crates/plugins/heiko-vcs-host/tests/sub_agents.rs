@@ -21,7 +21,7 @@ use common::{
     coder_in,
     heard_sub_agents,
     notes,
-    project_with,
+    checkout_with,
     ready_child,
 };
 use hegel::generators as gs;
@@ -44,7 +44,7 @@ use heiko_sub_agents::{
 };
 use heiko_testing::scripted::{ScriptedModel, TurnBuilder};
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
-use heiko_vcs_host::{Head, ProjectRepo};
+use heiko_vcs_host::{Head, CheckoutRepo};
 use serde_json::{Value, json};
 
 use crate::common;
@@ -88,14 +88,14 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-fn caller(project: &ProjectRepo) -> Workspace {
-    caller_in(project, "parent")
+fn caller(checkout: &CheckoutRepo) -> Workspace {
+    caller_in(checkout, "parent")
 }
 
 /// The workspace `run` worked in, as its last link names it.
 async fn workspace_of(
     store: &heiko_store::Store,
-    project: &ProjectRepo,
+    checkout: &CheckoutRepo,
     run: &RunId,
 ) -> PathBuf {
     let link = store
@@ -106,14 +106,14 @@ async fn workspace_of(
         .filter_map(|(_, body)| Link::parse(body))
         .next_back()
         .unwrap();
-    project.workspace_dir(&link.workspace)
+    checkout.workspace_dir(&link.workspace)
 }
 
 /// The descriptions on `run`'s bookmark, oldest first: the work it has
 /// for the host to land.
-fn stack_of(project: &ProjectRepo, run: &RunId) -> Vec<String> {
-    let head = project.head(&Head::Run(run.clone())).unwrap().unwrap();
-    project
+fn stack_of(checkout: &CheckoutRepo, run: &RunId) -> Vec<String> {
+    let head = checkout.head(&Head::Run(run.clone())).unwrap().unwrap();
+    checkout
         .stack(&head)
         .unwrap()
         .into_iter()
@@ -179,7 +179,7 @@ fn spawned(transcript: &[Message]) -> Vec<Result<RunId, String>> {
 #[test]
 fn a_sub_agent_works_on_the_callers_code() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let llm = ScriptedModel::new()
@@ -194,7 +194,7 @@ fn a_sub_agent_works_on_the_callers_code() {
             .turn(|t| t.tool_call("write", write("child.txt")))
             .turn(|t| t.tool_call("vcs_commit", commit("feat: child")))
             .turn(|t| t.text("child.txt is written"));
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let (agents, mut ends) = heard_sub_agents();
         let script = child_llm.clone();
         let outcome =
@@ -249,13 +249,13 @@ fn a_sub_agent_works_on_the_callers_code() {
 
         // Its work waits on its stack, on the caller's commit; the caller
         // has none of it.
-        let dir = workspace_of(&store, &project, &run).await;
+        let dir = workspace_of(&store, &checkout, &run).await;
         for file in ["parent.txt", "child.txt"] {
             assert!(dir.join(file).exists(), "{file}");
         }
         assert!(!parent.dir().join("child.txt").exists());
-        assert_eq!(stack_of(&project, &run), ["feat: parent", "feat: child"]);
-        assert_eq!(stack_of(&project, &outcome.run), ["feat: parent"]);
+        assert_eq!(stack_of(&checkout, &run), ["feat: parent", "feat: child"]);
+        assert_eq!(stack_of(&checkout, &outcome.run), ["feat: parent"]);
         // The caller's links are its own.
         let links: Vec<Link> = store
             .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
@@ -273,13 +273,13 @@ fn a_sub_agent_works_on_the_callers_code() {
 #[test]
 fn a_failed_sub_agent_is_dropped() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let llm = ScriptedModel::new()
             .turn(|t| spawn_all(t, &[json!({ "task": "anything" })]))
             .turn(|t| t.text("gave up"));
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let agents = SubAgents::default();
         let outcome = spawning(llm.clone(), &parent, &agents, |_| {
             Err("no model for sub-agents".into())
@@ -293,7 +293,7 @@ fn a_failed_sub_agent_is_dropped() {
         };
         assert!(refused.contains("no model for sub-agents"), "{refused}");
         assert!(agents.running().is_empty());
-        assert_eq!(project.workspaces().unwrap(), ["parent"]);
+        assert_eq!(checkout.workspaces().unwrap(), ["parent"]);
     });
 }
 
@@ -390,7 +390,7 @@ fn two_sub_agents_past_the_most_are_refused() {
 /// back against the limit, and the gauge's peak.
 fn fan_out(asked: usize) {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     let starts = asked.min(MAX_RUNNING);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
@@ -402,7 +402,7 @@ fn fan_out(asked: usize) {
                 spawn_all(t, &tasks)
             })
             .turn(|t| t.text("done"));
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let gauge = Gauge::new(starts);
         let child_gauge = gauge.clone();
         let (agents, mut ends) = heard_sub_agents();
@@ -451,7 +451,7 @@ fn fan_out(asked: usize) {
 #[test]
 fn a_call_can_pick_its_model_and_effort() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let llm = ScriptedModel::new()
@@ -460,7 +460,7 @@ fn a_call_can_pick_its_model_and_effort() {
             })
             .turn(|t| spawn_all(t, &[json!({ "task": "b" })]))
             .turn(|t| t.text("done"));
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
         let (agents, mut ends) = heard_sub_agents();
@@ -499,10 +499,10 @@ fn a_call_can_pick_its_model_and_effort() {
 #[test]
 fn a_sub_agent_outlives_its_callers_turn() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let agents = SubAgents::default();
         // The sub-agent holds until the caller's run has ended.
         let gate = Arc::new(tokio::sync::Notify::new());
@@ -539,7 +539,7 @@ fn a_sub_agent_outlives_its_callers_turn() {
         assert_eq!(agents.take(&running[0]), Taken::Now(ending.clone()));
         assert_eq!(agents.take(&running[0]), Taken::Before(ending));
         assert_eq!(agents.taken(&running[0]), Some(true));
-        assert_eq!(stack_of(&project, &running[0]), ["feat: child"]);
+        assert_eq!(stack_of(&checkout, &running[0]), ["feat: child"]);
     });
 }
 
@@ -548,10 +548,10 @@ fn a_sub_agent_outlives_its_callers_turn() {
 #[test]
 fn a_sub_agent_that_ended_cannot_be_steered() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
         let agents = SubAgents::new(Some(sink), None);
         let child = |workspace: Workspace| {
@@ -595,10 +595,10 @@ fn a_sub_agent_that_ended_cannot_be_steered() {
 #[test]
 fn stop_as_a_sub_agent_ends_drops_its_work() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
         let agents = SubAgents::new(Some(sink), None);
         let child = |workspace: Workspace| {
@@ -629,7 +629,7 @@ fn stop_as_a_sub_agent_ends_drops_its_work() {
         let ending = agents.ended(&ended).await.unwrap();
         if stopped {
             assert_eq!(ending, Ending::Stopped);
-            assert_eq!(project.workspaces().unwrap(), ["parent"]);
+            assert_eq!(checkout.workspaces().unwrap(), ["parent"]);
         } else {
             assert!(matches!(ending, Ending::Done { .. }), "{ending:?}");
         }
@@ -673,7 +673,7 @@ impl AgentTool for Hold {
 #[test]
 fn a_fresh_sub_agent_sees_only_its_task() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let task = "Review README.md against its spec; do not edit files.";
@@ -686,7 +686,7 @@ fn a_fresh_sub_agent_sees_only_its_task() {
             })
             .turn(|t| t.text("done"));
         let child_llm = ScriptedModel::new().turn(|t| t.text("PASS"));
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let (agents, mut ends) = heard_sub_agents();
         let script = child_llm.clone();
         spawning(llm.clone(), &parent, &agents, move |workspace| {
@@ -724,7 +724,7 @@ fn a_fresh_sub_agent_sees_only_its_task() {
 #[test]
 fn a_sub_agent_not_to_land_keeps_its_work_beside_the_callers() {
     let home = tempfile::tempdir().unwrap();
-    let project = project_with(home.path(), &[("README.md", "hello\n")]);
+    let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
     runtime().block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let llm = ScriptedModel::new()
@@ -739,7 +739,7 @@ fn a_sub_agent_not_to_land_keeps_its_work_beside_the_callers() {
             .turn(|t| t.tool_call("write", write("child.txt")))
             .turn(|t| t.tool_call("vcs_commit", commit("feat: child")))
             .turn(|t| t.text("child.txt is written"));
-        let parent = caller(&project);
+        let parent = caller(&checkout);
         let (agents, mut ends) = heard_sub_agents();
         let script = child_llm.clone();
         let outcome =
@@ -762,8 +762,8 @@ fn a_sub_agent_not_to_land_keeps_its_work_beside_the_callers() {
         assert_eq!(text, "child.txt is written");
         // Its one change is on its bookmark, past the caller's head, and
         // its workspace is gone.
-        let head = project.head(&Head::Run(run.clone())).unwrap().unwrap();
-        let stack = project.stack(&head).unwrap();
+        let head = checkout.head(&Head::Run(run.clone())).unwrap().unwrap();
+        let stack = checkout.stack(&head).unwrap();
         let ids: Vec<&str> = stack
             .iter()
             .map(|change| change.change_id.as_str())
@@ -771,7 +771,7 @@ fn a_sub_agent_not_to_land_keeps_its_work_beside_the_callers() {
         assert_eq!(ids, changes.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(stack[0].description.trim(), "feat: child");
         assert!(
-            project
+            checkout
                 .workspaces()
                 .unwrap()
                 .iter()

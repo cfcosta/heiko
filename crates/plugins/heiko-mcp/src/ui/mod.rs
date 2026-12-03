@@ -1,7 +1,7 @@
 //! heiko-mcp's UI (ADR 0017): the Servers page, where servers are added,
 //! edited, approved and reconnected, with their tools, resources,
 //! templates and prompts; the cards of MCP tools; its row under each
-//! repository in the sidebar; its line in a run's plugin list; and the
+//! project in the sidebar; its line in a run's plugin list; and the
 //! servers' prompts as composer commands, `/mcp__<server>__<prompt>
 //! key=value ...`, whose messages the host fetches into the composer.
 //! The connections behind them are `heiko-mcp-host`'s (ADR 0030). What
@@ -23,7 +23,7 @@ use heiko_ui_plugin::{
     PluginStatus,
     UiPlugin,
     ViewCx,
-    points::{self, AtRepo, AtRun},
+    points::{self, AtProject, AtRun},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -89,9 +89,12 @@ pub struct ServerRow {
     /// `connecting`, `connected`, `disconnected`, `failed` or `closed`,
     /// or `disabled`; `None` until it starts.
     pub state: Option<String>,
-    /// One connection shared by every repository: a server of the
-    /// user's file or the settings that does not run per repository.
+    /// One connection shared by every project: a server of the user's
+    /// file or the settings that does not run per repository.
     pub shared: bool,
+    /// The repository whose file defines it, by name: a repository
+    /// server's. It runs there.
+    pub repo: Option<String>,
     /// Why it is off, when it is.
     pub off: Option<Off>,
     pub error: Option<String>,
@@ -181,6 +184,8 @@ pub struct ToolRow {
 #[serde(default)]
 pub struct PendingRow {
     pub name: String,
+    /// The repository whose file starts it, by name.
+    pub repo: String,
     pub transport: String,
     /// The entry as approving it approves it, whole.
     pub entry: Value,
@@ -188,13 +193,14 @@ pub struct PendingRow {
     pub hash: String,
 }
 
-/// The servers of a repository, or the user's alone: the plugin's data
-/// for each repository, and across them.
+/// The servers of a project, from the files of all its repositories,
+/// or the user's alone: the plugin's data for each project, and across
+/// them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Servers {
     /// Whether their connections are started: on the first run in the
-    /// repository, or Connect on the page.
+    /// project, or Connect on the page.
     pub started: bool,
     pub servers: Vec<ServerRow>,
     pub pending: Vec<PendingRow>,
@@ -203,7 +209,8 @@ pub struct Servers {
     /// The names the user's file has, which the page refuses.
     pub user_names: BTreeSet<String>,
     pub user_file: Option<String>,
-    pub repo_file: Option<String>,
+    /// The file of each of the project's repositories, in its order.
+    pub repo_files: Vec<String>,
 }
 
 impl Servers {
@@ -325,10 +332,11 @@ pub fn summary_with_sign_in(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "act")]
 pub enum Act {
-    /// Approves the repository server `server` of `repo`, as the page
-    /// showed it: `hash` is its entry's.
+    /// Approves the repository server `server` in `project` (its id),
+    /// as the page showed it: `hash` is its entry's. The approval holds
+    /// in that project alone.
     Approve {
-        repo: String,
+        project: String,
         server: String,
         hash: String,
     },
@@ -338,40 +346,41 @@ pub enum Act {
     Edit { name: String, entry: Value },
     /// Removes a settings server.
     Remove { name: String },
-    /// Turns any server on or off in `repo`, or one of the user's
-    /// servers in every repository without one, in the settings: its
+    /// Turns any server on or off in `project`, or one of the user's
+    /// servers in every project without one, in the settings: its
     /// entry is not touched.
     Enable {
         #[serde(default)]
-        repo: Option<String>,
+        project: Option<String>,
         name: String,
         enabled: bool,
     },
-    /// Starts the servers of `repo` (or the user's alone) if they are
-    /// not, and connects `server` again, or every server.
+    /// Starts the servers of `project` (or the user's alone) if they
+    /// are not, and connects `server` again, or every server.
     Reconnect {
-        repo: Option<String>,
+        project: Option<String>,
         server: Option<String>,
     },
-    /// Starts signing in to `server` of `repo` (or of the user's servers
-    /// alone). The answer is [`Reply::SignIn`], the page to open.
+    /// Starts signing in to `server` of `project` (or of the user's
+    /// servers alone). The answer is [`Reply::SignIn`], the page to
+    /// open.
     SignIn {
         #[serde(default)]
-        repo: Option<String>,
+        project: Option<String>,
         server: String,
     },
     /// Signs out of `server`: its tokens are forgotten.
     SignOut {
         #[serde(default)]
-        repo: Option<String>,
+        project: Option<String>,
         server: String,
     },
-    /// Gets the prompt whose command is `command`, in `repo` (or the
-    /// user's servers alone), with the `key=value` pairs of `arguments`.
-    /// The answer is a [`Reply`].
+    /// Gets the prompt whose command is `command`, in `project` (or
+    /// the user's servers alone), with the `key=value` pairs of
+    /// `arguments`. The answer is a [`Reply`].
     Prompt {
         #[serde(default)]
-        repo: Option<String>,
+        project: Option<String>,
         command: String,
         #[serde(default)]
         arguments: String,
@@ -414,7 +423,7 @@ pub fn server_entry(name: &str, entry: &Value) -> Result<Value, String> {
 impl UiPlugin for McpUi {
     type State = ();
     type Data = Servers;
-    type RepoData = Servers;
+    type ProjectData = Servers;
     type Settings = Settings;
 
     fn name(&self) -> &'static str {
@@ -461,16 +470,19 @@ impl UiPlugin for McpUi {
                     .framed()
                     .title(|_| "MCP servers".to_owned()),
             )
-            .contribute(points::SIDEBAR_REPO, sidebar)
+            .contribute(points::SIDEBAR_PROJECT, sidebar)
             .contribute(points::CARD, card::card)
             .contribute(points::STATUS, status)
             .listed_commands(commands, run_prompt)
     }
 }
 /// The prompts of the servers where the composer is, as commands: the
-/// repository's, or the user's alone outside one.
-pub fn commands(data: &Servers, repo: Option<&Servers>) -> Vec<ListedCommand> {
-    repo.unwrap_or(data).commands()
+/// project's, or the user's alone outside one.
+pub fn commands(
+    data: &Servers,
+    project: Option<&Servers>,
+) -> Vec<ListedCommand> {
+    project.unwrap_or(data).commands()
 }
 
 /// `/mcp__<server>__<prompt> key=value ...`: checks the arguments here,
@@ -479,10 +491,12 @@ pub fn commands(data: &Servers, repo: Option<&Servers>) -> Vec<ListedCommand> {
 pub fn run_prompt(
     command: &str,
     arguments: &str,
-    repo: Option<&str>,
+    project: Option<&str>,
     view: &mut ViewCx<'_, McpUi>,
 ) {
-    let servers = repo.and_then(|repo| view.repo(repo)).unwrap_or(view.data);
+    let servers = project
+        .and_then(|project| view.project(project))
+        .unwrap_or(view.data);
     let written = format!("/{command} {arguments}");
     let checked = servers.prompt(command).map(|(_, prompt)| {
         parse_arguments(arguments)
@@ -494,8 +508,8 @@ pub fn run_prompt(
             view.handle.composer(written);
         }
         _ => view.handle.act(Act::Prompt {
-            repo: repo
-                .filter(|repo| view.repo(repo).is_some())
+            project: project
+                .filter(|project| view.project(project).is_some())
                 .map(str::to_owned),
             command: command.to_owned(),
             arguments: arguments.to_owned(),
@@ -503,28 +517,34 @@ pub fn run_prompt(
     }
 }
 
-/// The repository's servers in the sidebar: how many, and how many wait
+/// The project's servers in the sidebar: how many, and how many wait
 /// for approval.
-pub fn sidebar(at: &AtRepo, view: &mut ViewCx<'_, McpUi>) -> Option<NavEntry> {
-    let servers = view.repo(&at.repo).cloned().unwrap_or_default();
+pub fn sidebar(
+    at: &AtProject,
+    view: &mut ViewCx<'_, McpUi>,
+) -> Option<NavEntry> {
+    let servers = view
+        .project(at.project.as_str())
+        .cloned()
+        .unwrap_or_default();
     let waiting = servers.pending.len();
     Some(
         NavEntry::new(
             "MCP servers",
             Icon::Plug,
-            Link::page("servers").param("repo", at.repo.clone()),
+            Link::page("servers").param("project", at.project.as_str()),
         )
         .detail(servers.servers.len().to_string())
         .badge((waiting > 0).then(|| (waiting.to_string(), Tone::Warn))),
     )
 }
 
-/// The plugin's line in a run's plugin list: its repository's servers.
+/// The plugin's line in a run's plugin list: its project's servers.
 pub fn status(
     at: &AtRun,
     view: &mut ViewCx<'_, McpUi>,
 ) -> Option<PluginStatus> {
-    let servers = view.repo(&at.run.repo)?;
+    let servers = view.project(at.run.project.as_str())?;
     if servers.servers.is_empty() && servers.pending.is_empty() {
         return None;
     }

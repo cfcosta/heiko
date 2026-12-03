@@ -31,7 +31,7 @@ use heiko_ui_remote::{
     models::{Effort, ModelChoice},
     view::{Item, RunView},
 };
-use heiko_vcs_host::{Identity, Project};
+use heiko_vcs_host::{Identity, Checkout};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -52,20 +52,20 @@ fn own_dir() -> PathBuf {
     tempfile::tempdir().unwrap().keep()
 }
 
-/// A project imported from a new repository with one commit.
-fn project() -> Project {
+/// A checkout imported from a new repository with one commit.
+fn checkout() -> Checkout {
     let checkout = own_dir();
     git(&checkout, &["init", "--quiet"]);
     git(
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::ProjectRepo::import(
+    heiko_vcs_host::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         own_dir().join("p"),
         Identity::default(),
     )
-    .map(Project::from)
+    .map(Checkout::from)
     .unwrap()
 }
 
@@ -88,7 +88,7 @@ fn host_on(
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        repo_list: dir.join("repos.json"),
+        project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
         services: Default::default(),
     };
@@ -104,7 +104,7 @@ fn host_on(
         .with_repository(
             REPO,
             Arc::new(heiko_vcs_host::JjRepository::new(
-                project(),
+                checkout(),
                 Identity::default(),
             )),
         )

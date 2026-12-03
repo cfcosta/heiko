@@ -60,7 +60,7 @@ fn open(
 fn listed() -> Catalog {
     Catalog {
         repos: vec![repo()],
-        open_repos: vec![REPO.into()],
+        open_projects: vec![REPO.into()],
         ..Default::default()
     }
 }
@@ -103,6 +103,11 @@ fn a_repo_added_while_waiting_opens_on_main(cx: &mut TestAppContext) {
         ws.navigate(Route::NewRun, cx);
         ws.apply(
             HostUpdate::Repo {
+                project: heiko_ui_remote::catalog::Project::new(
+                    repo().project,
+                    repo().name,
+                    [repo().id],
+                ),
                 repo: repo(),
                 main: Some(Box::new(main_chat())),
             },

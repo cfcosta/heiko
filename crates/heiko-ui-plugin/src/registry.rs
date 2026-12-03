@@ -33,8 +33,8 @@ pub struct Env<'a> {
     pub state: Option<&'a PluginValue>,
     pub data: &'a PluginValue,
     pub settings: &'a PluginValue,
-    /// Its data for each repository, by name.
-    pub repos: &'a BTreeMap<String, &'a PluginValue>,
+    /// Its data for each project, by id.
+    pub projects: &'a BTreeMap<String, &'a PluginValue>,
     pub run: Option<&'a RunInfo>,
     pub params: &'a BTreeMap<String, String>,
     pub compact: bool,
@@ -58,12 +58,12 @@ pub struct PageInfo {
 }
 
 /// What the composer lists commands from: the plugin's data and, when
-/// the composer is in a repository, that repository's name and the
-/// plugin's data for it.
+/// the composer is in a project, that project's id and the plugin's
+/// data for it.
 #[derive(Debug, Clone, Copy)]
 pub struct CommandsAt<'a> {
     pub data: &'a PluginValue,
-    pub repo: Option<(&'a str, &'a PluginValue)>,
+    pub project: Option<(&'a str, &'a PluginValue)>,
 }
 
 /// A slash command, by name.
@@ -154,10 +154,10 @@ pub trait ErasedPlugin: Send + Sync {
         repo: &'a RepoCtx,
         settings: &'a PluginValue,
     ) -> HostFuture<'a, Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>>>;
-    fn repo_data<'a>(
+    fn project_data<'a>(
         &'a self,
         host: &'a HostState,
-        repo: &'a RepoCtx,
+        project: &'a crate::ProjectCtx,
         cx: &'a HostCx,
     ) -> HostFuture<'a, PluginValue>;
     fn lands_itself<'a>(
@@ -232,12 +232,13 @@ pub trait ErasedPlugin: Send + Sync {
     fn draw_page(&self, page: &str, env: Env<'_>) -> Option<(Node, bool)>;
     /// Its commands: the manifest's, then those it lists from `at`.
     fn commands(&self, at: CommandsAt<'_>) -> Vec<CommandInfo>;
-    /// Runs the command `name` in `repo`; false when the plugin has none.
+    /// Runs the command `name` in the project `project`; false when the
+    /// plugin has none.
     fn run_command(
         &self,
         name: &str,
         args: &str,
-        repo: Option<&str>,
+        project: Option<&str>,
         env: Env<'_>,
     ) -> bool;
     /// The popover of command `name` while it is written.
@@ -366,7 +367,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
             env.state.map(PluginValue::get::<P::State>),
             env.data.get::<P::Data>(),
             env.settings.get::<P::Settings>(),
-            env.repos,
+            env.projects,
             env.run,
             env.params,
             env.compact,
@@ -539,16 +540,18 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         Box::pin(self.half.launcher(self.host_of(host), repo, settings.get()))
     }
 
-    fn repo_data<'a>(
+    fn project_data<'a>(
         &'a self,
         host: &'a HostState,
-        repo: &'a RepoCtx,
+        project: &'a crate::ProjectCtx,
         cx: &'a HostCx,
     ) -> HostFuture<'a, PluginValue> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
             PluginValue::typed(
-                self.half.repo_data(self.host_of(host), repo, &cx).await,
+                self.half
+                    .project_data(self.host_of(host), project, &cx)
+                    .await,
             )
         })
     }
@@ -741,8 +744,10 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             popover: command.has_popover(),
         });
         let listed = self.manifest.listed.as_ref().map(|listed| {
-            let repo = at.repo.map(|(_, value)| value.get::<P::RepoData>());
-            (listed.list)(at.data.get::<P::Data>(), repo)
+            let project = at
+                .project
+                .map(|(_, value)| value.get::<P::ProjectData>());
+            (listed.list)(at.data.get::<P::Data>(), project)
         });
         let mut commands: Vec<CommandInfo> = own.collect();
         for command in listed.into_iter().flatten() {
@@ -764,7 +769,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         &self,
         name: &str,
         args: &str,
-        repo: Option<&str>,
+        project: Option<&str>,
         env: Env<'_>,
     ) -> bool {
         if let Some(command) =
@@ -777,7 +782,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         let Some(listed) = &self.manifest.listed else {
             return false;
         };
-        self.with_view(env, |view| (listed.run)(name, args, repo, view))
+        self.with_view(env, |view| (listed.run)(name, args, project, view))
             .is_some()
     }
 
@@ -1090,7 +1095,7 @@ mod tests {
     impl UiPlugin for Counter {
         type State = Counted;
         type Data = ();
-        type RepoData = ();
+        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {
@@ -1170,7 +1175,7 @@ mod tests {
     impl UiPlugin for Other {
         type State = ();
         type Data = ();
-        type RepoData = ();
+        type ProjectData = ();
         type Settings = ();
 
         fn name(&self) -> &'static str {

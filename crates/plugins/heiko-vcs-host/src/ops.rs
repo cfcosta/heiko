@@ -1053,7 +1053,7 @@ pub(crate) fn undo(worker: &mut Worker) -> Result<Report, VcsError> {
 /// That record is what the next export compares the bookmarks with, so
 /// a bookmark the undone operation moved and the record moved back
 /// would match it, and Git's branch would stay where the operation left
-/// it. The next import, from a `ProjectRepo::update`, would then take
+/// it. The next import, from a `CheckoutRepo::update`, would then take
 /// that branch for a move made in Git and bring the undone commit back:
 /// a run's bookmark, which a `vcs_describe` moved, came back on the
 /// described commit as a divergent twin of `@`.

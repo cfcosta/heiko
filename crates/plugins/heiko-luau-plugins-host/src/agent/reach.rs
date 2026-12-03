@@ -29,8 +29,9 @@ pub(super) struct ToolReach {
     pub(super) run: Option<RunReach>,
     /// Host dispatch handles (`allows`, `forms`, `chats`).
     pub(super) dispatch: Option<Dispatch>,
-    /// The run's repository name, if any.
-    pub(super) repo: Option<String>,
+    /// The run's project and its home: where a chat starts, and the
+    /// agent a call is about, when it names none.
+    pub(super) place: crate::place::Place,
 }
 
 #[async_trait]
@@ -125,7 +126,8 @@ impl Reach for ToolReach {
                     self.dispatch.as_ref().and_then(|d| d.chats.as_deref());
                 return crate::chats::start(
                     chats,
-                    self.repo.as_deref(),
+                    &self.place,
+                    self.dispatch.as_ref().map(|d| &d.registry),
                     &call.args,
                 )
                 .await
@@ -143,7 +145,7 @@ impl Reach for ToolReach {
                     self.dispatch.as_ref().and_then(|d| d.registry.agents());
                 return crate::agents_bridge::call(
                     agents.as_deref(),
-                    self.repo.as_deref(),
+                    self.place.home.as_deref(),
                     name,
                     &call.args,
                 )
@@ -209,8 +211,11 @@ pub(super) struct RunReach {
     pub(super) chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
     pub(super) agents: Option<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
-    /// The run's repository name, if any.
-    pub(super) repo: Option<String>,
+    /// The run's project and its home: where a chat starts, and the
+    /// agent a call is about, when it names none.
+    pub(super) place: crate::place::Place,
+    /// What says which repositories another project has.
+    pub(super) listed: Option<crate::registry::Registry>,
 }
 
 #[async_trait]
@@ -260,7 +265,8 @@ impl Reach for RunReach {
             "chat_start" => {
                 return crate::chats::start(
                     self.chats.as_deref(),
-                    self.repo.as_deref(),
+                    &self.place,
+                    self.listed.as_ref(),
                     &call.args,
                 )
                 .await
@@ -274,7 +280,7 @@ impl Reach for RunReach {
             name if crate::agents_bridge::handles(name) => {
                 return crate::agents_bridge::call(
                     self.agents.as_deref(),
-                    self.repo.as_deref(),
+                    self.place.home.as_deref(),
                     name,
                     &call.args,
                 )

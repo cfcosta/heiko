@@ -21,7 +21,7 @@ use heiko_agents_host::{
     registry::{Registry, VERSION_TRIGGER},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, JjRepository, JjVcs, Project, ProjectRepo};
+use heiko_vcs_host::{Identity, JjRepository, JjVcs, Checkout, CheckoutRepo};
 
 const EVENING: &str = r#"
 local heiko = require("heiko")
@@ -50,7 +50,7 @@ t.case("it has none", function() t.equal(#t.agent({}):describe().triggers, 0) en
 
 /// A repository for the agent `greet` whose trunk holds `agent` and,
 /// when given, a test.
-fn project(
+fn checkout(
     home: &Path,
     n: usize,
     agent: Option<&str>,
@@ -66,7 +66,7 @@ fn project(
     if let Some(test) = test {
         files.push(("tests/basic.luau".to_owned(), test.to_owned()));
     }
-    let repo = ProjectRepo::init(
+    let repo = CheckoutRepo::init(
         home.join(format!("v{n}")),
         Identity::default(),
         &files,
@@ -74,7 +74,7 @@ fn project(
     .unwrap();
     let trunk = repo.trunk().unwrap();
     (
-        JjRepository::new(Project::from(repo), Identity::default()),
+        JjRepository::new(Checkout::from(repo), Identity::default()),
         trunk,
     )
 }
@@ -120,7 +120,7 @@ fn a_passing_version_is_live_and_a_failing_one_keeps_the_one_before() {
     let home = tempfile::tempdir().unwrap();
     let (registry, told) = open(home.path());
 
-    let (v1, trunk1) = project(home.path(), 1, Some(EVENING), Some(PASSING));
+    let (v1, trunk1) = checkout(home.path(), 1, Some(EVENING), Some(PASSING));
     block_on_io(registry.reload("greet", &v1, &trunk1));
     assert_eq!(live_triggers(&registry), ["evening", "hello"]);
     let read = block_on_io(registry.agents())["greet"].clone();
@@ -141,7 +141,7 @@ fn a_passing_version_is_live_and_a_failing_one_keeps_the_one_before() {
     assert!(told.lock().unwrap().is_empty());
 
     // Its tests fail: the version before stays live, and it hears why.
-    let (v2, trunk2) = project(home.path(), 2, Some(HOURLY), Some(FAILING));
+    let (v2, trunk2) = checkout(home.path(), 2, Some(HOURLY), Some(FAILING));
     block_on_io(registry.reload("greet", &v2, &trunk2));
     assert_eq!(live_triggers(&registry), ["evening", "hello"]);
     let read = block_on_io(registry.agents())["greet"].clone();
@@ -164,7 +164,7 @@ fn a_passing_version_is_live_and_a_failing_one_keeps_the_one_before() {
     assert_eq!(told.lock().unwrap().len(), 1);
 
     // A passing version takes over.
-    let (v3, trunk3) = project(home.path(), 3, Some(HOURLY), Some(PASSING));
+    let (v3, trunk3) = checkout(home.path(), 3, Some(HOURLY), Some(PASSING));
     block_on_io(registry.reload("greet", &v3, &trunk3));
     assert_eq!(live_triggers(&registry), ["hourly"]);
 }
@@ -175,7 +175,7 @@ fn a_version_that_does_not_load_says_why() {
     let (registry, told) = open(home.path());
 
     let (v1, trunk) =
-        project(home.path(), 1, Some("return heiko.agent {"), None);
+        checkout(home.path(), 1, Some("return heiko.agent {"), None);
     block_on_io(registry.reload("greet", &v1, &trunk));
     let read = block_on_io(registry.agents())["greet"].clone();
     assert!(read.live.is_none());
@@ -183,14 +183,14 @@ fn a_version_that_does_not_load_says_why() {
     assert_eq!(told.lock().unwrap().len(), 1);
 
     // Its name must be its repository's.
-    let other = ProjectRepo::init(
+    let other = CheckoutRepo::init(
         home.path().join("v2"),
         Identity::default(),
         &heiko_agents_host::package("other", EVENING),
     )
     .unwrap();
     let trunk = other.trunk().unwrap();
-    let v2 = JjRepository::new(Project::from(other), Identity::default());
+    let v2 = JjRepository::new(Checkout::from(other), Identity::default());
     block_on_io(registry.reload("greet", &v2, &trunk));
     let error = block_on_io(registry.agents())["greet"]
         .error
@@ -208,7 +208,7 @@ fn a_version_that_does_not_load_says_why() {
 fn an_agent_with_no_agent_luau_yet_is_waiting() {
     let home = tempfile::tempdir().unwrap();
     let (registry, told) = open(home.path());
-    let (v1, trunk) = project(home.path(), 1, None, None);
+    let (v1, trunk) = checkout(home.path(), 1, None, None);
     block_on_io(registry.reload("greet", &v1, &trunk));
     let read = block_on_io(registry.agents())["greet"].clone();
     assert!(read.live.is_none());
@@ -223,7 +223,7 @@ fn a_scan_reads_every_agent_in_its_directory() {
     let home = tempfile::tempdir().unwrap();
     let (registry, _) = open(home.path());
     let agents = home.path().join("agents");
-    ProjectRepo::init(
+    CheckoutRepo::init(
         agents.join("greet"),
         Identity::default(),
         &[

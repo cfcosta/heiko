@@ -427,6 +427,7 @@ mod tests {
     fn repo(name: &str) -> RepoCtx {
         RepoCtx {
             id: crate::RepoId(name.into()),
+            project: crate::ProjectId(name.into()),
             name: name.into(),
             remote: None,
             folder: None,

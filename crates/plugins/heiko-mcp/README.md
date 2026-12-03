@@ -16,7 +16,7 @@ the page and the cards without linking the MCP client.
 | `config::McpConfig`    | One file's servers: `parse`, `from_value`, `to_json`             |
 | `config::ServerConfig` | One validated entry, with its `Transport` and `Exposure`         |
 | `config::Sources`      | Every server heiko would run, merged, with errors and approvals  |
-| `config::Settings`     | The page's servers, approved repository servers, servers off     |
+| `config::Settings`     | The page's servers, approvals and servers off, per project       |
 | `names`                | `mcp__<server>__<tool>` names: `tool_names`, `namespace`         |
 | `prompts`              | Prompts as `/mcp__<server>__<prompt> key=value` commands         |
 | `info`                 | What a server lists: tool `Annotations`, resources, prompts      |
@@ -26,8 +26,9 @@ the page and the cards without linking the MCP client.
 
 Servers come from three places, merged in this order: the user's
 `~/.config/heiko/mcp.json` (`config::USER_FILE`), the plugin's settings,
-and the repository's `.heiko/mcp.json` (`config::REPO_FILE`). A
-repository's servers wait for the user's approval.
+and the `.heiko/mcp.json` (`config::REPO_FILE`) of each repository of
+the project. A repository's servers wait for the user's approval, given
+per project.
 
 ## How it fits
 

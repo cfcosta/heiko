@@ -1,5 +1,5 @@
 -- The demo's run, what the plugin leaves and draws at each check, and
--- the repository's page as the plugin draws it from the store the run
+-- the project's page as the plugin draws it from the store the run
 -- left.
 local heiko = require("heiko")
 local t = heiko.test
@@ -8,7 +8,7 @@ local t = heiko.test
 -- counts them: one token a byte.
 local PRICE_PER_MILLION_INPUT = 0.042
 
--- The demo's rules, as its heiko-agent repository stores them: heiko's own,
+-- The demo's rules, as its project heiko-agent stores them: heiko's own,
 -- as the mockups show them.
 local function demo_rules()
 	local function rule(id, text, on, review, block)
@@ -80,10 +80,10 @@ local function decide(answers)
 	}
 end
 
--- A run in the demo's heiko-agent repository on `store`, with `fake` or
+-- A run in the demo's project heiko-agent on `store`, with `fake` or
 -- no decider.
 local function run(store, fake)
-	return t.run({ id = "demo", repo = "heiko-agent", store = store, decide = fake })
+	return t.run({ id = "demo", project = "heiko-agent", store = store, decide = fake })
 end
 
 local function edit(text)
@@ -135,7 +135,7 @@ end
 -- saved or not.
 local function page_of(store, keyed)
 	local r = run(store, keyed and decide({ new = { 0.82 } }) or nil)
-	return r:page("rules", { repo = "heiko-agent" })
+	return r:page("rules", {})
 end
 
 -- Carries out the page's `action` with `args` on `store`, with a decider.

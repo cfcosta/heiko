@@ -2,7 +2,7 @@
 //! the jj CLI does (`docs/reference/vcs.md`, "Identity and jj config"):
 //!
 //! - `ui.conflict-marker-style` is how a conflicted file is written to
-//!   the working copy, and how `vcs_diff` and a project's diff show it;
+//!   the working copy, and how `vcs_diff` and a checkout's diff show it;
 //! - `working-copy.eol-conversion` is how a checkout writes line ends;
 //! - `working-copy.exec-bit-change` is whether a snapshot sees a file's
 //!   executable bit change;
@@ -21,10 +21,10 @@ use std::path::{Path, PathBuf};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs_host::{Identity, JjEnv, ProjectRepo, VcsPlugin};
+use heiko_vcs_host::{Identity, JjEnv, CheckoutRepo, VcsPlugin};
 use serde_json::json;
 
-/// A made-up person whose jj config is `config`, and a project imported
+/// A made-up person whose jj config is `config`, and a checkout imported
 /// with their identity from a Git repository holding `files`.
 struct World {
     _dir: tempfile::TempDir,
@@ -55,7 +55,7 @@ impl World {
         }
     }
 
-    fn project(&self, files: &[(&str, &str)]) -> ProjectRepo {
+    fn checkout(&self, files: &[(&str, &str)]) -> CheckoutRepo {
         let src = self.root.join("src");
         std::fs::create_dir_all(&src).unwrap();
         git(&src, &["init", "--quiet"]);
@@ -64,7 +64,7 @@ impl World {
         }
         git(&src, &["add", "."]);
         git(&src, &["commit", "--quiet", "-m", "first"]);
-        ProjectRepo::import(
+        CheckoutRepo::import(
             src.to_str().unwrap(),
             self.root.join("p"),
             self.identity.clone(),
@@ -137,7 +137,7 @@ fn line() -> impl hegel::generators::PrintableGenerator<String> {
 }
 
 /// In every style, the conflicted file a landing writes, `vcs_diff` of
-/// the conflicted commit and the project's diff of it carry exactly that
+/// the conflicted commit and the checkout's diff of it carry exactly that
 /// style's markers.
 #[hegel::test(test_cases = 15)]
 fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
@@ -150,10 +150,10 @@ fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
         "ui.conflict-marker-style = \"{}\"\n",
         style.name()
     ));
-    let project = world.project(&[("a.txt", &format!("{base}\n"))]);
-    let trunk = project.trunk().unwrap();
-    let parent = project.add_workspace("parent", &trunk).unwrap();
-    let child = project.add_workspace("child", &trunk).unwrap();
+    let checkout = world.checkout(&[("a.txt", &format!("{base}\n"))]);
+    let trunk = checkout.trunk().unwrap();
+    let parent = checkout.add_workspace("parent", &trunk).unwrap();
+    let child = checkout.add_workspace("child", &trunk).unwrap();
     std::fs::write(parent.root().join("a.txt"), format!("{ours}\n")).unwrap();
     block_on(parent.commit_all("ours", run_head("parent"))).unwrap();
     std::fs::write(child.root().join("a.txt"), format!("{theirs}\n")).unwrap();
@@ -169,7 +169,7 @@ fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
 
     // The landed commit, under `@`.
     let head = landing.changes[0].commit_id.clone();
-    let diff = project.diff(&trunk, &head).unwrap();
+    let diff = checkout.diff(&trunk, &head).unwrap();
     assert_eq!(markers(&diff[0].text, "+"), expected, "{}", diff[0].text);
 
     let tool = VcsPlugin::new(parent.clone())
@@ -197,9 +197,9 @@ fn a_checkout_converts_line_ends_as_configured() {
         ),
     ] {
         let world = World::new(setting);
-        let project = world.project(&[("a.txt", "one\ntwo\n")]);
-        let run = project
-            .add_workspace("run", &project.trunk().unwrap())
+        let checkout = world.checkout(&[("a.txt", "one\ntwo\n")]);
+        let run = checkout
+            .add_workspace("run", &checkout.trunk().unwrap())
             .unwrap();
         let bytes = std::fs::read_to_string(run.root().join("a.txt")).unwrap();
         assert_eq!(bytes, written, "{setting:?}");
@@ -218,9 +218,9 @@ fn an_executable_bit_change_is_seen_as_configured() {
         ("working-copy.exec-bit-change = \"ignore\"\n", false),
     ] {
         let world = World::new(setting);
-        let project = world.project(&[("run.sh", "echo hi\n")]);
-        let run = project
-            .add_workspace("run", &project.trunk().unwrap())
+        let checkout = world.checkout(&[("run.sh", "echo hi\n")]);
+        let run = checkout
+            .add_workspace("run", &checkout.trunk().unwrap())
             .unwrap();
         let path: &Path = &run.root().join("run.sh");
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
@@ -244,9 +244,9 @@ fn a_diff_shows_the_configured_context(tc: TestCase) {
             .unwrap_or_default(),
     );
     let text: String = (0..lines).map(|n| format!("l{n}\n")).collect();
-    let project = world.project(&[("a.txt", &text)]);
-    let trunk = project.trunk().unwrap();
-    let run = project.add_workspace("run", &trunk).unwrap();
+    let checkout = world.checkout(&[("a.txt", &text)]);
+    let trunk = checkout.trunk().unwrap();
+    let run = checkout.add_workspace("run", &trunk).unwrap();
     let edited: String = (0..lines)
         .map(|n| {
             if n == at {
@@ -258,7 +258,7 @@ fn a_diff_shows_the_configured_context(tc: TestCase) {
         .collect();
     std::fs::write(run.root().join("a.txt"), edited).unwrap();
     let commit = block_on(run.commit_all("edit", run_head("run"))).unwrap();
-    let diff = project.diff(&trunk, &commit.commit_id).unwrap();
+    let diff = checkout.diff(&trunk, &commit.commit_id).unwrap();
     let shown = diff[0]
         .text
         .lines()

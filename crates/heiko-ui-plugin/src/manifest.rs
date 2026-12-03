@@ -128,7 +128,7 @@ type Run<P> = Box<dyn for<'a> Fn(&str, &mut ViewCx<'a, P>) + Send + Sync>;
 type List<P> = Box<
     dyn Fn(
             &<P as UiPlugin>::Data,
-            Option<&<P as UiPlugin>::RepoData>,
+            Option<&<P as UiPlugin>::ProjectData>,
         ) -> Vec<ListedCommand>
         + Send
         + Sync,
@@ -241,11 +241,11 @@ pub(crate) struct Listed<P: UiPlugin> {
     pub(crate) popover: Option<ListedPopover<P>>,
 }
 
-/// Where a plugin's key was pressed: the repository the person is in,
+/// Where a plugin's key was pressed: the project the person is in, by id,
 /// when there is one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyAt {
-    pub repo: Option<String>,
+    pub project: Option<String>,
 }
 
 type Press<P> = Box<dyn for<'a> Fn(&KeyAt, &mut ViewCx<'a, P>) + Send + Sync>;
@@ -300,7 +300,7 @@ impl<P: UiPlugin> Manifest<P> {
     }
 
     /// Binds `key`, as gpui spells it (`ctrl-2`), in the workspace:
-    /// pressing it runs `press` with the repository the person is in,
+    /// pressing it runs `press` with the project the person is in,
     /// which navigates to a page ([`crate::Handle::navigate`]) or asks the host
     /// half ([`crate::Handle::act`]). A key heiko binds itself stays heiko's,
     /// and a key an earlier plugin declared stays that plugin's: the
@@ -464,13 +464,13 @@ impl<P: UiPlugin> Manifest<P> {
     }
 
     /// Commands that come and go with what the plugin knows. `list` gives
-    /// them from its data and, when the composer is in a repository, its
-    /// data for that repository; `run` runs one, given its name, what
-    /// follows it, trimmed, and that repository's name. A command of the
+    /// them from its data and, when the composer is in a project, its
+    /// data for that project; `run` runs one, given its name, what
+    /// follows it, trimmed, and that project's id. A command of the
     /// manifest's own wins over a listed one of the same name.
     pub fn listed_commands(
         mut self,
-        list: impl Fn(&P::Data, Option<&P::RepoData>) -> Vec<ListedCommand>
+        list: impl Fn(&P::Data, Option<&P::ProjectData>) -> Vec<ListedCommand>
         + Send
         + Sync
         + 'static,

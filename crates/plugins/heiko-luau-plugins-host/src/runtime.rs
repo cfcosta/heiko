@@ -609,8 +609,8 @@ pub enum Hook {
     Forge(String),
     /// One of its jobs, by name.
     Job(String),
-    /// What it keeps of a repository (`repo_data`), with nothing as input.
-    RepoData,
+    /// What it keeps of a project (`project_data`), with nothing as input.
+    ProjectData,
     /// What it keeps of the whole app (`app`, ADR 0050 gap K), with
     /// nothing as input.
     App,
@@ -622,7 +622,7 @@ pub enum Hook {
     AppSetup,
     /// Its section of the Models screen, of what `app` kept.
     AppModels,
-    /// One of its pages of a repository, by name, with the page's params.
+    /// One of its pages of a project, by name, with the page's params.
     Page(String),
     /// heiko started, with the runs it found cut off as `{ runs }`.
     Recover,
@@ -666,7 +666,7 @@ impl Hook {
             Self::Title => &["title"],
             Self::Notify => &["notify"],
             Self::PrDraft => &["pr_draft"],
-            Self::RepoData => &["repo_data"],
+            Self::ProjectData => &["project_data"],
             Self::App => &["app"],
             Self::AppPage => &["page"],
             Self::ListCommands => &["listed", "_list"],
@@ -697,7 +697,7 @@ impl Hook {
             | Self::BeforeRequest
             | Self::OnEvent => 200,
             Self::Start
-            | Self::RepoData
+            | Self::ProjectData
             | Self::App
             | Self::AppPage
             | Self::AppSetup
@@ -776,7 +776,7 @@ impl Hook {
             Self::Job(name) => {
                 declaration.jobs.iter().any(|job| &job.name == name)
             }
-            Self::RepoData => declaration.hooks.repo_data,
+            Self::ProjectData => declaration.hooks.project_data,
             Self::App => declaration.hooks.app,
             Self::AppPage => declaration.hooks.page,
             Self::AppSetup => declaration.hooks.setup,
@@ -813,7 +813,7 @@ impl PartialEq for StoreRef {
 type SessionRef = Arc<tokio::sync::Mutex<crate::store::Session>>;
 
 /// What a job reaches beyond the hook's own (ADR 0050, gap D): with
-/// `uses.chats`, its plugin's store in every repository, and the host's
+/// `uses.chats`, its plugin's store in every project, and the host's
 /// chats to wake.
 #[derive(Clone)]
 pub struct JobRef {
@@ -836,8 +836,13 @@ impl PartialEq for JobRef {
 /// What a hook's `ctx` holds, besides what it may reach.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Context {
-    /// `{ id, kind, repo, model, turn }`.
+    /// `{ id, kind, project, repos, model, turn }`: the project's id,
+    /// and the repositories the hook has there (`{ id, name, path }`
+    /// each): a run's, its home first, or all the project's outside one.
     pub run: Value,
+    /// `{ id, name, repos }`, the project the hook works in with all its
+    /// repositories; null in a hook with no project.
+    pub project: Value,
     /// `{ unix, iso, weekday, local, offset }`.
     pub now: Value,
     pub settings: Value,
@@ -846,13 +851,30 @@ pub struct Context {
     /// secrets from ([`secrets_of`]); none where the host keeps none.
     #[serde(skip)]
     pub secrets: Option<std::path::PathBuf>,
-    /// The plugin's store in the repository the hook works in, when it
+    /// The plugin's store in the project the hook works in, when it
     /// has one and the plugin uses it (`uses.store`).
     #[serde(skip)]
     pub store: Option<StoreRef>,
     /// What a job reaches beyond that, when the hook is a job.
     #[serde(skip)]
     pub job: Option<JobRef>,
+}
+
+impl Context {
+    /// What a hook reads as `env`: the run, the project when the hook has
+    /// one, the time, the person's settings and `models`.
+    pub fn env(&self, models: Value) -> Value {
+        let mut env = json!({
+            "run": self.run,
+            "now": self.now,
+            "settings": self.settings,
+            "models": models,
+        });
+        if !self.project.is_null() {
+            env["project"] = self.project.clone();
+        }
+        env
+    }
 }
 
 /// The file the plugin `plugin`'s secrets are kept in, in heiko's
@@ -1016,7 +1038,7 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
     {
         nav.label.clone_from(&declaration.name);
     }
-    if let Some(nav) = &mut declaration.repo_nav
+    if let Some(nav) = &mut declaration.project_nav
         && nav.label.is_empty()
     {
         nav.label.clone_from(&declaration.name);
@@ -1100,11 +1122,11 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
              without `.` or `..`"
         ));
     }
-    if let Some(nav) = &declaration.repo_nav
+    if let Some(nav) = &declaration.project_nav
         && !declaration.pages.contains(&nav.page)
     {
         return Err(format!(
-            "{entry}: `repo_nav` opens the page `{}`, which `pages` lacks",
+            "{entry}: `project_nav` opens the page `{}`, which `pages` lacks",
             nav.page
         ));
     }
@@ -1261,12 +1283,7 @@ impl Loaded {
             error: Some(error),
             wall: started.elapsed(),
         };
-        let env = json!({
-            "run": context.run,
-            "now": context.now,
-            "settings": context.settings,
-            "models": plan_models(),
-        });
+        let env = context.env(plan_models());
         let limit = hook.limit_for(&self.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(&input);
@@ -2675,7 +2692,7 @@ impl PluginHost {
             _ => {}
         }
         if let Some(job) = &self.job
-            && (call.name.starts_with("repo_store") || call.name == "chat_wake")
+            && (call.name.starts_with("project_store") || call.name == "chat_wake")
         {
             return job.call(&call).await.map(ToolReply::success);
         }
@@ -2804,7 +2821,7 @@ async fn store_op(
     Ok(value)
 }
 
-/// A job's reach across repositories: its plugin's store in each, a
+/// A job's reach across projects: its plugin's store in each, a
 /// session opened as the job first names it (or pre-acquired in canonical
 /// order for multi-command batches), and the chats it wakes.
 struct JobReaches {
@@ -2812,7 +2829,7 @@ struct JobReaches {
     stores: Arc<crate::store::Stores>,
     conversations: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// The plugin's own store (`ctx.store`), if already acquired in this turn,
-    /// so `repo_store_*` targeting the same `Kv` shares its session instead
+    /// so `project_store_*` targeting the same `Kv` shares its session instead
     /// of self-deadlocking.
     own_store: Option<(Arc<crate::store::Kv>, SessionRef)>,
     sessions: std::sync::Mutex<
@@ -2826,8 +2843,8 @@ struct JobReaches {
 impl JobReaches {
     async fn call(&self, call: &ToolCall) -> Result<Value, String> {
         match call.name.as_str() {
-            "repo_stores" => {
-                return Ok(json!(self.stores.repos_of(&self.plugin).await));
+            "project_stores" => {
+                return Ok(json!(self.stores.projects_of(&self.plugin).await));
             }
             "chat_wake" => {
                 let conversations = self
@@ -2855,21 +2872,21 @@ impl JobReaches {
             }
             _ => {}
         }
-        let repo = call.args["repo"]
+        let project = call.args["project"]
             .as_str()
-            .ok_or_else(|| format!("`{}` needs its `repo`", call.name))?
+            .ok_or_else(|| format!("`{}` needs its `project`", call.name))?
             .to_owned();
-        let op = call.name.strip_prefix("repo_store_").unwrap_or_default();
+        let op = call.name.strip_prefix("project_store_").unwrap_or_default();
         let cell = {
             let mut sessions = self.sessions.lock().expect("not poisoned");
             sessions
-                .entry(repo.clone())
+                .entry(project.clone())
                 .or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()))
                 .clone()
         };
         let session = cell
             .get_or_try_init(|| async {
-                let kv = self.stores.of(&self.plugin, &repo).await?;
+                let kv = self.stores.of(&self.plugin, &project).await?;
                 let session = match &self.own_store {
                     Some((own_kv, own_session)) if Arc::ptr_eq(&kv, own_kv) => {
                         own_session.clone()
@@ -2956,7 +2973,7 @@ impl Executor {
 
     /// A host for one turn, pre-acquiring every KV store session referenced by
     /// `commands` in canonical `Arc<Kv>` pointer order so concurrent batches
-    /// cannot AB-BA deadlock and `store_*` + `repo_store_*` on the same store
+    /// cannot AB-BA deadlock and `store_*` + `project_store_*` on the same store
     /// share one session without self-deadlocking.
     async fn host_for(
         &self,
@@ -2972,21 +2989,22 @@ impl Executor {
             None
         };
 
-        let mut repo_kvs: Vec<(String, Arc<crate::store::Kv>)> = Vec::new();
+        let mut project_kvs: Vec<(String, Arc<crate::store::Kv>)> = Vec::new();
         if self.declaration.uses.chats
             && let Some(job) = &self.job
         {
-            let mut repos = std::collections::BTreeSet::new();
+            let mut projects = std::collections::BTreeSet::new();
             for command in commands {
-                if command.op.starts_with("repo_store_")
-                    && let Some(repo) = command.args["repo"].as_str()
+                if command.op.starts_with("project_store_")
+                    && let Some(project) = command.args["project"].as_str()
                 {
-                    repos.insert(repo.to_owned());
+                    projects.insert(project.to_owned());
                 }
             }
-            for repo in repos {
-                let kv = job.stores.of(&self.declaration.name, &repo).await?;
-                repo_kvs.push((repo, kv));
+            for project in projects {
+                let kv =
+                    job.stores.of(&self.declaration.name, &project).await?;
+                project_kvs.push((project, kv));
             }
         }
 
@@ -2997,7 +3015,7 @@ impl Executor {
         if let Some(kv) = &own_kv {
             to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
         }
-        for (_, kv) in &repo_kvs {
+        for (_, kv) in &project_kvs {
             to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
         }
         to_lock.sort_by_key(|(ptr, _)| *ptr);
@@ -3022,13 +3040,13 @@ impl Executor {
             .filter(|_| self.declaration.uses.chats)
             .map(|job| {
                 let mut pre_sessions = std::collections::BTreeMap::new();
-                for (repo, kv) in &repo_kvs {
+                for (project, kv) in &project_kvs {
                     let s = locked
                         .get(&(Arc::as_ptr(kv) as usize))
                         .expect("just locked")
                         .clone();
                     pre_sessions.insert(
-                        repo.clone(),
+                        project.clone(),
                         Arc::new(tokio::sync::OnceCell::from(s)),
                     );
                 }
@@ -3221,17 +3239,17 @@ mod tests {
     async fn concurrent_ab_ba_and_same_store_batches_never_deadlock() {
         let stores = Arc::new(crate::store::Stores::memory());
         let app_kv = stores.of("p", crate::store::APP).await.unwrap();
-        let a_kv = stores.of("p", "repo-a").await.unwrap();
-        let b_kv = stores.of("p", "repo-b").await.unwrap();
+        let a_kv = stores.of("p", "project-a").await.unwrap();
+        let b_kv = stores.of("p", "project-b").await.unwrap();
         let exec = Arc::new(test_executor(stores.clone(), app_kv.clone()));
 
-        // Self-deadlock pin: `store_put` and `repo_store_put(".app")` target
+        // Self-deadlock pin: `store_put` and `project_store_put(".app")` target
         // the exact same `Kv` in one batch.
         let self_batch = vec![
             cmd("store_put", json!({ "key": "k1", "value": 1 })),
             cmd(
-                "repo_store_put",
-                json!({ "repo": crate::store::APP, "key": "k2", "value": 2 }),
+                "project_store_put",
+                json!({ "project": crate::store::APP, "key": "k2", "value": 2 }),
             ),
         ];
         tokio::time::timeout(Duration::from_secs(2), exec.give(&self_batch))
@@ -3242,29 +3260,29 @@ mod tests {
         assert_eq!(all_app.get("k1"), Some(&json!(1)));
         assert_eq!(all_app.get("k2"), Some(&json!(2)));
 
-        // AB-BA pin: opposing orders `(repo-a, repo-b)` vs `(repo-b, repo-a)`
+        // AB-BA pin: opposing orders `(project-a, project-b)` vs `(project-b, project-a)`
         // run concurrently across many rounds without deadlocking.
         for round in 0..25 {
             let e1 = exec.clone();
             let e2 = exec.clone();
             let b1 = vec![
                 cmd(
-                    "repo_store_put",
-                    json!({ "repo": "repo-a", "key": format!("a{round}"), "value": 1 }),
+                    "project_store_put",
+                    json!({ "project": "project-a", "key": format!("a{round}"), "value": 1 }),
                 ),
                 cmd(
-                    "repo_store_put",
-                    json!({ "repo": "repo-b", "key": format!("b{round}"), "value": 1 }),
+                    "project_store_put",
+                    json!({ "project": "project-b", "key": format!("b{round}"), "value": 1 }),
                 ),
             ];
             let b2 = vec![
                 cmd(
-                    "repo_store_put",
-                    json!({ "repo": "repo-b", "key": format!("b2_{round}"), "value": 2 }),
+                    "project_store_put",
+                    json!({ "project": "project-b", "key": format!("b2_{round}"), "value": 2 }),
                 ),
                 cmd(
-                    "repo_store_put",
-                    json!({ "repo": "repo-a", "key": format!("a2_{round}"), "value": 2 }),
+                    "project_store_put",
+                    json!({ "project": "project-a", "key": format!("a2_{round}"), "value": 2 }),
                 ),
             ];
             let (r1, r2) =
@@ -3281,7 +3299,7 @@ mod tests {
     }
 
     #[hegel::test(test_cases = 60)]
-    fn random_concurrent_multi_repo_batches_complete_without_deadlock(
+    fn random_concurrent_multi_project_batches_complete_without_deadlock(
         tc: hegel::TestCase,
     ) {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -3289,7 +3307,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let repos = ["repo-a", "repo-b", "repo-c", crate::store::APP];
+        let projects = ["project-a", "project-b", "project-c", crate::store::APP];
         let worker_count =
             tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
         let mut batches = Vec::with_capacity(worker_count);
@@ -3306,12 +3324,12 @@ mod tests {
                         json!({ "key": key, "value": step }),
                     ));
                 } else {
-                    let repo = repos[tc.draw(
-                        gs::integers::<usize>().max_value(repos.len() - 1),
+                    let project = projects[tc.draw(
+                        gs::integers::<usize>().max_value(projects.len() - 1),
                     )];
                     batch.push(cmd(
-                        "repo_store_put",
-                        json!({ "repo": repo, "key": key, "value": step }),
+                        "project_store_put",
+                        json!({ "project": project, "key": key, "value": step }),
                     ));
                 }
             }
@@ -3330,7 +3348,7 @@ mod tests {
                 })),
             )
             .await
-            .expect("concurrent multi-repo batches deadlocked");
+            .expect("concurrent multi-project batches deadlocked");
             for res in results {
                 res.unwrap();
             }
@@ -3429,5 +3447,273 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// A plugin's store in each of `projects`, as plain maps: what the
+    /// real stores must hold after the same commands.
+    type StoreModel = std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, Value>,
+    >;
+
+    /// One store command a hook gives: on its own project's store
+    /// (`store_*`), or on the project `to`'s (`project_store_*`).
+    #[derive(Debug, Clone)]
+    struct StoreStep {
+        /// The project whose store it is on, when not the hook's own.
+        to: Option<String>,
+        op: &'static str,
+        key: String,
+        value: i64,
+        /// For a commit: the key it expects, and the value it expects
+        /// there (`None`: no such key).
+        expect: Option<(String, Option<i64>)>,
+    }
+
+    impl StoreStep {
+        fn command(&self) -> crate::actor::Command {
+            let mut args = match self.op {
+                "put" => json!({ "key": self.key, "value": self.value }),
+                "delete" => json!({ "key": self.key }),
+                _ => {
+                    let (key, value) = self.expect.clone().unwrap();
+                    json!({
+                        "expect": { key: value },
+                        "put": { self.key.clone(): self.value },
+                        "delete": [format!("{}-gone", self.key)],
+                    })
+                }
+            };
+            let name = match &self.to {
+                Some(project) => {
+                    args["project"] = json!(project);
+                    format!("project_store_{}", self.op)
+                }
+                None => format!("store_{}", self.op),
+            };
+            cmd(&name, args)
+        }
+
+        /// What it does to the store of the project it is on.
+        fn apply(&self, store: &mut std::collections::BTreeMap<String, Value>) {
+            match self.op {
+                "put" => {
+                    store.insert(self.key.clone(), json!(self.value));
+                }
+                "delete" => {
+                    store.remove(&self.key);
+                }
+                _ => {
+                    let (key, value) = self.expect.clone().unwrap();
+                    if store.get(&key).cloned() == value.map(|v| json!(v)) {
+                        store.insert(self.key.clone(), json!(self.value));
+                        store.remove(&format!("{}-gone", self.key));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Gives each batch of `steps` through the executor of the project it
+    /// names, in order, then reads every project's store back both ways:
+    /// through its own hook's `store_list` and through another's
+    /// `project_store_list`. Each must be what the model holds for that
+    /// project, and nothing of any other.
+    async fn projects_keep_their_own(
+        stores: Arc<crate::store::Stores>,
+        projects: &[String],
+        batches: &[(usize, Vec<StoreStep>)],
+    ) {
+        let mut executors = Vec::new();
+        for project in projects {
+            let own = stores.of("p", project).await.unwrap();
+            executors.push(test_executor(stores.clone(), own));
+        }
+        let mut model: StoreModel = projects
+            .iter()
+            .map(|project| (project.clone(), Default::default()))
+            .collect();
+        for (from, steps) in batches {
+            let commands: Vec<_> =
+                steps.iter().map(StoreStep::command).collect();
+            executors[*from].give(&commands).await.unwrap();
+            for step in steps {
+                let on = step.to.as_ref().unwrap_or(&projects[*from]);
+                step.apply(model.get_mut(on).unwrap());
+            }
+        }
+        let listed = |answer: crate::actor::Answer| -> Value {
+            assert!(answer.ok, "{answer:?}");
+            answer.values[0].clone()
+        };
+        for (at, project) in projects.iter().enumerate() {
+            let want: Vec<Value> = model[project]
+                .iter()
+                .map(|(key, value)| json!({ "key": key, "value": value }))
+                .collect();
+            let own = listed(
+                executors[at]
+                    .run(&cmd("store_list", json!({ "prefix": "" })))
+                    .await,
+            );
+            assert_eq!(own, json!(want), "{project}'s own store");
+            let other = &executors[(at + 1) % executors.len()];
+            let reached = listed(
+                other
+                    .run(&cmd(
+                        "project_store_list",
+                        json!({ "project": project, "prefix": "" }),
+                    ))
+                    .await,
+            );
+            assert_eq!(reached, json!(want), "{project}'s store, reached");
+        }
+        let mut ids = projects.to_vec();
+        ids.sort();
+        let kept =
+            listed(executors[0].run(&cmd("project_stores", json!({}))).await);
+        assert_eq!(kept, json!(ids), "the projects it keeps a store in");
+    }
+
+    /// ADR 0075, the store's scope: a plugin's store for one project
+    /// never returns another project's keys, under any order of puts,
+    /// deletes and commits given through `store_*` (a hook's own
+    /// project) and `project_store_*` (any project, by id), alone or
+    /// several in one step, on disk or in memory. The ids are the kind
+    /// that could meet in a file's name, and the keys are shared.
+    #[hegel::test(test_cases = 60)]
+    fn a_projects_store_never_returns_another_projects_keys(
+        tc: hegel::TestCase,
+    ) {
+        let pool = [
+            "a", "A", "a/b", "a_b", "a%2fb", "a b", "a.b", "p-1", "p-10",
+            "home",
+        ];
+        // Distinct ids: a walk of the pool by a stride its length shares
+        // no factor with.
+        let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+        let first = tc.draw(gs::integers::<usize>().max_value(pool.len() - 1));
+        let stride =
+            [1, 3, 7, 9][tc.draw(gs::integers::<usize>().max_value(3))];
+        let projects: Vec<String> = (0..count)
+            .map(|nth| pool[(first + nth * stride) % pool.len()].to_owned())
+            .collect();
+        let keys = ["k", "a", "a/b"];
+        let key = |tc: &hegel::TestCase| {
+            keys[tc.draw(gs::integers::<usize>().max_value(keys.len() - 1))]
+                .to_owned()
+        };
+        let steps_count =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+        let mut batches = Vec::new();
+        for _ in 0..steps_count {
+            let from = tc.draw(gs::integers::<usize>().max_value(count - 1));
+            let size =
+                tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+            let mut steps = Vec::new();
+            for _ in 0..size {
+                let to = tc.draw(gs::booleans()).then(|| {
+                    projects
+                        [tc.draw(gs::integers::<usize>().max_value(count - 1))]
+                    .clone()
+                });
+                let op = ["put", "delete", "commit"]
+                    [tc.draw(gs::integers::<usize>().max_value(2))];
+                let expect = (op == "commit").then(|| {
+                    let value = tc.draw(gs::booleans()).then(|| {
+                        tc.draw(gs::integers::<i64>().max_value(3).min_value(0))
+                    });
+                    (key(&tc), value)
+                });
+                steps.push(StoreStep {
+                    to,
+                    op,
+                    key: key(&tc),
+                    value: tc
+                        .draw(gs::integers::<i64>().min_value(0).max_value(3)),
+                    expect,
+                });
+            }
+            batches.push((from, steps));
+        }
+        let on_disk = tc.draw(gs::booleans());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        rt.block_on(async {
+            let stores = Arc::new(if on_disk {
+                crate::store::Stores::at(dir.path().to_owned())
+            } else {
+                crate::store::Stores::memory()
+            });
+            projects_keep_their_own(stores, &projects, &batches).await;
+        });
+    }
+
+    /// Pin of the property above: two projects whose ids differ only in
+    /// what a file's name cannot hold (`a/b`, `a_b`, `a%2fb`) each keep
+    /// the same key apart, on disk; a put through `project_store_put`
+    /// lands in the project it names and not in the hook's own; and a
+    /// commit in one project does not read the other's value.
+    #[tokio::test]
+    async fn projects_whose_ids_meet_in_a_files_name_keep_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let stores = Arc::new(crate::store::Stores::at(dir.path().to_owned()));
+        let projects: Vec<String> =
+            ["a/b", "a_b", "a%2fb"].map(str::to_owned).to_vec();
+        let step = |to: Option<&str>, op, key: &str, value, expect| StoreStep {
+            to: to.map(str::to_owned),
+            op,
+            key: key.to_owned(),
+            value,
+            expect,
+        };
+        let batches = vec![
+            (0, vec![step(None, "put", "k", 1, None)]),
+            (1, vec![step(None, "put", "k", 2, None)]),
+            // From `a/b`'s hook, into `a%2fb`'s store.
+            (0, vec![step(Some("a%2fb"), "put", "k", 3, None)]),
+            // `a_b` expects its own 2, not `a/b`'s 1: it goes through.
+            (
+                1,
+                vec![step(None, "commit", "a", 0, Some(("k".into(), Some(2))))],
+            ),
+            // `a/b` expects 2, which only `a_b` holds: nothing is written.
+            (
+                0,
+                vec![step(None, "commit", "a", 9, Some(("k".into(), Some(2))))],
+            ),
+            (2, vec![step(Some("a/b"), "delete", "k", 0, None)]),
+        ];
+        projects_keep_their_own(stores.clone(), &projects, &batches).await;
+        let of = |project: &'static str| {
+            let stores = stores.clone();
+            async move {
+                stores
+                    .of("p", project)
+                    .await
+                    .unwrap()
+                    .everything()
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(of("a/b").await.is_empty());
+        assert_eq!(
+            of("a_b").await,
+            BTreeMap::from([
+                ("a".to_owned(), json!(0)),
+                ("k".to_owned(), json!(2))
+            ])
+        );
+        assert_eq!(
+            of("a%2fb").await,
+            BTreeMap::from([("k".to_owned(), json!(3))])
+        );
+        for file in ["a%2fb.db", "a_b.db", "a%252fb.db"] {
+            assert!(dir.path().join("p").join(file).is_file(), "{file}");
+        }
     }
 }

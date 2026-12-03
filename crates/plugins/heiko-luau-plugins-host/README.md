@@ -9,22 +9,24 @@ uses.
 
 ## What it provides
 
-| Item                        | What it is                                                       |
-| --------------------------- | ---------------------------------------------------------------- |
-| `LuauPluginsHost`           | The `HostHalf` the app registers: the plugins for each run       |
-| `agent::LuauPlugins`        | The run's active Luau plugins, as one heiko-agent `Plugin`       |
-| `agent::Active`             | A loaded plugin with the person's settings                       |
-| `runtime::Files`            | A package: `heiko.toml`, `src/`, `tests/`, README                |
-| `runtime::load`             | Reads what a folder declares, in a fresh VM, and checks it       |
-| `runtime::Loaded`           | A checked plugin: `call` runs a hook, `test` runs its tests      |
-| `runtime::Hook`             | A hook as the host calls it, with its time limit (`Hook::limit`) |
-| `runtime::Reach`, `NoReach` | What a hook may reach beyond its VM: tools, the decider          |
-| `registry::Registry`        | The active plugins, read from the repository's trunk             |
-| `testing::PluginTesting`    | Adds the `plugin_test` tool to a run                             |
-| `skill`                     | The `heiko-plugins` skill: `render`, `install`, `EXAMPLES`       |
-| `rewrite`                   | A context rewrite from what a plugin keeps and inserts           |
-| `slots`                     | The slots Luau plugins fill: title, notify, compaction, forge    |
-| `parity`                    | How a Luau plugin reaches each seam, slot, point and service     |
+| Item                        | What it is                                                        |
+| --------------------------- | ----------------------------------------------------------------- |
+| `LuauPluginsHost`           | The `HostHalf` the app registers: the plugins for each run        |
+| `agent::LuauPlugins`        | The run's active Luau plugins, as one heiko-agent `Plugin`        |
+| `agent::Active`             | A loaded plugin with the person's settings                        |
+| `runtime::Files`            | A package: `heiko.toml`, `src/`, `tests/`, README                 |
+| `runtime::load`             | Reads what a folder declares, in a fresh VM, and checks it        |
+| `runtime::Loaded`           | A checked plugin: `call` runs a hook, `test` runs its tests       |
+| `runtime::Hook`             | A hook as the host calls it, with its time limit (`Hook::limit`)  |
+| `runtime::Reach`, `NoReach` | What a hook may reach beyond its VM: tools, the decider           |
+| `registry::Registry`        | The active plugins, read from the repository's trunk              |
+| `place`                     | A hook's project and repositories, as `env.run` and `env.project` |
+| `store::Stores`             | Each plugin's store, one per project: `<plugin>/<project id>.db`  |
+| `testing::PluginTesting`    | Adds the `plugin_test` tool to a run                              |
+| `skill`                     | The `heiko-plugins` skill: `render`, `install`, `EXAMPLES`        |
+| `rewrite`                   | A context rewrite from what a plugin keeps and inserts            |
+| `slots`                     | The slots Luau plugins fill: title, notify, compaction, forge     |
+| `parity`                    | How a Luau plugin reaches each seam, slot, point and service      |
 
 `LuauPlugins` applies each hook's answer. A block stops the call, a
 continue keeps the run going (at most `MAX_CONTINUATIONS` times), and
@@ -83,7 +85,8 @@ let settings = loaded.declaration.default_settings();
 
 let plugins = LuauPlugins::new(
     vec![Active { loaded, settings }],
-    json!({ "kind": "main", "repo": "my-repo", "model": "gpt-5.5" }),
+    // `env.run`: the project's id, and the repositories the run works in.
+    heiko_luau_plugins_host::place::run_info("main", "p-1", &repos, None, "gpt-5.5"),
     None, // no decider
 );
 let agent = Agent::new(llm.clone()).plugin(plugins);

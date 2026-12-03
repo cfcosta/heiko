@@ -1068,15 +1068,15 @@ function ui.ticker(id, since, stopped)
 	}
 end
 
--- An image the plugin kept with `ctx.blobs.put_file`, in the repository
--- `repo` (`ctx.run.repo`): the interface asks for its bytes once and
--- keeps them. `height` is in rems; it keeps its shape.
-function ui.image(blob, mime, repo, height)
+-- An image the plugin kept with `ctx.blobs.put_file`, in the project
+-- with the id `project` (`env.run.project`): the interface asks for its
+-- bytes once and keeps them. `height` is in rems; it keeps its shape.
+function ui.image(blob, mime, project, height)
 	return {
 		piece = "image",
 		key = tostring(blob.id),
 		mime = tostring(mime),
-		fetch = { blob = blob, repo = tostring(repo) },
+		fetch = { blob = blob, project = tostring(project) },
 		height = height,
 	}
 end
@@ -1395,7 +1395,7 @@ end
 -- What the host reads of a plugin, without running its hooks.
 function heiko._describe(plugin)
 	page_of("nav", plugin.nav and plugin.nav.page, plugin.pages)
-	page_of("repo_menu", plugin.repo_menu and (plugin.repo_menu.page or ""), plugin.pages)
+	page_of("project_menu", plugin.project_menu and (plugin.project_menu.page or ""), plugin.pages)
 	local tools = array({})
 	for name, tool in pairs(plugin.tools or {}) do
 		table.insert(tools, {
@@ -1475,7 +1475,7 @@ function heiko._describe(plugin)
 			notify = plugin.notify ~= nil,
 			pr_draft = plugin.pr_draft ~= nil,
 			agent_policy = type(plugin.agent_policy) == "table",
-			repo_data = plugin.repo_data ~= nil,
+			project_data = plugin.project_data ~= nil,
 			recover = plugin.recover ~= nil,
 			run_end = plugin.run_end ~= nil,
 			view = plugin.view ~= nil,
@@ -1492,10 +1492,10 @@ function heiko._describe(plugin)
 		commands = heiko._commands(plugin.commands),
 		jobs = heiko._jobs(plugin.jobs),
 		pages = heiko._names(plugin.pages),
-		repo_nav = plugin.repo_nav and {
-			label = plugin.repo_nav.label and tostring(plugin.repo_nav.label) or "",
-			page = tostring(plugin.repo_nav.page or ""),
-			icon = plugin.repo_nav.icon or "",
+		project_nav = plugin.project_nav and {
+			label = plugin.project_nav.label and tostring(plugin.project_nav.label) or "",
+			page = tostring(plugin.project_nav.page or ""),
+			icon = plugin.project_nav.icon or "",
 		} or json.null,
 		fills = plugin.fills or array({}),
 		compaction = plugin.compaction and {
@@ -1510,10 +1510,10 @@ function heiko._describe(plugin)
 			-- One of its pages of the app, which the entry opens (gap L).
 			page = plugin.nav.page and tostring(plugin.nav.page) or nil,
 		} or json.null,
-		repo_menu = plugin.repo_menu and {
-			label = plugin.repo_menu.label and tostring(plugin.repo_menu.label) or "",
-			page = tostring(plugin.repo_menu.page or ""),
-			icon = plugin.repo_menu.icon or "",
+		project_menu = plugin.project_menu and {
+			label = plugin.project_menu.label and tostring(plugin.project_menu.label) or "",
+			page = tostring(plugin.project_menu.page or ""),
+			icon = plugin.project_menu.icon or "",
 		} or nil,
 		drafts = plugin.drafts and heiko._strings(plugin.drafts, "drafts") or nil,
 		keys = plugin.keys and heiko._keys(plugin.keys, plugin.pages) or nil,
