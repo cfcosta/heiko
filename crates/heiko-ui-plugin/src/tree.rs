@@ -1486,6 +1486,14 @@ mod tests {
             (json!(Tone::Warn), "warn"),
             (json!(Tone::Bad), "bad"),
             (json!(Tone::Info), "info"),
+            (json!(StepState::Done), "done"),
+            (json!(StepState::Running), "running"),
+            (json!(StepState::Failed), "failed"),
+            (json!(StepState::Waits), "waits"),
+            (json!(StepState::Stopped), "stopped"),
+            (json!(GapSize::Small), "small"),
+            (json!(GapSize::Medium), "medium"),
+            (json!(GapSize::Large), "large"),
         ] {
             assert_eq!(value, json!(name));
         }

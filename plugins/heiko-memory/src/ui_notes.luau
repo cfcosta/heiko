@@ -1,5 +1,5 @@
 -- The notes, as their pages show them (heiko-memory's `ui::page`): a
--- search, a link for each kind of note, and the notes in ruled rows. A note
+-- search beside kind tabs, and the notes in ruled rows. A note
 -- opens in place of the list, with a small map of its links and the links
 -- themselves under it. What a run recalled and saved, in its transcript.
 --

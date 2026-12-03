@@ -1927,3 +1927,69 @@ fn a_small_sections_lead_squeezes_no_piece_to_nothing() {
     );
     harness.assert_layout_clean(360.);
 }
+
+/// Pinned: `Node::Line` with a wide leading child, `Node::Input` and
+/// `Node::Bars` inside narrow containers, `Node::Change` with
+/// `named = true`, and a `Node::Table` with >MAX_CHILDREN headers and
+/// ragged rows all stay inside their width without overflowing.
+#[test]
+fn narrow_line_input_bars_named_change_and_ragged_table_hold_layout_laws() {
+    let mut harness = Harness::new(320.);
+    let line = Node::Line {
+        children: vec![
+            Node::Text {
+                text: ENDLESS.to_owned(),
+            },
+            Node::Mono {
+                text: "tail".to_owned(),
+            },
+        ],
+    };
+    let named_change = Node::Change {
+        id: Some("R6".to_owned()),
+        title: "The final answer is held".to_owned(),
+        mono: false,
+        named: true,
+        trailing: vec![Node::Status {
+            state: State::Held,
+            count: Some(2),
+            label: None,
+        }],
+        to: None,
+        action: None,
+        args: serde_json::Value::Null,
+    };
+    let narrow_table = Node::Table {
+        head: (0..200).map(|i| format!("col-{i}")).collect(),
+        rows: vec![
+            vec![
+                Node::Input {
+                    id: "f".to_owned(),
+                    placeholder: Some("placeholder".to_owned()),
+                    submit: None,
+                    keep: false,
+                    multiline: false,
+                    secret: false,
+                    focus: None,
+                },
+                Node::Bars {
+                    lit: 5,
+                    total: 20,
+                    look: BarsLook::Calm,
+                    marks: vec![6, 12],
+                    labels: Vec::new(),
+                },
+            ],
+            vec![Node::Text {
+                text: "short ragged row".to_owned(),
+            }],
+        ],
+        widths: Vec::new(),
+    };
+    for node in [line, named_change, narrow_table] {
+        for width in [320., 640.] {
+            harness.show(node.clone(), width);
+            harness.assert_layout_clean(width);
+        }
+    }
+}

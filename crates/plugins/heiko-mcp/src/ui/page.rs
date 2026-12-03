@@ -176,7 +176,7 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
         ADD => open(handle, Editor::default(), String::new()),
         EDIT => {
             let entry = args.get("entry").unwrap_or(&Value::Null);
-            let entry = serde_json::to_string_pretty(entry).unwrap_or_default();
+            let entry = super::entry_text(entry);
             let editor = Editor {
                 editing: text("name"),
                 problem: None,

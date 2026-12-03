@@ -489,7 +489,11 @@ impl<'a> Draw<'a> {
                 .gap(sp(3.))
                 .child(bar)
                 .children(columns.get(chosen).map(|column| {
-                    board_columns(cards(chosen, column), true).p(size::NONE)
+                    let mut held = cards(chosen, column);
+                    if held.is_empty() {
+                        held.push(empty_column(t).into_any_element());
+                    }
+                    board_columns(held, true).p(size::NONE)
                 }))
                 .into_any_element();
         }
@@ -925,7 +929,14 @@ impl<'a> Draw<'a> {
                 }
                 // A row's last cell is at the right, as a table's
                 // actions and numbers are, unless it is text to read.
-                let align = |row: Option<&Vec<Node>>| match row
+                // Computed once from the first non-empty row so the
+                // header and every row agree on column alignment.
+                let cols = head
+                    .len()
+                    .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+                    .min(MAX_CHILDREN);
+                let first_non_empty = rows.iter().find(|row| !row.is_empty());
+                let align: &[Align] = match first_non_empty
                     .and_then(|row| row.last())
                 {
                     Some(
@@ -942,23 +953,24 @@ impl<'a> Draw<'a> {
                     .flex_col()
                     .w_full()
                     .when(!head.is_empty(), |table| {
-                        table.child(table_head(
-                            head.iter()
-                                .map(|cell| cell.clone().into_any_element())
-                                .collect(),
-                            align(rows.first()),
-                            widths,
-                            t,
-                        ))
+                        let mut cells: Vec<AnyElement> = head
+                            .iter()
+                            .take(MAX_CHILDREN)
+                            .map(|cell| cell.clone().into_any_element())
+                            .collect();
+                        while cells.len() < cols {
+                            cells.push(div().into_any_element());
+                        }
+                        table.child(table_head(cells, align, widths, t))
                     })
-                    .children(drawn.into_iter().zip(rows).map(
-                        |(cells, row)| {
-                            // Room over and under what is taller than
-                            // a row.
-                            table_row(cells, align(Some(row)), widths, t)
-                                .py(sp(2.))
-                        },
-                    ))
+                    .children(drawn.into_iter().map(|mut cells| {
+                        while cells.len() < cols {
+                            cells.push(div().into_any_element());
+                        }
+                        // Room over and under what is taller than
+                        // a row.
+                        table_row(cells, align, widths, t).py(sp(2.))
+                    }))
                     .into_any_element()
             }
             Node::List { items } => div()
@@ -1061,14 +1073,15 @@ impl<'a> Draw<'a> {
                 let mut drawn = self.children(children, depth, path, cx);
                 let last = drawn.pop();
                 div()
+                    .w_full()
+                    .min_w(size::NONE)
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap(sp(3.))
-                    .children(
-                        drawn
-                            .into_iter()
-                            .map(|piece| div().flex_shrink_0().child(piece)),
-                    )
+                    .children(drawn.into_iter().map(|piece| {
+                        div().min_w(size::NONE).truncate().child(piece)
+                    }))
                     .children(last.map(|piece| {
                         div().flex_1().min_w(size::NONE).truncate().child(piece)
                     }))
@@ -1508,6 +1521,7 @@ impl<'a> Draw<'a> {
                 div()
                     .flex_1()
                     .min_w(size::FIELD_MIN)
+                    .max_w_full()
                     .child(field.w_full().when(*multiline, |field| {
                         field.h_auto().min_h(size::SEARCH_HEIGHT).py(sp(2.))
                     }))
@@ -1985,6 +1999,7 @@ impl<'a> Draw<'a> {
                 div()
                     .flex_1()
                     .min_w(size::BARS_MIN)
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .gap(sp(1.5))

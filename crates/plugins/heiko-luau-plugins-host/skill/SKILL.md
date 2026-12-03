@@ -647,21 +647,24 @@ Plain tables, drawn by heiko on the computer and on the phone:
   `"held"`, `"goal"` or `"idle"`, with `count` beside it when it is
   more than one; `label` names it for who cannot see the icon. A state
   is never a word
-- `ui.change(title, { id, mono, trailing = { ... }, page, plugin, params, action, args })`:
+- `ui.change(title, { id, mono, named, trailing = { ... }, page, plugin, params, action, args })`:
   a change, an issue or a rule as one row, `id` before it in quiet
-  mono and `trailing` pieces at its end; a click opens `page` or
-  carries out `action`. Several in a `ui.card` are one list
+  mono (or an outlined tag when `named = true`) and `trailing` pieces
+  at its end; a click opens `page` or carries out `action`. Several in
+  a `ui.card` are one list
 - `ui.rule_row({ name, text, checks, example, total, marks, labels, state, count, actions })`:
   a rule of the constitution as its row
 - `ui.server({ state, name, command, actions, children })`: a server as
   its row, its tools (`ui.tool(name)`) and its entry under it
-- `ui.note({ title, pill, links, age, text, page, params, action, args })`:
+- `ui.note({ title, pill, links, age, text, page, plugin, params, action, args })`:
   a note as its row: its title, its kind, how many link it and how old
   it is, and its first line
 - `ui.setting(label, { ... })`: a setting, what it decides and its
   control at the right
-- `ui.search(id, { placeholder, submit })`: the field a list is
+- `ui.search(id, { placeholder, submit, focus })`: the field a list is
   searched with
+- `ui.line({ ... })`: pieces on one non-wrapping line, truncating when
+  narrow
 - `ui.step({ tool, kind, subject, receipt, state })`: a call made
   inside another, as a row of the feed: its tool in the color of its
   `kind` (`"look"`, `"search"`, `"change"`, `"run"`, `"reach"` or
@@ -713,10 +716,11 @@ Plain tables, drawn by heiko on the computer and on the phone:
   `actions[action]` with `{ card, from, to }`, the card's id and the
   two columns'. Too narrow for its columns, as on a phone, it shows
   them as tabs, so give each card a button for what a drag would do
-- `ui.section(id, title, { ... }, { open = true })`: a heading that
-  opens and closes what is under it
-- `ui.tabs(id, { { "label", { ... } }, ... })`: one tab shown at a
-  time
+- `ui.section(id, title, { ... }, { open = true, small = false, lead = { ... } })`:
+  a heading that opens and closes what is under it
+- `ui.tabs(id, { { label = "All", badge = 3, hot = false, children = { ... } }, ... }, { before = { ... } })`:
+  one tab shown at a time; a tab may also be `{ "label", { ... } }`, and
+  `before` places pieces (such as `ui.search`) beside the tabs
 - `ui.button(label, action, args, kind, icon, size, wide)`: carries out
   `actions[action](args, model, env)` on the run's model, then draws `view`
   again; `kind` is `"primary"` (the one thing to do, once a view),

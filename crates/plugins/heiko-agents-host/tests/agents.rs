@@ -1696,7 +1696,8 @@ struct AgentsLifecycleMachine {
     retry_at: Option<i64>,
     /// Total tokens recorded in host charges today.
     charged_today: u64,
-    /// Cached daily usage inside `Agents`, refreshed on `tick()` every 30s.
+    /// Cached daily usage inside `Agents`, refreshed on `tick()` every
+    /// 30s and on every tick while events are queued.
     observed_used: u64,
     counted_at: Option<i64>,
     cap_today: u64,
