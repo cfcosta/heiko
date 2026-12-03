@@ -1565,30 +1565,33 @@ fn a_changed_certificate_is_said_so() {
     assert!(said.contains("certificate"), "{said}");
 }
 
+/// Two projects of one repository each, `<prefix>0` and `<prefix>1`,
+/// each repository with its main chat.
+fn two_projects(prefix: &str) -> Option<World> {
+    let mut catalog = heiko_ui_remote::catalog::Catalog::default();
+    let mut runs = Vec::new();
+    for p in 0..2 {
+        let project = format!("{prefix}{p}");
+        let name = format!("{project}-r0");
+        let main = format!("{name}-main");
+        catalog.repos.push(heiko_ui_remote::catalog::Repo {
+            main: Some(RunId(main.as_str().into())),
+            ..heiko_ui_remote::catalog::Repo::new(&*name, format!("/home/p/{name}"))
+                .in_project(&*project)
+        });
+        runs.push(projects::run_in(&main, "main", &project, &name));
+    }
+    catalog.settle_projects();
+    Some(World { catalog, runs })
+}
+
 /// The case the model found: the phone hides a project of one computer,
 /// pairs with the other and closes before it kept the pairing. It
 /// starts again on the other computer with none of the first one's
 /// state, so it settles on what that computer shows.
 #[test]
 fn a_phone_that_closed_mid_pairing_keeps_nothing_of_the_other_computer() {
-    let world = |prefix: &str| {
-        let mut catalog = heiko_ui_remote::catalog::Catalog::default();
-        let mut runs = Vec::new();
-        for p in 0..2 {
-            let project = format!("{prefix}{p}");
-            let name = format!("{project}-r0");
-            let main = format!("{name}-main");
-            catalog.repos.push(heiko_ui_remote::catalog::Repo {
-                main: Some(RunId(main.as_str().into())),
-                ..heiko_ui_remote::catalog::Repo::new(&*name, format!("/home/p/{name}"))
-                    .in_project(&*project)
-            });
-            runs.push(projects::run_in(&main, "main", &project, &name));
-        }
-        catalog.settle_projects();
-        Some(World { catalog, runs })
-    };
-    let mut m = Machine::with_worlds(vec![world("a"), world("b")]);
+    let mut m = Machine::with_worlds(vec![two_projects("a"), two_projects("b")]);
     m.pair_with(1);
     m.settle();
     m.change_project(&heiko_ui_plugin::ProjectId::from("b0"), true);
@@ -1621,4 +1624,52 @@ fn a_phone_that_switches_shows_the_new_computers_views() {
     let phone = m.phone();
     let drawn = phone.workspace.read_with(&phone.cx, |ws, _| sidebar(ws));
     assert_eq!(drawn, vec!["tag: \"computer 1\" said 0".to_owned()]);
+}
+
+/// The case the model found: the phone pairs with the second computer by
+/// typing; the person there hides a project, the phone's network goes
+/// and comes back, and the host adds a repository to the hidden
+/// project, which lists it again. The app starts again and shows it
+/// listed, as the computer does, rather than hidden by what every
+/// interface shared of the hiding.
+#[test]
+fn a_project_listed_again_by_a_new_repository_stays_listed_on_the_phone() {
+    let mut m = Machine::with_worlds(vec![two_projects("a"), two_projects("b")]);
+    m.pair_by_typing_with(1);
+    m.settle();
+    let b0 = heiko_ui_plugin::ProjectId::from("b0");
+    let computer = &mut m.computers[1];
+    computer
+        .workspace
+        .update(&mut computer.cx, |ws, cx| ws.remove_project(&b0, cx));
+    computer.cx.run_until_parked();
+    m.settle();
+    m.network(false);
+    m.settle();
+    m.network(true);
+    m.settle();
+    let computer = &mut m.computers[1];
+    let mut catalog =
+        computer.workspace.read_with(&computer.cx, |ws, _| ws.catalog().clone());
+    let (repo, main) = projects::host::add_repo(&mut catalog, &b0, "b0-added-2");
+    let project = catalog.project(&b0).unwrap().clone();
+    computer.workspace.update(&mut computer.cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::Repo {
+                project,
+                repo: Box::new(repo),
+                main: Some(Box::new(main)),
+            },
+            cx,
+        )
+    });
+    computer.cx.run_until_parked();
+    m.settle();
+    m.restart();
+    m.settle();
+    let phone = m.phone();
+    let listed = phone
+        .workspace
+        .read_with(&phone.cx, |ws, _| ws.catalog().is_listed_project(&b0));
+    assert!(listed, "the phone hid a project its computer lists again");
 }

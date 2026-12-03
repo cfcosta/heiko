@@ -229,6 +229,11 @@ impl HeadlessState {
                 } else {
                     self.synced.catalog.repos.push((**repo).clone());
                 }
+                // Listed again, as at the host: it leaves the hidden
+                // set too, which else hides it on the phones again.
+                if !project.hidden {
+                    self.synced.crdt.show_project(project.id.as_str());
+                }
                 let catalog = &mut self.synced.catalog;
                 match catalog.project_mut(&project.id) {
                     Some(slot) => *slot = project.clone(),
@@ -1128,6 +1133,50 @@ mod tests {
                 assert_eq!(bot, expected_dark(x, y1), "bot pixel ({x},{y1})");
             }
         }
+    }
+
+    /// The phone model's case at the server's copy: a project hidden
+    /// at the computer, then listed again by a repository the host adds
+    /// to it, is listed in what phones that come back are sent, and
+    /// left the hidden set they join.
+    #[test]
+    fn a_project_listed_again_by_a_new_repository_leaves_the_hidden_set() {
+        use heiko_ui_remote::{
+            catalog::{Project, Repo},
+            class_a::ClassAState,
+        };
+        let mut headless = HeadlessState {
+            synced: Synced::default(),
+            hlc: HlcClock::new(ReplicaId::from_bytes([1; 16])),
+            phone_views: HashMap::new(),
+            devices: BTreeSet::new(),
+            sink: None,
+        };
+        let r0 = Repo::new("p-r0", "/home/p/p-r0").in_project("p");
+        let mut catalog = Catalog::default();
+        catalog.repos.push(r0.clone());
+        catalog.projects.push(Project::new("p", "p", [r0.id.clone()]));
+        headless.apply(&HostUpdate::catalog(catalog));
+        let hide = ClassAState::new()
+            .hide_project("p", ReplicaId::from_bytes([2; 16]));
+        headless.apply(&HostUpdate::ClassADelta(Box::new(hide)));
+        assert!(headless.synced.catalog.projects[0].hidden);
+        let added = Repo::new("p-r1", "/home/p/p-r1").in_project("p");
+        let project =
+            Project::new("p", "p", [r0.id.clone(), added.id.clone()]);
+        headless.apply(&HostUpdate::Repo {
+            project,
+            repo: Box::new(added),
+            main: None,
+        });
+        assert!(!headless.synced.catalog.projects[0].hidden);
+        assert!(
+            !headless
+                .synced
+                .crdt
+                .hidden_projects
+                .contains(&"p".to_owned())
+        );
     }
 
     #[test]

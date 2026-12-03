@@ -60,6 +60,14 @@ impl Workspace {
             ui_state,
             crdt,
         } = synced;
+        // Joined before the catalog is shown: it shows what the joined
+        // state hides, and a project this one hid but the host lists
+        // again would otherwise stay hidden here.
+        if let Some(max) = crdt.max_hlc() {
+            let now = self.now();
+            self.hlc.receive(max, now);
+        }
+        self.crdt.join(crdt);
         self.set_catalog(catalog, cx);
         self.queued = queued;
         self.resuming = resuming;
@@ -71,11 +79,6 @@ impl Workspace {
         self.branch_code = branch_code;
         self.query_result = query_result;
         self.ui_state = ui_state;
-        if let Some(max) = crdt.max_hlc() {
-            let now = self.now();
-            self.hlc.receive(max, now);
-        }
-        self.crdt.join(crdt);
         self.project_class_a();
         self.sync_composer_draft(cx);
         self.replace_runs(runs, cx);

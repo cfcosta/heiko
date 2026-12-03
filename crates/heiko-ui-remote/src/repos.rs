@@ -872,7 +872,10 @@ impl Workspace {
     /// A repository the host added, with its project as it now stands:
     /// the project is listed (last, when it is new), open and selected,
     /// and the repository in it. One already listed under the name is
-    /// replaced.
+    /// replaced. A project hidden before that the host lists again
+    /// leaves the hidden set every interface shares too, as it did at
+    /// the host: else the next merge, or a phone's snapshot, hides it
+    /// again.
     pub fn add_repo(
         &mut self,
         project: Project,
@@ -880,6 +883,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = project.id.clone();
+        if !project.hidden {
+            self.crdt.show_project(id.as_str());
+        }
         match self.catalog.project_mut(&id) {
             Some(listed) => *listed = project,
             None => self.catalog.projects.push(project),
