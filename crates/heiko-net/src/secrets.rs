@@ -157,11 +157,25 @@ impl SecretStore {
 }
 
 /// Takes every secret's value out of text, each as `[secret:<name>]`,
-/// longest first so one value inside another goes whole.
+/// longest first so one value inside another goes whole. A mark and the
+/// text beside it can spell a value again (`]]]]` after a mark's `]`):
+/// that text goes into the mark too, so the only values left are ones a
+/// single mark spells by itself.
 #[derive(Debug, Clone, Default)]
 pub struct Scrub {
     automaton: Option<aho_corasick::AhoCorasick>,
+    /// The same values, found at every place, overlapping ones too: what
+    /// looks for values the marks spelt.
+    overlapping: Option<aho_corasick::AhoCorasick>,
     marks: Vec<String>,
+}
+
+/// A piece of scrubbed output: bytes of the input left as they were, or
+/// the mark of the value that was there.
+#[derive(Debug, Clone)]
+enum Piece {
+    Kept(std::ops::Range<usize>),
+    Mark(usize),
 }
 
 impl Scrub {
@@ -184,28 +198,123 @@ impl Scrub {
             .collect();
         let automaton = aho_corasick::AhoCorasick::builder()
             .match_kind(aho_corasick::MatchKind::LeftmostLongest)
-            .build(patterns)
+            .build(&patterns)
+            .expect("secret patterns compile into Aho-Corasick automaton");
+        let overlapping = aho_corasick::AhoCorasick::builder()
+            .match_kind(aho_corasick::MatchKind::Standard)
+            .build(&patterns)
             .expect("secret patterns compile into Aho-Corasick automaton");
         Self {
             automaton: Some(automaton),
+            overlapping: Some(overlapping),
             marks,
         }
     }
 
     /// `text` with no secret's value in it.
     pub fn text(&self, text: &str) -> String {
-        let Some(ac) = &self.automaton else {
-            return text.to_owned();
-        };
-        ac.replace_all(text, &self.marks)
+        // Values are text, so every cut falls between two characters.
+        String::from_utf8(self.bytes(text.as_bytes())).unwrap_or_else(|error| {
+            String::from_utf8_lossy(error.as_bytes()).into_owned()
+        })
     }
 
     /// `bytes` with no secret's value in them, text or not.
     pub fn bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        let Some(ac) = &self.automaton else {
+        let (Some(found), Some(overlapping)) =
+            (&self.automaton, &self.overlapping)
+        else {
             return bytes.to_vec();
         };
-        ac.replace_all_bytes(bytes, &self.marks)
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        for copy in found.find_iter(bytes) {
+            if at < copy.start() {
+                pieces.push(Piece::Kept(at..copy.start()));
+            }
+            pieces.push(Piece::Mark(copy.pattern().as_usize()));
+            at = copy.end();
+        }
+        if pieces.is_empty() {
+            return bytes.to_vec();
+        }
+        if at < bytes.len() {
+            pieces.push(Piece::Kept(at..bytes.len()));
+        }
+        // No kept piece holds a whole value, but a mark and what is beside
+        // it may spell one. Each round takes at least one kept byte or one
+        // mark out, so the rounds end.
+        loop {
+            let (out, starts) = self.render(bytes, &pieces);
+            let mut next = pieces.clone();
+            let mut dropped = vec![false; pieces.len()];
+            let mut changed = false;
+            for copy in overlapping.find_overlapping_iter(&out) {
+                let first =
+                    starts.partition_point(|&start| start <= copy.start()) - 1;
+                let last =
+                    starts.partition_point(|&start| start < copy.end()) - 1;
+                let mut in_marks_only = true;
+                for at in first..=last {
+                    let Piece::Kept(whole) = &pieces[at] else {
+                        continue;
+                    };
+                    in_marks_only = false;
+                    let Piece::Kept(left) = &mut next[at] else {
+                        continue;
+                    };
+                    // The copy's bytes in this piece, as places in `bytes`.
+                    // A piece never holds a whole copy, so they reach one
+                    // of its ends.
+                    let from =
+                        whole.start + copy.start().saturating_sub(starts[at]);
+                    let to = (whole.start + copy.end() - starts[at])
+                        .min(whole.end);
+                    if from == whole.start {
+                        left.start = left.start.max(to);
+                    } else {
+                        left.end = left.end.min(from);
+                    }
+                    changed = true;
+                }
+                // Marks side by side spell it: the first stands for all.
+                // A copy inside one mark is the mark's own text and stays.
+                if in_marks_only && first < last {
+                    dropped[first + 1..=last].fill(true);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return out;
+            }
+            pieces = next
+                .into_iter()
+                .zip(dropped)
+                .filter(|(piece, dropped)| match piece {
+                    Piece::Kept(left) => left.start < left.end,
+                    Piece::Mark(_) => !dropped,
+                })
+                .map(|(piece, _)| piece)
+                .collect();
+        }
+    }
+
+    /// `pieces` as bytes, and where each piece starts in them.
+    fn render(&self, bytes: &[u8], pieces: &[Piece]) -> (Vec<u8>, Vec<usize>) {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut starts = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            starts.push(out.len());
+            match piece {
+                Piece::Kept(range) => {
+                    out.extend_from_slice(&bytes[range.clone()]);
+                }
+                Piece::Mark(mark) => {
+                    out.extend_from_slice(self.marks[*mark].as_bytes());
+                }
+            }
+        }
+        (out, starts)
     }
 
     /// `value` with every string in it, keys included, scrubbed.

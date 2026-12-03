@@ -738,6 +738,24 @@ fn scrub_handles_overlapping_adjacent_and_marker_colliding_secrets(
     assert_eq!(scrub.bytes(text.as_bytes()), scrubbed.as_bytes());
 }
 
+/// The case the property above found: `]]]]]]` goes whole, and the three
+/// `]` left after it spelt `]]]]` with the mark's own `]`. They go into
+/// the mark too.
+#[test]
+fn a_mark_and_the_text_after_it_never_spell_a_secret() {
+    let mut map = BTreeMap::new();
+    map.insert("s1".to_owned(), "]]]]]]".to_owned());
+    map.insert("s2".to_owned(), "]]]]".to_owned());
+    map.insert("s3".to_owned(), "]]]]]]XY".to_owned());
+    map.insert("s4".to_owned(), "[secret:]]]]]]]".to_owned());
+    let scrub = Scrub::new(&map);
+    let text = "[secret:s1]]]]]]]]]";
+    let scrubbed = scrub.text(text);
+    assert_eq!(scrubbed, "[secret:s1[secret:s1]");
+    assert!(!scrubbed.contains("]]]]"), "{scrubbed:?}");
+    assert_eq!(scrub.bytes(text.as_bytes()), scrubbed.as_bytes());
+}
+
 /// Each agent's keys are a file of its own: one agent's store never
 /// holds another's (ADR 0037).
 #[test]
