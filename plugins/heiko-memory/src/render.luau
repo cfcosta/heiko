@@ -95,23 +95,16 @@ function M.start_context(index, hits)
 	return table.concat(out)
 end
 
--- The index notes, as `start_context` gives them: the home
--- repository's, or a word that it has none yet, those of the project's
--- other repositories (`others`, `{ name, body }` each), and the user's.
-function M.index_context(repo, user, others)
+-- The index notes, as `start_context` gives them: the project's shared
+-- index note and the user's (ADR 0076).
+function M.index_context(project, user, _others)
 	local out = {}
-	if repo then
-		table.insert(out, '<index scope="repository">\n' .. text.trim_end(repo) .. "\n</index>\n")
+	if project then
+		table.insert(out, '<index scope="project">\n' .. text.trim_end(project) .. "\n</index>\n")
 	else
 		table.insert(
 			out,
-			'<index scope="repository">No index note yet: write one (type index) once there are notes worth mapping.</index>\n'
-		)
-	end
-	for _, other in ipairs(others or {}) do
-		table.insert(
-			out,
-			'<index scope="repository" repository="' .. other.name .. '">\n' .. text.trim_end(other.body) .. "\n</index>\n"
+			'<index scope="project">No index note yet: write one (type index) once there are notes worth mapping.</index>\n'
 		)
 	end
 	if user then

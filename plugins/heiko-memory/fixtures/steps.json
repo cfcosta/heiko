@@ -60,8 +60,12 @@
     "text": "- `release-tests-time-out-when-the-test-binary-is-built-in-debug` [gotcha] Release tests time out when the test binary is built in debug — Build tests with --release; debug binaries run the property tests too slowly (from a run of test)\n  The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n",
     "tool": "memory_search",
     "value": {
-      "ids": ["release-tests-time-out-when-the-test-binary-is-built-in-debug"],
-      "titles": ["Release tests time out when the test binary is built in debug"]
+      "ids": [
+        "release-tests-time-out-when-the-test-binary-is-built-in-debug"
+      ],
+      "titles": [
+        "Release tests time out when the test binary is built in debug"
+      ]
     }
   },
   {

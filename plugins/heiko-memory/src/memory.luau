@@ -450,33 +450,24 @@ function M.repositories(env)
 end
 
 -- The scopes of the hook `env` is of, opened: `{ repositories, home,
--- user }`, read now: a scope kept across an await may be behind its
--- files. `repositories` is each repository of the project that has a
--- folder, the home first, as `{ name, prefix, scope }`: `prefix` is what
--- its notes' ids start with, nothing for the home's. `home` is the
--- home's scope, where a new note goes, and `user` the user's, under
--- heiko's data folder; either may be missing. `files` is `host.files`
--- unless given.
+-- user }` (ADR 0076: one shared project store per Project plus User
+-- scope, supporting 0, 1, or N repositories with no `@<repo>:` prefixes).
 function M.scopes(env, files)
 	files = files or require("host").files
 	local roots = files.roots()
 	local scopes = { repositories = {} }
-	for at, name in ipairs(M.repositories(env)) do
-		local dir
-		if at == 1 then
-			dir = roots[M.REPOSITORY]
-		else
-			-- Another repository's folder, by the path the host gives.
-			local root = files.repository(name)
-			dir = root and (root .. "/" .. M.FOLDER)
-		end
-		if dir then
-			local entry = { name = name, prefix = at == 1 and "" or M.qualifier(name), scope = M.open(files, dir) }
-			table.insert(scopes.repositories, entry)
-			if at == 1 then
-				scopes.home = entry.scope
-			end
-		end
+	local project = env and env.project or nil
+	local project_dir
+	if project and project.id and roots[M.DATA] then
+		project_dir = roots[M.DATA] .. "/projects/" .. project.id
+	elseif roots[M.REPOSITORY] then
+		project_dir = roots[M.REPOSITORY]
+	end
+	if project_dir then
+		local name = (project and project.name) or "project"
+		local entry = { name = name, prefix = "", scope = M.open(files, project_dir) }
+		table.insert(scopes.repositories, entry)
+		scopes.home = entry.scope
 	end
 	if roots[M.DATA] then
 		scopes.user = M.open(files, roots[M.DATA])
@@ -511,21 +502,9 @@ function M.locate(scopes, id)
 end
 
 -- `id`, as a run reads it, as the notes page of the project names the
--- note: there a bare id is the project's first repository's, which a
--- run's home may not be. An id of the user's stays as it is.
-function M.page_id(id, env)
-	local home = M.repositories(env)[1]
-	local first = env.project and env.project.repos[1] and env.project.repos[1].name
-	if home == nil or first == nil or home == first or string.sub(id, 1, #M.USER) == M.USER then
-		return id
-	end
-	if string.sub(id, 1, 1) ~= "@" then
-		return M.qualifier(home) .. id
-	end
-	local qualifier = M.qualifier(first)
-	if string.sub(id, 1, #qualifier) == qualifier then
-		return string.sub(id, #qualifier + 1)
-	end
+-- note. Under ADR 0076 every project has one shared store, so ids need
+-- no per-repository translation.
+function M.page_id(id, _env)
 	return id
 end
 

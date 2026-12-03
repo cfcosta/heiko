@@ -151,19 +151,15 @@ local function write_call(args, env, request)
 		end
 	end
 	local scope_name = args.scope
-	if scope_name == nil then
-		scope_name = "repository"
-	elseif scope_name ~= "repository" and scope_name ~= "user" then
-		error(string.format("%q is not a scope: repository or user", tostring(scope_name)), 0)
+	if scope_name == nil or scope_name == "repository" then
+		scope_name = "project"
+	elseif scope_name ~= "project" and scope_name ~= "user" then
+		error(string.format("%q is not a scope: project or user", tostring(scope_name)), 0)
 	end
 	local scopes = memory.scopes(env)
-	-- A new note goes to the run's home repository; one that updates or
-	-- supersedes a note of another repository of the project stays with
-	-- it.
 	local scope, prefix = scopes.user, USER
-	if scope_name == "repository" then
-		local at = args.id or args.supersedes
-		local entry, why = memory.locate(scopes, at and string.sub(at, 1, 1) == "@" and at or "")
+	if scope_name == "project" then
+		local entry, why = memory.locate(scopes, "")
 		if entry == nil then
 			error(why, 0)
 		end
@@ -461,12 +457,19 @@ local function env_of(env, roots)
 			for _, repo in ipairs(repos) do
 				table.insert(listed, {
 					name = repo.name,
+					project = repo.project,
 					folder = repo.folder ~= json.null and repo.folder or nil,
 					remote = repo.remote ~= json.null and repo.remote or nil,
 				})
 			end
 			local by = import.claim(scope.place, listed)
-			local dir = by and files.repository(by.name)
+			if by == nil then
+				return nil
+			end
+			if by.project and roots[memory.DATA] then
+				return opened(roots[memory.DATA] .. "/projects/" .. by.project)
+			end
+			local dir = files.repository(by.name)
 			if dir == nil then
 				return nil
 			end
@@ -556,7 +559,7 @@ local plugin = heiko.plugin({
 					links = { type = "array", items = LINK_SCHEMA },
 					id = { type = "string", description = "Update this note (its id) instead of writing a new one" },
 					supersedes = { type = "string", description = "Write a new note that replaces this one (its id); the old stays" },
-					scope = { type = "string", description = "repository (default: the repository this run works in) or user, for preferences across projects" },
+					scope = { type = "string", description = "project (default: this project) or user, for preferences across projects" },
 				},
 				required = { "type", "title", "description", "body" },
 			},
@@ -566,7 +569,7 @@ local plugin = heiko.plugin({
 		},
 		memory_search = {
 			kind = "search",
-			description = "Search long-term memory: notes kept from earlier runs on this project's repositories and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. An id that starts with @<repository>: is a note of another repository of the project; user: is the user's. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
+			description = "Search long-term memory: notes kept from earlier runs on this project and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. Bare ids belong to this project; user: ids are the user's. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
 			parameters = {
 				type = "object",
 				properties = {

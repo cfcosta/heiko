@@ -62,14 +62,16 @@ local function file(kind, id, title, body, extra)
 	return note.render(n)
 end
 
+local PROJECT_MEM = "heiko-memory/projects/test/"
+
 local function stored(run, kind, id)
-	local found = run.repository["heiko-memory/" .. kind .. "/" .. id .. ".md"]
+	local found = run.data[PROJECT_MEM .. kind .. "/" .. id .. ".md"]
 	return found and note.parse(found)
 end
 
 local RETRY = {
-	["heiko-memory/index/index.md"] = file("index", "index", "Index", "- `retry-after`: HTTP dates too"),
-	["heiko-memory/gotcha/retry-after.md"] = file("gotcha", "retry-after", "Retry after", "retry-after can be an HTTP date"),
+	[PROJECT_MEM .. "index/index.md"] = file("index", "index", "Index", "- `retry-after`: HTTP dates too"),
+	[PROJECT_MEM .. "gotcha/retry-after.md"] = file("gotcha", "retry-after", "Retry after", "retry-after can be an HTTP date"),
 }
 
 -- Each message of a chat is a run, and each starts with memory: the
@@ -78,7 +80,7 @@ local RETRY = {
 -- index until it changes.
 t.loop("a chat gets each note and the index once", {
 	settings = NO_PASS,
-	repository = RETRY,
+	data = RETRY,
 	prompt = "fix the retry after parsing",
 	model = {
 		{ text = "done" },
@@ -109,7 +111,7 @@ t.loop("a chat gets each note and the index once", {
 	t.equal(times(second, "HTTP dates too"), 1, "the index, once")
 	-- The index changed: the third message has it again, as it is now.
 	local third = asked(run.requests[4])
-	t.equal(times(third, '<index scope=\\"repository\\">'), 2, "the index, twice: as it was and as it is")
+	t.equal(times(third, '<index scope=\\"project\\">'), 2, "the index, twice: as it was and as it is")
 	t.equal(times(third, "`retry-after` [gotcha]"), 1, "the note, still once")
 end)
 
@@ -161,7 +163,7 @@ end)
 t.loop("notes dropped by compaction are given again", {
 	settings = NO_PASS,
 	plugins = { COMPACTION },
-	repository = RETRY,
+	data = RETRY,
 	prompt = "fix the retry after parsing",
 	steer = "keep going",
 	model = {
@@ -226,15 +228,15 @@ end)
 
 t.loop("editing a file marks the notes about it", {
 	settings = NO_PASS,
-	repository = {
-		["heiko-memory/fact/retry-reads-the-header.md"] = file(
+	data = {
+		[PROJECT_MEM .. "fact/retry-reads-the-header.md"] = file(
 			"fact",
 			"retry-reads-the-header",
 			"Retry reads the header",
 			"in retry.rs",
 			{ links = { { to = "src/retry.rs", type = "about" } } }
 		),
-		["heiko-memory/fact/unrelated.md"] = file("fact", "unrelated", "Unrelated", "elsewhere"),
+		[PROJECT_MEM .. "fact/unrelated.md"] = file("fact", "unrelated", "Unrelated", "elsewhere"),
 	},
 	tools = { edit = "edited {path}" },
 	prompt = "change retry",
@@ -249,8 +251,8 @@ end)
 -- the change may have come before it.
 t.loop("a turn's commit marks the notes written before it", {
 	settings = NO_PASS,
-	repository = {
-		["heiko-memory/fact/retry-reads-the-header.md"] = file(
+	data = {
+		[PROJECT_MEM .. "fact/retry-reads-the-header.md"] = file(
 			"fact",
 			"retry-reads-the-header",
 			"Retry reads the header",
@@ -306,8 +308,8 @@ t.loop("consolidation writes after it searched", {
 	t.equal(times(asked(run.requests[2]), '"role":"toolResult"'), 0, "the first round")
 	t.equal(times(asked(run.requests[3]), '"role":"toolResult"'), 1, "the search came back")
 	local count = 0
-	for path in pairs(run.repository) do
-		if string.sub(path, 1, 13) == "heiko-memory/" and not contains(path, "/.history/") then
+	for path in pairs(run.data) do
+		if string.sub(path, 1, #PROJECT_MEM) == PROJECT_MEM and not contains(path, "/.history/") then
 			count += 1
 		end
 	end
