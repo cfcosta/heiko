@@ -63,7 +63,11 @@ Done**. A card shows the issue's id, its title, its priority, who made
 it, and each run that works on it with that run's status icon.
 
 Opening an issue shows its title and description, then its runs as tabs
-with the newest open. The run's activity is the chat of ADR 0074.
+with the newest open. The run's activity is the chat of ADR 0074. A run
+has no page of its own: opening a run, from the sidebar, the inbox or a
+card, opens its issue on that run's tab. The panel beside it shows the
+issue's column, priority, maker and repositories, then the open run's
+turn, model and context.
 
 A card moves in two ways only:
 
@@ -91,8 +95,20 @@ The inbox holds:
 - items from the constitution, memory, suggestions and MCP servers that
   need a decision.
 
-A run that works and needs nothing is not in the inbox. Enter opens the
-selected item's run or issue in full, and Esc returns to the same row.
+A run that works and needs nothing is not in the inbox. A run is in the
+inbox at most once, as the one thing it waits for. Enter opens the
+selected item's issue in full, and Esc returns to the same row.
+
+The sidebar shows the inbox's count of waiting items. Its rows for
+issues, the constitution, memory and MCP servers carry counts only, and
+no mark that asks for attention: what needs the person is in the inbox.
+
+### The phone
+
+The phone draws the same model in one column. A bar at the bottom has
+Inbox, Issues, Runs and More. The inbox is the list alone, and an item
+opens to its answer. The board shows one column at a time, chosen from
+a row of the five. An issue opens on its newest run, at the end.
 
 When a run is ready in more than one repository, its card offers one
 action that lands all of them and one action per repository.
