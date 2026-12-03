@@ -1625,6 +1625,20 @@ fn handle_workspace_event(
                 alert_handler("Could not save the project list"),
             );
         }
+        WorkspaceEvent::CreateProject { name } => {
+            let name = name.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let created = host.create_project(&name).await;
+                    host.catalog_changed();
+                    created
+                },
+                |_id, _| {},
+                alert_handler("Could not create the project"),
+            );
+        }
         WorkspaceEvent::RenameProject { project, name } => {
             let (project, name) = (project.clone(), name.clone());
             spawn_host_job(

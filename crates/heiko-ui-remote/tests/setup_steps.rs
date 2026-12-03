@@ -798,3 +798,23 @@ fn the_provider_choice_names_each_provider_as_its_plugin_says(
     // The link of the provider's sign-in names the service the same way.
     assert!(cx.debug_bounds("setup-link").is_some());
 }
+
+/// On the New project screen, entering a project name with 0 repositories
+/// picked emits CreateProject instead of requiring a repository.
+#[gpui::test]
+fn new_project_can_be_created_with_zero_repositories(cx: &mut TestAppContext) {
+    let (workspace, mut cx, events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        ws.new_project(cx);
+        ws.set_project_name("  Research  ", cx);
+        ws.clone_selected(cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        events.borrow().contains(&WorkspaceEvent::CreateProject {
+            name: "Research".into(),
+        }),
+        "expected CreateProject event, got {:?}",
+        events.borrow()
+    );
+}

@@ -2471,8 +2471,9 @@ mod tests {
         PathBuf::from(format!("/home/p/{name}"))
     }
 
-    /// Every repository is in exactly one project, each project names
-    /// only repositories the list has, none twice, and none is empty.
+    /// Every repository is in exactly one project, and each project names
+    /// only repositories the list has, none twice (0-repo projects are
+    /// allowed per ADR 0076).
     fn assert_one_project_each(list: &ProjectList) {
         for listed in &list.repos {
             let owners: Vec<&ListedProject> = list
@@ -2489,7 +2490,6 @@ mod tests {
             );
         }
         for project in &list.projects {
-            assert!(!project.repos.is_empty(), "{} is empty", project.name);
             let mut seen = HashSet::new();
             for id in &project.repos {
                 assert!(seen.insert(id), "{} names {id} twice", project.name);
@@ -2557,9 +2557,9 @@ mod tests {
         assert_one_project_each(&list);
     }
 
-    /// A repository that moves leaves its project, which goes with its
-    /// last repository; a project's last repository is never removed
-    /// from it.
+    /// A repository that moves leaves its project (which stays listed
+    /// with 0 repositories per ADR 0076), and a project's last repository
+    /// can be removed.
     #[test]
     fn a_moved_repository_is_in_its_new_project_alone() {
         let mut list = ProjectList::default();
@@ -2567,9 +2567,12 @@ mod tests {
         list.list(&a_listed("b"), &AddTo::Own);
         let a = list.project_of_named("a").unwrap().id.clone();
         let b = list.project_of_named("b").unwrap().id.clone();
-        assert!(!list.remove_repo("b"), "a project keeps its last repository");
         assert!(list.move_repo("b", &a));
-        assert!(list.project(&b).is_none(), "an emptied project goes");
+        assert!(
+            list.project(&b).unwrap().repos.is_empty(),
+            "an emptied project stays with 0 repos"
+        );
+        assert!(list.lists(&b));
         assert_eq!(
             list.project(&a).unwrap().repos,
             [list.id_of("a"), list.id_of("b")]
@@ -2578,14 +2581,15 @@ mod tests {
         assert!(list.remove_repo("b"));
         assert_eq!(list.repos_of(&a).len(), 1);
         assert!(!list.shows("b") && list.shows("a"));
+        assert!(list.remove_repo("a"), "a project's last repo can be removed");
+        assert!(list.repos_of(&a).is_empty() && list.lists(&a));
         assert_one_project_each(&list);
     }
 
-    /// Pinned: a project whose last repository not removed moves away
-    /// is not listed, nor open, and stays for its removed ones; a
-    /// repository moved into it lists it again.
+    /// A project whose repositories are removed or moved away stays listed
+    /// with 0 active repositories until explicitly hidden (ADR 0076).
     #[test]
-    fn a_project_left_with_removed_repositories_alone_is_not_listed() {
+    fn a_project_with_zero_active_repositories_stays_listed() {
         let mut list = ProjectList::default();
         list.list(&a_listed("a"), &AddTo::Own);
         list.list(&a_listed("b"), &AddTo::Own);
@@ -2597,8 +2601,8 @@ mod tests {
         assert!(list.lists(&b));
         assert!(list.move_repo("c", &a));
         assert_eq!(list.project(&b).unwrap().repos, [list.id_of("b")]);
-        assert!(!list.lists(&b), "only a removed repository is left");
-        assert_eq!(list.open, std::slice::from_ref(&a));
+        assert!(list.lists(&b), "0-active-repo project stays listed");
+        assert!(list.repos_of(&b).is_empty());
         assert!(!list.remove_repo("b") && !list.shows("b"));
         assert!(list.move_repo("c", &b));
         assert!(list.lists(&b) && list.shows("c"));
@@ -2652,7 +2656,14 @@ mod tests {
         assert_one_project_each(&loaded);
         assert_eq!(loaded.project(&first).unwrap().repos, [a, b]);
         assert_eq!(loaded.project_of(&c).unwrap().name, "c");
-        assert!(loaded.projects.iter().all(|project| project.name != "gone"));
+        assert!(
+            loaded
+                .projects
+                .iter()
+                .find(|project| project.name == "gone")
+                .is_some_and(|project| project.repos.is_empty()),
+            "unknown repo ids are stripped while the 0-repo project stays"
+        );
     }
 
     #[hegel::composite]
@@ -2873,6 +2884,19 @@ mod tests {
         }
 
         #[rule(weight = 2)]
+        fn create_project(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let name =
+                tc.draw(gs::sampled_from(vec!["notes", "work", " ", "plan"]));
+            let created = self.list.create_project(name);
+            assert_eq!(created.is_none(), name.trim().is_empty());
+            if let Some(id) = created {
+                assert!(self.list.lists(&id));
+                assert!(self.list.repos_of(&id).is_empty());
+            }
+        }
+
+        #[rule(weight = 2)]
         fn remove(&mut self, tc: hegel::TestCase) {
             use hegel::generators as gs;
             let names = self.names();
@@ -2884,7 +2908,7 @@ mod tests {
             let shown = self.list.repos_of(&project).len();
             let was = self.list.repo(&name).unwrap().hidden;
             let removed = self.list.remove_repo(&name);
-            assert_eq!(removed, !was && shown > 1, "{name}: {:#?}", self.list);
+            assert_eq!(removed, !was, "{name}: {:#?}", self.list);
             if removed {
                 assert_eq!(self.list.repos_of(&project).len(), shown - 1);
             }
@@ -2930,8 +2954,8 @@ mod tests {
             assert_one_project_each(&self.list);
         }
 
-        /// A project with no repository left, each removed or moved
-        /// away, is not listed, and so not open.
+        /// A non-hidden project is listed even with 0 active repositories,
+        /// and every open project is listed (ADR 0076).
         #[invariant]
         fn an_open_project_is_listed(&mut self, _tc: hegel::TestCase) {
             for id in &self.list.open {
@@ -2940,8 +2964,7 @@ mod tests {
             for project in &self.list.projects {
                 assert_eq!(
                     self.list.lists(&project.id),
-                    !project.hidden
-                        && !self.list.repos_of(&project.id).is_empty(),
+                    !project.hidden,
                     "{}",
                     project.name
                 );

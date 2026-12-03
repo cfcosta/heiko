@@ -1276,16 +1276,24 @@ impl Host {
         self.save_list().await
     }
 
+    /// Creates a new project with 0 repositories under `name` (ADR 0076).
+    pub async fn create_project(&self, name: &str) -> anyhow::Result<ProjectId> {
+        let id = self
+            .list
+            .lock()
+            .expect("not poisoned")
+            .create_project(name);
+        let id = id.ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
+        self.save_list().await?;
+        Ok(id)
+    }
+
     /// Removes the repository `name` from its project. Its checkout and
-    /// runs stay. A project's last repository stays: the project is
-    /// removed instead.
+    /// runs stay, and the project remains listed even with 0 repositories.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
         let removed =
             self.list.lock().expect("not poisoned").remove_repo(name);
-        anyhow::ensure!(
-            removed,
-            "{name} is its project's only repository: remove the project"
-        );
+        anyhow::ensure!(removed, "No repository {name} to remove");
         self.save_list().await
     }
 

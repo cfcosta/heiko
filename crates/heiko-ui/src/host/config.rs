@@ -306,7 +306,6 @@ impl ProjectList {
                 .repos
                 .retain(|id| known.contains(id) && taken.insert(id.clone()));
         }
-        self.projects.retain(|project| !project.repos.is_empty());
         let lone: Vec<(RepoId, String, bool)> = self
             .repos
             .iter()
@@ -396,13 +395,10 @@ impl ProjectList {
             .collect()
     }
 
-    /// Whether the project `id` is listed: it is not removed, and has a
-    /// repository the person has not removed. One whose repositories
-    /// were all removed or moved away stays for History alone, which
-    /// names it for their runs.
+    /// Whether the project `id` is listed: it is not removed. Projects
+    /// with 0 repositories stay listed (ADR 0076).
     pub(super) fn lists(&self, id: &ProjectId) -> bool {
         self.project(id).is_some_and(|project| !project.hidden)
-            && !self.repos_of(id).is_empty()
     }
 
     /// Whether the repository listed as `name` shows: neither it nor its
@@ -589,14 +585,29 @@ impl ProjectList {
         Some(name)
     }
 
-    /// Removes the repository listed as `name` from its project, which
-    /// keeps it for its runs; a project's last repository stays, since
-    /// the project is removed instead. Says whether it was removed.
+    /// Creates a new listed project with 0 repositories under `name`
+    /// (made unique if taken). Returns `None` when `name` is blank.
+    pub(super) fn create_project(&mut self, name: &str) -> Option<ProjectId> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let id = new_project_id();
+        let name = self.free_project_name(name);
+        self.projects.push(ListedProject {
+            id: id.clone(),
+            name,
+            repos: Vec::new(),
+            hidden: false,
+        });
+        Some(id)
+    }
+
+    /// Removes the repository listed as `name` from its project, leaving
+    /// the project intact even when that was its last repository (ADR
+    /// 0076). Says whether it was removed.
     pub(super) fn remove_repo(&mut self, name: &str) -> bool {
-        let Some(project) = self.project_of_named(name) else {
-            return false;
-        };
-        if self.repos_of(&project.id).len() < 2 {
+        if self.project_of_named(name).is_none() {
             return false;
         }
         match self.repo_mut(name) {
@@ -697,19 +708,28 @@ mod tests {
         assert_eq!(list.projects.len(), 1);
         assert_eq!(list.projects[0].repos.len(), 2);
 
-        // Remove `a` and move the last active repo `b` into another
-        // project: `first_project` keeps only the removed repo, so it is
-        // unlisted (`!lists`). Reusing its name must create a fresh
-        // project instead of reviving the unlisted one.
-        let other = list.list(Path::new("/tmp/repo-other"), &AddTo::Own);
-        let other_project = list.project_of_named(&other).unwrap().id.clone();
-        assert!(list.remove_repo(&a));
-        assert!(list.move_repo(&b, &other_project));
+        // Hide `first_project` so it is unlisted (`!lists`). Reusing its
+        // name must create a fresh project instead of reviving the hidden
+        // one.
+        assert!(list.hide_project(&first_project, true));
         assert!(!list.lists(&first_project));
 
         let c = list.list(Path::new("/tmp/repo-c"), &AddTo::New("Alpha".into()));
         assert_eq!(c, "repo-c");
-        assert_eq!(list.projects.len(), 3);
-        assert_ne!(list.projects[2].id, first_project);
+        assert_eq!(list.projects.len(), 2);
+        assert_ne!(list.projects[1].id, first_project);
+    }
+
+    #[test]
+    fn create_project_creates_zero_repo_listed_project() {
+        let mut list = ProjectList::default();
+        assert_eq!(list.create_project("   "), None);
+        let id = list.create_project("  Notes  ").unwrap();
+        assert!(list.lists(&id));
+        assert!(list.repos_of(&id).is_empty());
+        assert_eq!(list.project(&id).unwrap().name, "Notes");
+        // Survives settle().
+        list.settle();
+        assert!(list.lists(&id));
     }
 }

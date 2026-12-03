@@ -60,6 +60,7 @@ impl WorkspaceEvent {
             Self::Ui { .. }
             | Self::NewRun { .. }
             | Self::HideProject { .. }
+            | Self::CreateProject { .. }
             | Self::RenameProject { .. }
             | Self::RemoveRepo { .. }
             | Self::MoveRepo { .. }
@@ -153,6 +154,7 @@ mod tests {
             E::MoveRepo { .. } => 39,
             E::LandIn { .. } => 40,
             E::AnswerRepositoryAsk { .. } => 41,
+            E::CreateProject { .. } => 42,
         }
     }
 
@@ -193,6 +195,12 @@ mod tests {
                 E::HideProject {
                     project: "heiko".into(),
                     class_a: None,
+                },
+                true,
+            ),
+            (
+                E::CreateProject {
+                    name: "notes".into(),
                 },
                 true,
             ),

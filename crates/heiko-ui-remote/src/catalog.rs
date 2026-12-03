@@ -182,16 +182,11 @@ impl Catalog {
     }
 
     /// The person's projects, in the switcher's order: hidden ones and
-    /// those of heiko's own repositories are left out, and so is one
-    /// with no repository left, each removed or moved away, which
-    /// History still names for their runs.
+    /// those of heiko's own repositories are left out. Projects with 0
+    /// repositories remain listed (ADR 0076).
     pub fn listed_projects(&self) -> impl Iterator<Item = &Project> {
         self.projects.iter().filter(|project| {
-            !project.hidden
-                && self.project_kind(&project.id).is_none()
-                && project.repos.iter().any(|id| {
-                    self.repo_by_id(id).is_some_and(|repo| !repo.hidden)
-                })
+            !project.hidden && self.project_kind(&project.id).is_none()
         })
     }
 

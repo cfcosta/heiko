@@ -265,6 +265,13 @@ impl Workspace {
         self.pick_repos_into(AddTo::New(String::new()), cx);
     }
 
+    /// Sets the project name field on the New project screen.
+    pub fn set_project_name(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.project_name
+            .update(cx, |input, cx| input.set_text(name, cx));
+        cx.notify();
+    }
+
     /// The project the repositories being added go into, with the name
     /// typed for a new one; a new one left unnamed is each
     /// repository's own.
@@ -464,9 +471,11 @@ impl Workspace {
                 });
             }
         }
+        let into = self.adding_into(cx);
         if !repos.is_empty() {
-            let into = self.adding_into(cx);
             cx.emit(WorkspaceEvent::CloneRepos { repos, into });
+        } else if let AddTo::New(name) = into {
+            cx.emit(WorkspaceEvent::CreateProject { name });
         }
         // From the app, the clones show up in the sidebar; from
         // onboarding, plugins' steps and the first run come next.

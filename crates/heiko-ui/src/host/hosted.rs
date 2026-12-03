@@ -232,8 +232,8 @@ impl Host {
     }
 
     /// Every project the host lists, each with its repositories that are
-    /// open here, as plugins see them: a removed project or repository
-    /// is left out, and a project with none left too.
+    /// open here, as plugins see them: a removed project is left out,
+    /// while a 0-repository project stays listed (ADR 0076).
     pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
         let slots = self.repos.lock().expect("not poisoned").clone();
         let list = self.list.lock().expect("not poisoned");
@@ -254,7 +254,6 @@ impl Host {
                     })
                     .collect(),
             })
-            .filter(|project| !project.repos.is_empty())
             .collect()
     }
 

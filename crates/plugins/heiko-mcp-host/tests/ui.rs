@@ -560,7 +560,7 @@ impl Fixture {
 
     /// Where the project's servers are: its one repository.
     fn place(&self) -> Place {
-        Place::of_project(&self.project).unwrap()
+        Place::of_project(&self.project)
     }
 
     fn host(&self) -> &Host {

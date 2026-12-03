@@ -85,10 +85,10 @@ use crate::{
     pool::Pool,
 };
 
-/// Where a set of servers is read and run for: a repository of a
-/// project. The project's approvals and switches apply, the files of
-/// all its repositories are read, and what runs per repository runs in
-/// `home`.
+/// Where a set of servers is read and run for: a project (with 0 or more
+/// repositories). The project's approvals and switches apply, the files
+/// of all its repositories are read, and what runs per repository runs
+/// in `home` when present.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub project: ProjectId,
@@ -96,8 +96,9 @@ pub struct Place {
     /// checkout.
     pub repos: Vec<(String, PathBuf)>,
     /// The checkout of the repository the servers are for: a run's
-    /// home, or the project's first for its page.
-    pub home: PathBuf,
+    /// home, or the project's first for its page. `None` for a 0-repo
+    /// project (ADR 0076).
+    pub home: Option<PathBuf>,
 }
 
 impl Place {
@@ -114,7 +115,7 @@ impl Place {
         Self {
             project: project.id.clone(),
             repos,
-            home: home.checkout.clone(),
+            home: Some(home.checkout.clone()),
         }
     }
 
@@ -123,10 +124,17 @@ impl Place {
         Self::in_project(&run.project, run.home())
     }
 
-    /// `project`'s first repository: where its page's servers are;
-    /// none for a project with no repository.
-    pub fn of_project(project: &ProjectCtx) -> Option<Self> {
-        Some(Self::in_project(project, project.first()?))
+    /// `project`'s place: its repositories, and its first repository as
+    /// `home` when it has one (or `None` for a 0-repo project).
+    pub fn of_project(project: &ProjectCtx) -> Self {
+        match project.first() {
+            Some(first) => Self::in_project(project, first),
+            None => Self {
+                project: project.id.clone(),
+                repos: Vec::new(),
+                home: None,
+            },
+        }
     }
 
     /// The repository checked out at `checkout`, the one repository of
@@ -139,7 +147,7 @@ impl Place {
         Self {
             project: project.into(),
             repos: vec![(name, checkout.to_owned())],
-            home: checkout.to_owned(),
+            home: Some(checkout.to_owned()),
         }
     }
 
@@ -160,7 +168,10 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Scope {
     User,
-    Repo { project: ProjectId, home: PathBuf },
+    Repo {
+        project: ProjectId,
+        home: Option<PathBuf>,
+    },
 }
 
 impl Scope {
@@ -396,7 +407,7 @@ impl Host {
             }
         };
         if self
-            .unattended(place.map(|place| place.home.as_path()))
+            .unattended(place.and_then(|place| place.home.as_deref()))
             .is_some()
         {
             sources.trust_repo();
@@ -478,10 +489,10 @@ impl Host {
         let defining = (origin == Origin::Repo)
             .then(|| place.defining(&loaded.sources, &server.name))
             .flatten();
-        Some(defining.map_or_else(
+        defining.map_or_else(
             || place.home.clone(),
-            |(_, checkout)| checkout.clone(),
-        ))
+            |(_, checkout)| Some(checkout.clone()),
+        )
     }
 
     /// The connection `server` of `loaded` uses, where it exists: the
@@ -494,7 +505,10 @@ impl Host {
         origin: Origin,
         server: &ServerConfig,
     ) -> Option<Arc<Connection>> {
-        let home = loaded.place.as_ref().map(|place| place.home.as_path());
+        let home = loaded
+            .place
+            .as_ref()
+            .and_then(|place| place.home.as_deref());
         if self.unattended(home).is_none()
             && Self::shares_in(shared, origin, server)
         {
@@ -531,7 +545,10 @@ impl Host {
             None if !build => return None,
             _ => {}
         }
-        let home = loaded.place.as_ref().map(|place| place.home.clone());
+        let home = loaded
+            .place
+            .as_ref()
+            .and_then(|place| place.home.clone());
         // Every pool the project's scopes use, each with all it runs
         // whichever scope asks: a pool is one repository's, not one
         // scope's.
@@ -1245,9 +1262,7 @@ fn place(cx: &HostCx, project: Option<&str>) -> anyhow::Result<Option<Place>> {
     let project = cx
         .project(id)
         .ok_or_else(|| anyhow::anyhow!("No project {id}"))?;
-    Place::of_project(project)
-        .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("{} has no repository", project.name))
+    Ok(Some(Place::of_project(project)))
 }
 
 /// A run's servers: its scope's plugin, shared with every run in it.
@@ -1483,7 +1498,7 @@ async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     let mut started = false;
     let mut pending = 0;
     let places = std::iter::once(None)
-        .chain(cx.projects.iter().map(Place::of_project));
+        .chain(cx.projects.iter().map(|project| Some(Place::of_project(project))));
     for place in places {
         let servers = host.servers(place.as_ref(), settings).await;
         started |= servers.started;
@@ -1529,8 +1544,8 @@ async fn project_data(
     project: &ProjectCtx,
     cx: &HostCx,
 ) -> Servers {
-    host.servers(Place::of_project(project).as_ref(), &cx.settings(NAME))
-        .await
+    let place = Place::of_project(project);
+    host.servers(Some(&place), &cx.settings(NAME)).await
 }
 
 async fn act(
