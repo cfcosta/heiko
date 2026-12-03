@@ -369,11 +369,13 @@ async fn another_certificate_is_caught() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_listening_is_unreachable() {
-    let host = host().await;
-    let address = host.address.clone();
-    host.handle.stop();
-    drop(host);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let address = Address {
+        host: "127.0.0.1".into(),
+        port,
+    };
     let error = client::probe(&address).await.unwrap_err();
     assert!(error.is_unreachable(), "{error}");
 }

@@ -3522,7 +3522,13 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
     // interface answers.
     let wait = |ask: Box<dyn FnOnce() -> anyhow::Result<()> + Send>| {
         let asked = std::thread::spawn(ask);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(15);
         while !asked.is_finished() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "host half ask timed out"
+            );
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -3652,7 +3658,13 @@ fn a_host_half_wakes_a_chat_that_is_idle(cx: &mut TestAppContext) {
     let conversations = host.conversations();
     let wait = |ask: Box<dyn FnOnce() -> anyhow::Result<Waking> + Send>| {
         let asked = std::thread::spawn(ask);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(15);
         while !asked.is_finished() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "host half ask timed out"
+            );
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

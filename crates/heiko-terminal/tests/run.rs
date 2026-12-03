@@ -184,8 +184,21 @@ async fn killing_the_run_kills_the_group() {
     .unwrap();
     let killer = run.killer();
     let started = Instant::now();
+    let pidfile_watch = pidfile.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if std::fs::read_to_string(&pidfile_watch)
+                .is_ok_and(|s| !s.trim().is_empty())
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child shell never wrote pidfile"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         killer.kill();
     });
     let mut text = String::new();

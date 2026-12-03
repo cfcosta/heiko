@@ -535,7 +535,14 @@ fn a_run_can_be_cancelled_from_the_ui() {
     let view = host
         .block_on(host.start("wait", &ModelChoice::default(), REPO))
         .unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    let deadline = std::time::Instant::now() + WAIT;
+    while !host.is_running(&view.id) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "run never became active"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(host.is_running(&view.id));
     host.cancel(&view.id);
     let ends: Vec<StopReason> = until_end(&mut events)

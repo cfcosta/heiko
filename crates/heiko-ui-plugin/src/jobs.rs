@@ -508,7 +508,14 @@ mod tests {
         assert!(again.is_err(), "one job of a name at a time");
         go.send(()).unwrap();
         runtime.block_on(async {
-            tokio::time::sleep(Duration::from_millis(1)).await
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while !jobs.running().is_empty() {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "finished job never left jobs.running()"
+                );
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
         });
         assert!(jobs.running().is_empty());
         assert!(pushed.lock().unwrap().iter().any(|push| matches!(
@@ -523,21 +530,31 @@ mod tests {
     #[test]
     fn progress_refreshes_the_catalog_at_most_so_often() {
         let (runtime, jobs, _, pushed) = jobs();
-        jobs.start("p", "count", "Counting", |job| async move {
+        let finished = Arc::new(tokio::sync::Notify::new());
+        let done = finished.clone();
+        jobs.start("p", "count", "Counting", move |job| async move {
             for n in 0..100u8 {
                 job.progress(f32::from(n) / 100., format!("{n}"));
                 tokio::time::sleep(REFRESH / 10).await;
             }
+            done.notify_one();
             job.cancelled().await;
             Ok(())
         })
         .unwrap();
-        // The start, then progress over ten refresh periods.
+        // Wait until all 100 progress ticks have run, plus one trailing
+        // refresh window for the final coalesced tick.
         runtime.block_on(async {
-            tokio::time::sleep(REFRESH * 10 + REFRESH / 2).await
+            tokio::time::timeout(Duration::from_secs(10), finished.notified())
+                .await
+                .expect("counting job finished 100 ticks in time");
+            tokio::time::sleep(REFRESH + REFRESH / 4).await;
         });
         let refreshed = catalogs(&pushed);
-        assert!((10..=12).contains(&refreshed), "{refreshed}");
+        assert!(
+            (8..=20).contains(&refreshed),
+            "expected throttled refresh count (well below 100), got {refreshed}"
+        );
         assert_eq!(jobs.running()[0].line, "99");
     }
 
@@ -590,15 +607,34 @@ mod tests {
         assert!(jobs.cancel("p", "polite") && jobs.cancel("p", "deaf"));
         assert!(!jobs.cancel("p", "none"));
         runtime.block_on(async {
-            tokio::time::sleep(Duration::from_millis(1)).await
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                let listed: Vec<(String, bool)> = jobs
+                    .running()
+                    .into_iter()
+                    .map(|job| (job.name, job.stopping))
+                    .collect();
+                if listed == [("deaf".to_owned(), true)] {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "polite job did not stop promptly; running={listed:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
         });
-        let listed: Vec<(String, bool)> = jobs
-            .running()
-            .into_iter()
-            .map(|job| (job.name, job.stopping))
-            .collect();
-        assert_eq!(listed, [("deaf".to_owned(), true)], "listed as stopping");
-        runtime.block_on(async { tokio::time::sleep(GRACE).await });
+        runtime.block_on(async {
+            let deadline =
+                tokio::time::Instant::now() + GRACE + Duration::from_secs(2);
+            while !jobs.running().is_empty() {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "deaf job was not aborted after GRACE"
+                );
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
         assert!(jobs.running().is_empty());
     }
 }

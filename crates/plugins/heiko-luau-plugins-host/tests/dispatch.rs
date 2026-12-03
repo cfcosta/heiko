@@ -273,12 +273,20 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
         let mut run = agent.start("hand it off", &store);
         let (id, control) = (run.id(), run.control());
         let answering = async {
-            let key = loop {
-                if let Some(key) = allows.waiting().into_iter().next() {
-                    break key;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            };
+            let key = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                async {
+                    loop {
+                        if let Some(key) = allows.waiting().into_iter().next() {
+                            return key;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5))
+                            .await;
+                    }
+                },
+            )
+            .await
+            .expect("allow request never entered waiting state");
             assert_eq!(key.0, id.0.as_ref(), "the ask is the run's");
             if cancel {
                 control.cancel();

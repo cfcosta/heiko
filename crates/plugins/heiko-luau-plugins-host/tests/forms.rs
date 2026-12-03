@@ -153,20 +153,37 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
             if clicks.is_empty() && !cancel {
                 return (Vec::new(), !forms.waiting().is_empty());
             }
-            let key = loop {
-                if let Some(key) = forms.waiting().into_iter().next() {
-                    break key;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            };
+            let key = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                async {
+                    loop {
+                        if let Some(key) = forms.waiting().into_iter().next() {
+                            return key;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5))
+                            .await;
+                    }
+                },
+            )
+            .await
+            .expect("form never entered waiting state");
             assert_eq!(key.0, id.0.as_ref(), "the form is the run's");
             if cancel {
                 control.cancel();
                 // The call has seen it: what follows comes after.
-                while !forms.waiting().is_empty() {
-                    tokio::time::sleep(std::time::Duration::from_millis(5))
-                        .await;
-                }
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    async {
+                        while !forms.waiting().is_empty() {
+                            tokio::time::sleep(
+                                std::time::Duration::from_millis(5),
+                            )
+                            .await;
+                        }
+                    },
+                )
+                .await
+                .expect("cancelled form never cleared waiting state");
             }
             // What the plugin left while the call waits, as each device
             // has it.
