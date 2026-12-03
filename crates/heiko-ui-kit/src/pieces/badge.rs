@@ -1,6 +1,6 @@
 //! Small marks beside a name: a count, a pill, an id, a key, a maker.
 
-use gpui::{Div, SharedString, Stateful, div, prelude::*};
+use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*};
 
 use super::probed;
 use crate::{
@@ -32,6 +32,7 @@ fn pill_box(t: &Theme) -> Div {
         .flex()
         .items_center()
         .flex_shrink_0()
+        .max_w_full()
         .h(size::PILL)
         .px(sp(2.))
         .border_1()
@@ -42,13 +43,19 @@ fn pill_box(t: &Theme) -> Div {
         .whitespace_nowrap()
 }
 
+/// A pill's label: cut with an ellipsis where the pill has no more room
+/// than the width it is in.
+fn pill_label(label: SharedString) -> Div {
+    div().min_w(size::NONE).truncate().child(label)
+}
+
 /// A word in an outline (`.pill`): a column, a kind of note, a filter.
 pub fn pill(label: impl Into<SharedString>, t: &Theme) -> Div {
     let label = label.into();
     probed(
         pill_box(t)
             .hover(|pill| pill.bg(t.card))
-            .child(label.clone()),
+            .child(pill_label(label.clone())),
         "pill",
         &label,
     )
@@ -77,7 +84,7 @@ pub fn pill_with(
             .gap(sp(1.5))
             .hover(|pill| pill.bg(t.card))
             .child(leading)
-            .child(label.clone()),
+            .child(pill_label(label.clone())),
         "pill",
         &label,
     )
@@ -194,7 +201,7 @@ pub fn attention_dot(t: &Theme) -> Div {
         .bg(t.accent_text)
 }
 
-fn icon_box(id: &'static str, t: &Theme) -> Stateful<Div> {
+fn icon_box(id: impl Into<ElementId>, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -214,7 +221,7 @@ fn icon_box(id: &'static str, t: &Theme) -> Stateful<Div> {
 
 /// A square button holding a sign (`.ib`): `@`, `/`.
 pub fn icon_box_button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     sign: impl Into<SharedString>,
     t: &Theme,
 ) -> Stateful<Div> {
@@ -223,7 +230,7 @@ pub fn icon_box_button(
 
 /// A square button holding an icon (`.ib`).
 pub fn icon_box_button_with(
-    id: &'static str,
+    id: impl Into<ElementId>,
     glyph: Icon,
     t: &Theme,
 ) -> Stateful<Div> {
@@ -232,7 +239,7 @@ pub fn icon_box_button_with(
 
 /// An icon button on a phone (`.ph .ib`): 40 px, with no outline.
 pub fn touch_icon_button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     glyph: Icon,
     t: &Theme,
 ) -> Stateful<Div> {

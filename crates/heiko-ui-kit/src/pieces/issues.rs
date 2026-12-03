@@ -3,7 +3,21 @@
 use gpui::{AnyElement, Div, SharedString, div, prelude::*};
 
 use super::{badge, probed, small_pill};
-use crate::theme::{Design as _, Theme, Type, radius, size, sp, weight};
+use crate::theme::{Design as _, REM, Theme, Type, radius, size, sp, weight};
+
+/// The room around the board's columns, and between two of them.
+const AROUND: f32 = 5.;
+const BETWEEN: f32 = 3.;
+
+/// Whether `columns` columns fit side by side in `width` px: a board too
+/// narrow for them shows one column at a time.
+pub fn board_fits(columns: usize, width: f32) -> bool {
+    let columns = columns.max(1) as f32;
+    let needed = size::BOARD_COLUMN.0 * columns
+        + sp(BETWEEN).0 * (columns - 1.)
+        + sp(AROUND).0 * 2.;
+    needed * REM <= width
+}
 
 /// The board's columns side by side (`.kan`), sharing the width; they
 /// wrap when it is too narrow for all of them. `compact` is the phone's
@@ -22,8 +36,8 @@ pub fn board_columns(columns: Vec<AnyElement>, compact: bool) -> Div {
             .flex()
             .flex_wrap()
             .items_start()
-            .gap(sp(3.))
-            .p(sp(5.))
+            .gap(sp(BETWEEN))
+            .p(sp(AROUND))
             .children(columns)
     }
 }
@@ -69,6 +83,32 @@ pub fn issue_run(icon: impl IntoElement, name: impl Into<SharedString>) -> Div {
         .child(div().min_w(size::NONE).truncate().child(name.into()))
 }
 
+/// A card of the board holding anything (`.kc`): the card's fill in a
+/// thin border, what it holds one under the other.
+pub fn issue_card_of(children: Vec<AnyElement>, t: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w(size::NONE)
+        .gap(sp(2.5))
+        .py(sp(3.))
+        .pr(sp(3.))
+        .pl(sp(3.5))
+        .bg(t.card)
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::LARGE)
+        .children(children)
+}
+
+/// An issue's title on its card (`.kc .tt`).
+pub fn issue_title(title: impl Into<SharedString>, t: &Theme) -> Div {
+    div()
+        .typeset(Type::ENTRY.leading(1.4))
+        .text_color(t.text)
+        .child(title.into())
+}
+
 /// An issue on the board (`.kc`): its id, who made it and its priority;
 /// its title; then its runs, or the action that starts one, at the
 /// right.
@@ -83,19 +123,8 @@ pub fn issue_card(
 ) -> Div {
     let title = title.into();
     probed(
-        div()
-            .flex()
-            .flex_col()
-            .min_w(size::NONE)
-            .gap(sp(2.5))
-            .py(sp(3.))
-            .pr(sp(3.))
-            .pl(sp(3.5))
-            .bg(t.card)
-            .border_1()
-            .border_color(t.border_strong)
-            .rounded(radius::LARGE)
-            .child(
+        issue_card_of(
+            vec![
                 div()
                     .flex()
                     .items_center()
@@ -110,15 +139,9 @@ pub fn issue_card(
                             .child(id.into()),
                     )
                     .child(maker)
-                    .child(small_pill(priority, t)),
-            )
-            .child(
-                div()
-                    .typeset(Type::ENTRY.leading(1.4))
-                    .text_color(t.text)
-                    .child(title.clone()),
-            )
-            .child(
+                    .child(small_pill(priority, t))
+                    .into_any_element(),
+                issue_title(title.clone(), t).into_any_element(),
                 div()
                     .flex()
                     .flex_col()
@@ -126,10 +149,15 @@ pub fn issue_card(
                     .font_weight(weight::EMPHASIS)
                     .text_color(t.text_soft)
                     .children(runs)
-                    .children(action.map(|action| {
-                        div().flex().justify_end().child(action)
-                    })),
-            ),
+                    .children(
+                        action.map(|action| {
+                            div().flex().justify_end().child(action)
+                        }),
+                    )
+                    .into_any_element(),
+            ],
+            t,
+        ),
         "issue",
         &title,
     )

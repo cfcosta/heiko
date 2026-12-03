@@ -185,7 +185,12 @@ pub fn section_header(
                     .child(title),
             )
             .child(div().flex_1())
-            .children(meta.map(|meta| text(meta, Type::CAPTION, t.dim))),
+            // A long one wraps inside the head's width.
+            .children(meta.map(|meta| {
+                text(meta, Type::CAPTION, t.dim)
+                    .min_w(size::NONE)
+                    .max_w_full()
+            })),
         heading.clone(),
         "heading",
         heading,
@@ -290,13 +295,15 @@ fn worded(
             .items_center()
             .gap(sp(1.5))
             .flex_shrink_0()
+            .max_w_full()
             .font_weight(weight::EMPHASIS)
             .text_color(ink)
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(|style| style.underline().text_color(t.text))
             .children(glyph.map(|(glyph, size)| icon(glyph, size, ink)))
-            .child(label),
+            // Cut with an ellipsis where it has no more room.
+            .child(div().min_w(size::NONE).truncate().child(label)),
         text.clone(),
         "link",
         text,

@@ -256,14 +256,19 @@ pub fn row_need(text: impl Into<SharedString>, t: &Theme) -> Div {
 
 /// A section's label in the sidebar (`.sec`): `Runs`, `Project`.
 pub fn side_section(label: impl Into<SharedString>, t: &Theme) -> Div {
-    div()
-        .flex_shrink_0()
-        .mt(sp(4.5))
-        .mb(sp(1.))
-        .px(sp(2.))
-        .typeset(Type::LABEL)
-        .text_color(t.dim)
-        .child(label.into())
+    let label = label.into();
+    probed(
+        div()
+            .flex_shrink_0()
+            .mt(sp(4.5))
+            .mb(sp(1.))
+            .px(sp(2.))
+            .typeset(Type::LABEL)
+            .text_color(t.dim)
+            .child(label.clone()),
+        "section",
+        &label,
+    )
 }
 
 /// Rows under the row they came from (`.tree`): a run's forks, joined

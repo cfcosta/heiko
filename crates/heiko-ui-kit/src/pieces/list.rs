@@ -48,6 +48,19 @@ pub fn item_row(
     look: ItemLook,
     t: &Theme,
 ) -> Div {
+    item_row_of(icon, name, time, line.into(), look, t)
+}
+
+/// An [`item_row`] whose last line is anything: what a plugin draws of
+/// an agent. It is kept to one line and cut at the row's edge.
+pub fn item_row_of(
+    icon: impl IntoElement,
+    name: impl Into<SharedString>,
+    time: Option<SharedString>,
+    line: impl IntoElement,
+    look: ItemLook,
+    t: &Theme,
+) -> Div {
     let name = name.into();
     let row = div()
         .flex()
@@ -110,7 +123,7 @@ pub fn item_row(
                 .truncate()
                 .typeset(if look.touch { Type::BODY } else { Type::SMALL })
                 .text_color(line_ink)
-                .child(line.into()),
+                .child(line),
         ),
         "item",
         &name,
@@ -561,8 +574,9 @@ pub fn setting_row(
         .child(control)
 }
 
-/// The field a list is searched with (`.search`).
-pub fn search_field(input: &Entity<TextInput>, t: &Theme) -> Div {
+/// A field's box holding anything (`.search`): an editor, or what one
+/// holds where it cannot be edited.
+pub fn search_box(content: impl IntoElement, t: &Theme) -> Div {
     div()
         .flex()
         .items_center()
@@ -576,5 +590,10 @@ pub fn search_field(input: &Entity<TextInput>, t: &Theme) -> Div {
         .rounded(radius::SEGMENTED)
         .typeset(Type::SMALL)
         .text_color(t.text)
-        .child(input.clone())
+        .child(content)
+}
+
+/// The field a list is searched with (`.search`).
+pub fn search_field(input: &Entity<TextInput>, t: &Theme) -> Div {
+    search_box(input.clone(), t)
 }

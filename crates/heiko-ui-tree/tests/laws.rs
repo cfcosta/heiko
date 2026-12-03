@@ -26,7 +26,10 @@ use gpui::{
     size,
 };
 use hegel::{TestCase, generators as gs};
-use heiko_ui_kit::{probe, theme::Theme};
+use heiko_ui_kit::{
+    probe,
+    theme::{Theme, ToolKind},
+};
 use heiko_ui_tree::{
     Act,
     BoardCard,
@@ -34,11 +37,17 @@ use heiko_ui_tree::{
     ButtonSize,
     Draw,
     GapSize,
+    GraphNode,
     Ink,
     KeyValue,
     Kind,
+    MarkState,
     Node,
+    Segment,
+    SquareLook,
+    StepState,
     Tab,
+    TickLabel,
     Tone,
 };
 use serde_json::json;
@@ -61,9 +70,10 @@ impl Render for Sandbox {
         let theme = Theme::heiko();
         let acted = self.acted.clone();
         let width = *self.width.borrow();
-        let mut draw = Draw::new(&theme, "laws")
-            .on_act(Rc::new(move |act, _| acted.borrow_mut().push(act)));
-        draw.width = width;
+        let draw = Draw::new(&theme, "laws")
+            .on_act(Rc::new(move |act, _| acted.borrow_mut().push(act)))
+            .width(width)
+            .window((width, 900.));
         let drawn = draw.draw(&self.node.borrow(), cx);
         div().w(px(width)).child(drawn)
     }
@@ -126,7 +136,9 @@ impl Harness {
             let x: f32 = el.bounds.origin.x.into();
             let w: f32 = el.bounds.size.width.into();
             let h: f32 = el.bounds.size.height.into();
-            if w <= 0. || h <= 0. {
+            // What follows a leading square is not a control: it may be
+            // room alone, and so of no height.
+            if el.kind != "row-rest" && (w <= 0. || h <= 0.) {
                 problems.push(format!(
                     "{}({:?}) zero size ({w:.1}x{h:.1})",
                     el.kind, el.id
@@ -160,14 +172,24 @@ fn draw_tone(tc: &TestCase) -> Tone {
 }
 
 fn draw_ink(tc: &TestCase) -> Ink {
-    match tc.draw(gs::integers::<u8>().min_value(0).max_value(5)) {
-        0 => Ink::Neutral,
-        1 => Ink::Good,
-        2 => Ink::Warn,
-        3 => Ink::Bad,
-        4 => Ink::Info,
-        _ => Ink::Bright,
-    }
+    const INKS: [Ink; 10] = [
+        Ink::Neutral,
+        Ink::Good,
+        Ink::Warn,
+        Ink::Bad,
+        Ink::Info,
+        Ink::Teal,
+        Ink::Cyan,
+        Ink::Purple,
+        Ink::Yellow,
+        Ink::Bright,
+    ];
+    INKS[below(tc, INKS.len())]
+}
+
+/// A number under `count`.
+fn below(tc: &TestCase, count: usize) -> usize {
+    tc.draw(gs::integers::<usize>().min_value(0).max_value(count - 1))
 }
 
 fn draw_label(tc: &TestCase) -> String {
@@ -179,21 +201,30 @@ fn draw_label(tc: &TestCase) -> String {
         "a moderately long label with spaces",
         "verylongunbrokentokenwithoutanyspacesatall1234567890",
     ];
-    let idx = tc.draw(
-        gs::integers::<usize>()
-            .min_value(0)
-            .max_value(words.len() - 1),
-    );
-    words[idx].to_owned()
+    words[below(tc, words.len())].to_owned()
 }
 
-fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
-    let id = {
-        *counter += 1;
-        format!("n{}", *counter)
-    };
-    let max_kind = if depth == 0 { 10 } else { 19 };
-    match tc.draw(gs::integers::<u8>().min_value(0).max_value(max_kind)) {
+/// What a control says: a word or two. A button or a segment never
+/// shrinks under its label.
+fn draw_word(tc: &TestCase) -> String {
+    let words = ["ok", "cancel", "retry", "start a run", "P2"];
+    words[below(tc, words.len())].to_owned()
+}
+
+fn link() -> heiko_ui_plugin::view::Link {
+    heiko_ui_plugin::view::Link::page("notes")
+}
+
+fn next(counter: &mut usize) -> String {
+    *counter += 1;
+    format!("n{}", *counter)
+}
+
+/// A piece small enough for a table's cell, a board's card or a line:
+/// words, marks and measures, with any text where text is data.
+fn draw_cell(tc: &TestCase, counter: &mut usize) -> Node {
+    let id = next(counter);
+    match below(tc, 20) {
         0 => Node::Text {
             text: draw_label(tc),
         },
@@ -215,128 +246,411 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
             text: draw_label(tc),
             tone: draw_tone(tc),
         },
-        6 => Node::Status {
-            text: draw_label(tc),
-            detail: tc.draw(gs::booleans()).then(|| draw_label(tc)),
-            tone: draw_tone(tc),
-        },
-        7 => Node::Title {
-            text: draw_label(tc),
-            subtitle: tc.draw(gs::booleans()).then(|| draw_label(tc)),
-            tone: draw_ink(tc),
-        },
-        8 => Node::Toned {
+        6 => Node::Toned {
             text: draw_label(tc),
             tone: draw_tone(tc),
             mono: tc.draw(gs::booleans()),
         },
-        9 => Node::Button {
+        7 => Node::Button {
             label: format!("btn-{id}"),
             action: format!("act-{id}"),
             args: json!({ "id": id }),
-            kind: match tc.draw(gs::integers::<u8>().min_value(0).max_value(2))
-            {
-                0 => Kind::Primary,
-                1 => Kind::Secondary,
-                _ => Kind::Danger,
-            },
+            kind: [Kind::Primary, Kind::Secondary, Kind::Danger, Kind::Hot]
+                [below(tc, 4)],
             icon: None,
-            size: ButtonSize::Medium,
+            size: [ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large]
+                [below(tc, 3)],
             wide: tc.draw(gs::booleans()),
+            detail: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+        },
+        8 => Node::Button {
+            label: String::new(),
+            action: format!("act-{id}"),
+            args: json!({ "id": id }),
+            kind: Kind::Secondary,
+            icon: Some(["plus", "search", "no-such-icon"][below(tc, 3)].into()),
+            size: ButtonSize::Small,
+            wide: false,
             detail: None,
         },
-        10 => Node::Empty {
+        9 => Node::Link {
+            label: draw_label(tc),
+            to: link(),
+        },
+        10 => Node::Ticks {
+            lit: tc.draw(gs::integers::<u32>().max_value(30)),
+            total: tc.draw(gs::integers::<u32>().max_value(30)),
+            tone: draw_ink(tc),
+            marked: tc.draw(
+                gs::vecs(gs::integers::<u32>().max_value(30)).max_size(3),
+            ),
+            labels: (0..below(tc, 3))
+                .map(|n| TickLabel {
+                    at: n as u32 * 7,
+                    text: format!("0.{n}"),
+                })
+                .collect(),
+        },
+        11 => Node::Pips {
+            tones: (0..below(tc, 6)).map(|_| draw_ink(tc)).collect(),
+        },
+        12 => Node::Mark {
+            state: [
+                MarkState::Working,
+                MarkState::Asks,
+                MarkState::Failing,
+                MarkState::Met,
+                MarkState::Limit,
+                MarkState::Cap,
+                MarkState::Idle,
+            ][below(tc, 7)],
+            count: tc
+                .draw(gs::booleans())
+                .then(|| tc.draw(gs::integers::<u32>().max_value(120))),
+        },
+        13 => Node::Stamp {
+            label: draw_label(tc),
+            tone: draw_ink(tc),
+        },
+        14 => Node::Square {
+            label: if tc.draw(gs::booleans()) {
+                draw_word(tc)
+            } else {
+                String::new()
+            },
+            style: [
+                SquareLook::Quiet,
+                SquareLook::Outlined,
+                SquareLook::Filled,
+            ][below(tc, 3)],
+            tone: draw_ink(tc),
+            action: tc.draw(gs::booleans()).then(|| format!("act-{id}")),
+            args: json!({ "id": id }),
+        },
+        15 => Node::Slip {
+            text: draw_label(tc),
+            tone: draw_ink(tc),
+            dashed: tc.draw(gs::booleans()),
+            to: tc.draw(gs::booleans()).then(link),
+        },
+        16 => Node::Figure {
+            text: ["4", "14:00", "0.82"][below(tc, 3)].to_owned(),
+        },
+        17 => Node::Kanji {
+            text: ["的", "R1", "is-3f2a"][below(tc, 3)].to_owned(),
+            tone: draw_ink(tc),
+        },
+        18 => Node::Icon {
+            name: ["memory", "plus", "no-such-icon"][below(tc, 3)].to_owned(),
+            tone: draw_tone(tc),
+        },
+        _ => Node::Status {
+            text: draw_label(tc),
+            detail: tc.draw(gs::booleans()).then(|| draw_word(tc)),
+            tone: draw_tone(tc),
+        },
+    }
+}
+
+/// Any piece that holds no other.
+fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
+    let id = next(counter);
+    match below(tc, 40) {
+        0 => Node::Title {
+            text: draw_label(tc),
+            subtitle: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+            tone: draw_ink(tc),
+        },
+        1 => Node::Empty {
             text: draw_label(tc),
         },
-        11 => Node::Rows {
-            rows: (0..tc
-                .draw(gs::integers::<usize>().min_value(0).max_value(3)))
+        2 => Node::Rows {
+            rows: (0..below(tc, 4))
                 .map(|i| KeyValue {
                     key: format!("k{i}"),
                     value: draw_label(tc),
                 })
                 .collect(),
         },
-        12 => {
-            let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
-            Node::Stack {
-                children: (0..n)
-                    .map(|_| draw_node(tc, depth - 1, counter))
-                    .collect(),
-            }
-        }
-        13 => {
-            let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
-            Node::Row {
-                children: (0..n)
-                    .map(|_| draw_node(tc, depth - 1, counter))
-                    .collect(),
-            }
-        }
-        14 => {
-            let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
-            Node::Card {
-                children: (0..n)
-                    .map(|_| draw_node(tc, depth - 1, counter))
-                    .collect(),
-            }
-        }
-        15 => {
-            let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
-            Node::Band {
-                children: (0..n)
-                    .map(|_| draw_node(tc, depth - 1, counter))
-                    .collect(),
-            }
-        }
-        16 => {
-            let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
-            let lead_n =
-                tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
-            Node::Section {
-                id,
-                title: draw_label(tc),
-                open: tc.draw(gs::booleans()),
-                small: tc.draw(gs::booleans()),
-                lead: (0..lead_n).map(|_| draw_node(tc, 0, counter)).collect(),
-                children: (0..n)
-                    .map(|_| draw_node(tc, depth - 1, counter))
-                    .collect(),
-            }
-        }
-        17 => {
-            let tab_n =
-                tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
-            Node::Tabs {
-                id,
-                tabs: (0..tab_n)
-                    .map(|i| Tab {
-                        label: format!("Tab {i}"),
-                        children: vec![draw_node(tc, depth - 1, counter)],
-                    })
-                    .collect(),
-            }
-        }
-        18 => {
-            let cols =
-                tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
-            Node::Board {
-                action: "move".to_owned(),
-                columns: (0..cols)
-                    .map(|c| BoardColumn {
-                        id: format!("col-{c}"),
-                        title: format!("Col {c}"),
-                        cards: vec![BoardCard {
-                            id: format!("card-{c}"),
-                            children: vec![draw_node(tc, 0, counter)],
-                        }],
-                    })
-                    .collect(),
-            }
-        }
-        _ => Node::Gap {
-            size: GapSize::Medium,
+        3 => Node::Markdown {
+            text: format!(
+                "# {}\n\n- `{id}`\n- {}\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+                draw_label(tc),
+                draw_label(tc)
+            ),
         },
+        4 => Node::Progress {
+            share: [-1., 0., 0.004, 0.5, 1., 7.][below(tc, 6)],
+            label: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+        },
+        5 => Node::Code {
+            lang: tc.draw(gs::booleans()).then(|| "rust".to_owned()),
+            text: format!("fn {id}() {{\n    {}\n}}", draw_label(tc)),
+            first_line: tc.draw(gs::booleans()).then_some(41),
+        },
+        6 => Node::Rule,
+        7 => Node::Gap {
+            size: [GapSize::Small, GapSize::Medium, GapSize::Large]
+                [below(tc, 3)],
+        },
+        8 => Node::Switch {
+            label: draw_label(tc),
+            detail: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+            on: tc.draw(gs::booleans()),
+            action: format!("act-{id}"),
+            args: json!({ "id": id }),
+        },
+        9 => Node::Input {
+            id,
+            placeholder: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+            multiline: tc.draw(gs::booleans()),
+            submit: Some("send".to_owned()),
+            keep: false,
+            secret: tc.draw(gs::booleans()),
+            focus: None,
+        },
+        10 => Node::Qr {
+            text: draw_label(tc),
+            size: 120.,
+            offset: tc.draw(gs::booleans()),
+        },
+        11 => Node::Diff {
+            text: format!(
+                "@@ -1,2 +1,2 @@\n context\n-{}\n+{}\n",
+                draw_label(tc),
+                draw_label(tc)
+            ),
+            path: tc.draw(gs::booleans()).then(|| "src/lib.rs".to_owned()),
+        },
+        12 => Node::Marked {
+            text: draw_label(tc),
+            spans: (0..below(tc, 3))
+                .map(|_| {
+                    (
+                        tc.draw(gs::integers::<u32>().max_value(60)),
+                        tc.draw(gs::integers::<u32>().max_value(60)),
+                    )
+                })
+                .collect(),
+        },
+        13 => Node::Spacer,
+        14 => Node::Graph {
+            height: [2., 12.5, 90.][below(tc, 3)],
+            nodes: (0..below(tc, 5))
+                .map(|n| GraphNode {
+                    id: format!("g{n}"),
+                    label: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+                    x: [-0.5, 0., 0.3, 0.5, 1., 1.5][below(tc, 6)],
+                    y: [0., 0.5, 1.][below(tc, 3)],
+                    tone: draw_tone(tc),
+                    focus: tc.draw(gs::booleans()),
+                    to: tc.draw(gs::booleans()).then(link),
+                })
+                .collect(),
+            edges: (0..below(tc, 5))
+                .map(|_| {
+                    (format!("g{}", below(tc, 6)), format!("g{}", below(tc, 6)))
+                })
+                .collect(),
+        },
+        15 => Node::Segments {
+            choices: (0..below(tc, 4))
+                .map(|n| Segment {
+                    label: draw_word(tc),
+                    value: json!(n),
+                })
+                .collect(),
+            picked: json!(below(tc, 4)),
+            action: format!("act-{id}"),
+            args: json!({ "id": id }),
+        },
+        16 => Node::Step {
+            label: "a".to_owned(),
+            tool: ["read", "exec_command", "memory_recall"][below(tc, 3)]
+                .to_owned(),
+            kind: [
+                None,
+                Some(ToolKind::Look),
+                Some(ToolKind::Search),
+                Some(ToolKind::Change),
+                Some(ToolKind::Run),
+                Some(ToolKind::Reach),
+                Some(ToolKind::People),
+            ][below(tc, 7)],
+            subject: draw_label(tc),
+            receipt: if tc.draw(gs::booleans()) {
+                draw_label(tc)
+            } else {
+                String::new()
+            },
+            state: [
+                StepState::Done,
+                StepState::Running,
+                StepState::Failed,
+                StepState::Waits,
+                StepState::Stopped,
+            ][below(tc, 5)],
+        },
+        17 => Node::Invalid {
+            why: draw_label(tc),
+        },
+        // Pieces only the interface draws, which keeps none here.
+        18 => match below(tc, 7) {
+            0 => Node::Image {
+                key: id,
+                mime: "image/png".to_owned(),
+                fetch: json!({}),
+                height: None,
+            },
+            1 => Node::Terminal {
+                id,
+                text: draw_label(tc),
+                cols: 80,
+                rows: 24,
+                live: false,
+                fold: tc.draw(gs::booleans()),
+            },
+            2 => Node::Ticker {
+                id,
+                since: 0,
+                until: tc.draw(gs::booleans()).then_some(90_000),
+            },
+            3 => Node::Due { id, at: 0 },
+            4 => Node::Ago { id, at: 0 },
+            5 => Node::Fetched {
+                key: id,
+                fetch: json!({}),
+            },
+            _ => Node::Toggle {
+                rest: serde_json::Map::new(),
+            },
+        },
+        _ => draw_cell(tc, counter),
+    }
+}
+
+fn draw_cells(tc: &TestCase, most: usize, counter: &mut usize) -> Vec<Node> {
+    (0..below(tc, most + 1))
+        .map(|_| draw_cell(tc, counter))
+        .collect()
+}
+
+/// A board of any shape: no columns, empty columns, cards of nothing,
+/// titles of any length.
+fn draw_board(tc: &TestCase, counter: &mut usize) -> Node {
+    Node::Board {
+        action: "move".to_owned(),
+        columns: (0..below(tc, 6))
+            .map(|c| BoardColumn {
+                id: format!("col-{c}"),
+                title: draw_label(tc),
+                cards: (0..below(tc, 4))
+                    .map(|_| BoardCard {
+                        id: next(counter),
+                        children: draw_cells(tc, 3, counter),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// A table whose rows hold any number of cells, whatever its head and
+/// its widths say. No column's share is so small that a control cannot
+/// fit in it: how the width is shared is the plugin's to say.
+fn draw_table(tc: &TestCase, counter: &mut usize) -> Node {
+    Node::Table {
+        head: (0..below(tc, 5)).map(|_| draw_label(tc)).collect(),
+        rows: (0..below(tc, 5))
+            .map(|_| draw_cells(tc, 4, counter))
+            .collect(),
+        widths: (0..below(tc, 6))
+            .map(|_| [1., 1.5, 2.][below(tc, 3)])
+            .collect(),
+    }
+}
+
+fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
+    if depth == 0 {
+        return draw_leaf(tc, counter);
+    }
+    let id = next(counter);
+    let held = |most: usize, counter: &mut usize| -> Vec<Node> {
+        (0..below(tc, most + 1))
+            .map(|_| draw_node(tc, depth - 1, counter))
+            .collect()
+    };
+    match below(tc, 20) {
+        0 => Node::Stack {
+            children: held(3, counter),
+        },
+        1 => Node::Row {
+            children: held(3, counter),
+        },
+        2 => Node::Card {
+            children: held(2, counter),
+        },
+        3 => Node::Band {
+            children: held(2, counter),
+        },
+        4 => Node::Section {
+            id,
+            title: draw_label(tc),
+            open: tc.draw(gs::booleans()),
+            small: tc.draw(gs::booleans()),
+            lead: draw_cells(tc, 2, counter),
+            children: held(2, counter),
+        },
+        5 => Node::Tabs {
+            id,
+            tabs: (0..below(tc, 4))
+                .map(|_| Tab {
+                    label: draw_label(tc),
+                    children: held(1, counter),
+                })
+                .collect(),
+        },
+        6 => draw_board(tc, counter),
+        7 => Node::Header {
+            title: draw_label(tc),
+            meta: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+            actions: draw_cells(tc, 2, counter),
+        },
+        8 => draw_table(tc, counter),
+        9 => Node::List {
+            items: held(3, counter),
+        },
+        // What leads a line keeps its width, so it holds a word or two
+        // and leaves the last its room.
+        10 => Node::Line {
+            children: (0..below(tc, 3))
+                .map(|_| Node::Mono {
+                    text: draw_word(tc),
+                })
+                .chain(std::iter::once(draw_cell(tc, counter)))
+                .collect(),
+        },
+        11 => Node::Scroll {
+            height: [None, Some(0.), Some(6.), Some(400.)][below(tc, 4)],
+            children: held(3, counter),
+        },
+        12 => Node::Rail {
+            children: held(3, counter),
+        },
+        13 => Node::Keys {
+            id,
+            keys: vec!["enter".to_owned()],
+            through: Vec::new(),
+            action: "key".to_owned(),
+            focus: None,
+            children: held(2, counter),
+        },
+        14 => Node::Modal {
+            title: draw_label(tc),
+            children: held(2, counter),
+            dismiss: tc.draw(gs::booleans()).then(|| "close".to_owned()),
+        },
+        _ => draw_leaf(tc, counter),
     }
 }
 
@@ -505,4 +819,390 @@ fn square_in_row_keeps_long_text_beside_not_below() {
         text_y < sq_bottom,
         "text must not wrap below square (text_y={text_y:.1} >= sq_bottom={sq_bottom:.1})"
     );
+}
+
+/// Law: a board of any shape (no columns, empty columns, cards of
+/// nothing, titles of any length) keeps the layout laws at any width,
+/// side by side or as tabs.
+#[test]
+fn a_board_of_any_shape_keeps_the_layout_laws() {
+    let mut harness = Harness::new(800.);
+    hegel::hegel(|tc| {
+        let width = tc
+            .draw(gs::integers::<u16>().min_value(320).max_value(1440))
+            as f32;
+        let mut counter = 0;
+        harness.show(draw_board(&tc, &mut counter), width);
+        harness.assert_layout_clean(width);
+    });
+}
+
+fn column(id: &str, title: &str, cards: Vec<Vec<Node>>) -> BoardColumn {
+    BoardColumn {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        cards: cards
+            .into_iter()
+            .enumerate()
+            .map(|(n, children)| BoardCard {
+                id: format!("{id}-{n}"),
+                children,
+            })
+            .collect(),
+    }
+}
+
+/// Pinned: a board with no columns, one whose columns are all empty,
+/// and one with a card of nothing beside a card whose title and pill
+/// are one endless word, wide and on a phone.
+#[test]
+fn a_board_takes_nothing_empty_columns_and_endless_titles() {
+    let endless = ENDLESS;
+    let boards = [
+        Vec::new(),
+        vec![
+            column("a", "Ready", Vec::new()),
+            column("b", endless, Vec::new()),
+        ],
+        vec![
+            column(
+                "a",
+                endless,
+                vec![
+                    Vec::new(),
+                    vec![
+                        Node::Text {
+                            text: endless.repeat(3),
+                        },
+                        Node::Pill {
+                            text: endless.to_owned(),
+                            tone: Tone::Info,
+                        },
+                        Node::Link {
+                            label: endless.to_owned(),
+                            to: link(),
+                        },
+                    ],
+                ],
+            ),
+            column("b", "Done", Vec::new()),
+        ],
+    ];
+    let mut harness = Harness::new(800.);
+    for columns in boards {
+        for width in [320., 419., 420., 1440.] {
+            harness.show(
+                Node::Board {
+                    action: "move".to_owned(),
+                    columns: columns.clone(),
+                },
+                width,
+            );
+            harness.assert_layout_clean(width);
+        }
+    }
+}
+
+/// Law: a table whose rows are ragged (more cells than the head, fewer,
+/// none; more widths than columns, or none) keeps the layout laws at
+/// any width.
+#[test]
+fn a_table_with_ragged_rows_keeps_the_layout_laws() {
+    let mut harness = Harness::new(800.);
+    hegel::hegel(|tc| {
+        let width = tc
+            .draw(gs::integers::<u16>().min_value(320).max_value(1440))
+            as f32;
+        let mut counter = 0;
+        harness.show(draw_table(&tc, &mut counter), width);
+        harness.assert_layout_clean(width);
+    });
+}
+
+/// Pinned: no head over a row of nothing, and a row twice as wide as
+/// its head and its widths, as columns and as a phone's wrapped rows.
+#[test]
+fn a_table_takes_no_head_an_empty_row_and_a_wide_one() {
+    let cell = |text: &str| Node::Stamp {
+        label: text.to_owned(),
+        tone: Ink::Info,
+    };
+    let tables = [
+        (Vec::new(), vec![Vec::new()], Vec::new()),
+        (
+            vec!["Rule".to_owned(), "State".to_owned()],
+            vec![
+                (0..4).map(|n| cell(&format!("cell {n}"))).collect(),
+                Vec::new(),
+                vec![cell("one")],
+            ],
+            vec![2., 1.],
+        ),
+    ];
+    let mut harness = Harness::new(800.);
+    for (head, rows, widths) in tables {
+        for width in [320., 719., 720., 1440.] {
+            harness.show(
+                Node::Table {
+                    head: head.clone(),
+                    rows: rows.clone(),
+                    widths: widths.clone(),
+                },
+                width,
+            );
+            harness.assert_layout_clean(width);
+        }
+    }
+}
+
+/// The bars each drawn row of bars says it has.
+fn bars_drawn(harness: &mut Harness) -> Vec<usize> {
+    harness
+        .probed()
+        .into_iter()
+        .filter(|el| el.kind == "bars")
+        .map(|el| el.text.parse().expect("a count of bars"))
+        .collect()
+}
+
+fn ticks(lit: u32, total: u32, marked: Vec<u32>, labels: Vec<u32>) -> Node {
+    Node::Ticks {
+        lit,
+        total,
+        tone: Ink::Bad,
+        marked,
+        labels: labels
+            .into_iter()
+            .map(|at| TickLabel {
+                at,
+                text: format!("0.{at}"),
+            })
+            .collect(),
+    }
+}
+
+/// Law: ticks with any lit, total, marks and labels draw without a
+/// panic, inside their width, and never with more bars than the kit
+/// allows or than their total.
+#[test]
+fn ticks_never_draw_more_bars_than_the_kit_allows() {
+    use heiko_ui_kit::components::BARS;
+
+    let mut harness = Harness::new(800.);
+    hegel::hegel(|tc| {
+        let width = tc
+            .draw(gs::integers::<u16>().min_value(320).max_value(1440))
+            as f32;
+        let total = tc.draw(gs::integers::<u32>());
+        let node = ticks(
+            tc.draw(gs::integers::<u32>()),
+            total,
+            tc.draw(gs::vecs(gs::integers::<u32>()).max_size(8)),
+            tc.draw(gs::vecs(gs::integers::<u32>()).max_size(8)),
+        );
+        harness.show(node, width);
+        harness.assert_layout_clean(width);
+        let drawn = bars_drawn(&mut harness);
+        assert!(drawn.len() <= 1, "one row of bars: {drawn:?}");
+        for bars in drawn {
+            assert!(bars <= BARS && bars <= total as usize, "{bars} bars");
+        }
+    });
+}
+
+/// Pinned: ticks of nothing draw no bar; more lit than there are, marks
+/// and labels past the end, and the largest total draw the kit's most.
+#[test]
+fn ticks_of_nothing_overfull_and_huge() {
+    use heiko_ui_kit::components::BARS;
+
+    let mut harness = Harness::new(800.);
+    for (node, bars) in [
+        (ticks(5, 0, vec![0, 7], vec![0]), None),
+        (
+            ticks(9, 3, vec![2, 3, u32::MAX], vec![3, u32::MAX]),
+            Some(3),
+        ),
+        (
+            ticks(u32::MAX, u32::MAX, vec![u32::MAX - 1], vec![0]),
+            Some(BARS),
+        ),
+        (ticks(0, 21, Vec::new(), Vec::new()), Some(BARS)),
+    ] {
+        for width in [320., 1440.] {
+            harness.show(node.clone(), width);
+            harness.assert_layout_clean(width);
+            assert_eq!(bars_drawn(&mut harness), Vec::from_iter(bars));
+        }
+    }
+}
+
+const ENDLESS: &str = "verylongunbrokentokenwithoutanyspacesatall1234567890";
+
+/// Pinned: a header's small print that is one endless word wraps inside
+/// the head, and does not run out of a phone's width.
+#[test]
+fn a_header_keeps_endless_small_print_inside_its_width() {
+    let mut harness = Harness::new(320.);
+    harness.show(
+        Node::Header {
+            title: "ok".to_owned(),
+            meta: Some(ENDLESS.to_owned()),
+            actions: Vec::new(),
+        },
+        320.,
+    );
+    harness.assert_layout_clean(320.);
+}
+
+/// Pinned: a link that is one endless word is cut inside whatever holds
+/// it, at a phone's width.
+#[test]
+fn an_endless_link_stays_inside_what_holds_it() {
+    let endless = || Node::Link {
+        label: ENDLESS.to_owned(),
+        to: link(),
+    };
+    let word = || Node::Mono {
+        text: "start a run".to_owned(),
+    };
+    let held = [
+        ("alone", endless()),
+        (
+            "a row",
+            Node::Row {
+                children: vec![word(), endless()],
+            },
+        ),
+        (
+            "a line",
+            Node::Line {
+                children: vec![word(), endless()],
+            },
+        ),
+        (
+            "a header",
+            Node::Header {
+                title: "ok".to_owned(),
+                meta: None,
+                actions: vec![endless(), endless()],
+            },
+        ),
+        (
+            "a small section",
+            Node::Section {
+                id: "s".to_owned(),
+                title: "ok".to_owned(),
+                open: true,
+                small: true,
+                lead: vec![endless(), endless()],
+                children: vec![endless()],
+            },
+        ),
+        (
+            "a list in a row",
+            Node::Row {
+                children: vec![Node::List {
+                    items: vec![endless()],
+                }],
+            },
+        ),
+        (
+            "a card in a rail",
+            Node::Rail {
+                children: vec![Node::Card {
+                    children: vec![endless()],
+                }],
+            },
+        ),
+        (
+            "a table",
+            Node::Table {
+                head: Vec::new(),
+                rows: vec![vec![endless(), endless()]],
+                widths: Vec::new(),
+            },
+        ),
+    ];
+    let mut harness = Harness::new(320.);
+    let mut problems = Vec::new();
+    for (name, node) in held {
+        harness.show(node, 320.);
+        let found =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                harness.assert_layout_clean(320.)
+            }));
+        if found.is_err() {
+            problems.push(name);
+        }
+    }
+    assert!(problems.is_empty(), "runs out of: {problems:?}");
+}
+
+/// Pinned: a progress whose label is one endless word, beside other
+/// things in a row, keeps its bars inside a phone's width.
+#[test]
+fn a_progress_with_an_endless_label_keeps_its_bars_in_a_row() {
+    let mut harness = Harness::new(320.);
+    harness.show(
+        Node::Row {
+            children: vec![Node::Progress {
+                share: 0.5,
+                label: Some(ENDLESS.to_owned()),
+            }],
+        },
+        320.,
+    );
+    harness.assert_layout_clean(320.);
+}
+
+/// Pinned: a row that is a square and then room alone draws: what
+/// follows the square has no height, and is no control.
+#[test]
+fn a_square_before_room_alone_is_no_zero_size_control() {
+    let mut harness = Harness::new(360.);
+    harness.show(
+        Node::Row {
+            children: vec![
+                Node::Square {
+                    label: "1".to_owned(),
+                    style: SquareLook::Outlined,
+                    tone: Ink::Info,
+                    action: None,
+                    args: serde_json::Value::Null,
+                },
+                Node::Spacer,
+            ],
+        },
+        360.,
+    );
+    harness.assert_layout_clean(360.);
+    assert!(harness.probed().iter().any(|el| el.kind == "square"));
+}
+
+/// Pinned: what leads a small section shares its one line: a word
+/// beside one endless word is squeezed, but never to nothing.
+#[test]
+fn a_small_sections_lead_squeezes_no_piece_to_nothing() {
+    let mut harness = Harness::new(360.);
+    harness.show(
+        Node::Section {
+            id: "s".to_owned(),
+            title: "ok".to_owned(),
+            open: false,
+            small: true,
+            lead: vec![
+                Node::Text {
+                    text: ENDLESS.to_owned(),
+                },
+                Node::Pill {
+                    text: "ok".to_owned(),
+                    tone: Tone::Neutral,
+                },
+            ],
+            children: Vec::new(),
+        },
+        360.,
+    );
+    harness.assert_layout_clean(360.);
 }

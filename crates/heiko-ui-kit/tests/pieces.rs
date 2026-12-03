@@ -693,6 +693,24 @@ fn pieces() -> Vec<(&'static str, Piece)> {
             piece(|t, _, input| el(search_field(input, t))),
         ),
         (
+            "search_box",
+            piece(|t, _, _| el(search_box("a draft, not edited here", t))),
+        ),
+        (
+            "issue_card_of",
+            piece(|t, _, _| {
+                el(issue_card_of(
+                    vec![
+                        el(issue_title("Jitter on top of the hint", t)),
+                        el(pill("x".repeat(400), t)),
+                        el(div().flex().child(link_action("y".repeat(400), t))),
+                        el(tab("z".repeat(400), false, t)),
+                    ],
+                    t,
+                ))
+            }),
+        ),
+        (
             "bars",
             piece(|t, _, _| {
                 el(div()
@@ -811,6 +829,61 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                     ],
                     t,
                 ))
+            }),
+        ),
+        (
+            "feed_one_item_at_a_time",
+            piece(move |t, width, _| {
+                let hang = hang(width);
+                // A chat drawn item by item: each in its own box, with
+                // its own stretch of the turn's line.
+                let on_line = |from_top, item: AnyElement| {
+                    el(div()
+                        .relative()
+                        .w_full()
+                        .child(feed_line(from_top, t))
+                        .child(item))
+                };
+                el(div()
+                    .flex()
+                    .flex_col()
+                    .child(on_line(
+                        false,
+                        el(feed_row_saying(
+                            feed_icon(tool_icon("memory_read", None), t),
+                            "memory",
+                            div().child("Recalled 3 notes"),
+                            Some(small("Details", t)),
+                            t,
+                        )),
+                    ))
+                    .child(on_line(
+                        true,
+                        el(feed_said(
+                            div().child("The note says the hint wins."),
+                            compact(width),
+                            t,
+                        )),
+                    ))
+                    .child(on_line(
+                        true,
+                        el(feed_under(hang).child(error_line(
+                            "Conflicts in retry.rs: the next turn resolves \
+                             them.",
+                            t,
+                        ))),
+                    ))
+                    .child(list_pane(t).child(item_row_of(
+                        status_icon(State::Working, t),
+                        "triage",
+                        None,
+                        div().child("Wakes at 09:00"),
+                        ItemLook {
+                            touch: compact(width),
+                            ..ItemLook::default()
+                        },
+                        t,
+                    ))))
             }),
         ),
         (
@@ -1304,6 +1377,42 @@ fn bars_of_nothing_and_bars_overfull() {
     );
 }
 
+/// Pinned: a row of bars tells the probe how many bars it drew, and a
+/// row of none tells it nothing.
+#[test]
+fn bars_tell_the_probe_how_many_they_drew() {
+    let mut harness = Harness::new();
+    harness.show(
+        piece(|t, _, _| {
+            el(div()
+                .flex()
+                .flex_col()
+                .child(bars(0, 0, BarsLook::Alert, &[], t))
+                .child(bars(1, 3, BarsLook::Calm, &[], t))
+                .child(bars(7, 400, BarsLook::Alert, &[9], t)))
+        }),
+        390.,
+    );
+    let drawn: Vec<String> = harness
+        .cx
+        .update(|_, cx| probe::snapshot(cx))
+        .into_iter()
+        .filter(|el| el.kind == "bars")
+        .map(|el| el.text)
+        .collect();
+    assert_eq!(drawn, ["3", BARS.to_string().as_str()]);
+}
+
+/// Pinned: a board fits its columns side by side from 190 px each, the
+/// gaps between them and the room around them; one of no columns is
+/// held to one.
+#[test]
+fn a_board_fits_from_the_width_of_its_columns() {
+    assert!(board_fits(1, 230.) && !board_fits(1, 229.));
+    assert!(board_fits(5, 1038.) && !board_fits(5, 1037.));
+    assert_eq!(board_fits(0, 229.), board_fits(1, 229.));
+}
+
 // Rows with any text.
 
 /// Text a run can put in a row: empty, long, and not Latin.
@@ -1542,4 +1651,27 @@ fn the_harness_sees_an_overflow_and_a_zero_size() {
         problems.iter().any(|problem| problem.contains("zero size")),
         "{problems:?}"
     );
+}
+
+/// The icon of a tool's row comes from its name first, then from what
+/// the tool does; a tool nothing is known of has the plain spark.
+#[test]
+fn a_tools_icon_is_its_names_or_its_kinds() {
+    use heiko_ui_kit::theme::ToolKind;
+    assert_eq!(tool_icon("memory_read", None), Icon::Note);
+    assert_eq!(tool_icon("read", None), Icon::File);
+    assert_eq!(tool_icon("ls", None), Icon::Folder);
+    assert_eq!(tool_icon("grep", None), Icon::Search);
+    assert_eq!(tool_icon("edit", None), Icon::Pencil);
+    assert_eq!(tool_icon("write", None), Icon::Pencil);
+    assert_eq!(tool_icon("exec_command", None), Icon::Terminal);
+    assert_eq!(tool_icon("vcs_status", None), Icon::Branch);
+    // A plugin's tool, by its kind.
+    assert_eq!(
+        tool_icon("issue_create", Some(ToolKind::Change)),
+        Icon::Pencil
+    );
+    assert_eq!(tool_icon("recall", Some(ToolKind::Search)), Icon::Search);
+    assert_eq!(tool_icon("fetch", Some(ToolKind::Reach)), Icon::External);
+    assert_eq!(tool_icon("unknown", None), Icon::Spark);
 }

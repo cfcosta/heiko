@@ -104,6 +104,23 @@ pub fn feed_row(
     receipt: Option<AnyElement>,
     t: &Theme,
 ) -> Div {
+    let subject = div()
+        .truncate()
+        .when(path, |subject| subject.typeset(Type::PATH))
+        .child(subject.into());
+    feed_row_saying(icon, tool, subject, receipt, t)
+}
+
+/// A [`feed_row`] whose subject is anything: marked-up words, a
+/// plugin's note. It keeps the row's shape: the name in the code face,
+/// then what it says, in the quiet color.
+pub fn feed_row_saying(
+    icon: impl IntoElement,
+    tool: impl Into<SharedString>,
+    says: impl IntoElement,
+    receipt: Option<AnyElement>,
+    t: &Theme,
+) -> Div {
     let tool = tool.into();
     let body = div()
         .flex()
@@ -122,12 +139,42 @@ pub fn feed_row(
             div()
                 .flex_1()
                 .min_w(size::NONE)
-                .truncate()
-                .when(path, |subject| subject.typeset(Type::PATH))
                 .text_color(t.text_soft)
-                .child(subject.into()),
+                .child(says),
         );
     probed(feed_row_of(icon, body, receipt, t), "step", &tool)
+}
+
+/// The line icon of a tool's row, from its name and what it does: a
+/// note for memory, a file for a read, a folder for a listing, a
+/// magnifier for a search, a pencil for a change, a terminal for a
+/// command, a branch for version control.
+pub fn tool_icon(tool: &str, kind: Option<crate::theme::ToolKind>) -> Icon {
+    if tool.contains("memory") {
+        return Icon::Note;
+    }
+    if tool.starts_with("vcs_") {
+        return Icon::Branch;
+    }
+    match tool {
+        "read" | "image" | "artifact_read" => return Icon::File,
+        "ls" => return Icon::Folder,
+        "grep" | "find" => return Icon::Search,
+        "edit" | "write" => return Icon::Pencil,
+        "exec_command" | "write_stdin" | "codemode" => return Icon::Terminal,
+        "spawn" | "agent_send" | "wait" => return Icon::SubAgent,
+        "ask" => return Icon::Question,
+        _ => {}
+    }
+    match kind {
+        Some(crate::theme::ToolKind::Look) => Icon::File,
+        Some(crate::theme::ToolKind::Search) => Icon::Search,
+        Some(crate::theme::ToolKind::Change) => Icon::Pencil,
+        Some(crate::theme::ToolKind::Run) => Icon::Terminal,
+        Some(crate::theme::ToolKind::Reach) => Icon::External,
+        Some(crate::theme::ToolKind::People) => Icon::Chat,
+        None => Icon::Spark,
+    }
 }
 
 /// A line icon for a [`feed_row`], in the quiet color the feed draws
@@ -140,14 +187,44 @@ pub fn feed_icon(glyph: Icon, t: &Theme) -> gpui::Svg {
 /// `code` spans are in the tool color with no box. `compact` is the
 /// phone's size.
 pub fn feed_prose(text: &str, compact: bool, t: &Theme) -> Div {
-    let said = div().min_w(size::NONE).text_color(t.text);
+    feed_said(crate::prose::rich(text, t.text, t), compact, t)
+}
+
+/// [`feed_prose`] for words drawn already: a reply as Markdown.
+pub fn feed_said(said: impl IntoElement, compact: bool, t: &Theme) -> Div {
+    let words = div().min_w(size::NONE).text_color(t.text);
     if compact {
-        said.ml(size::FEED_INDENT_PHONE)
+        words
+            .ml(size::FEED_INDENT_PHONE)
             .typeset(Type::PROSE.sized(Type::SUBTITLE.size).leading(1.55))
     } else {
-        said.ml(size::FEED_INDENT).typeset(Type::PROSE)
+        words.ml(size::FEED_INDENT).typeset(Type::PROSE)
     }
-    .child(crate::prose::rich(text, t.text, t))
+    .child(said)
+}
+
+/// The turn's line (`.feed::before`), for a chat drawn one item at a
+/// time: put it in a `relative` box around an item and it runs down
+/// behind the item's icon. `from_top` starts it at the box's top, to
+/// join the item above; else it starts where the first icon does.
+pub fn feed_line(from_top: bool, t: &Theme) -> Div {
+    div()
+        .absolute()
+        .left(size::FEED_LINE)
+        .top(if from_top {
+            size::NONE
+        } else {
+            size::FEED_LINE_INSET
+        })
+        .bottom(size::NONE)
+        .w(size::LINE)
+        .bg(t.border_strong)
+}
+
+/// Something under a feed row that is not a card: in from the line as
+/// a card is.
+pub fn feed_under(hang: Hang) -> Div {
+    div().flex().flex_col().min_w(size::NONE).ml(hang.left())
 }
 
 /// What a call shows when it is open (`.card`): matches by file, a

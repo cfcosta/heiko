@@ -528,6 +528,12 @@ impl Theme {
     }
 }
 
+/// The bands that stand for a phone's own bars, above and below the
+/// app: black, whatever the theme.
+pub fn system_bar() -> Hsla {
+    gpui::black()
+}
+
 impl Global for Theme {}
 
 /// The app's theme. [`crate::init`] sets it.
@@ -538,6 +544,8 @@ pub fn theme(cx: &App) -> &Theme {
 /// One step of spacing. Every gap, padding and margin is a number of
 /// these.
 pub const UNIT: f32 = 4.;
+/// The px of one rem at the text size the boards are drawn at.
+pub const REM: f32 = 16.;
 
 /// `steps` steps of spacing: `sp(2.)` is half a rem, 8 px at the
 /// default rem size. Spacing is in rems, so it grows with the zoom.
@@ -880,6 +888,8 @@ pub mod size {
     pub const SEGMENT_MIN: Rems = of(34.);
     /// The content panel's top bar.
     pub const TOP_BAR: Rems = of(44.);
+    /// The least height of the new-run composer's field.
+    pub const COMPOSER_NEW: Rems = of(112.);
     /// The chat's column, and a page's.
     pub const THREAD: Rems = of(720.);
     pub const PAGE: Rems = of(1000.);
@@ -976,6 +986,18 @@ pub mod size {
     pub const SUBTITLE: Rems = of(760.);
     /// A name's column in a list of names and values.
     pub const KEY_COLUMN: Rems = of(128.);
+    /// The least room a row of bars takes beside other things.
+    pub const BARS_MIN: Rems = of(96.);
+    /// The least room a text field takes beside other things.
+    pub const FIELD_MIN: Rems = of(192.);
+    /// The most room a step's receipt takes of its row.
+    pub const RECEIPT: Rems = of(160.);
+    /// How far under the window's top a plugin's dialog opens.
+    pub const DIALOG_TOP: Rems = of(72.);
+    /// The room a graph's node has for its label, centred on its point.
+    pub const GRAPH_NODE: Rems = of(120.);
+    /// How tall what scrolls is before it does, unless it says.
+    pub const SCROLL: Rems = of(384.);
 }
 
 /// Shadows. The look has two: the soft one under a menu, and the thin

@@ -154,6 +154,7 @@ pub fn tab_with(
         .items_center()
         .flex_shrink_0()
         .gap(sp(1.5))
+        .max_w_full()
         .rounded(radius::CONTROL)
         .font_weight(weight::EMPHASIS)
         .whitespace_nowrap()
@@ -171,7 +172,7 @@ pub fn tab_with(
     };
     probed(
         tab.children(leading)
-            .child(label.clone())
+            .child(div().min_w(size::NONE).truncate().child(label.clone()))
             .children(trailing),
         "tab",
         &label,

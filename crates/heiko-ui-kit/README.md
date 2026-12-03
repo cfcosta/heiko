@@ -63,7 +63,10 @@ constant or `sp(px / 4.)`, a font is a `Type`, and a color is a field of
 
 A piece takes its data and `t: &Theme` and returns an element. The caller
 adds the id, the click and where it sits. A piece that can be pressed has
-a hover fill.
+a hover fill. A pill, a tab and a link cut their label with an ellipsis
+where they have no more room than the width they are in; a button and a
+segment never shrink under theirs. A row of `bars` tells the test probe
+how many bars it drew.
 
 ## The pieces
 
@@ -92,9 +95,9 @@ a hover fill.
 | `avatar(letter: impl Into<SharedString>, t: &Theme) -> Div` | `.av` |
 | `maker_mark(maker: Maker, t: &Theme) -> Div` | `.by`, `.by.agent` |
 | `attention_dot(t: &Theme) -> Div` | `.dot` |
-| `icon_box_button(id: &'static str, sign: impl Into<SharedString>, t: &Theme) -> Stateful<Div>` | `.ib` |
-| `icon_box_button_with(id: &'static str, glyph: Icon, t: &Theme) -> Stateful<Div>` | `.ib` |
-| `touch_icon_button(id: &'static str, glyph: Icon, t: &Theme) -> Stateful<Div>` | `.ph .ib` |
+| `icon_box_button(id: impl Into<ElementId>, sign: impl Into<SharedString>, t: &Theme) -> Stateful<Div>` | `.ib` |
+| `icon_box_button_with(id: impl Into<ElementId>, glyph: Icon, t: &Theme) -> Stateful<Div>` | `.ib` |
+| `touch_icon_button(id: impl Into<ElementId>, glyph: Icon, t: &Theme) -> Stateful<Div>` | `.ph .ib` |
 
 ### Things to press (`pieces/buttons.rs`)
 
@@ -156,6 +159,7 @@ a hover fill.
 | --- | --- |
 | `list_pane(t: &Theme) -> Div` | `.list` |
 | `item_row(icon: impl IntoElement, name: impl Into<SharedString>, time: Option<SharedString>, line: impl Into<SharedString>, look: ItemLook, t: &Theme) -> Div` | `.item` |
+| `item_row_of(icon: impl IntoElement, name: impl Into<SharedString>, time: Option<SharedString>, line: impl IntoElement, look: ItemLook, t: &Theme) -> Div` | `.item` |
 | `table_head(cells: Vec<AnyElement>, align: &[Align], weights: &[f32], t: &Theme) -> Div` | `.tbl th` |
 | `table_row(cells: Vec<AnyElement>, align: &[Align], weights: &[f32], t: &Theme) -> Div` | `.tbl td` |
 | `table_group_row(label: impl Into<SharedString>, count: Option<SharedString>, t: &Theme) -> Div` | `.tbl tr.grp` |
@@ -170,6 +174,7 @@ a hover fill.
 | `thresholds(total: usize, marks: &[usize], labels: &[(usize, SharedString)], t: &Theme) -> Div` | `.thr` |
 | `rule_row(name: impl Into<SharedString>, says: impl Into<SharedString>, checks: impl Into<SharedString>, caught: Option<SharedString>, thresholds: impl IntoElement, state: impl IntoElement, actions: Vec<AnyElement>, t: &Theme) -> Div` | `.crule` |
 | `setting_row(label: impl Into<SharedString>, control: impl IntoElement, t: &Theme) -> Div` | `.set` |
+| `search_box(content: impl IntoElement, t: &Theme) -> Div` | `.search` |
 | `search_field(input: &Entity<TextInput>, t: &Theme) -> Div` | `.search` |
 
 ### Measures (`pieces/measures.rs`)
@@ -190,8 +195,13 @@ a hover fill.
 | `feed_rows(rows: Vec<AnyElement>) -> Div` | `.evs` |
 | `feed_row_of(icon: impl IntoElement, body: impl IntoElement, receipt: Option<AnyElement>, t: &Theme) -> Div` | `.ev` |
 | `feed_row(icon: impl IntoElement, tool: impl Into<SharedString>, subject: impl Into<SharedString>, path: bool, receipt: Option<AnyElement>, t: &Theme) -> Div` | `.ev`, `.ev .path` |
+| `feed_row_saying(icon: impl IntoElement, tool: impl Into<SharedString>, says: impl IntoElement, receipt: Option<AnyElement>, t: &Theme) -> Div` | `.ev` |
+| `tool_icon(tool: &str, kind: Option<ToolKind>) -> Icon` | `.ev .i .ic` |
 | `feed_icon(glyph: Icon, t: &Theme) -> gpui::Svg` | `.ev .i .ic` |
 | `feed_prose(text: &str, compact: bool, t: &Theme) -> Div` | `.say.in` |
+| `feed_said(said: impl IntoElement, compact: bool, t: &Theme) -> Div` | `.say.in` |
+| `feed_line(from_top: bool, t: &Theme) -> Div` | `.feed::before` |
+| `feed_under(hang: Hang) -> Div` | `.card`, without the box |
 | `feed_card(refused: bool, hang: Hang, t: &Theme) -> Div` | `.card`, `.card.no` |
 | `file_head(path: impl Into<SharedString>, receipt: Option<SharedString>, first: bool, t: &Theme) -> Div` | `.fh` |
 | `match_line(number: u32, text: &str, ranges: &[Range<usize>], t: &Theme) -> Div` | `.hit` |
@@ -219,9 +229,12 @@ a hover fill.
 
 | Piece | Class |
 | --- | --- |
+| `board_fits(columns: usize, width: f32) -> bool` | `.kan` |
 | `board_columns(columns: Vec<AnyElement>, compact: bool) -> Div` | `.kan`, `.ph .kan` |
 | `board_column(name: impl Into<SharedString>, count: impl Into<SharedString>, cards: Vec<AnyElement>, t: &Theme) -> Div` | `.kcol` |
 | `issue_run(icon: impl IntoElement, name: impl Into<SharedString>) -> Div` | `.kc .foot > span` |
+| `issue_card_of(children: Vec<AnyElement>, t: &Theme) -> Div` | `.kc` |
+| `issue_title(title: impl Into<SharedString>, t: &Theme) -> Div` | `.kc .tt` |
 | `issue_card(id: impl Into<SharedString>, maker: impl IntoElement, priority: impl Into<SharedString>, title: impl Into<SharedString>, runs: Vec<AnyElement>, action: Option<AnyElement>, t: &Theme) -> Div` | `.kc` |
 | `empty_column(t: &Theme) -> Div` | `.kempty` |
 

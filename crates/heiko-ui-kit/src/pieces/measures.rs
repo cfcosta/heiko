@@ -2,6 +2,7 @@
 
 use gpui::{Div, Hsla, SharedString, div, prelude::*};
 
+use super::probed;
 use crate::theme::{Design as _, Theme, Type, radius, size, sp};
 
 /// The most bars a row has. A larger total is scaled down to it.
@@ -88,13 +89,8 @@ pub(crate) fn bars_in(
         .filter(|at| **at < total)
         .map(|at| bar_of(*at, total))
         .collect();
-    div()
-        .flex()
-        .w_full()
-        .min_w(size::NONE)
-        .h(height)
-        .gap(sp(0.75))
-        .children((0..cells).map(|n| {
+    let drawn: Vec<Div> = (0..cells)
+        .map(|n| {
             div()
                 .flex_1()
                 .min_w(size::NONE)
@@ -107,11 +103,26 @@ pub(crate) fn bars_in(
                 } else {
                     track
                 })
-        }))
+        })
+        .collect();
+    // The probe's text is how many bars are drawn.
+    let count = SharedString::from(drawn.len().to_string());
+    probed(
+        div()
+            .flex()
+            .w_full()
+            .min_w(size::NONE)
+            .h(height)
+            .gap(sp(0.75))
+            .children(drawn),
+        "bars",
+        &count,
+    )
 }
 
 /// The labels under a row of [`bars`] (`.cols`): each starts at the bar
-/// at its index, as `grid-column: n` does. `mono` sets them in the code
+/// at its index, as `grid-column: n` does, and one in the row's last
+/// fifth ends at its bar. `mono` sets them in the code
 /// face (`.thr .cols`).
 pub fn bar_labels(
     total: usize,
@@ -147,12 +158,18 @@ pub fn bar_labels(
                             *at < total && bar_of(*at, total) == n
                         })
                         .map(|(_, label)| {
-                            div()
+                            let label = div()
                                 .absolute()
                                 .top_0()
-                                .left_0()
                                 .whitespace_nowrap()
-                                .child(label.clone())
+                                .child(label.clone());
+                            // In the row's last fifth it ends at its
+                            // bar, so the row's end does not cut it.
+                            if n * 5 >= cells * 4 {
+                                label.right_0()
+                            } else {
+                                label.left_0()
+                            }
                         }),
                 )
         }))
