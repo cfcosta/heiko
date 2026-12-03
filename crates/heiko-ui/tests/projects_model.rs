@@ -160,15 +160,14 @@ impl Model {
         }
     }
 
-    /// Whether `repo` may be removed: it is listed in a project with
-    /// another that is.
+    /// Whether `repo` may be removed: it is listed. A project's last
+    /// repository may go too; the project stays, with none (ADR 0076).
     fn remove(&mut self, repo: &str) -> bool {
         let Some((p, r)) = self.place(repo) else {
             return false;
         };
         let project = &mut self.projects[p];
-        let left = project.repos.iter().filter(|(_, gone)| !gone).count();
-        if project.repos[r].1 || left < 2 {
+        if project.repos[r].1 {
             return false;
         }
         project.repos[r].1 = true;
@@ -176,7 +175,7 @@ impl Model {
     }
 
     /// Whether `repo` moves to the project at `to`: to another than its
-    /// own. A project it leaves empty goes.
+    /// own. A project it leaves empty stays (ADR 0076).
     fn move_to(&mut self, repo: &str, to: usize) -> bool {
         let Some((p, r)) = self.place(repo) else {
             return false;
@@ -186,7 +185,6 @@ impl Model {
         }
         let moved = self.projects[p].repos.remove(r);
         self.projects[to].repos.push(moved);
-        self.projects.retain(|project| !project.repos.is_empty());
         true
     }
 }
@@ -659,28 +657,29 @@ fn a_folder_added_into_a_hidden_project_shows_it_for_good() {
     hosts.check();
 }
 
-/// A project keeps its last repository, and one that moves away leaves
-/// no empty project behind.
+/// A project stays when its last repository moves away or is removed:
+/// a project may hold none (ADR 0076).
 #[test]
-fn a_project_keeps_its_last_repository_and_goes_when_it_moves() {
+fn a_project_stays_when_its_last_repository_goes() {
     let mut hosts = Hosts::new();
     hosts.clone_into("acme/lib0", &AddTo::Own, None);
     hosts.clone_into("acme/lib1", &AddTo::Own, None);
     let host = hosts.host();
-    assert!(host.block_on(host.remove_repo("lib0")).is_err());
     let (from, to) = (
         host.project_of("lib0").unwrap(),
         host.project_of("lib1").unwrap(),
     );
     host.block_on(host.move_repo("lib0", &to)).unwrap();
     let catalog = hosts.catalog();
-    assert!(catalog.project(&from).is_none(), "the empty project went");
+    assert!(catalog.project(&from).is_some(), "the empty project stays");
+    assert!(catalog.repos_of(&from).is_empty());
     assert_eq!(catalog.repos_of(&to).len(), 2);
     assert_one_project_each(&catalog);
-    // Now it has another, one may go; the last still stays.
+    // Both may go; the project stays, with none.
     let host = hosts.host();
     host.block_on(host.remove_repo("lib0")).unwrap();
-    assert!(host.block_on(host.remove_repo("lib1")).is_err());
+    host.block_on(host.remove_repo("lib1")).unwrap();
+    assert!(hosts.catalog().project(&to).is_some());
     let before = kept(&hosts.catalog());
     hosts.model = Model::of(&hosts.catalog());
     hosts.restart();

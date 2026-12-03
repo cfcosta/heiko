@@ -75,13 +75,13 @@ pub mod host {
         catalog.open_projects.retain(|open| open != id);
     }
 
-    /// The repository leaves its project, unless it is the last listed
-    /// there. Says whether it left.
+    /// The repository leaves its project, even its last: the project
+    /// stays, with none (ADR 0076). Says whether it left.
     pub fn remove_repo(catalog: &mut Catalog, name: &str) -> bool {
         let Some(repo) = catalog.repo(name) else {
             return false;
         };
-        if repo.hidden || catalog.repos_of(&repo.project).len() < 2 {
+        if repo.hidden {
             return false;
         }
         catalog.repo_mut(name).expect("listed").hidden = true;
@@ -89,8 +89,7 @@ pub mod host {
     }
 
     /// The repository moves to the project `to`; a project it leaves
-    /// empty goes, and one left with removed repositories alone is no
-    /// longer listed, nor open. Says whether it moved.
+    /// empty stays listed (ADR 0076). Says whether it moved.
     pub fn move_repo(catalog: &mut Catalog, name: &str, to: &ProjectId) -> bool {
         let Some(repo) = catalog.repo(name) else {
             return false;
@@ -104,14 +103,6 @@ pub mod host {
             project.repos.retain(|repo| repo != &id);
         }
         catalog.project_mut(to).expect("listed").repos.push(id);
-        catalog.projects.retain(|project| !project.repos.is_empty());
-        let left: Vec<ProjectId> = catalog
-            .projects
-            .iter()
-            .filter(|project| !catalog.repos_of(&project.id).is_empty())
-            .map(|project| project.id.clone())
-            .collect();
-        catalog.open_projects.retain(|open| left.contains(open));
         true
     }
 

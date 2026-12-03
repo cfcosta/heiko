@@ -1127,16 +1127,15 @@ impl Host {
             repos.push(repo);
         }
         // The projects, in the switcher's order, each with what plugins
-        // keep for it. A removed one is among them, marked.
+        // keep for it. A removed one is among them, marked; one with no
+        // repository too (ADR 0076).
         let mut projects = Vec::new();
         for listed in &list.projects {
             let mut project = self.project_entry(&listed.id).await;
             project
                 .repos
                 .retain(|id| repos.iter().any(|repo| &repo.id == id));
-            if !project.repos.is_empty() {
-                projects.push(project);
-            }
+            projects.push(project);
         }
         // The plugins with their UI, with their data and settings.
         let (registered, plugin_data, plugin_settings) =

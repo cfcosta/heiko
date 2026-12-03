@@ -175,14 +175,22 @@ fn check(ws: &Workspace) {
         assert_eq!(found, expected, "search for {}", run.id.0);
     }
     // The selection is a listed project, and a new run starts in one of
-    // its repositories.
+    // its repositories when it has one; a project may have none (ADR
+    // 0076).
     match ws.selected_project() {
         Some(selected) => {
             assert!(catalog.is_listed_project(selected));
-            let repo = ws.selected_repo().expect("a project has a repository");
-            let repo = catalog.repo(repo).unwrap();
-            assert_eq!(&repo.project, selected);
-            assert!(!repo.hidden);
+            match ws.selected_repo() {
+                Some(repo) => {
+                    let repo = catalog.repo(repo).unwrap();
+                    assert_eq!(&repo.project, selected);
+                    assert!(!repo.hidden);
+                }
+                None => assert!(
+                    catalog.repos_of(selected).iter().all(|repo| repo.hidden),
+                    "{selected:?} has a repository to start in"
+                ),
+            }
         }
         None => assert_eq!(catalog.listed_projects().count(), 0),
     }
@@ -322,11 +330,11 @@ fn a_moved_repository_takes_its_runs_along(cx: &mut TestAppContext) {
     });
 }
 
-/// Pinned: a project whose other repositories were removed is not
-/// listed once its last one moves away, though it was the one selected;
+/// Pinned: a project whose other repositories were removed stays listed
+/// and selected once its last one moves away, with none (ADR 0076);
 /// History still lists the removed ones' runs under its name.
 #[gpui::test]
-fn a_project_with_no_repository_left_is_not_listed(cx: &mut TestAppContext) {
+fn a_project_with_no_repository_left_stays_listed(cx: &mut TestAppContext) {
     let mut catalog = Catalog::default();
     let mut runs = Vec::new();
     for (project, repos) in [("p0", 1), ("p1", 1), ("p2", 3), ("p3", 1)] {
@@ -361,10 +369,10 @@ fn a_project_with_no_repository_left_is_not_listed(cx: &mut TestAppContext) {
         moved.project_mut(&p0).unwrap().repos.push(id);
         moved.repo_mut("p2-r2").unwrap().project = p0.clone();
         ws.apply(HostUpdate::catalog(moved), cx);
-        assert!(!ws.catalog().is_listed_project(&p2));
-        assert!(ws.project_rows("").iter().all(|rows| rows.project.id != p2));
-        assert_eq!(ws.selected_project(), Some(&p0));
-        assert_eq!(ws.selected_repo(), Some("p0-r0"));
+        assert!(ws.catalog().is_listed_project(&p2));
+        assert!(ws.project_rows("").iter().any(|rows| rows.project.id == p2));
+        assert_eq!(ws.selected_project(), Some(&p2));
+        assert_eq!(ws.selected_repo(), None);
         let history: Vec<&str> =
             ws.history_runs(Some(&p2)).map(|run| &*run.id.0).collect();
         assert_eq!(history, ["p2-r0-main", "p2-r1-main"]);
