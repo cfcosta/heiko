@@ -4,6 +4,7 @@
 
 pub mod authorize;
 pub mod dpop;
+pub mod interactions;
 pub mod store;
 
 use std::{
@@ -29,6 +30,17 @@ pub use self::{
         SignIn,
     },
     dpop::{DpopKey, PublicJwk, VerifiedProof, verify_proof},
+    interactions::{
+        API_REVISION,
+        Google,
+        InteractionsParser,
+        PLAN_MODELS,
+        PlanModel,
+        UPGRADE_URL,
+        build_request_body,
+        classify_http_error,
+        thinking_level,
+    },
     store::{AccountId, AccountRecord, DpopBinding, Store, Tokens},
 };
 use crate::{
