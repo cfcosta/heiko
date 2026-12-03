@@ -299,6 +299,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
         step: STEP,
         at: SetupAt::Model,
         title: "Google".into(),
+        tab: None,
         heading: heading.into(),
         detail: detail.into(),
         body: Node::stack(body),

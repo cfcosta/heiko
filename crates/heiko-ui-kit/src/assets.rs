@@ -312,13 +312,14 @@ pub enum Brand {
 impl Brand {
     const ALL: [Self; 3] = [Self::ChatGpt, Self::Google, Self::GitHub];
 
-    /// Looks up a brand mark by service title or plugin name
-    /// (case-insensitive).
+    /// Looks up a brand mark by the service's or company's name
+    /// (case-insensitive). A plugin's id names no brand: the kit names no
+    /// plugin.
     pub fn named(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "chatgpt" | "openai" | "heiko-chatgpt" => Some(Self::ChatGpt),
-            "google" | "gemini" | "heiko-google" => Some(Self::Google),
-            "github" | "heiko-github" => Some(Self::GitHub),
+            "chatgpt" | "openai" => Some(Self::ChatGpt),
+            "google" | "gemini" => Some(Self::Google),
+            "github" => Some(Self::GitHub),
             _ => None,
         }
     }
@@ -451,13 +452,13 @@ mod tests {
     #[test]
     fn brand_named_matches_service_titles() {
         assert_eq!(Brand::named("GitHub"), Some(Brand::GitHub));
-        assert_eq!(Brand::named("heiko-github"), Some(Brand::GitHub));
+        assert_eq!(Brand::named("heiko-github"), None);
         assert_eq!(Brand::named("ChatGPT"), Some(Brand::ChatGpt));
         assert_eq!(Brand::named("OpenAI"), Some(Brand::ChatGpt));
-        assert_eq!(Brand::named("heiko-chatgpt"), Some(Brand::ChatGpt));
+        assert_eq!(Brand::named("heiko-chatgpt"), None);
         assert_eq!(Brand::named("Google"), Some(Brand::Google));
         assert_eq!(Brand::named("Gemini"), Some(Brand::Google));
-        assert_eq!(Brand::named("heiko-google"), Some(Brand::Google));
+        assert_eq!(Brand::named("heiko-google"), None);
         assert_eq!(Brand::named("Memories"), None);
     }
 }

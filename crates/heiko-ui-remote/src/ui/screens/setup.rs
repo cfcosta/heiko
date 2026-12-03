@@ -364,16 +364,14 @@ fn service_square(
 }
 
 /// The glyph inside a service square: the brand's embedded SVG when one
-/// exists for `service` or `plugin`, otherwise a neutral plug icon.
+/// exists for `service`, otherwise a neutral plug icon.
 fn service_glyph(
     service: &str,
-    plugin: &str,
     side: f32,
     t: &Theme,
 ) -> AnyElement {
-    let brand = Brand::named(service)
-        .or_else(|| Brand::named(plugin))
-        .filter(|brand| brand.svg().is_some());
+    let brand =
+        Brand::named(service).filter(|brand| brand.svg().is_some());
     match brand {
         Some(brand) => {
             brand_icon(brand, side * 0.44, t.text).into_any_element()
@@ -461,7 +459,6 @@ fn link_picture(
     link: Option<Link>,
     words: Words,
     service: impl Into<SharedString>,
-    plugin: &str,
     compact: bool,
     t: &Theme,
 ) -> Div {
@@ -535,7 +532,7 @@ fn link_picture(
                 )
                 .child(service_square(
                     block,
-                    Some(service_glyph(&service, plugin, block, t)),
+                    Some(service_glyph(&service, block, t)),
                     link.is_some_and(|link| link != Link::Connected),
                     t,
                 )),
@@ -562,7 +559,7 @@ fn picture(
     match step {
         SetupStep::Welcome => (!compact).then(|| welcome_picture(t)),
         SetupStep::Repos | SetupStep::Ready => None,
-        SetupStep::Plugin { plugin, .. } => {
+        SetupStep::Plugin { .. } => {
             let view = view?;
             match &view.link {
                 // The provider's sign-in.
@@ -572,8 +569,7 @@ fn picture(
                         link.above.clone().map(SharedString::from),
                         link.below.clone().map(SharedString::from),
                     ),
-                    view.title.clone(),
-                    plugin,
+                    step_name(view),
                     compact,
                     t,
                 )),
@@ -581,8 +577,7 @@ fn picture(
                     Some(link_picture(
                         None,
                         (None, None),
-                        view.title.clone(),
-                        plugin,
+                        step_name(view),
                         compact,
                         t,
                     ))
@@ -1080,15 +1075,11 @@ fn repos(
 }
 
 /// Label for a provider tab when multiple model providers offer an
-/// onboarding step.
-fn provider_tab_label(ws: &Workspace, plugin: &str, title: &str) -> String {
-    if !title.is_empty() && !title.eq_ignore_ascii_case("model") {
-        return title.to_owned();
-    }
-    match plugin {
-        "heiko-chatgpt" => return "ChatGPT".to_owned(),
-        "heiko-google" => return "Google".to_owned(),
-        _ => {}
+/// onboarding step: the plugin's own name for its tab, else its step's
+/// title when that names more than the step.
+fn provider_tab_label(ws: &Workspace, plugin: &str, view: &SetupView) -> String {
+    if let Some(own) = own_tab_label(view) {
+        return own;
     }
     if let Some(provider) =
         ws.catalog().models.access.providers.iter().find(|p| {
@@ -1105,6 +1096,23 @@ fn provider_tab_label(ws: &Workspace, plugin: &str, title: &str) -> String {
         }
         None => String::new(),
     }
+}
+
+/// The service a step connects, by its own name: what its tab is
+/// called, else its title.
+fn step_name(view: &SetupView) -> String {
+    own_tab_label(view).unwrap_or_else(|| view.title.clone())
+}
+
+/// The name a step gives its own provider tab: its `tab`, else its title
+/// when that names more than the step ("Model" names only the step).
+fn own_tab_label(view: &SetupView) -> Option<String> {
+    if let Some(tab) = view.tab.as_ref().filter(|tab| !tab.is_empty()) {
+        return Some(tab.clone());
+    }
+    let title = &view.title;
+    (!title.is_empty() && !title.eq_ignore_ascii_case("model"))
+        .then(|| title.clone())
 }
 
 /// A plugin's step: its headline and what it draws under it, and a way
@@ -1168,7 +1176,7 @@ fn plugin_step(
                 };
                 let on = other_plugin == plugin;
                 let label =
-                    provider_tab_label(ws, other_plugin, &other_view.title);
+                    provider_tab_label(ws, other_plugin, &other_view);
                 let selector = format!("setup-provider-{other_plugin}");
                 div()
                     .id(SharedString::from(selector.clone()))
@@ -1417,4 +1425,47 @@ fn ready(
                         ),
                 ),
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::tree::Node;
+
+    use super::*;
+
+    fn step(title: &str, tab: Option<&str>) -> SetupView {
+        SetupView {
+            step: "model",
+            at: SetupAt::Model,
+            title: title.into(),
+            tab: tab.map(Into::into),
+            heading: String::new(),
+            detail: String::new(),
+            body: Node::stack(Vec::new()),
+            required: true,
+            link: None,
+        }
+    }
+
+    #[test]
+    fn a_step_s_own_tab_name_wins_over_its_title() {
+        assert_eq!(
+            own_tab_label(&step("Model", Some("ChatGPT"))).as_deref(),
+            Some("ChatGPT")
+        );
+    }
+
+    #[test]
+    fn a_title_that_names_only_the_step_gives_no_tab_name() {
+        assert_eq!(own_tab_label(&step("Model", None)), None);
+        assert_eq!(own_tab_label(&step("model", Some(""))), None);
+    }
+
+    #[test]
+    fn a_title_that_names_the_provider_is_its_tab_name() {
+        assert_eq!(
+            own_tab_label(&step("Google", None)).as_deref(),
+            Some("Google")
+        );
+    }
 }

@@ -112,6 +112,7 @@ impl UiPlugin for SecondProvider {
                     step: "sign-in",
                     at: SetupAt::Model,
                     title: "Google".into(),
+                    tab: None,
                     heading: "Connect Google".into(),
                     detail: "Use your Google plan.".into(),
                     body: Node::Button {
@@ -168,6 +169,7 @@ impl UiPlugin for Before {
                     step: "sign-in",
                     at: SetupAt::BeforeRepositories,
                     title: "Sign in".into(),
+                    tab: None,
                     heading: "Sign in first".into(),
                     detail: "Where the repositories come from.".into(),
                     body: Node::Button {
@@ -248,6 +250,7 @@ fn step(at: &AtSetup, view: &mut ViewCx<'_, Stepper>) -> Option<SetupView> {
         step: "pick",
         at: SetupAt::AfterRepositories,
         title: "Stepper".into(),
+        tab: None,
         heading: "Bring what you had".into(),
         detail: "A step of a plugin's own.".into(),
         body,

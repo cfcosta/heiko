@@ -942,7 +942,9 @@ heiko-luau-plugins the plugins repository.
   place `at` (`SetupAt::BeforeRepositories`, as a sign-in the repository
   list comes from, or `SetupAt::AfterRepositories`, the default), the
   step bar's `title`, the screen's `heading` and `detail`, and its
-  `body`. A contribution that gives none, from its catalog data, is no
+  `body`. A model's step also names its `tab`, what setup's provider
+  tabs call it when several plugins offer one (`ChatGPT`); none takes its
+  title. A Luau package gives it as the setup table's `tab`. A contribution that gives none, from its catalog data, is no
   step: it is not drawn or counted. The step is
   `SetupStep::Plugin { plugin, step }`, a route like heiko's own, so back
   and forward work. The step bar's stages are computed (`Stage::all`):

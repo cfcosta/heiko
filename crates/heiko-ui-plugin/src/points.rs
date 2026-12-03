@@ -115,6 +115,9 @@ pub struct SetupView {
     pub at: SetupAt,
     /// What the step bar calls it: `Memories`.
     pub title: String,
+    /// What setup's provider tabs call it when several plugins offer the
+    /// model's step: `ChatGPT`. None takes its title.
+    pub tab: Option<String>,
     /// The screen's headline, and the sentence under it.
     pub heading: String,
     pub detail: String,

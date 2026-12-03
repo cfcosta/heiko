@@ -88,6 +88,7 @@ pub(super) fn setup_steps(
                     _ => SetupAt::AfterRepositories,
                 },
                 title: text("title"),
+                tab: setup["tab"].as_str().map(str::to_owned),
                 heading: text("heading"),
                 detail: text("detail"),
                 body,

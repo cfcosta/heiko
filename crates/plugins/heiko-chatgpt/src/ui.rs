@@ -416,6 +416,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
         step: STEP,
         at: SetupAt::Model,
         title: "Model".into(),
+        tab: Some("ChatGPT".into()),
         heading: heading.into(),
         detail: detail.into(),
         body: Node::stack(body),
