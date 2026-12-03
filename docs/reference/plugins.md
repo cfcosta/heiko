@@ -718,13 +718,16 @@ heiko-luau-plugins the plugins repository.
   issue), `parent` the run it is a fork of, `repo` its home by name. The
   first plugin that answers an id names the run's issue; with none, the
   run keeps the one it was started on, if any. A fork works on its
-  parent's issue, whatever a plugin answers; a main chat gets its issue
-  at the person's first message; a sub-agent works on its caller's, and
-  no plugin hears it start. The run records the id under `HOST_RECORD`
-  as an `IssueRecord { issue }`, itself, at its next event
-  (`HostRecord::of` reads it back, so a stored run names the same issue
-  after a restart), and a main chat's reaches every interface as
-  `HostUpdate::RunIssue`.
+  parent's issue, whatever a plugin answers; a fork of a main chat,
+  which has none, on the plugin's answer. A main chat is a
+  conversation: it has no issue, no plugin hears of it, and its
+  sub-agents work on none, no plugin hearing them start either. The run
+  records the id under `HOST_RECORD` as an `IssueRecord { issue }`,
+  itself, at its next event (`HostRecord::of` reads it back, so a stored
+  run names the same issue after a restart). An `IssueHead` or
+  `IssueRef` with an empty `title` is one its run's agent has not
+  titled yet: every screen draws `points::UNTITLED` ("Untitled") in its
+  place (`IssueHead::shown_title`).
   `WorkspaceEvent::NewRun` carries `issue` (none is a new issue), and so
   does `Conversations::start(repo, text, issue)`. When a run lands, the
   host calls `HostHalf::run_landed(host, project, landed, cx)` on every
@@ -1181,7 +1184,10 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   the id the run was started on (nil for a new issue), `parent` the run
   it is a fork of, `repo` its home by name. It adds the run to that
   issue, or makes one, and returns the issue's id, a string; nil leaves
-  the run to the next plugin. `run_landed(input, model, env)` hears
+  the run to the next plugin. heiko-issues makes a new one with no
+  title, `text` its description word for word, and gives the run's
+  agent `issue_title` to name it (only its own run's issue); a title is
+  never cut from `text`. `run_landed(input, model, env)` hears
   each landing, `input` being `{ run, repos }`, the names of the
   repositories the run landed in. What the plugin keeps of the project
   is read again after each

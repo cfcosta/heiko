@@ -125,7 +125,7 @@ fn with_nulls(schema: &Value, value: &Value) -> Value {
 #[test]
 fn every_tool_is_named_for_the_plugin_and_has_a_strict_schema() {
     let issues = Plugin::named(heiko_luau_plugins::names::ISSUES).tools();
-    assert_eq!(issues.len(), 11, "11 project issue_* tools");
+    assert_eq!(issues.len(), 12, "12 project issue_* tools");
     for tool in &issues {
         assert!(tool.name.starts_with("issue_"), "{}", tool.name);
         let strict = to_strict(&tool.parameters)

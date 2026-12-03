@@ -21,16 +21,24 @@ use crate::{
 };
 
 /// An issue's id, title and description (`.name`, `.title`, `.desc`).
-/// A phone shows the title alone.
+/// A phone shows the title alone. An issue its run has not titled yet
+/// says so in its title's place.
 fn title(head: &IssueHead, compact: bool, t: &Theme) -> Div {
     let selector = format!("issue-head:{}", head.id);
-    ui::title_block(
+    let shown = head.shown_title().to_owned();
+    let block = ui::title_block(
         (!compact).then(|| head.id.clone().into()),
-        head.title.clone(),
+        shown.clone(),
         (!compact && !head.description.is_empty())
             .then(|| head.description.clone().into()),
         compact,
         t,
+    );
+    heiko_ui_kit::probe::attach(
+        div().child(block),
+        format!("issue-title:{}", head.id),
+        "issue-title",
+        shown,
     )
     .debug_selector(move || selector.clone())
 }
@@ -221,7 +229,7 @@ fn blocks(
                     div()
                         .flex_1()
                         .min_w(size::NONE)
-                        .child(blocked.title.clone()),
+                        .child(blocked.shown_title().to_owned()),
                 )
                 .on_click(
                     cx.listener(move |ws, _, _, cx| ws.open_issue(&id, cx)),

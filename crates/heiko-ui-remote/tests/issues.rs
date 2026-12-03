@@ -7,7 +7,9 @@
 //! its column and in the book's order; a filter hides exactly what it
 //! should; a proposed move's answers are the plugin's actions; the
 //! sidebar counts what is ready; a phone draws what the computer built;
-//! and with no book every screen still draws.
+//! an issue its run has not titled yet says Untitled in its title's
+//! place; the main chat, which works on no issue, draws none; and with
+//! no book every screen still draws.
 
 use std::{
     cell::RefCell,
@@ -267,9 +269,15 @@ fn world(tc: &TestCase) -> World {
                 .map(|tag| (*tag).to_owned())
                 .collect();
             let waits = tc.draw(gs::booleans()) && n > 0;
+            // A run's new issue has no title until its agent writes one.
+            let untitled = tc.draw(gs::integers::<u8>().max_value(3)) == 0;
             IssueHead {
                 id: issue_id(n),
-                title: format!("Issue {n} {}", "word ".repeat(n)),
+                title: if untitled {
+                    String::new()
+                } else {
+                    format!("Issue {n} {}", "word ".repeat(n))
+                },
                 description: if n % 2 == 0 {
                     "What it is about.".into()
                 } else {
@@ -459,6 +467,26 @@ fn problems(cx: &mut VisualTestContext, width: f32) -> Vec<String> {
         .collect()
 }
 
+/// The title the board's card drawn at `card` says.
+fn card_title(
+    cx: &mut VisualTestContext,
+    card: Bounds<Pixels>,
+) -> Option<String> {
+    drawn(cx)
+        .into_iter()
+        .find(|el| el.kind == "issue" && el.bounds.contains(&card.center()))
+        .map(|el| el.text)
+}
+
+/// The title the head of the issue `id` says.
+fn head_title(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    let probe = format!("issue-title:{id}");
+    drawn(cx)
+        .into_iter()
+        .find(|el| el.kind == "issue-title" && el.id == probe)
+        .map(|el| el.text)
+}
+
 fn actions(events: &Events) -> Vec<serde_json::Value> {
     events
         .borrow()
@@ -496,6 +524,13 @@ fn check_run_page(
                 "{} draws the head of {}",
                 run.id,
                 head.id
+            );
+            assert_eq!(
+                head_title(cx, &head.id).as_deref(),
+                Some(head.shown_title()),
+                "the title of {} on {}",
+                head.id,
+                run.id
             );
             assert_eq!(
                 crumbs,
@@ -733,6 +768,12 @@ fn check_board_and_list(
             );
             assert!(above < top(card), "{} in the book's order", issue.id);
             above = top(card);
+            assert_eq!(
+                card_title(cx, card).as_deref(),
+                Some(issue.shown_title()),
+                "the title on the card of {}",
+                issue.id
+            );
             let runs = world.runs_of(issue);
             for run in &world.runs {
                 assert_eq!(
@@ -1695,4 +1736,127 @@ fn a_phones_column_tabs_are_one_row_that_scrolls_sideways(
     let end: f32 = tabs[4].right().into();
     assert!(end > 390., "five tabs fit a phone: {tabs:?}");
     assert_eq!(problems(&mut cx, 390.), Vec::<String>::new());
+}
+
+/// One issue a run started on none, In progress with that run on it,
+/// which its agent has not titled yet: what the person asked is its
+/// description. The main chat of the project, `main`, works on no issue.
+fn untitled() -> World {
+    let asked = "Hey, I want you to do an audit of the last 24h of changes.";
+    let mut run =
+        RunView::new(id("run-0"), "last-day-audit", "coder", "gpt-5.5")
+            .in_repo(PROJECT)
+            .on_issue("is-0")
+            .with_origin(Origin::Fork {
+                from: id("main"),
+                turn: 1,
+            });
+    run.push_user(asked);
+    let mut main = RunView::new(id("main"), "main", "coder", "gpt-5.5")
+        .in_repo(PROJECT);
+    main.push_user(asked);
+    World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![IssueHead {
+                id: "is-0".into(),
+                description: asked.into(),
+                column: "in_progress".into(),
+                priority: "P2".into(),
+                runs: vec![id("run-0")],
+                ..IssueHead::default()
+            }],
+            ..IssueBook::default()
+        },
+        runs: vec![run, main],
+    }
+}
+
+/// A catalog whose repository has `main` for its main chat.
+fn with_main() -> Catalog {
+    Catalog {
+        repos: vec![Repo {
+            main: Some(id("main")),
+            ..Repo::new(PROJECT, "")
+        }],
+        ..catalog()
+    }
+}
+
+/// An issue its run has not titled yet says Untitled on its card, in
+/// its row and on its page, at the desktop's size and a phone's: never
+/// an empty title, and never one made from what was asked.
+#[gpui::test]
+fn an_untitled_issue_says_untitled_on_its_card_its_row_and_its_page(
+    cx: &mut TestAppContext,
+) {
+    let world = untitled();
+    for width in [1440., 390.] {
+        *BOOK.lock().unwrap() = Some(world.book.clone());
+        let (ws, mut cx, _) =
+            open_in(world.runs.clone(), with_main(), width, cx);
+        go(&ws, Route::board(), &mut cx);
+        let card = at(&mut cx, "issue-card:is-0".into()).expect("its card");
+        assert_eq!(
+            card_title(&mut cx, card).as_deref(),
+            Some(points::UNTITLED),
+            "at {width}"
+        );
+        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
+        go(
+            &ws,
+            Route::Issues {
+                view: IssuesView::List,
+                column: None,
+                filter: None,
+            },
+            &mut cx,
+        );
+        assert!(at(&mut cx, "issue-row:is-0".into()).is_some());
+        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
+        go(&ws, Route::issue("is-0"), &mut cx);
+        assert_eq!(
+            ws.read_with(&cx, |ws, _| ws.route().clone()),
+            Route::Run(id("run-0"))
+        );
+        assert_eq!(
+            head_title(&mut cx, "is-0").as_deref(),
+            Some(points::UNTITLED),
+            "at {width}"
+        );
+        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
+    }
+}
+
+/// The main chat works on no issue (ADR 0075): its page has its own
+/// title and no issue's head, and no issue's page has a tab for it, on
+/// the computer and on a phone that draws what the computer built.
+#[gpui::test]
+fn the_main_chat_draws_no_issue_on_the_computer_or_a_phone(
+    cx: &mut TestAppContext,
+) {
+    let world = untitled();
+    *BOOK.lock().unwrap() = Some(world.book.clone());
+    let (computer, mut computer_cx, _) =
+        open_in(world.runs.clone(), with_main(), 1440., cx);
+    for run in &world.runs {
+        check_run_page(&world, &computer, run, &mut computer_cx);
+    }
+    go(&computer, Route::Run(id("main")), &mut computer_cx);
+    assert!(at(&mut computer_cx, "issue-head:is-0".into()).is_none());
+    assert!(at(&mut computer_cx, "issue-tab:main".into()).is_none());
+    go(&computer, Route::board(), &mut computer_cx);
+    assert!(at(&mut computer_cx, "issue-run:is-0:main".into()).is_none());
+    let (phone, mut cx, events) = phone(&computer, cx);
+    for run in &world.runs {
+        phone.update(&mut cx, |ws, cx| {
+            ws.navigate(Route::Run(run.id.clone()), cx)
+        });
+        answer(&computer, &mut computer_cx, &phone, &mut cx, &events);
+        check_run_page(&world, &phone, run, &mut cx);
+    }
+    let main = phone.read_with(&cx, |ws, _| {
+        ws.run(&id("main")).map(|view| view.issue.clone())
+    });
+    assert_eq!(main, Some(None), "the phone's main chat has no issue");
 }

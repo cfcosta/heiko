@@ -981,7 +981,7 @@ impl Workspace {
                     .cursor_pointer()
                     .child(ui::menu_row(
                         Some(ui::num(id.clone(), t).into_any_element()),
-                        issue.title.clone(),
+                        issue.shown_title().to_owned(),
                         None,
                         chosen == Some(id.as_str()),
                         t,
@@ -1034,7 +1034,7 @@ impl Workspace {
                 .debug_selector(move || selector.clone())
                 .child(ui::change_row(
                     issue.id.clone(),
-                    issue.title.clone(),
+                    issue.shown_title().to_owned(),
                     priority,
                     n == 0,
                     false,

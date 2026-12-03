@@ -138,7 +138,6 @@
             "maker": "person",
             "priority": "P1",
             "runs": [
-              "retry-after",
               "backoff"
             ],
             "tags": [
@@ -283,7 +282,7 @@
         "detail": "3"
       },
       "ready": 3,
-      "rev": 11
+      "rev": 10
     }
   }
 }

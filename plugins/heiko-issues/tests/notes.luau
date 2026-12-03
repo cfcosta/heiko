@@ -112,13 +112,15 @@ t.case("a change's step shows what it did, with an undo of its fields", function
 	t.contains(json.encode(listed.body), '"Ready"')
 end)
 
--- The demo's chat: the run works on its issue, files what it found on
--- the way and asks that it wait on its own: two steps with the new
--- issue's id, and the run's issue over the composer.
+-- The demo's main chat, which works on no issue: it files what it found
+-- on the way and asks that it wait on an issue the person saved: two
+-- steps with the new issue's id, and no issue over the composer.
 t.fixture("note", function()
 	local run = t.run({ id = "demo" })
-	local own = run:started({ run = "demo", text = "Honor retry-after on 429 and 503" })
+	run:action("save", { text = "Honor retry-after on 429 and 503" })
+	local saved = run:project_data().issues.issues[1].id
 	local found = run:tool("issue_create", { title = "Log malformed headers once per run" }, "call_todo_1").issue.id
-	run:tool("issue_propose", { id = found, to = "blocked", reason = own }, "call_todo_2")
+	run:tool("issue_propose", { id = found, to = "blocked", reason = saved }, "call_todo_2")
+	t.equal(run:view().band, nil, "the main chat has no issue over its composer")
 	return { state = run.state, view = run:view() }
 end)

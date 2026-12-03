@@ -26,7 +26,8 @@ end)
 -- The demo's project, as the boards draw it. The ids are the boards',
 -- so each issue is made with its id; everything after is what happens
 -- in heiko: runs start on issues, propose, and one lands. The runs are
--- the demo's own (crates/heiko-demo/src/lib.rs).
+-- the demo's own (crates/heiko-demo/src/lib.rs). retry-after is
+-- heiko-agent's main chat: a conversation, on no issue, that filed two.
 local function demo_run()
 	local run = t.run({ id = "retry-after", project = "heiko-agent", now = "2026-11-05T03:50:00Z" })
 	-- An issue with the board's id, the person's unless `born` says.
@@ -63,12 +64,11 @@ local function demo_run()
 		description = "Servers send Retry-After on 429 and 503, and the retry loop ignores it. The hint should win over our own backoff, capped at max_delay.",
 		priority = "P1",
 	})
-	start("04:31", "retry-after", "is-3f2a")
 	issue("04:35", "is-5d07", { title = "Audit WebSocket lane transitions for leaked continuations", priority = "P1" })
 	start("04:36", "lane-audit", "is-5d07")
 	issue("04:40", "is-8c41", { title = "Document the Luau plugin hooks and manifest schema" })
 	start("04:41", "plugin-docs", "is-8c41")
-	start("04:50", "backoff", "is-3f2a", "retry-after")
+	start("04:50", "backoff", "is-3f2a")
 	-- What the agent found while it worked on is-3f2a.
 	issue("05:02", "is-ced7", {
 		title = "Log malformed headers once per run",
@@ -105,7 +105,7 @@ t.case("the demo's book is the boards', id for id", function()
 		"ready is-14cd P2 person ",
 		"ready is-6414 P2 person ",
 		"ready is-ced7 P3 agent ",
-		"in_progress is-3f2a P1 person retry-after+backoff",
+		"in_progress is-3f2a P1 person backoff",
 		"in_progress is-5d07 P1 person lane-audit",
 		"in_progress is-8c41 P2 person plugin-docs",
 		"to_land is-7a20 P2 person rotation-jitter",
@@ -121,6 +121,10 @@ t.case("the demo's book is the boards', id for id", function()
 	t.equal(by["is-4e99"].waits_on, { { id = "is-ced7", title = "Log malformed headers once per run" } })
 	t.equal(by["is-4e99"].made_in, "retry-after")
 	t.starts_with(by["is-3f2a"].description, "Servers send Retry-After on 429 and 503")
+	-- The main chat works on no issue: no issue lists it.
+	for _, issue in ipairs(book.issues) do
+		t.equal(table.find(issue.runs, "retry-after"), nil, issue.id .. " lists the main chat")
+	end
 	-- The one move that waits: rotation-jitter landed.
 	t.equal(#book.moves, 1)
 	local move = book.moves[1]

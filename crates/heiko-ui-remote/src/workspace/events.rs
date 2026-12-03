@@ -557,14 +557,6 @@ impl Workspace {
                 self.plugin_reply(&plugin, reply, asker, cx);
             }
             HostUpdate::Titled { run, title } => self.retitle(&run, title, cx),
-            HostUpdate::RunIssue { run, issue } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
-                {
-                    view.issue = Some(issue);
-                    cx.notify();
-                }
-            }
             HostUpdate::Repo {
                 project,
                 repo,

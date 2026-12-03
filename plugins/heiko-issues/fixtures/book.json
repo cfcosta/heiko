@@ -78,11 +78,11 @@
       "column": "in_progress",
       "created": 1793869200,
       "description": "The hint should win over our own backoff.",
-      "id": "is-9dc9",
+      "id": "is-9379",
       "maker": "person",
       "priority": "P2",
       "runs": [
-        "main",
+        "retry",
         "fork"
       ],
       "tags": [
@@ -93,10 +93,27 @@
     },
     {
       "blocks": [],
+      "column": "in_progress",
+      "created": 1793870400,
+      "description": "Hey, I want you to do an audit of the last 24h of changes.",
+      "id": "is-de6d",
+      "maker": "person",
+      "priority": "P2",
+      "runs": [
+        "audit"
+      ],
+      "tags": [
+        "done"
+      ],
+      "title": "",
+      "waits_on": []
+    },
+    {
+      "blocks": [],
       "column": "to_land",
       "created": 1793870400,
-      "description": "",
-      "id": "is-c91f",
+      "description": "Spread out connection rotations with jitter",
+      "id": "is-bd9d",
       "maker": "person",
       "priority": "P2",
       "runs": [
@@ -134,8 +151,8 @@
       "blocks": [],
       "column": "blocked",
       "created": 1793870400,
-      "description": "",
-      "id": "is-9134",
+      "description": "Ask the vendor for a higher rate limit",
+      "id": "is-53ca",
       "maker": "person",
       "priority": "P2",
       "runs": [
@@ -151,8 +168,8 @@
       "blocks": [],
       "column": "done",
       "created": 1793808000,
-      "description": "",
-      "id": "is-4396",
+      "description": "Bump the pinned toolchain",
+      "id": "is-bbbc",
       "maker": "person",
       "priority": "P2",
       "runs": [
@@ -176,8 +193,8 @@
         "label": "Move to Done"
       },
       "id": "mv-4",
-      "issue": "is-c91f",
-      "line": "Landed. Move is-c91f to Done?",
+      "issue": "is-bd9d",
+      "line": "Landed. Move is-bd9d to Done?",
       "refuse": {
         "action": "refuse",
         "args": {

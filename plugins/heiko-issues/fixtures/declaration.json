@@ -360,6 +360,30 @@
       "kind": "look"
     },
     {
+      "name": "issue_title",
+      "description": "Titles the issue this run works on: a short line that names the work. A run started on no issue has a new one with no title yet, the person's first message as its description: title it in your first turn. description replaces that description, when the message was not one. Only this run's own issue.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "Markdown; leave it out to keep the one it has.",
+            "type": "string"
+          },
+          "title": {
+            "description": "A short line that names the work.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "title",
+      "kind": "change"
+    },
+    {
       "name": "issue_update",
       "description": "Changes an issue's title, description, type, priority, labels or criteria (replaced, unchecked). Its column is not a field: propose a move with issue_propose.",
       "parameters": {

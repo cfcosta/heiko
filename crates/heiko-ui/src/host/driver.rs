@@ -289,26 +289,16 @@ fn go_on(
         host,
         out,
         async move |host| {
-            let before = host.issue_of(&job_run).await;
             host.resume(&job_run, job_prompt, &job_model).await?;
             host.finish_starting_say(&job_run);
-            // A main chat's first message gave it its issue (ADR 0075).
-            let issue = host
-                .issue_of(&job_run)
-                .await
-                .filter(|issue| before.as_ref() != Some(issue));
             // A message opens a closed conversation again unless a newer
             // `CloseRun` won in the Class A CRDT.
             if host.crdt_state().is_closed(&job_run) != Some(true) {
                 let _ = host.set_closed(&job_run, false).await;
             }
-            Ok((host.starting_of(&job_run, &job_model).await, issue))
+            Ok(host.starting_of(&job_run, &job_model).await)
         },
-        move |(starting, issue), out| {
-            if let Some(issue) = issue {
-                let run = run.clone();
-                send_update(out, HostUpdate::RunIssue { run, issue });
-            }
+        move |starting, out| {
             for (plugin, body) in starting {
                 let run = run.clone();
                 send_update(out, HostUpdate::PluginFold { run, plugin, body });

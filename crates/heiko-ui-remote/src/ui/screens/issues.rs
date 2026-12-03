@@ -389,7 +389,7 @@ pub(crate) fn card(
             issue.id.clone(),
             maker(ws, issue, t),
             issue.priority.clone(),
-            issue.title.clone(),
+            issue.shown_title().to_owned(),
             runs,
             action,
             t,
@@ -594,7 +594,7 @@ fn list(
                 ui::table_row(
                     vec![
                         ui::num(issue.id.clone(), t).into_any_element(),
-                        issue.title.clone().into_any_element(),
+                        issue.shown_title().to_owned().into_any_element(),
                         row_runs(ws, book, issue, t, cx),
                         priority(issue, t),
                         maker(ws, issue, t).into_any_element(),
@@ -666,7 +666,7 @@ fn narrow_row(
                         .min_w(size::NONE)
                         .typeset(Type::ENTRY)
                         .text_color(t.text)
-                        .child(issue.title.clone()),
+                        .child(issue.shown_title().to_owned()),
                 ),
         )
         .child(

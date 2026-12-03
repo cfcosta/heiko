@@ -672,7 +672,7 @@ fn issues(
             .child(start);
         change_row(
             issue.id.clone(),
-            issue.title.clone(),
+            issue.shown_title().to_owned(),
             Some(trailing.into_any_element()),
             n == 0,
             false,

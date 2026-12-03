@@ -149,21 +149,86 @@ t.case("a run that starts on an issue in any other column joins it where it is",
 	t.equal({ listed(run, blocker).column, listed(run, blocker).runs }, { "done", { "r3", "r4", "r5" } })
 end)
 
-t.case("a run that names no issue makes its own from what it was asked, In progress", function()
+t.case("a run that names no issue makes its own, untitled, what it was asked its description", function()
 	local run = t.run({ id = "r1" })
-	local id = run:started({ run = "r2", text = "Honor Retry-After on 429 and 503\n\nThe retry loop ignores the header." })
+	local asked = "Hey, I want you to do an audit of the last 24h of changes."
+	local id = run:started({ run = "r2", text = asked })
 	local issue = listed(run, id)
-	t.equal(issue.title, "Honor Retry-After on 429 and 503")
-	t.equal(issue.description, "The retry loop ignores the header.")
+	-- No title is made up from the message: its run's agent writes one.
+	t.equal(issue.title, "")
+	t.equal(issue.description, asked)
 	t.equal({ issue.maker, issue.column, issue.runs }, { "person", "in_progress", { "r2" } })
 	-- One that names an issue that is not there does too, and one asked nothing.
-	local other = run:started({ run = "r3", issue = "is-gone", text = "Another thing." })
+	local other = run:started({ run = "r3", issue = "is-gone", text = "Another thing.\n\nWith more." })
 	t.equal(other ~= id, true)
-	t.equal(listed(run, other).title, "Another thing.")
+	t.equal({ listed(run, other).title, listed(run, other).description }, { "", "Another thing.\n\nWith more." })
 	local blank = run:started({ run = "r4", text = "  \n" })
-	t.equal(listed(run, blank).title, "Untitled run")
+	t.equal({ listed(run, blank).title, listed(run, blank).description }, { "", "  \n" })
 	t.equal(run:started({ run = "r2", text = "Something else entirely." }), id, "the same run, the same issue")
 	t.equal(#book(run).issues, 3)
+end)
+
+t.case("a run's agent titles its own issue, and no other run's", function()
+	local store = {}
+	local person = t.run({ id = "person", store = store })
+	local id = person:started({ run = "r1", text = "Hey, audit the last day of changes." })
+	local other = person:started({ run = "r2", text = "Something else." })
+	local r1 = t.run({ id = "r1", store = store })
+	local r2 = t.run({ id = "r2", store = store })
+	-- Another run cannot title it, by either tool.
+	t.errors(function()
+		r2:tool("issue_update", { id = id, title = "Not mine" })
+	end, id .. " has no title yet: the run it was made for titles it")
+	t.equal(listed(person, id).title, "")
+	-- Its own run titles it, and may better its description.
+	local said = r1:tool("issue_title", { title = "Audit the last 24 hours of changes", description = "Read each change since yesterday." })
+	t.equal(said.issue.id, id)
+	t.equal(said.line, "titled " .. id)
+	t.equal({ listed(person, id).title, listed(person, id).description }, { "Audit the last 24 hours of changes", "Read each change since yesterday." })
+	-- issue_title reaches only the run's own issue.
+	t.equal(r2:tool("issue_title", { title = "Something else, named" }).issue.id, other)
+	t.equal(listed(person, id).title, "Audit the last 24 hours of changes")
+	-- Titled, it is an issue like any: any run may change it.
+	r2:tool("issue_update", { id = id, title = "Audit yesterday's changes" })
+	t.equal(listed(person, id).title, "Audit yesterday's changes")
+	-- A run with no issue has nothing to title, and a title says something.
+	t.errors(function()
+		t.run({ id = "main", store = store }):tool("issue_title", { title = "A conversation" })
+	end, "this run works on no issue: there is none to title")
+	t.errors(function()
+		r1:tool("issue_title", { title = " \n " })
+	end, "a title is a line of text")
+end)
+
+-- Pinned from the lifecycle machine: a run that is not an untitled
+-- issue's own changes its priority and its title at once, and is
+-- refused whole: the priority stays too.
+t.case("another run's change to an untitled issue is refused whole", function()
+	local store = {}
+	local person = t.run({ id = "person", store = store })
+	local id = person:started({ run = "r1", text = "Fix the retry loop" })
+	t.errors(function()
+		t.run({ id = "stray", store = store }):tool("issue_update", { id = id, priority = "P0", title = "Renamed " .. id })
+	end, id .. " has no title yet: the run it was made for titles it")
+	t.equal({ listed(person, id).title, listed(person, id).priority }, { "", "P2" })
+end)
+
+t.case("an untitled issue reads as untitled to the model, and starts a run by its id", function()
+	local store = {}
+	local person = t.run({ id = "person", store = store })
+	local id = person:started({ run = "r1", text = "Look into it" })
+	local shown = t.run({ id = "r1", store = store }):tool("issue_show", {}).issue
+	t.equal({ shown.title, shown.untitled, shown.description }, { "", true, "Look into it" })
+	t.equal(issues.shown_title({ title = "" }), issues.UNTITLED)
+	t.equal(issues.shown_title({ title = "Named" }), "Named")
+end)
+
+t.case("a fork of the main chat, which works on no issue, makes its own", function()
+	local run = t.run({ id = "r1" })
+	local id = run:started({ run = "fork", parent = "main", text = "Try backoff." })
+	t.equal({ listed(run, id).title, listed(run, id).description, listed(run, id).runs }, { "", "Try backoff.", { "fork" } })
+	-- Its own forks after it work on it.
+	t.equal(run:started({ run = "fork-2", parent = "fork", text = "Again." }), id)
 end)
 
 t.case("a fork works on its parent's issue", function()
@@ -867,19 +932,19 @@ t.property("any text gives a title that is never empty and never long", function
 			t.equal(heiko.text.one_line(title .. " " .. description), heiko.text.one_line(text), "the title and the rest are the text")
 		end
 	end
-	-- Saved, or asked of a run: the same title, and always an issue for a run.
+	-- Saved, the same title; asked of a run, always an issue for the run,
+	-- untitled, the text its description whole.
 	local run = t.run({ id = "r1" })
 	local saved = pcall(function()
 		run:action("save", { text = text })
 	end)
 	t.equal(saved, title ~= nil, "a text is saved exactly when it says something")
-	local id = run:started({ run = "r2", text = text })
-	local made = listed(run, id)
-	t.equal(made.title, title or "Untitled run")
-	t.equal(made.description, description)
 	if title ~= nil then
 		t.equal(book(run).issues[1].title, title)
 	end
+	local id = run:started({ run = "r2", text = text })
+	local made = listed(run, id)
+	t.equal({ made.title, made.description }, { "", text })
 end, { cases = 200 })
 
 -- A small world of issues, runs and moves, by drawn steps.
@@ -936,23 +1001,33 @@ end, { cases = 100 })
 -- The book of a small scripted world, for heiko's own tests to read
 -- (`fixtures/book.json`): every column, both makers, a fork, an issue
 -- that waits on another and one on something else, a move that waits,
--- and an issue Done before today.
+-- an issue Done before today, and one whose run has not titled it yet.
+-- Every other issue a run started on none its run's agent titled.
 t.fixture("book", function()
 	local store = {}
 	local run = t.run({ id = "main", project = "heiko-agent", store = store, now = "2026-11-04T16:00:00Z" })
+	-- The run `id`'s agent titles its issue.
+	local function titled(id, title, description)
+		t.run({ id = id, project = "heiko-agent", store = store, now = "2026-11-04T16:00:00Z" }):tool("issue_title", { title = title, description = description })
+	end
 	run:action("save", { text = "Retry budget per request\n\nCount retries per request, not per connection." })
 	local old = run:started({ run = "old", text = "Bump the pinned toolchain" })
+	titled("old", "Bump the pinned toolchain")
 	run:tool("issue_propose", { id = old, to = "done", reason = "Bumped, and the build is green." })
 	run:action("confirm", book(run).moves[1].confirm.args)
 	run:at("2026-11-05T09:00:00Z")
-	local honor = run:started({ run = "main", text = "Honor Retry-After on 429 and 503\n\nThe hint should win over our own backoff." })
-	run:started({ run = "fork", parent = "main", issue = honor, text = "Try exponential backoff instead." })
+	local honor = run:started({ run = "retry", text = "Servers send Retry-After on 429 and 503, and the loop ignores it." })
+	titled("retry", "Honor Retry-After on 429 and 503", "The hint should win over our own backoff.")
+	run:started({ run = "fork", parent = "retry", issue = honor, text = "Try exponential backoff instead." })
 	run:at("2026-11-05T09:10:00Z")
 	local log = run:tool("issue_create", { title = "Log malformed headers once per run", priority = "P3", type = "bug" }).issue.id
 	run:tool("issue_create", { title = "Document the header's log line", priority = "P1", blocked_by = { log } })
 	run:at("2026-11-05T09:20:00Z")
 	local jitter = run:started({ run = "jitter", text = "Spread out connection rotations with jitter" })
+	titled("jitter", "Spread out connection rotations with jitter")
 	local vendor = run:started({ run = "vendor", text = "Ask the vendor for a higher rate limit" })
+	titled("vendor", "Ask the vendor for a higher rate limit")
+	run:started({ run = "audit", text = "Hey, I want you to do an audit of the last 24h of changes." })
 	local jitter_run = t.run({ id = "jitter", project = "heiko-agent", store = store, now = "2026-11-05T09:30:00Z" })
 	jitter_run:tool("issue_propose", { to = "to_land", reason = "Rotations are spread over the window." })
 	jitter_run:action("confirm", book(jitter_run).moves[1].confirm.args)

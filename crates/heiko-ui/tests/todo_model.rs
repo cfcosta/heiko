@@ -14,6 +14,12 @@
 //! - A run that ended by itself proposes To land for its issue.
 //! - An allowed dispatch starts exactly one run, on the issue, however
 //!   many devices allowed it; a denied one starts nothing.
+//! - A main chat is a conversation: whatever is said in it, from the
+//!   computer or a phone, it has no issue, on either, and no issue is
+//!   made for it.
+//! - An issue made for a run that started on none has no title, what it
+//!   was asked its description, until that run's agent titles it; no
+//!   other run titles it.
 
 #![allow(
     clippy::disallowed_methods,
@@ -43,6 +49,8 @@ const SIBLING: &str = "repo-b";
 const OTHER: &str = "other";
 /// heiko-luau-plugins, whose host half runs heiko-todo.
 const LUAU: &str = "heiko-luau-plugins";
+/// What every message of the main chat's conversation opens with.
+const MAIN: &str = "«main»";
 
 /// The projects heiko lists: the issues' own, of two repositories, and
 /// another, which keeps none (ADR 0075).
@@ -103,6 +111,11 @@ struct Todo {
     /// The issues handed on once: a chat started on one is told apart
     /// by its first message.
     dispatched: Vec<String>,
+    /// Each issue's title, as the model has it: empty until its run's
+    /// agent titles it.
+    titles: BTreeMap<String, String>,
+    /// How often the main chat was written to.
+    said_to_main: usize,
 }
 
 fn issue(id: &str) -> Value {
@@ -138,10 +151,15 @@ impl Todo {
             store,
             runs: issues.iter().map(|id| (id.clone(), Vec::new())).collect(),
             columns: issues.iter().map(|id| (id.clone(), "ready")).collect(),
+            titles: issues
+                .iter()
+                .map(|id| (id.clone(), format!("work on {id}")))
+                .collect(),
             issues,
             chats: Vec::new(),
             next: 0,
             dispatched: Vec::new(),
+            said_to_main: 0,
         }
     }
 
@@ -279,9 +297,10 @@ impl Todo {
         );
     }
 
-    /// A run the test started and the model does not know yet: the
-    /// issue heiko-issues made for it as it started, In progress.
-    fn started(&mut self, run: &RunId, mark: &str) {
+    /// A run the test started on `prompt` and the model does not know
+    /// yet: the issue heiko-issues made for it as it started, In
+    /// progress, untitled, what it was asked its description.
+    fn started(&mut self, run: &RunId, mark: &str, prompt: &str) {
         let made: Vec<(String, Value)> = self
             .kept()
             .into_iter()
@@ -291,11 +310,9 @@ impl Todo {
         let (id, issue) = &made[0];
         assert_eq!(issue["runs"], json!([run.0.as_ref()]));
         assert_eq!(issue["maker"], json!("person"));
-        assert!(
-            issue["title"].as_str().unwrap().contains(mark),
-            "{id} is titled {}",
-            issue["title"]
-        );
+        assert_eq!(issue["title"], json!(""), "{id} waits for its run's title");
+        assert_eq!(issue["description"], json!(prompt), "{id} for {mark}");
+        self.titles.insert(id.clone(), String::new());
         self.runs.insert(id.clone(), vec![run.clone()]);
         self.columns.insert(id.clone(), "in_progress");
         self.issues.push(id.clone());
@@ -312,9 +329,10 @@ impl Todo {
         let prompt = format!("{mark} work");
         let project = self.project.clone();
         let device = &mut self.net.computer;
+        let asked = prompt.clone();
         device.workspace.update(&mut device.cx, |_, cx| {
             cx.emit(WorkspaceEvent::NewRun {
-                prompt,
+                prompt: asked,
                 model,
                 project,
                 repo: repo.into(),
@@ -324,7 +342,7 @@ impl Todo {
         });
         self.net.host_settles();
         let run = self.run_of(&mark).expect("the chat started");
-        self.started(&run, &mark);
+        self.started(&run, &mark, &prompt);
         self.chats.push(Chat { mark, run });
         self.check();
     }
@@ -385,6 +403,20 @@ impl Todo {
                 "the column of {id}"
             );
             assert!(issue["claim"].is_null() && issue["status"].is_null());
+            assert_eq!(issue["title"], json!(self.titles[id]), "{id}'s title");
+        }
+        // No main chat has an issue, on the computer or a phone.
+        for repo in [REPO, SIBLING, OTHER] {
+            let main = self.net.main_of(repo);
+            for who in [Who::Computer, Who::Phone(0)] {
+                let device = self.net.device(who);
+                let issue = device
+                    .runs()
+                    .into_iter()
+                    .find(|view| view.id == main)
+                    .and_then(|view| view.issue);
+                assert_eq!(issue, None, "{repo}'s main chat on {who:?}");
+            }
         }
         // One move an issue at most, each of an issue there is, none to
         // the column its issue is in.
@@ -394,6 +426,28 @@ impl Todo {
         }
         // No start is left under way.
         assert!(self.under("starting/").is_empty());
+    }
+
+    /// `who` writes to a main chat, and it answers. It is the other
+    /// project's, whose store must stay empty
+    /// ([`assert_other_keeps_none`]): chats in the issues' project fork
+    /// their main chat, and would open with what was said to it.
+    fn say_to_main(&mut self, who: Who) {
+        let main = self.net.main_of(OTHER);
+        self.said_to_main += 1;
+        // Its first message marks every request of its conversation.
+        let text = match self.said_to_main {
+            1 => format!(
+                "{MAIN} Hey, I want you to do an audit of the last 24h of \
+                 changes."
+            ),
+            n => format!("{MAIN} and now part {n}"),
+        };
+        self.net.say_to(who, &main, text);
+        self.net.settle();
+        assert!(self.net.gate.answer_for(MAIN, Reply::Text), "main asks");
+        self.net.settle();
+        self.check();
     }
 }
 
@@ -407,6 +461,59 @@ impl Todo {
         }
         let repo = tc.draw(gs::sampled_from(vec![REPO, SIBLING]));
         self.start_in(repo);
+    }
+
+    /// The person writes to a main chat, on the computer or a phone,
+    /// and it answers: no issue is made, and it has none.
+    #[rule(weight = 2)]
+    fn talk_to_main(&mut self, tc: TestCase) {
+        let who = self.net.who(&tc, 0.5);
+        self.say_to_main(who);
+    }
+
+    /// A chat titles its own issue; or it titles another chat's untitled
+    /// issue, and is refused.
+    #[rule(weight = 2)]
+    fn title(&mut self, tc: TestCase) {
+        let Some(chat) = self.pick_chat(&tc) else {
+            return;
+        };
+        let own = self.issue_of(&chat.run);
+        let others: Vec<String> = self
+            .titles
+            .iter()
+            .filter(|(id, title)| title.is_empty() && **id != own)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !others.is_empty() && tc.draw(gs::booleans()) {
+            let id = tc.draw(gs::sampled_from(others));
+            self.answer(
+                &chat,
+                Reply::Tool {
+                    name: "issue_update".into(),
+                    args: json!({ "id": id, "title": "Not mine" }),
+                },
+            );
+            self.net.host_settles();
+            let (_, failed) =
+                self.last_call(&chat.run, "issue_update").unwrap();
+            let failed = failed.unwrap_or_default();
+            assert!(failed.contains("has no title yet"), "{failed}");
+        } else {
+            let title = format!("Titled by {}", chat.mark);
+            self.answer(
+                &chat,
+                Reply::Tool {
+                    name: "issue_title".into(),
+                    args: json!({ "title": title }),
+                },
+            );
+            self.net.host_settles();
+            let (_, failed) = self.last_call(&chat.run, "issue_title").unwrap();
+            assert_eq!(failed, None, "{} could not title {own}", chat.mark);
+            self.titles.insert(own, title);
+        }
+        self.check();
     }
 
     /// A chat proposes a move of an issue: it is answered, a move
@@ -614,4 +721,18 @@ fn two_runs_proposing_at_once_each_propose_their_own() {
 #[ignore = "nightly"]
 fn runs_stay_with_their_issues_nightly(tc: TestCase) {
     hegel::stateful::machine(Todo::new()).steps(40).run(tc);
+}
+
+/// Pinned from the machine: the person writes to a main chat, then
+/// starts a chat. The main chat makes no issue on either device, and the
+/// chat gets its own, untitled, what it was asked its description. (The
+/// machine first wrote to the issues' project's own main chat, whose
+/// forks open with what it was told: it writes to the other project's.)
+#[test]
+fn a_chat_after_the_main_chat_spoke_gets_its_own_untitled_issue() {
+    let mut todo = Todo::new();
+    todo.say_to_main(Who::Computer);
+    todo.say_to_main(Who::Phone(0));
+    todo.start_in(REPO);
+    todo.check();
 }

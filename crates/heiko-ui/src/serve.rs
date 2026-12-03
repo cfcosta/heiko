@@ -204,13 +204,6 @@ impl HeadlessState {
                     view.title = title.clone();
                 }
             }
-            HostUpdate::RunIssue { run, issue } => {
-                if let Some(view) =
-                    self.synced.runs.iter_mut().find(|r| r.id == *run)
-                {
-                    view.issue = Some(issue.clone());
-                }
-            }
             HostUpdate::Repo {
                 project,
                 repo,

@@ -143,7 +143,7 @@ local function graph_view(all, params)
 	return ui.stack({
 		ui.row(picks),
 		ui.row({
-			ui.heading(all[epic].title),
+			ui.heading(issues.shown_title(all[epic])),
 			ui.bars(done, { total = math.max(total, 1) }),
 			ui.mono(done .. "/" .. total),
 		}),

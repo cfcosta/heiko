@@ -74,6 +74,16 @@ local function sorted_ids(map)
 	return out
 end
 
+-- The project the issue `id`, as `project` lists it, was made in: by
+-- its title, or by what its run was asked while it has none.
+local function tag_of(w, project, issue)
+	if issue.title ~= "" then
+		return tagged(issue.title)
+	end
+	local kept = w.stores[project]["issue/" .. issue.id]
+	return kept and tagged(kept.description) or nil
+end
+
 -- What `project` lists and shows is what was filed in it, and nothing
 -- filed in another.
 local function own_only(w, project)
@@ -81,12 +91,12 @@ local function own_only(w, project)
 	local listed = {}
 	for _, issue in ipairs(r:tool("issue_list", {}).issues) do
 		listed[issue.id] = true
-		t.equal(tagged(issue.title), project, "an issue listed in " .. project)
+		t.equal(tag_of(w, project, issue), project, "an issue listed in " .. project)
 	end
 	t.equal(sorted_ids(listed), sorted_ids(w.filed[project]), "the issues of " .. project)
 	for key, kept in pairs(w.stores[project]) do
 		if string.sub(key, 1, 6) == "issue/" then
-			t.equal(tagged(kept.title), project, "an issue kept in " .. project)
+			t.equal(tag_of(w, project, kept), project, "an issue kept in " .. project)
 			for _, link in ipairs(kept.links or {}) do
 				t.equal(w.filed[project][link.id] ~= nil, true, "a link in " .. project .. " to " .. link.id)
 			end
@@ -97,7 +107,7 @@ local function own_only(w, project)
 	local booked = {}
 	for _, issue in ipairs(data.issues.issues) do
 		booked[issue.id] = true
-		t.equal(tagged(issue.title), project, "an issue on the board of " .. project)
+		t.equal(tag_of(w, project, issue), project, "an issue on the board of " .. project)
 		for _, run in ipairs(issue.runs) do
 			t.equal(w.started[project][run] ~= nil, true, "the run " .. run .. " started in " .. project)
 		end

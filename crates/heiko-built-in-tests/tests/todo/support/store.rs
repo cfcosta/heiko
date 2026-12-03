@@ -657,13 +657,14 @@ impl Store {
                         issue.clone().filter(|id| self.issues.contains_key(id))
                     });
                 let Some(id) = id else {
-                    // Its own issue, from what it was asked.
+                    // Its own issue, untitled: what it was asked is its
+                    // description, and its run's agent titles it.
                     let id = self
                         .new_id(answer.as_ref().ok().and_then(Value::as_str))?;
                     let issue = json!({
                         "id": id,
-                        "title": asked,
-                        "description": "",
+                        "title": "",
+                        "description": asked,
                         "criteria": [],
                         "type": "task",
                         "priority": 2,

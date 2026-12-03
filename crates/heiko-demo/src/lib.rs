@@ -89,11 +89,11 @@ pub fn run_id() -> RunId {
 /// default ChatGPT plan model.
 pub const MODEL: &str = "gpt-6.2-sol";
 
-/// The run as it looks before its first event.
+/// The run as it looks before its first event: heiko-agent's main chat,
+/// a conversation, on no issue (ADR 0075).
 pub fn retry_after() -> RunView {
     let mut view = RunView::new(run_id(), "retry-after", "coder", MODEL)
         .in_repo("heiko-agent")
-        .on_issue("is-3f2a")
         .started("today 04:31");
     view.limits = Limits {
         max_turns: Some(20),

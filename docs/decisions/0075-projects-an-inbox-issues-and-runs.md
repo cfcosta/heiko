@@ -58,6 +58,19 @@ Each run works on an issue. Starting a run makes an issue or picks one.
 The person or the agent can also make an issue for later, with no run.
 A fork works on the same issue as the run it came from.
 
+A repository's main chat is a conversation, not work: it has no issue,
+whatever is said in it, and its sub-agents have none from it. It never
+shows on the board. A fork of it, or a run started from it, makes its
+own issue as any new run does, and the agent in the main chat can still
+file issues for later.
+
+A new issue made for a run is titled by that run's agent. It starts In
+progress, with the person as its maker and the run as its run, but with
+no title: the person's first message is kept as its description, word
+for word, and the issue shows "Untitled" until the agent names it with
+an issue tool in its first turn. Nothing else makes up a title from the
+message, and no other run can title it.
+
 The board has five columns: **Ready, In progress, To land, Blocked,
 Done**. A card shows the issue's id, its title, its priority, who made
 it, and each run that works on it with that run's status icon.

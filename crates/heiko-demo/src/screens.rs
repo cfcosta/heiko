@@ -150,7 +150,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("issue", |ws, _, cx| {
         issue_day(ws);
-        ws.navigate(Route::Run(run_id()), cx)
+        ws.navigate(Route::issue("is-3f2a"), cx)
     }),
     // More of a call's states, and the card a run the person stopped
     // ends on, as the board `tool-states` draws them: the demo run's
@@ -199,6 +199,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
             },
             cx,
         );
+    }),
+    // The issue a run started on none has until its agent titles it
+    // (ADR 0075): on the board, and open on its run.
+    ("issues-untitled", |ws, host, cx| {
+        untitled(ws, host, cx);
+        board(ws, cx)
+    }),
+    ("issue-untitled", |ws, host, cx| {
+        untitled(ws, host, cx);
+        ws.navigate(Route::issue(crate::host::UNTITLED), cx)
     }),
     ("issue-empty", |ws, _, cx| {
         issue_day(ws);
@@ -883,6 +893,35 @@ fn inbox_item_titled(
     if let Some(row) = row {
         ws.select_inbox(row, cx);
     }
+}
+
+/// A run started from New run a moment ago, on no issue: heiko-issues
+/// made it one with no title, the person's message its description, In
+/// progress, and its agent has not titled it yet (ADR 0075).
+fn untitled(
+    ws: &mut Workspace,
+    host: &DemoHost,
+    cx: &mut Context<Workspace>,
+) {
+    issue_day(ws);
+    let run = RunId(Arc::from(crate::host::UNTITLED_RUN));
+    if ws.run(&run).is_none() {
+        let mut view =
+            RunView::new(run.clone(), "last-day-audit", "coder", MODEL)
+                .in_repo("heiko-agent")
+                .on_issue(crate::host::UNTITLED)
+                .started("today 11:58")
+                .with_origin(Origin::Fork {
+                    from: run_id(),
+                    turn: 1,
+                });
+        view.push_user(crate::host::UNTITLED_ASKED);
+        view.status = RunStatus::Running;
+        ws.add_history(vec![view], cx);
+    }
+    host.untitled();
+    let catalog = host.catalog(ws.catalog().clone());
+    ws.set_catalog(catalog, cx);
 }
 
 /// Sets the workspace's clock to the day heiko-issues' demo book was
@@ -2336,9 +2375,9 @@ fn memory_calls(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     }
 }
 
-/// heiko-agent's main chat after it filed an issue it found on the way,
-/// asked that it wait on its own, and wrote its steps: heiko-issues'
-/// note and the run's issue, and heiko-todo's steps over the composer.
+/// heiko-agent's main chat, on no issue, after it filed an issue it found
+/// on the way, asked that it wait on one the person saved, and wrote its
+/// steps: heiko-issues' note, and heiko-todo's steps over the composer.
 fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);

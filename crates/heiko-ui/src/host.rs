@@ -367,9 +367,6 @@ struct SessionRun {
     choice: Option<ModelChoice>,
     /// The id of the issue it works on (ADR 0075), once known.
     issue: Option<String>,
-    /// Whether the plugins were asked for its issue this session: they
-    /// are asked once.
-    issue_asked: bool,
 }
 
 mod attach;
@@ -1203,7 +1200,8 @@ impl Host {
     /// into before (ADR 0075): it gets a workspace of the same name in
     /// each.
     ///
-    /// `issued` says where its issue comes from (ADR 0075).
+    /// `named` says its issue once the host knows it, for a run that
+    /// has none yet (ADR 0075).
     #[allow(
         clippy::too_many_arguments,
         reason = "one run's whole making, in one place"
@@ -1216,9 +1214,8 @@ impl Host {
         main: bool,
         resolving: bool,
         others: &[RepoSlot],
-        issued: issues::Issued<'_>,
+        named: Option<issues::Named>,
     ) -> anyhow::Result<entering::Built> {
-        let issues::Issued { of_run, named } = issued;
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
                 "heiko has no model plan to run on. Sign in to a provider on \
@@ -1244,7 +1241,6 @@ impl Host {
             record.repos.extend(others.iter().map(|other| other.id.clone()));
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
-                  issue: Option<String>,
                   named: Option<issues::Named>| {
                 let window = models
                     .find(&choice.model)
@@ -1255,7 +1251,6 @@ impl Host {
                         models.provider_label_for(&choice.model).to_owned(),
                     ),
                     workspace: Some(workspace.dir().display().to_string()),
-                    issue,
                     ..record.clone()
                 };
                 for_model(base.clone(), choice, window, start, named)
@@ -1346,7 +1341,7 @@ impl Host {
         }
         // Its own issue is recorded once the run has one
         // ([`Host::name_issue`]).
-        let agent = for_model(choice, workspace.as_ref(), None, named);
+        let agent = for_model(choice, workspace.as_ref(), named);
         let offered = self.models();
         let models: Vec<String> = offered
             .options
@@ -1365,7 +1360,6 @@ impl Host {
             let refused = models.clone();
             let child_notes = notes.clone();
             let child_policy = sub_policy.clone();
-            let (sessions, of_run) = (self.sessions.clone(), of_run.cloned());
             let spawn = Spawn::with_policy(
                 workspace.clone(),
                 agents,
@@ -1379,13 +1373,9 @@ impl Host {
                             return Box::pin(std::future::ready(Err(error)));
                         }
                     };
-                    // A sub-agent works on its caller's issue, as it
-                    // is now (ADR 0075).
-                    let issue = of_run.as_ref().and_then(|main| {
-                        let sessions = sessions.lock().expect("not poisoned");
-                        sessions.get(main)?.issue.clone()
-                    });
-                    let agent = for_model(&choice, child.as_ref(), issue, None)
+                    // A sub-agent is the main chat's, which works on no
+                    // issue (ADR 0075).
+                    let agent = for_model(&choice, child.as_ref(), None)
                         .tool(RefusingSpawn::with_policy(
                             &child_notes,
                             &refused,
@@ -1576,12 +1566,8 @@ impl Host {
         let name = workspace_name(&branch_slug(&prompt.text));
         // A fork is a chat under the main chat: it spawns none.
         let (naming, named) = issues::Naming::new();
-        let issued = issues::Issued {
-            of_run: None,
-            named: Some(named),
-        };
         let built = self
-            .agent_for_run(choice, repo, name, false, false, &[], issued)
+            .agent_for_run(choice, repo, name, false, false, &[], Some(named))
             .await?;
         let forked = built
             .agent
@@ -1788,48 +1774,24 @@ impl Host {
         // The repositories it was allowed into before, which it still
         // works in.
         let others = self.others_of(run, &repo).await;
-        // A main chat has its issue from the person's first message
+        // A run that goes on keeps the issue it has: a main chat has none
         // (ADR 0075).
-        let (naming, named) = match main
-            && resumer == Resumer::Person
-            && self.main_wants_issue(run).await
-        {
-            true => {
-                let (naming, named) = issues::Naming::new();
-                (Some(naming), Some(named))
-            }
-            false => (None, None),
-        };
         let built = self
             .agent_for_run(
-                choice,
-                &repo,
-                workspace,
-                main,
-                resolving,
-                &others,
-                issues::Issued {
-                    of_run: Some(run),
-                    named,
-                },
+                choice, &repo, workspace, main, resolving, &others, None,
             )
             .await?;
-        let text = prompt.text.clone();
         let resumed = built
             .agent
             .resume(run)
             .start(Input::new(prompt.text).images(prompt.images), &self.store);
-        // The issue it has, which its sub-agents work on too.
+        // The issue it has.
         let issue = self.issue_of(run).await;
         let (_, mut started) =
             self.track(resumed, built.tracked(), choice, &repo.name);
         self.session(run, |session| session.issue = issue);
         drop(starting);
         started.stored().await?;
-        if let Some(naming) = naming {
-            let on = issues::On::Issue(None);
-            naming.say(self.name_issue(run, &repo, on, &text).await);
-        }
         // Nothing lands on a main chat while it works.
         if main {
             self.main_started(run).await;
@@ -2021,7 +1983,6 @@ impl Host {
                     workspace: Some(built.workspace),
                     choice: Some(choice.clone()),
                     issue: before.issue,
-                    issue_asked: before.issue_asked,
                 },
             );
         }

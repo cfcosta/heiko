@@ -1,16 +1,5 @@
 {
   "state": {
-    "band": {
-      "criteria": [],
-      "found": [
-        "is-4974"
-      ],
-      "id": "is-0cad",
-      "next": [
-        "is-4974"
-      ],
-      "title": "Honor retry-after on 429 and 503"
-    },
     "notes": [
       {
         "calls": [
@@ -30,35 +19,6 @@
     ]
   },
   "view": {
-    "band": {
-      "children": [
-        {
-          "piece": "mono",
-          "text": "found: is-4974"
-        },
-        {
-          "piece": "mono",
-          "text": "next ready: is-4974"
-        }
-      ],
-      "id": "issues-band",
-      "lead": [
-        {
-          "mono": true,
-          "piece": "toned",
-          "text": "is-0cad",
-          "tone": "good"
-        },
-        {
-          "piece": "text",
-          "text": "Honor retry-after on 429 and 503"
-        }
-      ],
-      "open": true,
-      "piece": "section",
-      "small": true,
-      "title": ""
-    },
     "calls": {
       "call_todo_1": {
         "action": false,
@@ -87,9 +47,6 @@
           }
         ]
       }
-    },
-    "row": {
-      "line": "is-0cad"
     }
   }
 }

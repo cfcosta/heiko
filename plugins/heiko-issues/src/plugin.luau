@@ -49,7 +49,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[This project keeps persistent issues for all runs, managed with the issue_* tools. Every run works on an issue; issue_show with no id reads yours whole. Check off its "done when" criteria with issue_check as you meet them. When you find work outside your issue, file it with issue_create rather than drift into it. You move no issue yourself: propose the move with issue_propose (to_land when the work is ready to land, done with the reason, blocked with what it waits on), and the person confirms it. Before choosing other work, check issue_ready; to have a ready issue worked in a run of its own, ask with issue_dispatch (the person allows it).]]
+local PROMPT = [[This project keeps persistent issues for all runs, managed with the issue_* tools. Every run but the project's main chat works on an issue; issue_show with no id reads yours whole. The main chat is a conversation: it works on no issue, and files issues with issue_create. A run started on no issue gets a new one with no title yet, the person's first message kept as its description: in your first turn, give it a short title that names the work with issue_title, and a clearer description when that message is not one. No one else titles it. Check off its "done when" criteria with issue_check as you meet them. When you find work outside your issue, file it with issue_create rather than drift into it. You move no issue yourself: propose the move with issue_propose (to_land when the work is ready to land, done with the reason, blocked with what it waits on), and the person confirms it. Before choosing other work, check issue_ready; to have a ready issue worked in a run of its own, ask with issue_dispatch (the person allows it).]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -61,6 +61,10 @@ local function brief(all, issue)
 		priority = "P" .. issue.priority,
 		column = graph.shown(all, issue.id),
 	}
+	if issues.untitled(issue) then
+		-- Its run's agent titles it, with issue_title.
+		out.untitled = true
+	end
 	if total > 0 then
 		out.criteria = done .. "/" .. total
 	end
@@ -155,7 +159,11 @@ end
 
 -- What a new run on `issue` starts with.
 local function opening(issue)
-	local lines = { "Work on " .. issue.id .. ": " .. issue.title .. "." }
+	local head = "Work on " .. issue.id .. ": " .. issue.title .. "."
+	if issues.untitled(issue) then
+		head = "Work on " .. issue.id .. "."
+	end
+	local lines = { head }
 	if (issue.description or "") ~= "" then
 		table.insert(lines, "")
 		table.insert(lines, issue.description)
@@ -227,7 +235,7 @@ end
 local function change_step(input)
 	local result = input.result
 	return {
-		subject = result.issue and result.issue.title or result.line,
+		subject = result.issue and issues.shown_title(result.issue) or result.line,
 		receipt = { ui.receipt.measure(result.line or "") },
 		action = result.undo and ui.button("undo", "undo", result.undo, "ghost", nil, "small") or nil,
 	}
@@ -303,7 +311,7 @@ local function read_step(input)
 	end
 	local rows = {}
 	for _, issue in ipairs(found) do
-		table.insert(rows, { issue.id, issue.priority or "", issue.title or "", graph.TITLES[issue.column] or "" })
+		table.insert(rows, { issue.id, issue.priority or "", issues.shown_title(issue), graph.TITLES[issue.column] or "" })
 	end
 	return {
 		receipt = { ui.receipt.count(#found, "issue") },
@@ -490,7 +498,7 @@ local tools = {
 				priority = args.priority,
 				labels = args.labels,
 				criteria = args.criteria,
-			})
+			}, env.run.id)
 			local line = issue.id .. " changed"
 			if before and before.priority ~= issue.priority then
 				line = issue.id .. ": P" .. before.priority .. " to P" .. issue.priority
@@ -503,6 +511,22 @@ local tools = {
 		end,
 		step = change_step,
 		subject = "id",
+	},
+	issue_title = {
+		kind = "change",
+		description = "Titles the issue this run works on: a short line that names the work. A run started on no issue has a new one with no title yet, the person's first message as its description: title it in your first turn. description replaces that description, when the message was not one. Only this run's own issue.",
+		parameters = object({
+			title = { type = "string", description = "A short line that names the work." },
+			description = { type = "string", description = "Markdown; leave it out to keep the one it has." },
+		}, { "title" }),
+		call = function(args, model, env, store)
+			local before = snapshot(store, issues.of_run(issues.all(store), env.run.id))
+			local issue, was = issues.title(store, heiko.now(env), env.run.id, args)
+			local line = issues.untitled({ title = was }) and ("titled " .. issue.id) or (issue.id .. " retitled")
+			return changed(store, issue, line, before)
+		end,
+		step = change_step,
+		subject = "title",
 	},
 	issue_check = {
 		kind = "change",
@@ -650,7 +674,7 @@ local tools = {
 			end
 			local answer = heiko.await(heiko.cmd.allow({
 				title = "Start a run on " .. issue.id,
-				text = "**" .. heiko.text.escape_rich(issue.title) .. "**, in a new run.",
+				text = "**" .. heiko.text.escape_rich(issues.shown_title(issue)) .. "**, in a new run.",
 			}))
 			if not answer.allowed then
 				if answer.reason ~= nil and answer.reason ~= "" then
@@ -769,7 +793,7 @@ local function refresh(model, env)
 	for _, criterion in ipairs(issue.criteria or {}) do
 		table.insert(criteria, { text = criterion.text, done = criterion.done == true })
 	end
-	model.band = { id = id, title = issue.title, criteria = criteria, found = found, next = next }
+	model.band = { id = id, title = issues.shown_title(issue), criteria = criteria, found = found, next = next }
 end
 
 -- `f` as a hook that leaves the band's issue as the store has it.
@@ -868,8 +892,8 @@ return heiko.plugin({
 		refresh(model, env)
 	end,
 	-- A run started, in its project (ADR 0075): it joins the issue it
-	-- names, or its parent's, or one made from what it was asked. Gives
-	-- the issue's id.
+	-- names, or its parent's, or a new one with no title, what it was
+	-- asked its description. Gives the issue's id.
 	run_started = refreshing(function(input, model, env, store)
 		local all = issues.all(store)
 		local had = issues.of_run(all, input.run)

@@ -8,6 +8,11 @@
 -- A column changes in three places only, and the model has no other:
 -- a run starts on an issue that is ready, a run starts with no issue,
 -- and the person confirms a move.
+--
+-- An issue a run started with no title: what it was asked is its
+-- description, and it stays untitled until that run's agent titles it.
+-- No other run titles it. The project's main chat works on no issue: a
+-- fork of it makes its own.
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
@@ -275,10 +280,11 @@ rules.save = {
 	weight = 2,
 	run = function(w, draw)
 		tick(w, draw)
-		run_of(w):action("save", { text = draw(words) .. " " .. #w.ids })
+		local text = draw(words) .. " " .. #w.ids
+		run_of(w):action("save", { text = text })
 		local made = new_ids(w)
 		t.equal(#made, 1, "one issue saved")
-		add_issue(w, made[1], { column = "ready", created = w.clock, maker = "person" })
+		add_issue(w, made[1], { column = "ready", created = w.clock, maker = "person", title = text, description = "" })
 	end,
 }
 
@@ -313,6 +319,8 @@ rules.create = {
 			column = "ready",
 			created = w.clock,
 			maker = "agent",
+			title = args.title,
+			description = "",
 			made_in = run,
 			links = blockers,
 			type = args.type,
@@ -358,13 +366,31 @@ rules.start_new = {
 		w.chats += 1
 		local run = "run-" .. w.chats
 		local named = draw(g.sampled_from({ "none", "is-nope" }))
+		local text = draw(words) .. " " .. #w.ids .. "\nAnd more."
 		local id = run_of(w):started({
 			run = run,
 			issue = named ~= "none" and named or nil,
-			text = draw(words) .. " " .. #w.ids .. "\nAnd more.",
+			text = text,
 		})
 		t.equal(new_ids(w), { id }, "the run's own issue")
-		add_issue(w, id, { column = "in_progress", created = w.clock, maker = "person" })
+		-- Untitled: what it was asked is its description, word for word.
+		add_issue(w, id, { column = "in_progress", created = w.clock, maker = "person", title = "", description = text })
+		join(w, run, id)
+	end,
+}
+
+-- A fork of the main chat, which works on no issue: it makes its own,
+-- untitled, as a run started on none does.
+rules.fork_main = {
+	weight = 2,
+	run = function(w, draw)
+		tick(w, draw)
+		w.chats += 1
+		local run = "fork-" .. w.chats
+		local text = draw(words) .. " " .. #w.ids
+		local id = run_of(w):started({ run = run, parent = "main", text = text })
+		t.equal(new_ids(w), { id }, "the fork's own issue")
+		add_issue(w, id, { column = "in_progress", created = w.clock, maker = "person", title = "", description = text })
 		join(w, run, id)
 	end,
 }
@@ -682,12 +708,22 @@ rules.fields = {
 	run = function(w, draw)
 		tick(w, draw)
 		local id = an_issue(w, draw)
-		local r = run_of(w, any_run(w, draw))
+		local by = any_run(w, draw)
+		local r = run_of(w, by)
 		local what = draw(g.sampled_from({ "update", "criteria", "check", "comment" }))
 		if what == "update" then
 			local priority = draw(g.integers({ min = 0, max = 4 }))
-			r:tool("issue_update", { id = id, priority = "P" .. priority, title = "Renamed " .. id })
-			w.issues[id].priority = priority
+			-- An untitled issue is its own run's to title: another run's
+			-- change is refused whole.
+			local issue = w.issues[id]
+			local refused = issue.title == "" and w.runs[by] ~= id
+			attempt(w, refused, function()
+				return r:tool("issue_update", { id = id, priority = "P" .. priority, title = "Renamed " .. id })
+			end, by .. " renaming " .. id)
+			if not refused then
+				issue.priority = priority
+				issue.title = "Renamed " .. id
+			end
 		elseif what == "criteria" then
 			r:tool("issue_update", { id = id, criteria = { "it works", "it is fast" } })
 			w.issues[id].criteria = 2
@@ -696,6 +732,30 @@ rules.fields = {
 			r:tool("issue_check", { id = id, criterion = draw(g.integers({ min = 1, max = 2 })) })
 		else
 			r:tool("issue_comment", { id = id, text = "seen" })
+		end
+	end,
+}
+
+-- A run's agent titles its own issue, and may better its description;
+-- a run with no issue titles nothing.
+rules.title = {
+	weight = 3,
+	run = function(w, draw)
+		tick(w, draw)
+		local run = any_run(w, draw)
+		local id = w.runs[run]
+		local title = draw(words) .. " for " .. run
+		local described = draw(g.booleans())
+		local args = { title = title, description = described and ("Done when " .. run .. " says so.") or nil }
+		local out = attempt(w, id == nil, function()
+			return run_of(w, run):tool("issue_title", args)
+		end, run .. " titling its issue")
+		if id ~= nil then
+			t.equal(out.issue.id, id, "the run's own issue")
+			w.issues[id].title = title
+			if described then
+				w.issues[id].description = args.description
+			end
 		end
 	end,
 }
@@ -720,6 +780,8 @@ local function invariant(w)
 		t.equal(issue.created, BASE + model.created, "when " .. id .. " was made")
 		t.equal(issue.maker, model.maker, "who made " .. id)
 		t.equal(issue.made_in, model.made_in, "the run " .. id .. " was made in")
+		t.equal(issue.title, model.title, "the title of " .. id)
+		t.equal(issue.description, model.description, "the description of " .. id)
 		t.equal(table.find(issue.tags, "done") ~= nil, true, "every issue passes All done")
 		t.equal(issue.shown_by, nil, id .. " was closed today, if at all")
 		-- Columns in the board's order; in each, by priority, age, id.
@@ -878,7 +940,8 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 	may_fail = function(hook, why)
 		-- What a tool or a press may refuse: a move that cannot be, an
 		-- issue that is not ready, a start heiko failed.
-		return hook == "propose" or hook == "link" or hook == "dispatch" or hook == "confirm"
+		-- Titling, from a run that works on no issue yet.
+		return hook == "propose" or hook == "link" or hook == "dispatch" or hook == "confirm" or hook == "title"
 	end,
 	hooks = {
 		create = {
@@ -967,6 +1030,9 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		end,
 		comment = function(r, draw, world)
 			r:tool("issue_comment", { id = pick(world, draw), text = "note" })
+		end,
+		title = function(r, draw, world)
+			r:tool("issue_title", { title = "named " .. draw(g.integers({ min = 1, max = 9 })) })
 		end,
 		recover = function(r, draw, world)
 			-- Only with nothing under way: heiko starts with no hook going.

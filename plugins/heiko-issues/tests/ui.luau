@@ -4,6 +4,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local issues = require("issues")
 
 -- A project with two epics, children that block each other, and issues
 -- in every column.
@@ -55,7 +56,7 @@ end)
 -- The screens heiko draws of issues, in its demo, from this plugin's
 -- book (fixtures/demo.json). Each that the demo has is opened at both
 -- sizes; one it does not have yet is noted, and skipped.
-local SCREENS = { "issues-board", "issues-list", "issue", "issue-empty", "new-run", "issue-move" }
+local SCREENS = { "issues-board", "issues-list", "issue", "issue-empty", "new-run", "issue-move", "issues-untitled", "issue-untitled" }
 
 t.screen("the demo's screens of issues lay out cleanly on the desktop and a phone", function(app)
 	local has = {}
@@ -108,3 +109,27 @@ t.screen_property("the graph lays out cleanly for any epic at any width", functi
 	app:render_tree(run:page("board", { view = view }))
 	app:assert_layout_clean()
 end, { cases = 20 })
+
+-- An issue a run started on none has no title until that run's agent
+-- writes one: its card on the board and its page say Untitled in its
+-- place, at the desktop's size and a phone's.
+t.screen("an untitled issue reads Untitled on its card and its page, on the desktop and a phone", function(app)
+	local has = {}
+	for _, screen in ipairs(app.screens()) do
+		has[type(screen) == "table" and (screen.name or screen.id) or screen] = true
+	end
+	if not has["issue-untitled"] then
+		t.note("the demo has no untitled issue yet: skipped")
+		return
+	end
+	for _, size in ipairs(SIZES) do
+		app[size](app)
+		app:open("issues-untitled")
+		app:assert_text(issues.UNTITLED)
+		app:assert_layout_clean()
+		app:open("issue-untitled")
+		app:assert_visible("issue-title:is-a0d1")
+		app:assert_text(issues.UNTITLED)
+		app:assert_layout_clean()
+	end
+end)

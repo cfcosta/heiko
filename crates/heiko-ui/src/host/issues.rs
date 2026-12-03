@@ -7,8 +7,10 @@
 //! records the id itself ([`heiko_ui_plugin::IssueRecord`], by
 //! [`repos::TagOnce`]), so it names the same issue after a restart, and
 //! what it knows of its own entries stays whole. A fork works on its
-//! parent's issue, whatever a plugin answers, and a sub-agent on its
-//! caller's.
+//! parent's issue, whatever a plugin answers. A repository's main chat
+//! is a conversation, not work: it has no issue, and its sub-agents
+//! have none from it; a fork of it, which has none to take, gets a new
+//! one.
 
 use heiko_ui_plugin::{RunLanded, RunStarted};
 
@@ -64,31 +66,9 @@ impl Named {
     }
 }
 
-/// What [`Host::agent_for_run`] is told of a run's issue.
-#[derive(Default)]
-pub(super) struct Issued<'a> {
-    /// The run's id when it goes on, known before it starts: a main
-    /// chat's sub-agents work on its issue.
-    pub(super) of_run: Option<&'a RunId>,
-    /// Where the run's issue comes from once the host knows it, for a
-    /// run that has none yet.
-    pub(super) named: Option<Named>,
-}
-
-/// The id of the issue the stored run `run` recorded, if it did. A
-/// sub-agent that recorded none works on its caller's: it started before
-/// its caller's first message named one.
+/// The id of the issue the stored run `run` recorded, if it did.
 pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<String> {
-    let own = stored_start(store, run).await.and_then(|start| start.issue);
-    if own.is_some() {
-        return own;
-    }
-    match store.run(run).await.ok()??.kind {
-        RunKind::Subagent { parent, .. } => {
-            stored_start(store, &parent).await?.issue
-        }
-        RunKind::Root | RunKind::Fork { .. } => None,
-    }
+    stored_start(store, run).await?.issue
 }
 
 impl Host {
@@ -118,7 +98,6 @@ impl Host {
         on: On,
         text: &str,
     ) -> Option<String> {
-        self.session(run, |session| session.issue_asked = true);
         let (given, parent) = match on {
             On::Issue(issue) => (issue, None),
             On::ForkOf(parent) => (self.issue_of(&parent).await, Some(parent)),
@@ -148,13 +127,6 @@ impl Host {
         // What the plugin keeps of the project changed.
         self.catalog_changed();
         Some(issue)
-    }
-
-    /// Whether `run`, a main chat the person writes to, is to get its
-    /// issue now: it has none, and the plugins were not asked this
-    /// session.
-    pub(super) async fn main_wants_issue(&self, run: &RunId) -> bool {
-        !self.session_of(run).issue_asked && self.issue_of(run).await.is_none()
     }
 
     /// Keeps that `run` landed in the repository named `repo`, for

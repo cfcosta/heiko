@@ -3,17 +3,20 @@
 //! issues for the rest as a run starts.
 //!
 //! The model is a host with one repository and a plugin that keeps
-//! issues in memory, under the person's messages to the main chat, new
-//! runs on a new issue or a named one, forks of the main chat, and
-//! restarts. The plugin answers as the contract says, or as one that
+//! issues in memory, under the person's and heiko's messages to the main
+//! chat, new runs on a new issue or a named one, forks of the main chat,
+//! and restarts. The plugin answers as the contract says, or as one that
 //! breaks it would: another issue than the one named, or nothing.
 //!
 //! The laws, after every step:
 //!
+//! - the main chat is a conversation, not work: it never has an issue,
+//!   whatever is said in it and by whom, and the plugin never hears it;
 //! - the plugin hears of each run that started exactly once, with the
 //!   issue it was started on, the run it is a fork of, what it was asked
-//!   and where; a main chat, at the person's first message;
-//! - a fork works on its parent's issue, whatever the plugin answers;
+//!   and where;
+//! - a fork works on its parent's issue, whatever the plugin answers; a
+//!   fork of the main chat, which has none, on the plugin's answer;
 //! - a run started on an issue works on it when the plugin keeps to the
 //!   contract, and on the plugin's answer otherwise; one the plugin says
 //!   nothing of works on the issue it was started on, if any;
@@ -313,6 +316,14 @@ fn wait_until_done(
     }
 }
 
+/// Who writes to the main chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]
+enum Writer {
+    Person,
+    /// heiko, with a message of its own.
+    Heiko,
+}
+
 /// A run the model knows: the issue it works on, and how often the
 /// plugin was to hear it start.
 #[derive(Debug, Clone)]
@@ -328,12 +339,10 @@ struct Hosts {
     llm: ScriptedModel,
     host: Option<Host>,
     events: Option<UnboundedReceiver<RunEvent>>,
+    /// The main chat: never an issue, never heard.
     main: Known,
     /// Whether the main chat has a turn to fork from.
     main_spoke: bool,
-    /// Whether the plugins were asked for the main chat's issue since
-    /// heiko started.
-    main_asked: bool,
     chats: Vec<Known>,
     said: u32,
 }
@@ -357,7 +366,6 @@ impl Hosts {
                 heard: 0,
             },
             main_spoke: false,
-            main_asked: false,
             chats: Vec::new(),
             said: 0,
         }
@@ -387,11 +395,13 @@ impl Hosts {
         heard.clone()
     }
 
-    /// The person writes to the main chat, which writes a file and
-    /// commits it: a turn to fork from.
-    fn say_to_main(&mut self, mode: Mode) {
+    /// `who` writes `text` to the main chat, which writes a file and
+    /// commits it: a turn to fork from. No plugin hears of it, and it
+    /// gets no issue, however the plugin answers.
+    fn write_to_main(&mut self, mode: Mode, who: Writer, text: &str) {
         book().mode = mode;
-        let text = self.words();
+        let heard = book().started.len();
+        self.said += 1;
         let file = format!("main-{}.txt", self.said);
         let write = serde_json::json!({ "path": file, "content": "x\n" });
         let commit = serde_json::json!({ "message": format!("feat: {file}") });
@@ -403,33 +413,27 @@ impl Hosts {
             .turn(|t| t.text("done"));
         let main = self.main.id.clone();
         let host = self.host();
-        host.block_on(host.resume(
-            &main,
-            text.as_str(),
-            &ModelChoice::default(),
-        ))
+        let choice = ModelChoice::default();
+        match who {
+            Writer::Person => {
+                host.block_on(host.resume(&main, text, &choice))
+            }
+            Writer::Heiko => {
+                host.block_on(host.resume_by_heiko(&main, text, &choice))
+            }
+        }
         .unwrap();
         self.wait(&main);
         self.main_spoke = true;
-        // It has its issue from the person's first message, and the
-        // plugins are asked once while heiko runs.
-        if self.main.issue.is_some() || self.main_asked {
-            return;
-        }
-        self.main_asked = true;
-        self.main.heard += 1;
-        let heard = self.last_heard(&main);
-        assert_eq!(
-            heard.started,
-            RunStarted {
-                run: main,
-                issue: None,
-                parent: None,
-                text,
-                repo: REPO.to_owned(),
-            }
-        );
-        self.main.issue = heard.answered;
+        assert_eq!(book().started.len(), heard, "no plugin hears it");
+        let host = self.host();
+        assert_eq!(host.block_on(host.issue_of(&main)), None);
+    }
+
+    /// The person writes to the main chat.
+    fn say_to_main(&mut self, mode: Mode) {
+        let text = self.words();
+        self.write_to_main(mode, Writer::Person, &text);
     }
 
     /// A new run, on `given` or a new issue.
@@ -509,15 +513,18 @@ impl Hosts {
             heard.started,
             RunStarted {
                 run: view.id.clone(),
-                issue: self.main.issue.clone(),
+                issue: None,
                 parent: Some(main),
                 text,
                 repo: REPO.to_owned(),
             }
         );
-        // Its parent's issue, whatever the plugin answered; the plugin's
-        // when its parent has none.
-        let issue = self.main.issue.clone().or(heard.answered);
+        // The main chat has no issue to give it: the plugin's answer, a
+        // new one when it keeps to the contract.
+        let issue = heard.answered;
+        if mode != Mode::Nothing {
+            assert!(issue.is_some(), "a fork of the main chat has an issue");
+        }
         assert_eq!(view.issue, issue, "the view it starts with says so");
         self.chats.push(Known {
             id: view.id,
@@ -536,7 +543,6 @@ impl Hosts {
         assert_eq!(main, self.main.id, "the main chat is the same");
         self.host = Some(host);
         self.events = Some(events);
-        self.main_asked = false;
     }
 
     /// The host has the issue of each run the model does, in every place
@@ -569,6 +575,7 @@ impl Hosts {
                 assert_eq!(heard.project, view.project, "in its project");
             }
         }
+        assert_eq!(self.main.issue, None, "the main chat has no issue");
         assert_eq!(
             book.started.len(),
             self.main.heard + self.chats.len(),
@@ -606,9 +613,15 @@ fn draw_mode(tc: &TestCase) -> Mode {
 #[hegel::state_machine]
 impl Hosts {
     #[rule(weight = 3)]
-    fn the_person_writes_to_main(&mut self, tc: TestCase) {
+    fn someone_writes_to_main(&mut self, tc: TestCase) {
         let mode = draw_mode(&tc);
-        self.say_to_main(mode);
+        let who = tc.draw(gs::sampled_from(vec![
+            Writer::Person,
+            Writer::Person,
+            Writer::Heiko,
+        ]));
+        let text = self.words();
+        self.write_to_main(mode, who, &text);
     }
 
     #[rule(weight = 4)]
@@ -656,21 +669,17 @@ fn every_run_works_on_one_issue_nightly(tc: TestCase) {
 }
 
 /// The whole of it once, by hand, with a plugin that keeps to the
-/// contract: the main chat gets its issue at the person's first message
-/// and keeps it at the next; a new run gets a new issue, or the one it
-/// names; a fork works on the main chat's; and each names the same issue
-/// after a restart, when no plugin hears of them again.
+/// contract: the main chat gets no issue at its messages; a new run gets
+/// a new issue, or the one it names; a fork of the main chat a new one;
+/// and each names the same issue after a restart, when no plugin hears
+/// of them again.
 #[test]
 fn runs_name_their_issues_across_a_restart() {
     let mut hosts = Hosts::new();
     hosts.check();
     hosts.say_to_main(Mode::Kept);
-    assert_eq!(hosts.main.issue.as_deref(), Some("is-1"));
     hosts.say_to_main(Mode::Kept);
-    assert_eq!(
-        (hosts.main.issue.as_deref(), hosts.main.heard),
-        (Some("is-1"), 1)
-    );
+    assert_eq!((hosts.main.issue.clone(), book().started.len()), (None, 0));
     hosts.start_run(Mode::Kept, None);
     hosts.start_run(Mode::Kept, Some("is-1".into()));
     hosts.start_run(Mode::Kept, Some("is-elsewhere".into()));
@@ -681,45 +690,65 @@ fn runs_name_their_issues_across_a_restart() {
     let some = |id: &str| Some(id.to_owned());
     assert_eq!(
         issues(&hosts),
-        [some("is-2"), some("is-1"), some("is-elsewhere"), some("is-1")]
+        [some("is-1"), some("is-1"), some("is-elsewhere"), some("is-2")]
     );
     hosts.check();
     hosts.restart();
     hosts.check();
     hosts.say_to_main(Mode::Kept);
     hosts.fork_main(Mode::Kept);
-    assert_eq!(hosts.chats.last().unwrap().issue, some("is-1"));
+    assert_eq!(hosts.chats.last().unwrap().issue, some("is-3"));
     hosts.check();
-    assert_eq!(book().started.len(), 6);
+    assert_eq!(book().started.len(), 5);
 }
 
-/// A fork works on its parent's issue even when the plugin answers
-/// another, and a run the plugin answers another issue for than the one
-/// it named works on the plugin's: the plugin keeps the issues.
+/// The case the person found: their first message in the project's main
+/// chat made it an issue, titled with the message. The main chat is a
+/// conversation: no plugin hears of it, and it has no issue, now, in
+/// history, at heiko's own message, or after a restart.
 #[test]
-fn a_fork_keeps_its_parents_issue_whatever_the_plugin_answers() {
+fn the_first_message_in_the_main_chat_makes_no_issue() {
+    let mut hosts = Hosts::new();
+    hosts.write_to_main(
+        Mode::Kept,
+        Writer::Person,
+        "Hey, I want you to do an audit of the last 24h of changes.",
+    );
+    assert!(book().started.is_empty(), "{:?}", book().started);
+    hosts.check();
+    hosts.write_to_main(Mode::Kept, Writer::Heiko, "The landing finished.");
+    hosts.check();
+    hosts.restart();
+    hosts.write_to_main(Mode::Kept, Writer::Person, "And the day before?");
+    hosts.check();
+    assert!(book().started.is_empty());
+}
+
+/// A fork of the main chat, which has no issue to give it, works on the
+/// plugin's answer: a new issue, or none from a plugin that keeps none.
+/// A run the plugin answers another issue for than the one it named
+/// works on the plugin's: the plugin keeps the issues.
+#[test]
+fn a_fork_of_the_main_chat_works_on_the_plugins_answer() {
     let mut hosts = Hosts::new();
     hosts.say_to_main(Mode::Kept);
     hosts.fork_main(Mode::Other);
     assert_eq!(hosts.chats[0].issue.as_deref(), Some("is-1"));
     hosts.fork_main(Mode::Nothing);
-    assert_eq!(hosts.chats[1].issue.as_deref(), Some("is-1"));
+    assert_eq!(hosts.chats[1].issue, None);
     hosts.start_run(Mode::Other, Some("is-1".into()));
-    assert_eq!(hosts.chats[2].issue.as_deref(), Some("is-3"));
+    assert_eq!(hosts.chats[2].issue.as_deref(), Some("is-2"));
     hosts.check();
     hosts.restart();
     hosts.check();
 }
 
 /// With no plugin that keeps issues, a run works on the issue it was
-/// started on, or on none; a main chat with none is asked for again
-/// once heiko starts again, not at each message.
+/// started on, or on none.
 #[test]
 fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     let mut hosts = Hosts::new();
     hosts.say_to_main(Mode::Nothing);
-    hosts.say_to_main(Mode::Kept);
-    assert_eq!((hosts.main.issue.clone(), hosts.main.heard), (None, 1));
     hosts.start_run(Mode::Nothing, None);
     hosts.start_run(Mode::Nothing, Some("is-7a20".into()));
     hosts.fork_main(Mode::Nothing);
@@ -730,10 +759,7 @@ fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     hosts.restart();
     hosts.check();
     hosts.say_to_main(Mode::Kept);
-    assert_eq!(
-        (hosts.main.issue.as_deref(), hosts.main.heard),
-        (Some("is-1"), 2)
-    );
+    assert_eq!(hosts.main.issue, None);
     hosts.check();
 }
 
@@ -774,11 +800,10 @@ fn a_landing_tells_the_plugins_once() {
     );
 }
 
-/// A sub-agent works on its caller's issue, and no plugin hears it
-/// start: the main chat spawns one in the turn that gave it its issue,
-/// and the sub-agent names that issue, now and after a restart.
+/// A sub-agent is the main chat's, which works on no issue: it works on
+/// none either, and no plugin hears it start, now and after a restart.
 #[test]
-fn a_sub_agent_works_on_its_callers_issue() {
+fn a_sub_agent_of_the_main_chat_works_on_no_issue() {
     *book() = Book::default();
     let disk = Disk::new();
     let main_llm = ScriptedModel::new()
@@ -824,19 +849,10 @@ fn a_sub_agent_works_on_its_callers_issue() {
             stored(&child),
         ]
     };
-    assert_eq!(issues(&host), [(); 4].map(|()| Some("is-1".to_owned())));
-    let heard: Vec<RunId> = book()
-        .started
-        .iter()
-        .map(|heard| heard.started.run.clone())
-        .collect();
-    assert_eq!(
-        heard,
-        std::slice::from_ref(&main),
-        "the plugin hears the main chat only"
-    );
+    assert_eq!(issues(&host), [None, None, None, None]);
+    assert!(book().started.is_empty(), "the plugin hears neither");
     drop(events);
     drop(host);
     let (host, _events) = disk.start(agent());
-    assert_eq!(issues(&host), [(); 4].map(|()| Some("is-1".to_owned())));
+    assert_eq!(issues(&host), [None, None, None, None]);
 }
