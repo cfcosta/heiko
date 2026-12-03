@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>heiko, the memory of a project</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./heiko.css">
+</head>
+<body>
+<div class="app">
+<svg class="sprite" aria-hidden="true">
+<symbol id="i-working" viewBox="0 0 14 14"><rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor"/></symbol>
+<symbol id="i-done" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.2 7.2l1.9 1.9 3.7-4" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-stopped" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6" fill="none" stroke-width="1.6" stroke-linecap="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.2 9.2l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<symbol id="i-plus" viewBox="0 0 14 14"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<symbol id="i-branch" viewBox="0 0 14 14"><circle cx="4" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.2" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+<symbol id="i-file" viewBox="0 0 14 14"><path d="M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+<symbol id="i-folder" viewBox="0 0 14 14"><path d="M1.8 3.4h3.6l1.2 1.5h5.6v6.7H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 14 14"><path d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+<symbol id="i-term" viewBox="0 0 14 14"><path d="M2.5 4l3 3-3 3M7.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-spark" viewBox="0 0 14 14"><path d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-note" viewBox="0 0 14 14"><path d="M3.8 1.8h6.4v10.4L7 9.8l-3.2 2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+<symbol id="i-up" viewBox="0 0 14 14"><path d="M3.5 8.5L7 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chev" viewBox="0 0 14 14"><path d="M3.5 5.5l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-ask" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3" fill="none" stroke-width="1.5" stroke-linecap="round"/><circle class="ckf" cx="7" cy="10.6" r="0.9"/></symbol>
+<symbol id="i-land" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-goal" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5" y="5" width="4" height="4" rx="1" fill="currentColor"/></symbol>
+<symbol id="i-list" viewBox="0 0 14 14"><path d="M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="i-shield" viewBox="0 0 14 14"><path d="M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+<symbol id="i-plug" viewBox="0 0 14 14"><path d="M5 1.8v2.8M9 1.8v2.8M3.6 4.6h6.8v2.2a3.4 3.4 0 0 1-6.8 0zM7 10.2v2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<aside class="side">
+<a href="#" class="brand" aria-label="heiko, home"><span class="mark" aria-hidden="true"><i></i><i></i></span>heiko</a>
+<div class="ws">
+<span class="sq cur" aria-hidden="true">H</span>
+<span class="ws-name">heiko-agent</span>
+<span class="ws-rest">
+<button type="button" class="sq dim" aria-label="docbert">D</button>
+<button type="button" class="sq dim" aria-label="homelab">Ho</button>
+<button type="button" class="sq dim" aria-label="Add a repository"><svg class="ic" style="width: 10px; height: 10px"><use href="#i-plus"/></svg></button>
+</span>
+</div>
+<button type="button" class="row"><svg class="ic"><use href="#i-plus"/></svg>New run<span class="meta"><kbd>ctrl n</kbd></span></button>
+<button type="button" class="row"><svg class="ic"><use href="#i-search"/></svg>Search<span class="meta"><kbd>ctrl k</kbd></span></button>
+
+<a href="#" class="row">Inbox<span class="badge hot">8</span></a>
+
+<h2 class="sec">Runs</h2>
+<a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg>retry-after</a>
+<div class="tree">
+<a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/></svg>rotation-jitter</a>
+<a href="#" class="row"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</a>
+<a href="#" class="row"><svg class="ic st-ask" role="img" aria-label="Asks you"><use href="#i-ask"/></svg>plugin-docs</a>
+<a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/></svg>mutants-triage</a>
+<a href="#" class="row"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"/></svg>lane-audit</a>
+</div>
+<a href="#" class="row"><span class="meta" style="margin-left: 0">1 older run</span></a>
+
+<h2 class="sec">Project</h2>
+<a href="#" class="row">Repositories<span class="badge">2</span></a>
+<a href="#" class="row">Issues<span class="badge">3</span></a>
+<a href="#" class="row">Suggestions<span class="badge">2</span></a>
+<a href="#" class="row">Constitution</a>
+<a href="#" class="row on" aria-current="page">Memory<span class="badge">8</span></a>
+<a href="#" class="row">MCP servers</a>
+
+<div class="side-foot">
+<a href="#" class="row">Plugins</a>
+<a href="#" class="row">History</a>
+<a href="#" class="row">Phones</a>
+<a href="#" class="row">Models and accounts</a>
+</div>
+</aside>
+
+<main class="main">
+<header class="bar"><span class="crumb">heiko-agent &nbsp;/&nbsp; <b>Memory</b></span><span class="grow"><button type="button" class="btn">Import</button></span></header>
+<div class="pgc">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px"><label class="sr" for="mem-q">Search notes</label><input id="mem-q" class="search" type="search" name="q" placeholder="Search notes"><span style="display: flex; gap: 2px; margin-left: auto"><button type="button" class="tabx on" aria-pressed="true">All<span class="badge">8</span></button><button type="button" class="tabx" aria-pressed="false">Facts<span class="badge">3</span></button><button type="button" class="tabx" aria-pressed="false">Conventions<span class="badge">1</span></button><button type="button" class="tabx" aria-pressed="false">Decisions<span class="badge">2</span></button><button type="button" class="tabx" aria-pressed="false">Gotchas<span class="badge">2</span></button></span></div>
+<a href="#" class="note"><b>429 vs 503 in the Responses API</b><span class="pill">fact</span><span class="num">1 link</span><span class="num">2 days ago</span><p>429 means we sent too much; 503 means they are overloaded.</p></a>
+<a href="#" class="note"><b>Spread reconnects with jitter</b><span class="pill">decision</span><span class="num">2 links</span><span class="num">2 days ago</span><p>Connections opened together expire together unless the deadline moves.</p></a>
+<a href="#" class="note"><b>16 in flight per connection</b><span class="pill">fact</span><span class="num">1 link</span><span class="num">3 days ago</span><p>The pool enforces the limit per socket, not per client.</p></a>
+<a href="#" class="note"><b>Retry policy honors server hints</b><span class="pill">decision</span><span class="num">2 links</span><span class="num">4 days ago</span><p>When the server sends retry-after, it wins over our backoff, capped at max_delay.</p></a>
+<a href="#" class="note"><b>Rewrites force one full resend</b><span class="pill">gotcha</span><span class="num">1 link</span><span class="num">5 days ago</span><p>Any edit to the transcript breaks the delta chain once.</p></a>
+<a href="#" class="note"><b>Rotation must drain lanes first</b><span class="pill">gotcha</span><span class="num">5 links</span><span class="num">7 days ago</span><p>A connection that is past its deadline can still carry lanes with a response in flight.</p></a>
+<a href="#" class="note"><b>Continuation ids are call_id|item_id</b><span class="pill">fact</span><span class="num">2 links</span><span class="num">9 days ago</span><p>The Responses API needs both halves to resume a tool call.</p></a>
+<a href="#" class="note"><b>Tests use the fake OpenAI server</b><span class="pill">convention</span><span class="num"></span><span class="num">11 days ago</span><p>heiko-testing runs a fake Responses server over WebSocket.</p></a>
+</div>
+</main>
+</div>
+</body>
+</html>
