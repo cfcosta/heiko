@@ -16,7 +16,7 @@ use gpui::{
 use crate::{
     components::*,
     select::{Selectable, selectable, selectable_with},
-    theme::{MONO, SANS, Theme, weight},
+    theme::{SANS, Theme, weight},
 };
 
 /// Prose in `color`, with the two marks models use most: `code` in the
@@ -131,7 +131,11 @@ fn styled_spans(
         };
         let start = text.len();
         text.push_str(&body);
-        let mut face = font(if span.code { MONO } else { SANS });
+        let mut face = if span.code {
+            crate::theme::mono_font()
+        } else {
+            font(SANS)
+        };
         if span.bold {
             face.weight = weight::STRONG;
         }
@@ -226,8 +230,10 @@ fn marked_runs(
                     t.text,
                     None,
                 ),
-                Mark::Code if chips => (font(MONO), t.roles.code, None),
-                Mark::Code => (font(MONO), color, None),
+                Mark::Code if chips => {
+                    (crate::theme::mono_font(), t.roles.code, None)
+                }
+                Mark::Code => (crate::theme::mono_font(), color, None),
             };
             TextRun {
                 len: span.len(),

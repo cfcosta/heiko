@@ -6,6 +6,7 @@ mod design;
 mod diff;
 mod format;
 mod markdown;
+mod pieces;
 mod select;
 mod syntax;
 mod terminal_view;

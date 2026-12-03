@@ -48,7 +48,6 @@ use gpui::{
     prelude::*,
     px,
     relative,
-    rems,
     size,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -1170,7 +1169,7 @@ impl Render for TextInput {
         div()
             .flex()
             .flex_1()
-            .min_w(rems(0.))
+            .min_w(crate::theme::size::NONE)
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)

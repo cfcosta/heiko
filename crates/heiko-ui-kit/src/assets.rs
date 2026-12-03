@@ -7,6 +7,24 @@ use anyhow::Result;
 use gpui::{App, AssetSource, SharedString};
 pub use heiko_ui_data::assets::Icon;
 
+/// An icon as the boards of ADR 0075 draw it: a path on a 14 px box
+/// with its stroke width there (1.3 unless given), scaled to the 24 px
+/// box every icon is served in.
+macro_rules! board {
+    ($path:literal) => {
+        board!($path, 1.3)
+    };
+    ($path:literal, $stroke:literal) => {
+        concat!(
+            r#"<g transform="scale(1.7142857)" stroke-width=""#,
+            $stroke,
+            r#""><path d=""#,
+            $path,
+            r#""/></g>"#
+        )
+    };
+}
+
 fn icon_body(icon: Icon) -> &'static str {
     match icon {
         Icon::Check => r#"<path d="M5 12l5 5L20 7"/>"#,
@@ -18,7 +36,9 @@ fn icon_body(icon: Icon) -> &'static str {
             r#"<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/>"#
         }
         Icon::Plug => {
-            r#"<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 01-12 0zM12 18v4"/>"#
+            board!(
+                "M5 1.8v2.8M9 1.8v2.8M3.6 4.6h6.8v2.2a3.4 3.4 0 0 1-6.8 0zM7 10.2v2"
+            )
         }
         Icon::Chevron => r#"<path d="M9 6l6 6-6 6"/>"#,
         Icon::Back => r#"<path d="M15 6l-6 6 6 6"/>"#,
@@ -26,7 +46,7 @@ fn icon_body(icon: Icon) -> &'static str {
             r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/>"#
         }
         Icon::Send => r#"<path d="M12 19V5M5 12l7-7 7 7"/>"#,
-        Icon::Plus => r#"<path d="M12 5v14M5 12h14"/>"#,
+        Icon::Plus => board!("M7 2.5v9M2.5 7h9", 1.5),
         Icon::Stop => {
             r#"<rect x="6" y="6" width="12" height="12" rx="2" fill="black"/>"#
         }
@@ -35,12 +55,12 @@ fn icon_body(icon: Icon) -> &'static str {
         }
         Icon::SubAgent => r#"<path d="M6 3v12a3 3 0 003 3h9M15 15l3 3-3 3"/>"#,
         Icon::Search => {
-            r#"<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>"#
+            r#"<g transform="scale(1.7142857)" stroke-width="1.5"><circle cx="6" cy="6" r="4.25"/><path d="M9.2 9.2l3 3"/></g>"#
         }
         Icon::Settings => {
             r#"<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>"#
         }
-        Icon::Runs => r#"<path d="M4 6h16M4 12h16M4 18h10"/>"#,
+        Icon::Runs => board!("M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5", 1.4),
         Icon::Memory => {
             r#"<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8 7l8 1M7 8l2 8M16 10l-4 6"/>"#
         }
@@ -63,20 +83,20 @@ fn icon_body(icon: Icon) -> &'static str {
             r#"<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>"#
         }
         Icon::Chat => r#"<path d="M4 5h16v11H9l-5 4z"/>"#,
-        Icon::Folder => {
-            r#"<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>"#
-        }
+        Icon::Folder => board!("M1.8 3.4h3.6l1.2 1.5h5.6v6.7H1.8z"),
         Icon::Copy => {
             r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/>"#
         }
         Icon::Arrow => r#"<path d="M5 12h14M13 6l6 6-6 6"/>"#,
-        Icon::Down => r#"<path d="M6 9l6 6 6-6"/>"#,
+        Icon::Down => board!("M3.5 5.5l3.5 3.5 3.5-3.5", 1.4),
         Icon::Close => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
         Icon::Target => {
             r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>"#
         }
         Icon::Pause => r#"<path d="M9 5v14M15 5v14"/>"#,
-        Icon::Pencil => r#"<path d="M4 20h4L19 9l-4-4L4 16z"/>"#,
+        Icon::Pencil => {
+            board!("M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2")
+        }
         Icon::Camera => {
             r#"<path d="M14.5 4h-5L7 7H4a2 2 0 00-2 2v9a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2h-3z"/><circle cx="12" cy="13" r="3"/>"#
         }
@@ -101,19 +121,17 @@ fn icon_body(icon: Icon) -> &'static str {
         Icon::Interrupted => {
             r#"<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>"#
         }
-        Icon::Terminal => r#"<path d="M4 17l6-6-6-6M12 19h8"/>"#,
+        Icon::Terminal => board!("M2.5 4l3 3-3 3M7.5 10.5h4", 1.4),
         Icon::Skill => {
             r#"<path d="M4 5a2 2 0 012-2h9l5 5v11a2 2 0 01-2 2H6a2 2 0 01-2-2z"/><path d="M14 3v5h5M8 13h8M8 17h5"/>"#
         }
-        Icon::File => {
-            r#"<path d="M5 5a2 2 0 012-2h7l5 5v11a2 2 0 01-2 2H7a2 2 0 01-2-2z"/><path d="M14 3v5h5"/>"#
-        }
+        Icon::File => board!("M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5"),
         Icon::Braces => {
             r#"<path d="M8 4H7a2 2 0 00-2 2v4a2 2 0 01-2 2 2 2 0 012 2v4a2 2 0 002 2h1M16 4h1a2 2 0 012 2v4a2 2 0 002 2 2 2 0 00-2 2v4a2 2 0 01-2 2h-1"/>"#
         }
-        Icon::Text => r#"<path d="M4 6h16M4 12h16M4 18h10"/>"#,
+        Icon::Text => board!("M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5", 1.4),
         Icon::Branch => {
-            r#"<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 3v12.5M18 8.5a9 9 0 01-9 9"/>"#
+            r#"<g transform="scale(1.7142857)" stroke-width="1.3"><circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="11" r="1.6"/><circle cx="10.2" cy="5" r="1.6"/><path d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6"/></g>"#
         }
         Icon::Draft => {
             r#"<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v13M18 5v1M18 11v1.5"/>"#
@@ -133,6 +151,21 @@ fn icon_body(icon: Icon) -> &'static str {
         Icon::Image => {
             r#"<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>"#
         }
+        Icon::Note => board!("M3.8 1.8h6.4v10.4L7 9.8l-3.2 2.4z"),
+        Icon::Spark => {
+            board!(
+                "M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2"
+            )
+        }
+        Icon::Up => board!("M3.5 8.5L7 5l3.5 3.5", 1.4),
+        Icon::Goal => {
+            r#"<g transform="scale(1.7142857)" stroke-width="1.3"><rect x="1.5" y="1.5" width="11" height="11" rx="3"/><rect x="5" y="5" width="4" height="4" rx="1" fill="black" stroke="none"/></g>"#
+        }
+        Icon::Shield => {
+            board!(
+                "M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z"
+            )
+        }
     }
 }
 
@@ -143,29 +176,50 @@ fn icon_svg(icon: Icon) -> String {
     )
 }
 
-/// What a run, a check or a limit is in, as the small mark beside its
-/// name says it. Each is a 14×14 shape; GPUI paints it in the element's
-/// text color, and [`crate::components::mark`] gives each its color.
+/// What a run, a check, a rule or a server is in, as the icon beside
+/// its name says it (ADR 0075). Each is a rounded square on a 14 px
+/// box. GPUI paints it in the element's text color;
+/// [`crate::components::mark`] gives each its color. What is drawn on a
+/// filled square is cut out of it, so the ground behind shows through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// At work: a dot in a faint ring.
+    /// At work: an outline, its left half filled.
     Working,
-    /// Asks the person: a diamond.
+    /// Asks the person: a question mark.
     Asks,
-    /// Failing: a cross.
+    /// Stopped or failed: a cross.
     Failing,
-    /// Met its goal: a tick.
+    /// Met its goal: a check, in the running color.
     Met,
-    /// Stopped at a limit: a square.
+    /// Stopped at a limit: a cross.
     Limit,
-    /// Stopped at a cap the person set: a square, in amber.
+    /// Paused at a cap the person set: two bars.
     Cap,
-    /// Idle: a hollow ring.
+    /// Done, or idle: a check, quiet.
     Idle,
+    /// Ready to land: an arrow down onto a line.
+    ReadyToLand,
+    /// A call a rule flagged: a flag.
+    Flagged,
+    /// Held for the person: two bars.
+    Held,
+    /// Has a goal: an outline around a small square.
+    Goal,
+}
+
+/// A filled rounded square with `cut` taken out of it.
+macro_rules! cut_out {
+    ($cut:literal) => {
+        concat!(
+            r#"<defs><mask id="cut"><rect width="14" height="14" fill="white"/><g fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">"#,
+            $cut,
+            r#"</g></mask></defs><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="black" mask="url(#cut)"/>"#
+        )
+    };
 }
 
 impl State {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::Working,
         Self::Asks,
         Self::Failing,
@@ -173,37 +227,62 @@ impl State {
         Self::Limit,
         Self::Cap,
         Self::Idle,
+        Self::ReadyToLand,
+        Self::Flagged,
+        Self::Held,
+        Self::Goal,
     ];
 
     pub fn path(self) -> &'static str {
         match self {
             Self::Working => "marks/working.svg",
             Self::Asks => "marks/asks.svg",
-            Self::Failing => "marks/failing.svg",
-            Self::Met => "marks/met.svg",
-            Self::Limit => "marks/limit.svg",
-            Self::Cap => "marks/cap.svg",
-            Self::Idle => "marks/idle.svg",
+            Self::Failing | Self::Limit => "marks/stopped.svg",
+            Self::Met | Self::Idle => "marks/done.svg",
+            Self::ReadyToLand => "marks/land.svg",
+            Self::Flagged => "marks/flagged.svg",
+            Self::Cap | Self::Held => "marks/held.svg",
+            Self::Goal => "marks/goal.svg",
         }
     }
 
     fn body(self) -> &'static str {
         match self {
             Self::Working => {
-                r#"<circle cx="7" cy="7" r="6" fill="none" stroke="black" stroke-opacity=".4"/><circle cx="7" cy="7" r="3.2" fill="black"/>"#
+                r#"<rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="black" stroke-width="1.5"/><rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="black"/>"#
             }
-            Self::Asks => r#"<path d="M7 1 13 7 7 13 1 7z" fill="black"/>"#,
-            Self::Failing => {
-                r#"<path d="M3 3 11 11M11 3 3 11" fill="none" stroke="black" stroke-width="2.2" stroke-linecap="round"/>"#
+            Self::Asks => {
+                cut_out!(
+                    r#"<path d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3" stroke-width="1.5"/><circle cx="7" cy="10.6" r="0.9" fill="black" stroke="none"/>"#
+                )
             }
-            Self::Met => {
-                r#"<path d="M2.5 7.5 5.8 10.6 11.5 3.6" fill="none" stroke="black" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
+            Self::Failing | Self::Limit => {
+                cut_out!(
+                    r#"<path d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6" stroke-width="1.6"/>"#
+                )
             }
-            Self::Limit | Self::Cap => {
-                r#"<rect x="2.5" y="2.5" width="9" height="9" fill="black"/>"#
+            Self::Met | Self::Idle => {
+                cut_out!(
+                    r#"<path d="M4.2 7.2l1.9 1.9 3.7-4" stroke-width="1.6"/>"#
+                )
             }
-            Self::Idle => {
-                r#"<circle cx="7" cy="7" r="3" fill="none" stroke="black" stroke-width="1.5"/>"#
+            Self::ReadyToLand => {
+                cut_out!(
+                    r#"<path d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6" stroke-width="1.5"/>"#
+                )
+            }
+            Self::Flagged => {
+                cut_out!(
+                    r#"<path d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" stroke-width="1.4"/>"#
+                )
+            }
+            Self::Cap | Self::Held => {
+                cut_out!(
+                    r#"<path d="M5.3 4.6v4.8M8.7 4.6v4.8" stroke-width="1.7"/>"#
+                )
+            }
+            Self::Goal => {
+                r#"<rect x="1.5" y="1.5" width="11" height="11" rx="3" fill="none" stroke="black" stroke-width="1.3"/><rect x="5" y="5" width="4" height="4" rx="1" fill="black"/>"#
             }
         }
     }

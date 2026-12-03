@@ -5,7 +5,9 @@ use std::path::Path;
 #[test]
 fn only_the_design_files_hold_design_values() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let found = heiko_ui_kit::design::check(
+    // The pieces and every other file take their values from the
+    // theme; `components.rs` still scales the brand by a caller's size.
+    let found = heiko_ui_kit::design::check_strict(
         &src,
         &["theme.rs", "components.rs", "design.rs", "terminal.rs"],
     );

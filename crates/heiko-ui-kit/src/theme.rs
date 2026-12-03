@@ -36,6 +36,15 @@ pub use heiko_ui_data::theme::{Accent, Tone, ToolKind};
 
 pub const SANS: &str = "Instrument Sans";
 pub const MONO: &str = "JetBrains Mono";
+
+/// The code face, as a run of text takes it: with no ligatures, so `->`
+/// and `::` stay the characters a tool wrote.
+pub fn mono_font() -> gpui::Font {
+    gpui::Font {
+        features: gpui::FontFeatures::disable_ligatures(),
+        ..gpui::font(MONO)
+    }
+}
 /// The reading face of notes.
 pub const SERIF: &str = "Newsreader 16pt 16pt";
 /// The display face: section titles, a page's title, big figures and the
@@ -110,6 +119,18 @@ pub struct Theme {
     /// Behind and around the body of a blocked call.
     pub danger_surface: Hsla,
     pub danger_edge: Hsla,
+    /// Behind what a search matched, inside its line.
+    pub match_wash: Hsla,
+    /// Behind an added line of a diff.
+    pub added_wash: Hsla,
+    /// Behind a removed line of a diff.
+    pub removed_wash: Hsla,
+    /// Around a key hint that sits on the primary action.
+    pub key_on_primary: Hsla,
+    /// The primary action's fill under the pointer.
+    pub primary_hover: Hsla,
+    /// The soft shadow under a menu.
+    pub shadow: Hsla,
     /// The colors a repository's mark can take.
     pub marks: [Hsla; 6],
     /// A command's terminal, drawn inside its card.
@@ -455,6 +476,12 @@ impl Theme {
             info_panel: c(rgb(0x141823)),
             danger_surface: c(rgba(0xff6f9f12)),
             danger_edge: c(rgba(0xff6f9f5c)),
+            match_wash: c(rgba(0x86d5e633)),
+            added_wash: c(rgba(0x63d6971c)),
+            removed_wash: c(rgba(0xff6f9f1a)),
+            key_on_primary: c(rgba(0xffffff47)),
+            primary_hover: c(rgb(0x7b6cf2)),
+            shadow: c(rgba(0x0000008c)),
             marks: [
                 c(rgb(0x7b6cf2)),
                 c(rgb(0x3f8fa0)),
@@ -619,6 +646,64 @@ impl Type {
         .monospace()
         .leading(1.);
 
+    /// What everything on a desktop is set in unless it says otherwise
+    /// (`.app`): 13 px on a line of one and a half.
+    pub const BASE: Self = Self::new(13.).leading(1.5);
+    /// The same on a phone (`.ph`): 14 px.
+    pub const BASE_PHONE: Self = Self::new(14.).leading(1.5);
+    /// A tool's name, and a word of the composer's sentence.
+    pub const TOOL: Self = Self::new(12.5)
+        .weight(FontWeight::MEDIUM)
+        .monospace()
+        .leading(1.4);
+    /// A path or a command beside a tool's name.
+    pub const PATH: Self = Self::new(12.5).monospace().leading(1.4);
+    /// An id in its name tag.
+    pub const NAME: Self = Self::new(12.5)
+        .weight(FontWeight::MEDIUM)
+        .monospace()
+        .leading(1.);
+    /// A count in a badge, and a key in a key hint.
+    pub const COUNT: Self = Self::new(11.)
+        .weight(FontWeight::MEDIUM)
+        .monospace()
+        .leading(1.);
+    /// A number that is data: an id, a count of lines, a time.
+    pub const NUM: Self = Self::new(12.).monospace();
+    /// The sign on an icon button.
+    pub const GLYPH: Self = Self::new(13.)
+        .weight(FontWeight::MEDIUM)
+        .monospace()
+        .leading(1.);
+    /// A row of the sidebar, a button, a tab, a crumb.
+    pub const CONTROL: Self = Self::new(13.).weight(FontWeight::MEDIUM);
+    /// A pill, a small button, a section's label, a table's heading.
+    pub const LABEL: Self = Self::new(12.).weight(FontWeight::MEDIUM);
+    /// A row's own line: an issue's title on a card, a rule, a note.
+    pub const ENTRY: Self = Self::new(14.5);
+    /// What the person wrote, in the chat.
+    pub const MESSAGE: Self = Self::new(15.5).leading(1.5);
+    /// An issue's description under its title.
+    pub const DESCRIPTION: Self = Self::new(15.5).leading(1.6);
+    /// What a run asks the person.
+    pub const QUESTION: Self = Self::new(16.5).leading(1.5);
+    /// The composer's text.
+    pub const COMPOSER: Self = Self::new(16.);
+    /// The new-run composer's text.
+    pub const COMPOSER_LARGE: Self = Self::new(20.).leading(1.4);
+    /// heiko's name beside its mark.
+    pub const BRAND: Self = Self::new(15.).weight(FontWeight::SEMIBOLD);
+    /// A project's letter in its square.
+    pub const SQUARE: Self = Self::new(11.).weight(FontWeight::SEMIBOLD);
+    /// The person's letter in an avatar or a maker mark.
+    pub const INITIAL: Self = Self::new(10.).weight(FontWeight::SEMIBOLD);
+    /// A label of the phone's bottom bar.
+    pub const NAV: Self = Self::new(11.).weight(FontWeight::MEDIUM);
+    /// A page's title on a phone.
+    pub const PHONE_TITLE: Self = Self::new(21.);
+    /// A phone's top bar: the project, the open thing.
+    pub const PHONE_BAR: Self = Self::new(15.);
+
     /// This style at another size: for text that scales with what holds
     /// it, as the wordmark does.
     pub const fn sized(mut self, size: f32) -> Self {
@@ -653,6 +738,8 @@ impl Type {
 pub mod weight {
     use gpui::FontWeight;
 
+    /// Text that sits inside something heavier and should not be.
+    pub const REGULAR: FontWeight = FontWeight::NORMAL;
     /// Names and labels that should stand out a little: the current
     /// crumb, a row's title.
     pub const EMPHASIS: FontWeight = FontWeight::MEDIUM;
@@ -691,6 +778,14 @@ pub mod radius {
     pub const DEVICE: Rems = rems(1.5);
     /// The selected row of the sidebar: 6 px.
     pub const SELECTED: Rems = rems(0.375);
+    /// The bars of the brand mark: 1 px.
+    pub const BRAND_BAR: Rems = rems(0.0625);
+    /// The attention dot: 2.5 px.
+    pub const DOT: Rems = rems(0.15625);
+    /// A key hint: 4 px.
+    pub const KEY: Rems = rems(0.25);
+    /// A segmented control and a search field: 8 px.
+    pub const SEGMENTED: Rems = rems(0.5);
     /// Fully round, for dots and rings.
     pub const FULL: Rems = rems(624.9375);
 }
@@ -722,6 +817,189 @@ pub mod control {
     pub const LARGE: Rems = rems(2.75);
 }
 
+/// The fixed sizes of the pieces, as the boards of ADR 0075 draw them
+/// (`docs/design/0075/heiko.css`). Each is the px value there, in rems.
+pub mod size {
+    use gpui::{Rems, rems};
+
+    const fn of(px: f32) -> Rems {
+        rems(px / 16.)
+    }
+
+    /// Nothing: a child that may shrink to no width.
+    pub const NONE: Rems = of(0.);
+    /// A border, a rule, the feed's line.
+    pub const LINE: Rems = of(1.);
+    /// The sidebar's width.
+    pub const SIDEBAR: Rems = of(244.);
+    /// The project switcher's menu.
+    pub const MENU: Rems = of(264.);
+    /// The brand's row and the switcher's row.
+    pub const BRAND_ROW: Rems = of(30.);
+    /// The brand's mark.
+    pub const BRAND_MARK: Rems = of(22.);
+    pub const BRAND_BAR_W: Rems = of(10.);
+    pub const BRAND_BAR_H: Rems = of(2.5);
+    /// A project's square.
+    pub const SQUARE: Rems = of(20.);
+    /// A small rounded square holding a step's number.
+    pub const STEP: Rems = of(24.);
+    /// The square of a call made inside a step.
+    pub const SUB_STEP: Rems = of(18.);
+    /// The person's avatar.
+    pub const AVATAR: Rems = of(20.);
+    /// Its push down, so it sits on a message's first line.
+    pub const AVATAR_DROP: Rems = of(11.);
+    /// Who made an issue.
+    pub const MAKER: Rems = of(18.);
+    /// The dot of something that waits.
+    pub const DOT: Rems = of(8.);
+    /// An icon button, and one on a phone.
+    pub const ICON_BUTTON: Rems = of(26.);
+    pub const ICON_BUTTON_TOUCH: Rems = of(40.);
+    /// A sidebar row, and one in a menu.
+    pub const ROW: Rems = of(28.);
+    pub const MENU_ROW: Rems = of(32.);
+    /// Buttons: small, base, medium, and a phone's answer.
+    pub const BUTTON_SMALL: Rems = of(24.);
+    pub const BUTTON: Rems = of(28.);
+    pub const BUTTON_MEDIUM: Rems = of(30.);
+    pub const BUTTON_TOUCH: Rems = of(44.);
+    /// A badge.
+    pub const BADGE: Rems = of(18.);
+    pub const BADGE_MIN: Rems = of(20.);
+    /// A pill, one in a table, and one on an issue's card.
+    pub const PILL: Rems = of(24.);
+    pub const PILL_TABLE: Rems = of(22.);
+    pub const PILL_SMALL: Rems = of(20.);
+    /// A tab, and one on a phone.
+    pub const TAB: Rems = of(26.);
+    pub const TAB_TOUCH: Rems = of(32.);
+    /// One choice of a segmented control.
+    pub const SEGMENT: Rems = of(28.);
+    pub const SEGMENT_MIN: Rems = of(34.);
+    /// The content panel's top bar.
+    pub const TOP_BAR: Rems = of(44.);
+    /// The chat's column, and a page's.
+    pub const THREAD: Rems = of(720.);
+    pub const PAGE: Rems = of(1000.);
+    /// An issue's description: about 64 characters.
+    pub const DESCRIPTION: Rems = of(656.);
+    /// The inbox's list, at its narrowest and widest.
+    pub const LIST: Rems = of(340.);
+    pub const LIST_MAX: Rems = of(380.);
+    /// The properties panel, at its narrowest and widest.
+    pub const PROPS: Rems = of(280.);
+    pub const PROPS_MAX: Rems = of(320.);
+    /// A property's name column and its row.
+    pub const PROP_NAME: Rems = of(92.);
+    pub const PROP_ROW: Rems = of(32.);
+    /// A repository's row.
+    pub const REPO_ROW: Rems = of(30.);
+    /// A feed row, its icon's box, and what hangs under it.
+    pub const FEED_ROW: Rems = of(30.);
+    pub const FEED_ICON: Rems = of(20.);
+    pub const FEED_INDENT: Rems = of(32.);
+    pub const FEED_INDENT_PHONE: Rems = of(30.);
+    /// Where the feed's line runs, and how far from its ends.
+    pub const FEED_LINE: Rems = of(9.5);
+    pub const FEED_LINE_INSET: Rems = of(8.);
+    /// A file's head in a card.
+    pub const FILE_HEAD: Rems = of(30.);
+    /// A line of code in a card, and its number's or sign's column.
+    pub const CODE_LINE: Rems = of(24.);
+    pub const MATCH_GUTTER: Rems = of(46.);
+    pub const DIFF_GUTTER: Rems = of(30.);
+    /// A line of output.
+    pub const OUTPUT_LINE: Rems = of(22.);
+    /// A card's foot.
+    pub const CARD_FOOT: Rems = of(36.);
+    /// The room a refusal's reason asks for before it wraps.
+    pub const REASON: Rems = of(260.);
+    /// The violation meter.
+    pub const METER: Rems = of(220.);
+    /// An end card's line before its actions wrap under it.
+    pub const END_LINE: Rems = of(220.);
+    /// The first row of an end card for several repositories. The
+    /// boards draw it as tall as its line over its buttons (22 + 10 + 30
+    /// and 16 of padding), with both in its middle.
+    pub const END_HEAD: Rems = of(78.);
+    /// A bar of a measure, and of a calm one.
+    pub const BARS: Rems = of(12.);
+    pub const BARS_CALM: Rems = of(8.);
+    /// A label under a row of bars.
+    pub const BARS_LABEL: Rems = of(16.);
+    /// A change's row, and one repository's of an end card.
+    pub const CHANGE_ROW: Rems = of(44.);
+    /// A table's heading, row and group row.
+    pub const TABLE_HEAD: Rems = of(36.);
+    pub const TABLE_ROW: Rems = of(52.);
+    pub const TABLE_GROUP: Rems = of(40.);
+    /// A rule's row: its name, thresholds and state columns.
+    pub const RULE_NAME: Rems = of(40.);
+    pub const RULE_BARS: Rems = of(240.);
+    pub const RULE_STATE: Rems = of(48.);
+    /// A state with its count.
+    pub const STATE: Rems = of(22.);
+    /// A setting's row.
+    pub const SETTING_ROW: Rems = of(54.);
+    /// The search field.
+    pub const SEARCH: Rems = of(320.);
+    pub const SEARCH_HEIGHT: Rems = of(34.);
+    /// A column of the issues board, and an empty one's box.
+    pub const BOARD_COLUMN: Rems = of(190.);
+    pub const EMPTY_COLUMN: Rems = of(72.);
+    /// The phone's top bar, its touch targets and its bottom bar.
+    pub const PHONE_TOP: Rems = of(52.);
+    pub const TOUCH: Rems = of(44.);
+    pub const PHONE_NAV: Rems = of(64.);
+    /// A switch's track and thumb.
+    pub const SWITCH_W: Rems = of(34.);
+    pub const SWITCH_H: Rems = of(20.);
+    pub const SWITCH_THUMB: Rems = of(14.);
+    /// A checkbox, and one on a phone.
+    pub const CHECKBOX: Rems = of(18.);
+    pub const CHECKBOX_TOUCH: Rems = of(20.);
+    /// A dialog's box.
+    pub const DIALOG: Rems = of(440.);
+    /// A status tile on a phone.
+    pub const TILE: Rems = of(56.);
+    /// Where the line through a column of step squares runs.
+    pub const SPINE: Rems = of(11.5);
+    /// One tick of a strip of kinds.
+    pub const TICK: Rems = of(4.);
+    /// The badge of the phone's bottom bar: down from the top, and right
+    /// of the middle.
+    pub const NAV_BADGE_TOP: Rems = of(8.);
+    pub const NAV_BADGE_LEFT: Rems = of(8.);
+    /// The longest line of a screen's subtitle.
+    pub const SUBTITLE: Rems = of(760.);
+    /// A name's column in a list of names and values.
+    pub const KEY_COLUMN: Rems = of(128.);
+}
+
+/// Shadows. The look has two: the soft one under a menu, and the thin
+/// ring inside a selected item.
+pub mod shadow {
+    use gpui::{BoxShadow, Hsla, px};
+
+    use super::Theme;
+
+    /// Under a menu or a dialog.
+    pub fn menu(t: &Theme) -> Vec<BoxShadow> {
+        vec![BoxShadow::new(px(0.), px(16.), t.shadow).blur_radius(px(40.))]
+    }
+
+    /// A 1 px ring in `color` inside an element's edge, taking no room.
+    pub fn ring(color: Hsla) -> Vec<BoxShadow> {
+        vec![
+            BoxShadow::new(px(0.), px(0.), color)
+                .spread_radius(px(1.))
+                .inset(),
+        ]
+    }
+}
+
 /// Setting design values on any element.
 pub trait Design: Styled + Sized {
     /// Sets the text's size, and its weight, line height and face when
@@ -736,7 +1014,9 @@ pub trait Design: Styled + Sized {
         }
         match style.face {
             Face::Inherited => self,
-            Face::Mono => self.font_family(MONO),
+            Face::Mono => self
+                .font_family(MONO)
+                .font_features(gpui::FontFeatures::disable_ligatures()),
             Face::Display => self.font_family(DISPLAY),
         }
     }

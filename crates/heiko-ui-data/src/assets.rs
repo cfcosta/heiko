@@ -77,10 +77,20 @@ pub enum Icon {
     Failed,
     /// A picture: an image a run shows the person.
     Image,
+    /// A note of memory: a bookmark.
+    Note,
+    /// Reasoning, and what the agent made: a spark.
+    Spark,
+    /// Closes what is open under a row: a chevron up.
+    Up,
+    /// The constitution: a shield.
+    Shield,
+    /// A goal, and the runs that work toward one: a square in a square.
+    Goal,
 }
 
 impl Icon {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 59] = [
         Self::Check,
         Self::Spinner,
         Self::Blocked,
@@ -135,6 +145,11 @@ impl Icon {
         Self::Clock,
         Self::Failed,
         Self::Image,
+        Self::Note,
+        Self::Spark,
+        Self::Up,
+        Self::Shield,
+        Self::Goal,
     ];
 
     pub fn path(self) -> &'static str {
@@ -193,6 +208,11 @@ impl Icon {
             Self::Clock => "icons/clock.svg",
             Self::Failed => "icons/failed.svg",
             Self::Image => "icons/image.svg",
+            Self::Note => "icons/note.svg",
+            Self::Spark => "icons/spark.svg",
+            Self::Up => "icons/up.svg",
+            Self::Shield => "icons/shield.svg",
+            Self::Goal => "icons/goal.svg",
         }
     }
 

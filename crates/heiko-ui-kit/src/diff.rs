@@ -1,6 +1,6 @@
 //! A diff's lines: read from a unified diff, counted, and drawn.
 
-use gpui::{Div, div, prelude::*, rems};
+use gpui::{Div, div, prelude::*};
 pub use heiko_ui_data::diff::{
     DiffKind,
     DiffLine,
@@ -13,8 +13,9 @@ pub use heiko_ui_data::diff::{
 };
 
 use crate::{
+    pieces::{diff_look, diff_sign},
     syntax::{self, Lang},
-    theme::{Design as _, MONO, Theme, Type, sp},
+    theme::{Design as _, Theme, Type, size, sp},
 };
 
 /// How strongly unchanged lines around a change are colored.
@@ -50,14 +51,15 @@ pub fn colors(lines: &[(DiffKind, &str)], lang: Lang) -> syntax::Lines {
         .collect()
 }
 
-/// The lines, each a band across: added ones on green, removed ones on
-/// red.
+/// The lines of a diff (`.dl`), each across the whole width: its sign
+/// in a 30 px column, added lines on a green wash and removed ones on a
+/// pink one.
 pub fn view(lines: &[DiffLine], lang: Option<Lang>, t: &Theme) -> Div {
     numbered(lines, None, lang, t)
 }
 
 /// [`view`], each line after its number in `numbers` ([`line_numbers`]),
-/// muted.
+/// quiet, before its sign.
 pub fn numbered(
     lines: &[DiffLine],
     numbers: Option<&[u32]>,
@@ -82,40 +84,33 @@ pub fn numbered(
         .w_full()
         .flex()
         .flex_col()
-        .py(sp(2.))
         .bg(t.card)
-        .font_family(MONO)
-        .typeset(Type::CAPTION)
-        .line_height(rems(1.25))
+        .typeset(Type::CODE)
+        .line_height(size::CODE_LINE)
         .children(lines.iter().enumerate().map(|(i, line)| {
-            let (color, bg) = match line.kind {
-                DiffKind::Added => (t.added_text, Some(t.green.opacity(0.12))),
-                DiffKind::Removed => {
-                    (t.removed_text, Some(t.red.opacity(0.12)))
-                }
-                DiffKind::Context => (t.text_soft, None),
-            };
+            let (_, _, wash) = diff_look(line.kind, t);
             let number =
                 numbers.and_then(|numbers| numbers.get(i)).map(|number| {
                     div()
                         .flex_shrink_0()
-                        .pr(sp(3.))
+                        .pl(sp(3.))
                         .text_color(t.dim)
                         .child(format!("{number:>digits$}"))
                 });
             div()
                 .w_full()
-                .px(sp(3.5))
-                .text_color(color)
+                .min_h(size::CODE_LINE)
+                .text_color(t.text)
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .when_some(bg, |row, bg| row.bg(bg))
+                .when_some(wash, |row, wash| row.bg(wash))
                 .flex()
                 .children(number)
+                .child(diff_sign(line.kind, t))
                 .child(syntax::styled(
                     &line.text,
                     colors.as_ref().map(|colors| colors[i].as_slice()),
-                    color,
+                    t.text,
                     if line.kind == DiffKind::Context {
                         &context
                     } else {

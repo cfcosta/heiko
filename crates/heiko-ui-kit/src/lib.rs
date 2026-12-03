@@ -12,6 +12,7 @@ pub mod diff;
 pub use heiko_ui_data::{format, ticker};
 pub mod input;
 pub mod markdown;
+pub mod pieces;
 pub mod probe;
 pub mod prose;
 pub mod select;

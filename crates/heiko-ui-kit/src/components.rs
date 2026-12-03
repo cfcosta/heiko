@@ -1,22 +1,21 @@
-//! The components screens are built from: text, rules, actions, marks,
-//! stamps, ticks, surfaces, fields and notices. Each takes its look from
-//! the design tokens in [`crate::theme`], so a component looks the same
+//! The components screens are built from. Each takes its look from the
+//! design tokens in [`crate::theme`], so a component looks the same
 //! wherever it is used, and changing it here changes it everywhere.
 //!
-//! The look is flat and printed. Structure comes from rules: a section
-//! is a title over a heavy rule ([`section_header`]), rows are split by
-//! hairlines ([`rule`]), and nothing is boxed. The one decoration is the
-//! hard offset: the primary action is a flat block printed over an
-//! offset in another color ([`primary_block`]). Other actions are
-//! underlined words ([`link_action`]). Quantities are square ticks
-//! ([`ticks`]), and state is a small mark ([`mark`]), a stamp
-//! ([`stamp`]), a square ([`square`]) or a slip ([`slip`]).
+//! The look is calm and dense (ADR 0075): a blue-black ground, one
+//! rounded panel that holds the content, thin borders, and color kept
+//! for meaning. A state is a rounded square icon ([`mark`]), a count is
+//! a badge ([`badge`]), a measure is a row of bars ([`bars`]), and words
+//! stay where they are data.
+//!
+//! The pieces of the boards are in [`crate::pieces`], and reached from
+//! here. The functions in this file are the ones screens already call;
+//! they draw in the same look.
 //!
 //! Components return plain elements; callers add ids, clicks and layout.
 
 use gpui::{
     AnyElement,
-    BoxShadow,
     Div,
     Entity,
     Hsla,
@@ -27,19 +26,30 @@ use gpui::{
     Svg,
     div,
     prelude::*,
-    px,
     relative,
     rems,
     svg,
 };
 
-pub use crate::assets::State;
 use crate::{
     assets::Icon,
     input::TextInput,
     prose::prose,
-    theme::{Design, IconSize, Theme, Tone, Type, control, radius, sp, weight},
+    theme::{
+        Design,
+        IconSize,
+        Theme,
+        Tone,
+        Type,
+        control,
+        radius,
+        shadow,
+        size,
+        sp,
+        weight,
+    },
 };
+pub use crate::{assets::State, pieces::*};
 
 // Surfaces.
 
@@ -57,30 +67,34 @@ pub enum Edge {
     Right,
 }
 
-/// A hard offset `by` px down and right in `color`, with no blur: what
-/// a printed block sits on.
-fn offset(by: f32, color: Hsla) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(by), px(by), color)]
-}
-
-/// How surfaces are told apart, for any element: flat fills, thin
-/// outlines and the hard offset. Nothing is rounded, lit or blurred.
+/// How surfaces are told apart, for any element: a step of the ground's
+/// own color, a thin border and a small radius. The one shadow is the
+/// soft one under what floats.
 pub trait Material: Styled + Sized {
-    /// What floats over the rest: menus, popovers, dialogs. The
-    /// sidebar's fill, outlined.
+    /// What floats over the rest: menus, popovers, dialogs. The raised
+    /// fill in a thin border, rounded.
     fn raised(self, t: &Theme) -> Self {
-        self.bg(t.card).border_1().border_color(t.border)
+        self.bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .rounded(radius::LARGE)
     }
 
-    /// A field: text fields and the terminal. An outline, a little
-    /// stronger than a floating surface's, with no fill.
+    /// A field: text fields and the terminal. The card's fill in a thin
+    /// border.
     fn well(self, t: &Theme) -> Self {
-        self.border_1().border_color(t.border_strong)
+        self.bg(t.card)
+            .border_1()
+            .border_color(t.border_strong)
+            .rounded(radius::BOX)
     }
 
-    /// The selected one of a set of options: an outline with no fill.
+    /// The selected one of a set of options: the raised fill.
     fn key(self, t: &Theme) -> Self {
-        self.border_1().border_color(t.border_strong)
+        self.bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .rounded(radius::CONTROL)
     }
 
     /// A flat block in the primary color: a checked box, a switch that
@@ -89,13 +103,12 @@ pub trait Material: Styled + Sized {
         self.bg(t.roles.primary)
     }
 
-    /// The offset print: a flat block in the primary color with dark
-    /// text, over a hard offset `by` px down and right. For the primary
-    /// action and a selected option; once or twice a screen.
-    fn printed(self, by: f32, t: &Theme) -> Self {
+    /// The primary fill with its text color, rounded as a control. `_by`
+    /// was the depth of the old look's offset; nothing is offset now.
+    fn printed(self, _by: f32, t: &Theme) -> Self {
         self.bg(t.roles.primary)
             .text_color(t.roles.on_primary)
-            .shadow(offset(by, t.offset))
+            .rounded(radius::CONTROL)
     }
 
     /// The selected row of a list.
@@ -103,7 +116,7 @@ pub trait Material: Styled + Sized {
         self.bg(t.selected).rounded(radius::SELECTED)
     }
 
-    /// Chrome on one `edge` of the window: the sidebar's fill, and a
+    /// Chrome on one `edge` of the window: the window's ground, and a
     /// border toward what it frames.
     fn chrome(self, edge: Edge, t: &Theme) -> Self {
         let framed = self.bg(t.panel).border_color(t.border);
@@ -126,10 +139,10 @@ pub trait Material: Styled + Sized {
         self.well(t).bg(floor)
     }
 
-    /// Floating over the rest, keeping its fill: a hard offset in the
-    /// hairline's color.
+    /// Floating over the rest, keeping its fill: the soft shadow under
+    /// a menu.
     fn lifted(self, t: &Theme) -> Self {
-        self.shadow(offset(4., t.hairline))
+        self.shadow(shadow::menu(t))
     }
 }
 
@@ -137,17 +150,13 @@ impl<E: Styled> Material for E {}
 
 // Rules.
 
-/// A hairline: between rows, and a thematic break in a reply.
+/// A thin line: between rows, and a thematic break in a reply.
 pub fn rule(t: &Theme) -> Div {
-    div()
-        .w_full()
-        .h(rems(0.0625))
-        .flex_shrink_0()
-        .bg(t.hairline)
+    div().w_full().h(size::LINE).flex_shrink_0().bg(t.hairline)
 }
 
-/// A section's head: its title in the display face, `meta` in small
-/// muted print at the right when there is one, over the heavy rule.
+/// A section's head (`.h2`): its title, and `meta` in small quiet print
+/// at the right when there is one.
 pub fn section_header(
     title: impl Into<SharedString>,
     meta: Option<SharedString>,
@@ -158,27 +167,25 @@ pub fn section_header(
     crate::probe::attach(
         div()
             .w_full()
-            .min_w(rems(0.))
+            .min_w(size::NONE)
             .flex()
             .flex_wrap()
             .items_baseline()
             .gap_x(sp(3.))
             .gap_y(sp(1.5))
-            .pb(sp(2.5))
-            .border_b_2()
-            .border_color(t.rule)
+            .pb(sp(1.5))
             .overflow_hidden()
             .child(
                 div()
-                    .min_w(rems(0.))
+                    .min_w(size::NONE)
                     .max_w_full()
                     .overflow_hidden()
                     .typeset(Type::SECTION)
-                    .text_color(t.bright)
+                    .text_color(t.text)
                     .child(title),
             )
             .child(div().flex_1())
-            .children(meta.map(|meta| text(meta, Type::SMALL, t.dim))),
+            .children(meta.map(|meta| text(meta, Type::CAPTION, t.dim))),
         heading.clone(),
         "heading",
         heading,
@@ -208,27 +215,28 @@ pub fn text(text: impl Into<SharedString>, style: Type, color: Hsla) -> Div {
     div().typeset(style).text_color(color).child(text.into())
 }
 
-/// A small uppercase label over a group inside a section.
+/// A small quiet label over a group inside a section (`.sec`).
 pub fn heading(text: &str, t: &Theme) -> Div {
     div()
-        .typeset(Type::MICRO)
+        .typeset(Type::LABEL)
         .text_color(t.dim)
-        .child(text.to_uppercase())
+        .child(text.to_owned())
 }
 
-/// A screen's big title, in the display face at `style`'s size.
+/// A screen's big title (`.title`), at `style`'s size.
 pub fn title(text: impl Into<SharedString>, style: Type) -> Div {
     div()
-        .typeset(style.display())
+        .typeset(style)
+        .font_weight(weight::STRONG)
         .leading(1.25)
         .child(text.into())
 }
 
-/// A big number or time, in the display face.
+/// A measured number set large (`.pv-top b`), in the code face.
 pub fn big_figure(text: impl Into<SharedString>, t: &Theme) -> Div {
     div()
         .typeset(Type::FIGURE)
-        .text_color(t.bright)
+        .text_color(t.text)
         .child(text.into())
 }
 
@@ -237,10 +245,10 @@ pub fn lead(text: &str, style: Type, t: &Theme) -> Div {
     div()
         .typeset(style)
         .leading(1.6)
-        .child(prose(text, t.muted, t))
+        .child(prose(text, t.text_soft, t))
 }
 
-/// A screen's title, in the display face, and the sentence under it.
+/// A screen's title and the sentence under it (`.title`, `.desc`).
 pub fn screen_title(
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
@@ -249,34 +257,30 @@ pub fn screen_title(
     div()
         .flex()
         .flex_col()
-        .gap(sp(1.5))
+        .gap(sp(3.))
+        .child(page_title(title, false, t))
         .child(
             div()
-                .typeset(Type::PAGE_TITLE)
-                .text_color(t.bright)
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .max_w(rems(47.5))
-                .text_color(t.muted)
-                .leading(1.5)
+                .max_w(size::SUBTITLE)
+                .typeset(Type::DESCRIPTION)
+                .text_color(t.text_soft)
                 .child(subtitle.into()),
         )
 }
 
 /// A field's label above it.
 pub fn label(text: &'static str, t: &Theme) -> Div {
-    div().typeset(Type::SMALL).text_color(t.muted).child(text)
+    div().typeset(Type::SMALL).text_color(t.dim).child(text)
 }
 
 // Actions.
 
-/// A word over a 1 px line in `line`, with an optional leading icon.
-fn underlined(
+/// A plain word that can be pressed, in `ink`, with an optional leading
+/// icon. It is underlined while the pointer is on it.
+fn worded(
     label: SharedString,
     glyph: Option<(Icon, IconSize)>,
-    line: Hsla,
+    ink: Hsla,
     t: &Theme,
 ) -> Div {
     let text = label.to_string();
@@ -286,13 +290,12 @@ fn underlined(
             .items_center()
             .gap(sp(1.5))
             .flex_shrink_0()
-            .border_b_1()
-            .border_color(line)
-            .text_color(t.text)
+            .font_weight(weight::EMPHASIS)
+            .text_color(ink)
             .whitespace_nowrap()
             .cursor_pointer()
-            .hover(|style| style.text_color(t.bright))
-            .children(glyph.map(|(glyph, size)| icon(glyph, size, t.text)))
+            .hover(|style| style.underline().text_color(t.text))
+            .children(glyph.map(|(glyph, size)| icon(glyph, size, ink)))
             .child(label),
         text.clone(),
         "link",
@@ -300,31 +303,17 @@ fn underlined(
     )
 }
 
-/// An action that is not the screen's main one: a word underlined in
-/// blue, at the size of the text around it. Never a bordered button.
+/// An action that is not the screen's main one: a plain word in medium
+/// weight, at the size of the text around it, underlined under the
+/// pointer.
 pub fn link_action(label: impl Into<SharedString>, t: &Theme) -> Div {
-    underlined(label.into(), None, t.blue, t)
+    worded(label.into(), None, t.text, t)
 }
 
-/// An action that needs the person: a small block in the offset print,
-/// at the size of the text around it.
+/// An action that needs the person: a small filled button
+/// (`.btn.primary.sm`).
 pub fn hot_action(label: impl Into<SharedString>, t: &Theme) -> Div {
-    let label = label.into();
-    let text = label.to_string();
-    crate::probe::attach(
-        div()
-            .flex_shrink_0()
-            .px(sp(1.75))
-            .py(rems(0.0625))
-            .printed(2., t)
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(|style| style.opacity(0.9))
-            .child(label),
-        text.clone(),
-        "button",
-        text,
-    )
+    btn(label, BtnKind::Primary, BtnSize::Small, t)
 }
 
 /// [`link_action`] at `style`.
@@ -332,9 +321,10 @@ pub fn text_link(text: impl Into<SharedString>, style: Type, t: &Theme) -> Div {
     link_action(text, t).typeset(style)
 }
 
-/// [`link_action`] in small print: a link that navigates somewhere.
+/// A link that navigates somewhere: a quiet word in small print,
+/// underlined under the pointer.
 pub fn link(label: impl Into<SharedString>, t: &Theme) -> Div {
-    text_link(label, Type::CAPTION, t)
+    worded(label.into(), None, t.text_soft, t).typeset(Type::CAPTION)
 }
 
 /// How big a [`primary_block`] is.
@@ -342,20 +332,29 @@ pub fn link(label: impl Into<SharedString>, t: &Theme) -> Div {
 pub enum BlockSize {
     /// In a header or a list: 30 px.
     Small,
-    /// Beside a composer: 34 px.
+    /// Beside a composer: 30 px.
     Medium,
-    /// A screen's main action: 40 px, over a deeper offset.
+    /// A screen's main action: 44 px.
     Large,
 }
 
-/// The screen's primary action: a flat blue block with dark text over
-/// a hard pink offset. Use it once or twice a screen.
+impl BlockSize {
+    fn btn(self) -> BtnSize {
+        match self {
+            Self::Small | Self::Medium => BtnSize::Medium,
+            Self::Large => BtnSize::Touch,
+        }
+    }
+}
+
+/// The screen's primary action (`.btn.primary`): filled violet. Use it
+/// once or twice a screen.
 pub fn primary_block(
     label: impl Into<SharedString>,
     size: BlockSize,
     t: &Theme,
 ) -> Div {
-    block(label.into(), None, size, t)
+    btn(label, BtnKind::Primary, size.btn(), t)
 }
 
 /// [`primary_block`] across the whole width it is given, its label at
@@ -369,7 +368,14 @@ pub fn wide_block(
 ) -> Div {
     let label = label.into();
     let text = label.to_string();
-    let (height, pad, style, by, _) = block_metrics(size);
+    let (height, style) = match size {
+        BlockSize::Small | BlockSize::Medium => {
+            (size::BUTTON_MEDIUM, Type::CONTROL)
+        }
+        BlockSize::Large => {
+            (size::BUTTON_TOUCH, Type::CONTROL.sized(Type::LEAD.size))
+        }
+    };
     crate::probe::attach(
         div()
             .w_full()
@@ -377,13 +383,13 @@ pub fn wide_block(
             .flex_col()
             .justify_center()
             .gap(sp(0.5))
-            .min_h(rems(height / 16.))
-            .px(sp(pad))
+            .min_h(height)
+            .px(sp(3.))
             .when(detail.is_some(), |block| block.py(sp(2.)))
-            .printed(by, t)
+            .printed(0., t)
             .cursor_pointer()
-            .hover(|style| style.opacity(0.9))
-            .child(div().typeset(style.weighted(weight::STRONG)).child(label))
+            .hover(|style| style.bg(t.primary_hover))
+            .child(div().typeset(style).child(label))
             .children(
                 detail.map(|detail| div().typeset(Type::CAPTION).child(detail)),
             ),
@@ -393,52 +399,8 @@ pub fn wide_block(
     )
 }
 
-/// A block's height and side padding, its label's style, its offset and
-/// its icon's size.
-fn block_metrics(size: BlockSize) -> (f32, f32, Type, f32, IconSize) {
-    match size {
-        BlockSize::Small => (30., 3., Type::SMALL, 3., IconSize::COMPACT),
-        BlockSize::Medium => {
-            (34., 3.5, Type::SMALL.sized(13.5), 3., IconSize::BASE)
-        }
-        BlockSize::Large => (40., 4.5, Type::BODY, 4., IconSize::LARGE),
-    }
-}
-
-fn block(
-    label: SharedString,
-    glyph: Option<Icon>,
-    size: BlockSize,
-    t: &Theme,
-) -> Div {
-    let text = label.to_string();
-    let (height, pad, style, by, glyph_size) = block_metrics(size);
-    crate::probe::attach(
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(sp(2.))
-            .flex_shrink_0()
-            .h(rems(height / 16.))
-            .px(sp(pad))
-            .printed(by, t)
-            .typeset(style.weighted(weight::STRONG))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(|style| style.opacity(0.9))
-            .children(
-                glyph.map(|glyph| icon(glyph, glyph_size, t.roles.on_primary)),
-            )
-            .child(label),
-        text.clone(),
-        "button",
-        text,
-    )
-}
-
-/// One of a row of labelled choices: the `picked` one outlined in blue
-/// over the hard offset, the others quiet flat blocks.
+/// One of a row of labelled choices (`.seg button`): the `picked` one
+/// on the raised fill. Put a row of them in a [`seg_control`].
 pub fn segment(label: impl Into<SharedString>, picked: bool, t: &Theme) -> Div {
     let label = label.into();
     let text = label.to_string();
@@ -448,9 +410,10 @@ pub fn segment(label: impl Into<SharedString>, picked: bool, t: &Theme) -> Div {
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .h(rems(1.875))
+            .h(size::SEGMENT)
+            .min_w(size::SEGMENT_MIN)
             .px(sp(3.))
-            .typeset(Type::SMALL)
+            .typeset(Type::CONTROL)
             .whitespace_nowrap()
             .cursor_pointer()
             .child(label),
@@ -459,49 +422,53 @@ pub fn segment(label: impl Into<SharedString>, picked: bool, t: &Theme) -> Div {
         text,
     );
     if picked {
-        // Filled with the page's ground, so the offset shows only at
-        // its edges.
-        segment
-            .bg(t.bg)
-            .border(px(1.5))
-            .border_color(t.blue)
-            .text_color(t.bright)
-            .font_weight(weight::EMPHASIS)
-            .shadow(offset(3., t.offset))
+        segment.bg(t.raised).text_color(t.text)
     } else {
         segment
-            .bg(t.card)
-            .text_color(t.muted)
-            .hover(|style| style.bg(t.raised))
+            .text_color(t.text_soft)
+            .hover(|style| style.bg(t.card))
     }
 }
 
 /// What a button does, and so how loud it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// The one thing to do on a screen: the offset print.
+    /// The one thing to do on a screen: filled violet.
     Primary,
-    /// Anything else: a word underlined in blue.
+    /// Anything else: outlined, on the card's fill.
     Secondary,
-    /// Stopping or throwing away: a word underlined in red.
+    /// Stopping or throwing away: outlined, its label in pink.
     Danger,
 }
 
-/// A small button for headers, lists and toolbars.
+fn kind_btn(
+    label: SharedString,
+    glyph: Option<AnyElement>,
+    kind: ButtonKind,
+    size: BtnSize,
+    t: &Theme,
+) -> Div {
+    match kind {
+        ButtonKind::Primary => {
+            btn_with(glyph, label, None, BtnKind::Primary, size, t)
+        }
+        ButtonKind::Secondary => {
+            btn_with(glyph, label, None, BtnKind::Plain, size, t)
+        }
+        ButtonKind::Danger => {
+            btn_with(glyph, label, None, BtnKind::Plain, size, t)
+                .text_color(t.red)
+        }
+    }
+}
+
+/// A small button for headers, lists and toolbars (`.btn`).
 pub fn button(
     label: impl Into<SharedString>,
     kind: ButtonKind,
     t: &Theme,
 ) -> Div {
-    match kind {
-        ButtonKind::Primary => block(label.into(), None, BlockSize::Small, t),
-        ButtonKind::Secondary => {
-            underlined(label.into(), None, t.blue, t).typeset(Type::SMALL)
-        }
-        ButtonKind::Danger => {
-            underlined(label.into(), None, t.red, t).typeset(Type::SMALL)
-        }
-    }
+    kind_btn(label.into(), None, kind, BtnSize::Base, t)
 }
 
 /// A big button for task screens and phones: 44 px, easy to hit, with an
@@ -512,34 +479,18 @@ pub fn big_button(
     kind: ButtonKind,
     t: &Theme,
 ) -> Div {
-    let line = match kind {
-        ButtonKind::Primary => {
-            return block(label.into(), glyph, BlockSize::Large, t)
-                .min_h(control::LARGE);
-        }
-        ButtonKind::Secondary => t.blue,
+    let ink = match kind {
+        ButtonKind::Primary => t.roles.on_primary,
+        ButtonKind::Secondary => t.text,
         ButtonKind::Danger => t.red,
     };
-    // The word is underlined, not the whole 44 px a finger hits.
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .min_h(control::LARGE)
-        .cursor_pointer()
-        .typeset(Type::BODY)
-        .child(underlined(
-            label.into(),
-            glyph.map(|glyph| (glyph, IconSize::LARGE)),
-            line,
-            t,
-        ))
+    let glyph =
+        glyph.map(|glyph| icon(glyph, IconSize::LARGE, ink).into_any_element());
+    kind_btn(label.into(), glyph, kind, BtnSize::Touch, t).min_h(control::LARGE)
 }
 
 /// A square 44 px button holding an icon: the phone's send and stop.
-/// Outlined in `border` when there is one; else filled in `color`, and
-/// printed over the offset when `color` is the accent.
+/// Outlined in `border` when there is one; else filled in `color`.
 pub fn square_button(
     id: &'static str,
     glyph: Icon,
@@ -554,23 +505,25 @@ pub fn square_button(
         .flex()
         .items_center()
         .justify_center()
+        .rounded(radius::CONTROL)
         .cursor_pointer();
     match border {
-        Some(border) => button.key(t).border_color(border).child(icon(
-            glyph,
-            IconSize::BASE,
-            color,
-        )),
-        None if color == t.accent => button.printed(3., t).child(icon(
-            glyph,
-            IconSize::XLARGE,
-            t.roles.on_primary,
-        )),
-        None => button.bg(color).child(icon(glyph, IconSize::XLARGE, t.bg)),
+        Some(border) => button
+            .border_1()
+            .border_color(border)
+            .hover(|button| button.bg(t.card))
+            .child(icon(glyph, IconSize::BASE, color)),
+        None if color == t.accent => button
+            .printed(0., t)
+            .hover(|button| button.bg(t.primary_hover))
+            .child(icon(glyph, IconSize::XLARGE, t.roles.on_primary)),
+        None => button
+            .bg(color)
+            .child(icon(glyph, IconSize::XLARGE, t.panel)),
     }
 }
 
-/// A square button holding an icon.
+/// A square button holding an icon, `size` px wide, with no outline.
 pub fn icon_button(
     id: &'static str,
     glyph: Icon,
@@ -584,159 +537,141 @@ pub fn icon_button(
         .flex()
         .items_center()
         .justify_center()
+        .rounded(radius::CONTROL)
         .cursor_pointer()
-        .hover(|style| style.bg(gpui::white().opacity(0.05)))
-        .child(icon(glyph, IconSize::XLARGE, t.text_soft))
+        .hover(|style| style.bg(t.card))
+        .child(icon(glyph, IconSize::BASE, t.text_soft))
 }
 
 // Marks.
 
-/// `text` in the display face, `size` px tall, as heiko's name is
-/// printed: light, over a blue copy a little up and left and a pink
-/// copy a little down and right.
-fn overprinted(text: &'static str, size: f32, t: &Theme) -> Div {
-    let (x, y) = (size / 14. / 16., size / 21. / 16.);
-    let copy = |color: Hsla, x: f32, y: f32| {
+/// heiko's wordmark (`.brand`): its mark, then its name in semibold.
+/// `size` is the height of its letters in px; the boards draw it at 15.
+pub fn wordmark(size: f32, t: &Theme) -> Div {
+    let scale = size / Type::BRAND.size;
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .gap(rems(scale * 9. / 16.))
+        .child(logo(t, scale * 22.))
+        .child(
+            div()
+                .typeset(Type::BRAND.sized(size))
+                .text_color(t.text)
+                .whitespace_nowrap()
+                .child("heiko"),
+        )
+}
+
+/// heiko's mark for small places (`.mark`): a violet rounded square
+/// `size` px wide holding two short bars. The boards draw it at 22.
+pub fn logo(t: &Theme, size: f32) -> Div {
+    // The mark's parts, as shares of its 22 px.
+    let part = |px: f32| rems(size * px / 22. / 16.);
+    let bar = || {
         div()
-            .absolute()
-            .left(rems(x))
-            .top(rems(y))
-            .text_color(color)
-            .child(text)
+            .w(part(10.))
+            .h(part(2.5))
+            .rounded(part(1.))
+            .bg(t.roles.on_primary)
     };
     div()
-        .relative()
-        .flex_shrink_0()
-        .typeset(Type::SECTION.sized(size).leading(1.))
-        .whitespace_nowrap()
-        .child(copy(t.offset, x, y))
-        .child(copy(t.blue, -x, -y))
-        .child(div().relative().text_color(t.bright).child(text))
-}
-
-/// heiko's wordmark: 並行 and the name, overprinted in blue and pink.
-/// `size` is the height of its letters in px.
-pub fn wordmark(size: f32, t: &Theme) -> Div {
-    div()
-        .flex()
-        .items_baseline()
-        .flex_shrink_0()
-        .gap(rems(size / 4. / 16.))
-        .child(overprinted("並行", size, t))
-        .child(overprinted("heiko", size * 0.86, t))
-}
-
-/// heiko's mark for small places: 並 alone, overprinted like the
-/// [`wordmark`], in a square `size` px wide.
-pub fn logo(t: &Theme, size: f32) -> Div {
-    div()
-        .size(rems((size) / 16.))
+        .size(part(22.))
         .flex_shrink_0()
         .flex()
+        .flex_col()
         .items_center()
         .justify_center()
-        .child(overprinted("並", size * 0.85, t))
+        .gap(part(3.))
+        .rounded(part(6.))
+        .bg(t.accent)
+        .child(bar())
+        .child(bar())
 }
 
-/// The small mark a state is shown with, in its color: working is a
-/// ringed green dot, asking an orange diamond, failing a red cross, a
-/// met goal a green tick, a limit a red square, a cap an amber square,
-/// and idle a hollow ring.
+/// The icon a state is shown with, in its color: see [`status_icon`].
 pub fn mark(state: State, t: &Theme) -> Svg {
-    let color = match state {
-        State::Working | State::Met => t.green,
-        State::Asks => t.roles.live,
-        State::Failing | State::Limit => t.red,
-        State::Cap => t.roles.cost,
-        State::Idle => t.slate,
-    };
-    svg()
-        .path(state.path())
-        .size(rems(0.875))
-        .flex_shrink_0()
-        .text_color(color)
+    status_icon(state, t)
 }
 
-/// A state's mark with how many things are in it before it, when more
-/// than one: `3` and the diamond for three questions.
+/// A state's icon with how many things are in it after it, when more
+/// than one: see [`state_count`].
 pub fn counted_mark(count: usize, state: State, t: &Theme) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .gap(rems(0.1875))
-        .when(count > 1, |row| {
-            row.child(
-                mono(count.to_string(), Type::MICRO.sized(11.5), t.text_soft)
-                    .font_weight(weight::EMPHASIS),
-            )
-        })
-        .child(mark(state, t))
+    state_count(state, if count > 1 { count } else { 0 }, t).gap(sp(1.))
 }
 
+/// A small rounded square in `color`, `size` px wide (`.dot`).
 pub fn dot(color: Hsla, size: f32) -> Div {
     div()
         .size(rems((size) / 16.))
         .flex_shrink_0()
-        .rounded(radius::FULL)
+        .rounded(radius::DOT)
         .bg(color)
 }
 
-/// A stamp: a word or two in mono, outlined in its tone over a hard
-/// offset. `exit 0`, `queued`, `Draft`.
+/// A word or two in an outline (`.pill`), written in its tone:
+/// `exit 0`, `queued`, `Draft`.
 pub fn stamp(label: impl Into<SharedString>, tone: Tone, t: &Theme) -> Div {
     stamp_in(label, t.tone(tone), t)
 }
 
 /// A [`stamp`] in a `color` of its own.
 pub fn stamp_in(label: impl Into<SharedString>, color: Hsla, t: &Theme) -> Div {
-    mono(label, Type::CAPTION, color)
+    div()
+        .flex()
+        .items_center()
         .flex_shrink_0()
+        .h(size::PILL)
         .px(sp(2.))
-        .py(rems(0.0625))
-        .border(px(1.5))
-        .border_color(color)
-        .shadow(offset(3., t.hairline))
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::TAG)
+        .typeset(Type::LABEL)
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(label.into())
 }
 
 /// How a [`square`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SquareStyle {
-    /// Not reached yet: a muted outline and number.
+    /// Not reached yet: a quiet outline and number.
     Quiet,
     /// Outlined and numbered in a color.
     Outlined(Hsla),
-    /// Filled with a color, its number dark. Never a warm color.
+    /// Filled with a color, its number in the text on the primary fill.
     Filled(Hsla),
 }
 
-/// A small square holding a number or a letter: a step, a check, a
-/// place in a queue.
+/// A small rounded square holding a number or a letter: a step, a
+/// check, a place in a queue.
 pub fn square(
     label: impl Into<SharedString>,
     style: SquareStyle,
     t: &Theme,
 ) -> Div {
     let (line, fill, ink) = match style {
-        SquareStyle::Quiet => (t.slate, None, t.dim),
+        SquareStyle::Quiet => (t.border_strong, None, t.dim),
         SquareStyle::Outlined(color) => (color, None, color),
         SquareStyle::Filled(color) => (color, Some(color), t.roles.on_primary),
     };
     mono(label, Type::CAPTION, ink)
-        .size(rems(1.5))
+        .size(size::STEP)
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .border(px(1.5))
+        .border_1()
         .border_color(line)
+        .rounded(radius::TAG)
         .when_some(fill, |square, fill| square.bg(fill))
         .font_weight(weight::EMPHASIS)
 }
 
 /// The height of a step's line in a stretch of calls (ADR 0060): its
 /// square sits in the middle, where the spine meets it.
-pub const STEP_ROW: Rems = rems(1.875);
+pub const STEP_ROW: Rems = size::FEED_ROW;
 
 /// A step of a stretch of calls: its [`square`], on the ground, so the
 /// spine runs behind it and not through it.
@@ -757,7 +692,7 @@ pub fn sub_step_square(
     t: &Theme,
 ) -> Div {
     step_square(label, style, t)
-        .size(rems(1.125))
+        .size(size::SUB_STEP)
         .typeset(Type::MICRO.mono())
 }
 
@@ -769,25 +704,26 @@ pub fn spine(first: bool, last: bool, t: &Theme) -> Div {
     let middle = rems(STEP_ROW.0 / 2.);
     div()
         .absolute()
-        .left(rems(0.703125))
-        .w(px(1.5))
-        .top(if first { middle } else { rems(0.) })
+        .left(size::SPINE)
+        .w(size::LINE)
+        .top(if first { middle } else { size::NONE })
         .when(last, |line| line.h(middle))
         .when(!last, |line| line.bottom_0())
-        .bg(t.slate)
+        .bg(t.border_strong)
 }
 
-/// What a stretch's calls did, a square tick for each in its color,
-/// `dim` for one still going: the head line's strip.
+/// What a stretch's calls did, a small bar for each in its color, `dim`
+/// for one still going: the head line's strip.
 pub fn kind_ticks(ticks: &[(Hsla, bool)]) -> Div {
     div()
         .flex()
         .flex_shrink_0()
-        .gap(rems(0.1875))
+        .gap(sp(0.75))
         .children(ticks.iter().map(|(color, dim)| {
             div()
-                .w(rems(0.4375))
-                .h(rems(0.875))
+                .w(size::TICK)
+                .h(size::BARS)
+                .rounded(radius::BAR)
                 .bg(*color)
                 .when(*dim, |tick| tick.opacity(0.5))
         }))
@@ -805,27 +741,26 @@ pub fn slip_in(
     div().flex().child(
         div()
             .max_w_full()
-            .px(sp(2.75))
-            .py(sp(1.5))
-            .bg(t.bg)
-            .border(px(1.5))
+            .px(sp(2.))
+            .py(sp(1.25))
+            .border_1()
             .border_color(color)
             .when(dashed, |slip| slip.border_dashed())
-            .shadow(offset(4., t.under(color)))
-            .typeset(Type::SMALL.sized(13.5).leading(1.5))
+            .rounded(radius::TAG)
+            .typeset(Type::SMALL.leading(1.5))
             .text_color(t.text)
             .child(content),
     )
 }
 
-/// A slip: a note or an id on a label outlined in its tone, over a
-/// hard offset in a darker shade of the same color.
+/// A slip: a note or an id in a chip outlined in its tone.
 pub fn slip(content: impl IntoElement, tone: Tone, t: &Theme) -> Div {
     slip_in(content, t.tone(tone), false, t)
 }
 
-/// A name in mono, underlined as a word the person can change, with an
-/// optional leading icon: a branch, a repository, a model.
+/// A name in mono over a violet line (`.word`), as a word the person
+/// can change, with an optional leading icon: a branch, a repository, a
+/// model.
 pub fn chip(
     glyph: Option<Icon>,
     text: impl Into<SharedString>,
@@ -838,14 +773,15 @@ pub fn chip(
         .items_center()
         .gap(sp(1.5))
         .flex_shrink_0()
+        .pb(size::LINE)
         .border_b_1()
-        .border_color(t.slate)
+        .border_color(t.accent_text)
         .children(glyph.map(|glyph| icon(glyph, IconSize::COMPACT, color)))
         .child(mono(text, style, color))
 }
 
-/// A short value in mono on a flat band: a field name, a path, a
-/// permission level.
+/// A short value in mono in an outline (`.tool`): a field name, a path,
+/// a permission level.
 pub fn tag(
     text: impl Into<SharedString>,
     style: Type,
@@ -854,60 +790,28 @@ pub fn tag(
 ) -> Div {
     mono(text, style, color)
         .flex_shrink_0()
-        .px(sp(1.5))
+        .px(sp(1.75))
         .py(sp(0.5))
-        .bg(t.raised)
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::TAG)
 }
 
-/// What the user wrote, between two hairlines.
+/// What the user wrote, in its box (`.you`).
 pub fn bubble(t: &Theme) -> Div {
-    div()
-        .py(sp(3.5))
-        .border_y_1()
-        .border_color(t.hairline)
-        .leading(1.55)
+    message_box(t)
 }
 
-// Ticks.
+// Bars.
 
-/// How many ticks a [`bar`] has.
-const BAR_TICKS: usize = 10;
-
-fn tick_strip(
-    lit: usize,
-    total: usize,
-    height: f32,
-    color: Hsla,
-    track: Hsla,
-    marked: &[(usize, Hsla)],
-) -> Div {
-    let marked = |n: usize| {
-        marked
-            .iter()
-            .find(|(at, _)| *at == n)
-            .map(|(_, color)| *color)
-    };
-    div()
-        .flex()
-        .w_full()
-        .gap(rems(0.1875))
-        .children((0..total).map(|n| {
-            div()
-                .flex_1()
-                .min_w(rems(0.))
-                .h(rems(height / 16.))
-                .bg(marked(n).unwrap_or(if n < lit { color } else { track }))
-        }))
-}
-
-/// A quantity as a strip of `total` square ticks, the first `lit` of
-/// them in `color`. Never a smooth bar.
+/// A quantity as a row of bars (`.bars`): `lit` of `total` in `color`.
+/// A total over 20 is scaled to 20 bars. Never a smooth bar.
 pub fn ticks(lit: usize, total: usize, color: Hsla, t: &Theme) -> Div {
     marked_ticks(lit, total, color, &[], t)
 }
 
-/// [`ticks`], with the ticks at the indexes in `marked` drawn white:
-/// thresholds on the strip.
+/// [`ticks`], with the bars at the indexes in `marked` drawn in the
+/// text's color (`.bars i.mk`): thresholds on the row.
 pub fn marked_ticks(
     lit: usize,
     total: usize,
@@ -915,14 +819,12 @@ pub fn marked_ticks(
     marked: &[usize],
     t: &Theme,
 ) -> Div {
-    let marked: Vec<(usize, Hsla)> =
-        marked.iter().map(|at| (*at, t.bright)).collect();
-    tick_strip(lit, total, 10., color, t.hairline, &marked)
+    bars(lit, total, BarsLook::In { color, calm: false }, marked, t)
 }
 
-/// [`marked_ticks`], with `labels` in small muted mono under the strip,
-/// each centred under the tick at its index: what a threshold stands
-/// for.
+/// [`marked_ticks`], with `labels` in small quiet mono under the row
+/// (`.cols`), each starting at the bar at its index: what a threshold
+/// stands for.
 pub fn labelled_ticks(
     lit: usize,
     total: usize,
@@ -935,72 +837,60 @@ pub fn labelled_ticks(
     if labels.is_empty() {
         return strip;
     }
-    // The room a label is centred in: wider than any label is.
-    const ROOM: f32 = 8.;
-    let total = total.max(1);
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(sp(1.))
+        .gap(sp(1.5))
         .child(strip)
-        .child(
-            div().relative().w_full().h(rems(0.875)).children(
-                labels.iter().filter(|(at, _)| *at < total).map(
-                    |(at, label)| {
-                        div()
-                            .absolute()
-                            .top(rems(0.))
-                            .left(relative((*at as f32 + 0.5) / total as f32))
-                            .w(rems(ROOM))
-                            .ml(rems(-ROOM / 2.))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                mono(label.clone(), Type::MICRO, t.muted)
-                                    .whitespace_nowrap(),
-                            )
-                    },
-                ),
-            ),
-        )
+        .child(bar_labels(total, labels, true, t))
 }
 
-/// A share as ticks `height` px tall: `share` of them in `fill`, the
-/// rest in `track`. Any share above none lights a tick.
+/// A share as 20 bars `height` px tall: `share` of them in `fill`, the
+/// rest in `track`. Any share above none lights a bar.
 pub fn bar(share: f32, height: f32, fill: Hsla, track: Hsla) -> Div {
     let share = share.clamp(0.0, 1.0);
-    let lit = (share * BAR_TICKS as f32).round() as usize;
+    let lit = (share * BARS as f32).round() as usize;
     let lit = if share > 0. { lit.max(1) } else { 0 };
-    tick_strip(lit, BAR_TICKS, height, fill, track, &[])
+    div()
+        .flex()
+        .w_full()
+        .min_w(size::NONE)
+        .h(rems(height / 16.))
+        .gap(sp(0.75))
+        .children((0..BARS).map(|n| {
+            div()
+                .flex_1()
+                .min_w(size::NONE)
+                .h_full()
+                .rounded(radius::BAR)
+                .bg(if n < lit { fill } else { track })
+        }))
 }
 
 // Blocks.
 
-/// A block in a column of them, under a hairline, clipping what it
-/// holds. No fill and no outline.
+/// A block in a column of them (`.card`): the card's fill in a thin
+/// border, clipping what it holds.
 pub fn card(t: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .border_t_1()
-        .border_color(t.hairline)
-        .overflow_hidden()
+    feed_card(false, Hang::Flush, t)
 }
 
-/// A block on a task screen, under a hairline, with `steps` of room
-/// above and below what it holds. No fill and no outline.
+/// A block on a task screen: the card's fill in a thin border, with
+/// `steps` of room around what it holds.
 pub fn panel(steps: f32, t: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
-        .py(sp(steps))
-        .border_t_1()
-        .border_color(t.hairline)
+        .p(sp(steps))
+        .bg(t.card)
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::LARGE)
 }
 
-/// The flat darker plane a result sits on: what it holds one under the
-/// other, padded.
+/// The darker well a result sits in (`.json`): what it holds one under
+/// the other, padded.
 pub fn band(t: &Theme) -> Div {
     div()
         .w_full()
@@ -1008,8 +898,11 @@ pub fn band(t: &Theme) -> Div {
         .flex_col()
         .gap(sp(2.))
         .px(sp(3.5))
-        .py(sp(2.25))
-        .bg(t.card)
+        .py(sp(3.))
+        .bg(t.well)
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::BOX)
 }
 
 /// Rows one under the other, a line down the left joining the squares
@@ -1026,11 +919,11 @@ pub fn rail(rows: Vec<AnyElement>, t: &Theme) -> Div {
                     joined.child(
                         div()
                             .absolute()
-                            .top(rems(1.5))
+                            .top(size::STEP)
                             .bottom(sp(-3.))
-                            .left(rems(0.65625))
-                            .w(rems(0.1875))
-                            .bg(t.hairline),
+                            .left(size::SPINE)
+                            .w(size::LINE)
+                            .bg(t.border_strong),
                     )
                 })
                 .child(row)
@@ -1038,18 +931,18 @@ pub fn rail(rows: Vec<AnyElement>, t: &Theme) -> Div {
     )
 }
 
-/// A 56 px glyph in a square outlined in its color over a hard offset,
-/// above a phone screen's title: done, or what went wrong.
+/// A large glyph in a rounded square, above a phone screen's title:
+/// done, or what went wrong.
 pub fn tile(glyph: Icon, color: Hsla, t: &Theme) -> Div {
     div()
-        .size(rems(3.5))
+        .size(size::TILE)
         .flex()
         .items_center()
         .justify_center()
-        .bg(t.bg)
-        .border(px(1.5))
-        .border_color(color)
-        .shadow(offset(4., t.under(color)))
+        .bg(t.card)
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::LARGE)
         .child(icon(glyph, IconSize(28.), color))
 }
 
@@ -1059,12 +952,12 @@ pub fn stat(label: &str, value: impl Into<SharedString>, t: &Theme) -> Div {
         .flex()
         .flex_col()
         .gap(sp(1.))
-        .child(mono(label.to_owned(), Type::CAPTION, t.dim))
+        .child(text(label.to_owned(), Type::LABEL, t.dim))
         .child(mono(value, Type::LEAD, t.text))
 }
 
-/// Two columns of name and value: names in a fixed column, values
-/// left-aligned beside them.
+/// Two columns of name and value (`.prop`): names in a fixed column,
+/// values left-aligned beside them.
 pub fn key_values(
     rows: impl IntoIterator<Item = (SharedString, Div)>,
     t: &Theme,
@@ -1079,16 +972,16 @@ pub fn key_values(
                 .items_start()
                 .gap(sp(3.))
                 .child(
-                    mono(key, Type::CAPTION, t.muted)
-                        .w(rems(8.))
+                    text(key, Type::SMALL, t.dim)
+                        .w(size::KEY_COLUMN)
                         .flex_shrink_0(),
                 )
-                .child(div().flex_1().min_w(rems(0.)).child(value))
+                .child(div().flex_1().min_w(size::NONE).child(value))
         }))
 }
 
-/// A line of news under a rule in its `tone`: waiting, or a failure.
-/// No fill.
+/// A line of news in a rounded box: waiting, or a failure. One in the
+/// refusal's color sits on its wash.
 pub fn notice(
     glyph: Icon,
     text: impl Into<SharedString>,
@@ -1096,17 +989,21 @@ pub fn notice(
     style: Type,
     t: &Theme,
 ) -> Div {
+    let bad = tone == t.red;
     div()
         .flex()
         .items_center()
         .gap(sp(2.5))
-        .pt(sp(2.5))
-        .border_t_2()
-        .border_color(tone)
+        .px(sp(3.5))
+        .py(sp(2.5))
+        .border_1()
+        .border_color(if bad { t.red_border } else { t.border_strong })
+        .bg(if bad { t.red_soft } else { t.card })
+        .rounded(radius::BOX)
         .typeset(style)
-        .text_color(if tone == t.red { t.red } else { t.text_soft })
+        .text_color(if bad { t.red } else { t.text_soft })
         .child(icon(glyph, IconSize::LARGE, tone))
-        .child(div().flex_1().min_w(rems(0.)).child(text.into()))
+        .child(div().flex_1().min_w(size::NONE).child(text.into()))
 }
 
 /// A modal dialog over a dimmed backdrop: a title, a message and what
@@ -1128,9 +1025,8 @@ pub fn dialog(
     )
 }
 
-/// A modal over a dimmed backdrop: a title in the display face, a
-/// message, then anything the message asks for (a field, a choice)
-/// above the actions.
+/// A modal over a dimmed backdrop: a title, a message, then anything
+/// the message asks for (a field, a choice) above the actions.
 pub fn modal(
     glyph: Svg,
     title: impl Into<SharedString>,
@@ -1153,14 +1049,13 @@ pub fn modal(
             // A set width, not a share of the backdrop, so wrapped text
             // is measured at the width it is drawn at.
             div()
-                .w(rems(27.5))
+                .w(size::DIALOG)
                 .max_w_full()
                 .flex()
                 .flex_col()
                 .gap(sp(3.))
                 .p(sp(5.))
                 .raised(t)
-                .border_color(t.border_strong)
                 .lifted(t)
                 .child(
                     div()
@@ -1173,9 +1068,9 @@ pub fn modal(
                             // instead of running out of it.
                             div()
                                 .flex_1()
-                                .min_w(rems(0.))
-                                .typeset(Type::SECTION.sized(17.))
-                                .text_color(t.bright)
+                                .min_w(size::NONE)
+                                .typeset(Type::SECTION)
+                                .text_color(t.text)
                                 .child(title.into()),
                         ),
                 )
@@ -1192,7 +1087,7 @@ pub fn modal(
                         .flex()
                         .items_center()
                         .justify_end()
-                        .gap(sp(4.))
+                        .gap(sp(2.))
                         .child(actions),
                 ),
         )
@@ -1204,13 +1099,14 @@ pub fn empty(text: impl Into<SharedString>, t: &Theme) -> Div {
         .flex()
         .justify_center()
         .py(sp(12.))
-        .text_color(t.muted)
+        .text_color(t.dim)
         .child(text.into())
 }
 
 // Forms.
 
-/// A text field in a square 44 px outline.
+/// A text field (`.search`): the card's fill in a thin border, 44 px so
+/// a finger hits it.
 pub fn field(input: &Entity<TextInput>, mono: bool, t: &Theme) -> Div {
     div()
         .flex()
@@ -1219,45 +1115,54 @@ pub fn field(input: &Entity<TextInput>, mono: bool, t: &Theme) -> Div {
         .px(sp(3.))
         .well(t)
         .typeset(if mono { Type::SMALL.mono() } else { Type::BODY })
+        .text_color(t.text)
         .child(input.clone())
 }
 
-/// An on/off switch, as two squares: a block that sits left in an
-/// outline when off, and right in a filled track when on. Callers add
-/// the id and the click.
+/// An on/off switch: a rounded track with a square thumb, at the left
+/// on the raised fill when off, at the right on violet when on. Callers
+/// add the id and the click.
 pub fn switch(on: bool, t: &Theme) -> Div {
     div()
-        .w(rems(2.25))
-        .h(rems(1.25))
+        .w(size::SWITCH_W)
+        .h(size::SWITCH_H)
         .flex_shrink_0()
         .flex()
         .items_center()
-        .p(sp(0.5))
+        .px(sp(0.5))
         .border_1()
+        .rounded(radius::CONTROL)
         .when(on, |track| {
             track
                 .accent_key(t)
                 .border_color(t.roles.primary)
                 .justify_end()
         })
-        .when(!on, |track| track.border_color(t.border_strong))
+        .when(!on, |track| {
+            track.bg(t.raised).border_color(t.border_strong)
+        })
         .cursor_pointer()
-        .child(div().size(rems(0.875)).bg(if on {
-            t.roles.on_primary
-        } else {
-            t.slate
-        }))
+        .child(
+            div()
+                .size(size::SWITCH_THUMB)
+                .rounded(radius::KEY)
+                .bg(if on { t.roles.on_primary } else { t.dim }),
+        )
 }
 
-/// A square checkbox: 18 px, or 20 px for a phone's touch rows.
+/// A rounded checkbox: 18 px, or 20 px for a phone's touch rows.
 pub fn checkbox(checked: bool, large: bool, t: &Theme) -> Div {
-    let size = if large { 20. } else { 18. };
     let checkbox = div()
-        .size(rems((size) / 16.))
+        .size(if large {
+            size::CHECKBOX_TOUCH
+        } else {
+            size::CHECKBOX
+        })
         .flex_shrink_0()
         .flex()
         .items_center()
-        .justify_center();
+        .justify_center()
+        .rounded(radius::SMALL);
     if checked {
         checkbox.accent_key(t).child(icon(
             Icon::Check,
@@ -1269,13 +1174,13 @@ pub fn checkbox(checked: bool, large: bool, t: &Theme) -> Div {
             t.roles.on_primary,
         ))
     } else {
-        checkbox.well(t)
+        checkbox.bg(t.card).border_1().border_color(t.border_strong)
     }
 }
 
 // Layout.
 
-/// A scrolling screen body with the layout's padding.
+/// A scrolling screen body with a page's padding (`.pgc`).
 pub fn screen(
     id: &'static str,
     compact: bool,
@@ -1284,15 +1189,16 @@ pub fn screen(
     div()
         .id(id)
         .flex_1()
-        .min_h(rems(0.))
+        .min_h(size::NONE)
         .overflow_y_scroll()
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(sp(4.5))
-                .px(sp(if compact { 4. } else { 8. }))
-                .py(sp(if compact { 4. } else { 6. }))
+                .px(sp(if compact { 4. } else { 6. }))
+                .pt(sp(if compact { 4. } else { 5. }))
+                .pb(sp(if compact { 4. } else { 8. }))
                 .child(content),
         )
 }
@@ -1302,14 +1208,14 @@ pub fn phone_body(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex_1()
-        .min_h(rems(0.))
+        .min_h(size::NONE)
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(sp(4.5))
+        .gap(sp(4.))
         .px(sp(4.))
-        .py(sp(5.))
-        .typeset(Type::LEAD)
+        .py(sp(4.))
+        .typeset(Type::BODY)
 }
 
 /// Anything, as an element.
@@ -1317,10 +1223,10 @@ pub fn any(element: impl IntoElement) -> AnyElement {
     element.into_any_element()
 }
 
-/// A table from a model's reply: a header row in small muted print
-/// over a rule (left out with its rule when `head` is empty), rows
-/// split by hairlines, each cell lined up as its
-/// column says. Columns share the width; long cells wrap.
+/// A table (`.tbl`): a header row in small quiet print over a line
+/// (left out with its line when `head` is empty), rows split by lines,
+/// each cell lined up as its column says. Columns share the width; long
+/// cells wrap. A row may have fewer or more cells than the head.
 pub fn table(
     align: &[crate::markdown::Align],
     head: Vec<AnyElement>,
@@ -1339,53 +1245,26 @@ pub fn weighted_table(
     rows: Vec<Vec<AnyElement>>,
     t: &Theme,
 ) -> Div {
-    use crate::markdown::Align;
-    let row = |cells: Vec<AnyElement>, header: bool| {
-        div()
-            .flex()
-            .w_full()
-            .border_color(t.hairline)
-            .when(!header, |row| row.border_b_1())
-            .when(header, |row| {
-                row.border_b_2()
-                    .border_color(t.slate)
-                    .text_color(t.dim)
-                    .typeset(Type::CAPTION)
-            })
-            .children(cells.into_iter().enumerate().map(|(n, content)| {
-                let weight = weights.get(n).copied().unwrap_or(1.).max(0.1);
-                let cell = div()
-                    .flex_grow(weight)
-                    .flex_shrink(1.)
-                    .flex_basis(rems(0.))
-                    .min_w(rems(0.))
-                    .pr(sp(3.5))
-                    .py(sp(2.));
-                let cell = match align.get(n) {
-                    Some(Align::Right) => cell.text_right(),
-                    Some(Align::Center) => cell.text_center(),
-                    _ => cell,
-                };
-                cell.child(content)
-            }))
-    };
     div()
         .flex()
         .flex_col()
         .w_full()
-        .typeset(Type::SMALL)
-        .when(!head.is_empty(), |table| table.child(row(head, true)))
-        .children(rows.into_iter().map(|cells| row(cells, false)))
+        .when(!head.is_empty(), |table| {
+            table.child(table_head(head, align, weights, t))
+        })
+        .children(
+            rows.into_iter()
+                .map(|cells| table_row(cells, align, weights, t)),
+        )
 }
 
-/// A fenced block of code from a reply, in the monospace face on a
-/// flat band, with its language on a line of its own over it, at the
-/// right.
+/// A fenced block of code from a reply, in the monospace face in a
+/// well, with its language on a line of its own over it, at the right.
 pub fn code_block(lang: Option<&str>, text: &str, t: &Theme) -> Div {
-    band_code(lang, text, None, true, t)
+    well_code(lang, text, None, true, t)
 }
 
-/// Code on a band, as a tool's body shows it (ADR 0060): with each
+/// Code in a well, as a tool's body shows it (ADR 0060): with each
 /// line's number in a gutter from `first` when given, and no label: the
 /// call's line says what it is. Numbered lines do not wrap, so each
 /// number stays beside its line.
@@ -1395,27 +1274,28 @@ pub fn numbered_code_block(
     first: Option<u32>,
     t: &Theme,
 ) -> Div {
-    band_code(lang, text, first, false, t)
+    well_code(lang, text, first, false, t)
 }
 
-/// Code on a band, in `lang`'s colors, its language over it when
-/// `labeled`.
-fn band_code(
+/// Code in a well (`.json`), in `lang`'s colors, its language over it
+/// when `labeled`.
+fn well_code(
     lang: Option<&str>,
     text: &str,
     first: Option<u32>,
     labeled: bool,
     t: &Theme,
 ) -> Div {
+    let code = Type::CODE.leading(1.6);
     let gutter = first.map(|first| {
         let count = text.lines().count().max(1) as u32;
         let numbers: Vec<String> =
             (first..first + count).map(|n| n.to_string()).collect();
         div()
             .flex_shrink_0()
-            .pr(sp(3.))
+            .pr(sp(3.5))
             .text_right()
-            .typeset(Type::SMALL.mono())
+            .typeset(code)
             .text_color(t.dim)
             .child(numbers.join("\n"))
     });
@@ -1425,7 +1305,11 @@ fn band_code(
         .flex_col()
         .px(sp(3.5))
         .py(sp(3.))
-        .bg(t.card)
+        .bg(t.well)
+        .border_1()
+        .border_color(t.border_strong)
+        .rounded(radius::BOX)
+        .overflow_hidden()
         // Its language, on a line of its own at the right, over the
         // code and never on it.
         .children(lang.filter(|_| labeled).map(|lang| {
@@ -1439,7 +1323,7 @@ fn band_code(
             div().flex().children(gutter).child(
                 div()
                     .flex_1()
-                    .min_w(rems(0.))
+                    .min_w(size::NONE)
                     .when(first.is_some(), |code| {
                         code.whitespace_nowrap().overflow_x_hidden()
                     })
@@ -1452,7 +1336,7 @@ fn band_code(
                                 let parts =
                                     crate::syntax::highlight_cached(lang, text);
                                 div()
-                                    .typeset(Type::SMALL.mono())
+                                    .typeset(code)
                                     .text_color(t.text_soft)
                                     .child(crate::select::selectable(
                                         gpui::StyledText::new(text.to_owned())
@@ -1465,7 +1349,7 @@ fn band_code(
                                     ))
                             }
                             None => div()
-                                .typeset(Type::SMALL.mono())
+                                .typeset(code)
                                 .text_color(t.text_soft)
                                 .child(crate::select::selectable(
                                     gpui::StyledText::new(text.to_owned()),
@@ -1477,60 +1361,24 @@ fn band_code(
 }
 
 /// One line of code in the mono face, the byte ranges in `marked` on a
-/// flat blue ground: a line a search found, and where. It does not
-/// wrap.
+/// cyan wash (`.hit mark`): a line a search found, and where. It does
+/// not wrap.
 pub fn marked_line(
     text: &str,
     marked: &[std::ops::Range<usize>],
     t: &Theme,
 ) -> Div {
-    let run = |len: usize, on: bool| gpui::TextRun {
-        len,
-        font: gpui::font(crate::theme::MONO),
-        color: if on { t.bright } else { t.text_soft },
-        background_color: on.then_some(t.accent_border),
-        underline: None,
-        strikethrough: None,
-    };
-    // A range's end moved back to where a character starts.
-    let floor = |mut at: usize| {
-        at = at.min(text.len());
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
-    };
-    let mut ranges: Vec<(usize, usize)> = marked
-        .iter()
-        .map(|range| (floor(range.start), floor(range.end)))
-        .collect();
-    ranges.sort_unstable();
-    let mut runs = Vec::new();
-    let mut at = 0;
-    for (start, end) in ranges {
-        let start = start.max(at);
-        if start >= end {
-            continue;
-        }
-        if start > at {
-            runs.push(run(start - at, false));
-        }
-        runs.push(run(end - start, true));
-        at = end;
-    }
-    if at < text.len() {
-        runs.push(run(text.len() - at, false));
-    }
     div()
-        .typeset(Type::CAPTION.mono())
-        .text_color(t.text_soft)
+        .typeset(Type::CODE)
+        .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden()
-        .child(crate::select::selectable(if runs.is_empty() {
-            gpui::StyledText::new(text.to_owned())
-        } else {
-            gpui::StyledText::new(text.to_owned()).with_runs(runs)
-        }))
+        .child(crate::select::selectable(washed(
+            text,
+            marked,
+            t.text,
+            t.match_wash,
+        )))
 }
 
 /// Quoted blocks, set off by a bar on the left.
@@ -1542,7 +1390,7 @@ pub fn quote(children: Vec<AnyElement>, t: &Theme) -> Div {
         .pl(sp(3.5))
         .border_l_2()
         .border_color(t.border_strong)
-        .text_color(t.muted)
+        .text_color(t.text_soft)
         .children(children)
 }
 
@@ -1561,7 +1409,7 @@ pub fn list_item(marker: String, children: Vec<AnyElement>, t: &Theme) -> Div {
         .child(
             div()
                 .flex_1()
-                .min_w(rems(0.))
+                .min_w(size::NONE)
                 .flex()
                 .flex_col()
                 .gap(sp(1.5))
@@ -1569,17 +1417,18 @@ pub fn list_item(marker: String, children: Vec<AnyElement>, t: &Theme) -> Div {
         )
 }
 
-/// A heading in a reply: 1 is largest; from 3 on, body size in bold.
+/// A heading in a reply: 1 is largest; from 3 on, body size in
+/// semibold.
 pub fn md_heading(level: u8, content: AnyElement, t: &Theme) -> Div {
     div()
         .pt(sp(1.))
         .text_color(t.text)
-        .font_weight(weight::STRONG)
         .typeset(match level {
             1 => Type::HEADING,
-            2 => Type::LEAD,
+            2 => Type::SUBTITLE,
             _ => Type::BODY,
         })
+        .font_weight(weight::STRONG)
         .child(content)
 }
 
@@ -1609,7 +1458,8 @@ pub fn qr_code(text: &str, size: f32) -> Option<Div> {
                     bounds.top() + module * y,
                 );
                 // A hair wider, so neighbours meet without seams.
-                let side = gpui::size(module + px(0.3), module + px(0.3));
+                let side =
+                    gpui::size(module + gpui::px(0.3), module + gpui::px(0.3));
                 window.paint_quad(gpui::fill(
                     gpui::Bounds::new(origin, side),
                     black,
@@ -1629,13 +1479,16 @@ pub fn qr_code(text: &str, size: f32) -> Option<Div> {
     )
 }
 
-/// [`qr_code`] printed over the hard offset: its white plate on a block
-/// of the offset's color, down and right.
+/// [`qr_code`] as a screen shows it: its white plate with rounded
+/// corners, in a thin border.
 pub fn printed_qr_code(text: &str, size: f32, t: &Theme) -> Option<Div> {
     Some(
         qr_code(text, size)?
             .flex_shrink_0()
-            .shadow(offset(4., t.offset)),
+            .rounded(radius::BOX)
+            .border_1()
+            .border_color(t.border_strong)
+            .overflow_hidden(),
     )
 }
 
@@ -1707,11 +1560,11 @@ pub fn note(
                 .child(head.plugin.clone()),
         )
         .when(!compact && !head.text.is_empty(), |row| {
-            row.child(
-                div()
-                    .min_w(rems(0.))
-                    .child(crate::prose::rich(&head.text, t.muted, t)),
-            )
+            row.child(div().min_w(size::NONE).child(crate::prose::rich(
+                &head.text,
+                t.text_soft,
+                t,
+            )))
         })
         .child(div().flex_1())
         .when_some(head.detail.clone().filter(|_| !compact), |row, detail| {
@@ -1724,14 +1577,23 @@ pub fn note(
         (false, false) => 5.,
     };
     // A note is a line of the transcript, quieter than what the agent
-    // says; one that warns sits under a rule in its tone.
+    // says; one that warns sits in a box on its tone's wash.
+    let (edge, wash) = match head.tone {
+        Tone::Danger => (t.red_border, t.red_soft),
+        _ => (t.accent_border, t.blue_soft),
+    };
     div()
         .flex()
         .flex_col()
         .gap(sp(2.))
         .typeset(Type::CAPTION)
         .when(warns, |card| {
-            card.pt(sp(2.5)).border_t_2().border_color(ink)
+            card.px(sp(3.5))
+                .py(sp(2.5))
+                .border_1()
+                .border_color(edge)
+                .bg(wash)
+                .rounded(radius::BOX)
         })
         .child(header)
         .when(compact && !head.text.is_empty(), |card| {
@@ -1747,9 +1609,9 @@ pub fn note(
         })
 }
 
-/// A key, as a popover's hints show it: its name in small mono.
+/// A key, as a popover's hints show it (`kbd`).
 pub fn key_hint(label: &'static str, t: &Theme) -> Div {
-    mono(label, Type::MICRO, t.dim)
+    kbd(label, t)
 }
 
 /// The keys a popover takes, in a row at its foot.
@@ -1763,7 +1625,7 @@ pub fn hints(keys: &[(&'static str, &'static str)], t: &Theme) -> Div {
         .pb(sp(1.))
         .mt(sp(1.))
         .border_t_1()
-        .border_color(t.hairline)
+        .border_color(t.border_strong)
         .children(keys.iter().map(|(label, does)| {
             div()
                 .flex()

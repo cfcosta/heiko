@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use gpui::{Hsla, TextRun, font};
+use gpui::{Hsla, TextRun};
 pub use heiko_ui_data::syntax::Lang;
 use tree_sitter_highlight::{
     HighlightConfiguration,
@@ -22,7 +22,7 @@ use tree_sitter_highlight::{
     Highlighter,
 };
 
-use crate::theme::{MONO, SyntaxLook};
+use crate::theme::SyntaxLook;
 
 fn configuration(lang: Lang) -> HighlightConfiguration {
     use tree_sitter_javascript as js;
@@ -328,7 +328,7 @@ pub fn runs(
         TextRun {
             len,
             // No italic comments: the bundled mono face has none.
-            font: font(MONO),
+            font: crate::theme::mono_font(),
             color: kind.map_or(plain, |kind| look.color(kind)),
             background_color: None,
             underline: None,

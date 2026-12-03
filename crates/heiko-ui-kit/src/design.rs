@@ -2,7 +2,9 @@
 //! crate names may write raw design values (a font size or weight, a
 //! color literal, a numeric radius or spacing). Everything else takes
 //! them from [`crate::theme`] and [`crate::components`]. `heiko-ui` and
-//! every plugin's UI run [`check`] in a test.
+//! every plugin's UI run [`check`] in a test. The kit holds itself to
+//! [`check_strict`], which also refuses a raw `rems(...)` and GPUI's own
+//! white and black; the other crates move to it as they are redrawn.
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,12 @@ const RULES: [(&str, &str); 5] = [
     ("rgb(0x", "a `Theme` color"),
     ("rgba(0x", "a `Theme` color"),
     ("hsla(", "a `Theme` color"),
+];
+
+/// What [`check_strict`] refuses on top of [`RULES`].
+const STRICT: [(&str, &str); 2] = [
+    ("gpui::white()", "a `Theme` color"),
+    ("gpui::black()", "a `Theme` color"),
 ];
 
 /// Style methods that must take a token, not a number in `px(...)`.
@@ -50,6 +58,30 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Every raw design value under `src` outside the `allowed` files
 /// (paths relative to `src`, with `/`), as `file:line: what; use what`.
 pub fn check(src: &Path, allowed: &[&str]) -> Vec<String> {
+    scan(src, allowed, false)
+}
+
+/// [`check`], and also every raw `rems(<number>)` and every
+/// `gpui::white()` or `gpui::black()`: a size is a `theme::size` or
+/// `sp(...)` token, and a color is the theme's.
+pub fn check_strict(src: &Path, allowed: &[&str]) -> Vec<String> {
+    scan(src, allowed, true)
+}
+
+/// Whether `code` holds `rems(` followed by a number, as a call of its
+/// own and not the end of a longer name.
+fn raw_rems(code: &str) -> bool {
+    code.match_indices("rems(").any(|(at, _)| {
+        let named = code[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let rest = code[at + 5..].trim_start().trim_start_matches('-');
+        !named && rest.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+    })
+}
+
+fn scan(src: &Path, allowed: &[&str], strict: bool) -> Vec<String> {
     let mut files = Vec::new();
     sources(src, &mut files);
     let mut found = Vec::new();
@@ -65,13 +97,21 @@ pub fn check(src: &Path, allowed: &[&str]) -> Vec<String> {
         let text = std::fs::read_to_string(&file).unwrap();
         for (n, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
-            for (pattern, instead) in RULES {
+            let strict_rules: &[(&str, &str)] =
+                if strict { &STRICT } else { &[] };
+            for (pattern, instead) in RULES.iter().chain(strict_rules) {
                 if code.contains(pattern) {
                     found.push(format!(
                         "{name}:{}: `{pattern}`; use {instead}",
                         n + 1
                     ));
                 }
+            }
+            if strict && raw_rems(code) {
+                found.push(format!(
+                    "{name}:{}: `rems(<number>)`; use a `theme::size` token or `sp(...)`",
+                    n + 1
+                ));
             }
             for method in SPACED {
                 let Some(at) = code.find(&format!("{method}px(")) else {
@@ -93,4 +133,20 @@ pub fn check(src: &Path, allowed: &[&str]) -> Vec<String> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raw_rems;
+
+    #[test]
+    fn a_raw_rems_is_a_number_and_not_an_expression() {
+        assert!(raw_rems(".w(rems(1.5))"));
+        assert!(raw_rems("rems( -0.5)"));
+        assert!(raw_rems("gpui::rems(.5)"));
+        assert!(!raw_rems(".w(rems(size / 16.))"));
+        assert!(!raw_rems(".w(rems((size) / 16.))"));
+        assert!(!raw_rems("to_rems(2.)"));
+        assert!(!raw_rems("let rems = 4;"));
+    }
 }
