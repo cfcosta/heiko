@@ -160,6 +160,9 @@ impl std::fmt::Debug for Clock {
 pub struct SqliteStore {
     writer: SqlitePool,
     reader: SqlitePool,
+    /// Keeps a named shared-cache in-memory database alive if `sqlx` closes
+    /// and replaces the single pool connection after a mid-query cancellation.
+    _memory_anchor: Option<Arc<Mutex<sqlx::SqliteConnection>>>,
     stats: Arc<Mutex<WriterStats>>,
     clock: Clock,
     /// Set while `query()` has `PRAGMA query_only = ON` on the shared
@@ -358,6 +361,7 @@ impl SqliteStore {
         Ok(Self {
             writer,
             reader,
+            _memory_anchor: None,
             stats: Arc::default(),
             clock: Clock::default(),
             query_only_dirty: Arc::new(AtomicBool::new(false)),
@@ -365,17 +369,25 @@ impl SqliteStore {
     }
 
     /// An in-memory database for tests: one connection serves both roles,
-    /// because each connection to `sqlite::memory:` is its own database.
-    ///
-    /// That connection must never close, or the database goes with it, so
-    /// the pool keeps it with no idle timeout and no maximum lifetime.
-    /// Acquiring it never times out either: callers queue for the one
-    /// connection, and a timeout would only fire spuriously, for example
-    /// under tokio's paused clock.
+    /// backed by a unique named shared-cache URI with a pinned anchor
+    /// connection so mid-query cancellation never wipes the database.
     pub async fn memory() -> Result<Self> {
-        let options = SqliteConnectOptions::from_str("sqlite::memory:")
+        use std::sync::atomic::AtomicU64;
+
+        use sqlx::Connection as _;
+
+        static NEXT_MEM: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_MEM.fetch_add(1, Ordering::Relaxed);
+        let uri = format!(
+            "sqlite:file:heiko_mem_{}_{id}?mode=memory&cache=shared",
+            std::process::id()
+        );
+        let options = SqliteConnectOptions::from_str(&uri)
             .map_err(database)?
             .foreign_keys(true);
+        let anchor = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .map_err(database)?;
         let pool = SqlitePoolOptions::new()
             .min_connections(1)
             .max_connections(1)
@@ -389,6 +401,7 @@ impl SqliteStore {
         Ok(Self {
             writer: pool.clone(),
             reader: pool,
+            _memory_anchor: Some(Arc::new(Mutex::new(anchor))),
             stats: Arc::default(),
             clock: Clock::default(),
             query_only_dirty: Arc::new(AtomicBool::new(false)),

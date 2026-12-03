@@ -1379,21 +1379,24 @@ fn cancelled_query_on_memory_store_does_not_poison_writes() {
     block_on_io(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         store.create_run(&new_run("a")).await.unwrap();
-        // Poll a slow recursive CTE query and drop it mid-flight.
+        // Poll a slow recursive CTE query until it is definitely in flight,
+        // then drop the future mid-flight.
         {
             let mut fut = store.query(
-                "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 200000) SELECT sum(x) FROM c",
+                "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 50000000) SELECT sum(x) FROM c",
                 10,
             );
             let waker = Waker::noop();
             let mut cx = Context::from_waker(waker);
-            for _ in 0..4 {
-                if matches!(fut.as_mut().poll(&mut cx), Poll::Ready(_)) {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-            }
-            // Drop `fut` regardless of completion state.
+            assert!(
+                matches!(fut.as_mut().poll(&mut cx), Poll::Pending),
+                "query must still be in flight when dropped"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            assert!(
+                matches!(fut.as_mut().poll(&mut cx), Poll::Pending),
+                "query finished before mid-flight cancellation could be tested"
+            );
         }
         // Subsequent writes and `usize::MAX` limit must both work.
         store.create_run(&new_run("b")).await.unwrap();
