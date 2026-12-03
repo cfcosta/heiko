@@ -1,6 +1,6 @@
 # 0075: Projects, an inbox, issues and runs
 
-- Status: proposed. Not built. When built it replaces the rail of
+- Status: accepted. Not built yet. When built it replaces the rail of
   repositories, Home's "Since" list and the sidebar's attention marks,
   and it changes the look that [0057](0057-the-interface-is-flat-and-printed.md)
   set. The chat's rules in
@@ -123,7 +123,8 @@ this look, and belong to the project:
 
 - A rule's two thresholds are two marks on a row of bars. A rule that
   is clear shows a check; a rule with flagged, blocked or held calls
-  says so with the count, because no mark alone can.
+  shows that state's own icon and its count. The screen's header names
+  the three icons once, beside their totals.
 - A held final answer is an inbox item: send it back, or let it
   through.
 - A server that a project's file wants to start is an inbox item:
