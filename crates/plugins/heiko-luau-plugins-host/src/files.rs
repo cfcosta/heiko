@@ -432,7 +432,15 @@ impl Files {
             }
         };
         if let Some(root) = self.root(folder) {
-            let mut roots = vec![root];
+            let mut roots = vec![root.clone()];
+            if folder == heiko_luau_plugins::WORKSPACE {
+                for (name, _) in &self.repositories {
+                    let mounted = root.join(name);
+                    if mounted.exists() {
+                        roots.push(mounted);
+                    }
+                }
+            }
             if let (Some(rest), Some(_)) = (rest, &self.repository) {
                 roots.extend(self.siblings.iter().map(|dir| in_dir(dir, rest)));
             }

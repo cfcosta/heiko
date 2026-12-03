@@ -138,8 +138,7 @@ fn check(ws: &Workspace) {
     // The sidebar lists the listed projects' runs, and no other's.
     let hidden_run = |run: &RunView| {
         let project = catalog.project(ws.project_of(run)).unwrap();
-        let home = catalog.repo_by_id(&run.repos[0]).unwrap();
-        project.hidden || home.hidden
+        project.hidden
     };
     let rows = ws.project_rows("");
     for project in &rows {
@@ -370,6 +369,7 @@ fn a_project_with_no_repository_left_stays_listed(cx: &mut TestAppContext) {
         moved.repo_mut("p2-r2").unwrap().project = p0.clone();
         ws.apply(HostUpdate::catalog(moved), cx);
         assert!(ws.catalog().is_listed_project(&p2));
+        assert!(ws.catalog().repos_of(&p2).is_empty());
         assert!(ws.project_rows("").iter().any(|rows| rows.project.id == p2));
         assert_eq!(ws.selected_project(), Some(&p2));
         assert_eq!(ws.selected_repo(), None);
@@ -381,8 +381,8 @@ fn a_project_with_no_repository_left_stays_listed(cx: &mut TestAppContext) {
     });
 }
 
-/// Pinned: a project keeps its last repository; any other can be
-/// removed, and its runs leave the sidebar.
+/// Pinned: under ADR 0076 a project can remove any repository,
+/// including its last one, while keeping its project-owned runs.
 #[gpui::test]
 fn a_project_keeps_its_last_repository(cx: &mut TestAppContext) {
     let catalog = Catalog {
@@ -407,10 +407,10 @@ fn a_project_keeps_its_last_repository(cx: &mut TestAppContext) {
         assert_eq!(ws.project_rows("")[0].runs.len(), 1);
         ws.remove_repo("b", cx);
         assert_eq!(ws.catalog().repos_of(&p).len(), 1);
-        assert!(ws.project_rows("")[0].runs.is_empty());
+        assert_eq!(ws.project_rows("")[0].runs.len(), 1);
         ws.remove_repo("a", cx);
-        assert_eq!(ws.catalog().repos_of(&p).len(), 1, "the last one stays");
-        assert_eq!(ws.selected_repo(), Some("a"));
+        assert!(ws.catalog().repos_of(&p).is_empty());
+        assert!(ws.catalog().is_listed_project(&p));
         check(ws);
     });
 }

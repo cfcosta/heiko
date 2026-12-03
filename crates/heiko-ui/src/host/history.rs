@@ -146,28 +146,34 @@ pub(super) async fn stored_ending(
     let Some(record) = store.run(run).await? else {
         return Ok(None);
     };
-    let parent = match record.kind {
-        RunKind::Fork { parent, .. } | RunKind::Subagent { parent, .. } => {
-            parent
-        }
-        RunKind::Root => return Ok(None),
-    };
-    let of_parent = |entries: Vec<(i64, String)>| -> Vec<(String, String)> {
-        entries
-            .into_iter()
-            .map(|(_, body)| (parent.clone(), body))
-            .collect()
-    };
     let entered = entered_of(store, run).await?;
-    // One that works in several repositories landed when it did in
-    // each: on its parent, and on each other repository's main chat.
-    let landings = if entered.is_empty() {
-        of_parent(store.plugin_entries(&parent, LANDING_RECORD).await?)
-    } else {
-        store.plugin_entries_everywhere(LANDING_RECORD).await?
+    let (landings, links) = match record.kind {
+        RunKind::Fork { parent, .. } | RunKind::Subagent { parent, .. } => {
+            let of_parent =
+                |entries: Vec<(i64, String)>| -> Vec<(String, String)> {
+                    entries
+                        .into_iter()
+                        .map(|(_, body)| (parent.clone(), body))
+                        .collect()
+                };
+            let landings = if entered.is_empty() {
+                of_parent(store.plugin_entries(&parent, LANDING_RECORD).await?)
+            } else {
+                store.plugin_entries_everywhere(LANDING_RECORD).await?
+            };
+            let links = of_parent(
+                store.plugin_entries(&parent, WORKSPACE_PLUGIN).await?,
+            );
+            (landings, links)
+        }
+        RunKind::Root => {
+            let landings =
+                store.plugin_entries_everywhere(LANDING_RECORD).await?;
+            let links =
+                store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?;
+            (landings, links)
+        }
     };
-    let links =
-        of_parent(store.plugin_entries(&parent, WORKSPACE_PLUGIN).await?);
     let entered = HashMap::from([(run.to_owned(), entered)]);
     Ok(landed(&landings, &links, &entered, listed).remove(run))
 }

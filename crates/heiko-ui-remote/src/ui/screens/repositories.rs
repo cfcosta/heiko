@@ -130,7 +130,14 @@ pub fn render(
         .into_any_element();
     };
     let repos = ws.catalog.repos_of(&project);
-    let several = repos.len() > 1;
+    if repos.is_empty() {
+        return ui::screen(
+            "repositories",
+            compact,
+            ui::empty("No repositories in this project yet.", t),
+        )
+        .into_any_element();
+    }
     let head = ui::table_head(
         ["Repository", "Branch", "Runs working in it", "Not pushed"]
             .into_iter()
@@ -152,7 +159,7 @@ pub fn render(
     for repo in repos {
         table = table.child(row(ws, repo, t, cx));
         if ws.repo_row_menu.as_deref() == Some(&*repo.name) {
-            table = table.child(detail(ws, repo, several, t, cx));
+            table = table.child(detail(ws, repo, true, t, cx));
         }
     }
     table.into_any_element()

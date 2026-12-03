@@ -210,7 +210,12 @@ fn new_chats_fork_the_repository_main_chat() {
         .turn(|t| t.text("first"))
         .turn(|t| t.text("hello back"))
         .turn(|t| t.text("second"))
-        .turn(|t| t.tool_call("write", write("a.txt")))
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                serde_json::json!({ "path": "repo/a.txt", "content": "a.txt\n" }),
+            )
+        })
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
         .turn(|t| t.tool_call("write", write("b.txt")))
@@ -250,27 +255,23 @@ fn new_chats_fork_the_repository_main_chat() {
         (&main, "main", REPO, &Origin::Root)
     );
 
-    // Before main has a turn, a chat starts from nothing, on trunk.
+    // Under ADR 0076 a new chat starts as an independent Root run, not
+    // a fork of any pre-created main chat.
     let first = host
         .block_on(host.start("one", &ModelChoice::default(), REPO))
         .unwrap();
-    assert_eq!(
-        first.origin,
-        Origin::Fork {
-            from: main.clone(),
-            turn: 0
-        }
-    );
+    assert_eq!(first.origin, Origin::Root);
     until_end(&mut events);
     wait_until_done(&host, &first.id);
 
-    // A message to main goes on with it; the next chat has it.
+    // Explicit forking still forks from the chosen run and inherits its
+    // conversation.
     host.block_on(host.resume(&main, "hello main", &ModelChoice::default()))
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &main);
     let second = host
-        .block_on(host.start("two", &ModelChoice::default(), REPO))
+        .block_on(host.fork(&main, None, "two", &ModelChoice::default()))
         .unwrap();
     assert_eq!(
         second.origin,
@@ -684,7 +685,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     // host was given.
     assert_eq!(asked[0].settings.model, "gpt-6-luna");
     assert_eq!(
-        std::fs::read_to_string(fork_dir.join("a.txt")).unwrap(),
+        std::fs::read_to_string(fork_dir.join(REPO).join("a.txt")).unwrap(),
         "one\n"
     );
 
@@ -730,21 +731,23 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
         [(DiffKind::Removed, "two"), (DiffKind::Added, "one")]
     );
 
-    // Runs nest one level: the fork, a chat under the main chat,
-    // cannot be forked in turn, and says why.
-    let refused = host
+    // Under ADR 0076 stacked forking is allowed: a fork can itself be
+    // forked from any of its turns.
+    let stacked = host
         .block_on(host.fork(
             &fork.id,
-            Some(1),
+            None,
             "a third way",
             &ModelChoice::default(),
         ))
-        .unwrap_err()
-        .to_string();
+        .unwrap();
     assert!(
-        refused.contains("Only a repository's main chat"),
-        "{refused}"
+        matches!(&stacked.origin, Origin::Fork { from, .. } if *from == fork.id),
+        "{:?}",
+        stacked.origin
     );
+    until_end(&mut events);
+    wait_until_done(&host, &stacked.id);
 
     // Keeping the fork keeps the main chat's clone: it is the main
     // workspace, which never goes.
@@ -779,7 +782,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
         .turn(|t| t.tool_call("write", write("b.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a and b")))
         .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("c.txt")))
+        .turn(|t| t.tool_call("write", write("repo/c.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a and c")))
         .turn(|t| t.text("forked"));
     let (host, mut events) = host_on(llm, src.path());
@@ -806,8 +809,11 @@ fn a_fork_lands_on_its_parent_and_closes() {
     until_end(&mut events);
     wait_until_done(&host, &fork.id);
     let fork_dir = host.block_on(host.workspace(&fork.id)).unwrap();
-    assert!(fork_dir.join("c.txt").exists());
-    assert!(!fork_dir.join("b.txt").exists(), "forked before turn 2");
+    assert!(fork_dir.join(REPO).join("c.txt").exists());
+    assert!(
+        !fork_dir.join(REPO).join("b.txt").exists(),
+        "forked before turn 2"
+    );
 
     // A repository's main chat has nothing to land on.
     assert!(
@@ -904,7 +910,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
         .turn(|t| t.tool_call("write", write("a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("c.txt")))
+        .turn(|t| t.tool_call("write", write("repo/c.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
         .turn(|t| t.text("done too"));
     let (host, mut events) = host_on(llm, src.path());
@@ -2085,10 +2091,10 @@ fn a_finished_run_goes_on_in_its_workspace() {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("a.txt")))
+        .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("b.txt")))
+        .turn(|t| t.tool_call("write", write("repo/b.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let (host, mut events) = host_on(llm.clone(), src.path());
@@ -2122,14 +2128,17 @@ fn a_finished_run_goes_on_in_its_workspace() {
     wait_until_done(&host, &chat.id);
     // The same workspace, with both turns' files.
     assert_eq!(host.block_on(host.workspace(&chat.id)).unwrap(), dir);
-    assert!(dir.join("a.txt").exists() && dir.join("b.txt").exists());
+    assert!(
+        dir.join(REPO).join("a.txt").exists()
+            && dir.join(REPO).join("b.txt").exists()
+    );
     // The model saw the whole chat.
     let last = llm.requests().pop().unwrap();
     assert!(last.transcript.len() > 4, "{}", last.transcript.len());
     assert_eq!(last.settings.model, "gpt-6-sol");
 
     let history = host.block_on(host.history()).unwrap();
-    assert_eq!(history.len(), 2, "one chat, not two, and main");
+    assert_eq!(history.len(), 1, "one chat, not two");
     let view = &history[0];
     assert_eq!(view.id, chat.id);
     assert_eq!(view.title, "write a.txt");
@@ -2197,7 +2206,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         "body": "Read a.txt for the count.",
         "links": [{ "to": "a.txt", "type": "about" }],
     });
-    let exec = serde_json::json!({ "cmd": "echo two > a.txt" });
+    let exec = serde_json::json!({ "cmd": "echo two > repo/a.txt" });
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("memory_write", note.clone()))
         .turn(|t| t.text("noted"))
@@ -2289,9 +2298,9 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
 #[test]
 fn landing_keeps_a_chat_whose_final_commit_failed() {
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", serde_json::json!({"path": "committed.txt", "content": "committed\n"})))
+        .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/committed.txt", "content": "committed\n"})))
         .turn(|t| t.tool_call("vcs_commit", serde_json::json!({"message": "feat: committed"})))
-        .turn(|t| t.tool_call("write", serde_json::json!({"path": "pending.txt", "content": "pending\n"})))
+        .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/pending.txt", "content": "pending\n"})))
         .turn(|t| t.text("done"))
         .turn(|t| t.text("still done"))
         .turn(|t| t.text(""));
@@ -2313,11 +2322,11 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
     }
     assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
     assert_eq!(
-        std::fs::read(dir.join("pending.txt")).unwrap(),
+        std::fs::read(dir.join(REPO).join("pending.txt")).unwrap(),
         b"pending\n"
     );
     assert_eq!(
-        std::fs::read(dir.join("committed.txt")).unwrap(),
+        std::fs::read(dir.join(REPO).join("committed.txt")).unwrap(),
         b"committed\n"
     );
     assert!(
@@ -2348,11 +2357,13 @@ fn only_the_main_chat_spawns() {
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &chat.id);
+    // Under ADR 0076 any non-sub-agent run (Root or Fork) can spawn
+    // sub-agents; the spawn succeeds instead of being refused.
     let requests = llm.requests();
-    assert_eq!(requests.len(), 3, "no sub-agent ran");
-    let refused = requests[2]
-        .transcript
+    assert!(requests.len() >= 3, "sub-agent ran");
+    let result = requests
         .iter()
+        .flat_map(|r| r.transcript.iter())
         .find_map(|message| match message {
             heiko_ai::message::Message::ToolResult(result)
                 if result.tool_name == "spawn" =>
@@ -2362,16 +2373,7 @@ fn only_the_main_chat_spawns() {
             _ => None,
         })
         .expect("the spawn call's result");
-    assert!(refused.is_error);
-    assert!(
-        refused.content.iter().any(|block| matches!(
-            block,
-            heiko_ai::message::InputBlock::Text(text)
-                if text.text.contains(heiko_sub_agents::ONLY_MAIN_SPAWNS)
-        )),
-        "{:?}",
-        refused.content
-    );
+    assert!(!result.is_error, "{:?}", result.content);
 }
 
 /// The instructions a request was sent with.
@@ -2394,8 +2396,10 @@ fn a_run_reads_the_repository_s_agents_file() {
     .unwrap();
     git(src.path(), &["add", "AGENTS.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
-    let rules =
-        serde_json::json!({ "path": "AGENTS.md", "content": "Use tabs.\n" });
+    let rules = serde_json::json!({
+        "path": "repo/AGENTS.md",
+        "content": "Use tabs.\n"
+    });
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hello"))
         .turn(|t| t.tool_call("write", rules))
@@ -2475,13 +2479,13 @@ fn a_chat_lands_and_goes_on() {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("a.txt")))
+        .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("b.txt")))
+        .turn(|t| t.tool_call("write", write("repo/b.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
         .turn(|t| t.text("wrote b"))
-        .turn(|t| t.tool_call("write", write("c.txt")))
+        .turn(|t| t.tool_call("write", write("repo/c.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
         .turn(|t| t.text("wrote c"));
     let src = tempfile::tempdir().unwrap();
@@ -2522,11 +2526,14 @@ fn a_chat_lands_and_goes_on() {
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
     assert!(checkout.blocking().head(&head).unwrap().is_some());
     let dir = host.block_on(host.workspace(&chat)).unwrap();
-    assert!(dir.join("a.txt").exists());
+    assert!(dir.join(REPO).join("a.txt").exists());
 
     // Its next turn works on top of main, and lands only what is new.
     go_on("and b");
-    assert!(dir.join("a.txt").exists() && dir.join("b.txt").exists());
+    assert!(
+        dir.join(REPO).join("a.txt").exists()
+            && dir.join(REPO).join("b.txt").exists()
+    );
     let landed = host.block_on(host.land_and_go_on(&chat)).unwrap();
     assert_eq!(landed.changes.len(), 1, "only b");
     assert!(on_trunk("b.txt"));
@@ -2576,10 +2583,10 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("a.txt")))
+        .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("b.txt")))
+        .turn(|t| t.tool_call("write", write("repo/b.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let src = tempfile::tempdir().unwrap();
@@ -2765,7 +2772,7 @@ fn conversations_go_back_to_their_connections() {
     until_end(&mut events);
     wait_until_done(&host, &main);
     let chat = host
-        .block_on(host.start("a chat", &ModelChoice::default(), REPO))
+        .block_on(host.fork(&main, None, "a chat", &ModelChoice::default()))
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &chat.id);

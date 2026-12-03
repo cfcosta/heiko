@@ -529,8 +529,13 @@ impl Host {
             slots.push(slot);
         }
         *self.repos.lock().expect("not poisoned") = slots;
+        // Under ADR 0076 normal code repositories have no pre-created
+        // "main" run; only plugin-owned kinds (such as standalone
+        // agents) keep a dedicated conversation.
         for listed in &listed {
-            self.setting_up(self.main_of(&listed.name))?;
+            if listed.kind.is_some() {
+                self.setting_up(self.main_of(&listed.name))?;
+            }
         }
         Ok(self)
     }
@@ -1026,9 +1031,21 @@ impl Host {
             || self.sub_agent_running(run)
     }
 
+    /// The directory holding per-run project workspaces (`<data>/runs`).
+    pub(super) fn runs_dir(&self) -> PathBuf {
+        self.config
+            .repos
+            .parent()
+            .unwrap_or(&self.config.repos)
+            .join("runs")
+    }
+
     /// The workspace `run` works in, if it started in this session.
     pub async fn workspace(&self, run: &RunId) -> Option<PathBuf> {
         let name = self.session_of(run).workspace?;
+        if !self.is_main(run) {
+            return Some(self.runs_dir().join(&name));
+        }
         Some(
             self.slot_of_run(run)
                 .await
@@ -1358,6 +1375,7 @@ impl Host {
         let refused = models.clone();
         let child_notes = notes.clone();
         let child_policy = sub_policy.clone();
+        let child_project_note = entering::project_note(&repos);
         let spawn = Spawn::with_policy(
             workspace.clone(),
             agents,
@@ -1381,6 +1399,7 @@ impl Host {
                 // A sub-agent is not woken: it ends and lands.
                 let services = child_services(child.as_ref(), None, None);
                 let registered = registered_for_spawn.clone();
+                let child_project_note = child_project_note.clone();
                 Box::pin(async move {
                     let kind = heiko_ui_plugin::RunKind::SubAgent;
                     let built = async {
@@ -1389,6 +1408,14 @@ impl Host {
                             .on_workspace(agent, child.as_ref(), &run)
                             .await?;
                         let agent = registered.with_context(agent, kind, None);
+                        let agent = match child_project_note {
+                            Some(note) => {
+                                agent.plugin(instructions::ExtraInstructions(
+                                    note,
+                                ))
+                            }
+                            None => agent,
+                        };
                         registered.agent_plugins(agent, &run).await
                     };
                     built.await.map_err(|error| format!("{error:#}").into())
@@ -1421,11 +1448,11 @@ impl Host {
             Some(hold) => agent.plugin(hold),
             None => agent,
         };
-        let agent = registered.with_context(
-            agent,
-            kind,
-            (!main).then(|| entering::project_note(&repos)).flatten(),
-        );
+        let agent = registered.with_context(agent, kind, None);
+        let agent = match entering::project_note(&repos) {
+            Some(note) => agent.plugin(instructions::ExtraInstructions(note)),
+            None => agent,
+        };
         let agent = registered.agent_plugins(agent, &run).await?;
         Ok(entering::Built {
             agent,
@@ -2273,11 +2300,15 @@ impl Host {
             ..ContextWindow::default()
         };
         let workspace = self.session_of(&view.id).workspace;
-        let dir = match (repo.checkout.ready(), &workspace) {
-            (Some(repository), Some(name)) => {
-                Some(repository.workspace_dir(name).display().to_string())
+        let dir = match (&workspace, self.is_main(&view.id)) {
+            (Some(name), false) => {
+                Some(self.runs_dir().join(name).display().to_string())
             }
-            _ => None,
+            (Some(name), true) => repo
+                .checkout
+                .ready()
+                .map(|r| r.workspace_dir(name).display().to_string()),
+            (None, _) => None,
         };
         view.plugins = Vec::new();
         view.set_base_plan(

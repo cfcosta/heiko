@@ -169,8 +169,8 @@ fn a_row_opens_on_what_is_the_repositorys_own(cx: &mut TestAppContext) {
     let project = ProjectId::from(PROJECT);
     workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.catalog().repos_of(&project).len(), 1);
-        // Its runs leave the sidebar; History still lists them.
-        assert!(ws.in_removed_repo(ws.run(&id("failed")).unwrap()));
+        // Under ADR 0076 runs belong to the project, so removing a
+        // repository does not hide them, and History still lists them.
         assert!(
             ws.history_runs(Some(&project))
                 .any(|run| run.id == id("failed"))
@@ -179,8 +179,8 @@ fn a_row_opens_on_what_is_the_repositorys_own(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("repository-remove:agent").is_none(),
-        "a project keeps its last repository"
+        cx.debug_bounds("repository-remove:agent").is_some(),
+        "a project can remove its last repository and stay a 0-repo project"
     );
     // Update asks the host for that repository's new commits.
     let update = cx

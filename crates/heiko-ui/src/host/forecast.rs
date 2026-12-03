@@ -211,7 +211,7 @@ fn forecast_in_background(
                 if !host.forecast_current(&repo, generation) {
                     return (Vec::new(), Vec::new());
                 }
-                let Ok(parent) = host.parent_of(&fork).await else {
+                let Ok(parent) = host.land_target(&fork).await else {
                     continue;
                 };
                 host.settle(&fork).await;

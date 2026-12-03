@@ -66,17 +66,16 @@ fn listed() -> Catalog {
 }
 
 #[gpui::test]
-fn a_new_run_on_an_untouched_main_goes_to_main(cx: &mut TestAppContext) {
+fn a_new_run_always_starts_a_new_run(cx: &mut TestAppContext) {
     let (workspace, mut cx, events) = open(cx, vec![main_chat()], listed());
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(Route::NewRun, cx);
         ws.submit_prompt("hello".into(), cx);
-        assert_eq!(ws.route(), &Route::Run(RunId("main".into())));
     });
     assert!(matches!(
         events.borrow().last(),
-        Some(WorkspaceEvent::Say { run, text, .. })
-            if run.0.as_ref() == "main" && text == "hello"
+        Some(WorkspaceEvent::NewRun { prompt, .. })
+            if prompt == "hello"
     ));
 }
 

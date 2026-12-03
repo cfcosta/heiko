@@ -410,9 +410,6 @@ impl Host {
             checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
         });
         drop(repos);
-        if let Err(error) = self.setting_up(self.main_of(name)) {
-            eprintln!("heiko-ui: cannot make {name}'s main chat: {error:#}");
-        }
         self
     }
 
@@ -676,9 +673,7 @@ impl Host {
         }
         let _ = (dir, id);
         self.show_project_of_repo(&name).await;
-        let mut repo = self.repo_entry(&name)?;
-        repo.main = Some(self.main_of(&name).await?);
-        Ok(repo)
+        self.repo_entry(&name)
     }
 
     /// The repository listed as `name`, as the catalog has it, without
@@ -907,30 +902,12 @@ impl Host {
             checkout: CheckoutSlot::new(CheckoutState::Ready(repository.clone())),
         };
         self.repos.lock().expect("not poisoned").push(slot);
-        let main = match self.main_of(&name).await {
-            Ok(main) => main,
-            Err(error) => {
-                self.unlist(&name).await;
-                return Err(NotAdded::Failed(error));
-            }
-        };
         // Added into a project hidden before, it shows the project
         // again, for every interface too.
         self.show_project_of_repo(&name).await;
-        // The setup leaves the main chat's workspace on the root commit:
-        // its first turn would catch up too, but its files are trunk's
-        // from the start.
-        let workspace = repository.main_workspace().to_owned();
-        if let Err(error) = repository.catch_up(&workspace).await {
-            eprintln!(
-                "heiko-ui: cannot move {name}'s main chat onto trunk: {error:#}"
-            );
-        }
         self.catalog_changed();
-        let _ = (folder, id);
-        let mut repo = self.repo_entry(&name).map_err(NotAdded::Failed)?;
-        repo.main = Some(main);
-        Ok(repo)
+        let _ = (folder, id, repository);
+        self.repo_entry(&name).map_err(NotAdded::Failed)
     }
 
     /// Lists the repository `name` again, which the person removed from
@@ -971,7 +948,9 @@ impl Host {
         self.catalog_changed();
         let _ = path;
         let mut repo = self.repo_entry(name)?;
-        repo.main = Some(self.main_of(name).await?);
+        if repo.kind.is_some() {
+            repo.main = Some(self.main_of(name).await?);
+        }
         Ok(repo)
     }
 
@@ -984,23 +963,6 @@ impl Host {
             .iter()
             .find(|listed| listed.name == name)
             .cloned()
-    }
-
-    /// Takes the repository `name` off the list and the host, for an add
-    /// that failed after listing it.
-    async fn unlist(&self, name: &str) {
-        {
-            let mut list = self.list.lock().expect("not poisoned");
-            list.repos.retain(|listed| listed.name != name);
-            list.settle();
-        }
-        self.repos
-            .lock()
-            .expect("not poisoned")
-            .retain(|slot| slot.name != name);
-        if let Err(error) = self.save_list().await {
-            eprintln!("heiko-ui: cannot unlist {name}: {error:#}");
-        }
     }
 
     /// Where a local repository's pushes go, chosen as it is added (ADR

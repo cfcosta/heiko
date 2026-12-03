@@ -296,16 +296,16 @@ fn the_composer_is_a_sentence_of_words(cx: &mut TestAppContext) {
     let new_run = words(&mut cx);
     // With no model chosen yet for the next run, the word says so: a
     // word is never empty, so there is always something to press.
-    // The branch is a word too, as the boards draw it. No plugin keeps
-    // this project's issues, so the sentence names none.
-    assert_eq!(new_run[..3], [REPO, "main", "a model"], "{new_run:?}");
-    assert_eq!(new_run.len(), 4, "{new_run:?}");
+    // Under ADR 0076 there is no repository/branch picker in the new-run
+    // sentence; only model and effort (plus optional issue).
+    assert_eq!(new_run[0], "a model", "{new_run:?}");
+    assert_eq!(new_run.len(), 2, "{new_run:?}");
     assert!(new_run.iter().all(|word| !word.is_empty()));
     // A word that can change opens what changes it: the model's opens
-    // the picker. The branch is the repository's trunk, and does not.
+    // the picker.
     let model = drawn(&mut cx)
         .into_iter()
-        .find(|el| el.kind == "word" && el.text == new_run[2])
+        .find(|el| el.kind == "word" && el.text == new_run[0])
         .unwrap();
     cx.simulate_click(model.bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();

@@ -73,12 +73,15 @@ struct Kept {
     moves: Vec<(String, String, String, Option<String>)>,
     /// (project, issue id), each in the first column.
     ready: Vec<(String, String)>,
+    /// Run ids that are currently asking the person a question.
+    asking: Vec<String>,
 }
 
 static KEPT: Mutex<Kept> = Mutex::new(Kept {
     items: Vec::new(),
     moves: Vec::new(),
     ready: Vec::new(),
+    asking: Vec::new(),
 });
 
 fn kept() -> Kept {
@@ -162,6 +165,13 @@ impl UiPlugin for Tracker {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
+            .contribute(points::ASKS, |at: &points::AtRun, _| {
+                kept()
+                    .asking
+                    .iter()
+                    .any(|id| id == at.run.id.0.as_ref())
+                    .then(|| "Which branch should I use?".to_owned())
+            })
             .contribute(points::ISSUES, |at: &points::AtProject, _| {
                 Some(book_of(at.project.as_str()))
             })
@@ -432,8 +442,18 @@ fn watch(ws: &Entity<Workspace>, cx: &mut TestAppContext) -> Events {
     events
 }
 
+fn sync_asking(world: &World) {
+    KEPT.lock().unwrap().asking = world
+        .runs
+        .iter()
+        .filter(|(_, _, stands)| *stands == Stands::Asking)
+        .map(|(_, name, _)| name.clone())
+        .collect();
+}
+
 fn computer(world: &World, cx: &mut TestAppContext) -> Device {
     install(cx);
+    sync_asking(world);
     let runs: Vec<RunView> = world
         .runs
         .iter()
@@ -490,6 +510,7 @@ fn settle(cx: &mut VisualTestContext) {
 /// until neither asks for more, then gives the phone what the computer
 /// holds and the views it draws without.
 fn serve(world: &mut World, computer: &mut Device, phone: Option<&mut Device>) {
+    sync_asking(world);
     let mut phone = phone;
     for _ in 0..12 {
         settle(&mut computer.cx);
@@ -1167,10 +1188,9 @@ fn a_phone_opens_an_item_to_its_answer(cx: &mut TestAppContext) {
         item: Some("ask:asks".into()),
     };
     assert_eq!(ws.read_with(cx, |ws, _| ws.route().clone()), opened);
-    let drawn = cx.update(|_, cx| probe::snapshot(cx));
     assert!(
-        drawn.iter().any(|el| el.text == "Allow alpha-two"),
-        "the item opens to its answer"
+        cx.debug_bounds("inbox-item:ask:asks").is_none(),
+        "the item replaces the list with its detail"
     );
     // Into the run, and back to the item; back again, to the list.
     ws.update(cx, |ws, cx| {

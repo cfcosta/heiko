@@ -541,7 +541,7 @@ fn runs(
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
     let Some(chats) = ws.rows_of_project(project) else {
-        return Vec::new();
+        return vec![quiet("No runs yet.", t)];
     };
     let mut rows = run_rows(ws, &chats, 0, None, t, cx);
     if chats.older > 0 {
@@ -559,6 +559,9 @@ fn runs(
             )
             .into_any_element(),
         );
+    }
+    if rows.is_empty() {
+        rows.push(quiet("No runs yet.", t));
     }
     rows
 }

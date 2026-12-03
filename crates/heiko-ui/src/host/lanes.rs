@@ -257,7 +257,7 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<DrainReport> {
-        let main = self.parent_of(child).await?;
+        let main = self.land_target(child).await?;
         self.queue_landing_on(child, &main, None).await
     }
 
@@ -384,7 +384,7 @@ impl Host {
     /// Takes `child` out of its main chat's queue; what may land now
     /// lands.
     pub async fn unqueue(&self, child: &RunId) -> anyhow::Result<DrainReport> {
-        let main = self.parent_of(child).await?;
+        let main = self.land_target(child).await?;
         self.unqueue_from(child, &main).await
     }
 

@@ -17,18 +17,35 @@ local READ_LIMIT = format.LIMIT + 4
 return heiko.plugin({
 	uses = { files = { "workspace" } },
 
-	start = function()
-		local ok, text = heiko.try(cmd.files.read(format.FILE, {
-			limit = READ_LIMIT,
-			lossy = true,
-		}))
-		if not ok or type(text) ~= "string" then
+	start = function(_plan, _state, env)
+		local paths = { format.FILE }
+		local seen = { [format.FILE] = true }
+		local repos = env and env.run and env.run.repos or {}
+		for _, repo in ipairs(repos) do
+			if type(repo.name) == "string" and repo.name ~= "" then
+				local p = repo.name .. "/" .. format.FILE
+				if not seen[p] then
+					seen[p] = true
+					table.insert(paths, p)
+				end
+			end
+		end
+		local sections = {}
+		for _, path in ipairs(paths) do
+			local ok, text = heiko.try(cmd.files.read(path, {
+				limit = READ_LIMIT,
+				lossy = true,
+			}))
+			if ok and type(text) == "string" then
+				local section = format.section(text)
+				if section ~= nil then
+					table.insert(sections, section)
+				end
+			end
+		end
+		if #sections == 0 then
 			return nil
 		end
-		local instructions = format.section(text)
-		if instructions == nil then
-			return nil
-		end
-		return heiko.start({ instructions = instructions })
+		return heiko.start({ instructions = table.concat(sections, "\n\n") })
 	end,
 })

@@ -144,11 +144,30 @@ impl Host {
     /// it is, without catching a main chat up with trunk. What it finds
     /// is what the person confirms when they land the child
     /// ([`Host::queue_landing`]).
+    /// Where `child` lands in its primary repository: its parent when
+    /// forked, or its primary repository's trunk handle (`main_of`) when
+    /// it is a top-level `Root` run (ADR 0076).
+    pub(super) async fn land_target(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<RunId> {
+        if self.is_main(child) {
+            anyhow::bail!("{} has no parent", child.0);
+        }
+        match self.parent_of(child).await {
+            Ok(parent) => Ok(parent),
+            Err(_) => {
+                let home = self.slot_of_run(child).await?;
+                self.main_of(&home.name).await
+            }
+        }
+    }
+
     pub async fn preview_landing(
         &self,
         child: &RunId,
     ) -> anyhow::Result<Landing> {
-        let parent = self.parent_of(child).await?;
+        let parent = self.land_target(child).await?;
         self.preview_landing_on(child, &parent).await
     }
 
@@ -186,7 +205,7 @@ impl Host {
         child: &RunId,
         reading: Reading,
     ) -> anyhow::Result<Landing> {
-        let parent = self.parent_of(child).await?;
+        let parent = self.land_target(child).await?;
         self.land_dry_on(child, &parent, reading).await
     }
 
@@ -212,7 +231,7 @@ impl Host {
     /// first, the restack is one jj operation that records what it did,
     /// and the steps after it find nothing to do when done before.
     pub async fn land(&self, child: &RunId) -> anyhow::Result<Landing> {
-        let parent = self.parent_of(child).await?;
+        let parent = self.land_target(child).await?;
         self.land_as(child, &parent, false, false).await
     }
 
@@ -239,7 +258,7 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<Landing> {
-        let parent = self.parent_of(child).await?;
+        let parent = self.land_target(child).await?;
         self.land_as(child, &parent, false, true).await
     }
 
@@ -259,7 +278,7 @@ impl Host {
         {
             return Ok(None);
         }
-        let Ok(parent) = self.parent_of(child).await else {
+        let Ok(parent) = self.land_target(child).await else {
             return Ok(None);
         };
         // Its end went by: it stops in a moment.
@@ -444,7 +463,9 @@ impl Host {
         let workspace = intent.child_workspace.clone();
         self.workspace_closed(&child, &repository.workspace_dir(&workspace))
             .await;
-        repository.forget_workspaces(vec![workspace]).await?;
+        repository.forget_workspaces(vec![workspace.clone()]).await?;
+        let _ = tokio::fs::remove_dir_all(self.runs_dir().join(&workspace))
+            .await;
         self.cut(LandingStep::Workspace)?;
         repository.forget_run(&child).await?;
         // Its workspace has the same name in each repository: the name
@@ -620,6 +641,9 @@ impl Host {
             results.push((item.repo_id, landing));
         }
         self.tell_landed().await;
+        let _ =
+            tokio::fs::remove_dir_all(self.runs_dir().join(&child_workspace))
+                .await;
         Ok(results)
     }
 
@@ -660,7 +684,7 @@ impl Host {
         child: &RunId,
         on: &RunId,
     ) -> anyhow::Result<Option<RepoSlot>> {
-        if &self.parent_of(child).await? == on {
+        if &self.land_target(child).await? == on {
             return Ok(None);
         }
         let home = self.slot_of_run(child).await?;
@@ -872,7 +896,7 @@ impl Host {
     /// not have, and closes it like a landing does (ADR 0009). Both runs
     /// must be idle. The operation log keeps what was abandoned.
     pub async fn drop_child(&self, child: &RunId) -> anyhow::Result<()> {
-        let parent = self.parent_of(child).await?;
+        let parent = self.land_target(child).await?;
         for run in [child, &parent] {
             if self.is_running(run) {
                 anyhow::bail!(
@@ -950,9 +974,13 @@ impl Host {
             .discard(Discard {
                 run: child.clone(),
                 onto,
-                workspace,
+                workspace: workspace.clone(),
             })
-            .await
+            .await?;
+        if let Some(name) = &workspace {
+            let _ = tokio::fs::remove_dir_all(self.runs_dir().join(name)).await;
+        }
+        Ok(())
     }
 
     /// The run `child` was forked from or called by.
