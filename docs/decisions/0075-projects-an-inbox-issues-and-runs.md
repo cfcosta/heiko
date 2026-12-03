@@ -103,6 +103,33 @@ The sidebar shows the inbox's count of waiting items. Its rows for
 issues, the constitution, memory and MCP servers carry counts only, and
 no mark that asks for attention: what needs the person is in the inbox.
 
+The sidebar's list is the project's runs, each with its status icon.
+The number beside Issues counts the issues that are ready to pick up.
+
+### An issue with no run, and the list
+
+An issue with no run shows its title and description, then the new-run
+composer with the issue already named in its sentence. Its panel shows
+who made it, the run it was made in when the agent made it, and the
+issues it blocks.
+
+The List view shows the same issues as the board, grouped by column,
+one row each: id, title, runs or "Start a run", priority, maker.
+
+### The project's own screens
+
+The constitution, memory and MCP servers keep what they hold today, in
+this look, and belong to the project:
+
+- A rule's two thresholds are two marks on a row of bars. A rule that
+  is clear shows a check; a rule with flagged, blocked or held calls
+  says so with the count, because no mark alone can.
+- A held final answer is an inbox item: send it back, or let it
+  through.
+- A server that a project's file wants to start is an inbox item:
+  approve, or not now. "This repository only" becomes "This project
+  only".
+
 ### The phone
 
 The phone draws the same model in one column. A bar at the bottom has
@@ -168,10 +195,8 @@ ui-kit holds them.
 
 ## Open
 
-- An issue with no run, opened: what it shows under the description.
-- The List, Graph and Beads views of issues, and the board's filters.
-- The screens for the constitution, memory, suggestions and MCP servers,
-  and what their inbox items look like.
+- The Graph and Beads views of issues, and the board's filters.
+- The screen for suggestions, and its inbox item.
 - Whether another project's waiting count shows in the switcher only,
   or also when that project is not open.
 - Codemode's nested calls, and compaction's own card, in this look.
