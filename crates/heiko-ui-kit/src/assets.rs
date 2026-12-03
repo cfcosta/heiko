@@ -368,10 +368,8 @@ impl AssetSource for Assets {
 
 /// Instrument Sans (`assets/fonts/OFL-InstrumentSans.txt`) and JetBrains
 /// Mono (`assets/fonts/OFL-JetBrainsMono.txt`), both under the SIL Open
-/// Font License, Newsreader for reading notes
-/// (`assets/fonts/OFL-Newsreader.txt`), and RocknRoll One for the marks
-/// that are Japanese glyphs (`assets/fonts/OFL-RocknRollOne.txt`).
-const FONTS: [&[u8]; 11] = [
+/// Font License.
+const FONTS: [&[u8]; 8] = [
     include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
     include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
     include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
@@ -381,9 +379,6 @@ const FONTS: [&[u8]; 11] = [
     include_bytes!("../assets/fonts/InstrumentSans-SemiBoldItalic.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Regular.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Medium.ttf"),
-    include_bytes!("../assets/fonts/RocknRollOne-Regular.ttf"),
 ];
 
 pub fn load_fonts(cx: &App) -> Result<()> {
@@ -430,13 +425,6 @@ mod tests {
             let listed = Assets.list("marks/").unwrap();
             assert!(listed.contains(&state.path().into()), "{state:?}");
         }
-    }
-
-    /// The display face is bundled, with the wordmark's glyphs in it.
-    #[test]
-    fn the_display_face_is_bundled() {
-        let font = include_bytes!("../assets/fonts/RocknRollOne-Regular.ttf");
-        assert!(FONTS.contains(&font.as_slice()));
     }
 
     #[test]

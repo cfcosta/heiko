@@ -45,11 +45,6 @@ pub fn mono_font() -> gpui::Font {
         ..gpui::font(MONO)
     }
 }
-/// The reading face of notes.
-pub const SERIF: &str = "Newsreader 16pt 16pt";
-/// The display face: section titles, a page's title, big figures and the
-/// wordmark. It has one weight, and the Japanese glyphs the marks use.
-pub const DISPLAY: &str = "RocknRoll One";
 
 /// Below this width the window gets the one-column phone layout.
 pub const PHONE_MAX: Pixels = px(720.);
@@ -150,8 +145,6 @@ pub struct Roles {
     pub live: Hsla,
     /// A run waiting to land or for a person.
     pub waiting: Hsla,
-    /// Money.
-    pub cost: Hsla,
     /// An agent's name.
     pub agent: Hsla,
     /// The model's name.
@@ -192,7 +185,6 @@ impl Roles {
         Self {
             live: c(rgb(0xb7e667)),
             waiting: violet,
-            cost: soft,
             agent: violet,
             model: soft,
             memory: tool,
@@ -480,7 +472,7 @@ impl Theme {
             added_wash: c(rgba(0x63d6971c)),
             removed_wash: c(rgba(0xff6f9f1a)),
             key_on_primary: c(rgba(0xffffff47)),
-            primary_hover: c(rgb(0x7b6cf2)),
+            primary_hover: c(rgb(0x5f4ee6)),
             shadow: c(rgba(0x0000008c)),
             marks: [
                 c(rgb(0x7b6cf2)),
@@ -503,17 +495,6 @@ impl Theme {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         });
         self.marks[hash as usize % self.marks.len()]
-    }
-
-    /// The hard offset behind something outlined in `color`, such as a
-    /// slip: the same hue, much darker.
-    pub fn under(&self, color: Hsla) -> Hsla {
-        Hsla {
-            h: color.h,
-            s: color.s * 0.7,
-            l: color.l * 0.32,
-            a: color.a,
-        }
     }
 
     /// The color a tone is written in.
@@ -560,8 +541,6 @@ pub enum Face {
     Inherited,
     /// [`MONO`]: code, paths, ids, counts and times.
     Mono,
-    /// [`DISPLAY`]: titles and big figures.
-    Display,
 }
 
 /// A text style: size, and optionally weight, line height and face.
@@ -722,12 +701,6 @@ impl Type {
     /// This style in the mono face.
     pub const fn mono(self) -> Self {
         self.monospace()
-    }
-
-    /// This style in the display face, which has one weight.
-    pub const fn display(mut self) -> Self {
-        self.face = Face::Display;
-        self
     }
 
     /// This style at another weight.
@@ -1044,7 +1017,6 @@ pub trait Design: Styled + Sized {
             Face::Mono => self
                 .font_family(MONO)
                 .font_features(gpui::FontFeatures::disable_ligatures()),
-            Face::Display => self.font_family(DISPLAY),
         }
     }
 
@@ -1161,8 +1133,9 @@ mod tests {
                 );
             }
         }
-        // The primary action's own text, on its fill.
+        // The primary action's own text, on its fill and hover fill.
         assert!(contrast(t.roles.on_primary, t.roles.primary) >= 4.5);
+        assert!(contrast(t.roles.on_primary, t.primary_hover) >= 4.5);
     }
 
     #[test]

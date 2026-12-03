@@ -167,11 +167,6 @@ includes them:
 - JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors
   (<https://github.com/JetBrains/JetBrainsMono>):
   [crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt](crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt).
-- Newsreader, Copyright 2020 The Newsreader Project Authors:
-  [crates/heiko-ui-kit/assets/fonts/OFL-Newsreader.txt](crates/heiko-ui-kit/assets/fonts/OFL-Newsreader.txt).
-- RocknRoll One, Copyright 2020 The RocknRoll Project Authors
-  (<https://github.com/fontworks-fonts/RocknRoll>):
-  [crates/heiko-ui-kit/assets/fonts/OFL-RocknRollOne.txt](crates/heiko-ui-kit/assets/fonts/OFL-RocknRollOne.txt).
 
 ## Designs followed, not copied
 
