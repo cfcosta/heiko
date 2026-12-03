@@ -5049,11 +5049,13 @@ dependencies = [
 name = "heiko-testing"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "futures-util",
  "hegeltest",
  "heiko-ai",
  "heiko-scripted",
+ "heiko-store",
  "httparse",
  "ring",
  "serde_json",

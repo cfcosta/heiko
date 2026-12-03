@@ -20,7 +20,11 @@ use heiko_agent::{
 };
 use heiko_ai::message::Message;
 use heiko_store::{Entry, Status};
-use heiko_testing::{block_on_io, scripted::ScriptedModel};
+use heiko_testing::{
+    block_on_io,
+    scripted::ScriptedModel,
+    store::{FaultKind, FaultyStore, StoreOp},
+};
 use serde_json::{Value, json};
 use sqlx::Connection;
 
@@ -281,4 +285,289 @@ fn a_run_whose_ending_could_not_be_stored_sends_no_run_end() {
         assert_eq!(record.status, Status::Failed);
     });
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Verifies that stored message roles form whole turns (user, then
+/// assistant + expected toolResult count per turn) and returns the number
+/// of stored assistant turns.
+fn assert_whole_turns(entries: &[Entry], tool_widths: &[usize]) -> usize {
+    if entries.is_empty() {
+        return 0;
+    }
+    let roles: Vec<&str> = entries
+        .iter()
+        .map(|e| match e {
+            Entry::Message { role, .. } => role.as_str(),
+            other => panic!("unexpected non-message entry: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        roles[0], "user",
+        "transcript must start with user: {roles:?}"
+    );
+    let mut i = 1;
+    let mut turn = 0;
+    while i < roles.len() {
+        assert_eq!(
+            roles[i], "assistant",
+            "expected assistant at {i}: {roles:?}"
+        );
+        i += 1;
+        if let Some(&width) = tool_widths.get(turn) {
+            assert!(
+                i + width <= roles.len(),
+                "partial tool turn {turn} (expected {width} toolResults): {roles:?}"
+            );
+            for offset in 0..width {
+                assert_eq!(
+                    roles[i + offset],
+                    "toolResult",
+                    "expected toolResult at {}: {roles:?}",
+                    i + offset
+                );
+            }
+            i += width;
+        }
+        turn += 1;
+    }
+    turn
+}
+
+/// Injecting a store fault at any Hegel-drawn call index (one-shot or
+/// sticky) during a multi-turn run never swallows the error, never emits
+/// `RunEnd` on failure, and never leaves partial turns or mismatched
+/// token/turn totals in the underlying store.
+#[hegel::test(test_cases = 50)]
+fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
+    let driver = heiko_agent::testing::filler(&tc);
+    let widths: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(3)).max_size(3),
+    );
+    let fault_at = tc.draw(gs::integers::<usize>().max_value(widths.len() + 3));
+    let sticky = tc.draw(gs::booleans());
+
+    let mut llm = ScriptedModel::new();
+    for &width in &widths {
+        llm = llm.turn(move |mut t| {
+            for i in 0..width {
+                t = t.tool_call("echo", json!({ "i": i }));
+            }
+            t.usage(100, 10)
+        });
+    }
+    llm = llm.turn(|t| t.text("all done").usage(100, 10));
+
+    block_on_io(async {
+        use futures_util::StreamExt;
+
+        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let kind = FaultKind::database("injected store fault");
+        let faulty = if sticky {
+            FaultyStore::wrap(inner.clone()).fail_from(fault_at, kind)
+        } else {
+            FaultyStore::wrap(inner.clone()).fail_at(fault_at, kind)
+        };
+        let store = faulty.as_store();
+
+        let agent = Agent::new(llm)
+            .with_loop(driver.clone())
+            .tool(Echo(json!({"type": "object"})));
+        let mut run = agent.start("go", &store);
+        let id = run.id();
+
+        let mut ends = Vec::new();
+        {
+            let mut events = run.events();
+            while let Some(event) = events.next().await {
+                if let heiko_agent::event::RunEvent::RunEnd { stop, .. } = event
+                {
+                    ends.push(stop);
+                }
+            }
+        }
+        let outcome = run.outcome().await;
+
+        if faulty.injected_faults() > 0 {
+            assert!(
+                matches!(outcome, Err(AgentError::Store(_))),
+                "injected fault (at={fault_at}, sticky={sticky}, calls={:?}) must surface as AgentError::Store, got {outcome:?}",
+                faulty.calls()
+            );
+            assert!(
+                ends.is_empty(),
+                "failed run must not emit RunEnd: {ends:?}"
+            );
+
+            let record = inner.run(&id.0).await.unwrap();
+            if fault_at == 0 {
+                // `create_run` itself failed.
+                assert!(record.is_none());
+            } else {
+                let record = record.expect("run created before fault");
+                let entries = inner.transcript(&id.0).await.unwrap();
+                let stored_turns = assert_whole_turns(&entries, &widths);
+                assert_eq!(record.output_tokens, 10 * stored_turns as i64);
+                assert_eq!(record.turns, stored_turns as i64);
+                if !sticky {
+                    // Transient fault on an earlier write: cleanup
+                    // `finish_run(Failed)` must have succeeded so the run
+                    // isn't left stuck `Running`.
+                    assert_eq!(record.status, Status::Failed);
+                }
+            }
+        } else {
+            assert!(outcome.is_ok(), "unfaulted run failed: {outcome:?}");
+            assert_eq!(ends.len(), 1);
+            let record = inner.run(&id.0).await.unwrap().unwrap();
+            assert_eq!(record.status, Status::Done);
+            assert_eq!(record.turns, (widths.len() + 1) as i64);
+            assert_eq!(record.output_tokens, 10 * (widths.len() + 1) as i64);
+        }
+    });
+}
+
+/// Injecting a store fault at any call index during `resume` or `fork`
+/// surfaces `AgentError::Store`, never mutates a fork's parent transcript
+/// or totals, and on resume preserves the entire prior transcript prefix
+/// with whole-turn boundaries.
+#[hegel::test(test_cases = 40)]
+fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
+    let parent_turns = tc.draw(gs::integers::<usize>().max_value(2));
+    let follow_turns = tc.draw(gs::integers::<usize>().max_value(2));
+    let is_fork = tc.draw(gs::booleans());
+    let fault_at = tc.draw(gs::integers::<usize>().max_value(follow_turns + 4));
+    let sticky = tc.draw(gs::booleans());
+
+    let mut parent_llm = ScriptedModel::new();
+    for i in 0..parent_turns {
+        parent_llm = parent_llm
+            .turn(move |t| t.tool_call("echo", json!({ "i": i })).usage(50, 5));
+    }
+    parent_llm = parent_llm.turn(|t| t.text("parent done").usage(50, 5));
+
+    let mut follow_llm = ScriptedModel::new();
+    for i in 0..follow_turns {
+        follow_llm = follow_llm.turn(move |t| {
+            t.tool_call("echo", json!({ "follow": i })).usage(80, 8)
+        });
+    }
+    follow_llm = follow_llm.turn(|t| t.text("follow done").usage(80, 8));
+
+    block_on_io(async {
+        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let schema = json!({"type": "object"});
+        let parent_agent = Agent::new(parent_llm).tool(Echo(schema.clone()));
+        let parent = parent_agent.run("parent go", &inner).await.unwrap();
+
+        let parent_entries_before =
+            inner.transcript(&parent.run.0).await.unwrap();
+        let parent_record_before =
+            inner.run(&parent.run.0).await.unwrap().unwrap();
+
+        let kind = FaultKind::database("injected follow-up fault");
+        let faulty = if sticky {
+            FaultyStore::wrap(inner.clone()).fail_from(fault_at, kind)
+        } else {
+            FaultyStore::wrap(inner.clone()).fail_at(fault_at, kind)
+        };
+        let store = faulty.as_store();
+        let follow_agent = Agent::new(follow_llm).tool(Echo(schema));
+
+        let outcome = if is_fork {
+            follow_agent
+                .fork(&parent.checkpoint())
+                .run("fork go", &store)
+                .await
+        } else {
+            follow_agent
+                .resume(&parent.run)
+                .run("resume go", &store)
+                .await
+        };
+
+        if faulty.injected_faults() > 0 {
+            assert!(
+                matches!(outcome, Err(AgentError::Store(_))),
+                "injected fault (fork={is_fork}, at={fault_at}, sticky={sticky}, calls={:?}) must surface as AgentError::Store, got {outcome:?}",
+                faulty.calls()
+            );
+        } else {
+            assert!(outcome.is_ok(), "unfaulted follow-up failed: {outcome:?}");
+        }
+
+        let parent_entries_after =
+            inner.transcript(&parent.run.0).await.unwrap();
+        let parent_record_after =
+            inner.run(&parent.run.0).await.unwrap().unwrap();
+
+        if is_fork {
+            assert_eq!(parent_entries_after, parent_entries_before);
+            assert_eq!(parent_record_after, parent_record_before);
+        } else {
+            // Prior transcript prefix must be completely intact.
+            assert!(
+                parent_entries_after.len() >= parent_entries_before.len(),
+                "resume lost prior transcript entries"
+            );
+            assert_eq!(
+                &parent_entries_after[..parent_entries_before.len()],
+                &parent_entries_before[..]
+            );
+            // Any entries appended after the prior prefix must form whole
+            // turns, with matching output_tokens and turns.
+            let added = &parent_entries_after[parent_entries_before.len()..];
+            let follow_widths = vec![1; follow_turns];
+            let added_turns = assert_whole_turns(added, &follow_widths);
+            assert_eq!(
+                parent_record_after.turns,
+                parent_record_before.turns + added_turns as i64
+            );
+            assert_eq!(
+                parent_record_after.output_tokens,
+                parent_record_before.output_tokens + 8 * added_turns as i64
+            );
+        }
+    });
+}
+
+#[test]
+fn faulty_store_op_targeting_surfaces_exact_error_variants() {
+    block_on_io(async {
+        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let llm = ScriptedModel::new().turn(|t| t.text("ok"));
+        let parent = Agent::new(llm).run("seed", &inner).await.unwrap();
+
+        // Targeted `ReopenRun` fault with `CorruptRun`.
+        let faulty = FaultyStore::wrap(inner.clone()).fail_op(
+            StoreOp::ReopenRun,
+            0,
+            FaultKind::CorruptRun(parent.run.0.to_string()),
+        );
+        let err = Agent::new(ScriptedModel::new().turn(|t| t.text("next")))
+            .resume(&parent.run)
+            .run("again", &faulty.as_store())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AgentError::Store(heiko_store::StoreError::CorruptRun(_))
+            ),
+            "expected CorruptRun, got {err:?}"
+        );
+        assert_eq!(faulty.injected_faults(), 1);
+        assert_eq!(faulty.calls(), vec![StoreOp::ReopenRun]);
+
+        // Clearing the fault lets the same wrapper succeed on retry.
+        faulty.clear_fault();
+        faulty.reset_counts();
+        Agent::new(ScriptedModel::new().turn(|t| t.text("recovered")))
+            .resume(&parent.run)
+            .run("again", &faulty.as_store())
+            .await
+            .unwrap();
+        assert_eq!(faulty.injected_faults(), 0);
+        assert!(faulty.calls().contains(&StoreOp::ReopenRun));
+        assert!(faulty.calls().contains(&StoreOp::FinishRun));
+    });
 }

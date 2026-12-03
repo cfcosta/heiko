@@ -9,6 +9,7 @@ pub mod openai;
 /// The scripted model, a crate of its own so Luau plugins' loop tests ship it
 /// (ADR 0053).
 pub use heiko_scripted as scripted;
+pub mod store;
 pub mod stream;
 
 use std::future::Future;
