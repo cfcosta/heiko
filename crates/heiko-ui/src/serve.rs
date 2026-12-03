@@ -118,6 +118,18 @@ impl HeadlessState {
         match update {
             HostUpdate::Event(ev) => self.apply_streamed(ev),
             HostUpdate::Run(run) => {
+                if let heiko_ui_remote::view::Origin::Fork { from, .. } =
+                    &run.origin
+                    && let Some(parent) =
+                        self.synced.runs.iter_mut().find(|r| &r.id == from)
+                    && !parent.children.iter().any(|c| c.id == run.id)
+                {
+                    parent.children.push(heiko_ui_remote::view::ChildRun::of(
+                        run,
+                        heiko_ui_remote::view::ChildKind::Fork,
+                        None,
+                    ));
+                }
                 if let Some(slot) =
                     self.synced.runs.iter_mut().find(|r| r.id == run.id)
                 {
@@ -214,7 +226,16 @@ impl HeadlessState {
                 }
             }
             HostUpdate::Snapshot(synced) => {
-                self.synced = (**synced).clone();
+                let mut next = (**synced).clone();
+                if let Some(max) = next.crdt.max_hlc() {
+                    self.hlc.receive(max, now_nanos());
+                }
+                let incoming_crdt = std::mem::take(&mut next.crdt);
+                let mut merged_crdt = std::mem::take(&mut self.synced.crdt);
+                merged_crdt.join(incoming_crdt);
+                next.crdt = merged_crdt;
+                self.synced = next;
+                self.project_class_a();
             }
             HostUpdate::Ui(event) => {
                 self.synced.ui_state.apply(event);
@@ -297,16 +318,102 @@ impl HeadlessState {
                 run,
                 result: Ok(()),
             } => {
-                self.synced.runs.retain(|r| r.id != *run);
+                let parent =
+                    self.synced.runs.iter().find(|r| r.id == *run).and_then(
+                        |child| match &child.origin {
+                            heiko_ui_remote::view::Origin::Fork {
+                                from,
+                                ..
+                            } => Some(from.clone()),
+                            heiko_ui_remote::view::Origin::SubAgent {
+                                parent,
+                            } => Some(parent.clone()),
+                            heiko_ui_remote::view::Origin::Root => None,
+                        },
+                    );
+                if let Some(view) = parent.as_ref().and_then(|parent| {
+                    self.synced.runs.iter_mut().find(|r| &r.id == parent)
+                }) {
+                    view.items.retain(|item| {
+                        !matches!(
+                            item,
+                            heiko_ui_remote::view::Item::ForkReady { fork }
+                                if fork == run
+                        )
+                    });
+                }
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|r| r.id == *run)
+                {
+                    view.ending = Some(heiko_ui_remote::view::Ending::Dropped);
+                }
+                self.synced.closed.insert(run.clone());
                 self.synced.queued.remove(run);
                 self.synced.resuming.remove(run);
             }
             HostUpdate::Landed {
                 run,
-                landing: Ok(_),
+                landing: Ok(landing),
             } => {
                 self.synced.queued.remove(run);
                 self.synced.resuming.remove(run);
+                if let Some(child) =
+                    self.synced.runs.iter().find(|r| r.id == *run)
+                {
+                    let parent = match &child.origin {
+                        heiko_ui_remote::view::Origin::Fork {
+                            from, ..
+                        } => Some(from.clone()),
+                        heiko_ui_remote::view::Origin::SubAgent { parent } => {
+                            Some(parent.clone())
+                        }
+                        heiko_ui_remote::view::Origin::Root => None,
+                    };
+                    if let Some(parent) = parent {
+                        let card =
+                            heiko_ui_remote::view::LandedCard::from_record(
+                                heiko_ui_remote::view::LandingRecord {
+                                    from: run.0.to_string(),
+                                    title: child.title.clone(),
+                                    landing: landing.clone(),
+                                    recovered: false,
+                                    kept: false,
+                                },
+                            );
+                        let changes = card.changes.len();
+                        if let Some(view) = self
+                            .synced
+                            .runs
+                            .iter_mut()
+                            .find(|view| view.id == parent)
+                        {
+                            view.items.retain(|item| {
+                                !matches!(
+                                    item,
+                                    heiko_ui_remote::view::Item::ForkReady {
+                                        fork
+                                    } if fork == run
+                                )
+                            });
+                            view.items.push(
+                                heiko_ui_remote::view::Item::Landed(card),
+                            );
+                        }
+                        if let Some(view) = self
+                            .synced
+                            .runs
+                            .iter_mut()
+                            .find(|view| view.id == *run)
+                        {
+                            view.ending =
+                                Some(heiko_ui_remote::view::Ending::Landed {
+                                    on: parent,
+                                    changes,
+                                });
+                        }
+                        self.synced.closed.insert(run.clone());
+                    }
+                }
             }
             // Transient or UI-only notifications that don't mutate `Synced`.
             HostUpdate::Alert { .. }
@@ -700,20 +807,22 @@ pub fn parse_listen(raw: &str) -> Result<(String, u16), String> {
     if trimmed.is_empty() {
         return Err("listen address cannot be empty".into());
     }
-    if let Ok(sock) = trimmed.parse::<std::net::SocketAddr>()
-        && sock.port() > 0
-    {
+    if let Ok(sock) = trimmed.parse::<std::net::SocketAddr>() {
+        if sock.port() == 0 {
+            return Err(format!(
+                "invalid --listen '{raw}': port must be 1..=65535"
+            ));
+        }
         return Ok((sock.ip().to_string(), sock.port()));
     }
     if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
         return Ok((ip.to_string(), DEFAULT_PORT));
     }
-    if let Some((host, port)) = trimmed.rsplit_once(':')
-        && !host.is_empty()
-        && let Ok(port) = port.parse::<u16>()
-        && port > 0
+    if let Some(inner) =
+        trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+        && let Ok(ip) = inner.parse::<std::net::Ipv6Addr>()
     {
-        return Ok((host.trim_matches(['[', ']']).to_owned(), port));
+        return Ok((ip.to_string(), DEFAULT_PORT));
     }
     Err(format!(
         "invalid --listen '{raw}': expected <ip> or <ip>:<port>"
@@ -831,16 +940,57 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId;
-    use heiko_ui_remote::view::RunView;
+    use heiko_ui_plugin::vcs::Landing;
+    use heiko_ui_remote::{
+        Workspace,
+        catalog::Catalog,
+        view::{Origin, RunView},
+    };
 
     use super::*;
 
     #[test]
-    fn render_qr_unicode_produces_non_empty_block_grid() {
-        let qr = render_qr_unicode("heiko://127.0.0.1:7443/abc").unwrap();
-        assert!(qr.lines().count() > 10);
-        assert!(qr.contains('█') || qr.contains('▀') || qr.contains('▄'));
+    fn render_qr_unicode_matches_qrcode_matrix_and_quiet_zone() {
+        let uri = "heiko://127.0.0.1:7443/abc";
+        let qr = render_qr_unicode(uri).unwrap();
+        let code = qrcode::QrCode::new(uri.as_bytes()).unwrap();
+        let w = code.width();
+        let pad = 2usize;
+        let expected_cols = w + pad * 2;
+        let lines: Vec<Vec<char>> =
+            qr.lines().map(|l| l.chars().collect()).collect();
+        assert_eq!(lines.len(), (w + pad * 2).div_ceil(2));
+        for (row_idx, line) in lines.iter().enumerate() {
+            assert_eq!(
+                line.len(),
+                expected_cols,
+                "QR row {row_idx} width mismatch"
+            );
+            let y0 = (row_idx * 2) as isize - pad as isize;
+            let y1 = y0 + 1;
+            for (col_idx, &ch) in line.iter().enumerate() {
+                let x = col_idx as isize - pad as isize;
+                let expected_dark = |px: isize, py: isize| {
+                    px >= 0
+                        && py >= 0
+                        && (px as usize) < w
+                        && (py as usize) < w
+                        && code[(px as usize, py as usize)]
+                            == qrcode::Color::Dark
+                };
+                let (top, bot) = match ch {
+                    '█' => (true, true),
+                    '▀' => (true, false),
+                    '▄' => (false, true),
+                    ' ' => (false, false),
+                    other => panic!("unexpected QR char {other:?}"),
+                };
+                assert_eq!(top, expected_dark(x, y0), "top pixel ({x},{y0})");
+                assert_eq!(bot, expected_dark(x, y1), "bot pixel ({x},{y1})");
+            }
+        }
     }
 
     #[test]
@@ -857,32 +1007,196 @@ mod tests {
             parse_listen("[::1]:8443").unwrap(),
             ("::1".to_owned(), 8443)
         );
+        assert_eq!(
+            parse_listen("[::1]").unwrap(),
+            ("::1".to_owned(), DEFAULT_PORT)
+        );
         assert!(parse_listen("").is_err());
         assert!(parse_listen("127.0.0.1:0").is_err());
+        assert!(parse_listen("not an ip:8080").is_err());
+        assert!(parse_listen(":::8080").is_err());
     }
 
-    #[test]
-    fn headless_state_applies_runs_and_answers_merkle_probes() {
-        let mut state = HeadlessState {
+    #[hegel::test(test_cases = 100)]
+    fn parse_listen_roundtrips_valid_ips_and_rejects_malformed(tc: TestCase) {
+        let octets = [
+            tc.draw(gs::integers::<u8>()),
+            tc.draw(gs::integers::<u8>()),
+            tc.draw(gs::integers::<u8>()),
+            tc.draw(gs::integers::<u8>()),
+        ];
+        let ip = std::net::Ipv4Addr::from(octets);
+        let port = tc.draw(gs::integers::<u16>().min_value(1));
+        assert_eq!(
+            parse_listen(&format!("{ip}:{port}")).unwrap(),
+            (ip.to_string(), port)
+        );
+        assert_eq!(
+            parse_listen(&ip.to_string()).unwrap(),
+            (ip.to_string(), DEFAULT_PORT)
+        );
+        assert!(parse_listen(&format!("{ip}:0")).is_err());
+        let bad = tc.draw(
+            gs::from_regex("[a-z]{1,8} [a-z]{1,8}:[1-9][0-9]{0,3}")
+                .fullmatch(true),
+        );
+        assert!(parse_listen(&bad).is_err(), "accepted invalid {bad:?}");
+    }
+
+    #[hegel::test(test_cases = 60)]
+    fn headless_state_matches_workspace_across_updates(tc: TestCase) {
+        let mut app = gpui::TestAppContext::single();
+        app.update(heiko_ui_remote::init);
+        let window = app.add_window(|window, cx| {
+            Workspace::new("heiko", Vec::new(), Catalog::default(), window, cx)
+        });
+        let ws = window.root(&mut app).unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), &app);
+
+        let mut headless = HeadlessState {
             synced: Synced::default(),
             hlc: HlcClock::new(ReplicaId::from_bytes([1; 16])),
             phone_views: HashMap::new(),
             devices: BTreeSet::new(),
             sink: None,
         };
-        let run = RunView::new(RunId("r-1".into()), "hello", "coder", "m");
-        state.apply(&HostUpdate::Run(Box::new(run)));
-        assert_eq!(state.synced().runs.len(), 1);
 
-        let merkle = state.class_b_merkle_for("phone-1");
-        let answers = merkle.answer_probe(
-            heiko_crdt::sync::Domain::Runs,
-            &[heiko_crdt::merkle::NibblePrefix::root()],
+        let main_id = RunId("r-main".into());
+        let child_id = RunId("r-child".into());
+        let mut main_run = RunView::new(main_id.clone(), "main", "coder", "m");
+        main_run.origin = Origin::Root;
+        let mut child_run =
+            RunView::new(child_id.clone(), "child", "coder", "m");
+        child_run.origin = Origin::Fork {
+            from: main_id.clone(),
+            turn: 0,
+        };
+
+        fn apply_both(
+            headless: &mut HeadlessState,
+            ws: &gpui::Entity<Workspace>,
+            cx: &mut gpui::VisualTestContext,
+            update: HostUpdate,
+        ) {
+            headless.apply(&update);
+            ws.update(cx, |w, cx| w.apply(update, cx));
+            cx.run_until_parked();
+        }
+
+        apply_both(
+            &mut headless,
+            &ws,
+            &mut cx,
+            HostUpdate::Run(Box::new(main_run)),
         );
-        assert_eq!(answers.len(), 1);
-        assert!(matches!(
-            answers[0].1,
-            heiko_crdt::merkle::NodeSummary::Leaf { .. }
-        ));
+        apply_both(
+            &mut headless,
+            &ws,
+            &mut cx,
+            HostUpdate::Run(Box::new(child_run)),
+        );
+
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+        let remote_replica = ReplicaId::from_bytes([9; 16]);
+        let mut clock = HlcClock::new(remote_replica);
+        let mut child_alive = true;
+        let mut child_landed = false;
+
+        for step in 0..steps {
+            let choice = tc.draw(gs::integers::<u8>().max_value(5));
+            match choice {
+                0 => apply_both(
+                    &mut headless,
+                    &ws,
+                    &mut cx,
+                    HostUpdate::Steered {
+                        run: main_id.clone(),
+                        text: format!("steer-{step}"),
+                    },
+                ),
+                1 => apply_both(
+                    &mut headless,
+                    &ws,
+                    &mut cx,
+                    HostUpdate::Ui(heiko_ui_plugin::UiEvent {
+                        plugin: "heiko-agents".into(),
+                        key: "open".into(),
+                        value: Some(serde_json::json!(step)),
+                    }),
+                ),
+                2 => {
+                    let mut delta =
+                        heiko_ui_remote::class_a::ClassAState::new();
+                    let stamp = clock.tick(1000 + step as u64);
+                    delta.set_ui(
+                        "heiko-agents",
+                        "section.a",
+                        Some(serde_json::json!(step)),
+                        remote_replica,
+                        stamp,
+                    );
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::ClassADelta(Box::new(delta)),
+                    );
+                }
+                3 if child_alive && !child_landed => {
+                    child_landed = true;
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::Landed {
+                            run: child_id.clone(),
+                            landing: Ok(Landing {
+                                changes: Vec::new(),
+                                conflicts: Vec::new(),
+                                head: "deadbeef".into(),
+                            }),
+                        },
+                    );
+                }
+                4 if child_alive => {
+                    child_alive = false;
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::Dropped {
+                            run: child_id.clone(),
+                            result: Ok(()),
+                        },
+                    );
+                }
+                _ => {
+                    let snap = headless.synced().clone();
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::Snapshot(Box::new(snap)),
+                    );
+                }
+            }
+
+            let mut expected = ws.read_with(&cx, |w, _| w.synced());
+            expected.strip_for_phones();
+            let mut actual = headless.synced().clone();
+            actual.strip_for_phones();
+            assert_eq!(actual.runs, expected.runs, "step {step} runs");
+            assert_eq!(actual.queued, expected.queued, "step {step} queued");
+            assert_eq!(actual.closed, expected.closed, "step {step} closed");
+            assert_eq!(
+                actual.ui_state, expected.ui_state,
+                "step {step} ui_state"
+            );
+            assert_eq!(
+                headless.class_b_merkle_for("phone-1").runs.root(),
+                ws.read_with(&cx, |w, _| w.class_b_merkle().runs.root()),
+                "step {step} Class B runs Merkle root"
+            );
+        }
     }
 }
