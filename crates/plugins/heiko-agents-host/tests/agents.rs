@@ -1642,6 +1642,46 @@ fn missing_or_failing_agent_policy_fails_closed() {
     assert_eq!(f.agent().queued, 0);
 }
 
+/// An agent with only a command trigger, so schedules don't interleave
+/// unpredictably with the exact command queue model.
+const COMMAND_ONLY: &str = r#"
+local heiko = require("heiko")
+return heiko.agent { triggers = {
+    hello = { command = "hello", hint = "<who>" },
+  },
+}
+"#;
+
+/// The case `AgentsLifecycleMachine` found: tokens charged while an
+/// event waits are counted on the very next tick, inside the 30 s a
+/// count is otherwise good for, because the agent is counted again
+/// before it may take a turn.
+#[test]
+fn an_agent_with_events_waiting_is_counted_on_every_tick() {
+    let f = Fixture::with(COMMAND_ONLY);
+    f.host
+        .settings
+        .lock()
+        .unwrap()
+        .insert(
+            "greet".into(),
+            Settings {
+                daily_cap: 1_000,
+                window_secs: 10,
+                ..Settings::default()
+            },
+        );
+    f.command("cmd-1");
+    f.tick();
+    assert_eq!(f.agent().status, Status::Waiting);
+    f.host.charges.lock().unwrap().push((MONDAY_EIGHT, 1_000));
+    f.tick();
+    let agent = f.agent();
+    assert_eq!(agent.status, Status::AtCap);
+    assert_eq!(agent.used_today, 1_000);
+    assert_eq!(agent.queued, 1);
+}
+
 /// Real `#[hegel::state_machine]` model for `Agents`: interleaves command
 /// arrival, clock advances, ticks, pause/resume, running/refusing turns,
 /// token charges, extra-cap grants, and host restarts against a reference
@@ -1669,16 +1709,7 @@ struct AgentsLifecycleMachine {
 
 impl AgentsLifecycleMachine {
     fn new() -> Self {
-        // Agent with only a command trigger so schedules don't interleave
-        // unpredictably with the exact command queue model.
-        let src = r#"
-local heiko = require("heiko")
-return heiko.agent { triggers = {
-    hello = { command = "hello", hint = "<who>" },
-  },
-}
-"#;
-        let fixture = Fixture::with(src);
+        let fixture = Fixture::with(COMMAND_ONLY);
         let settings = Settings {
             daily_cap: 1_000,
             window_secs: 10,
@@ -1792,7 +1823,12 @@ impl AgentsLifecycleMachine {
         let before = self.fixture.turns().len();
         self.fixture.tick();
         let now = self.now();
-        if self.counted_at.is_none_or(|at| now - at >= 30) {
+        // A count is good for 30 s, but an agent with events waiting is
+        // counted again before it may take a turn, so its cap holds to
+        // the token.
+        if self.counted_at.is_none_or(|at| now - at >= 30)
+            || !self.queue.is_empty()
+        {
             self.observed_used = self.charged_today;
             self.counted_at = Some(now);
         }
