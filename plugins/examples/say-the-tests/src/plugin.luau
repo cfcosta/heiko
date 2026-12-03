@@ -21,7 +21,7 @@ return heiko.plugin {
 	end,
 	view = function(model)
 		if model.edited then
-			return { status = ui.status("watching", "files changed", "info") }
+			return { status = ui.status_line("watching", "files changed") }
 		end
 		return {}
 	end,

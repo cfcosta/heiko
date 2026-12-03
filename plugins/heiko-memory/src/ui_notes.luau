@@ -214,18 +214,6 @@ local PLURALS = {
 	index = "Indexes",
 }
 
--- The tone a kind's name is written in.
-function M.kind_tone(kind)
-	if kind == "fact" or kind == "decision" or kind == "preference" then
-		return "info"
-	elseif kind == "gotcha" then
-		return "warn"
-	elseif kind == "procedure" then
-		return "good"
-	end
-	return "neutral"
-end
-
 -- Whether `n` matches `query`, already lowercase.
 local function matches(n, query)
 	if query == "" or string.find(string.lower(n.title), query, 1, true) then
@@ -246,22 +234,19 @@ local function links_of(n)
 	return heiko.count.plural(n, "link")
 end
 
--- A note in the list: its title on a slip that opens it, then the
--- repository it is in where the project has several, its kind, how
--- linked it is and when it was edited; under them, the start of its
--- text.
+-- A note in the list, as a row that opens it: its title, its kind, how
+-- linked it is and when it was edited (after the repository it is in
+-- where the project has several); under them, the start of its text.
 local function row(book, n)
 	local linked = #n.links + #backlinks(book, n.id)
-	local line = { ui.slip(n.title, "teal", false, { page = "notes", params = { note = n.id } }), ui.spacer() }
-	if n.repository then
-		table.insert(line, ui.toned(n.repository, "neutral", true))
-	end
-	table.insert(line, ui.toned(n.kind, M.kind_tone(n.kind), true))
-	table.insert(line, ui.toned(links_of(linked), "neutral", true))
-	table.insert(line, ui.toned(n.edited, "neutral", true))
-	return ui.stack({
-		ui.row(line),
-		ui.toned((string.gsub(snippet(n), "`", "")), "neutral"),
+	return ui.note({
+		title = n.title,
+		pill = n.kind,
+		links = links_of(linked),
+		age = n.repository and (n.repository .. " · " .. n.edited) or n.edited,
+		text = (string.gsub(snippet(n), "`", "")),
+		page = "notes",
+		params = { note = n.id },
 	})
 end
 
@@ -290,7 +275,7 @@ function M.list_tree(book, top, query, kind, button)
 	local function kind_piece(each, name, count)
 		local label = name .. " " .. count
 		if each == kind then
-			table.insert(bar, ui.pill(label, "info"))
+			table.insert(bar, ui.pill(label))
 		else
 			table.insert(bar, kind_link(label, each))
 		end
@@ -314,9 +299,6 @@ function M.list_tree(book, top, query, kind, button)
 	local shown = 0
 	for _, n in ipairs(book) do
 		if (kind == nil or n.kind == kind) and matches(n, query) then
-			if shown > 0 then
-				table.insert(children, ui.rule())
-			end
 			table.insert(children, row(book, n))
 			shown += 1
 		end
@@ -409,7 +391,7 @@ function M.note_tree(book, n)
 	if #n.paths > 0 then
 		local paths = {}
 		for _, p in ipairs(n.paths) do
-			table.insert(paths, ui.stamp(p, "neutral"))
+			table.insert(paths, ui.pill(p, true))
 		end
 		table.insert(children, ui.row(paths))
 	end
@@ -436,41 +418,44 @@ end
 -- The notes page's search input.
 M.SEARCH = "search"
 
--- A note's title on a slip that opens its page: the page of the notes
--- of the project with the id `project`, where the note is called
+-- A note's title as a link to its page: the page of the notes of the
+-- project with the id `project`, where the note is called
 -- `page_id(id)`; or for an id of the person's (`user:<id>`), of theirs,
 -- as the page with no project is. Without an id, or a project for one
--- of its notes, the slip opens nothing.
-local function note_slip(title, id, dashed, project, page_id)
+-- of its notes, it is its title alone.
+local function note_link_of(title, id, project, page_id)
 	local to
 	if id ~= nil and string.sub(id, 1, #USER) == USER then
 		to = { page = "notes", params = { note = string.sub(id, #USER + 1) } }
 	elseif id ~= nil and project ~= nil then
 		to = { page = "notes", params = { note = page_id(id), project = project } }
 	end
-	return ui.slip(title, "teal", dashed, to)
+	if to then
+		return ui.link(title, to.page, { params = to.params })
+	end
+	return ui.text(title)
 end
 
 -- One of memory's marks in a transcript, of a log entry of a run in the
 -- project with the id `project`, as a line of words (ADR 0073): the
--- notes it started with or saved, each on a slip that opens its note
+-- notes it started with or saved, each a link that opens its note
 -- once the line is opened; what failed. Nil for what shows none (a
 -- stale mark). `page_id` gives the name the project's page has for a
 -- note the run calls `id`.
 function M.mark(entry, project, page_id)
 	local title
-	local slips = {}
+	local links = {}
 	if entry.kind == "recalled" then
 		title = "Recalled " .. heiko.count.plural(#entry.notes, "note")
 		for _, recalled in ipairs(entry.notes) do
-			table.insert(slips, note_slip(recalled.title, recalled.id, false, project, page_id))
+			table.insert(links, note_link_of(recalled.title, recalled.id, project, page_id))
 		end
 	elseif entry.kind == "saved" then
 		title = "Saved " .. heiko.count.plural(#entry.calls, "note")
 		for _, call in ipairs(entry.calls) do
 			local saved = call.details
 			if saved and (saved.title or saved.id) then
-				table.insert(slips, note_slip(saved.title or saved.id, saved.id, true, project, page_id))
+				table.insert(links, note_link_of(saved.title or saved.id, saved.id, project, page_id))
 			end
 		end
 	elseif entry.kind == "error" then
@@ -478,7 +463,7 @@ function M.mark(entry, project, page_id)
 	else
 		return nil
 	end
-	return { text = title, body = #slips > 0 and ui.stack(slips) or nil }
+	return { text = title, body = #links > 0 and ui.stack(links) or nil }
 end
 
 -- The marks of a run's `log`, by key: `m0`, `m1`, … for those that show.

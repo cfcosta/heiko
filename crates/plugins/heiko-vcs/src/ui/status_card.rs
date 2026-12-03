@@ -6,18 +6,18 @@
 
 use heiko_ui_plugin::{
     step::Receipt,
-    tree::{Ink, Node, Tone},
+    tree::{Node, Tone},
 };
 
-use super::{change_status::ChangeStatus, file_rows, quiet};
+use super::{change_status::ChangeStatus, conflict, file_rows, quiet};
 
-/// A stamp on the line: red while a file holds conflict markers, amber
-/// while a file is left out, else none.
+/// A stamp on the line: bad while a file holds conflict markers, a
+/// warning while a file is left out, else none.
 pub fn warning(status: &ChangeStatus) -> Option<Receipt> {
     if !status.conflicts.is_empty() {
-        Some(Receipt::stamp("conflicts", Ink::Bad))
+        Some(Receipt::stamp("conflicts", Tone::Bad))
     } else if !status.too_large.is_empty() {
-        Some(Receipt::stamp("files left out", Ink::Warn))
+        Some(Receipt::stamp("files left out", Tone::Warn))
     } else {
         None
     }
@@ -55,10 +55,7 @@ pub fn body(status: &ChangeStatus) -> Option<Node> {
                 letter("!", Tone::Bad),
                 Node::Mono { text: path.clone() },
                 Node::Spacer,
-                Node::Stamp {
-                    label: "conflict".into(),
-                    tone: Ink::Bad,
-                },
+                conflict(),
             ])
         })
         .collect();

@@ -1393,10 +1393,12 @@ pub fn phone_header(
             .truncate()
             .child(ws.route_title())
             .into_any_element();
+        // A plugin's page puts its head's actions here.
+        let (_, actions) = ws.plugin_page_side(cx);
         return phone_top_bar(
             back(ws, t, cx),
             Some(title),
-            unsent.into_iter().collect(),
+            unsent.into_iter().chain(actions).collect(),
             t,
         );
     }

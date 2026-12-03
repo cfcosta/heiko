@@ -10,7 +10,7 @@
 use heiko_ui_plugin::{
     Handle,
     ViewCx,
-    tree::{Kind, Node, Tone},
+    tree::{Kind, Node, State},
 };
 use serde_json::{Value, json};
 
@@ -152,11 +152,10 @@ pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
                     label: option.clone(),
                     action: SET.into(),
                     args: json!({ "key": key, "value": next }),
-                    kind: if on { Kind::Primary } else { Kind::Secondary },
+                    kind: if on { Kind::Primary } else { Kind::Plain },
                     icon: None,
-                    size: Default::default(),
+                    size: heiko_ui_plugin::tree::ButtonSize::Small,
                     wide: false,
-                    detail: None,
                 }
             }))
         }
@@ -278,11 +277,14 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         .map(str::to_owned);
     let mut children = vec![body];
     children.extend(rejected.into_iter().chain(fallback).map(|why| {
-        Node::Status {
-            text: why,
-            detail: None,
-            tone: Tone::Warn,
-        }
+        Node::row([
+            Node::Status {
+                state: State::Ask,
+                count: None,
+                label: None,
+            },
+            Node::text(why),
+        ])
     }));
     children.extend(secrets);
     let saver = Saver {
@@ -312,11 +314,14 @@ pub fn settings_view(
                 node
             }
         }),
-        Err(error) => Node::Status {
-            text: format!("Its settings page failed: {error}"),
-            detail: None,
-            tone: Tone::Bad,
-        },
+        Err(error) => Node::row([
+            Node::Status {
+                state: State::Stopped,
+                count: None,
+                label: None,
+            },
+            Node::text(format!("Its settings page failed: {error}")),
+        ]),
     };
     json!({ "tree": tree.value() })
 }
@@ -333,7 +338,6 @@ fn secrets_card(entry: &str, declaration: &Declaration) -> Option<Node> {
     }
     let mut children = vec![Node::Heading {
         text: "Secrets".into(),
-        tone: Default::default(),
     }];
     for name in &declaration.uses.secrets {
         children.push(Node::Rich {
@@ -422,9 +426,13 @@ mod tests {
                 if id == "fields/name" && text == "Ada"
         ));
         let failed = settings_view(Err("it threw".into()), &current, "fields/");
+        let Node::Row { children } = Node::read(&failed["tree"]) else {
+            panic!("not a row: {failed}");
+        };
         assert!(matches!(
-            Node::read(&failed["tree"]),
-            Node::Status { text, .. } if text == "Its settings page failed: it threw"
+            children.as_slice(),
+            [Node::Status { state: State::Stopped, .. }, Node::Text { text }]
+                if text == "Its settings page failed: it threw"
         ));
     }
 }

@@ -14,7 +14,7 @@ sign_in.PERMISSIONS = {
 }
 
 local function token_link()
-	return ui.button("Use a personal access token", "token_form", { open = true }, "secondary")
+	return ui.button("Use a personal access token", "token_form", { open = true }, "plain")
 end
 
 local function permissions()
@@ -25,9 +25,9 @@ local function permissions()
 	return ui.table({ "Permission", "Level" }, rows)
 end
 
--- A line with a state's mark before it: `working`, `met`, `failing`.
+-- A line with a state's icon before it: `working`, `met`, `stopped`.
 local function marked(state, piece)
-	return ui.row({ ui.mark(state), piece })
+	return ui.row({ ui.status(state), piece })
 end
 
 -- What happens on GitHub, in order: numbered, ruled rows under a head.
@@ -38,7 +38,7 @@ local function on_github()
 		"Pick the repositories heiko may use",
 		"Approve heiko's app",
 	}) do
-		table.insert(rows, ui.row({ ui.square(n), ui.text(line) }))
+		table.insert(rows, ui.row({ ui.pill(tostring(n), true), ui.text(line) }))
 		table.insert(rows, ui.rule())
 	end
 	return ui.section("on-github", "On GitHub", rows, { open = true })
@@ -53,7 +53,7 @@ local function waiting(code)
 		marked("working", ui.text("Waiting for you to approve heiko on GitHub…")),
 		on_github(),
 		ui.row({
-			ui.button("Copy code and open GitHub again", "heiko.copy", { text = code.code, url = "https://" .. code.url }, "secondary"),
+			ui.button("Copy code and open GitHub again", "heiko.copy", { text = code.code, url = "https://" .. code.url }, "plain"),
 			token_link(),
 		}),
 		permissions(),
@@ -72,9 +72,9 @@ local function token_form(state)
 	if state.state == "checking" then
 		table.insert(children, marked("working", ui.text("Checking the token…")))
 	elseif state.state == "failed" then
-		table.insert(children, marked("failing", ui.toned(state.error, "bad")))
+		table.insert(children, marked("stopped", ui.toned(state.error, "bad")))
 	end
-	table.insert(children, ui.row({ ui.button("Back to the device code", "token_form", { open = false }, "secondary") }))
+	table.insert(children, ui.row({ ui.button("Back to the device code", "token_form", { open = false }, "plain") }))
 	return children
 end
 
@@ -110,13 +110,13 @@ function sign_in.form(state, token, done)
 				"Give heiko's GitHub App access to more repositories",
 				"heiko.open_url",
 				{ url = github.install_url() },
-				"secondary"
+				"plain"
 			)
 		)
 		children = { marked("met", ui.text("Signed in as @" .. state.user)), ui.row(buttons) }
 	else
 		children = {
-			marked("failing", ui.toned(state.error or "", "bad")),
+			marked("stopped", ui.toned(state.error or "", "bad")),
 			ui.row({ ui.button("Try again", "sign_in", {}, "primary"), token_link() }),
 		}
 	end
@@ -150,7 +150,7 @@ function sign_in.section(state, token)
 	local line, tone, head_button
 	if state.state == "signed_in" then
 		line, tone = "Signed in as @" .. state.user .. " · clones repositories", "good"
-		head_button = ui.button("Sign out", "sign_out", {}, "secondary")
+		head_button = ui.button("Sign out", "sign_out", {}, "plain")
 	elseif state.state == "signed_out" then
 		line, tone = "Not signed in · for cloning repositories", "neutral"
 	else

@@ -194,7 +194,7 @@ local function row(run, one)
 			ui.mono(one.name),
 			ui.spacer(),
 			ui.due(run .. "-" .. one.name, one.at * 1000),
-			ui.button("cancel", "cancel", { name = one.name }, "secondary"),
+			ui.button("cancel", "cancel", { name = one.name }, "ghost", nil, "small"),
 		}),
 		ui.toned(one.note, "neutral"),
 	})

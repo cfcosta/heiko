@@ -1,24 +1,22 @@
 //! The `vcs_commit` card, as a view tree (ADR 0045), drawn as the
-//! stack the commit made, each change a square on the line that joins
-//! them: the new working copy on top, the new change under it (the
-//! filled square), and the parent below. Each has its files on a band
-//! under it, so a commit that took only some paths shows what went into
-//! the change and what stayed in `@`.
+//! stack the commit made, each change a row: the new working copy on
+//! top, the new change under it (the one with an icon), and the parent
+//! below. Each has its files in a card under it, so a commit that took
+//! only some paths shows what went into the change and what stayed in
+//! `@`.
 
-use heiko_ui_plugin::tree::Node;
+use heiko_ui_plugin::tree::{Node, State};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    bookmarks,
     change_diff::{FileDiff, files_of},
     change_log::Change,
+    change_row,
     diff_card::message,
     file_rows,
     first_line,
-    node,
-    quiet,
-    short_id,
+    status,
 };
 use crate::{ChangeInfo, FileChange};
 
@@ -99,57 +97,45 @@ pub fn summary(commit: &Commit) -> String {
     first_line(&commit.change)
 }
 
-/// A change's row on the line, and `under` it on a band, when there is
-/// any: its message, its files.
-fn step(row: Vec<Node>, under: Vec<Node>) -> Node {
-    let row = Node::row(row);
-    if under.is_empty() {
-        row
-    } else {
-        Node::stack([row, Node::Band { children: under }])
+/// A change's row, and `under` it in a card, when there is any: its
+/// message, its files.
+fn step(row: Node, under: Vec<Node>) -> Vec<Node> {
+    let mut step = vec![row];
+    if !under.is_empty() {
+        step.push(Node::Card { children: under });
     }
+    step
 }
 
-/// The stack the commit made, its squares joined by the line: `@` on
-/// top with what stayed in it, the new change with its message and
-/// files, and the parent below.
+/// The stack the commit made, a row each: `@` on top with what stayed
+/// in it, the new change (the one with the icon of what is done) with
+/// its message and files, and the parent below.
 pub fn body(commit: &Commit) -> Node {
     let change = &commit.change;
-    let working_copy = match commit.left.len() {
-        0 => vec![
-            node(false),
-            quiet("(empty)"),
-            Node::text("new working copy"),
-        ],
-        left => vec![
-            node(false),
-            short_id(&commit.working_copy),
-            Node::text(match left {
-                1 => "working copy · still holds 1 file".to_owned(),
-                n => format!("working copy · still holds {n} files"),
-            }),
-        ],
+    let working_copy = Node::Change {
+        id: (!commit.left.is_empty())
+            .then(|| commit.working_copy.short_id().to_owned()),
+        title: match commit.left.len() {
+            0 => "new working copy · empty".to_owned(),
+            1 => "working copy · still holds 1 file".to_owned(),
+            n => format!("working copy · still holds {n} files"),
+        },
+        mono: false,
+        trailing: Vec::new(),
+        to: None,
+        action: None,
+        args: Value::Null,
     };
-    let mut steps = vec![step(
+    let mut steps = step(
         working_copy,
         file_rows(&commit.left, commit.left_truncated, &|_| false),
-    )];
-    let mut committed =
-        vec![node(true), short_id(change), Node::text(first_line(change))];
-    committed.push(Node::Spacer);
-    committed.extend(bookmarks(change));
+    );
     let mut holds = message(change);
     holds.extend(file_rows(&commit.files, commit.truncated, &|_| false));
-    steps.push(step(committed, holds));
+    let committed = status(State::Met, "Committed");
+    steps.extend(step(change_row(change, Some(committed), None), holds));
     if let Some(parent) = &commit.parent {
-        let mut row = vec![
-            node(false),
-            short_id(parent),
-            Node::text(first_line(parent)),
-        ];
-        row.push(Node::Spacer);
-        row.extend(bookmarks(parent));
-        steps.push(step(row, Vec::new()));
+        steps.push(change_row(parent, None, None));
     }
-    Node::Rail { children: steps }
+    Node::Stack { children: steps }
 }

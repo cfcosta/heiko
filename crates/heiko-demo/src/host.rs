@@ -342,14 +342,12 @@ impl DemoHost {
                             "run": "retry-after",
                             "detail": { "piece": "stack", "children": [
                                 { "piece": "card", "children": [
-                                    { "piece": "row", "children": [
-                                        { "piece": "mono", "text": "R6" },
-                                        { "piece": "text", "text": "The final \
-                                          answer names the tests that ran and \
-                                          their result." },
-                                    ] },
+                                    { "piece": "change", "id": "R6",
+                                      "title": "The final answer names the \
+                                                tests that ran and their \
+                                                result." },
                                 ] },
-                                { "piece": "text", "text": "Make the HTTP \
+                                { "piece": "say", "text": "Make the HTTP \
                                   client honor retry-after on 429s" },
                             ] },
                             "prompt": "This final answer is held",

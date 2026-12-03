@@ -374,7 +374,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     default = { step = 1 },
   },
   view = function(state, env)
-    return { status = ui.status(tostring(state.n or 0)) }
+    return { status = ui.status_line(tostring(state.n or 0)) }
   end,
   actions = {
     add = function(args, model, env)

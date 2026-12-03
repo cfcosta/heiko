@@ -462,14 +462,12 @@ mod tests {
                 label: word(tc),
                 action: word(tc),
                 args: serde_json::json!({ "n": tc.draw(gs::integers::<i32>()) }),
-                kind: Kind::Secondary,
+                kind: Kind::Plain,
                 icon: maybe(tc),
                 size: Default::default(),
                 wide: tc.draw(gs::booleans()),
-                detail: maybe(tc),
             },
             3 => Node::Step {
-                label: word(tc),
                 tool: word(tc),
                 kind: tc.draw(gs::booleans()).then(|| {
                     tc.draw_silent(gs::sampled_from(
@@ -624,7 +622,7 @@ mod tests {
                     removed: tc.draw(gs::integers::<u64>()),
                     new: tc.draw(gs::booleans()),
                 },
-                2 => Receipt::stamp(word(tc), crate::tree::Ink::Bad),
+                2 => Receipt::stamp(word(tc), crate::tree::Tone::Bad),
                 _ => Receipt::measure(word(tc)),
             };
         let receipts = tc.draw(gs::integers::<usize>().max_value(3));
@@ -633,7 +631,7 @@ mod tests {
             receipt: (0..receipts).map(|_| receipt(&tc)).collect(),
             failed: maybe(&tc),
             body: tc.draw(gs::booleans()).then(|| Body::Tree {
-                node: node(&tc),
+                node: Box::new(node(&tc)),
                 folds: tc.draw(gs::booleans()),
                 inset: tc.draw(gs::booleans()),
             }),
@@ -666,7 +664,7 @@ mod tests {
             mark: if tc.draw(gs::booleans()) {
                 InboxMark::Icon(heiko_ui_data::assets::Icon::Shield)
             } else {
-                InboxMark::Status(crate::tree::MarkState::Asks)
+                InboxMark::Status(crate::tree::State::Ask)
             },
             title: word(&tc),
             line: word(&tc),

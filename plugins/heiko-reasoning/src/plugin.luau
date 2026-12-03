@@ -17,26 +17,30 @@ local function text_of(value)
 	return type(value) == "string" and value or ""
 end
 
--- How many ticks a probability is drawn on.
+-- How many bars a probability is drawn on.
 local TICKS = 20
 
--- The effort scale: each level's name outlined, the one the run goes
--- at in orange.
+-- The effort scale: each level's name, the one the run goes at
+-- outlined.
 local function scale(choice)
-	local stamps = {}
+	local names = {}
 	for _, level in ipairs(choice.levels) do
-		table.insert(stamps, ui.stamp(level.effort, level.effort == choice.runs_at and "warn" or "neutral"))
+		if level.effort == choice.runs_at then
+			table.insert(names, ui.pill(level.effort, true))
+		else
+			table.insert(names, ui.toned(level.effort, "neutral", true))
+		end
 	end
-	return ui.row(stamps)
+	return ui.row(names)
 end
 
--- One level a row: its name, its probability as ticks, and what it suits.
+-- One level a row: its name, its probability as bars, and what it suits.
 local function levels(choice)
 	local rows = {}
 	for _, level in ipairs(choice.levels) do
 		table.insert(rows, {
 			ui.mono(level.effort),
-			ui.ticks(math.floor(level.p * TICKS + 0.5), TICKS, level.effort == choice.effort and "warn" or "neutral"),
+			ui.bars(math.floor(level.p * TICKS + 0.5), { total = TICKS }),
 			ui.mono(string.format("%.2f", level.p)),
 			ui.text(level.suits),
 		})
@@ -44,14 +48,15 @@ local function levels(choice)
 	return ui.table({ "Effort", "", "p", "Suits" }, rows, { widths = { 1, 2, 1, 5 } })
 end
 
--- What became of the choice, as a stamp.
+-- What became of the choice: held for the cache, with how much it
+-- keeps cached, applied, or not.
 local function verdict(choice)
 	if choice.kept_for_cache then
-		return ui.stamp("held · " .. heiko.count.tokens(choice.kept_for_cache) .. " cached", "warn")
+		return ui.row({ ui.status("held", nil, "held"), ui.num(heiko.count.tokens(choice.kept_for_cache) .. " cached") })
 	elseif choice.confidence >= choice.threshold then
-		return ui.stamp("applied", "good")
+		return ui.status("met", nil, "applied")
 	end
-	return ui.stamp("not applied", "neutral")
+	return ui.toned("not applied", "neutral")
 end
 
 -- One choice at full size: what it was for, its scale, how sure the decider was
@@ -71,7 +76,7 @@ local function step(choice)
 		scale(choice),
 		ui.row({
 			ui.toned("confidence", "neutral"),
-			ui.ticks(math.floor(choice.confidence * TICKS + 0.5), TICKS, choice.confidence >= choice.threshold and "good" or "neutral", { math.floor(choice.threshold * TICKS + 0.5) }),
+			ui.bars(math.floor(choice.confidence * TICKS + 0.5), { total = TICKS, marks = { math.floor(choice.threshold * TICKS + 0.5) } }),
 			ui.mono(string.format("%.2f of %.2f", choice.confidence, choice.threshold)),
 		}),
 		levels(choice),
@@ -279,7 +284,7 @@ return heiko.plugin({
 		local line = state.status or state.starting
 		return {
 			notes = notes,
-			status = line and ui.status(line) or nil,
+			status = line and ui.status_line(line) or nil,
 			plan = state.plan and { name = "reasoning", value = state.plan } or nil,
 			plan_steps = starting and step(starting) or nil,
 			page = ui.stack(page),

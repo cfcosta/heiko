@@ -145,7 +145,7 @@ return heiko.plugin({{
 		end
 		local label = heiko.count.plural(greeted, "greeting")
 		return {{
-			status = ui.status("greeted", label),
+			status = ui.status_line("greeted", label),
 			inspector = ui.row({{ ui.text(label), ui.button("Start again", "reset") }}),
 		}}
 	end,

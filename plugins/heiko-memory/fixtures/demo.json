@@ -12,14 +12,22 @@
           ],
           "ready": 2,
           "saved": [
-            ["claude_code", 9],
-            ["codex", 4]
+            [
+              "claude_code",
+              9
+            ],
+            [
+              "codex",
+              4
+            ]
           ],
           "unread_chats": 23,
           "unread_saved": 0
         }
       },
-      "failed": ["~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"],
+      "failed": [
+        "~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"
+      ],
       "found": [
         {
           "about_you": 18,
@@ -1005,7 +1013,9 @@
           "id": "p-1",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · memory/result-first.md"],
+          "origins": [
+            "Claude Code · memory/result-first.md"
+          ],
           "repo": null,
           "title": "Answers lead with the result",
           "type": "preference"
@@ -1018,7 +1028,10 @@
           "id": "p-2",
           "in_both": true,
           "keep": true,
-          "origins": ["Claude Code · memory/small-commits.md", "Codex · task summary, 2026-10-09"],
+          "origins": [
+            "Claude Code · memory/small-commits.md",
+            "Codex · task summary, 2026-10-09"
+          ],
           "repo": null,
           "title": "Commits are small, and each one builds",
           "type": "preference"
@@ -1032,7 +1045,9 @@
           "id": "p-3",
           "in_both": false,
           "keep": false,
-          "origins": ["Codex · task summary, 2026-10-09"],
+          "origins": [
+            "Codex · task summary, 2026-10-09"
+          ],
           "repo": "heiko-agent",
           "title": "Run the integration suite with --features live",
           "type": "procedure"
@@ -1045,7 +1060,9 @@
           "id": "p-4",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · chat on 2026-10-04"],
+          "origins": [
+            "Claude Code · chat on 2026-10-04"
+          ],
           "repo": "heiko-agent",
           "title": "The fixture server needs a free port",
           "type": "gotcha"
@@ -1058,7 +1075,9 @@
           "id": "p-5",
           "in_both": false,
           "keep": false,
-          "origins": ["Codex · chat on 2026-09-22"],
+          "origins": [
+            "Codex · chat on 2026-09-22"
+          ],
           "repo": "heiko-agent",
           "title": "[redacted] token for the staging API",
           "type": "fact"
@@ -1071,7 +1090,9 @@
           "id": "p-6",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · memory/bm25-first.md"],
+          "origins": [
+            "Claude Code · memory/bm25-first.md"
+          ],
           "repo": "docbert",
           "title": "Searches go through the BM25 index first",
           "type": "fact"
@@ -1084,7 +1105,9 @@
           "id": "p-7",
           "in_both": false,
           "keep": true,
-          "origins": ["Codex · task summary, 2026-10-02"],
+          "origins": [
+            "Codex · task summary, 2026-10-02"
+          ],
           "repo": "docbert",
           "title": "Embeddings are rebuilt when the model changes",
           "type": "decision"
@@ -1117,7 +1140,7 @@
           "args": {
             "request": {}
           },
-          "kind": "secondary",
+          "kind": "plain",
           "label": "Import from Claude Code or Codex…",
           "piece": "button"
         }
@@ -1136,7 +1159,12 @@
       "children": [
         {
           "actions": [],
-          "meta": "3 notes",
+          "meta": [
+            {
+              "piece": "num",
+              "text": "3 notes"
+            }
+          ],
           "piece": "header",
           "title": "Memory"
         },
@@ -1177,7 +1205,7 @@
                       ]
                     }
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "Read its 23 chats too",
                   "piece": "button"
                 },
@@ -1189,7 +1217,7 @@
                       "repo": "docbert"
                     }
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "Not now",
                   "piece": "button"
                 }
@@ -1216,9 +1244,9 @@
               "piece": "spacer"
             },
             {
+              "mono": false,
               "piece": "pill",
-              "text": "All 3",
-              "tone": "info"
+              "text": "All 3"
             },
             {
               "label": "Facts 1",
@@ -1258,7 +1286,7 @@
               "args": {
                 "request": {}
               },
-              "kind": "secondary",
+              "kind": "plain",
               "label": "import",
               "piece": "button"
             }
@@ -1266,160 +1294,49 @@
           "piece": "row"
         },
         {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "The BM25 tokenizer keeps identifiers whole",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "the-bm25-tokenizer-keeps-identifiers-whole"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "1 link",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "2 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "2 days ago",
+          "links": "1 link",
+          "piece": "note",
+          "pill": "fact",
+          "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
+          "title": "The BM25 tokenizer keeps identifiers whole",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "the-bm25-tokenizer-keeps-identifiers-whole"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Scanned pages have no text layer",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "scanned-pages-have-no-text-layer"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "gotcha",
-                  "tone": "warn"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "no links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "3 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "3 days ago",
+          "links": "no links",
+          "piece": "note",
+          "pill": "gotcha",
+          "text": "PDFs made from scans come in with empty pages. ",
+          "title": "Scanned pages have no text layer",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "scanned-pages-have-no-text-layer"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "PDFs made from scans come in with empty pages. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Rerank only the top 50",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "rerank-only-the-top-50"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "decision",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "1 link",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "4 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "4 days ago",
+          "links": "1 link",
+          "piece": "note",
+          "pill": "decision",
+          "text": "ColBERT reranking costs grow with the candidate list. ",
+          "title": "Rerank only the top 50",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "rerank-only-the-top-50"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "ColBERT reranking costs grow with the candidate list. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         }
       ],
       "piece": "stack"
@@ -1428,7 +1345,12 @@
       "children": [
         {
           "actions": [],
-          "meta": "8 notes",
+          "meta": [
+            {
+              "piece": "num",
+              "text": "8 notes"
+            }
+          ],
           "piece": "header",
           "title": "Memory"
         },
@@ -1446,9 +1368,9 @@
               "piece": "spacer"
             },
             {
+              "mono": false,
               "piece": "pill",
-              "text": "All 8",
-              "tone": "info"
+              "text": "All 8"
             },
             {
               "label": "Facts 3",
@@ -1499,7 +1421,7 @@
               "args": {
                 "request": {}
               },
-              "kind": "secondary",
+              "kind": "plain",
               "label": "import",
               "piece": "button"
             }
@@ -1507,473 +1429,124 @@
           "piece": "row"
         },
         {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "429 vs 503 in the Responses API",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "429-vs-503-in-the-responses-api"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "1 link",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "2 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 2 days ago",
+          "links": "1 link",
+          "piece": "note",
+          "pill": "fact",
+          "text": "429 means we sent too much; 503 means they are overloaded. ",
+          "title": "429 vs 503 in the Responses API",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "429-vs-503-in-the-responses-api"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "429 means we sent too much; 503 means they are overloaded. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Spread reconnects with jitter",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "spread-reconnects-with-jitter"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "decision",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "2 links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "2 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 2 days ago",
+          "links": "2 links",
+          "piece": "note",
+          "pill": "decision",
+          "text": "Connections opened together expire together unless the deadline moves. ",
+          "title": "Spread reconnects with jitter",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "spread-reconnects-with-jitter"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "Connections opened together expire together unless the deadline moves. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "16 in flight per connection",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "16-in-flight-per-connection"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "1 link",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "3 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 3 days ago",
+          "links": "1 link",
+          "piece": "note",
+          "pill": "fact",
+          "text": "The pool enforces the limit per socket, not per client. ",
+          "title": "16 in flight per connection",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "16-in-flight-per-connection"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "The pool enforces the limit per socket, not per client. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Retry policy honors server hints",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "retry-policy-honors-server-hints"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "decision",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "2 links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "4 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 4 days ago",
+          "links": "2 links",
+          "piece": "note",
+          "pill": "decision",
+          "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
+          "title": "Retry policy honors server hints",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "retry-policy-honors-server-hints"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Rewrites force one full resend",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "rewrites-force-one-full-resend"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "gotcha",
-                  "tone": "warn"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "1 link",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "5 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 5 days ago",
+          "links": "1 link",
+          "piece": "note",
+          "pill": "gotcha",
+          "text": "Any edit to the transcript breaks the delta chain once. ",
+          "title": "Rewrites force one full resend",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "rewrites-force-one-full-resend"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "Any edit to the transcript breaks the delta chain once. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Rotation must drain lanes first",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "rotation-must-drain-lanes-first"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "gotcha",
-                  "tone": "warn"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "5 links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "7 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 7 days ago",
+          "links": "5 links",
+          "piece": "note",
+          "pill": "gotcha",
+          "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
+          "title": "Rotation must drain lanes first",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "rotation-must-drain-lanes-first"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Continuation ids are call_id|item_id",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "continuation-ids-are-call-id-item-id"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "fact",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "2 links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "9 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 9 days ago",
+          "links": "2 links",
+          "piece": "note",
+          "pill": "fact",
+          "text": "The Responses API needs both halves to resume a tool call. ",
+          "title": "Continuation ids are call_id|item_id",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "continuation-ids-are-call-id-item-id"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "The Responses API needs both halves to resume a tool call. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Tests use the fake OpenAI server",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "tests-use-the-fake-openai-server"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "heiko-agent",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "convention",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "no links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "11 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "heiko-agent · 11 days ago",
+          "links": "no links",
+          "piece": "note",
+          "pill": "convention",
+          "text": "heiko-testing runs a fake Responses server over WebSocket. ",
+          "title": "Tests use the fake OpenAI server",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "tests-use-the-fake-openai-server"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "heiko-testing runs a fake Responses server over WebSocket. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         }
       ],
       "piece": "stack"
@@ -2005,14 +1578,14 @@
         {
           "children": [
             {
-              "label": "crates/heiko-ai/src/ws/proto/lane.rs",
-              "piece": "stamp",
-              "tone": "neutral"
+              "mono": true,
+              "piece": "pill",
+              "text": "crates/heiko-ai/src/ws/proto/lane.rs"
             },
             {
-              "label": "crates/heiko-ai/src/ws/proto/pool.rs",
-              "piece": "stamp",
-              "tone": "neutral"
+              "mono": true,
+              "piece": "pill",
+              "text": "crates/heiko-ai/src/ws/proto/pool.rs"
             }
           ],
           "piece": "row"
@@ -2023,11 +1596,26 @@
         },
         {
           "edges": [
-            ["note", "out-0"],
-            ["note", "out-1"],
-            ["note", "back-2"],
-            ["note", "back-3"],
-            ["note", "back-4"]
+            [
+              "note",
+              "out-0"
+            ],
+            [
+              "note",
+              "out-1"
+            ],
+            [
+              "note",
+              "back-2"
+            ],
+            [
+              "note",
+              "back-3"
+            ],
+            [
+              "note",
+              "back-4"
+            ]
           ],
           "height": 12.5,
           "nodes": [
@@ -2243,7 +1831,12 @@
       "children": [
         {
           "actions": [],
-          "meta": "1 note",
+          "meta": [
+            {
+              "piece": "num",
+              "text": "1 note"
+            }
+          ],
           "piece": "header",
           "title": "Memory"
         },
@@ -2261,9 +1854,9 @@
               "piece": "spacer"
             },
             {
+              "mono": false,
               "piece": "pill",
-              "text": "All 1",
-              "tone": "info"
+              "text": "All 1"
             },
             {
               "label": "Procedures 1",
@@ -2281,7 +1874,7 @@
               "args": {
                 "request": {}
               },
-              "kind": "secondary",
+              "kind": "plain",
               "label": "import",
               "piece": "button"
             }
@@ -2289,54 +1882,19 @@
           "piece": "row"
         },
         {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Backups run from a systemd timer",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "backups-run-from-a-systemd-timer"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "procedure",
-                  "tone": "good"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "no links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "1 day ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "1 day ago",
+          "links": "no links",
+          "piece": "note",
+          "pill": "procedure",
+          "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
+          "title": "Backups run from a systemd timer",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "backups-run-from-a-systemd-timer"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         }
       ],
       "piece": "stack"
@@ -2352,9 +1910,8 @@
           "children": [
             {
               "lit": 7,
-              "marked": [],
-              "piece": "ticks",
-              "tone": "teal",
+              "marks": [],
+              "piece": "bars",
               "total": 20
             },
             {
@@ -2366,7 +1923,7 @@
               "args": {
                 "act": "stop"
               },
-              "kind": "secondary",
+              "kind": "plain",
               "label": "stop",
               "piece": "button"
             }
@@ -2376,9 +1933,9 @@
         {
           "children": [
             {
+              "mono": false,
               "piece": "pill",
-              "text": "All 7",
-              "tone": "info"
+              "text": "All 7"
             },
             {
               "label": "About you 2",
@@ -2448,45 +2005,25 @@
           "rows": [
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-1",
-                        "keep": false
-                      }
-                    },
-                    "label": "✓",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Answers lead with the result"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "The outcome first, then the detail that backs it. · Claude Code · memory/result-first.md",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-1",
+                    "keep": false
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "The outcome first, then the detail that backs it. · Claude Code · memory/result-first.md",
+                "label": "Answers lead with the result",
+                "on": true,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "preference",
-                    "tone": "info"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "preference"
                   }
                 ],
                 "piece": "row"
@@ -2494,57 +2031,40 @@
             ],
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-2",
-                        "keep": false
-                      }
-                    },
-                    "label": "✓",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Commits are small, and each one builds"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "One change per commit; every commit passes the tests. · Claude Code · memory/small-commits.md, and 1 more",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-2",
+                    "keep": false
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "One change per commit; every commit passes the tests. · Claude Code · memory/small-commits.md, and 1 more",
+                "label": "Commits are small, and each one builds",
+                "on": true,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "preference",
-                    "tone": "info"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "preference"
                   },
                   {
-                    "piece": "badge",
-                    "text": "also in Codex",
-                    "tone": "info"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "also in Codex"
                   }
                 ],
                 "piece": "row"
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "piece": "heading",
@@ -2556,45 +2076,25 @@
           "rows": [
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-6",
-                        "keep": false
-                      }
-                    },
-                    "label": "✓",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Searches go through the BM25 index first"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Candidates come from BM25 before ColBERT reranks them. · Claude Code · memory/bm25-first.md",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-6",
+                    "keep": false
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "Candidates come from BM25 before ColBERT reranks them. · Claude Code · memory/bm25-first.md",
+                "label": "Searches go through the BM25 index first",
+                "on": true,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "fact",
-                    "tone": "info"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "fact"
                   }
                 ],
                 "piece": "row"
@@ -2602,52 +2102,35 @@
             ],
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-7",
-                        "keep": false
-                      }
-                    },
-                    "label": "✓",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Embeddings are rebuilt when the model changes"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "The cache is keyed by model, so a new model re-encodes. · Codex · task summary, 2026-10-02",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-7",
+                    "keep": false
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "The cache is keyed by model, so a new model re-encodes. · Codex · task summary, 2026-10-02",
+                "label": "Embeddings are rebuilt when the model changes",
+                "on": true,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "decision",
-                    "tone": "info"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "decision"
                   }
                 ],
                 "piece": "row"
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "piece": "heading",
@@ -2659,50 +2142,30 @@
           "rows": [
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-3",
-                        "keep": true
-                      }
-                    },
-                    "label": "",
-                    "piece": "square",
-                    "style": "quiet",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Run the integration suite with --features live"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline. · Codex · task summary, 2026-10-09",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-3",
+                    "keep": true
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline. · Codex · task summary, 2026-10-09",
+                "label": "Run the integration suite with --features live",
+                "on": false,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "procedure",
-                    "tone": "good"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "procedure"
                   },
                   {
-                    "piece": "badge",
-                    "text": "disagrees with tests-use-the-fake-openai-server",
-                    "tone": "warn"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "disagrees with tests-use-the-fake-openai-server"
                   }
                 ],
                 "piece": "row"
@@ -2710,45 +2173,25 @@
             ],
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-4",
-                        "keep": false
-                      }
-                    },
-                    "label": "✓",
-                    "piece": "square",
-                    "style": "filled",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "The fixture server needs a free port"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Bind port 0 and read it back; a fixed port collides in CI. · Claude Code · chat on 2026-10-04",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-4",
+                    "keep": false
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "Bind port 0 and read it back; a fixed port collides in CI. · Claude Code · chat on 2026-10-04",
+                "label": "The fixture server needs a free port",
+                "on": true,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "gotcha",
-                    "tone": "warn"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "gotcha"
                   }
                 ],
                 "piece": "row"
@@ -2756,57 +2199,40 @@
             ],
             [
               {
-                "children": [
-                  {
-                    "action": "act",
-                    "args": {
-                      "act": {
-                        "act": "tick",
-                        "id": "p-5",
-                        "keep": true
-                      }
-                    },
-                    "label": "",
-                    "piece": "square",
-                    "style": "quiet",
-                    "tone": "info"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "[redacted] token for the staging API"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "The chat pasted a secret; heiko kept it out of the note. · Codex · chat on 2026-09-22",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
+                "action": "act",
+                "args": {
+                  "act": {
+                    "act": "tick",
+                    "id": "p-5",
+                    "keep": true
                   }
-                ],
-                "piece": "row"
+                },
+                "detail": "The chat pasted a secret; heiko kept it out of the note. · Codex · chat on 2026-09-22",
+                "label": "[redacted] token for the staging API",
+                "on": false,
+                "piece": "switch"
               },
               {
                 "children": [
                   {
-                    "piece": "badge",
-                    "text": "fact",
-                    "tone": "info"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "fact"
                   },
                   {
-                    "piece": "badge",
-                    "text": "held a secret",
-                    "tone": "bad"
+                    "mono": false,
+                    "piece": "pill",
+                    "text": "held a secret"
                   }
                 ],
                 "piece": "row"
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "children": [
@@ -2822,10 +2248,18 @@
               "args": {
                 "act": {
                   "act": "drop",
-                  "ids": ["p-1", "p-2", "p-3", "p-4", "p-5", "p-6", "p-7"]
+                  "ids": [
+                    "p-1",
+                    "p-2",
+                    "p-3",
+                    "p-4",
+                    "p-5",
+                    "p-6",
+                    "p-7"
+                  ]
                 }
               },
-              "kind": "secondary",
+              "kind": "plain",
               "label": "Keep none",
               "piece": "button"
             },
@@ -2834,7 +2268,13 @@
               "args": {
                 "act": {
                   "act": "keep",
-                  "ids": ["p-1", "p-2", "p-4", "p-6", "p-7"]
+                  "ids": [
+                    "p-1",
+                    "p-2",
+                    "p-4",
+                    "p-6",
+                    "p-7"
+                  ]
                 }
               },
               "kind": "primary",
@@ -2864,7 +2304,7 @@
       "children": [
         {
           "actions": [],
-          "meta": null,
+          "meta": [],
           "piece": "header",
           "title": "Your notes"
         },
@@ -2882,9 +2322,9 @@
               "piece": "spacer"
             },
             {
+              "mono": false,
               "piece": "pill",
-              "text": "All 2",
-              "tone": "info"
+              "text": "All 2"
             },
             {
               "label": "Preferences 2",
@@ -2902,7 +2342,7 @@
               "args": {
                 "request": {}
               },
-              "kind": "secondary",
+              "kind": "plain",
               "label": "import",
               "piece": "button"
             }
@@ -2910,107 +2350,34 @@
           "piece": "row"
         },
         {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Keep commits small and green",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "keep-commits-small-and-green"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "preference",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "no links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "3 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "3 days ago",
+          "links": "no links",
+          "piece": "note",
+          "pill": "preference",
+          "text": "One logical change per commit, and verify tests pass before committing.",
+          "title": "Keep commits small and green",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "keep-commits-small-and-green"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "One logical change per commit, and verify tests pass before committing.",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         },
         {
-          "piece": "rule"
-        },
-        {
-          "children": [
-            {
-              "children": [
-                {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Lead with the result",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "lead-with-the-result"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "teal"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "preference",
-                  "tone": "info"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "no links",
-                  "tone": "neutral"
-                },
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "6 days ago",
-                  "tone": "neutral"
-                }
-              ],
-              "piece": "row"
+          "age": "6 days ago",
+          "links": "no links",
+          "piece": "note",
+          "pill": "preference",
+          "text": "Give the outcome first, then the detail that backs it. ",
+          "title": "Lead with the result",
+          "to": {
+            "page": "notes",
+            "params": {
+              "note": "lead-with-the-result"
             },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "Give the outcome first, then the detail that backs it. ",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "stack"
+            "plugin": null
+          }
         }
       ],
       "piece": "stack"
@@ -3085,8 +2452,14 @@
             ],
             "ready": 2,
             "saved": [
-              ["claude_code", 9],
-              ["codex", 4]
+              [
+                "claude_code",
+                9
+              ],
+              [
+                "codex",
+                4
+              ]
             ],
             "unread_chats": 23,
             "unread_saved": 0
@@ -3240,9 +2613,8 @@
             "body": {
               "children": [
                 {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Retry policy honors server hints",
+                  "label": "Retry policy honors server hints",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3250,13 +2622,11 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 },
                 {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "429 vs 503 in the Responses API",
+                  "label": "429 vs 503 in the Responses API",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3264,13 +2634,11 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 },
                 {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Tests use the fake OpenAI server",
+                  "label": "Tests use the fake OpenAI server",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3278,8 +2646,7 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 }
               ],
               "piece": "stack"
@@ -3289,9 +2656,7 @@
         },
         "status": {
           "detail": null,
-          "piece": "status",
-          "text": "8 notes",
-          "tone": "neutral"
+          "text": "8 notes"
         }
       }
     },
@@ -3343,9 +2708,8 @@
             "body": {
               "children": [
                 {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Retry policy honors server hints",
+                  "label": "Retry policy honors server hints",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3353,13 +2717,11 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 },
                 {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "429 vs 503 in the Responses API",
+                  "label": "429 vs 503 in the Responses API",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3367,13 +2729,11 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 },
                 {
-                  "dashed": false,
-                  "piece": "slip",
-                  "text": "Tests use the fake OpenAI server",
+                  "label": "Tests use the fake OpenAI server",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3381,8 +2741,7 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 }
               ],
               "piece": "stack"
@@ -3393,9 +2752,8 @@
             "body": {
               "children": [
                 {
-                  "dashed": true,
-                  "piece": "slip",
-                  "text": "Malformed retry-after falls back to backoff",
+                  "label": "Malformed retry-after falls back to backoff",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3403,13 +2761,11 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 },
                 {
-                  "dashed": true,
-                  "piece": "slip",
-                  "text": "Cap applies to server hints too",
+                  "label": "Cap applies to server hints too",
+                  "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
@@ -3417,8 +2773,7 @@
                       "project": "heiko-agent"
                     },
                     "plugin": null
-                  },
-                  "tone": "teal"
+                  }
                 }
               ],
               "piece": "stack"
@@ -3428,9 +2783,7 @@
         },
         "status": {
           "detail": null,
-          "piece": "status",
-          "text": "8 notes",
-          "tone": "neutral"
+          "text": "8 notes"
         }
       }
     }
@@ -3452,7 +2805,12 @@
       {
         "key": "family",
         "multi": false,
-        "options": ["sol", "luna", "astra", "terra"],
+        "options": [
+          "sol",
+          "luna",
+          "astra",
+          "terra"
+        ],
         "piece": "choice"
       },
       {
@@ -3465,7 +2823,12 @@
       {
         "key": "reasoning",
         "multi": false,
-        "options": ["auto", "low", "medium", "high"],
+        "options": [
+          "auto",
+          "low",
+          "medium",
+          "high"
+        ],
         "piece": "choice"
       },
       {
@@ -3498,80 +2861,40 @@
               "text": "~/.claude"
             },
             {
-              "children": [
-                {
-                  "action": "setup_choose",
-                  "args": {
-                    "choice": {
-                      "others": false,
-                      "parts": {
-                        "claude_chats": true,
-                        "claude_saved": false,
-                        "codex_chats": true,
-                        "codex_saved": true
-                      }
-                    }
-                  },
-                  "label": "✓",
-                  "piece": "square",
-                  "style": "filled",
-                  "tone": "info"
-                },
-                {
-                  "children": [
-                    {
-                      "piece": "text",
-                      "text": "Its memory · 501 notes"
-                    },
-                    {
-                      "mono": false,
-                      "piece": "toned",
-                      "text": "Notes it saved in 54 folders. Copied as they are, without the model.",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "stack"
+              "action": "setup_choose",
+              "args": {
+                "choice": {
+                  "others": false,
+                  "parts": {
+                    "claude_chats": true,
+                    "claude_saved": false,
+                    "codex_chats": true,
+                    "codex_saved": true
+                  }
                 }
-              ],
-              "piece": "row"
+              },
+              "detail": "Notes it saved in 54 folders. Copied as they are, without the model.",
+              "label": "Its memory · 501 notes",
+              "on": true,
+              "piece": "switch"
             },
             {
-              "children": [
-                {
-                  "action": "setup_choose",
-                  "args": {
-                    "choice": {
-                      "others": false,
-                      "parts": {
-                        "claude_chats": false,
-                        "claude_saved": true,
-                        "codex_chats": true,
-                        "codex_saved": true
-                      }
-                    }
-                  },
-                  "label": "✓",
-                  "piece": "square",
-                  "style": "filled",
-                  "tone": "info"
-                },
-                {
-                  "children": [
-                    {
-                      "piece": "text",
-                      "text": "Its chats · 180 conversations"
-                    },
-                    {
-                      "mono": false,
-                      "piece": "toned",
-                      "text": "Your model reads them and writes down what was decided, fixed or preferred.",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "stack"
+              "action": "setup_choose",
+              "args": {
+                "choice": {
+                  "others": false,
+                  "parts": {
+                    "claude_chats": false,
+                    "claude_saved": true,
+                    "codex_chats": true,
+                    "codex_saved": true
+                  }
                 }
-              ],
-              "piece": "row"
+              },
+              "detail": "Your model reads them and writes down what was decided, fixed or preferred.",
+              "label": "Its chats · 180 conversations",
+              "on": true,
+              "piece": "switch"
             },
             {
               "head": [],
@@ -3634,7 +2957,11 @@
                   }
                 ]
               ],
-              "widths": [4, 0.5, 4]
+              "widths": [
+                4,
+                0.5,
+                4
+              ]
             }
           ],
           "piece": "card"
@@ -3650,80 +2977,40 @@
               "text": "~/.codex"
             },
             {
-              "children": [
-                {
-                  "action": "setup_choose",
-                  "args": {
-                    "choice": {
-                      "others": false,
-                      "parts": {
-                        "claude_chats": true,
-                        "claude_saved": true,
-                        "codex_chats": true,
-                        "codex_saved": false
-                      }
-                    }
-                  },
-                  "label": "✓",
-                  "piece": "square",
-                  "style": "filled",
-                  "tone": "info"
-                },
-                {
-                  "children": [
-                    {
-                      "piece": "text",
-                      "text": "Its memories · 93 summaries"
-                    },
-                    {
-                      "mono": false,
-                      "piece": "toned",
-                      "text": "What Codex kept from past tasks, grouped by folder. Your model splits them into notes.",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "stack"
+              "action": "setup_choose",
+              "args": {
+                "choice": {
+                  "others": false,
+                  "parts": {
+                    "claude_chats": true,
+                    "claude_saved": true,
+                    "codex_chats": true,
+                    "codex_saved": false
+                  }
                 }
-              ],
-              "piece": "row"
+              },
+              "detail": "What Codex kept from past tasks, grouped by folder. Your model splits them into notes.",
+              "label": "Its memories · 93 summaries",
+              "on": true,
+              "piece": "switch"
             },
             {
-              "children": [
-                {
-                  "action": "setup_choose",
-                  "args": {
-                    "choice": {
-                      "others": false,
-                      "parts": {
-                        "claude_chats": true,
-                        "claude_saved": true,
-                        "codex_chats": false,
-                        "codex_saved": true
-                      }
-                    }
-                  },
-                  "label": "✓",
-                  "piece": "square",
-                  "style": "filled",
-                  "tone": "info"
-                },
-                {
-                  "children": [
-                    {
-                      "piece": "text",
-                      "text": "Its chats · 748 sessions"
-                    },
-                    {
-                      "mono": false,
-                      "piece": "toned",
-                      "text": "Read in full by your model. It keeps going after setup.",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "stack"
+              "action": "setup_choose",
+              "args": {
+                "choice": {
+                  "others": false,
+                  "parts": {
+                    "claude_chats": true,
+                    "claude_saved": true,
+                    "codex_chats": false,
+                    "codex_saved": true
+                  }
                 }
-              ],
-              "piece": "row"
+              },
+              "detail": "Read in full by your model. It keeps going after setup.",
+              "label": "Its chats · 748 sessions",
+              "on": true,
+              "piece": "switch"
             },
             {
               "head": [],
@@ -3772,42 +3059,32 @@
                   }
                 ]
               ],
-              "widths": [4, 0.5, 4]
+              "widths": [
+                4,
+                0.5,
+                4
+              ]
             }
           ],
           "piece": "card"
         },
         {
-          "children": [
-            {
-              "action": "setup_choose",
-              "args": {
-                "choice": {
-                  "others": true,
-                  "parts": {
-                    "claude_chats": true,
-                    "claude_saved": true,
-                    "codex_chats": true,
-                    "codex_saved": true
-                  }
-                }
-              },
-              "label": "",
-              "piece": "square",
-              "style": "quiet",
-              "tone": "info"
-            },
-            {
-              "children": [
-                {
-                  "piece": "text",
-                  "text": "Also bring folders heiko does not have yet, to use when you add them"
-                }
-              ],
-              "piece": "stack"
+          "action": "setup_choose",
+          "args": {
+            "choice": {
+              "others": true,
+              "parts": {
+                "claude_chats": true,
+                "claude_saved": true,
+                "codex_chats": true,
+                "codex_saved": true
+              }
             }
-          ],
-          "piece": "row"
+          },
+          "detail": null,
+          "label": "Also bring folders heiko does not have yet, to use when you add them",
+          "on": false,
+          "piece": "switch"
         },
         {
           "children": [

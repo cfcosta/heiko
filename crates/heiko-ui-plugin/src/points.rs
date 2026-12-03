@@ -396,7 +396,7 @@ fn nothing() -> Node {
 #[serde(rename_all = "snake_case")]
 pub enum InboxMark {
     Icon(heiko_ui_data::assets::Icon),
-    Status(crate::tree::MarkState),
+    Status(crate::tree::State),
 }
 
 impl Default for InboxMark {

@@ -258,7 +258,7 @@ local function call_tree(call, project)
 			mark = "flagged",
 		}
 	elseif verdict then
-		-- The strip's two white ticks, each named under it.
+		-- The bars' two marks, each named under it.
 		local marked, labels = {}, {}
 		for _, mark in ipairs({ { "review", verdict.review }, { "block", verdict.block } }) do
 			if mark[2] then
@@ -273,7 +273,7 @@ local function call_tree(call, project)
 		end
 		local score = {
 			ui.row({ ui.toned("p(violation)", "neutral"), ui.spacer(), ui.toned(checks.two(verdict.score), "bad", true) }),
-			ui.ticks(math.floor(verdict.score * TICKS + 0.5), TICKS, "bad", marked, labels),
+			ui.bars(math.floor(verdict.score * TICKS + 0.5), { total = TICKS, look = "hot", marks = marked, labels = labels }),
 		}
 		return {
 			body = ui.row({ ui.stack(rule), ui.stack(score) }),
@@ -738,12 +738,12 @@ return heiko.plugin({
 			messages[text] = ui.stack({})
 		end
 		local shown = { stats = state.stats or checks.stats(), starting = state.starting, live = state.live, project = state.project }
-		local status, tone = checks.status(shown)
+		local status = checks.status(shown)
 		return {
 			notes = notes,
 			calls = calls,
 			messages = messages,
-			status = status and ui.status(status, nil, tone),
+			status = status and ui.status_line(status),
 			inspector = inspector(shown),
 		}
 	end,

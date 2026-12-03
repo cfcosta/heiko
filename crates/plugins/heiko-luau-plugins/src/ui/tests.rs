@@ -484,7 +484,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
           ],
           "open": { "label": "All rules", "page": "rules",
                     "params": { "rule": "R6" } } },
-        { "id": "asks-2", "status": "asks", "title": "Server" },
+        { "id": "asks-2", "status": "ask", "title": "Server" },
         { "id": "", "title": "No id" },
         { "id": "no-title" },
         { "id": "odd", "title": "Odd", "status": "no-such-state" },
@@ -536,7 +536,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             },
             InboxItem {
                 id: "asks-2".into(),
-                mark: InboxMark::Status(heiko_ui_plugin::tree::MarkState::Asks),
+                mark: InboxMark::Status(heiko_ui_plugin::tree::State::Ask),
                 title: "Server".into(),
                 line: String::new(),
                 at: None,
@@ -1120,7 +1120,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let app = crate::AppView {
         value: json!({
             "nav": { "detail": "3 notes" },
-            "menu": { "piece": "button", "label": "Import", "action": "import", "args": {}, "kind": "secondary" },
+            "menu": { "piece": "button", "label": "Import", "action": "import", "args": {}, "kind": "plain" },
         }),
         setup: Some(json!({
             "step": "memories", "at": "after_repositories", "title": "Memories",

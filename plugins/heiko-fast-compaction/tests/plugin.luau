@@ -155,9 +155,9 @@ t.case("a pass marks what it drops on the calls' cards", function()
 	local view = run:view()
 	t.equal(view.status.text, "2 pruned · −50%")
 	t.equal(view.calls.a, nil)
-	t.equal(view.calls.b.badge.label, "result dropped")
+	t.equal(view.calls.b.badge.text, "result dropped")
 	t.equal(view.calls.b.dropped, "result")
-	t.equal(view.calls.c.badge.label, "call dropped")
+	t.equal(view.calls.c.badge.text, "call dropped")
 	t.equal(view.calls.c.dropped, "call")
 	t.equal(#run.state.decisions, 3)
 	t.equal(rewrite.rewrite.details.stats.calls_dropped, 1)
@@ -210,24 +210,22 @@ t.case("each decision has its card label", function()
 	})
 	local view = run:view()
 	t.equal(view.page.piece, "stack", "the ledger page is one piece")
-	-- A row: the tool, the call's argument, its size, the odds each as a
-	-- strip and its number, and the decision as a small square and its
-	-- word.
+	-- A row: the tool, the call's argument, its size, the odds each as
+	-- bars and its number, and the decision: outlined when it drops.
 	local rows = view.page.children[#view.page.children].rows
 	t.equal(rows[1][1], { piece = "mono", text = "read" })
 	t.equal(rows[1][4].text, "·", "a pinned call was not judged")
-	t.equal(rows[1][6].children[1], { piece = "heading", text = "■", tone = "bright" })
+	t.equal(rows[1][6], heiko.ui.toned("pinned", "neutral", true))
 	t.equal(rows[2][4].children[1].lit, 9)
 	t.equal(rows[2][4].children[2].text, "0.90")
-	t.equal(rows[2][6].children[1], { piece = "heading", text = "□" })
-	t.equal(rows[3][6].children[1].tone, "info")
-	t.equal(rows[3][6].children[2].text, "drop result")
-	t.equal(rows[4][6].children[2].text, "drop call")
+	t.equal(rows[2][6], heiko.ui.toned("keep", "neutral", true))
+	t.equal(rows[3][6], heiko.ui.pill("drop result", true))
+	t.equal(rows[4][6], heiko.ui.pill("drop call", true))
 	local calls = view.calls
 	t.equal(calls.p, nil)
 	t.equal(calls.k, nil)
-	t.equal(calls.r.badge.label, "result dropped")
-	t.equal(calls.d.badge.label, "call dropped")
+	t.equal(calls.r.badge.text, "result dropped")
+	t.equal(calls.d.badge.text, "call dropped")
 end)
 
 local RANK = { keep = 1, drop_result = 2, drop_call = 3 }
@@ -294,10 +292,10 @@ t.property("passes mark what they drop", function(draw)
 	for _, id in ipairs(ids) do
 		local decision = held[id]
 		if decision == "drop_result" then
-			t.equal(calls[id].badge.label, "result dropped", id)
+			t.equal(calls[id].badge.text, "result dropped", id)
 			t.equal(calls[id].dropped, "result", id)
 		elseif decision == "drop_call" then
-			t.equal(calls[id].badge.label, "call dropped", id)
+			t.equal(calls[id].badge.text, "call dropped", id)
 			t.equal(calls[id].dropped, "call", id)
 		else
 			t.equal(calls[id], nil, id)

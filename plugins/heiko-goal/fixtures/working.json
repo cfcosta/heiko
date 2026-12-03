@@ -33,14 +33,19 @@
     },
     "notes": {
       "g0": {
-        "checks": [false],
+        "checks": [
+          false
+        ],
         "detail": "check 1 · turn 8 · p 0.03 · continuing 1 of 10",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g1": {
-        "checks": [false, false],
+        "checks": [
+          false,
+          false
+        ],
         "detail": "check 2 · turn 10 · p 0.08 · continuing 2 of 10",
         "kind": "not_met",
         "text": "the goal is not met yet",
@@ -72,36 +77,35 @@
     "banner": {
       "children": [
         {
-          "piece": "kanji",
-          "text": "的",
-          "tone": "good"
+          "count": null,
+          "label": "not met",
+          "piece": "status",
+          "state": "working"
         },
         {
           "children": [
             {
-              "piece": "title",
-              "subtitle": null,
-              "text": "All tests in heiko-ai pass and cargo clippy is clean"
+              "piece": "rich",
+              "text": "**All tests in heiko-ai pass and cargo clippy is clean**"
             },
             {
               "children": [
                 {
-                  "label": "✕",
-                  "piece": "square",
-                  "style": "outlined",
-                  "tone": "bad"
+                  "count": null,
+                  "label": "not met",
+                  "piece": "status",
+                  "state": "stopped"
                 },
                 {
-                  "label": "✕",
-                  "piece": "square",
-                  "style": "outlined",
-                  "tone": "bad"
+                  "count": null,
+                  "label": "not met",
+                  "piece": "status",
+                  "state": "stopped"
                 },
                 {
-                  "label": "3",
-                  "piece": "square",
-                  "style": "quiet",
-                  "tone": "neutral"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "3"
                 }
               ],
               "piece": "row"
@@ -112,7 +116,7 @@
                   "piece": "spacer"
                 },
                 {
-                  "piece": "mono",
+                  "piece": "num",
                   "text": "2 of 10"
                 }
               ],
@@ -120,9 +124,8 @@
             },
             {
               "lit": 2,
-              "marked": [],
-              "piece": "ticks",
-              "tone": "good",
+              "marks": [],
+              "piece": "bars",
               "total": 10
             },
             {
@@ -132,7 +135,7 @@
                   "args": {
                     "what": "pause"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "pause",
                   "piece": "button"
                 },
@@ -141,7 +144,7 @@
                   "args": {
                     "what": "edit"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "edit",
                   "piece": "button"
                 },
@@ -150,7 +153,7 @@
                   "args": {
                     "what": "clear"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "clear",
                   "piece": "button"
                 }
@@ -175,10 +178,10 @@
               "piece": "spacer"
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "not met",
-              "tone": "warn"
+              "count": null,
+              "label": "not met",
+              "piece": "status",
+              "state": "working"
             }
           ],
           "piece": "row"
@@ -197,9 +200,8 @@
             },
             {
               "lit": 2,
-              "marked": [],
-              "piece": "ticks",
-              "tone": "good",
+              "marks": [],
+              "piece": "bars",
               "total": 10
             },
             {
@@ -219,10 +221,10 @@
           "rows": [
             [
               {
-                "label": "✕",
-                "piece": "square",
-                "style": "outlined",
-                "tone": "bad"
+                "count": null,
+                "label": "not met",
+                "piece": "status",
+                "state": "stopped"
               },
               {
                 "piece": "text",
@@ -239,10 +241,10 @@
             ],
             [
               {
-                "label": "✕",
-                "piece": "square",
-                "style": "outlined",
-                "tone": "bad"
+                "count": null,
+                "label": "not met",
+                "piece": "status",
+                "state": "stopped"
               },
               {
                 "piece": "text",
@@ -258,7 +260,12 @@
               }
             ]
           ],
-          "widths": [0.6, 4, 1.5, 1.5]
+          "widths": [
+            0.6,
+            4,
+            1.5,
+            1.5
+          ]
         }
       ],
       "piece": "stack"
@@ -328,9 +335,7 @@
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "2 of 10 continuations",
-      "tone": "neutral"
+      "text": "2 of 10 continuations"
     }
   }
 }

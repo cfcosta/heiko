@@ -21,7 +21,7 @@ use heiko_ui_plugin::{
     Handle,
     ViewCx,
     points::{AtProject, InboxItem, InboxMark},
-    tree::{MarkState, Node},
+    tree::{Node, State},
     wire::Wired as _,
 };
 
@@ -214,10 +214,7 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
             if let Some(broken) =
                 items.iter().find(|item| item.id == BROKEN_ITEM)
             {
-                assert_eq!(
-                    broken.mark,
-                    InboxMark::Status(MarkState::Failing)
-                );
+                assert_eq!(broken.mark, InboxMark::Status(State::Stopped));
                 assert!(
                     format!("{:?}", broken.detail).contains(name),
                     "its own error: {:?}",

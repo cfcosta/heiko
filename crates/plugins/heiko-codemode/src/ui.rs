@@ -45,7 +45,7 @@ use heiko_ui_plugin::{
         InboxMark,
     },
     step::{Body, Receipt, Step},
-    tree::{KeyValue, Kind, Node, StepState, Tone, open_key},
+    tree::{ButtonSize, KeyValue, Kind, Node, StepState, Tone, open_key},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -499,20 +499,6 @@ pub fn seconds(ms: u64) -> Option<String> {
     (ms >= 1000).then(|| format!("{:.1} s", ms as f64 / 1000.0))
 }
 
-/// The letter of the `n`th call, from 0: `a` to `z`, then `aa`, `ab`.
-pub fn letter(n: usize) -> String {
-    let mut n = n;
-    let mut letters = Vec::new();
-    loop {
-        letters.push((b'a' + (n % 26) as u8) as char);
-        if n < 26 {
-            break;
-        }
-        n = n / 26 - 1;
-    }
-    letters.iter().rev().collect()
-}
-
 /// How many times the script called each tool, in the order it first
 /// called them.
 pub fn counts(calls: &Calls) -> Vec<(&str, usize)> {
@@ -560,11 +546,10 @@ pub fn code_button(call_id: &str, code_open: bool) -> Node {
             "key": open_key(&code_key(call_id)),
             "open": !code_open,
         }),
-        kind: Kind::Secondary,
+        kind: Kind::Plain,
         icon: None,
-        size: Default::default(),
+        size: ButtonSize::Small,
         wide: false,
-        detail: None,
     }
 }
 
@@ -665,11 +650,10 @@ fn button(label: &str, action: &Action) -> Node {
         label: label.into(),
         action: ACT.into(),
         args: serde_json::to_value(action).unwrap_or(Value::Null),
-        kind: Kind::Secondary,
+        kind: Kind::Plain,
         icon: None,
-        size: Default::default(),
+        size: ButtonSize::Small,
         wide: false,
-        detail: None,
     }
 }
 
@@ -685,10 +669,7 @@ fn mono(text: impl Into<String>) -> Node {
 }
 
 fn heading(text: impl Into<String>) -> Node {
-    Node::Heading {
-        text: text.into(),
-        tone: Default::default(),
-    }
+    Node::Heading { text: text.into() }
 }
 
 fn code(lang: &str, text: impl AsRef<str>) -> Node {
@@ -774,7 +755,7 @@ pub fn card(at: &AtCard, view: &mut ViewCx<'_, CodemodeUi>) -> Option<Step> {
         // Its calls stay open under its line; only the script is closed,
         // behind the line's button.
         body: Some(Body::Tree {
-            node: body,
+            node: Box::new(body),
             folds: false,
             inset: false,
         }),
@@ -802,17 +783,12 @@ pub fn body(
         .into_iter()
         .collect();
     if !calls.rows.is_empty() {
-        // Each call a lettered step, from `a` (ADR 0060).
-        let lines = |rows: &[Row], from: usize| {
-            let mut lines = Vec::new();
-            for (n, row) in rows.iter().enumerate() {
-                lines.extend(call_row(row, from + n));
-            }
-            lines
-        };
+        // Each call a step (ADR 0060).
+        let lines =
+            |rows: &[Row]| rows.iter().flat_map(call_row).collect::<Vec<_>>();
         let listed = calls.rows.len().min(LISTED_CALLS);
         let (first, rest) = calls.rows.split_at(listed);
-        body.extend(lines(first, 0));
+        body.extend(lines(first));
         if !rest.is_empty() {
             body.push(Node::Section {
                 small: true,
@@ -824,7 +800,7 @@ pub fn body(
                     if rest.len() == 1 { "call" } else { "calls" }
                 ),
                 open: false,
-                children: lines(rest, listed),
+                children: lines(rest),
             });
         }
         if !calls.complete {
@@ -861,11 +837,11 @@ pub fn body(
     Node::stack(body)
 }
 
-/// The `n`th call, from 0, as a lettered step (ADR 0060): its letter in
-/// a square of how it went, the tool in its kind's color, the argument
-/// worth reading and, at the end, its time past a second; then its error
-/// and plugins' verdicts, each on a line under it.
-fn call_row(row: &Row, n: usize) -> Vec<Node> {
+/// A call as a step (ADR 0060): the icon of how it went, the tool in
+/// its kind's color, the argument worth reading and, at the end, its
+/// time past a second; then its error and plugins' verdicts, each on a
+/// line under it.
+fn call_row(row: &Row) -> Vec<Node> {
     let blocked = row.marks.iter().find_map(|mark| match &mark.mark {
         CardMark::Blocked { reason, by } => {
             Some((by.clone().unwrap_or_else(|| mark.plugin.clone()), reason))
@@ -894,7 +870,6 @@ fn call_row(row: &Row, n: usize) -> Vec<Node> {
         .map(|args| heiko_ui_plugin::summarize_args(&args))
         .unwrap_or_else(|_| row.args.clone());
     let mut lines = vec![Node::Step {
-        label: letter(n),
         tool: row.name.clone(),
         kind: theme::ToolKind::of(&row.name),
         subject,

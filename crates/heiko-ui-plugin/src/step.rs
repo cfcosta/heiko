@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tree::{Ink, KeyValue, Node, Tone};
+use crate::tree::{KeyValue, Node, Tone};
 
 /// How a tool's own plugin describes a call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -51,7 +51,7 @@ pub enum Receipt {
     Stamp {
         text: String,
         #[serde(default)]
-        tone: Ink,
+        tone: Tone,
     },
     /// What is not a count: `4.0 KB of 18 KB`, `12 of 29 lines`.
     Measure { text: String },
@@ -65,7 +65,7 @@ impl Receipt {
         }
     }
 
-    pub fn stamp(text: impl Into<String>, tone: Ink) -> Self {
+    pub fn stamp(text: impl Into<String>, tone: Tone) -> Self {
         Self::Stamp {
             text: text.into(),
             tone,
@@ -157,7 +157,7 @@ pub enum Body {
     /// when it says so; an `inset` one sits under the line and says
     /// itself what was cut.
     Tree {
-        node: Node,
+        node: Box<Node>,
         #[serde(default)]
         folds: bool,
         #[serde(default)]
@@ -324,7 +324,7 @@ impl Body {
                 rest: None,
             },
             Self::Tree { node, .. } => Drawn {
-                node: node.clone(),
+                node: (**node).clone(),
                 rest: None,
             },
         }
@@ -374,7 +374,7 @@ pub fn diff_head(diff: &str, keep: usize) -> String {
     diff[..end].to_owned()
 }
 
-/// Found lines on a band: each file's path over its lines, every line
+/// Found lines: each file's path over its lines, every line
 /// after its number, what matched marked, context lines quiet.
 fn matches(lines: &[Match]) -> Node {
     let width = lines
@@ -394,7 +394,7 @@ fn matches(lines: &[Match]) -> Node {
             });
         }
         // The number is part of the line, so a long one is cut at the
-        // band's edge beside its number, not moved under it.
+        // line's edge beside its number, not moved under it.
         let number = format!("{:>width$}  ", line.number);
         let shift = number.len() as u32;
         let text = format!("{number}{}", line.text.replace('\t', "    "));
@@ -415,13 +415,13 @@ fn matches(lines: &[Match]) -> Node {
             }
         });
     }
-    Node::Band { children: pieces }
+    Node::Stack { children: pieces }
 }
 
 /// Space between two columns of names.
 const GUTTER: usize = 3;
 
-/// Names on a band, down `count` columns.
+/// Names down `count` columns.
 fn columns(names: &[Name], count: usize) -> Node {
     let column = |at: usize| {
         let cells = || names.iter().skip(at).step_by(count);
@@ -444,7 +444,7 @@ fn columns(names: &[Name], count: usize) -> Node {
             }
         }))
     };
-    Node::Band {
+    Node::Stack {
         children: vec![Node::row((0..count.min(names.len())).map(column))],
     }
 }
@@ -510,8 +510,8 @@ mod tests {
 
     /// The texts of each column of drawn names, and what follows them.
     fn columns(body: &Node) -> Vec<Vec<String>> {
-        let Node::Band { children } = body else {
-            panic!("a band: {body:?}");
+        let Node::Stack { children } = body else {
+            panic!("a stack: {body:?}");
         };
         let Node::Row { children: columns } = &children[0] else {
             panic!("a row of columns: {:?}", children[0]);
@@ -589,7 +589,7 @@ mod tests {
                     removed: 2,
                     new: false,
                 },
-                Receipt::stamp("exit 1", Ink::Bad),
+                Receipt::stamp("exit 1", Tone::Bad),
                 Receipt::measure("4.0 KB of 18 KB"),
             ],
             body: Some(Body::Names {

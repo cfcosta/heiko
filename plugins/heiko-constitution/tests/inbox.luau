@@ -189,8 +189,8 @@ t.case("the demo's held answer is the item the board draws", function()
 			line = "Rule R6 holds a final answer",
 			run = "retry-after",
 			detail = heiko.ui.stack({
-				heiko.ui.card({ heiko.ui.row({ heiko.ui.mono("R6"), heiko.ui.text(R6) }) }),
-				heiko.ui.text("Done. retry-after now overrides the backoff."),
+				heiko.ui.card({ heiko.ui.change(R6, { id = "R6" }) }),
+				heiko.ui.say("Done. retry-after now overrides the backoff."),
 			}),
 			prompt = "This final answer is held",
 			actions = {

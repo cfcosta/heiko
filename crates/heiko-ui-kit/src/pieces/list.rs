@@ -243,7 +243,8 @@ pub fn cell_row(children: Vec<AnyElement>) -> Div {
 }
 
 /// A note of memory (`.note`): its title, its kind, how many notes link
-/// to it, its age, and its first line under them.
+/// to it, its age, and its first line under them. A kind, an age or a
+/// line that is empty is left out.
 pub fn note_row(
     title: impl Into<SharedString>,
     kind: impl Into<SharedString>,
@@ -253,6 +254,9 @@ pub fn note_row(
     t: &Theme,
 ) -> Div {
     let title = title.into();
+    let kind: SharedString = kind.into();
+    let age: SharedString = age.into();
+    let line: SharedString = line.into();
     let num = |text: SharedString| {
         div()
             .flex_shrink_0()
@@ -285,18 +289,26 @@ pub fn note_row(
                             .text_color(t.text)
                             .child(title.clone()),
                     )
-                    .child(pill(kind, t))
+                    .children(
+                        Some(kind)
+                            .filter(|kind| !kind.is_empty())
+                            .map(|kind| pill(kind, t)),
+                    )
                     .children(links.map(num))
-                    .child(num(age.into())),
+                    .children(Some(age).filter(|age| !age.is_empty()).map(num)),
             )
-            .child(div().text_color(t.text_soft).child(line.into())),
+            .children(
+                Some(line)
+                    .filter(|line| !line.is_empty())
+                    .map(|line| div().text_color(t.text_soft).child(line)),
+            ),
         "note",
         &title,
     )
 }
 
-/// A change or an issue in a list (`.chg`): its id, its title, and
-/// something at its end. `first` is the list's first row; the others
+/// A change or an issue in a list (`.chg`): its id (left out when
+/// empty), its title, and something at its end. `first` is the list's first row; the others
 /// sit under a line. `mono` sets the title in the code face, for a
 /// change's own description.
 pub fn change_row(
@@ -308,6 +320,7 @@ pub fn change_row(
     t: &Theme,
 ) -> Div {
     let title = title.into();
+    let id: SharedString = id.into();
     probed(
         div()
             .flex()
@@ -321,18 +334,20 @@ pub fn change_row(
             .cursor_pointer()
             .hover(|row| row.bg(t.raised))
             .when(!first, |row| row.border_t_1().border_color(t.border))
-            .child(
+            .children(Some(id).filter(|id| !id.is_empty()).map(|id| {
                 div()
                     .flex_shrink_0()
                     .typeset(Type::CODE.leading(1.))
                     .text_color(t.dim)
                     .whitespace_nowrap()
-                    .child(id.into()),
-            )
+                    .child(id)
+            }))
             .child(
                 div()
                     .flex_1()
                     .min_w(size::NONE)
+                    // One endless word is cut at the row's edge.
+                    .overflow_hidden()
                     .typeset(if mono {
                         Type::PATH.sized(Type::SMALL.size)
                     } else {
@@ -393,6 +408,8 @@ pub fn server_row(
                         .flex_wrap()
                         .items_center()
                         .ml_auto()
+                        .min_w(size::NONE)
+                        .max_w_full()
                         .gap(sp(1.5))
                         .children(actions),
                 ),

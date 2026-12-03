@@ -8,7 +8,7 @@ use heiko_ui_plugin::{
     ViewCx,
     points::AtCard,
     step::{Body, Receipt, Step},
-    tree::{Ink, KeyValue},
+    tree::{KeyValue, Tone},
 };
 use serde_json::Value;
 
@@ -103,9 +103,9 @@ fn hint(hint: &'static str) -> Receipt {
     Receipt::stamp(
         hint,
         match hint {
-            "destructive" => Ink::Bad,
-            "read-only" => Ink::Good,
-            _ => Ink::Neutral,
+            "destructive" => Tone::Bad,
+            "read-only" => Tone::Good,
+            _ => Tone::Neutral,
         },
     )
 }

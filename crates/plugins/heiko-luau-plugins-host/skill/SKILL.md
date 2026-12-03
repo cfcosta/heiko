@@ -617,52 +617,58 @@ Plain tables, drawn by heiko on the computer and on the phone:
 
 - `ui.text(text)`, `ui.rich(text)` (with `` `code` `` and `**bold**`),
   `ui.mono(text)`
-- `ui.badge(text, tone)`; a tone is `"neutral"`, `"good"`, `"warn"`,
-  `"bad"` or `"info"`
+- `ui.badge(text, hot)`: a count; `hot` when it needs the person
+- `ui.num(text)`: a number that is data, such as `5 checked` or a time
+- `ui.say(text)`: what is said to the person, large, as the chat's
+  prose, with `` `code` ``
 - `ui.rows({ { "key", "value" }, ... })`, or `ui.rows({ key = value })`
 - `ui.list({ ... })`, `ui.stack({ ... })` (one under another),
   `ui.row({ ... })` (side by side); strings in them are text
-- `ui.progress(share, label)` with `share` from 0 to 1
 - `ui.code(lang, text, { first_line = 1 })`: highlighted code; with
   `first_line`, its lines are numbered
-- `ui.toned(text, tone, mono)`: a line in a tone; `"neutral"` dims it
-- `ui.heading(text, ink)`: a small label over a group, in an ink when
-  given; `ui.title(text, subtitle?, ink?)` or `ui.title(text, { subtitle?, tone? })`;
-  `ui.markdown(text)`, `ui.pill(text, tone)`
-- an ink is the color a piece is printed in: a tone, or `"teal"`,
-  `"cyan"`, `"purple"`, `"yellow"` or `"bright"`. A warm ink is for
-  outlines, marks and text, never a fill
-- `ui.header(title, { meta = "3 files", actions = { ... } })`: a
-  section's head, which does not fold: its title over a rule, `meta` in
-  small print at its right, then the `actions`, such as buttons
-- `ui.ticks(lit, total, ink, { 6, 16 }, { { at = 16, text = "compacts" } })`:
-  a quantity as `total` square ticks, the first `lit` in the ink; the
-  fourth argument lists the places, from 0, of ticks drawn white, as
-  thresholds. The fifth is labels, small print under the strip: each
-  `text` is centred under the tick at the place `at`, from 0
-- `ui.mark(state, count)`: the small mark of a state: `"working"`,
-  `"asks"`, `"failing"`, `"met"`, `"limit"`, `"cap"` or `"idle"`; a
-  `count` goes before it
-- `ui.stamp(label, ink)`: a word or two outlined in the ink, such as
-  `exit 0` or `queued`
-- `ui.square(label, style, ink, action, args)`: a small square holding
-  a number or a letter: a step, a check, a place in a queue; `style` is
-  `"quiet"` (not reached yet), `"outlined"` or `"filled"`. With
-  `action`, a click carries out `actions[action]` with `args`, so a row
-  of squares can be a choice
-- `ui.step({ label, tool, kind, subject, receipt, state })`: a call made
-  inside another, as a lettered step: its tool in the color of its
+- `ui.toned(text, tone, mono)`: a line in a tone (`"neutral"`,
+  `"good"`, `"warn"`, `"bad"` or `"info"`); `"neutral"` dims it
+- `ui.heading(text)`: a small quiet label over a group;
+  `ui.title(text, subtitle?)`: a page's title where it has no bar;
+  `ui.markdown(text)`; `ui.pill(text, mono)`: a word in an outline, a
+  kind or a column, in the code face with `mono`
+- `ui.header(title, { meta = { ... }, actions = { ... } })`: first in a
+  page's view, the page's bar: `title` the last crumb, `meta` at its
+  right (`ui.num`, a `ui.status` with its total; a string or a number
+  is one `ui.num`), then the `actions`, such as buttons. Anywhere else,
+  a section's title with them at its right
+- `ui.bars(lit, { total = 20, look = "calm", marks = { 6, 16 }, labels = { { at = 16, text = "compacts" } } })`:
+  a measure as `total` bars (20 when not given), the first `lit` lit;
+  `look` is `"calm"` (it only informs) or `"hot"` (it warns); `marks`
+  are the places, from 0, of bars drawn as thresholds, and `labels`
+  small print under them, each from the bar at the place `at`
+- `ui.status(state, count, label)`: a state as its icon: `"working"`,
+  `"done"`, `"met"`, `"stopped"`, `"ask"`, `"ready"`, `"flagged"`,
+  `"held"`, `"goal"` or `"idle"`, with `count` beside it when it is
+  more than one; `label` names it for who cannot see the icon. A state
+  is never a word
+- `ui.change(title, { id, mono, trailing = { ... }, page, plugin, params, action, args })`:
+  a change, an issue or a rule as one row, `id` before it in quiet
+  mono and `trailing` pieces at its end; a click opens `page` or
+  carries out `action`. Several in a `ui.card` are one list
+- `ui.rule_row({ name, text, checks, example, total, marks, labels, state, count, actions })`:
+  a rule of the constitution as its row
+- `ui.server({ state, name, command, actions, children })`: a server as
+  its row, its tools (`ui.tool(name)`) and its entry under it
+- `ui.note({ title, pill, links, age, text, page, params, action, args })`:
+  a note as its row: its title, its kind, how many link it and how old
+  it is, and its first line
+- `ui.setting(label, { ... })`: a setting, what it decides and its
+  control at the right
+- `ui.search(id, { placeholder, submit })`: the field a list is
+  searched with
+- `ui.step({ tool, kind, subject, receipt, state })`: a call made
+  inside another, as a row of the feed: its tool in the color of its
   `kind` (`"look"`, `"search"`, `"change"`, `"run"`, `"reach"` or
   `"people"`), what it was about (a path, a command), what came back
   (`"29 lines"`), and its `state` (`"done"`, `"running"`, `"failed"`,
   `"waits"` or `"stopped"`)
-- `ui.slip(text, ink, dashed, { page = "note", plugin = "...", params = { ... } })`:
-  a note or an id on a label outlined in the ink; `dashed` for one
-  proposed, not kept yet. With `page`, a click opens that page
-- `ui.figure(text)`: a big number or time
-- `ui.kanji(text, ink)`: one large glyph, the mark beside a note. A
-  row that starts with one does not wrap under it: the glyph keeps its
-  width, and the rest of the row takes what is left
+- `ui.figure(text)`: a measured number set large
 - `ui.icon(name, tone)`: one of heiko's icons by name, such as
   `"memory"`, `"check"` or `"sub-agent"`
 - `ui.table({ "head", ... }, { { piece, ... }, ... }, { widths = { 1, 4 } })`:
@@ -670,17 +676,11 @@ Plain tables, drawn by heiko on the computer and on the phone:
   shares of the width. With no head (`{}`), rows only
 - `ui.scroll({ ... }, height)`: pieces that scroll past `height` rems
 - `ui.rule()`, `ui.empty(text)`, `ui.spacer()` (room that pushes what
-  follows in a row to its end), `ui.card({ ... })` (pieces in a group
-  of their own, under a thin line, with no frame)
+  follows in a row to its end), `ui.card({ ... })` (pieces in a box of
+  their own)
 - `ui.gap(size)`: room between two pieces one under another; `size` is
   `"small"`, `"medium"` (when not given) or `"large"`. A `ui.header`
   after other pieces has room over it already, so sections need none
-- `ui.band({ ... })`: pieces one under another on a darker plane: a
-  result
-- `ui.rail({ ... })`: pieces one under another, a line down the left
-  joining the squares they start with: the steps of a change, a queue.
-  Start each with a `ui.square`, as in
-  `ui.row({ ui.square("1", "filled", "info"), "Fetched" })`
 - `ui.keys(id, { "up", "enter", "1" }, action, { ... }, { through = { "escape" }, focus = n })`:
   an area that takes the keys. While it has them, each of its keys
   carries out `actions[action]` with `{ key, field = false }`; in a
@@ -717,22 +717,22 @@ Plain tables, drawn by heiko on the computer and on the phone:
   opens and closes what is under it
 - `ui.tabs(id, { { "label", { ... } }, ... })`: one tab shown at a
   time
-- `ui.button(label, action, args, kind, icon, size, wide, detail)`: carries out
+- `ui.button(label, action, args, kind, icon, size, wide)`: carries out
   `actions[action](args, model, env)` on the run's model, then draws `view`
-  again; `kind` is `"primary"` (the one main action, once or twice a
-  view), `"secondary"`, `"danger"` or `"hot"` (one that needs the
-  person), and `icon` one of heiko's icons, alone when `label` is empty.
-  `size` is a primary button's: `"small"`, `"medium"` or `"large"`. With
-  `wide` true, the button takes the whole width, its label at the left; a
-  wide primary button may also carry `detail` as a second line inside the block
+  again; `kind` is `"primary"` (the one thing to do, once a view),
+  `"plain"` (when not given) or `"ghost"` (a word in a bar or a row),
+  and `icon` one of heiko's icons, alone when `label` is empty. `size`
+  is `"small"` (in a row or a card's foot), `"medium"` (when not given:
+  in a bar or on a page) or `"large"` (on an end card; a finger's
+  height on a phone). With `wide` true, the button takes the whole width
 - `ui.segments(choices, picked, action, args)`: a labelled choice, its
-  `choices` side by side, the one whose value is `picked` outlined. A
+  `choices` side by side in one outline, the one whose value is
+  `picked` raised. A
   choice is a string, or `{ label = "refuse", value = "block" }`; a
   string's value is the string. A click carries out `actions[action]`
   with `args` and the choice's `value`
-- `ui.qr(text, { size = 200, offset = true })`: `text` as a QR code for
-  a phone's camera, `size` pixels wide; with `offset`, printed over the
-  offset
+- `ui.qr(text, { size = 200 })`: `text` as a QR code for a phone's
+  camera, `size` pixels wide
 - `ui.input(id, { placeholder = "...", multiline = true, submit = "action" })`:
   a text input; Enter carries out `submit` with `{ text = ... }` and
   empties it, or keeps what it holds with `keep = true`
@@ -745,7 +745,8 @@ Plain tables, drawn by heiko on the computer and on the phone:
   one of its pages, or another plugin's
 - `ui.switch(label, detail, on, action, args)`: a switch, `on` or off,
   that carries out `actions[action]` with `args` when flipped
-- `ui.status(text, detail, tone)`: the run's status line, from `view`
+- `ui.status_line(text, detail)`: the run's line in its list of
+  plugins, from `view`: words about data, where `ui.status` is a state
 
 App-level views returned from `app()` may also populate:
 
@@ -765,7 +766,8 @@ App-level views returned from `app()` may also populate:
 copy of it: `view(model, env)` reads, and cannot change the model nor
 await. What it returns goes in these places:
 
-- `status`: a `ui.status(...)`, the run's status line.
+- `status`: a `ui.status_line(...)`, the run's line in its list of
+  plugins.
 - `note`: a piece shown in the run's conversation, where the run is
   when the note first appears; a different note later shows where the
   run is then, and the earlier one stays.

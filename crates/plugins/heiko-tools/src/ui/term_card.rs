@@ -8,7 +8,7 @@
 use heiko_ui_data::format::grouped;
 use heiko_ui_plugin::{
     OutputCut,
-    tree::{Kind, Node, Tab, Tone},
+    tree::{ButtonSize, Kind, Node, Tab, Tone},
 };
 
 use super::term::{SeenLine, TermOutput};
@@ -44,24 +44,27 @@ pub fn body(id: &str, term: &TermOutput, cut: Option<&OutputCut>) -> Node {
             id: format!("term-tabs-{id}"),
             tabs: vec![
                 Tab {
-                    label: format!("terminal · {} lines", grouped(cut.lines)),
+                    label: format!("Terminal · {} lines", grouped(cut.lines)),
+                    badge: None,
+                    hot: false,
                     children: terminal,
                 },
                 Tab {
-                    label: format!("model saw · {} lines", grouped(cut.kept)),
+                    label: format!("Model saw · {} lines", grouped(cut.kept)),
+                    badge: None,
+                    hot: false,
                     children: vec![seen(term)],
                 },
             ],
         },
         Node::Button {
-            label: "open full output".into(),
+            label: "Open full output".into(),
             action: OPEN.into(),
             args: serde_json::json!({ "path": cut.archive }),
-            kind: Kind::Secondary,
+            kind: Kind::Ghost,
             icon: None,
-            size: Default::default(),
+            size: ButtonSize::Small,
             wide: false,
-            detail: None,
         },
     ])
 }
@@ -71,14 +74,13 @@ pub fn body(id: &str, term: &TermOutput, cut: Option<&OutputCut>) -> Node {
 fn copy(term: &TermOutput) -> Option<Node> {
     let text = term.seen.trim_end();
     (!text.is_empty()).then(|| Node::Button {
-        label: "copy".into(),
+        label: "Copy".into(),
         action: COPY.into(),
         args: serde_json::json!({ "text": text }),
-        kind: Kind::Secondary,
+        kind: Kind::Ghost,
         icon: None,
-        size: Default::default(),
+        size: ButtonSize::Small,
         wide: false,
-        detail: None,
     })
 }
 

@@ -55,11 +55,11 @@ local function pieces(piece, out)
 	return out
 end
 
--- The slips in `piece`: a list of notes has one for each.
+-- The note rows in `piece`: a list of notes has one for each.
 local function slips(piece)
 	local out = {}
 	for _, each in ipairs(pieces(piece)) do
-		if each.piece == "slip" then
+		if each.piece == "note" then
 			table.insert(out, each)
 		end
 	end
@@ -70,7 +70,7 @@ end
 local function texts(piece)
 	local out = {}
 	for _, each in ipairs(pieces(piece)) do
-		for _, key in ipairs({ "text", "label", "detail", "subtitle" }) do
+		for _, key in ipairs({ "text", "label", "detail", "subtitle", "title", "links", "age" }) do
 			if type(each[key]) == "string" then
 				table.insert(out, each[key])
 			end
@@ -99,17 +99,16 @@ local function find(piece, kind, label)
 	return nil
 end
 
--- The square of the row to tick that says `label`, when one is given;
--- every such square in `piece` otherwise.
+-- The switch to tick that says `label`, when one is given; every
+-- switch in `piece` otherwise.
 local function ticks(piece, label)
 	local out = {}
 	for _, each in ipairs(pieces(piece)) do
-		local square, said = (each.children or {})[1], (each.children or {})[2]
-		if each.piece == "row" and square and square.piece == "square" and square.action ~= nil and said then
+		if each.piece == "switch" then
 			if label == nil then
-				table.insert(out, square)
-			elseif said.children and said.children[1] and said.children[1].text == label then
-				return square
+				table.insert(out, each)
+			elseif each.label == label then
+				return each
 			end
 		end
 	end
@@ -383,7 +382,7 @@ t.property("the view notes what memory did", function(draw)
 	end
 end)
 
-t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
+t.case("a recalled note and a saved one are links to their notes", function()
 	local run = run_with({
 		state = {
 			log = { { kind = "recalled", notes = { { id = "retry", title = "Retries" }, { id = "user:terse", title = "Terse" } } } },
@@ -393,10 +392,9 @@ t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
 	local note = run:view().notes.m0
 	t.equal(note.text, "Recalled 2 notes")
 	local mark = note.body
-	t.equal(find(mark, "slip", "Retries").dashed, false)
 	-- Each opens its note: the project's on its page, the person's
 	-- on theirs.
-	local retries, terse = find(mark, "slip", "Retries").to, find(mark, "slip", "Terse").to
+	local retries, terse = find(mark, "link", "Retries").to, find(mark, "link", "Terse").to
 	t.equal(retries.page, "notes")
 	t.equal(retries.params, { note = "retry", project = "the-shop" })
 	t.equal(terse.page, "notes")
@@ -406,8 +404,7 @@ t.case("a recalled note is on a slip, a saved one on a dashed slip", function()
 		state = { log = { { kind = "saved", calls = { { tool = "memory_write", details = { id = "retry", title = "Retries" } } } } } },
 	})
 	t.equal(saving:view().notes.m0.text, "Saved 1 note")
-	local saved = find(saving:view().notes.m0.body, "slip", "Retries")
-	t.equal(saved.dashed, true)
+	local saved = find(saving:view().notes.m0.body, "link", "Retries")
 	t.equal(saved.to.params, { note = "retry", project = "the-shop" })
 end)
 
@@ -426,7 +423,7 @@ t.case("a project's notes page lists, filters, searches and opens its notes", fu
 	local page = run:page("notes", {})
 	t.equal(#slips(page), 2)
 	t.equal(find(page, "header").title, "Memory")
-	t.equal(find(page, "header").meta, "2 notes")
+	t.equal(find(page, "header").meta, { heiko.ui.num("2 notes") })
 	t.equal(find(page, "link", "Facts 1") ~= nil, true, "a link to the facts")
 	t.equal(find(page, "link", "Gotchas 1") ~= nil, true, "a link to the gotchas")
 	t.equal(find(page, "pill").text, "All 2")
@@ -434,7 +431,7 @@ t.case("a project's notes page lists, filters, searches and opens its notes", fu
 	-- No tool on this computer: no way to import.
 	t.equal(find(page, "button", "import"), nil)
 
-	-- Each slip opens its note, and a link out and a backlink both count.
+	-- Each row opens its note, and a link out and a backlink both count.
 	for _, slip in ipairs(slips(page)) do
 		t.equal(slip.to.page, "notes")
 	end
@@ -454,7 +451,7 @@ t.case("a project's notes page lists, filters, searches and opens its notes", fu
 	local open = run:page("notes", { note = "lanes-drain" })
 	t.equal(find(open, "title").text, "lanes drain")
 	t.equal(shows(open, "lanes-drain · fact by the agent, on test · edited just now"), true, "who wrote it, and when")
-	t.equal(find(open, "stamp").label, "src/lane.rs")
+	t.equal(find(open, "pill").text, "src/lane.rs")
 	t.equal(shows(open, "Backlinks · 1"), true, "its backlink")
 	t.equal(shows(open, "why: it says when"), true, "why it links")
 	local graph = find(open, "graph")
@@ -525,7 +522,7 @@ t.case("the review page shows what waits, by tab, and keeps what is ticked", fun
 	-- Unticking one keeps the other alone.
 	local tick = ticks(page, "make-check")
 	t.equal(tick ~= nil, true, "a tick per proposal")
-	t.equal(tick.style, "filled", "kept until unticked")
+	t.equal(tick.on, true, "kept until unticked")
 	run:action(tick.action, tick.args)
 	local after = run:app_page_of("import", {})
 	t.equal(shows(after, "1 to keep · 1 left for you to decide"), true, "one unticked")
@@ -640,7 +637,7 @@ t.case("the setup step shows each tool found and where its folders go", function
 	t.equal(shows(body, "1 other folder"), true, "the folder heiko does not have")
 	t.equal(shows(body, "left out"), true, "left out, unless asked")
 	local others = ticks(body, "Also bring folders heiko does not have yet, to use when you add them")
-	t.equal(others.style, "quiet")
+	t.equal(others.on, false)
 	run:action(others.action, others.args)
 	local chosen = run:setup(run:app(), { { name = "acme/shop", folder = SHOP } })
 	t.equal(shows(chosen.body, "kept for when you add them"), true, "kept for later")

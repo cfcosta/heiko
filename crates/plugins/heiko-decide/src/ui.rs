@@ -10,7 +10,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     ViewCx,
     points::{self, AtApp},
-    tree::{Kind, MarkState, Node, Tone},
+    tree::{ButtonSize, Kind, Node, State, Tone},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -145,31 +145,38 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, DecideUi>) -> Option<Node> {
     })
 }
 
-/// The key's own page, which plugins that ask the decider link to.
+/// The key's own page, which plugins that ask the decider link to: its
+/// head for the top bar, then the key's card.
 fn page(view: &mut ViewCx<'_, DecideUi>) -> Node {
-    Node::Card {
-        children: key_card(view.data),
-    }
+    Node::stack([
+        Node::Header {
+            title: "TypeSafe key".into(),
+            meta: vec![],
+            actions: vec![],
+        },
+        Node::Card {
+            children: key_card(view.data),
+        },
+    ])
 }
 
 /// Whether a key is saved and what the decider does with it, the way to remove
 /// it, and what the decider did this session or the field that saves a key.
 fn key_card(data: &Data) -> Vec<Node> {
     let line = if data.keyed {
-        "Saved · picks efforts on auto, prunes the context, checks each \
+        "Picks efforts on auto, prunes the context, checks each \
          repository's rules and /goal"
     } else {
-        "None · without it, efforts on auto are the model's, and rules and \
-         goals are not checked"
+        "Without it, efforts on auto are the model's, and rules and goals \
+         are not checked"
     };
     let mut head = vec![
-        Node::Mark {
-            state: if data.keyed {
-                MarkState::Met
-            } else {
-                MarkState::Idle
-            },
+        Node::Status {
+            state: if data.keyed { State::Met } else { State::Idle },
             count: None,
+            label: Some(
+                if data.keyed { "Key saved" } else { "No key" }.into(),
+            ),
         },
         Node::Rich {
             text: "**TypeSafe**".into(),
@@ -178,14 +185,13 @@ fn key_card(data: &Data) -> Vec<Node> {
     ];
     if data.keyed {
         head.push(Node::Button {
-            label: "remove".into(),
+            label: "Remove".into(),
             action: FORGET.into(),
             args: Value::Null,
-            kind: Kind::Danger,
+            kind: Kind::Ghost,
             icon: None,
-            size: Default::default(),
+            size: ButtonSize::Small,
             wide: false,
-            detail: None,
         });
     }
     let mut children = vec![
@@ -197,7 +203,7 @@ fn key_card(data: &Data) -> Vec<Node> {
         },
     ];
     match (&data.stats, data.keyed) {
-        (Some(stats), true) => children.push(Node::Mono {
+        (Some(stats), true) => children.push(Node::Num {
             text: stats_line(stats),
         }),
         (_, false) => children.push(Node::Input {

@@ -257,6 +257,15 @@ pub struct Origin {
     pub params: BTreeMap<String, String>,
 }
 
+/// A plugin's page, apart: the head its tree starts with, and the rest.
+struct PageParts {
+    name: &'static str,
+    head: Option<heiko_ui_plugin::tree::Head>,
+    body: heiko_ui_plugin::tree::Node,
+    framed: bool,
+    origin: Origin,
+}
+
 /// What a phone asks the computer to carry out for a plugin (ADR 0046).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
@@ -1228,9 +1237,82 @@ impl Workspace {
             ParentElement as _,
             StatefulInteractiveElement as _,
             Styled as _,
+            prelude::FluentBuilder as _,
         };
         use heiko_ui_kit::theme::sp;
 
+        let PageParts {
+            name,
+            head,
+            body,
+            framed,
+            origin,
+        } = self.page_parts(plugin, page, params)?;
+        let id = format!("{}-page-{page}", name);
+        let compact = self.compact();
+        // A phone's bar has no room for what the head measures: it
+        // leads the page instead.
+        let meta: Vec<AnyElement> = head
+            .filter(|_| compact)
+            .map(|head| head.meta)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(n, piece)| {
+                self.plugin_tree(
+                    name,
+                    &format!("{id}-meta-{n}"),
+                    piece,
+                    origin.clone(),
+                    cx,
+                )
+            })
+            .collect();
+        let drawn = self.plugin_tree(name, &id, &body, origin, cx);
+        if !framed {
+            return Some(drawn);
+        }
+        // The interface frames the page: it scrolls, in the page's
+        // column on the computer and with a phone's margins on a phone.
+        let column = if compact {
+            gpui::div().flex().flex_col().px(sp(4.)).py(sp(4.))
+        } else {
+            heiko_ui_kit::pieces::page_column()
+        };
+        Some(
+            gpui::div()
+                .id(gpui::SharedString::from(format!("page-{page}")))
+                .flex_1()
+                .min_h(gpui::rems(0.))
+                .overflow_y_scroll()
+                .child(
+                    column
+                        .when(!meta.is_empty(), |column| {
+                            column.child(
+                                gpui::div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_x(sp(3.5))
+                                    .gap_y(sp(1.5))
+                                    .pb(sp(3.))
+                                    .children(meta),
+                            )
+                        })
+                        .child(drawn),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// `plugin`'s page `page`, as its parts: the head its tree starts
+    /// with, if it does, and the rest.
+    fn page_parts(
+        &self,
+        plugin: &str,
+        page: &str,
+        params: &BTreeMap<String, String>,
+    ) -> Option<PageParts> {
         let name = self.plugin_named(plugin)?;
         let run = params.get("run").and_then(|id| {
             self.runs.iter().find(|run| &*run.id.0 == id.as_str())
@@ -1244,35 +1326,79 @@ impl Workspace {
         else {
             return None;
         };
-        let origin = Origin {
-            run: run.map(|run| run.id.clone()),
-            params: params.clone(),
+        let (head, body) = tree.split_head();
+        Some(PageParts {
+            name,
+            head,
+            body,
+            framed,
+            origin: Origin {
+                run: run.map(|run| run.id.clone()),
+                params: params.clone(),
+            },
+        })
+    }
+
+    /// The head of the plugin's page that is open, when its tree starts
+    /// with one: what the page is called in the bar, and what the bar
+    /// holds at its right.
+    pub fn plugin_page_head(&self) -> Option<heiko_ui_plugin::tree::Head> {
+        let crate::route::Route::Plugin {
+            plugin,
+            page,
+            params,
+        } = &self.route
+        else {
+            return None;
         };
-        let id = format!("{}-page-{page}", name);
-        let drawn = self.plugin_tree(name, &id, &tree, origin, cx);
-        if !framed {
-            return Some(drawn);
-        }
-        // The interface frames the page: it scrolls, with a page's
-        // margins on the computer and the phone.
-        let compact = self.compact();
-        Some(
-            gpui::div()
-                .id(gpui::SharedString::from(format!("page-{page}")))
-                .flex_1()
-                .min_h(gpui::rems(0.))
-                .overflow_y_scroll()
-                .child(
-                    gpui::div()
-                        .flex()
-                        .flex_col()
-                        .gap(sp(4.5))
-                        .px(sp(if compact { 4. } else { 8. }))
-                        .py(sp(if compact { 4. } else { 6. }))
-                        .child(drawn),
-                )
-                .into_any_element(),
-        )
+        self.page_parts(plugin, page, params)?.head
+    }
+
+    /// What the bar holds at its right over the plugin's page that is
+    /// open: its head's measures (on a computer), then its actions,
+    /// drawn as the page's own pieces are.
+    pub(crate) fn plugin_page_side(
+        &self,
+        cx: &mut App,
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
+        let crate::route::Route::Plugin {
+            plugin,
+            page,
+            params,
+        } = &self.route
+        else {
+            return Default::default();
+        };
+        let Some(PageParts {
+            name,
+            head: Some(head),
+            origin,
+            ..
+        }) = self.page_parts(plugin, page, params)
+        else {
+            return Default::default();
+        };
+        let mut draw = |part: &str, pieces: &[heiko_ui_plugin::tree::Node]| {
+            pieces
+                .iter()
+                .enumerate()
+                .map(|(n, piece)| {
+                    self.plugin_tree(
+                        name,
+                        &format!("{name}-page-{page}-{part}-{n}"),
+                        piece,
+                        origin.clone(),
+                        cx,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let meta = if self.compact() {
+            Vec::new()
+        } else {
+            draw("meta", &head.meta)
+        };
+        (meta, draw("action", &head.actions))
     }
 
     /// `plugin`'s settings pane, for `scope` (a repository, or none for

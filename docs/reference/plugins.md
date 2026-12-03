@@ -578,28 +578,42 @@ heiko-luau-plugins the plugins repository.
   is a `tree::Node`, plain data the interface draws with its own
   pieces and widgets, on the computer and the phone alike. A view
   reads its `ViewCx` and returns the tree; it asks for nothing. The
-  tree has the pieces the interface's own screens show state with
-  (ADR 0057): `Ticks` (a quantity as square ticks, with thresholds
-  marked), `Mark` (a state's small mark, with a count), `Stamp`,
-  `Square`, `Slip`, `Figure`, `Kanji` (a note's large mark) and `Step`
-  (a call made inside another, ADR 0060); in Luau, `ui.ticks`,
-  `ui.mark`, `ui.stamp`, `ui.square`, `ui.slip`, `ui.figure`,
-  `ui.kanji` and `ui.step`. A button's kind says whether it is the
-  primary action, drawn as the offset block, or an underlined word.
-  A `wide` button takes the whole width, its label at the left, and a
-  wide primary one may have `detail`, a second line inside the block
-  (`ui.button(label, action, args, kind, icon, size, wide, detail)`).
+  tree has the pieces the project's screens are drawn with (ADR 0075),
+  each drawn by the kit piece of the boards it names: `Badge` (a
+  count; `hot` when it needs the person), `Pill` (a word in an
+  outline; `mono` for a code), `Status` (a state as its icon:
+  working, done, met, stopped, ask, ready, flagged, held, goal or
+  idle, with a count beside it when there is more than one; a state
+  is never a word), `Bars` (a measure of 20 bars, calm or hot, with
+  thresholds marked and labels under them), `Num`, `Say` (what is
+  said to the person, as the chat's prose), `Figure`, `Change` (a
+  change, an issue or a rule as one row; several in a `Card` are one
+  list), `RuleRow`, `Server` and `Tool`, `Note`, `Setting`, `Search`
+  and `Step` (a call made inside another, ADR 0060); in Luau,
+  `ui.badge(text, hot)`, `ui.pill(text, mono)`, `ui.status(state,
+  count, label)`, `ui.bars(lit, { total, look, marks, labels })`,
+  `ui.num`, `ui.say`, `ui.figure`, `ui.change(title, opts)`,
+  `ui.rule_row(rule)`, `ui.server(server)`, `ui.tool(name)`,
+  `ui.note(note)`, `ui.setting(label, children)`, `ui.search(id,
+  opts)` and `ui.step`. A view's `status`, its line in the run's list
+  of plugins, is words: `ui.status_line(text, detail)`. A button's
+  kind is `primary` (the one thing to do), `plain` (the default) or
+  `ghost` (a word in a bar or a row); its size is `small` (24 px, in
+  a row or a card's foot), `medium` (the default: 28 px, in a bar or
+  on a page) or `large` (30 px; a finger's 44 px on a phone). A
+  `wide` button takes the whole width (`ui.button(label, action,
+  args, kind, icon, size, wide)`).
   `Gap` is room between two pieces one under the other, `small`,
   `medium` or `large` (`ui.gap(size)`); a `Header` after other pieces
-  has room over it already. `Ticks` may have `labels`, small print
-  under the strip, each centred under the tick at its index
-  (`ui.ticks(lit, total, ink, marked, { { at = 16, text = "compacts" } })`).
-  A `Qr` with `offset` is printed over the hard offset
-  (`ui.qr(text, { size = 200, offset = true })`). `Segments` is a
-  labelled choice: its choices side by side, the picked one outlined
-  over the offset, a click carrying out its action with its arguments
-  and the choice's `value` (`ui.segments(choices, picked, action,
-  args)`, a choice a string or `{ label, value }`).
+  has room over it already. A `Header` first in a page's tree is the
+  page's bar: its `meta` (numbers, a `Status` with its total) and
+  `actions` at the right. `Bars` may have `labels`, small print under
+  them, each from the bar at its index
+  (`ui.bars(lit, { marks = { 16 }, labels = { { at = 16, text = "compacts" } } })`).
+  `Segments` is a labelled choice: its choices side by side in one
+  outline, the picked one raised, a click carrying out its action with
+  its arguments and the choice's `value` (`ui.segments(choices,
+  picked, action, args)`, a choice a string or `{ label, value }`).
   A tool call is a row of the chat (ADR 0064, ADR 0074): the tool's
   plugin gives a `Step` (`points::CARD`, a Luau tool's `step`) with its
   `subject`, its `receipt` (counts, a diff's `+N −M`, stamps or a
@@ -902,7 +916,7 @@ heiko-luau-plugins the plugins repository.
   update's result), the jobs going on, and what plugins add at
   `points::ACTIVITY` (`Point<AtApp>`, every contribution drawn, in
   order). Each job is a line: its plugin's name, its label, its
-  fraction as ticks and its line. Up to `JOBS_SHOWN` (2) show side by
+  fraction as bars and its line. Up to `JOBS_SHOWN` (2) show side by
   side; more collapse to "N jobs ·" and the first. Clicking a job opens
   its page (`JobInfo::page`), else its plugin's own (`PluginInfo::page`);
   with neither it is not a link. The bar shows while any of these has

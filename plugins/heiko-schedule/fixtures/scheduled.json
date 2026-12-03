@@ -32,7 +32,12 @@
       "children": [
         {
           "actions": [],
-          "meta": "2",
+          "meta": [
+            {
+              "piece": "num",
+              "text": "2"
+            }
+          ],
           "piece": "header",
           "title": "Scheduled"
         },
@@ -57,9 +62,10 @@
                   "args": {
                     "name": "recheck-415"
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "cancel",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
               "piece": "row"
@@ -97,9 +103,10 @@
                   "args": {
                     "name": "release-notes"
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "cancel",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
               "piece": "row"

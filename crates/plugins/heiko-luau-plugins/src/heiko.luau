@@ -512,8 +512,28 @@ function ui.mono(text)
 	return { piece = "mono", text = tostring(text) }
 end
 
-function ui.badge(text, of)
-	return { piece = "badge", text = tostring(text), tone = tone(of) }
+-- Whether a piece's flag is set: `true`, or left out.
+local function flag(value, what)
+	if value ~= nil and type(value) ~= "boolean" then
+		error(what .. " is true or false, not " .. tostring(value), 3)
+	end
+	return value == true
+end
+
+-- A count; `hot` is one that needs the person.
+function ui.badge(text, hot)
+	return { piece = "badge", text = tostring(text), hot = flag(hot, "a badge's hot") }
+end
+
+-- A number that is data: a count with its noun, a time, an id.
+function ui.num(text)
+	return { piece = "num", text = tostring(text) }
+end
+
+-- What is said to the person, as the chat's prose is: large, with
+-- `code` in the tool color.
+function ui.say(text)
+	return { piece = "say", text = tostring(text) }
 end
 
 -- Rows of a key and a value: a list of `{ key, value }`, or a table,
@@ -539,11 +559,6 @@ end
 
 function ui.list(items)
 	return { piece = "list", items = pieces(items) }
-end
-
-function ui.progress(share, label)
-	share = math.max(0, math.min(1, tonumber(share) or 0))
-	return { piece = "progress", share = share, label = label and tostring(label) or json.null }
 end
 
 -- Code, highlighted as `lang`; `opts.first_line` numbers its lines.
@@ -578,20 +593,20 @@ function ui.row(children)
 	return { piece = "row", children = pieces(children) }
 end
 
-local KINDS = { primary = true, secondary = true, danger = true, hot = true }
+local BUTTONS = { primary = true, plain = true, ghost = true }
 local SIZES = { small = true, medium = true, large = true }
 
 -- A button that carries out the plugin's `actions[action]` with `args`;
--- `kind` is primary, secondary (the default), danger or hot: one that
--- needs the person. `icon`, one of heiko's icons by name, goes before the
--- label, or alone with an empty one. `size` is a primary button's:
--- small (the default), medium or large. A `wide` one takes the whole
--- width, its label at the left; a wide primary one may have `detail`,
--- a second line in smaller text inside the block.
-function ui.button(label, action, args, kind, icon, size, wide, detail)
-	kind = kind or "secondary"
-	if not KINDS[kind] then
-		error("a button's kind is primary, secondary, danger or hot, not " .. tostring(kind), 2)
+-- `kind` is primary (the one thing to do), plain (the default) or ghost
+-- (a word in a bar or a row). `icon`, one of heiko's icons by name, goes
+-- before the label, or alone with an empty one. `size` is small (in a
+-- row), medium (the default: in a bar or on a page) or large (on a
+-- card; a finger's height on a phone). A `wide` one takes the whole
+-- width.
+function ui.button(label, action, args, kind, icon, size, wide)
+	kind = kind or "plain"
+	if not BUTTONS[kind] then
+		error("a button's kind is primary, plain or ghost, not " .. tostring(kind), 2)
 	end
 	if size ~= nil and not SIZES[size] then
 		error("a button's size is small, medium or large, not " .. tostring(size), 2)
@@ -605,7 +620,6 @@ function ui.button(label, action, args, kind, icon, size, wide, detail)
 		icon = icon and tostring(icon) or nil,
 		size = size,
 		wide = wide == true or nil,
-		detail = detail ~= nil and tostring(detail) or nil,
 	}
 end
 
@@ -649,14 +663,13 @@ function ui.segments(choices, picked, action, args)
 end
 
 -- `text` as a QR code for a phone's camera, `opts.size` pixels wide
--- (200 when not given); with `opts.offset`, printed over the offset.
+-- (200 when not given).
 function ui.qr(text, opts)
 	opts = opts or {}
 	return {
 		piece = "qr",
 		text = tostring(text),
 		size = math.max(40, tonumber(opts.size) or 200),
-		offset = opts.offset == true or nil,
 	}
 end
 
@@ -684,54 +697,27 @@ function ui.icon(name, of)
 	return { piece = "icon", name = tostring(name), tone = tone(of) }
 end
 
-function ui.pill(text, of)
-	return { piece = "pill", text = tostring(text), tone = tone(of) }
+-- A word in an outline: a kind, a column; `mono` for a code, such as a
+-- priority.
+function ui.pill(text, mono)
+	return { piece = "pill", text = tostring(text), mono = flag(mono, "a pill's mono") }
 end
 
--- The color a mark, a stamp, a square, a slip or a heading is printed
--- in: a tone, or one of the palette's other colors.
-local INKS = {
-	neutral = true,
-	good = true,
-	warn = true,
-	bad = true,
-	info = true,
-	teal = true,
-	cyan = true,
-	purple = true,
-	yellow = true,
-	bright = true,
-}
-
-local INK_NAMES = "neutral, good, warn, bad, info, teal, cyan, purple, yellow or bright"
-
-local function ink(value)
-	if value == nil then
-		return "neutral"
-	end
-	if not INKS[value] then
-		error("a color is " .. INK_NAMES .. ", not " .. tostring(value), 3)
-	end
-	return value
+-- A small quiet label over a group.
+function ui.heading(text)
+	return { piece = "heading", text = tostring(text) }
 end
 
--- A small label over a group, in the color `of` when given.
-function ui.heading(text, of)
-	return { piece = "heading", text = tostring(text), tone = of ~= nil and ink(of) or nil }
-end
-
--- A title, in an ink when `of` names one. Accepts either positional
--- `(text, subtitle?, ink?)` or options `(text, { subtitle?, tone? })`.
-function ui.title(text, subtitle, of)
+-- A title on a page that has no bar of its own, with what it is about
+-- under it: `(text, subtitle?)` or `(text, { subtitle? })`.
+function ui.title(text, subtitle)
 	if type(subtitle) == "table" then
-		of = subtitle.tone or subtitle.ink
 		subtitle = subtitle.subtitle
 	end
 	return {
 		piece = "title",
 		text = tostring(text),
 		subtitle = subtitle and tostring(subtitle) or json.null,
-		tone = of ~= nil and ink(of) or nil,
 	}
 end
 
@@ -748,15 +734,22 @@ local function target(opts)
 	return { plugin = opts.plugin and tostring(opts.plugin) or json.null, page = tostring(opts.page), params = params }
 end
 
--- A section's head, which does not fold: its title over a rule.
--- `opts.meta` is small print at its right; `opts.actions` are pieces
--- after it, such as buttons.
+-- A page's head. First in a page's view it is the top bar's content:
+-- `title` is the last crumb, `opts.meta` (pieces: `ui.num`, a
+-- `ui.status` with its total; a string or a number is one `ui.num`)
+-- sits at the bar's right and
+-- `opts.actions`, such as buttons, after it. Anywhere else it is a
+-- section's title with them at its right.
 function ui.header(title, opts)
 	opts = opts or {}
+	local meta = opts.meta
+	if type(meta) == "string" or type(meta) == "number" then
+		meta = { ui.num(meta) }
+	end
 	return {
 		piece = "header",
 		title = tostring(title),
-		meta = opts.meta and tostring(opts.meta) or json.null,
+		meta = pieces(meta),
 		actions = pieces(opts.actions),
 	}
 end
@@ -774,81 +767,85 @@ function ui.marked(text, spans)
 	return { piece = "marked", text = tostring(text), spans = out }
 end
 
--- Pieces one under the other on the darker plane: a result.
-function ui.band(children)
-	return { piece = "band", children = pieces(children) }
-end
-
--- Pieces one under the other, a line down the left joining the squares
--- they start with: the steps of a change, a queue.
-function ui.rail(children)
-	return { piece = "rail", children = pieces(children) }
-end
-
--- A quantity as `total` square ticks, the first `lit` in the color
--- `of`; `marked` are the places, from 0, of ticks drawn white, as
--- thresholds on the strip. `labels` are `{ at = place, text = text }`:
--- small print under the strip, each centred under the tick at its
--- place, from 0.
-function ui.ticks(lit, total, of, marked, labels)
+local function places(list)
 	local out = array({})
-	for _, at in ipairs(marked or {}) do
+	for _, at in ipairs(list or {}) do
 		table.insert(out, math.max(0, math.floor(tonumber(at) or 0)))
 	end
-	local under = nil
+	return out
+end
+
+local function bar_labels(labels)
+	local under = array({})
 	for _, label in ipairs(labels or {}) do
-		under = under or array({})
 		table.insert(under, { at = math.max(0, math.floor(tonumber(label.at) or 0)), text = tostring(label.text) })
 	end
-	total = math.max(1, math.floor(tonumber(total) or 1))
+	return under
+end
+
+local LOOKS = { calm = true, hot = true }
+
+-- A measure as a row of bars, the first `lit` of them lit.
+-- `opts.total` is how many there are (20 when not given); `opts.look`
+-- is calm (the default: it only informs) or hot (it warns);
+-- `opts.marks` are the places, from 0, of bars drawn in the text's
+-- color, as thresholds on the row; `opts.labels` are `{ at = place,
+-- text = text }`: small print under the row, each from the bar at its
+-- place.
+function ui.bars(lit, opts)
+	opts = opts or {}
+	local look = opts.look or "calm"
+	if not LOOKS[look] then
+		error("bars are calm or hot, not " .. tostring(look), 2)
+	end
+	local total = math.max(1, math.floor(tonumber(opts.total) or 20))
+	local labels = bar_labels(opts.labels)
 	return {
-		piece = "ticks",
+		piece = "bars",
 		lit = math.max(0, math.min(total, math.floor(tonumber(lit) or 0))),
 		total = total,
-		tone = ink(of),
-		marked = out,
-		labels = under,
+		look = look ~= "calm" and look or nil,
+		marks = places(opts.marks),
+		labels = #labels > 0 and labels or nil,
 	}
 end
 
-local STATES = { working = true, asks = true, failing = true, met = true, limit = true, cap = true, idle = true }
+local STATES = {
+	working = true,
+	done = true,
+	met = true,
+	stopped = true,
+	ask = true,
+	ready = true,
+	flagged = true,
+	held = true,
+	goal = true,
+	idle = true,
+}
 
--- The small mark of a state: working, asks, failing, met, limit, cap or
--- idle. With a `count` above one, the count goes before it.
-function ui.mark(state, count)
-	if not STATES[state] then
-		error("a mark is working, asks, failing, met, limit, cap or idle, not " .. tostring(state), 2)
+local STATE_NAMES = "working, done, met, stopped, ask, ready, flagged, held, goal or idle"
+
+local function state(value, what)
+	if not STATES[value] then
+		error(what .. " is " .. STATE_NAMES .. ", not " .. tostring(value), 3)
 	end
-	return {
-		piece = "mark",
-		state = state,
-		count = count and math.max(0, math.floor(tonumber(count) or 0)) or json.null,
-	}
+	return value
 end
 
--- A word or two in mono, outlined in the color `of`: `exit 0`, `queued`.
-function ui.stamp(label, of)
-	return { piece = "stamp", label = tostring(label), tone = ink(of) }
+local function count_or_null(count)
+	return count ~= nil and math.max(0, math.floor(tonumber(count) or 0)) or json.null
 end
 
-local SQUARES = { quiet = true, outlined = true, filled = true }
-
--- A small square holding a number or a letter: a step, a check, a place
--- in a queue. `style` is quiet (the default: not reached yet), outlined
--- or filled, in the color `of`. With `action`, a click carries out the
--- plugin's `actions[action]` with `args`: a segment, a toggle.
-function ui.square(label, style, of, action, args)
-	style = style or "quiet"
-	if not SQUARES[style] then
-		error("a square is quiet, outlined or filled, not " .. tostring(style), 2)
-	end
+-- A state, as its icon: working, done, met, stopped, ask, ready,
+-- flagged, held, goal or idle. With a `count`, the count is beside it:
+-- how many things are in that state. `label` names it for who cannot
+-- see the icon. A state is never a word.
+function ui.status(of, count, label)
 	return {
-		piece = "square",
-		label = tostring(label),
-		style = style,
-		tone = ink(of),
-		action = action and tostring(action) or nil,
-		args = action and (args or {}) or nil,
+		piece = "status",
+		state = state(of, "a status"),
+		count = count_or_null(count),
+		label = label ~= nil and tostring(label) or json.null,
 	}
 end
 
@@ -857,11 +854,11 @@ local KINDS = { look = true, search = true, change = true, run = true, reach = t
 
 local STEP_STATES = { done = true, running = true, failed = true, waits = true, stopped = true }
 
--- A call made inside another (ADR 0060): a lettered step, as codemode
--- lists a script's calls. `step` holds its `label` (`a`) and `tool`, and
--- may hold its `kind` (look, search, change, run, reach or people), its
--- `subject` (a path, a command), its `receipt` (`29 lines`) and its
--- `state`: done (the default), running, failed, waits or stopped.
+-- A call made inside another (ADR 0060), as a row of the feed.
+-- `step` holds its `tool`, and may hold its `kind` (look, search,
+-- change, run, reach or people), its `subject` (a path, a command), its
+-- `receipt` (`29 lines`) and its `state`: done (the default), running,
+-- failed, waits or stopped.
 function ui.step(step)
 	local state = step.state or "done"
 	if not STEP_STATES[state] then
@@ -872,7 +869,6 @@ function ui.step(step)
 	end
 	return {
 		piece = "step",
-		label = tostring(step.label or ""),
 		tool = tostring(step.tool or ""),
 		kind = step.kind,
 		subject = tostring(step.subject or ""),
@@ -881,32 +877,113 @@ function ui.step(step)
 	}
 end
 
--- A note or an id on a label outlined in the color `of`; `dashed` for
--- one proposed, not kept yet. With `opts.page`, a click opens that page
--- of this plugin, or of `opts.plugin`, with `opts.params`.
-function ui.slip(text, of, dashed, opts)
-	return { piece = "slip", text = tostring(text), tone = ink(of), dashed = dashed == true, to = target(opts) }
-end
-
--- A big number or time, in the display face.
+-- A measured number set large, in the code face.
 function ui.figure(text)
 	return { piece = "figure", text = tostring(text) }
 end
 
--- One small square for each ink in `inks`: a few things, by how each
--- went. `neutral` is one not there yet.
-function ui.pips(inks)
-	local out = array({})
-	for _, of in ipairs(inks or {}) do
-		table.insert(out, ink(of))
-	end
-	return { piece = "pips", tones = out }
+-- A change, an issue or a rule as one row: its title, with `opts.id`
+-- before it in quiet mono, the title in the code face when
+-- `opts.mono`, and the pieces of `opts.trailing` at its end. A click
+-- opens `opts.page` (of this plugin, or of `opts.plugin`, with
+-- `opts.params`), or carries out `opts.action` with `opts.args`.
+-- Several in a `ui.card` are one list.
+function ui.change(title, opts)
+	opts = opts or {}
+	return {
+		piece = "change",
+		id = opts.id ~= nil and tostring(opts.id) or nil,
+		title = tostring(title),
+		mono = flag(opts.mono, "a change's mono") or nil,
+		trailing = pieces(opts.trailing),
+		to = target(opts),
+		action = opts.action and tostring(opts.action) or nil,
+		args = opts.action and (opts.args or {}) or nil,
+	}
 end
 
--- A large glyph in the display face, in the color `of`: the mark beside
--- a note.
-function ui.kanji(text, of)
-	return { piece = "kanji", text = tostring(text), tone = ink(of) }
+-- A rule of the constitution as its row. `rule` holds its `name` (a
+-- tag: `R1`) and `text`, and may hold `checks` (the line of what it
+-- reads), `example` (the last thing it caught), its thresholds as
+-- `marks` (places from 0 on a row of `total` bars, 20 when not given)
+-- with `labels` (`{ at, text }`) under them, its `state` with `count`
+-- (met, the default, with no count: the rule is clear), and `actions`.
+function ui.rule_row(rule)
+	return {
+		piece = "rule_row",
+		name = tostring(rule.name or ""),
+		text = tostring(rule.text or ""),
+		checks = tostring(rule.checks or ""),
+		example = rule.example ~= nil and tostring(rule.example) or json.null,
+		total = math.max(1, math.floor(tonumber(rule.total) or 20)),
+		marks = places(rule.marks),
+		labels = bar_labels(rule.labels),
+		state = state(rule.state or "met", "a rule's state"),
+		count = count_or_null(rule.count),
+		actions = pieces(rule.actions),
+	}
+end
+
+-- A server as its row. `server` holds its `state` (as `ui.status`
+-- names them) and `name`, and may hold its `command`, the `actions` on
+-- it, and `children`: what shows under them (its tools, its entry, its
+-- error).
+function ui.server(server)
+	return {
+		piece = "server",
+		state = state(server.state, "a server's state"),
+		name = tostring(server.name or ""),
+		command = tostring(server.command or ""),
+		actions = pieces(server.actions),
+		children = pieces(server.children),
+	}
+end
+
+-- A tool's name in an outline.
+function ui.tool(name)
+	return { piece = "tool", name = tostring(name) }
+end
+
+-- A note as its row. `note` holds its `title`, and may hold its kind
+-- (`pill`), how many notes link it (`links`: `2 links`), how old it is
+-- (`age`: `3 days ago`) and its first line (`text`). A click opens
+-- `note.page` (of this plugin, or of `note.plugin`, with
+-- `note.params`), or carries out `note.action` with `note.args`.
+function ui.note(note)
+	local function maybe(value)
+		return value ~= nil and tostring(value) or json.null
+	end
+	return {
+		piece = "note",
+		title = tostring(note.title or ""),
+		pill = maybe(note.pill),
+		links = maybe(note.links),
+		age = maybe(note.age),
+		text = tostring(note.text or ""),
+		to = target(note),
+		action = note.action and tostring(note.action) or nil,
+		args = note.action and (note.args or {}) or nil,
+	}
+end
+
+-- A setting: what it decides, and its control at the right, such as
+-- `ui.segments` or `ui.switch`.
+function ui.setting(label, children)
+	return { piece = "setting", label = tostring(label), children = pieces(children) }
+end
+
+-- The field a list is searched with. `id` names it, and heiko keeps
+-- what is typed in it. `opts.placeholder`, and `opts.submit`: the
+-- action Enter carries out, with `{ text = draft }`; the draft stays.
+function ui.search(id, opts)
+	opts = opts or {}
+	return {
+		piece = "search",
+		id = tostring(id),
+		placeholder = opts.placeholder and tostring(opts.placeholder) or json.null,
+		submit = opts.submit and tostring(opts.submit) or json.null,
+		focus = opts.focus and math.floor(tonumber(opts.focus) or 0) or json.null,
+	}
 end
 
 -- A header over rows; each row is a list of pieces or strings.
@@ -1131,12 +1208,19 @@ function ui.board(columns, action)
 	return { piece = "board", action = tostring(action), columns = out }
 end
 
--- Tabs, one shown at a time: a list of `{ label, { pieces } }`. `id`
--- names them, so the tab the person chose is kept.
+-- Tabs, one shown at a time: a list of `{ label, { pieces } }`. A tab
+-- may have `badge`, a count after its label, and `hot` when the count
+-- needs the person. `id` names them, so the tab the person chose is
+-- kept.
 function ui.tabs(id, tabs)
 	local out = array({})
 	for _, tab in ipairs(tabs or {}) do
-		table.insert(out, { label = tostring(tab[1]), children = pieces(tab[2]) })
+		table.insert(out, {
+			label = tostring(tab[1]),
+			badge = tab.badge ~= nil and tostring(tab.badge) or nil,
+			hot = flag(tab.hot, "a tab's hot") or nil,
+			children = pieces(tab[2]),
+		})
 	end
 	return { piece = "tabs", id = tostring(id), tabs = out }
 end
@@ -1202,14 +1286,11 @@ function ui.field(key, opts)
 	}
 end
 
--- The run's status line: a short text, a detail, and a tone.
-function ui.status(text, detail, of)
-	return {
-		piece = "status",
-		text = tostring(text),
-		detail = detail and tostring(detail) or json.null,
-		tone = tone(of),
-	}
+-- The run's line in the list of plugins, for `view.status`: a short
+-- text and a detail. These are words about data; a state is
+-- `ui.status`.
+function ui.status_line(text, detail)
+	return { text = tostring(text), detail = detail and tostring(detail) or json.null }
 end
 
 -- A tool call's step (ADR 0064): what a tool's `step` gives, and what
@@ -1232,9 +1313,9 @@ function ui.receipt.diff(added, removed, new)
 	return { part = "diff", added = count_of(added), removed = count_of(removed), new = new == true }
 end
 
--- `exit 100`, `worked`: a word or two outlined in the color `of`.
+-- `exit 100`, `worked`: a word or two in the tone `of`.
 function ui.receipt.stamp(text, of)
-	return { part = "stamp", text = tostring(text), tone = ink(of) }
+	return { part = "stamp", text = tostring(text), tone = tone(of) }
 end
 
 -- What is not a count: `4.0 KB of 18 KB`.

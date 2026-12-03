@@ -8,7 +8,7 @@ use heiko_ui_plugin::{
     RunInfo,
     SCOPE,
     ViewCx,
-    tree::{GapSize, Ink, Kind, MarkState, Node, SquareLook, Tone, draft_key},
+    tree::{ButtonSize, Kind, Node, State, Tone, draft_key},
 };
 use serde_json::{Value, json};
 
@@ -151,9 +151,23 @@ pub fn project_page_link(plugin: &str, page: &str, project: &str) -> Link {
         .param(PROJECT_PARAM, project)
 }
 
-/// A state's mark.
-pub(super) fn mark(state: MarkState) -> Node {
-    Node::Mark { state, count: None }
+/// A state's icon.
+pub(super) fn status(state: State) -> Node {
+    Node::Status {
+        state,
+        count: None,
+        label: None,
+    }
+}
+
+/// A number that is data.
+fn num(text: impl Into<String>) -> Node {
+    Node::Num { text: text.into() }
+}
+
+/// What went wrong, in words, after the icon that says it did.
+pub(super) fn failed(why: impl Into<String>) -> Node {
+    Node::row([status(State::Stopped), Node::text(why)])
 }
 
 /// Small print in mono.
@@ -194,37 +208,20 @@ fn overview(view: &ViewCx<'_, LuauPluginsUi>) -> Node {
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
     };
-    let counts = if overview.plugins.is_empty() {
-        Vec::new()
-    } else {
-        counts(overview)
-    };
-    // On a computer the counts are on the head; a phone's is too narrow
-    // for them, so they go under it.
-    let head = |actions| Node::Header {
-        title: "Your plugins".into(),
-        meta: Some(crate::REPO.into()),
-        actions,
-    };
-    let mut plugins = Vec::new();
-    if view.compact {
-        plugins.push(head(vec![write]));
-        if !counts.is_empty() {
-            plugins.push(Node::Row { children: counts });
-        }
-    } else {
-        let mut actions = counts;
-        actions.push(write);
-        plugins.push(head(actions));
+    // The page's bar: where the plugins are kept and how many stand
+    // each way, then the way to write one.
+    let mut meta = vec![num(crate::REPO)];
+    if !overview.plugins.is_empty() {
+        meta.extend(counts(overview));
     }
+    let mut plugins = vec![Node::Header {
+        title: "Your plugins".into(),
+        meta,
+        actions: vec![write],
+    }];
     if let Some(error) = &overview.error {
-        plugins.push(Node::Status {
-            text: error.clone(),
-            detail: None,
-            tone: Tone::Bad,
-        });
+        plugins.push(failed(error.clone()));
     }
     if overview.plugins.is_empty() {
         plugins.push(Node::Empty {
@@ -249,18 +246,12 @@ fn overview(view: &ViewCx<'_, LuauPluginsUi>) -> Node {
             widths: vec![1., 1.5, 1.5],
         });
     }
-    plugins.push(gap());
     plugins.extend(chats(view));
     Node::stack(plugins)
 }
 
-/// An empty line: the room between two sections.
-fn gap() -> Node {
-    Node::text("\u{a0}")
-}
-
-/// How many plugins there are, and how many stand each way, each count
-/// in its tone.
+/// How many plugins there are, and how many stand each way: each
+/// state's icon with its count.
 pub(super) fn counts(overview: &Overview) -> Vec<Node> {
     let count = |of: fn(&Standing) -> bool| {
         overview
@@ -270,97 +261,84 @@ pub(super) fn counts(overview: &Overview) -> Vec<Node> {
             .count()
     };
     let all = overview.plugins.len();
-    let tones = [
+    let states = [
         (
             count(|standing| matches!(standing, Standing::Active)),
             "active",
-            Tone::Good,
+            State::Met,
         ),
         (
             count(|standing| matches!(standing, Standing::Waiting { .. })),
             "waiting for you",
-            Tone::Warn,
+            State::Ask,
         ),
         (
             count(|standing| {
                 matches!(standing, Standing::Failing | Standing::Broken { .. })
             }),
             "failing",
-            Tone::Bad,
+            State::Stopped,
         ),
         (
             count(|standing| matches!(standing, Standing::Disabled)),
             "disabled",
-            Tone::Neutral,
+            State::Held,
         ),
     ];
-    let mut counts = vec![small(if all == 1 {
+    let mut counts = vec![num(if all == 1 {
         "1 plugin".to_owned()
     } else {
         format!("{all} plugins")
     })];
-    counts.extend(
-        tones
-            .into_iter()
-            .filter(|(n, ..)| *n > 0)
-            .map(|(n, label, tone)| toned(format!("{n} {label}"), tone)),
-    );
+    counts.extend(states.into_iter().filter(|(n, ..)| *n > 0).map(
+        |(n, label, state)| Node::Status {
+            state,
+            count: Some(n as u32),
+            label: Some(format!("{n} {label}")),
+        },
+    ));
     counts
 }
 
-/// Where `standing` leaves a plugin: its mark, and in words and a tone.
-pub(super) fn standing_label(
-    standing: &Standing,
-) -> (MarkState, &'static str, Tone) {
+/// Where `standing` leaves a plugin: its state, and what the state is
+/// called.
+pub(super) fn standing_label(standing: &Standing) -> (State, &'static str) {
     match standing {
-        Standing::Active => (MarkState::Met, "active", Tone::Good),
-        Standing::Waiting { .. } => {
-            (MarkState::Asks, "waiting for you", Tone::Warn)
-        }
-        Standing::Failing => (MarkState::Failing, "tests failing", Tone::Bad),
-        Standing::Broken { .. } => {
-            (MarkState::Failing, "does not load", Tone::Bad)
-        }
-        Standing::Disabled => (MarkState::Idle, "disabled", Tone::Neutral),
+        Standing::Active => (State::Met, "active"),
+        Standing::Waiting { .. } => (State::Ask, "waiting for you"),
+        Standing::Failing => (State::Stopped, "tests failing"),
+        Standing::Broken { .. } => (State::Stopped, "does not load"),
+        Standing::Disabled => (State::Held, "disabled"),
     }
 }
 
-/// Where `entry` stands: its state's mark, and the word for it.
+/// Where `entry` stands, as its state's icon.
 fn standing_row(entry: &Entry) -> Node {
-    let (state, label, tone) = standing_label(&entry.standing);
-    Node::row([mark(state), toned(label, tone)])
+    let (state, label) = standing_label(&entry.standing);
+    Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
+    }
 }
 
-/// The most tests drawn as a square each; more are only counted.
-const TEST_SQUARES: usize = 12;
-
-/// `entry`'s tests, when it has any: a small square each, green for one
-/// that passes and red for one that fails, then how many pass.
+/// `entry`'s tests, when it has any: how many pass and how many fail,
+/// each beside its icon.
 fn tests_row(entry: &Entry) -> Option<Node> {
     if entry.tests.is_empty() {
         return None;
     }
     let passed = entry.tests.iter().filter(|test| test.passed).count();
-    let mut row: Vec<Node> = if entry.tests.len() <= TEST_SQUARES {
-        entry
-            .tests
-            .iter()
-            .map(|test| Node::Square {
-                label: if test.passed { "✓" } else { "×" }.into(),
-                style: if test.passed {
-                    SquareLook::Filled
-                } else {
-                    SquareLook::Outlined
-                },
-                tone: if test.passed { Ink::Good } else { Ink::Bad },
-                action: None,
-                args: Default::default(),
-            })
-            .collect()
-    } else {
-        Vec::new()
+    let failed = entry.tests.len() - passed;
+    let counted = |state, n: usize, what: &str| Node::Status {
+        state,
+        count: Some(n as u32),
+        label: Some(format!("{n} {what}")),
     };
-    row.push(small(format!("{passed} of {}", entry.tests.len())));
+    let mut row = vec![counted(State::Met, passed, "tests pass")];
+    if failed > 0 {
+        row.push(counted(State::Stopped, failed, "tests fail"));
+    }
     Some(Node::Row { children: row })
 }
 
@@ -433,18 +411,18 @@ fn allow(plugin: &str, grown: &[String]) -> Node {
         args: json!({ "plugin": plugin, "grown": grown }),
         kind: Kind::Primary,
         icon: None,
-        size: Default::default(),
+        size: ButtonSize::Small,
         wide: false,
-        detail: None,
     }
 }
 
-/// Stamps, one per thing said, side by side.
-fn stamps(words: Vec<String>) -> Node {
-    Node::row(words.into_iter().map(|label| Node::Stamp {
-        label,
-        tone: Ink::Neutral,
-    }))
+/// Pills, one per thing said, side by side.
+fn pills(words: Vec<String>) -> Node {
+    Node::row(
+        words
+            .into_iter()
+            .map(|text| Node::Pill { text, mono: false }),
+    )
 }
 
 /// One plugin on the page of all of them, as a row's three cells: its
@@ -453,17 +431,17 @@ fn stamps(words: Vec<String>) -> Node {
 /// and the way to its own page.
 pub(super) fn plugin_row(entry: &Entry) -> [Node; 3] {
     let mut name = vec![
-        Node::Title {
-            text: entry.name.clone(),
-            subtitle: None,
-            tone: Default::default(),
-        },
-        standing_row(entry),
+        Node::row([
+            standing_row(entry),
+            Node::Rich {
+                text: format!("**{}**", entry.name),
+            },
+        ]),
     ];
     if entry.overrides_built_in {
-        name.push(Node::Stamp {
-            label: "forked built-in".into(),
-            tone: Ink::Neutral,
+        name.push(Node::Pill {
+            text: "forked built-in".into(),
+            mono: false,
         });
     }
     name.extend(tests_row(entry));
@@ -475,7 +453,7 @@ pub(super) fn plugin_row(entry: &Entry) -> [Node; 3] {
     if let Some(declaration) = &entry.declaration {
         let seams = steps_in(declaration);
         if !seams.is_empty() {
-            does.push(stamps(seams));
+            does.push(pills(seams));
         }
     }
     if !entry.version.is_empty() {
@@ -485,7 +463,7 @@ pub(super) fn plugin_row(entry: &Entry) -> [Node; 3] {
     let mut needs = vec![Node::row([
         Node::Spacer,
         Node::Link {
-            label: "open".into(),
+            label: "Open".into(),
             to: entry_link(&entry.name),
         },
     ])];
@@ -560,60 +538,53 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     if let Some(page) = found.app.as_ref().and_then(|app| app.page.as_ref()) {
         return embed_as(page, &found.name, LUAU_APP);
     }
-    let mut page = vec![
-        back,
-        Node::Gap {
-            size: GapSize::Small,
-        },
-        Node::Title {
-            text: found.name.clone(),
-            subtitle: (!found.description.is_empty())
-                .then(|| found.description.clone()),
-            tone: Default::default(),
-        },
-        standing_row(&found),
-    ];
-    let mut controls = vec![Node::Button {
-        label: if matches!(found.standing, Standing::Disabled) {
-            "Enable".into()
-        } else {
-            "Disable".into()
-        },
-        action: SET_ENABLED.into(),
-        args: json!({
-            "plugin": found.name,
-            "enabled": matches!(found.standing, Standing::Disabled),
-        }),
-        kind: Kind::Secondary,
+    let button = |label: &str, action: &str, args: Value| Node::Button {
+        label: label.into(),
+        action: action.into(),
+        args,
+        kind: Kind::Plain,
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
-    }];
+    };
+    let mut controls = vec![button(
+        if matches!(found.standing, Standing::Disabled) {
+            "Enable"
+        } else {
+            "Disable"
+        },
+        SET_ENABLED,
+        json!({
+            "plugin": found.name,
+            "enabled": matches!(found.standing, Standing::Disabled),
+        }),
+    )];
     if found.built_in && !found.overrides_built_in {
-        controls.push(Node::Button {
-            label: "Fork built-in".into(),
-            action: FORK_BUILT_IN.into(),
-            args: json!({ "plugin": found.name }),
-            kind: Kind::Secondary,
-            icon: None,
-            size: Default::default(),
-            wide: false,
-            detail: None,
-        });
+        controls.push(button(
+            "Fork built-in",
+            FORK_BUILT_IN,
+            json!({ "plugin": found.name }),
+        ));
     } else if found.overrides_built_in {
-        controls.push(Node::Button {
-            label: "Revert to built-in".into(),
-            action: REVERT_BUILT_IN.into(),
-            args: json!({ "plugin": found.name }),
-            kind: Kind::Secondary,
-            icon: None,
-            size: Default::default(),
-            wide: false,
-            detail: None,
-        });
+        controls.push(button(
+            "Revert to built-in",
+            REVERT_BUILT_IN,
+            json!({ "plugin": found.name }),
+        ));
     }
-    page.push(Node::row(controls));
+    // The page's bar: the plugin, where it stands, and what turns it
+    // on, off or back.
+    let mut page = vec![
+        Node::Header {
+            title: found.name.clone(),
+            meta: vec![standing_row(&found)],
+            actions: controls,
+        },
+        back,
+    ];
+    if !found.description.is_empty() {
+        page.push(Node::text(found.description.clone()));
+    }
     page.extend(tests_row(&found));
     match &found.standing {
         Standing::Waiting { grown } => {
@@ -680,10 +651,10 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
             .iter()
             .map(|test| {
                 Node::row([
-                    mark(if test.passed {
-                        MarkState::Met
+                    status(if test.passed {
+                        State::Met
                     } else {
-                        MarkState::Failing
+                        State::Stopped
                     }),
                     Node::stack(test_lines(test)),
                 ])
@@ -704,12 +675,15 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     Node::stack(page)
 }
 
-/// A section of a plugin's page: its head, which does not fold, with
-/// `meta` at its end, over `children`.
-fn section(title: &str, meta: Option<String>, children: Vec<Node>) -> Node {
+/// A section of a plugin's page: its title, with how many things it
+/// lists as `count` at its end, over `children`.
+fn section(title: &str, count: Option<String>, children: Vec<Node>) -> Node {
     let mut section = vec![Node::Header {
         title: title.to_owned(),
-        meta,
+        meta: count
+            .map(|text| Node::Badge { text, hot: false })
+            .into_iter()
+            .collect(),
         actions: vec![],
     }];
     section.extend(children);
@@ -763,9 +737,9 @@ pub(super) fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
             None => "everywhere".into(),
         };
         if option == scope {
-            return Node::Stamp {
-                label,
-                tone: Ink::Bright,
+            return Node::Pill {
+                text: label,
+                mono: false,
             };
         }
         let to = match &option {
@@ -801,7 +775,13 @@ pub(super) fn chats(view: &ViewCx<'_, LuauPluginsUi>) -> Vec<Node> {
         .collect();
     let mut list = vec![Node::Header {
         title: "Chats".into(),
-        meta: (!runs.is_empty()).then(|| runs.len().to_string()),
+        meta: (!runs.is_empty())
+            .then(|| Node::Badge {
+                text: runs.len().to_string(),
+                hot: false,
+            })
+            .into_iter()
+            .collect(),
         actions: vec![],
     }];
     if runs.is_empty() {
@@ -810,30 +790,25 @@ pub(super) fn chats(view: &ViewCx<'_, LuauPluginsUi>) -> Vec<Node> {
         });
         return list;
     }
-    list.extend(ruled(runs.into_iter().map(|run| {
-        Node::row([
-            mark(if run.live {
-                MarkState::Working
-            } else {
-                MarkState::Idle
-            }),
-            Node::Rich {
-                text: format!("**{}**", run.title),
-            },
-            Node::Spacer,
-            Node::Button {
-                label: "open".into(),
-                action: OPEN_RUN.into(),
+    // Each chat is a row that opens its run, its state at its end.
+    list.push(Node::Card {
+        children: runs
+            .into_iter()
+            .map(|run| Node::Change {
+                id: None,
+                title: run.title.clone(),
+                mono: false,
+                trailing: vec![status(if run.live {
+                    State::Working
+                } else {
+                    State::Done
+                })],
+                to: None,
+                action: Some(OPEN_RUN.into()),
                 args: json!({ "run": run.id.0.to_string() }),
-                kind: Kind::Secondary,
-                icon: None,
-                size: Default::default(),
-                wide: false,
-                detail: None,
-            },
-        ])
-    })));
-    list.push(Node::Rule);
+            })
+            .collect(),
+    });
     list
 }
 

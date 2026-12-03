@@ -12,28 +12,27 @@ use heiko_ui_plugin::{
     RunInfo,
     ViewCx,
     points::{AtProject, AtRun, InboxAction, InboxItem, InboxMark},
-    tree::{ButtonSize, Ink, Kind, MarkState, Node, SquareLook, Tone},
+    tree::{self, ButtonSize, Kind, Node, Tone},
 };
 use serde_json::Value;
 
 use super::{DirenvUi, State};
 use crate::{Act, Record};
 
-/// Every button's and segment's action: carry out the [`Act`] its
+/// Every button's and switch's action: carry out the [`Act`] its
 /// arguments hold.
 const ACT: &str = "act";
 
-/// A button that asks the host half for `act`.
-fn button(label: &str, kind: Kind, act: &Act) -> Node {
+/// A quiet button, `size` tall, that asks the host half for `act`.
+fn button(label: &str, size: ButtonSize, act: &Act) -> Node {
     Node::Button {
         label: label.into(),
         action: ACT.into(),
         args: args(act),
-        kind,
+        kind: Kind::Ghost,
         icon: None,
-        size: Default::default(),
+        size,
         wide: false,
-        detail: None,
     }
 }
 
@@ -41,7 +40,7 @@ fn args(act: &Act) -> Value {
     serde_json::to_value(act).unwrap_or(Value::Null)
 }
 
-/// What every tree's buttons and segments ask: the act in their
+/// What every tree's buttons and switches ask: the act in their
 /// arguments.
 pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, DirenvUi>) {
     if action != ACT {
@@ -65,8 +64,8 @@ pub fn question(at: &AtRun, view: &mut ViewCx<'_, DirenvUi>) -> Option<Node> {
 }
 
 /// The question's tree: its head, the `.envrc` as direnv runs it (with
-/// bash) on a flat band under the file's name, and the two answers:
-/// loading it is the block, running without it a link.
+/// bash) in a well under the file's name, and the two answers: loading
+/// it is the one thing to do, running without it a quiet word.
 pub fn question_tree(repo: &str, envrc: &str) -> Node {
     let decide = |load| Act::Decide {
         repo: repo.to_owned(),
@@ -75,13 +74,17 @@ pub fn question_tree(repo: &str, envrc: &str) -> Node {
     Node::stack([
         Node::Header {
             title: format!("Load {repo}'s .envrc?"),
-            meta: Some("heiko-direnv · asked once".into()),
+            meta: vec![Node::Toned {
+                text: "asked once".into(),
+                tone: Tone::Neutral,
+                mono: false,
+            }],
             actions: vec![],
         },
         Node::stack([
-            Node::row([Node::Stamp {
-                label: ".envrc".into(),
-                tone: Ink::Neutral,
+            Node::row([Node::Pill {
+                text: ".envrc".into(),
+                mono: true,
             }]),
             Node::Code {
                 lang: Some("bash".into()),
@@ -98,9 +101,8 @@ pub fn question_tree(repo: &str, envrc: &str) -> Node {
                 icon: None,
                 size: ButtonSize::Medium,
                 wide: false,
-                detail: None,
             },
-            button("run without it", Kind::Secondary, &decide(false)),
+            button("Run without it", ButtonSize::Medium, &decide(false)),
         ]),
     ])
 }
@@ -200,10 +202,14 @@ pub fn card(at: &AtRun, view: &mut ViewCx<'_, DirenvUi>) -> Option<Node> {
 /// is live, with a clock from when it started, or failed, with what
 /// direnv said and a way to try again; nothing otherwise.
 pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
-    let mark = |state| Node::Mark { state, count: None };
+    let status = |state, label: &str| Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
+    };
     match now {
         Record::Loading { since } if live => Some(Node::row([
-            mark(MarkState::Working),
+            status(tree::State::Working, "Loading"),
             Node::text("Loading .envrc"),
             Node::Ticker {
                 id: format!("envrc-loading-{run}"),
@@ -217,21 +223,24 @@ pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
                 mono: false,
             },
         ])),
-        Record::Failed { status, output } => Some(Node::Card {
+        Record::Failed {
+            status: exit,
+            output,
+        } => Some(Node::Card {
             children: vec![
                 Node::row([
-                    mark(MarkState::Failing),
+                    status(tree::State::Stopped, "Failed"),
                     Node::Rich {
                         text: "**.envrc did not load**".into(),
                     },
-                    Node::Badge {
-                        text: status.clone(),
-                        tone: Tone::Bad,
+                    Node::Pill {
+                        text: exit.clone(),
+                        mono: true,
                     },
                     Node::Spacer,
                     button(
-                        "try again",
-                        Kind::Secondary,
+                        "Try again",
+                        ButtonSize::Small,
                         &Act::Reload {
                             run: run.to_owned(),
                         },
@@ -272,9 +281,9 @@ pub fn menu_entry(
 }
 
 /// The menu entry's tree, given each repository with an `.envrc` and
-/// whether it loads: the one repository's two segments, or under the
-/// label a row of them for each by name; without direnv, why there is
-/// none; nothing for a project with no `.envrc`.
+/// whether it loads: the one repository's switch, or under the label
+/// one for each by name; without direnv, why there is none; nothing
+/// for a project with no `.envrc`.
 pub fn menu_tree(repos: &[(String, bool)], direnv: bool) -> Option<Node> {
     const LABEL: &str = "Load .envrc for agent commands";
     if repos.is_empty() {
@@ -299,43 +308,19 @@ pub fn menu_tree(repos: &[(String, bool)], direnv: bool) -> Option<Node> {
     Some(Node::Stack { children })
 }
 
-/// Whether `repo`'s `.envrc` loads, as a row: `label` over `detail`,
-/// then two segments, the one that holds outlined and the other a click
-/// away.
+/// Whether `repo`'s `.envrc` loads, as a switch: `label` and `detail`
+/// before it, and a click asks for the other answer.
 fn setting(label: &str, detail: Option<&str>, repo: &str, on: bool) -> Node {
-    let segment = |text: &str, load: bool| {
-        let chosen = load == on;
-        Node::Square {
-            label: text.into(),
-            style: if chosen {
-                SquareLook::Outlined
-            } else {
-                SquareLook::Quiet
-            },
-            tone: if chosen { Ink::Info } else { Ink::Neutral },
-            action: (!chosen).then(|| ACT.to_owned()),
-            args: if chosen {
-                Value::Null
-            } else {
-                args(&Act::Decide {
-                    repo: repo.to_owned(),
-                    load,
-                })
-            },
-        }
-    };
-    let mut said = vec![Node::text(label)];
-    said.extend(detail.map(|detail| Node::Toned {
-        text: detail.into(),
-        tone: Tone::Neutral,
-        mono: false,
-    }));
-    Node::row([
-        Node::Stack { children: said },
-        Node::Spacer,
-        segment("off", false),
-        segment("on", true),
-    ])
+    Node::Switch {
+        label: label.into(),
+        detail: detail.map(str::to_owned),
+        on,
+        action: ACT.into(),
+        args: args(&Act::Decide {
+            repo: repo.to_owned(),
+            load: !on,
+        }),
+    }
 }
 
 /// Its settings pane (ADR 0029): whether each repository's `.envrc`
@@ -360,7 +345,7 @@ pub fn settings_pane(view: &mut ViewCx<'_, DirenvUi>) -> Node {
 }
 
 /// The pane's tree: a row for each repository with an `.envrc`, its
-/// segments when it can load.
+/// switch when it can load.
 pub fn settings_tree(repos: &[(String, bool)], direnv: bool) -> Node {
     let rows: Vec<Node> = repos
         .iter()
@@ -454,48 +439,58 @@ mod tests {
     }
 
     #[test]
-    fn the_segment_not_chosen_asks_for_the_other_answer() {
+    fn the_switch_asks_for_the_other_answer() {
         let tree = menu_tree(&[("heiko".into(), true)], true).unwrap();
-        let segments: Vec<_> = pieces(&tree)
-            .into_iter()
-            .filter_map(|piece| match piece {
-                Node::Square {
-                    label,
-                    style,
-                    action,
-                    args,
-                    ..
-                } => Some((label.as_str(), *style, action.clone(), args)),
-                _ => None,
-            })
-            .collect();
         let off = args(&Act::Decide {
             repo: "heiko".into(),
             load: false,
         });
         assert_eq!(
-            segments,
-            [
-                ("off", SquareLook::Quiet, Some(ACT.to_owned()), &off),
-                ("on", SquareLook::Outlined, None, &Value::Null),
-            ]
+            tree,
+            Node::Switch {
+                label: "Load .envrc for agent commands".into(),
+                detail: None,
+                on: true,
+                action: ACT.into(),
+                args: off,
+            }
         );
     }
 
-    /// A project's menu holds one toggle per repository with an
+    /// A failed load says so with the stopped icon and direnv's exit as
+    /// data, never with a status word.
+    #[test]
+    fn a_failed_load_is_an_icon_and_its_exit() {
+        let failed = Record::Failed {
+            status: "exit 1".into(),
+            output: "boom".into(),
+        };
+        let tree = card_tree(&failed, false, "run-1").unwrap();
+        let all = pieces(&tree);
+        assert!(all.iter().any(|piece| matches!(
+            piece,
+            Node::Status {
+                state: tree::State::Stopped,
+                count: None,
+                ..
+            }
+        )));
+        assert!(all.iter().any(|piece| matches!(
+            piece,
+            Node::Pill { text, mono: true } if text == "exit 1"
+        )));
+    }
+
+    /// A project's menu holds one switch per repository with an
     /// `.envrc`: each asks for that repository alone.
     #[test]
-    fn a_project_of_several_repositories_gets_a_toggle_for_each() {
+    fn a_project_of_several_repositories_gets_a_switch_for_each() {
         let repos = [("app".to_owned(), true), ("site".to_owned(), false)];
         let tree = menu_tree(&repos, true).unwrap();
         let asked: Vec<Value> = pieces(&tree)
             .into_iter()
             .filter_map(|piece| match piece {
-                Node::Square {
-                    action: Some(_),
-                    args,
-                    ..
-                } => Some(args.clone()),
+                Node::Switch { args, .. } => Some(args.clone()),
                 _ => None,
             })
             .collect();
@@ -521,7 +516,7 @@ mod tests {
         let named: Vec<&str> = pieces(&tree)
             .into_iter()
             .filter_map(|piece| match piece {
-                Node::Text { text, .. } => Some(text.as_str()),
+                Node::Switch { label, .. } => Some(label.as_str()),
                 _ => None,
             })
             .filter(|text| ["app", "site"].contains(text))

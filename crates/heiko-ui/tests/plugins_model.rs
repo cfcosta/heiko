@@ -257,11 +257,10 @@ fn button(label: &str, action: &str, args: Value) -> Node {
         label: label.to_owned(),
         action: action.to_owned(),
         args,
-        kind: Kind::Secondary,
+        kind: Kind::Plain,
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
     }
 }
 

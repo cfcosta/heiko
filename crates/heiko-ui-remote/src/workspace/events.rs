@@ -981,7 +981,10 @@ impl Workspace {
                 page,
                 params,
             } => self
-                .plugin_page_title(plugin, page, params)
+                // What the page's own head calls it, when it has one.
+                .plugin_page_head()
+                .map(|head| head.title)
+                .or_else(|| self.plugin_page_title(plugin, page, params))
                 .unwrap_or_else(|| page.clone()),
             Route::Setup(step @ SetupStep::Plugin { .. }) => self
                 .plugin_setup_steps()

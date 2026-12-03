@@ -30,7 +30,12 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtCard, AtRun},
     step::{self, Body, Match, Receipt, Step},
-    tree::{Ink, Kind, Node},
+    tree::{
+        ButtonSize,
+        Kind,
+        Node,
+        Tone::{Bad, Good},
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -265,7 +270,7 @@ pub fn output_lines(data: &CallData) -> Vec<String> {
 /// command ran.
 pub fn outcome(data: &CallData) -> Option<Receipt> {
     let stamp = |label: String, tone| Receipt::stamp(label, tone);
-    let running = || stamp("running".into(), Ink::Good);
+    let running = || stamp("running".into(), Good);
     let Some(result) = &data.result else {
         return Some(running());
     };
@@ -293,10 +298,10 @@ pub fn outcome(data: &CallData) -> Option<Receipt> {
             })
         });
     match code {
-        Some(0) => Some(stamp("exit 0".into(), Ink::Good)),
-        Some(code) => Some(stamp(format!("exit {code}"), Ink::Bad)),
+        Some(0) => Some(stamp("exit 0".into(), Good)),
+        Some(code) => Some(stamp(format!("exit {code}"), Bad)),
         None if result.error => None,
-        None => Some(stamp("exit 0".into(), Ink::Good)),
+        None => Some(stamp("exit 0".into(), Good)),
     }
 }
 
@@ -629,7 +634,6 @@ pub fn inspector(
 ) -> Node {
     let mut pieces = vec![Node::Heading {
         text: format!("Artifacts · {}", state.grants.len()),
-        tone: Default::default(),
     }];
     if let Some(error) = &state.error {
         pieces.push(artifact_line(&ArtifactStatus::Unavailable(error.clone())));
@@ -667,11 +671,10 @@ pub fn inspector(
                 offset: next_offset.unwrap_or(0),
                 encoding: encoding.into(),
             }),
-            kind: Kind::Secondary,
+            kind: Kind::Ghost,
             icon: None,
-            size: Default::default(),
+            size: ButtonSize::Small,
             wide: false,
-            detail: None,
         };
         entry.push(Node::row([
             button("utf8", "Preview text"),
@@ -734,11 +737,11 @@ fn read_step(data: &CallData, step: Step) -> Step {
     // failed.
     let body = match artifact_error(data) {
         Some(missing) => Some(Body::Tree {
-            node: Node::stack(
+            node: Box::new(Node::stack(
                 code.map(|code| code.draw(true, false).node)
                     .into_iter()
                     .chain([artifact_line(&missing)]),
-            ),
+            )),
             folds: true,
             inset: false,
         }),
@@ -771,7 +774,7 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, ToolsUi>) -> Option<Step> {
                     receipt,
                     failed: term.failure(),
                     body: Some(Body::Tree {
-                        node: term_card::body(&id, &term, at.cut.as_ref()),
+                        node: Box::new(term_card::body(&id, &term, at.cut.as_ref())),
                         folds: false,
                         inset: true,
                     }),
@@ -903,13 +906,13 @@ mod tests {
             Some(json!({"term": {"status": status, "exitCode": code,
                 "process": 3}}))
         };
-        assert_eq!(outcome(&CallData::default()), stamp("running", Ink::Good));
+        assert_eq!(outcome(&CallData::default()), stamp("running", Good));
         let done = ended("ok", term("exited", Some(0)), false);
-        assert_eq!(outcome(&done), stamp("exit 0", Ink::Good));
+        assert_eq!(outcome(&done), stamp("exit 0", Good));
         let failed = ended("FAIL", term("exited", Some(100)), false);
-        assert_eq!(outcome(&failed), stamp("exit 100", Ink::Bad));
+        assert_eq!(outcome(&failed), stamp("exit 100", Bad));
         let going = ended("so far", term("running", None), false);
-        assert_eq!(outcome(&going), stamp("running", Ink::Good));
+        assert_eq!(outcome(&going), stamp("running", Good));
         assert_eq!(
             command_label("exec_command", &going),
             Some(Receipt::measure("process 3"))
@@ -917,7 +920,7 @@ mod tests {
         assert_eq!(command_label("exec_command", &done), None);
         // Without a terminal, the text says it.
         let text = ended("x\n\nCommand exited with code 2", None, true);
-        assert_eq!(outcome(&text), stamp("exit 2", Ink::Bad));
+        assert_eq!(outcome(&text), stamp("exit 2", Bad));
         assert_eq!(outcome(&ended("no such workdir", None, true)), None);
         assert_eq!(
             command_label("write_stdin", &ended("a\nb\nc", None, false)),

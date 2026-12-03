@@ -186,6 +186,7 @@ how many bars it drew.
 | `bars(lit: usize, total: usize, look: BarsLook, marks: &[usize], t: &Theme) -> Div` | `.bars`, `.bars i.mk` |
 | `bar_labels(total: usize, labels: &[(usize, SharedString)], mono: bool, t: &Theme) -> Div` | `.cols`, `.thr .cols` |
 | `violation_meter(name: impl Into<SharedString>, value: impl Into<SharedString>, lit: usize, total: usize, labels: &[(usize, SharedString)], t: &Theme) -> Div` | `.pv` |
+| `figure(text: impl Into<SharedString>, t: &Theme) -> Div` | `.pv-top b` |
 
 ### The feed (`pieces/feed.rs`)
 

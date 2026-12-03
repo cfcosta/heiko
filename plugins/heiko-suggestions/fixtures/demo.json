@@ -42,7 +42,7 @@
                     "project": "heiko-agent",
                     "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "Start",
                   "piece": "button"
                 },
@@ -51,7 +51,7 @@
                   "args": {
                     "id": "1767603600-2"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "Dismiss",
                   "piece": "button"
                 }
@@ -96,7 +96,7 @@
                     "project": "heiko-agent",
                     "text": "Log a malformed Retry-After header once per run instead of on every retry."
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "Start",
                   "piece": "button"
                 },
@@ -105,7 +105,7 @@
                   "args": {
                     "id": "1767603600-1"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "Dismiss",
                   "piece": "button"
                 }
@@ -120,7 +120,7 @@
             {
               "action": "again",
               "args": {},
-              "kind": "secondary",
+              "kind": "plain",
               "label": "Suggest again",
               "piece": "button"
             }

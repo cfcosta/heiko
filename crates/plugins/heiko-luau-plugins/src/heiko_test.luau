@@ -156,7 +156,7 @@ local function walk_ui(node, visit)
 	if type(node.piece) == "string" then
 		visit(node)
 	end
-	for _, list_key in ipairs({ "children", "items", "actions", "lead" }) do
+	for _, list_key in ipairs({ "children", "items", "meta", "actions", "lead", "trailing" }) do
 		if type(node[list_key]) == "table" then
 			for _, child in ipairs(node[list_key]) do
 				walk_ui(child, visit)
@@ -241,8 +241,11 @@ function test_ui.texts(tree)
 		add(node.title)
 		add(node.subtitle)
 		add(node.detail)
-		add(node.meta)
 		add(node.placeholder)
+		-- What the rows of the project's screens show.
+		for _, key in ipairs({ "name", "checks", "example", "command", "pill", "links", "age", "tool", "subject", "receipt" }) do
+			add(node[key])
+		end
 		if node.piece == "rows" and type(node.rows) == "table" then
 			for _, row in ipairs(node.rows) do
 				if type(row) == "table" then

@@ -108,7 +108,8 @@ pub(crate) const START: &str = "start";
 /// Saves the secret the panel's fields hold: Enter in its value sends
 /// `save-secret:<agent>`, the name coming from its field's draft.
 pub(crate) const SAVE_SECRET: &str = "save-secret";
-/// Saves the settings its arguments hold.
+/// Sets one of its settings: `{ "field", "value" }`, the field by its
+/// name in [`Settings`].
 pub(crate) const SETTINGS: &str = "settings";
 /// Answers a question with its field's draft: `{ "agent", "notice",
 /// "answer" }`; Enter in the field sends `answer:<agent>/<notice>`.
@@ -133,7 +134,6 @@ pub(crate) fn act_button(
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
     }
 }
 
@@ -152,7 +152,61 @@ pub(crate) fn button(
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
+    }
+}
+
+/// `button` at the size of a row's or a list's actions.
+pub(crate) fn small(mut button: tree::Node) -> tree::Node {
+    if let tree::Node::Button { size, .. } = &mut button {
+        *size = tree::ButtonSize::Small;
+    }
+    button
+}
+
+/// A state as its icon, named `label` for who cannot see it.
+pub(crate) fn status(state: tree::State, label: &str) -> tree::Node {
+    tree::Node::Status {
+        state,
+        count: None,
+        label: Some(label.to_owned()),
+    }
+}
+
+/// A sentence the person should read, after the icon of the `state`
+/// it tells of.
+pub(crate) fn told(state: tree::State, text: &str) -> tree::Node {
+    tree::Node::row([
+        tree::Node::Status {
+            state,
+            count: None,
+            label: None,
+        },
+        tree::Node::text(text),
+    ])
+}
+
+/// A count of things with what they are: `3 agents`.
+pub(crate) fn num(text: impl Into<String>) -> tree::Node {
+    tree::Node::Num { text: text.into() }
+}
+
+/// A choice among `choices`, each what it says and its value, the one
+/// whose value is `picked` raised: a click carries out `action` with
+/// `args` and the choice's `value`.
+pub(crate) fn segments(
+    choices: impl IntoIterator<Item = (String, Value)>,
+    picked: Value,
+    action: &str,
+    args: Value,
+) -> tree::Node {
+    tree::Node::Segments {
+        choices: choices
+            .into_iter()
+            .map(|(label, value)| tree::Segment { label, value })
+            .collect(),
+        picked,
+        action: action.to_owned(),
+        args,
     }
 }
 
@@ -364,8 +418,11 @@ pub(crate) fn on_action(
             }
         }
         SETTINGS => {
-            if let Ok(settings) =
-                serde_json::from_value::<Settings>(args.clone())
+            let (Some(field), Some(value)) = (text("field"), args.get("value"))
+            else {
+                return;
+            };
+            if let Some(settings) = with_setting(view.settings, &field, value)
             {
                 view.save_settings(&settings);
             }
@@ -541,6 +598,19 @@ impl UiPlugin for AgentsUi {
     }
 }
 
+/// `settings` with `field`, by its name there, set to `value`; none for
+/// a field it has not, or a value the field cannot hold.
+pub fn with_setting(
+    settings: &Settings,
+    field: &str,
+    value: &Value,
+) -> Option<Settings> {
+    let mut all = serde_json::to_value(settings).ok()?;
+    let slot = all.as_object_mut()?.get_mut(field)?;
+    *slot = value.clone();
+    serde_json::from_value(all).ok()
+}
+
 /// The page parameter naming which part of an agent the Agents page is
 /// opened for: [`WAKES`] or [`KEYS`], of the agent whose project its
 /// `project` names, by id.
@@ -646,10 +716,7 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
         };
         let rows = missing.iter().map(|name| {
             Node::row([
-                Node::Mark {
-                    state: tree::MarkState::Asks,
-                    count: None,
-                },
+                status(tree::State::Ask, "Not set"),
                 Node::Mono {
                     text: (*name).to_owned(),
                 },
@@ -671,7 +738,7 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
     if let Status::Broken { error } = &agent.status {
         items.push(item(
             BROKEN_ITEM,
-            InboxMark::Status(tree::MarkState::Failing),
+            InboxMark::Status(tree::State::Stopped),
             "Nothing wakes it".into(),
             Node::Code {
                 lang: None,
@@ -687,22 +754,18 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
     items
 }
 
-/// Where an agent stands, on its row's end: what it left the person
-/// first, then whether it works or is paused, else when it wakes next.
+/// Where an agent stands, on its row's end: how many things it left
+/// the person first, then whether it works or is paused, else when it
+/// wakes next.
 fn row_end(agent: &Agent) -> Option<Node> {
-    let mark = |state, count| Node::Mark { state, count };
     let waits = agent.waits_on_you();
     Some(match agent.status {
-        _ if waits > 0 => mark(
-            tree::MarkState::Asks,
-            Some(u32::try_from(waits).unwrap_or(u32::MAX)),
-        ),
-        Status::Working => mark(tree::MarkState::Working, None),
-        Status::Paused => Node::Toned {
-            text: "paused".into(),
-            tone: tree::Tone::Warn,
-            mono: true,
+        _ if waits > 0 => Node::Badge {
+            text: waits.to_string(),
+            hot: true,
         },
+        Status::Working => status(tree::State::Working, "Working"),
+        Status::Paused => status(tree::State::Held, "Paused"),
         _ => Node::Due {
             id: format!("next-{}", agent.name),
             at: agent.next()? * 1000,
@@ -805,16 +868,18 @@ pub(crate) fn tone(status: &Status) -> Tone {
     }
 }
 
-/// The mark of an agent's state.
+/// An agent's state, as its icon: at work, waiting for what wakes it,
+/// paused, stopped at its cap or stopped because nothing loads.
 pub(crate) fn state_mark(status: &Status) -> tree::Node {
-    tree::Node::Mark {
+    tree::Node::Status {
         state: match status {
-            Status::Working => tree::MarkState::Working,
-            Status::Waiting | Status::Paused => tree::MarkState::Idle,
-            Status::AtCap => tree::MarkState::Limit,
-            Status::Broken { .. } => tree::MarkState::Failing,
+            Status::Working => tree::State::Working,
+            Status::Waiting => tree::State::Idle,
+            Status::Paused => tree::State::Held,
+            Status::AtCap | Status::Broken { .. } => tree::State::Stopped,
         },
         count: None,
+        label: Some(status.label().to_owned()),
     }
 }
 
@@ -828,7 +893,7 @@ pub(crate) fn events(count: usize) -> String {
 }
 
 /// What lets an agent at its cap use as much again today.
-pub(crate) const ALLOW_MORE: &str = "allow as much again today";
+pub(crate) const ALLOW_MORE: &str = "Allow as much again today";
 
 /// A day's cap as its choice reads: `250k`, `1M`.
 pub fn cap_label(tokens: u64) -> String {
@@ -839,34 +904,34 @@ pub fn cap_label(tokens: u64) -> String {
     }
 }
 
-/// How many ticks a day's allowance is drawn with.
-const ALLOWANCE_TICKS: u32 = 25;
+/// How many bars a day's allowance is drawn with.
+const ALLOWANCE_BARS: u32 = 25;
 
 /// How much of the day's allowance `agent` used, as a percentage: `41%`.
 pub(crate) fn allowance_share(agent: &Agent) -> String {
     format!("{:.0}%", agent.used_share() * 100.)
 }
 
-/// The day's allowance as a strip of ticks, those `agent` used lit, red
-/// once it is all used.
-pub(crate) fn allowance_ticks(agent: &Agent) -> tree::Node {
+/// The day's allowance as a row of bars, those `agent` used lit, as a
+/// measure that warns once it is all used.
+pub(crate) fn allowance_bars(agent: &Agent) -> tree::Node {
     let share = agent.used_share();
-    let lit = (share * ALLOWANCE_TICKS as f32).round() as u32;
-    tree::Node::Ticks {
+    let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
+    tree::Node::Bars {
         lit: if share > 0. { lit.max(1) } else { 0 },
-        total: ALLOWANCE_TICKS,
-        tone: if agent.status == Status::AtCap {
-            tree::Ink::Bad
+        total: ALLOWANCE_BARS,
+        look: if agent.status == Status::AtCap {
+            tree::BarsLook::Hot
         } else {
-            tree::Ink::Info
+            tree::BarsLook::Calm
         },
-        marked: vec![],
+        marks: vec![],
         labels: Vec::new(),
     }
 }
 
 /// How much of the day's allowance `agent` used: the share as a
-/// percentage, over its strip of ticks.
+/// percentage, over its row of bars.
 pub(crate) fn allowance(agent: &Agent) -> [tree::Node; 2] {
     [
         tree::Node::row([
@@ -879,7 +944,7 @@ pub(crate) fn allowance(agent: &Agent) -> [tree::Node; 2] {
                 mono: false,
             },
         ]),
-        allowance_ticks(agent),
+        allowance_bars(agent),
     ]
 }
 

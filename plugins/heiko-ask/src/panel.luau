@@ -87,14 +87,14 @@ local function tabs(questions, draft)
 		if not reviewing and draft.tab == i - 1 then
 			table.insert(row, current(label))
 		else
-			table.insert(row, button(label, "secondary", "go", { to = i - 1 }))
+			table.insert(row, button(label, "ghost", "go", { to = i - 1 }, "small"))
 		end
 	end
 	table.insert(row, between("›"))
 	if reviewing then
 		table.insert(row, current("submit"))
 	else
-		table.insert(row, button("submit", "secondary", "go", { to = last }))
+		table.insert(row, button("submit", "ghost", "go", { to = last }, "small"))
 	end
 	return ui.row(row)
 end
@@ -107,16 +107,19 @@ end
 -- The shares of a ruled row's width: its key, then its label.
 local RULED = { widths = { 1, 22 } }
 
--- A row's key in a square, outlined where the row is in focus; a click
--- on it carries out `action`.
+-- A row's key, outlined where the row is in focus; with `action`, a
+-- small button that carries it out.
 local function key_square(k, focused, action, args)
-	return ui.square(digit(k), focused and "outlined" or "quiet", focused and "info" or nil, action, args)
+	if action == nil then
+		return ui.pill(digit(k), true)
+	end
+	return ui.button(digit(k), action, args or {}, focused and "plain" or "ghost", nil, "small")
 end
 
 -- Row `k` (from 0) of question `i`, as wide as the panel: its key, then
 -- its label. It is the large block once picked, what it means inside
 -- it; where one answer is picked and none is yet, the row in focus is.
--- Any other row is a ruled one: its key in a square that picks it, its
+-- Any other row is a ruled one: its key on a button that picks it, its
 -- label in plain text, a hairline under it, and `description` under the
 -- label when given.
 local function choice_row(draft, i, k, choice, description, multi)
@@ -125,7 +128,11 @@ local function choice_row(draft, i, k, choice, description, multi)
 	local on = picked or (not multi and #draft.picked[i + 1] == 0 and not draft.other_on[i + 1] and focused)
 	if on then
 		local label = (focused and "› " or "") .. digit(k) .. "  " .. choice.label
-		return ui.button(label, "choose", { row = k }, "primary", nil, "large", true, choice.description), true
+		local block = ui.button(label, "choose", { row = k }, "primary", nil, "large", true)
+		if choice.description ~= nil then
+			block = ui.stack({ block, ui.toned(choice.description, "neutral") })
+		end
+		return block, true
 	end
 	local label = ui.text(choice.label)
 	if description ~= nil then
@@ -170,7 +177,7 @@ local function question_view(key, questions, draft, focus)
 		}),
 	}
 	if draft.other_on[i + 1] then
-		table.insert(field, ui.mark("met"))
+		table.insert(field, ui.status("met"))
 	end
 	table.insert(pieces, ui.table({}, { { key_square(other, draft.cursor[i + 1] == other), ui.row(field) } }, RULED))
 	if previews then
@@ -215,7 +222,7 @@ local function review(questions, draft)
 			ui.toned(question.header, "neutral"),
 			answered and ui.text(ask.answer_text(ask.answer(questions, draft, i - 1)))
 				or ui.toned("not answered", "warn"),
-			button("edit", "secondary", "go", { to = i - 1 }),
+			button("edit", "ghost", "go", { to = i - 1 }, "small"),
 		})
 	end
 	return ui.table({}, rows, { widths = { 1, 4, 1 } })
@@ -227,17 +234,17 @@ local function foot(questions, draft)
 	local reviewing = ask.reviewing(questions, draft)
 	if not reviewing then
 		local noted = heiko.text.trim(draft.notes[draft.tab + 1]) ~= ""
-		table.insert(row, button(noted and "edit note" or "add a note", "secondary", "note-open"))
+		table.insert(row, button(noted and "edit note" or "add a note", "plain", "note-open"))
 	end
-	table.insert(row, button("decline", "secondary", "decline"))
-	table.insert(row, button("cancel run", "danger", "heiko.cancel"))
+	table.insert(row, button("decline", "plain", "decline"))
+	table.insert(row, button("cancel run", "plain", "heiko.cancel"))
 	table.insert(row, ui.spacer())
 	if reviewing then
 		local left = #questions.questions - ask.count(draft)
 		local label = left == 0 and "Send answers" or ("Send answers · " .. left .. " left")
-		table.insert(row, button(label, ask.ready(draft) and "primary" or "secondary", "send"))
+		table.insert(row, button(label, ask.ready(draft) and "primary" or "plain", "send"))
 	else
-		table.insert(row, button("Next", "primary", "next", nil, "medium"))
+		table.insert(row, button("Next", "primary", "next"))
 	end
 	return ui.row(row)
 end
@@ -283,7 +290,7 @@ function panel.card(questions, reply, waiting)
 	end
 	local pieces = { ui.table({}, rows, { widths = { 1, 4 } }) }
 	if waiting then
-		table.insert(pieces, ui.row({ ui.mark("asks"), ui.toned("waiting for you", "warn") }))
+		table.insert(pieces, ui.status("ask", nil, "waiting for you"))
 	end
 	if reply and reply.declined then
 		table.insert(pieces, ui.toned("declined", "neutral"))

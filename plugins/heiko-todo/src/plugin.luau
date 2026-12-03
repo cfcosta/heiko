@@ -11,13 +11,16 @@ local function object(properties, required)
 	return { type = "object", properties = properties, required = array(required or {}), additionalProperties = false }
 end
 
--- A step as a square: ticked once done, else `label`, outlined while
--- it is the one worked on.
+-- A step's mark: its state's icon once done or while it is the one
+-- worked on, else its number.
 local function check(done, label, current)
 	if done then
-		return ui.square("✓", "filled", "good")
+		return ui.status("done")
 	end
-	return ui.square(label or "", current and "outlined" or "quiet", "info")
+	if current then
+		return ui.status("working")
+	end
+	return ui.pill(label or "", true)
 end
 
 -- A call that set the run's steps has no line: the band over the
@@ -89,19 +92,18 @@ local function band(model)
 	if finished and model.ended then
 		return nil
 	end
-	local inks, on = {}, nil
+	local on = nil
 	for at, step in ipairs(list) do
 		if step.status == "in_progress" then
 			on = at
 		end
-		table.insert(inks, step.status == "done" and "good" or step.status == "in_progress" and "warn" or "neutral")
 	end
-	local lead = { ui.pips(inks) }
+	local lead = { ui.bars(steps.done(list), { total = #list }) }
 	if finished then
-		table.insert(lead, ui.toned(#list .. " of " .. #list, "good", true))
-		table.insert(lead, ui.toned("all done", "good"))
+		table.insert(lead, ui.num(#list .. " of " .. #list))
+		table.insert(lead, ui.status("met", nil, "all done"))
 	else
-		table.insert(lead, ui.toned((on or steps.done(list)) .. " of " .. #list, "warn", true))
+		table.insert(lead, ui.num((on or steps.done(list)) .. " of " .. #list))
 		table.insert(lead, on and ui.text(list[on].text) or ui.toned("Steps", "neutral"))
 	end
 	return ui.section("todo-band", "", step_lines(list), { small = true, open = not model.ended, lead = lead })

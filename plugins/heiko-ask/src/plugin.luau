@@ -325,7 +325,7 @@ return heiko.plugin({
 			return view
 		end
 		local n = #call.ask.questions
-		view.status = ui.status(heiko.count.plural(n, "question waiting", "questions waiting"), nil, "warn")
+		view.status = ui.status_line(heiko.count.plural(n, "question waiting", "questions waiting"))
 		-- The run asks the person: its first question says what.
 		view.asks = call.ask.questions[1].question
 		view.composer = panel.tree(

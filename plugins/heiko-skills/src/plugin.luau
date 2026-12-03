@@ -31,13 +31,12 @@ local function skills_of()
 	return scan.all(roots[PERSONS], shipped)
 end
 
--- The page's head: its title, how many skills there are, where they
--- are read from, and the way to open that folder.
+-- The page's head: its title, how many skills there are, and the way
+-- to open the folder they are read from.
 local function header(skills)
 	local actions = {}
 	if skills.dir then
-		table.insert(actions, ui.toned(skills.dir, "neutral", true))
-		table.insert(actions, ui.button("open folder", "heiko.reveal", { path = skills.dir }, "secondary"))
+		table.insert(actions, ui.button("open folder", "heiko.reveal", { path = skills.dir }, "plain"))
 	end
 	return ui.header("Skills", { meta = tostring(#skills.found), actions = actions })
 end
@@ -61,7 +60,7 @@ local function problem_row(problem)
 	return {
 		ui.toned(string.match(problem.dir, "([^/]+)$") or problem.dir, "bad", true),
 		ui.stack({ ui.text(problem.reason), ui.mono(problem.dir) }),
-		ui.stamp("not offered", "bad"),
+		ui.status("stopped", nil, "not offered"),
 	}
 end
 
@@ -92,7 +91,7 @@ local function inbox(problems)
 		table.insert(rows, {
 			ui.mono(string.match(problem.dir, "([^/]+)$") or problem.dir),
 			ui.stack({ ui.text(problem.reason), ui.mono(problem.dir) }),
-			ui.button("open folder", "heiko.reveal", { path = problem.dir }, "secondary"),
+			ui.button("open folder", "heiko.reveal", { path = problem.dir }, "plain", nil, "small"),
 		})
 	end
 	return {
@@ -195,9 +194,15 @@ return heiko.plugin({
 		}
 	end,
 
-	-- The screen: its header, then the skills and the folders that are not.
+	-- The screen: its header, where the skills are read from, then the
+	-- skills and the folders that are not.
 	page = function(app)
-		return ui.stack({ header(app.skills), list(app.skills) })
+		local pieces = { header(app.skills) }
+		if app.skills.dir then
+			table.insert(pieces, ui.toned(app.skills.dir, "neutral", true))
+		end
+		table.insert(pieces, list(app.skills))
+		return ui.stack(pieces)
 	end,
 
 	-- Each skill but the principles as `/name` in the composer's menu,

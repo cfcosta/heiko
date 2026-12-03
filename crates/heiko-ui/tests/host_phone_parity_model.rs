@@ -1014,7 +1014,7 @@ impl HostPhoneParity {
                         "children": [
                             { "piece": "text", "text": format!("b-{}", self.seq) },
                             { "piece": "button", "label": "Fill", "action": "heiko.composer",
-                              "args": { "text": format!("cmd-{}", self.seq) }, "kind": "secondary" }
+                              "args": { "text": format!("cmd-{}", self.seq) }, "kind": "plain" }
                         ]
                     }),
                 );

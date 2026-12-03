@@ -64,12 +64,37 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [0, 2, 0],
+          "cursor": [
+            0,
+            2,
+            0
+          ],
           "note_open": true,
-          "notes": ["", "Only when the run has waited a while.", ""],
-          "other": ["", "", ""],
-          "other_on": [false, false, false],
-          "picked": [[0], [0, 2], []],
+          "notes": [
+            "",
+            "Only when the run has waited a while.",
+            ""
+          ],
+          "other": [
+            "",
+            "",
+            ""
+          ],
+          "other_on": [
+            false,
+            false,
+            false
+          ],
+          "picked": [
+            [
+              0
+            ],
+            [
+              0,
+              2
+            ],
+            []
+          ],
           "tab": 1
         },
         "focus": {
@@ -148,23 +173,16 @@
                   }
                 ]
               ],
-              "widths": [1, 4]
+              "widths": [
+                1,
+                4
+              ]
             },
             {
-              "children": [
-                {
-                  "count": null,
-                  "piece": "mark",
-                  "state": "asks"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "waiting for you",
-                  "tone": "warn"
-                }
-              ],
-              "piece": "row"
+              "count": null,
+              "label": "waiting for you",
+              "piece": "status",
+              "state": "ask"
             }
           ],
           "piece": "stack"
@@ -185,7 +203,12 @@
                   "tone": "neutral"
                 }
               ],
-              "meta": "2 of 3 · 2 chosen",
+              "meta": [
+                {
+                  "piece": "num",
+                  "text": "2 of 3 · 2 chosen"
+                }
+              ],
               "piece": "header",
               "title": "heiko asks"
             },
@@ -196,9 +219,10 @@
                   "args": {
                     "to": 0
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "✓ Waiting",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "mono": false,
@@ -221,9 +245,10 @@
                   "args": {
                     "to": 2
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "Timeout",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "mono": false,
@@ -236,9 +261,10 @@
                   "args": {
                     "to": 3
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "submit",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
               "piece": "row"
@@ -251,16 +277,26 @@
                   "text": "Where else should a pending question show up?"
                 },
                 {
-                  "action": "choose",
-                  "args": {
-                    "row": 0
-                  },
-                  "detail": "An amber dot on the run in the sidebar until you answer.",
-                  "kind": "primary",
-                  "label": "1  Run list badge",
-                  "piece": "button",
-                  "size": "large",
-                  "wide": true
+                  "children": [
+                    {
+                      "action": "choose",
+                      "args": {
+                        "row": 0
+                      },
+                      "kind": "primary",
+                      "label": "1  Run list badge",
+                      "piece": "button",
+                      "size": "large",
+                      "wide": true
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "An amber dot on the run in the sidebar until you answer.",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "stack"
                 },
                 {
                   "head": [],
@@ -272,10 +308,10 @@
                         "args": {
                           "row": 1
                         },
+                        "kind": "ghost",
                         "label": "2",
-                        "piece": "square",
-                        "style": "quiet",
-                        "tone": "neutral"
+                        "piece": "button",
+                        "size": "small"
                       },
                       {
                         "piece": "text",
@@ -283,19 +319,32 @@
                       }
                     ]
                   ],
-                  "widths": [1, 22]
+                  "widths": [
+                    1,
+                    22
+                  ]
                 },
                 {
-                  "action": "choose",
-                  "args": {
-                    "row": 2
-                  },
-                  "detail": "A child run's question surfaces on the run that spawned it.",
-                  "kind": "primary",
-                  "label": "› 3  Parent run",
-                  "piece": "button",
-                  "size": "large",
-                  "wide": true
+                  "children": [
+                    {
+                      "action": "choose",
+                      "args": {
+                        "row": 2
+                      },
+                      "kind": "primary",
+                      "label": "› 3  Parent run",
+                      "piece": "button",
+                      "size": "large",
+                      "wide": true
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "A child run's question surfaces on the run that spawned it.",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "stack"
                 },
                 {
                   "head": [],
@@ -303,10 +352,9 @@
                   "rows": [
                     [
                       {
-                        "label": "4",
-                        "piece": "square",
-                        "style": "quiet",
-                        "tone": "neutral"
+                        "mono": true,
+                        "piece": "pill",
+                        "text": "4"
                       },
                       {
                         "children": [
@@ -323,7 +371,10 @@
                       }
                     ]
                   ],
-                  "widths": [1, 22]
+                  "widths": [
+                    1,
+                    22
+                  ]
                 },
                 {
                   "focus": 2,
@@ -342,21 +393,21 @@
                 {
                   "action": "note-open",
                   "args": {},
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "edit note",
                   "piece": "button"
                 },
                 {
                   "action": "decline",
                   "args": {},
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "decline",
                   "piece": "button"
                 },
                 {
                   "action": "heiko.cancel",
                   "args": {},
-                  "kind": "danger",
+                  "kind": "plain",
                   "label": "cancel run",
                   "piece": "button"
                 },
@@ -368,8 +419,7 @@
                   "args": {},
                   "kind": "primary",
                   "label": "Next",
-                  "piece": "button",
-                  "size": "medium"
+                  "piece": "button"
                 }
               ],
               "piece": "row"
@@ -400,13 +450,13 @@
         "escape"
       ],
       "piece": "keys",
-      "through": ["escape"]
+      "through": [
+        "escape"
+      ]
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "3 questions waiting",
-      "tone": "warn"
+      "text": "3 questions waiting"
     }
   }
 }

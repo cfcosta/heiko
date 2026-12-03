@@ -10,7 +10,6 @@
 -- step; and heiko's `heiko.open`, which opens a page.
 local heiko = require("heiko")
 local import = require("import")
-local ui_notes = require("ui_notes")
 local ui = heiko.ui
 
 local M = {}
@@ -35,14 +34,10 @@ local function act(what)
 	return { act = what }
 end
 
--- A thing to tick, as a row: a square, filled with a check when `on`,
--- that carries out `action` with `args`, then `label` over `detail`.
+-- A thing to tick, as a switch that shows `on` and carries out `action`
+-- with `args`: `label` with `detail` under it.
 local function tick(label, detail, on, action, args)
-	local said = { ui.text(label) }
-	if detail ~= nil then
-		table.insert(said, ui.toned(detail, "neutral"))
-	end
-	return ui.row({ ui.square(on and "✓" or "", on and "filled" or "quiet", "info", action, args), ui.stack(said) })
+	return ui.switch(label, detail, on, action, args)
 end
 
 -- Starts an import of every listed repository, and opens the review page
@@ -56,7 +51,7 @@ function M.import_button(imports)
 	if not M.any_found(imports) then
 		return nil
 	end
-	return start(M.IMPORT_SHORT, "secondary")
+	return start(M.IMPORT_SHORT, "plain")
 end
 
 -- A project menu's entry, when either tool is on this computer.
@@ -64,7 +59,7 @@ function M.menu(imports)
 	if not M.any_found(imports) then
 		return nil
 	end
-	return ui.row({ ui.icon("memory", "neutral"), start(M.IMPORT, "secondary") })
+	return ui.row({ ui.icon("memory", "neutral"), start(M.IMPORT, "plain") })
 end
 
 -- What the tools kept for the repository, in words.
@@ -115,11 +110,11 @@ function M.banner(repo, imports)
 				"Read its " .. plural(banner.unread_chats, "chat", "chats") .. " too",
 				"act",
 				act({ act = "import", only = banner.places }),
-				"secondary"
+				"plain"
 			)
 		)
 	end
-	table.insert(buttons, ui.button("Not now", "act", act({ act = "not_now", repo = repo }), "secondary"))
+	table.insert(buttons, ui.button("Not now", "act", act({ act = "not_now", repo = repo }), "plain"))
 	return ui.stack({
 		ui.heading("Claude Code and Codex know this repository"),
 		ui.text(text),
@@ -331,13 +326,13 @@ local function head(imports)
 		table.insert(
 			out,
 			ui.row({
-				ui.ticks(math.floor(progress.fraction * 20 + 0.5), 20, "teal"),
+				ui.bars(math.floor(progress.fraction * 20 + 0.5)),
 				ui.mono(string.format("%s · %.0f%%", progress.line, progress.fraction * 100)),
-				ui.button("stop", "act", act("stop"), "secondary"),
+				ui.button("stop", "act", act("stop"), "plain"),
 			})
 		)
 	elseif M.any_found(imports) then
-		table.insert(out, ui.row({ ui.spacer(), ui.button(M.IMPORT, "act", act({ act = "import" }), "secondary") }))
+		table.insert(out, ui.row({ ui.spacer(), ui.button(M.IMPORT, "act", act({ act = "import" }), "plain") }))
 	end
 	return out
 end
@@ -374,7 +369,7 @@ local function tabs(imports, on)
 		if not (n == 0 and (tab.kind == "repo" or tab.kind == "look")) then
 			local label = tab_name(tab) .. " " .. n
 			if same_tab(tab, on) then
-				table.insert(row, ui.pill(label, tab.kind == "look" and "warn" or "info"))
+				table.insert(row, ui.pill(label))
 			else
 				table.insert(row, tab_link(tab, label))
 			end
@@ -388,21 +383,21 @@ end
 -- One proposal: its tick, title, description and where it came from;
 -- its type and flags.
 local function proposal_row(pending)
-	local flags = { ui.badge(pending.type, ui_notes.kind_tone(pending.type)) }
+	local flags = { ui.pill(pending.type) }
 	if pending.in_both then
 		local first = pending.origins[1]
 		local other = (first ~= nil and string.sub(first, 1, #"Codex") == "Codex") and "Claude Code" or "Codex"
-		table.insert(flags, ui.badge("also in " .. other, "info"))
+		table.insert(flags, ui.pill("also in " .. other))
 	end
 	local f = pending.flags or {}
 	if f.disagrees ~= nil and f.disagrees ~= json.null then
-		table.insert(flags, ui.badge("disagrees with " .. f.disagrees, "warn"))
+		table.insert(flags, ui.pill("disagrees with " .. f.disagrees))
 	end
 	if f.replaces ~= nil and f.replaces ~= json.null then
-		table.insert(flags, ui.badge("replaces " .. f.replaces, "warn"))
+		table.insert(flags, ui.pill("replaces " .. f.replaces))
 	end
 	if f.secret == true then
-		table.insert(flags, ui.badge("held a secret", "bad"))
+		table.insert(flags, ui.pill("held a secret"))
 	end
 	local from = ""
 	local origins = pending.origins or {}
@@ -489,11 +484,11 @@ local function foot(shown)
 	local row = {
 		ui.text(#ticked .. " to keep · " .. (#shown - #ticked) .. " left for you to decide"),
 		ui.spacer(),
-		ui.button("Keep none", "act", act({ act = "drop", ids = all }), "secondary"),
+		ui.button("Keep none", "act", act({ act = "drop", ids = all }), "plain"),
 	}
 	if #ticked == 0 then
 		-- With nothing ticked the button keeps nothing: it asks for nothing.
-		table.insert(row, ui.button(label, "act", {}, "secondary"))
+		table.insert(row, ui.button(label, "act", {}, "plain"))
 	else
 		table.insert(row, ui.button(label, "act", act({ act = "keep", ids = ticked }), "primary"))
 	end
@@ -705,7 +700,7 @@ function M.setup_tree(found, picked, choice)
 				"Read and show me the notes",
 				"setup_start",
 				{ request = request },
-				request and "primary" or "secondary"
+				request and "primary" or "plain"
 			),
 		})
 	)

@@ -38,7 +38,10 @@
     "setup": false,
     "models": false
   },
-  "actions": ["/goal", "act"],
+  "actions": [
+    "/goal",
+    "act"
+  ],
   "events": [],
   "fills": [],
   "compaction": null,
@@ -130,8 +133,9 @@
               "children": [
                 {
                   "count": null,
-                  "piece": "mark",
-                  "state": "asks"
+                  "label": null,
+                  "piece": "status",
+                  "state": "ask"
                 },
                 {
                   "piece": "text",

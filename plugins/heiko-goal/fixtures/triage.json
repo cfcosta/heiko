@@ -31,14 +31,19 @@
     },
     "notes": {
       "g0": {
-        "checks": [false],
+        "checks": [
+          false
+        ],
         "detail": "check 1 · turn 6 · p 0.20 · continuing 1 of 10",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g1": {
-        "checks": [false, true],
+        "checks": [
+          false,
+          true
+        ],
         "detail": "check 2 · turn 9 · p 0.96 · the run stops",
         "kind": "met",
         "text": "the goal is met",
@@ -66,17 +71,16 @@
     "banner": {
       "children": [
         {
-          "piece": "kanji",
-          "text": "的",
-          "tone": "good"
+          "count": null,
+          "label": "met",
+          "piece": "status",
+          "state": "met"
         },
         {
           "children": [
             {
-              "piece": "title",
-              "subtitle": null,
-              "text": "Goal met",
-              "tone": "good"
+              "piece": "rich",
+              "text": "**Goal met**"
             },
             {
               "piece": "text",
@@ -85,16 +89,16 @@
             {
               "children": [
                 {
-                  "label": "✕",
-                  "piece": "square",
-                  "style": "outlined",
-                  "tone": "bad"
+                  "count": null,
+                  "label": "not met",
+                  "piece": "status",
+                  "state": "stopped"
                 },
                 {
-                  "label": "✓",
-                  "piece": "square",
-                  "style": "filled",
-                  "tone": "good"
+                  "count": null,
+                  "label": "met",
+                  "piece": "status",
+                  "state": "met"
                 }
               ],
               "piece": "row"
@@ -105,7 +109,7 @@
                   "piece": "spacer"
                 },
                 {
-                  "piece": "mono",
+                  "piece": "num",
                   "text": "1 of 10"
                 }
               ],
@@ -113,9 +117,8 @@
             },
             {
               "lit": 1,
-              "marked": [],
-              "piece": "ticks",
-              "tone": "good",
+              "marks": [],
+              "piece": "bars",
               "total": 10
             },
             {
@@ -125,7 +128,7 @@
                   "args": {
                     "what": "edit"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "new goal",
                   "piece": "button"
                 },
@@ -134,7 +137,7 @@
                   "args": {
                     "what": "clear"
                   },
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "clear",
                   "piece": "button"
                 }
@@ -159,10 +162,10 @@
               "piece": "spacer"
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "met",
-              "tone": "good"
+              "count": null,
+              "label": "met",
+              "piece": "status",
+              "state": "met"
             }
           ],
           "piece": "row"
@@ -181,9 +184,8 @@
             },
             {
               "lit": 1,
-              "marked": [],
-              "piece": "ticks",
-              "tone": "good",
+              "marks": [],
+              "piece": "bars",
               "total": 10
             },
             {
@@ -203,10 +205,10 @@
           "rows": [
             [
               {
-                "label": "✓",
-                "piece": "square",
-                "style": "filled",
-                "tone": "good"
+                "count": null,
+                "label": "met",
+                "piece": "status",
+                "state": "met"
               },
               {
                 "piece": "text",
@@ -223,10 +225,10 @@
             ],
             [
               {
-                "label": "✕",
-                "piece": "square",
-                "style": "outlined",
-                "tone": "bad"
+                "count": null,
+                "label": "not met",
+                "piece": "status",
+                "state": "stopped"
               },
               {
                 "piece": "text",
@@ -242,7 +244,12 @@
               }
             ]
           ],
-          "widths": [0.6, 4, 1.5, 1.5]
+          "widths": [
+            0.6,
+            4,
+            1.5,
+            1.5
+          ]
         }
       ],
       "piece": "stack"
@@ -312,9 +319,7 @@
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "met at check 2",
-      "tone": "neutral"
+      "text": "met at check 2"
     }
   }
 }

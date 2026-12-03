@@ -770,7 +770,7 @@ local plugin = heiko.plugin({
 	view = function(state, env)
 		local status = ui_notes.status(state.notes)
 		return {
-			status = status and ui.status(status) or nil,
+			status = status and ui.status_line(status) or nil,
 			notes = ui_notes.marks(state.log, env.project and env.project.id, function(id)
 				return memory.page_id(id, env)
 			end),

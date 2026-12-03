@@ -8,7 +8,7 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtApp, AtSetup, LinkState, SetupAt, SetupLink, SetupView},
     provider::PROVIDER,
-    tree::{ButtonSize, Kind, MarkState, Node, Tone},
+    tree::{ButtonSize, Kind, Node, State, Tone},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,16 +138,38 @@ impl UiPlugin for GoogleUi {
 }
 
 fn button(label: &str, kind: Kind, what: Do) -> Node {
+    sized(label, kind, ButtonSize::default(), what)
+}
+
+/// A button in a row of the accounts' card.
+fn small(label: &str, kind: Kind, what: Do) -> Node {
+    sized(label, kind, ButtonSize::Small, what)
+}
+
+fn sized(label: &str, kind: Kind, size: ButtonSize, what: Do) -> Node {
     Node::Button {
         label: label.into(),
         action: CLICK.into(),
         args: serde_json::to_value(what).unwrap_or_default(),
         kind,
         icon: None,
-        size: ButtonSize::default(),
+        size,
         wide: false,
-        detail: None,
     }
+}
+
+/// A state's icon, named `label` for who cannot see it.
+fn status(state: State, label: &str) -> Node {
+    Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
+    }
+}
+
+/// What went wrong, after the icon that says it did.
+fn problem(error: &str) -> Node {
+    Node::row([status(State::Stopped, "Failed"), Node::text(error)])
 }
 
 fn primary(label: &str, what: Do) -> Node {
@@ -159,7 +181,6 @@ fn primary(label: &str, what: Do) -> Node {
         icon: None,
         size: ButtonSize::Large,
         wide: true,
-        detail: None,
     }
 }
 
@@ -234,14 +255,10 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
                 Node::row([
                     button(
                         "Open browser again",
-                        Kind::Secondary,
+                        Kind::Plain,
                         Do::Open { url: url.clone() },
                     ),
-                    button(
-                        "Cancel",
-                        Kind::Secondary,
-                        Do::Act { act: Act::Cancel },
-                    ),
+                    button("Cancel", Kind::Ghost, Do::Act { act: Act::Cancel }),
                 ]),
             ],
         ),
@@ -265,11 +282,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
                 below: Some("try again".into()),
             }),
             vec![
-                Node::Toned {
-                    text: error.clone(),
-                    tone: Tone::Bad,
-                    mono: false,
-                },
+                problem(error),
                 primary(
                     "Try again",
                     Do::Act {
@@ -300,19 +313,19 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, GoogleUi>) -> Option<Node> {
     let (line, state) = match (&data.sign_in, active) {
         (SignIn::Connected { account }, _) => (
             format!("Runs use Google AI Ultra ({account})"),
-            MarkState::Met,
+            status(State::Met, "Connected"),
         ),
         (_, Some(account)) => (
             format!("Runs use Google AI Ultra ({})", account.label),
-            MarkState::Met,
+            status(State::Met, "Connected"),
         ),
         (SignIn::Waiting { .. }, _) => (
             "Waiting for Google sign-in in your browser…".into(),
-            MarkState::Working,
+            status(State::Working, "Signing in"),
         ),
         (SignIn::Failed { error }, _) => (
             format!("Google sign-in failed: {error}"),
-            MarkState::Failing,
+            status(State::Stopped, "Failed"),
         ),
         (SignIn::None, None) => (
             if data.configured {
@@ -324,18 +337,18 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, GoogleUi>) -> Option<Node> {
                     heiko_ai::google::CLIENT_SECRET_ENV
                 )
             },
-            MarkState::Idle,
+            status(State::Idle, "Not signed in"),
         ),
     };
 
     let add = data.configured.then(|| {
-        button(
+        small(
             if active.is_some() {
                 "Add Google account"
             } else {
                 "Sign in with Google"
             },
-            Kind::Secondary,
+            Kind::Plain,
             Do::Act {
                 act: Act::SignIn {
                     force_consent: false,
@@ -344,7 +357,7 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, GoogleUi>) -> Option<Node> {
         )
     });
     let mut header_row = vec![
-        Node::Mark { state, count: None },
+        state,
         Node::Rich {
             text: "**Google AI Ultra**".into(),
         },
@@ -362,49 +375,46 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, GoogleUi>) -> Option<Node> {
         },
     ];
 
+    // An account's state is its icon: the one runs use, one that can be
+    // switched to (its button says so), one signed out.
     for account in &data.accounts {
         children.push(Node::Rule);
-        let pick = if account.active && account.signed_in {
-            Node::Toned {
-                text: "active".into(),
-                tone: Tone::Good,
-                mono: true,
-            }
-        } else if account.signed_in {
-            button(
-                "switch",
-                Kind::Secondary,
+        let mut row = vec![
+            if account.active && account.signed_in {
+                status(State::Met, "Active")
+            } else if account.signed_in {
+                status(State::Done, "Signed in")
+            } else {
+                status(State::Idle, "Signed out")
+            },
+            Node::text(account.label.clone()),
+            Node::Spacer,
+        ];
+        if account.signed_in && !account.active {
+            row.push(small(
+                "Switch",
+                Kind::Ghost,
                 Do::Act {
                     act: Act::Switch {
                         account: account.id.clone(),
                     },
                 },
-            )
-        } else {
-            Node::Toned {
-                text: "signed out".into(),
-                tone: Tone::Neutral,
-                mono: true,
-            }
-        };
-        children.push(Node::row([
-            Node::text(account.label.clone()),
-            Node::Spacer,
-            pick,
-        ]));
+            ));
+        }
+        children.push(Node::row(row));
     }
 
     if active.is_some() {
         children.push(Node::Rule);
         children.push(Node::row([
-            button(
+            small(
                 "Manage connections",
-                Kind::Secondary,
+                Kind::Plain,
                 Do::Open {
                     url: heiko_ai::google::CONNECTIONS_URL.into(),
                 },
             ),
-            button("Sign out", Kind::Danger, Do::Act { act: Act::SignOut }),
+            small("Sign out", Kind::Ghost, Do::Act { act: Act::SignOut }),
         ]));
     }
 

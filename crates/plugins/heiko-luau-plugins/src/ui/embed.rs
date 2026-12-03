@@ -3,13 +3,13 @@
 use heiko_ui_plugin::{
     Link,
     points::AtCard,
-    tree::{Kind, MarkState, Node, Tab, Tone},
+    tree::{Kind, Node, State, Tone},
 };
 use serde_json::{Value, json};
 
 use super::{
     actions::SUBMIT,
-    pages::{app_page_link, mark, project_page_link, small},
+    pages::{app_page_link, project_page_link, small, status},
 };
 
 /// What the actions of a Luau plugin's tree start with, once it sits in
@@ -40,122 +40,10 @@ pub const PAGE_PARAM: &str = "page";
 /// id.
 pub const PROJECT_PARAM: &str = "project";
 
-/// `node`, with each child rewritten first, then itself by `f`.
+/// `node`, with each piece it holds rewritten first, then itself by
+/// `f`.
 pub(crate) fn rewrite(node: Node, f: &mut dyn FnMut(Node) -> Node) -> Node {
-    fn each(children: Vec<Node>, f: &mut dyn FnMut(Node) -> Node) -> Vec<Node> {
-        children
-            .into_iter()
-            .map(|child| rewrite(child, &mut *f))
-            .collect()
-    }
-    let node = match node {
-        Node::Stack { children } => Node::Stack {
-            children: each(children, f),
-        },
-        Node::Row { children } => Node::Row {
-            children: each(children, f),
-        },
-        Node::Line { children } => Node::Line {
-            children: each(children, f),
-        },
-        Node::Scroll { height, children } => Node::Scroll {
-            height,
-            children: each(children, f),
-        },
-        Node::Card { children } => Node::Card {
-            children: each(children, f),
-        },
-        Node::Band { children } => Node::Band {
-            children: each(children, f),
-        },
-        Node::Rail { children } => Node::Rail {
-            children: each(children, f),
-        },
-        Node::Header {
-            title,
-            meta,
-            actions,
-        } => Node::Header {
-            title,
-            meta,
-            actions: each(actions, f),
-        },
-        Node::Keys {
-            id,
-            keys,
-            through,
-            action,
-            focus,
-            children,
-        } => Node::Keys {
-            id,
-            keys,
-            through,
-            action,
-            focus,
-            children: each(children, f),
-        },
-        Node::List { items } => Node::List {
-            items: each(items, f),
-        },
-        Node::Section {
-            id,
-            title,
-            open,
-            small,
-            lead,
-            children,
-        } => Node::Section {
-            id,
-            title,
-            open,
-            small,
-            lead: each(lead, f),
-            children: each(children, f),
-        },
-        Node::Modal {
-            title,
-            children,
-            dismiss,
-        } => Node::Modal {
-            title,
-            children: each(children, f),
-            dismiss,
-        },
-        Node::Table { head, rows, widths } => Node::Table {
-            head,
-            rows: rows.into_iter().map(|row| each(row, &mut *f)).collect(),
-            widths,
-        },
-        Node::Tabs { id, tabs } => Node::Tabs {
-            id,
-            tabs: tabs
-                .into_iter()
-                .map(|tab| Tab {
-                    label: tab.label,
-                    children: each(tab.children, &mut *f),
-                })
-                .collect(),
-        },
-        Node::Board { action, columns } => Node::Board {
-            action,
-            columns: columns
-                .into_iter()
-                .map(|column| heiko_ui_plugin::tree::BoardColumn {
-                    cards: column
-                        .cards
-                        .into_iter()
-                        .map(|card| heiko_ui_plugin::tree::BoardCard {
-                            id: card.id,
-                            children: each(card.children, &mut *f),
-                        })
-                        .collect(),
-                    ..column
-                })
-                .collect(),
-        },
-        other => other,
-    };
+    let node = node.map_children(&mut |child| rewrite(child, &mut *f));
     f(node)
 }
 
@@ -168,7 +56,8 @@ pub fn embed(piece: &Value, plugin: &str) -> Node {
     own_links(embed_as(piece, plugin, LUAU), plugin)
 }
 
-/// Rewrites every [`Link`] inside `node` (`Link`, `Slip`, and `Graph` nodes)
+/// Rewrites every [`Link`] inside `node` (`Link`, `Change`, `Note` and `Graph`
+/// nodes)
 /// with `map_link`.
 fn rewrite_links(node: Node, map_link: &impl Fn(Link) -> Link) -> Node {
     rewrite(node, &mut |node| match node {
@@ -176,16 +65,41 @@ fn rewrite_links(node: Node, map_link: &impl Fn(Link) -> Link) -> Node {
             label,
             to: map_link(to),
         },
-        Node::Slip {
-            text,
-            tone,
-            dashed,
+        Node::Change {
+            id,
+            title,
+            mono,
+            trailing,
             to,
-        } => Node::Slip {
-            text,
-            tone,
-            dashed,
+            action,
+            args,
+        } => Node::Change {
+            id,
+            title,
+            mono,
+            trailing,
             to: to.map(map_link),
+            action,
+            args,
+        },
+        Node::Note {
+            title,
+            pill,
+            links,
+            age,
+            text,
+            to,
+            action,
+            args,
+        } => Node::Note {
+            title,
+            pill,
+            links,
+            age,
+            text,
+            to: to.map(map_link),
+            action,
+            args,
         },
         Node::Graph {
             height,
@@ -302,6 +216,17 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
                 focus,
             }
         }
+        Node::Search {
+            id,
+            placeholder,
+            submit,
+            focus,
+        } => Node::Search {
+            id: own(id),
+            placeholder,
+            submit: submit.map(act),
+            focus,
+        },
         Node::Keys {
             id,
             keys,
@@ -367,7 +292,6 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
             icon,
             size,
             wide,
-            detail,
         } => Node::Button {
             label,
             action: act(action),
@@ -376,18 +300,40 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
             icon,
             size,
             wide,
-            detail,
         },
-        Node::Square {
-            label,
-            style,
-            tone,
+        Node::Change {
+            id,
+            title,
+            mono,
+            trailing,
+            to,
             action,
             args,
-        } => Node::Square {
-            label,
-            style,
-            tone,
+        } => Node::Change {
+            id,
+            title,
+            mono,
+            trailing,
+            to,
+            action: action.map(act),
+            args,
+        },
+        Node::Note {
+            title,
+            pill,
+            links,
+            age,
+            text,
+            to,
+            action,
+            args,
+        } => Node::Note {
+            title,
+            pill,
+            links,
+            age,
+            text,
+            to,
             action: action.map(act),
             args,
         },
@@ -433,11 +379,9 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
 pub(super) fn allow_card(ask: &crate::Ask, at: &AtCard) -> Node {
     use crate::Outcome;
     let mut children = vec![Node::row([
-        mark(MarkState::Asks),
-        Node::Title {
-            text: ask.title.clone(),
-            subtitle: None,
-            tone: Default::default(),
+        status(State::Ask),
+        Node::Rich {
+            text: format!("**{}**", ask.title),
         },
         small(ask.plugin.clone()),
     ])];
@@ -447,7 +391,13 @@ pub(super) fn allow_card(ask: &crate::Ask, at: &AtCard) -> Node {
         });
     }
     let answer = |allowed: bool| json!({ "run": at.run.id.0.as_ref(), "call": at.call_id, "allowed": allowed });
-    let outcome = match ask.outcome {
+    // What came of it is a state: its icon says it.
+    let came = |state, label: &str| Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
+    };
+    match ask.outcome {
         Outcome::Waiting if at.run.live => {
             children.push(Node::row([
                 Node::Button {
@@ -458,33 +408,25 @@ pub(super) fn allow_card(ask: &crate::Ask, at: &AtCard) -> Node {
                     icon: None,
                     size: Default::default(),
                     wide: false,
-                    detail: None,
                 },
                 Node::Button {
                     label: "Deny".into(),
                     action: ANSWER.into(),
                     args: answer(false),
-                    kind: Kind::Secondary,
+                    kind: Kind::Plain,
                     icon: None,
                     size: Default::default(),
                     wide: false,
-                    detail: None,
                 },
             ]));
-            None
         }
-        Outcome::Waiting | Outcome::Withdrawn => {
-            Some(("Withdrawn: the run ended first", Tone::Neutral))
-        }
-        Outcome::Allowed => Some(("Allowed", Tone::Good)),
-        Outcome::Denied => Some(("Denied", Tone::Bad)),
-    };
-    if let Some((text, tone)) = outcome {
-        children.push(Node::Status {
-            text: text.into(),
-            detail: None,
-            tone,
-        });
+        Outcome::Waiting | Outcome::Withdrawn => children.push(Node::Toned {
+            text: "Withdrawn: the run ended first".into(),
+            tone: Tone::Neutral,
+            mono: false,
+        }),
+        Outcome::Allowed => children.push(came(State::Met, "Allowed")),
+        Outcome::Denied => children.push(came(State::Stopped, "Denied")),
     }
     Node::stack(children)
 }

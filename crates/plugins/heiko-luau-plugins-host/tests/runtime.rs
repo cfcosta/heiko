@@ -77,7 +77,7 @@ return heiko.plugin {
     heiko.log("turn " .. turn.turn)
   end,
   view = function(model, env)
-    return { status = ui.status("on", tostring(model.turns or 0) .. " turns") }
+    return { status = ui.status_line("on", tostring(model.turns or 0) .. " turns") }
   end,
   actions = {
     reset = function(args, model, env) model.turns = 0 end,
@@ -284,7 +284,7 @@ async fn state_carries_from_hook_to_hook() {
         .await;
     assert_eq!(
         view.value,
-        json!({ "status": { "piece": "status", "text": "on", "detail": "3 turns", "tone": "neutral" } })
+        json!({ "status": { "text": "on", "detail": "3 turns" } })
     );
     let reset = loaded
         .call(
@@ -554,14 +554,23 @@ return heiko.plugin {
       "plain",
       ui.text("text"), ui.rich("**rich**"), ui.mono("mono"),
       ui.heading("Heading"), ui.markdown("# md\n\n- a"),
-      ui.icon("memory", "info"), ui.badge("b", "warn"), ui.pill("p", "good"),
-      ui.status("on", "detail", "good"), ui.status("on"),
+      ui.icon("memory", "info"), ui.badge("b", true), ui.pill("p", true),
+      ui.status("working", 2, "2 running"), ui.status("met"),
       ui.rows { a = 1, b = 2 }, ui.rows { { "k", "v" } },
       ui.table({ "name", "n" }, { { "a", ui.badge("1") }, { "b", "2" } }),
       ui.list { "one", ui.mono("two") },
-      ui.progress(0.4, "40%"), ui.progress(2),
+      ui.bars(8), ui.bars(19, { look = "hot", marks = { 6, 16 }, labels = { { at = 16, text = "block" } } }),
       ui.code("lua", "x = 1"), ui.code(nil, "plain", { first_line = 10 }), ui.toned("PASS", "good", true),
-      ui.row { ui.button("Go", "go"), ui.button("Drop", "drop", { id = 1 }, "danger") },
+      ui.row { ui.button("Go", "go"), ui.button("Drop", "drop", { id = 1 }, "ghost", nil, "small") },
+      ui.num("5 checked"), ui.say("Make it `honor` retry-after"), ui.figure("0.95"),
+      ui.header("Rules", { meta = 6, actions = { ui.button("Add", "add") } }),
+      ui.card { ui.change("The rule", { id = "R6", trailing = { ui.pill("P2", true) } }) },
+      ui.rule_row { name = "R6", text = "Names the tests.", marks = { 7, 14 }, state = "held", count = 1 },
+      ui.server { state = "ask", name = "db", command = "./db-mcp", children = { ui.tool("query") } },
+      ui.note { title = "16 in flight", pill = "fact", links = "1 link", age = "3 days ago", page = "notes" },
+      ui.setting("Answers sent back", { ui.segments({ "1", "2" }, "1", "set") }),
+      ui.search("q", { placeholder = "Search notes" }),
+      ui.step { tool = "read", kind = "look", subject = "a.rs" },
       ui.scroll({ "a", "b" }, 10), ui.scroll {},
       ui.rule(), ui.empty("Nothing yet."),
       ui.link("Notes", "notes"),
@@ -601,7 +610,7 @@ async fn every_ui_piece_reads_as_a_tree() {
     let heiko_ui_plugin::tree::Node::Stack { children } = &node else {
         panic!("a stack: {node:?}")
     };
-    assert_eq!(children.len(), 41);
+    assert_eq!(children.len(), 52);
     let written = node.value().to_string();
     assert!(!written.contains(r#""piece":"invalid""#), "{written}");
 }
@@ -938,7 +947,7 @@ async fn a_step_is_the_trees_step() {
         )
     };
     let drawn = step(
-        "label = \"a\", tool = \"read\", kind = \"look\", \
+        "tool = \"read\", kind = \"look\", \
          subject = \"README.md\", receipt = \"7 lines\"",
     )
     .await
@@ -946,7 +955,6 @@ async fn a_step_is_the_trees_step() {
     assert_eq!(
         serde_json::from_value::<Node>(drawn).unwrap(),
         Node::Step {
-            label: "a".into(),
             tool: "read".into(),
             kind: Some(heiko_ui_data::theme::ToolKind::Look),
             subject: "README.md".into(),
@@ -954,13 +962,9 @@ async fn a_step_is_the_trees_step() {
             state: StepState::Done,
         }
     );
-    let refused = step("label = \"b\", tool = \"ls\", state = \"late\"")
-        .await
-        .unwrap_err();
+    let refused = step("tool = \"ls\", state = \"late\"").await.unwrap_err();
     assert!(refused.contains("not late"), "{refused}");
-    let refused = step("label = \"b\", tool = \"ls\", kind = \"edit\"")
-        .await
-        .unwrap_err();
+    let refused = step("tool = \"ls\", kind = \"edit\"").await.unwrap_err();
     assert!(refused.contains("not edit"), "{refused}");
 }
 

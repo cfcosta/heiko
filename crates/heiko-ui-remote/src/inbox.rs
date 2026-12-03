@@ -25,7 +25,7 @@ use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_plugin::{
     ProjectId,
     points::{self, AtProject, InboxAction, InboxItem, InboxMark},
-    tree::MarkState,
+    tree::State as Shown,
 };
 use serde::{Deserialize, Serialize};
 
@@ -127,13 +127,15 @@ impl From<InboxMark> for Mark {
         match mark {
             InboxMark::Icon(icon) => Self::Icon(icon),
             InboxMark::Status(state) => Self::State(match state {
-                MarkState::Working => State::Working,
-                MarkState::Asks => State::Asks,
-                MarkState::Failing => State::Failing,
-                MarkState::Met => State::Met,
-                MarkState::Limit => State::Limit,
-                MarkState::Cap => State::Cap,
-                MarkState::Idle => State::Idle,
+                Shown::Working => State::Working,
+                Shown::Ask => State::Asks,
+                Shown::Stopped => State::Failing,
+                Shown::Met => State::Met,
+                Shown::Held => State::Held,
+                Shown::Done | Shown::Idle => State::Idle,
+                Shown::Ready => State::ReadyToLand,
+                Shown::Flagged => State::Flagged,
+                Shown::Goal => State::Goal,
             }),
         }
     }

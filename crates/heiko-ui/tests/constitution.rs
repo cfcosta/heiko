@@ -261,9 +261,7 @@ fn the_constitution_blocks_a_call_that_breaks_a_rule() {
     assert!(kept(&host)["nav"].is_null());
     let drawn = page(&host);
     assert!(
-        drawn.contains(
-            r#"{"piece":"toned","text":"checks","tone":"neutral","mono":true},{"piece":"mono","text":"write.content"}"#
-        ),
+        drawn.contains(r#""piece":"rule_row","name":"R1","text":"No unwrap.","checks":"checks write.content""#),
         "{drawn}"
     );
 
@@ -306,9 +304,9 @@ fn the_constitution_blocks_a_call_that_breaks_a_rule() {
     let drawn = page(&host);
     assert!(
         drawn.contains("No unwrap, ever.")
-            // The strip marks block one tick up, 0.85 of its twenty.
+            // The bars mark block one up, 0.85 of their twenty.
             && drawn.contains(
-                r#"{"piece":"ticks","lit":0,"total":20,"tone":"neutral","marked":[6,17],"labels":[{"at":6,"text":"review"},{"at":17,"text":"block"}]}"#
+                r#""marks":[6,17],"labels":[{"at":6,"text":"0.30"},{"at":17,"text":"0.85"}]"#
             ),
         "{drawn}"
     );
@@ -409,13 +407,12 @@ fn a_broken_constitution_can_be_removed_and_settings_are_saved() {
     let drawn = page(&host);
     assert!(
         // What it could not check is refused: the choice in force is
-        // the one picked; and five answers may go back, a square each,
-        // which sets it to that many.
+        // the one picked; and five answers may go back.
         drawn.contains(
             r#"{"piece":"segments","choices":[{"label":"let through","value":"allow"},{"label":"refuse","value":"block"}],"picked":"block","action":"luau-project/heiko-constitution/settings","args":{}}"#
         ) && drawn.contains(
-            r#"{"piece":"square","label":"5","style":"outlined","tone":"warn","action":"luau-project/heiko-constitution/settings","args":{"max_holds":5}}"#
-        ) && !drawn.contains(r#"{"piece":"square","label":"6","#),
+            r#"{"piece":"setting","label":"Answers sent back per run","children":[{"piece":"button","label":"−","action":"luau-project/heiko-constitution/settings","args":{"max_holds":4},"kind":"plain","icon":null},{"piece":"num","text":"5"}"#
+        ),
         "{drawn}"
     );
 }

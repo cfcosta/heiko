@@ -277,7 +277,7 @@ t.case("the inspector lists what waits, each with a way to cancel it", function(
 	local rows = view.inspector.children
 	t.equal(rows[1].piece, "header")
 	t.equal(rows[1].title, "Scheduled")
-	t.equal(rows[1].meta, "1")
+	t.equal(rows[1].meta, { heiko.ui.num("1") })
 	local head = rows[2].children[1].children
 	t.equal(head[1], { piece = "mono", text = "recheck" })
 	t.equal(rows[2].children[2].text, "Did #412 merge?")

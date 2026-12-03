@@ -1,12 +1,12 @@
 //! The `vcs_diff` and `vcs_show` cards, as view trees (ADR 0045). A
 //! diff's header names its change and counts its files, and its body
 //! lists them, each a row whose path opens its hunks under it. A
-//! show's header is the change's id and first line; its body, on a
-//! band, leads with the ids and state, then the message, author and
+//! show's header is the change's id and first line; its body, in a
+//! card, leads with the ids and state, then the message, author and
 //! parents, then its files, each on a row with the lines it adds and
 //! removes.
 
-use heiko_ui_plugin::tree::{KeyValue, Kind, Node};
+use heiko_ui_plugin::tree::{ButtonSize, KeyValue, Kind, Node};
 use serde_json::json;
 
 use super::{
@@ -57,7 +57,7 @@ pub(super) fn message(change: &Change) -> Vec<Node> {
         .unwrap_or_default()
 }
 
-/// A show, on a band: the ids and state on a line, the message, the
+/// A show, in a card: the ids and state on a line, the message, the
 /// author and parents, then the files.
 pub fn commit_body(diff: &ChangeDiff) -> Node {
     let change = &diff.change;
@@ -94,7 +94,7 @@ pub fn commit_body(diff: &ChangeDiff) -> Node {
         column.push(Node::Rows { rows });
     }
     column.extend(file_rows(&diff.files, diff.truncated, &|_| false));
-    Node::Band { children: column }
+    Node::Card { children: column }
 }
 
 /// A parent as the log names a change: its short id, bookmarks and
@@ -140,11 +140,10 @@ pub fn file_list(
                 "key": card.file_key(&file.path),
                 "value": (!open).then_some(true),
             }),
-            kind: Kind::Secondary,
+            kind: Kind::Ghost,
             icon: None,
-            size: Default::default(),
+            size: ButtonSize::Small,
             wide: false,
-            detail: None,
         };
         list.push(file_row(file, path, conflicted(&file.path)));
         if open {

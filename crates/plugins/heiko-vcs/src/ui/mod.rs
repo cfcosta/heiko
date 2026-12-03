@@ -27,7 +27,7 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtCard},
     step::{Body, Receipt, Step},
-    tree::{Ink, Kind, Node, SquareLook, Tone, open_key},
+    tree::{self, Kind, Node, Tone, open_key},
     vcs::{LAND, spawned},
 };
 use serde_json::{Value, json};
@@ -121,11 +121,10 @@ pub fn open_child(child: &RunId) -> Node {
         label: "Open the sub-agent's chat".into(),
         action: OPEN_RUN.into(),
         args: json!({ "run": &*child.0 }),
-        kind: Kind::Secondary,
+        kind: Kind::Plain,
         icon: Some("sub-agent".into()),
         size: Default::default(),
         wide: false,
-        detail: None,
     }
 }
 
@@ -137,20 +136,41 @@ pub(crate) fn first_line(change: &Change) -> String {
     }
 }
 
-/// A change's place on the line of changes: a square, filled for the
-/// one the card is about.
-pub(crate) fn node(on: bool) -> Node {
-    Node::Square {
-        label: String::new(),
-        style: if on {
-            SquareLook::Filled
-        } else {
-            SquareLook::Quiet
-        },
-        tone: if on { Ink::Purple } else { Ink::Neutral },
-        action: None,
-        args: Default::default(),
+/// A state as its icon, named `label` for who cannot see it.
+pub(crate) fn status(state: tree::State, label: &str) -> Node {
+    Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
     }
+}
+
+/// A change as a row of a list of changes: its short id, its first
+/// line, and at its end `mark` (what the card says of it), its states
+/// and its bookmarks. A click carries out `SET` with `pick`, when
+/// given.
+pub(crate) fn change_row(
+    change: &Change,
+    mark: Option<Node>,
+    pick: Option<Value>,
+) -> Node {
+    let mut trailing: Vec<Node> = mark.into_iter().collect();
+    trailing.extend(flags(change));
+    trailing.extend(bookmarks(change));
+    Node::Change {
+        id: Some(change.short_id().to_owned()),
+        title: first_line(change),
+        mono: false,
+        trailing,
+        to: None,
+        action: pick.is_some().then(|| SET.to_owned()),
+        args: pick.unwrap_or_default(),
+    }
+}
+
+/// A file that holds conflict markers, as the stopped icon.
+pub(crate) fn conflict() -> Node {
+    status(tree::State::Stopped, "Conflict")
 }
 
 /// Each of the change's bookmarks, such as `main`.
@@ -160,13 +180,6 @@ pub(crate) fn bookmarks(change: &Change) -> impl Iterator<Item = Node> + '_ {
         tone: Tone::Good,
         mono: true,
     })
-}
-
-/// The change's short id.
-pub(crate) fn short_id(change: &Change) -> Node {
-    Node::Mono {
-        text: change.short_id().to_owned(),
-    }
 }
 
 /// A line that matters less than the ones around it.
@@ -201,10 +214,7 @@ pub(crate) fn file_row(file: &FileDiff, name: Node, conflicted: bool) -> Node {
         Node::Spacer,
     ];
     if conflicted {
-        row.push(Node::Stamp {
-            label: "conflict".into(),
-            tone: Ink::Bad,
-        });
+        row.push(conflict());
     }
     if file.binary {
         row.push(quiet("binary"));
@@ -242,22 +252,26 @@ pub(crate) fn file_rows(
     rows
 }
 
-/// A stamp for each of the change's states that wants a look:
-/// `conflict`, `divergent`, `empty`.
+/// What of the change wants a look: the stopped icon while it holds a
+/// conflict, and what kind it is, `divergent` or `empty`, in an
+/// outline.
 pub(crate) fn flags(change: &Change) -> Vec<Node> {
     let info = &change.info;
-    [
-        (info.conflict, "conflict", Ink::Bad),
-        (info.divergent, "divergent", Ink::Warn),
-        (info.empty, "empty", Ink::Neutral),
-    ]
-    .into_iter()
-    .filter(|(on, ..)| *on)
-    .map(|(_, label, tone)| Node::Stamp {
-        label: label.into(),
-        tone,
-    })
-    .collect()
+    let kind = |text: &str| Node::Pill {
+        text: text.into(),
+        mono: false,
+    };
+    let mut flags = Vec::new();
+    if info.conflict {
+        flags.push(conflict());
+    }
+    if info.divergent {
+        flags.push(kind("divergent"));
+    }
+    if info.empty {
+        flags.push(kind("empty"));
+    }
+    flags
 }
 
 /// `n noun`, or `n nouns`.
@@ -329,7 +343,7 @@ impl UiPlugin for VcsUi {
 /// A body the person works in: picks, opens and links, drawn here.
 fn tree(node: Node) -> Option<Body> {
     Some(Body::Tree {
-        node,
+        node: Box::new(node),
         folds: false,
         inset: false,
     })
@@ -352,7 +366,7 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, VcsUi>) -> Option<Step> {
         details::SPAWN => {
             let child = spawned(data)?;
             Some(Step {
-                receipt: vec![Receipt::stamp("started", Ink::Good)],
+                receipt: vec![Receipt::stamp("started", Tone::Good)],
                 body: tree(open_child(&child)),
                 ..Step::default()
             })
@@ -450,7 +464,7 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, VcsUi>) -> Option<Step> {
                 .and_then(Value::as_bool)
                 .filter(|proposed| *proposed)?;
             Some(Step {
-                receipt: vec![Receipt::stamp("proposed", Ink::Warn)],
+                receipt: vec![Receipt::stamp("proposed", Tone::Warn)],
                 ..Step::default()
             })
         }

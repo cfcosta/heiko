@@ -246,6 +246,6 @@ return heiko.plugin({
 		else
 			line = heiko.count.plural(state.compacted.entries, "message") .. " in " .. heiko.count.plural(state.compacted.lines, "line")
 		end
-		return { status = ui.status(line, nil, "neutral") }
+		return { status = ui.status_line(line) }
 	end,
 })

@@ -229,7 +229,7 @@ local function change_step(input)
 	return {
 		subject = result.issue and result.issue.title or result.line,
 		receipt = { ui.receipt.measure(result.line or "") },
-		action = result.undo and ui.button("undo", "undo", result.undo, "secondary") or nil,
+		action = result.undo and ui.button("undo", "undo", result.undo, "ghost", nil, "small") or nil,
 	}
 end
 
@@ -275,7 +275,7 @@ local function note_calls(note, calls)
 		calls[call] = {
 			receipt = { ui.receipt.measure((last and undone) and (note.id .. " · undone") or note.id) },
 			-- Only the last call keeps an undo.
-			action = (last and note.undo) and ui.button("undo", "undo", note.undo, "secondary") or false,
+			action = (last and note.undo) and ui.button("undo", "undo", note.undo, "ghost", nil, "small") or false,
 		}
 	end
 end

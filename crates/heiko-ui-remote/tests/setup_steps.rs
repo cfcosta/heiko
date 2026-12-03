@@ -122,7 +122,6 @@ impl UiPlugin for SecondProvider {
                         icon: None,
                         size: Default::default(),
                         wide: false,
-                        detail: None,
                     },
                     required: false,
                     link: None,
@@ -179,7 +178,6 @@ impl UiPlugin for Before {
                         icon: None,
                         size: Default::default(),
                         wide: false,
-                        detail: None,
                     },
                     required: false,
                     link: None,
@@ -245,7 +243,6 @@ fn step(at: &AtSetup, view: &mut ViewCx<'_, Stepper>) -> Option<SetupView> {
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
     };
     Some(SetupView {
         step: "pick",

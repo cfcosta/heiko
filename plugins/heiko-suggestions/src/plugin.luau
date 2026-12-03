@@ -168,13 +168,13 @@ return heiko.plugin({
 						ui.mono(s.model .. " · " .. ago(s.at, now)),
 						ui.row({
 							ui.button("Put in composer", "heiko.composer", { text = s.prompt }, "primary"),
-							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "secondary"),
-							ui.button("Dismiss", "dismiss", { id = s.id }, "secondary"),
+							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "plain"),
+							ui.button("Dismiss", "dismiss", { id = s.id }, "plain"),
 						}),
 					})
 				)
 			end
-			table.insert(body, ui.row({ ui.button("Suggest again", "again", {}, "secondary") }))
+			table.insert(body, ui.row({ ui.button("Suggest again", "again", {}, "plain") }))
 			return ui.stack(body)
 		end,
 	},

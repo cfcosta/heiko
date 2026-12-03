@@ -4,14 +4,15 @@
 type JsonValue = nil | boolean | number | string | { [string]: any } | { any }
 
 type Tone = "neutral" | "good" | "warn" | "bad" | "info"
-type Ink = Tone | "teal" | "cyan" | "purple" | "yellow" | "bright"
 type Accent = "orange" | "teal" | "yellow" | "cyan" | "blue" | "sky" | "purple" | "green"
 type ToolKind = "look" | "search" | "change" | "run" | "reach" | "people"
-type ButtonKind = "primary" | "secondary" | "danger" | "hot"
+type ButtonKind = "primary" | "plain" | "ghost"
 type ButtonSize = "small" | "medium" | "large"
 type GapSize = "small" | "medium" | "large"
-type MarkState = "working" | "asks" | "failing" | "met" | "limit" | "cap" | "idle"
-type SquareStyle = "quiet" | "outlined" | "filled"
+type State = "working" | "done" | "met" | "stopped" | "ask" | "ready" | "flagged" | "held" | "goal" | "idle"
+type BarsLook = "calm" | "hot"
+type BarLabel = { at: number, text: string }
+type Opens = { page: string?, plugin: string?, params: { [string]: any }? }
 type StepState = "done" | "running" | "failed" | "waits" | "stopped"
 
 type Command = {
@@ -340,7 +341,7 @@ type HeikoCmd = {
 type HeikoUiReceipt = {
 	count: (n: number, noun: string) -> ReceiptPart,
 	diff: (added: number, removed: number, new: boolean?) -> ReceiptPart,
-	stamp: (text: string, of: Ink?) -> ReceiptPart,
+	stamp: (text: string, of: Tone?) -> ReceiptPart,
 	measure: (text: string) -> ReceiptPart,
 }
 
@@ -358,38 +359,39 @@ type HeikoUi = {
 	text: (text: string) -> UiPiece,
 	rich: (text: string) -> UiPiece,
 	mono: (text: string) -> UiPiece,
-	badge: (text: string, of: Tone?) -> UiPiece,
+	badge: (text: string, hot: boolean?) -> UiPiece,
+	num: (text: string) -> UiPiece,
+	say: (text: string) -> UiPiece,
 	rows: (rows: { { string } } | { [string]: any }) -> UiPiece,
 	list: (items: { UiChild }) -> UiPiece,
-	progress: (share: number, label: string?) -> UiPiece,
 	code: (lang: string?, text: string, opts: { first_line: number? }?) -> UiPiece,
 	toned: (text: string, of: Tone?, mono: boolean?) -> UiPiece,
 	stack: (children: { UiChild }) -> UiPiece,
 	line: (children: { UiChild }) -> UiPiece,
 	row: (children: { UiChild }) -> UiPiece,
-	button: (label: string, action: string, args: { [string]: any }?, kind: ButtonKind?, icon: string?, size: ButtonSize?, wide: boolean?, detail: string?) -> UiPiece,
+	button: (label: string, action: string, args: { [string]: any }?, kind: ButtonKind?, icon: string?, size: ButtonSize?, wide: boolean?) -> UiPiece,
 	gap: (size: GapSize?) -> UiPiece,
 	segments: (choices: { string | { label: string, value: any? } }, picked: any, action: string, args: { [string]: any }?) -> UiPiece,
-	qr: (text: string, opts: { size: number?, offset: boolean? }?) -> UiPiece,
+	qr: (text: string, opts: { size: number? }?) -> UiPiece,
 	switch: (label: string, detail: string?, on: boolean, action: string, args: { [string]: any }?) -> UiPiece,
 	markdown: (text: string) -> UiPiece,
 	icon: (name: string, of: Tone?) -> UiPiece,
-	pill: (text: string, of: Tone?) -> UiPiece,
-	heading: (text: string, of: Ink?) -> UiPiece,
-	title: (text: string, subtitle_or_opts: (string | { subtitle: string?, tone: Ink?, ink: Ink? })?, of: Ink?) -> UiPiece,
-	header: (title: string, opts: { meta: string?, actions: { UiChild }? }?) -> UiPiece,
+	pill: (text: string, mono: boolean?) -> UiPiece,
+	heading: (text: string) -> UiPiece,
+	title: (text: string, subtitle_or_opts: (string | { subtitle: string? })?) -> UiPiece,
+	header: (title: string, opts: { meta: (string | number | { UiChild })?, actions: { UiChild }? }?) -> UiPiece,
 	marked: (text: string, spans: { { number } }?) -> UiPiece,
-	band: (children: { UiChild }) -> UiPiece,
-	rail: (children: { UiChild }) -> UiPiece,
-	ticks: (lit: number, total: number, of: Ink?, marked: { number }?, labels: { { at: number, text: string } }?) -> UiPiece,
-	mark: (state: MarkState, count: number?) -> UiPiece,
-	stamp: (label: string, of: Ink?) -> UiPiece,
-	square: (label: string, style: SquareStyle?, of: Ink?, action: string?, args: { [string]: any }?) -> UiPiece,
-	step: (step: { label: string?, tool: string?, kind: ToolKind?, subject: string?, receipt: string?, state: StepState? }) -> UiPiece,
-	slip: (text: string, of: Ink?, dashed: boolean?, opts: { page: string?, plugin: string?, params: { [string]: any }? }?) -> UiPiece,
+	bars: (lit: number, opts: { total: number?, look: BarsLook?, marks: { number }?, labels: { BarLabel }? }?) -> UiPiece,
+	status: (of: State, count: number?, label: string?) -> UiPiece,
+	step: (step: { tool: string?, kind: ToolKind?, subject: string?, receipt: string?, state: StepState? }) -> UiPiece,
 	figure: (text: string) -> UiPiece,
-	pips: (inks: { Ink }) -> UiPiece,
-	kanji: (text: string, of: Ink?) -> UiPiece,
+	change: (title: string, opts: (Opens & { id: string?, mono: boolean?, trailing: { UiChild }?, action: string?, args: { [string]: any }? })?) -> UiPiece,
+	rule_row: (rule: { name: string, text: string, checks: string?, example: string?, total: number?, marks: { number }?, labels: { BarLabel }?, state: State?, count: number?, actions: { UiChild }? }) -> UiPiece,
+	server: (server: { state: State, name: string, command: string?, actions: { UiChild }?, children: { UiChild }? }) -> UiPiece,
+	tool: (name: string) -> UiPiece,
+	note: (note: Opens & { title: string, pill: string?, links: string?, age: string?, text: string?, action: string?, args: { [string]: any }? }) -> UiPiece,
+	setting: (label: string, children: { UiChild }) -> UiPiece,
+	search: (id: string, opts: { placeholder: string?, submit: string?, focus: number? }?) -> UiPiece,
 	table: (head: { string }, rows: { { UiChild } }, opts: { widths: { number }? }?) -> UiPiece,
 	scroll: (children: { UiChild }, height: number?) -> UiPiece,
 	section: (id: string, title: string, children: { UiChild }, opts: { open: boolean?, small: boolean?, lead: { UiChild }? }?) -> UiPiece,
@@ -407,14 +409,14 @@ type HeikoUi = {
 	ago: (id: string, at: number) -> UiPiece,
 	graph: (nodes: { { id: string, label: string?, x: number?, y: number?, tone: Tone?, focus: boolean?, page: string?, params: { [string]: any }? } }, edges: { { string } }, height: number?) -> UiPiece,
 	board: (columns: { { id: string, title: string?, cards: { { id: string?, children: { UiChild }?, [number]: any } } } }, action: string) -> UiPiece,
-	tabs: (id: string, tabs: { { any } }) -> UiPiece,
+	tabs: (id: string, tabs: { { badge: string?, hot: boolean?, [number]: any } }) -> UiPiece,
 	rule: () -> UiPiece,
 	empty: (text: string) -> UiPiece,
 	link: (label: string, page: string, opts: { plugin: string?, params: { [string]: any }? }?) -> UiPiece,
 	toggle: (key: string, label: string?) -> UiPiece,
 	choice: (key: string, options: { string }, opts: { multi: boolean? }?) -> UiPiece,
 	field: (key: string, opts: { kind: ("text" | "number")?, placeholder: string? }?) -> UiPiece,
-	status: (text: string, detail: string?, of: Tone?) -> UiPiece,
+	status_line: (text: string, detail: string?) -> { text: string, detail: string? },
 	receipt: HeikoUiReceipt,
 	form: HeikoUiForm,
 }
@@ -440,7 +442,7 @@ export type InboxAction = {
 export type InboxItem = {
 	id: string,
 	icon: string?,
-	status: MarkState?,
+	status: State?,
 	title: string,
 	line: string?,
 	at: number?,

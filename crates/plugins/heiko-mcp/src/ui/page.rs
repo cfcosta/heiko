@@ -1,26 +1,17 @@
-//! The Servers page, one of a project's pages: a line of counts on
-//! its MCP servers (or the user's alone) and what waits on the user, the
-//! repository servers that wait for approval, entries that were
-//! skipped, and each server as a ruled row with where it comes from, how
-//! it is reached and exposed, whether it is connected and its tools; and
-//! the editor for the servers the page adds. A view tree (ADR 0045), in
-//! the frame the interface gives a page.
+//! The Servers page, one of a project's pages, as the board
+//! `docs/design/0075/mcp.html` draws it: its head for the top bar, the
+//! files the servers are read from, the repository servers that ask to
+//! start, entries that were skipped, and each server as a row: its
+//! state's icon, its name and how it is reached, what can be done, its
+//! tools and whether it is on; and the editor for the servers the page
+//! adds. A view tree (ADR 0045), the same on a computer and a phone.
 
 use std::collections::BTreeSet;
 
 use heiko_ui_plugin::{
     Handle,
     ViewCx,
-    tree::{
-        ButtonSize,
-        Ink,
-        Kind,
-        MarkState,
-        Node,
-        SquareLook,
-        Tone,
-        draft_key,
-    },
+    tree::{ButtonSize, Kind, Node, Segment, State, Tone, draft_key},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -53,6 +44,9 @@ pub const ENTRY_INPUT: &str = "mcp-entry";
 
 /// Carries out the [`Act`] its arguments hold.
 pub const ACT: &str = "act";
+/// Turns a server on or off, as its two segments send it: `{ project,
+/// name, value }`.
+pub const ENABLE: &str = "enable";
 /// Opens the editor on a new server.
 pub const ADD: &str = "add";
 /// Opens the editor on a settings server: `{ name, entry }`.
@@ -167,6 +161,18 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
                 handle.act(act);
             }
         }
+        ENABLE => {
+            let (Some(name), Some(enabled)) =
+                (text("name"), args.get("value").and_then(Value::as_bool))
+            else {
+                return;
+            };
+            handle.act(Act::Enable {
+                project: text("project"),
+                name,
+                enabled,
+            });
+        }
         ADD => open(handle, Editor::default(), String::new()),
         EDIT => {
             let entry = args.get("entry").unwrap_or(&Value::Null);
@@ -261,9 +267,9 @@ pub fn servers_of<'a>(
 /// its details show them all.
 pub const CHIPS: usize = 12;
 
-/// The page: the servers counted and what waits on the user, the
-/// editor while open, the repository servers waiting for approval,
-/// entries that were skipped, and each server with its tools.
+/// The page: its head, the files, the repository servers that ask to
+/// start, entries that were skipped, each server with its tools, and
+/// the editor while open.
 pub fn render(view: &mut ViewCx<'_, McpUi>) -> Node {
     draw(view)
 }
@@ -276,30 +282,25 @@ pub fn settings_pane(view: &mut ViewCx<'_, McpUi>) -> Node {
 
 fn draw(view: &ViewCx<'_, McpUi>) -> Node {
     let (project, servers) = servers_of(view);
-    tree(project.as_deref(), servers, &Held::of(view), view.compact)
+    tree(project.as_deref(), servers, &Held::of(view))
 }
 
 /// The page's tree, for the servers of `project` (its id) or the user's
-/// alone, on a phone when `compact`.
-pub fn tree(
-    project: Option<&str>,
-    servers: &Servers,
-    held: &Held,
-    compact: bool,
-) -> Node {
-    let mut page = vec![intro(project, servers, compact)];
-    if let Some(editor) = &held.editor {
-        page.push(editor_card(editor, held));
+/// alone: one tree, on a computer and on a phone, whose rows wrap.
+pub fn tree(project: Option<&str>, servers: &Servers, held: &Held) -> Node {
+    let mut page = vec![header(project, servers)];
+    let files = servers
+        .user_file
+        .iter()
+        .chain(&servers.repo_files)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !files.is_empty() {
+        page.push(num(files));
     }
-    page.extend(
-        servers
-            .pending
-            .iter()
-            .map(|row| pending(project, row, compact)),
-    );
-    page.extend(servers.errors.iter().map(|error| {
-        Node::row([mark(MarkState::Failing), Node::text(error.clone())])
-    }));
+    page.extend(servers.pending.iter().map(|row| pending(project, row)));
+    page.extend(servers.errors.iter().map(|error| problem(error)));
     if servers.servers.is_empty() {
         page.push(Node::Empty {
             text:
@@ -307,38 +308,42 @@ pub fn tree(
                     .into(),
         });
     }
-    // On a computer a server waiting for approval is a table's row,
-    // ruled under: the first server needs no rule of its own after it.
-    let ruled =
-        !compact && !servers.pending.is_empty() && servers.errors.is_empty();
-    for (at, server) in servers.servers.iter().enumerate() {
-        if at > 0 || !ruled {
-            page.push(Node::Rule);
-        }
+    for server in &servers.servers {
         let removing = held.removing.as_deref() == Some(server.name.as_str());
         let open = held.open.contains(&server.name);
-        page.push(server_node(project, server, removing, open, compact));
+        page.push(server_node(project, server, removing, open));
+    }
+    if let Some(editor) = &held.editor {
+        page.push(editor_card(editor, held));
     }
     Node::stack(page)
 }
 
-fn mark(state: MarkState) -> Node {
-    Node::Mark { state, count: None }
-}
-
-/// A line in mono, in `tone`.
-fn toned(text: impl Into<String>, tone: Tone) -> Node {
-    Node::Toned {
-        text: text.into(),
-        tone,
-        mono: true,
+/// A state's icon, named `label` for who cannot see it.
+fn status(state: State, label: &str) -> Node {
+    Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
     }
 }
 
-/// A name, in bold.
-fn name(text: &str) -> Node {
-    Node::Rich {
-        text: format!("**{text}**"),
+/// What went wrong, after the icon that says something did.
+fn problem(text: &str) -> Node {
+    Node::row([status(State::Stopped, "Failed"), Node::text(text)])
+}
+
+/// A number, or a name, that is data.
+fn num(text: impl Into<String>) -> Node {
+    Node::Num { text: text.into() }
+}
+
+/// A line that matters less than its neighbors.
+fn quiet(text: impl Into<String>) -> Node {
+    Node::Toned {
+        text: text.into(),
+        tone: Tone::Neutral,
+        mono: false,
     }
 }
 
@@ -346,27 +351,32 @@ fn mono(text: impl Into<String>) -> Node {
     Node::Mono { text: text.into() }
 }
 
-fn button(label: &str, kind: Kind, action: &str, args: Value) -> Node {
+fn button(
+    label: &str,
+    kind: Kind,
+    size: ButtonSize,
+    action: &str,
+    args: Value,
+) -> Node {
     Node::Button {
         label: label.into(),
         action: action.into(),
         args,
         kind,
         icon: None,
-        size: Default::default(),
+        size,
         wide: false,
-        detail: None,
     }
 }
 
-/// A button that asks the host half for `act`.
-fn act_button(label: &str, kind: Kind, act: &Act) -> Node {
-    button(
-        label,
-        kind,
-        ACT,
-        serde_json::to_value(act).unwrap_or(Value::Null),
-    )
+/// An action on a server's row.
+fn row_button(label: &str, action: &str, args: Value) -> Node {
+    button(label, Kind::Ghost, ButtonSize::Small, action, args)
+}
+
+/// What asking the host half for `act` sends.
+fn sent(act: &Act) -> Value {
+    serde_json::to_value(act).unwrap_or(Value::Null)
 }
 
 /// `1 server`, `2 servers`: `one` or `many` after a count.
@@ -377,79 +387,34 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// The page's head: how many servers are connected and what waits on
-/// the user, each count in its tone, with what can be done: connect
-/// them before a run does, or add one; and, on a computer, where they
-/// are read from.
-fn intro(project: Option<&str>, servers: &Servers, compact: bool) -> Node {
-    let mut line = Vec::new();
-    let mut count = |text: String, tone| line.push(toned(text, tone));
-    if !servers.servers.is_empty() {
-        match servers.started {
-            true => {
-                count(format!("{} connected", servers.connected()), Tone::Good)
-            }
-            false => count("none connected yet".to_owned(), Tone::Neutral),
-        }
-    }
-    if servers.needs_sign_in() > 0 {
-        count(
-            counted(servers.needs_sign_in(), "needs sign-in", "need sign-in"),
-            Tone::Warn,
-        );
-    }
-    if servers.failed() > 0 {
-        count(format!("{} failed", servers.failed()), Tone::Bad);
-    }
-    if !servers.pending.is_empty() {
-        count(
-            counted(servers.pending.len(), "needs approval", "need approval"),
-            Tone::Warn,
-        );
-    }
-    let mut actions = Vec::new();
+/// The page's head, for the top bar: its title, and what can be done:
+/// add a server, or connect them before a run does. Each server's icon
+/// says its state, so the head counts none.
+fn header(project: Option<&str>, servers: &Servers) -> Node {
+    let mut actions = vec![Node::Button {
+        label: "Add a server".into(),
+        action: ADD.into(),
+        args: Value::Null,
+        kind: Kind::Plain,
+        icon: Some("plus".into()),
+        size: ButtonSize::default(),
+        wide: false,
+    }];
     if !servers.started && !servers.servers.is_empty() {
-        actions.push(act_button(
-            "connect now",
-            Kind::Secondary,
-            &Act::Reconnect {
+        actions.push(button(
+            "Connect now",
+            Kind::Plain,
+            ButtonSize::default(),
+            ACT,
+            sent(&Act::Reconnect {
                 project: project.map(str::to_owned),
                 server: None,
-            },
+            }),
         ));
     }
-    actions.push(button("add a server", Kind::Secondary, ADD, Value::Null));
-    // On a computer the counts are on the head; a phone's is too narrow
-    // for them, so they go under it.
-    let mut intro = Vec::new();
-    if compact {
-        intro.push(header(actions));
-        if !line.is_empty() {
-            intro.push(Node::row(line));
-        }
-    } else {
-        line.extend(actions);
-        intro.push(header(line));
-    }
-    let files = servers
-        .user_file
-        .iter()
-        .chain(&servers.repo_files)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" · ");
-    if !compact && !files.is_empty() {
-        intro.push(toned(files, Tone::Neutral));
-    }
-    Node::stack(intro)
-}
-
-/// The page's head, which does not fold: its title, and `actions` at
-/// its end.
-fn header(actions: Vec<Node>) -> Node {
     Node::Header {
         title: "MCP servers".into(),
-        meta: None,
+        meta: vec![],
         actions,
     }
 }
@@ -494,17 +459,21 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
             focus: None,
         },
     ];
-    if let Some(problem) = &editor.problem {
-        body.push(Node::row([
-            mark(MarkState::Failing),
-            Node::text(problem.clone()),
-        ]));
+    if let Some(why) = &editor.problem {
+        body.push(problem(why));
     }
     body.push(Node::row([
-        button("cancel", Kind::Secondary, CANCEL, Value::Null),
+        button(
+            "Cancel",
+            Kind::Ghost,
+            ButtonSize::default(),
+            CANCEL,
+            Value::Null,
+        ),
         button(
             "Save",
             Kind::Primary,
+            ButtonSize::default(),
             SAVE,
             json!({
                 "editing": editor.editing,
@@ -520,72 +489,58 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
     }
 }
 
-/// A repository server waiting for approval, with its whole entry on a
-/// flat band, beside it on a computer and under it on a phone
-/// (`compact`): approving runs what it says.
-fn pending(project: Option<&str>, row: &PendingRow, compact: bool) -> Node {
-    let mut block = vec![
-        Node::row([
-            mark(MarkState::Asks),
-            name(&row.name),
-            mono(row.transport.clone()),
-        ]),
-        match row.later {
-            true => toned("left for later", Tone::Neutral),
-            false => toned("needs approval", Tone::Warn),
-        },
-        Node::Rich {
-            text: format!(
-                "{}'s `.heiko/mcp.json` starts it. It asks again if the \
-                 entry changes.",
-                row.repo
-            ),
-        },
+/// A repository server that asks to start, a server's row as the
+/// others are: its whole entry, then whose file starts it and, in a
+/// project, the way to approve it. Approving runs what the entry says.
+fn pending(project: Option<&str>, row: &PendingRow) -> Node {
+    let mut answer = vec![
+        quiet(format!(
+            "{}'s .heiko/mcp.json starts it. It asks again if the entry \
+             changes.",
+            row.repo
+        )),
+        Node::Spacer,
     ];
-    let entry = Node::Code {
-        lang: Some("json".into()),
-        text: serde_json::to_string_pretty(&row.entry).unwrap_or_default(),
-        first_line: None,
-    };
-    if compact {
-        block.push(entry.clone());
-    }
     if let Some(project) = project {
-        block.push(Node::row([Node::Button {
-            label: "Approve".into(),
-            action: ACT.into(),
-            args: serde_json::to_value(Act::Approve {
+        answer.push(button(
+            "Approve",
+            Kind::Primary,
+            ButtonSize::Large,
+            ACT,
+            sent(&Act::Approve {
                 project: project.to_owned(),
                 server: row.name.clone(),
                 hash: row.hash.clone(),
-            })
-            .unwrap_or(Value::Null),
-            kind: Kind::Primary,
-            icon: None,
-            size: ButtonSize::Medium,
-            wide: false,
-            detail: None,
-        }]));
+            }),
+        ));
     }
-    if compact {
-        return Node::Card { children: block };
-    }
-    Node::Table {
-        head: vec![],
-        rows: vec![vec![Node::stack(block), entry]],
-        widths: vec![1.4, 1.],
+    Node::Server {
+        state: State::Ask,
+        name: row.name.clone(),
+        command: row.transport.clone(),
+        actions: vec![],
+        children: vec![
+            Node::Code {
+                lang: Some("json".into()),
+                text: serde_json::to_string_pretty(&row.entry)
+                    .unwrap_or_default(),
+                first_line: None,
+            },
+            Node::row(answer),
+        ],
     }
 }
 
-/// A state's mark.
-fn state_mark(state: Option<&str>) -> Node {
-    mark(match state {
-        Some("connected") => MarkState::Met,
-        Some("connecting") => MarkState::Working,
-        Some("failed") => MarkState::Failing,
-        Some(super::NEEDS_AUTH) => MarkState::Asks,
-        _ => MarkState::Idle,
-    })
+/// A server's state as its icon says it: connected, at work, failed,
+/// asking for a sign-in, or not started.
+pub fn state_of(state: Option<&str>) -> State {
+    match state {
+        Some("connected") => State::Met,
+        Some("connecting") => State::Working,
+        Some("failed") => State::Stopped,
+        Some(super::NEEDS_AUTH) => State::Ask,
+        _ => State::Idle,
+    }
 }
 
 /// A state as the page says it.
@@ -624,31 +579,6 @@ pub fn sign_in_line(server: &ServerRow) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-/// What a server's line says on its right: its state when it is not
-/// connected, and how many tools, resources and prompts it has.
-pub fn server_note(server: &ServerRow, project: Option<&str>) -> String {
-    let mut parts = Vec::new();
-    match server.state.as_deref() {
-        Some("connected") => {}
-        Some(state) => parts.push(state_label(state).to_owned()),
-        None if project.is_none() && per_repo(server) => {
-            parts.push("starts in each repository".to_owned())
-        }
-        None => parts.push("not started".to_owned()),
-    }
-    parts.push(counted(server.tools.len(), "tool", "tools"));
-    if !server.resources.is_empty() {
-        parts.push(counted(server.resources.len(), "resource", "resources"));
-    }
-    if !server.templates.is_empty() {
-        parts.push(counted(server.templates.len(), "template", "templates"));
-    }
-    if !server.prompts.is_empty() {
-        parts.push(counted(server.prompts.len(), "prompt", "prompts"));
-    }
-    parts.join(" · ")
-}
-
 /// Where a server comes from and how its tools reach runs:
 /// `settings · codemode · shared`.
 fn origin(server: &ServerRow) -> String {
@@ -662,9 +592,9 @@ fn origin(server: &ServerRow) -> String {
     parts.join(" · ")
 }
 
-/// What can be done to a server: sign in or out, see its details,
-/// connect it again, and edit or remove it. Signing in is the row's
-/// block; the rest are links.
+/// What can be done to a server, at its row's end: see its details,
+/// connect it again, edit or remove it, sign in or out. Signing in is
+/// the one that stands out.
 fn server_actions(
     project: Option<&str>,
     server: &ServerRow,
@@ -675,147 +605,121 @@ fn server_actions(
     let waiting = server.state.as_deref() == Some(super::NEEDS_AUTH);
     let signed_in = server.auth.as_ref().is_some_and(|auth| auth.signed_in);
     let mut actions = Vec::new();
-    if waiting && server.auth.is_some() {
-        actions.push(act_button(
-            if signed_in {
-                "Sign in again"
-            } else {
-                "Sign in"
-            },
-            Kind::Primary,
-            &Act::SignIn {
-                project: project.clone(),
-                server: name.clone(),
-            },
-        ));
-    }
-    if signed_in {
-        actions.push(act_button(
-            "sign out",
-            Kind::Secondary,
-            &Act::SignOut {
-                project: project.clone(),
-                server: name.clone(),
-            },
-        ));
-    }
     if !server.tools.is_empty() || has_more(server) {
-        actions.push(button(
-            if open { "hide details" } else { "details" },
-            Kind::Secondary,
+        actions.push(row_button(
+            if open { "Hide details" } else { "Details" },
             DETAILS,
             json!({ "name": name }),
         ));
     }
     if server.state.is_some() && server.enabled {
-        actions.push(act_button(
-            "reconnect",
-            Kind::Secondary,
-            &Act::Reconnect {
-                project,
+        actions.push(row_button(
+            "Reconnect",
+            ACT,
+            sent(&Act::Reconnect {
+                project: project.clone(),
                 server: Some(name.clone()),
-            },
+            }),
         ));
     }
     if server.defined == Defined::Settings {
-        actions.push(button(
-            "edit",
-            Kind::Secondary,
+        actions.push(row_button(
+            "Edit",
             EDIT,
             json!({
                 "name": name,
                 "entry": server.entry.clone().unwrap_or(Value::Null),
             }),
         ));
-        actions.push(button(
-            if removing { "remove it" } else { "remove" },
-            Kind::Danger,
+        actions.push(row_button(
+            if removing { "Remove it" } else { "Remove" },
             REMOVE,
             json!({ "name": name, "confirmed": removing }),
+        ));
+    }
+    if signed_in {
+        actions.push(row_button(
+            "Sign out",
+            ACT,
+            sent(&Act::SignOut {
+                project: project.clone(),
+                server: name.clone(),
+            }),
+        ));
+    }
+    if waiting && server.auth.is_some() {
+        actions.push(button(
+            if signed_in {
+                "Sign in again"
+            } else {
+                "Sign in"
+            },
+            Kind::Primary,
+            ButtonSize::Small,
+            ACT,
+            sent(&Act::SignIn {
+                project,
+                server: name,
+            }),
         ));
     }
     actions
 }
 
-/// One server, a ruled row: its state's mark, its name and how it is
-/// reached, what it has; where it comes from and what can be done; its
-/// description, sign-in and last error; its tools in mono; whether it is
-/// on; and, when `open`, its details (tools whole, resources and
-/// prompts).
+/// One server (the board's `.srv`): its state's icon, its name and how
+/// it is reached, and what can be done; under them its description,
+/// sign-in and last error, then a row of its tools with, at its end,
+/// whether it is on; and, when `open`, its details (where it comes
+/// from, its tools whole, resources and prompts).
 fn server_node(
     project: Option<&str>,
     server: &ServerRow,
     removing: bool,
     open: bool,
-    compact: bool,
 ) -> Node {
-    let failed = server.state.as_deref() == Some("failed");
-    let note = toned(
-        server_note(server, project),
-        if failed { Tone::Bad } else { Tone::Neutral },
-    );
-    let mut head = vec![
-        state_mark(server.state.as_deref()),
-        name(&server.name),
-        mono(server.transport.clone()),
-    ];
-    if !compact {
-        head.push(Node::Spacer);
-        head.push(note.clone());
-    }
-    let mut actions = vec![toned(origin(server), Tone::Neutral), Node::Spacer];
-    actions.extend(server_actions(project, server, removing, open));
-    let mut lines = vec![Node::row(head)];
-    if compact {
-        lines.push(note);
-    }
-    lines.push(Node::row(actions));
+    let mut children = Vec::new();
     if let Some(description) = &server.description {
-        lines.push(Node::text(description.clone()));
+        children.push(Node::text(description.clone()));
     }
     if let Some(line) = sign_in_line(server) {
-        lines.push(mono(line));
+        children.push(num(line));
     }
     if let Some(error) = &server.error {
-        let tone = match server.state.as_deref() {
-            Some(super::NEEDS_AUTH) => Tone::Warn,
-            _ => Tone::Bad,
-        };
-        lines.push(toned(error.clone(), tone));
+        children.push(Node::Toned {
+            text: error.clone(),
+            tone: Tone::Bad,
+            mono: true,
+        });
     }
     // Its tools, and at the row's end whether it is on.
     let mut last = tool_names(server);
     last.extend(toggle(project, server));
-    lines.push(Node::row(last));
+    children.push(Node::row(last));
     if open {
-        lines.extend(details(server));
+        children.extend(details(server));
     }
-    Node::stack(lines)
-}
-
-/// A tool's tone: hidden tools quiet, destructive ones bad.
-fn tool_tone(tool: &ToolRow) -> Tone {
-    if tool.name.is_none() {
-        Tone::Neutral
-    } else if tool.annotations.destructive == Some(true) {
-        Tone::Bad
-    } else {
-        Tone::Info
+    Node::Server {
+        state: state_of(server.state.as_deref()),
+        name: server.name.clone(),
+        command: server.transport.clone(),
+        actions: server_actions(project, server, removing, open),
+        children,
     }
 }
 
-/// A server's first [`CHIPS`] tools by name, in mono, and the rest
-/// counted.
+/// A server's first [`CHIPS`] tools, a chip each, and the rest counted.
 fn tool_names(server: &ServerRow) -> Vec<Node> {
     let more = server.tools.len().saturating_sub(CHIPS);
     let mut names: Vec<Node> = server
         .tools
         .iter()
         .take(CHIPS)
-        .map(|tool| toned(tool.tool.clone(), tool_tone(tool)))
+        .map(|tool| Node::Tool {
+            name: tool.tool.clone(),
+        })
         .collect();
     if more > 0 {
-        names.push(toned(format!("+{more}"), Tone::Neutral));
+        names.push(num(format!("+{more}")));
     }
     names
 }
@@ -842,56 +746,36 @@ pub fn locked(server: &ServerRow, in_project: bool) -> Option<&'static str> {
 /// for every project on the page of the user's servers.
 pub fn reach(server: &ServerRow, project: Option<&str>) -> &'static str {
     match (project, server.defined) {
-        (None, _) => "every project",
-        (Some(_), Defined::Repo) => "this project",
-        (Some(_), _) => "this project only",
+        (None, _) => "Every project",
+        (Some(_), Defined::Repo) => "This project",
+        (Some(_), _) => "This project only",
     }
 }
 
 /// What turns `server` on or off at the page's level, or why it
-/// cannot: where it reaches, then two segments, the one that holds
-/// outlined and the other a click away. They stand at the end of the
-/// row they are put in.
+/// cannot: where it reaches, then its two segments, the one that holds
+/// raised. They stand at the end of the row they are put in.
 fn toggle(project: Option<&str>, server: &ServerRow) -> Vec<Node> {
     if let Some(why) = locked(server, project.is_some()) {
-        return vec![Node::Spacer, toned(why, Tone::Neutral)];
+        return vec![Node::Spacer, quiet(why)];
     }
-    let segment = |label: &str, enabled: bool| {
-        let chosen = server.enabled == enabled;
-        let act = Act::Enable {
-            project: project.map(str::to_owned),
-            name: server.name.clone(),
-            enabled,
-        };
-        Node::Square {
-            label: label.into(),
-            style: if chosen {
-                SquareLook::Outlined
-            } else {
-                SquareLook::Quiet
-            },
-            tone: if chosen { Ink::Info } else { Ink::Neutral },
-            action: (!chosen).then(|| ACT.to_owned()),
-            args: if chosen {
-                Value::Null
-            } else {
-                serde_json::to_value(act).unwrap_or(Value::Null)
-            },
-        }
+    let choice = |label: &str, value: bool| Segment {
+        label: label.into(),
+        value: Value::Bool(value),
     };
     vec![
         Node::Spacer,
-        Node::Toned {
-            text: reach(server, project).into(),
-            tone: Tone::Neutral,
-            mono: false,
+        quiet(reach(server, project)),
+        Node::Segments {
+            choices: vec![choice("Off", false), choice("On", true)],
+            picked: Value::Bool(server.enabled),
+            action: ENABLE.into(),
+            args: json!({ "project": project, "name": server.name }),
         },
-        segment("off", false),
-        segment("on", true),
     ]
 }
 
-/// What a tool's hints say, as badges: read-only, destructive,
+/// What a tool's hints say, as pills: read-only, destructive,
 /// idempotent, open world. A hint the tool did not give says nothing.
 pub fn hints(annotations: &Annotations) -> Vec<&'static str> {
     let mut hints = Vec::new();
@@ -910,15 +794,11 @@ pub fn hints(annotations: &Annotations) -> Vec<&'static str> {
     hints
 }
 
-/// A hint's badge: destructive bad, read-only good.
-pub fn hint_badge(hint: &'static str) -> Node {
-    Node::Badge {
-        text: hint.into(),
-        tone: match hint {
-            "destructive" => Tone::Bad,
-            "read-only" => Tone::Good,
-            _ => Tone::Neutral,
-        },
+/// A hint, or an exposure: a word in an outline.
+pub fn pill(text: &str) -> Node {
+    Node::Pill {
+        text: text.into(),
+        mono: false,
     }
 }
 
@@ -938,14 +818,25 @@ fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// A server's details: its tools whole, then its resources, resource
-/// templates and prompts.
+/// A server's details: where it comes from and how much it has, its
+/// tools whole, then its resources, resource templates and prompts.
 fn details(server: &ServerRow) -> Vec<Node> {
-    let mut details = Vec::new();
+    let mut counts = vec![
+        num(origin(server)),
+        num(counted(server.tools.len(), "tool", "tools")),
+    ];
+    let mut count = |count: usize, one: &str, many: &str| {
+        if count > 0 {
+            counts.push(num(counted(count, one, many)));
+        }
+    };
+    count(server.resources.len(), "resource", "resources");
+    count(server.templates.len(), "template", "templates");
+    count(server.prompts.len(), "prompt", "prompts");
+    let mut details = vec![Node::row(counts)];
     if !server.tools.is_empty() {
         details.push(Node::Heading {
-            text: format!("Tools · {}", server.tools.len()),
-            tone: Default::default(),
+            text: "Tools".into(),
         });
         details.push(Node::Table {
             head: vec![
@@ -958,9 +849,7 @@ fn details(server: &ServerRow) -> Vec<Node> {
             widths: vec![1.5, 1., 1.5, 2.],
         });
     }
-    if has_more(server) {
-        details.extend(offers(server));
-    }
+    details.extend(offers(server));
     details
 }
 
@@ -973,27 +862,16 @@ fn tool_row(tool: &ToolRow) -> Vec<Node> {
     }
     vec![
         Node::stack(named),
-        Node::Badge {
-            text: tool.exposure.clone(),
-            tone: Tone::Neutral,
-        },
-        Node::row(hints(&tool.annotations).into_iter().map(hint_badge)),
+        pill(&tool.exposure),
+        Node::row(hints(&tool.annotations).into_iter().map(pill)),
         mono(tool.name.clone().unwrap_or_default()),
     ]
 }
 
-/// A server's resources, resource templates and prompts: how many of
-/// each, and the first [`LIST_ROWS`] of each.
+/// A server's resources, resource templates and prompts: the first
+/// [`LIST_ROWS`] of each.
 fn offers(server: &ServerRow) -> Vec<Node> {
-    let count = |what: &str, count: usize| Node::Badge {
-        text: format!("{count} {what}"),
-        tone: Tone::Neutral,
-    };
-    let mut offers = vec![Node::row([
-        count("resources", server.resources.len()),
-        count("templates", server.templates.len()),
-        count("prompts", server.prompts.len()),
-    ])];
+    let mut offers = Vec::new();
     if !server.resources.is_empty() {
         let rows = server.resources.iter().map(|resource| {
             let mut about = vec![
@@ -1011,7 +889,7 @@ fn offers(server: &ServerRow) -> Vec<Node> {
                 resource.description.as_deref(),
             )
         });
-        offers.push(listed("Resources", server.resources.len(), rows));
+        offers.extend(listed("Resources", server.resources.len(), rows));
     }
     if !server.templates.is_empty() {
         let rows = server.templates.iter().map(|template| {
@@ -1024,7 +902,11 @@ fn offers(server: &ServerRow) -> Vec<Node> {
                 template.description.as_deref(),
             )
         });
-        offers.push(listed("Resource templates", server.templates.len(), rows));
+        offers.extend(listed(
+            "Resource templates",
+            server.templates.len(),
+            rows,
+        ));
     }
     if !server.prompts.is_empty() {
         let rows = server.prompts.iter().map(|prompt| {
@@ -1034,26 +916,28 @@ fn offers(server: &ServerRow) -> Vec<Node> {
                 prompt.description.as_deref().or(prompt.title.as_deref()),
             )
         });
-        offers.push(listed("Prompts", server.prompts.len(), rows));
+        offers.extend(listed("Prompts", server.prompts.len(), rows));
     }
     offers
 }
 
-/// A list under its heading and count, cut at [`LIST_ROWS`].
-fn listed(title: &str, count: usize, rows: impl Iterator<Item = Node>) -> Node {
+/// A list under its heading, cut at [`LIST_ROWS`], with how many more
+/// there are.
+fn listed(
+    title: &str,
+    count: usize,
+    rows: impl Iterator<Item = Node>,
+) -> Vec<Node> {
     let mut list = vec![
-        Node::Heading {
-            text: format!("{title} · {count}"),
-            tone: Default::default(),
-        },
+        Node::Heading { text: title.into() },
         Node::List {
             items: rows.take(LIST_ROWS).collect(),
         },
     ];
     if count > LIST_ROWS {
-        list.push(Node::text(format!("… {} more", count - LIST_ROWS)));
+        list.push(num(format!("{} more", count - LIST_ROWS)));
     }
-    Node::stack(list)
+    list
 }
 
 /// One resource, template or prompt: what names it, what is said of it

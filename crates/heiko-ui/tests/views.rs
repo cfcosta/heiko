@@ -443,13 +443,7 @@ fn some_pages_are_laid_out_for_the_phone(cx: &mut TestAppContext) {
                     != page_in(ws, page, Layout::of(false, 1440.))
             })
             .collect();
-        assert_eq!(
-            differ,
-            [
-                ("heiko-luau-plugins", "luau-plugins"),
-                ("heiko-mcp", "servers")
-            ]
-        );
+        assert_eq!(differ, [("heiko-luau-plugins", "luau-plugins")]);
     });
 }
 
@@ -550,9 +544,9 @@ fn a_phone_draws_what_the_computer_builds(cx: &mut TestAppContext) {
     // to the phone pushed, and the phone draws the banner from its tree.
     let view = serde_json::json!({ "banner": { "piece": "row", "children": [
         { "piece": "text", "text": "it ships" },
-        { "piece": "button", "label": "", "action": "heiko.details", "args": {}, "kind": "secondary" },
+        { "piece": "button", "label": "", "action": "heiko.details", "args": {}, "kind": "ghost" },
         { "piece": "button", "label": "Edit", "action": "heiko.composer",
-          "args": { "text": "/goal it ships" }, "kind": "secondary" },
+          "args": { "text": "/goal it ships" }, "kind": "plain" },
     ] } });
     computer.update(&mut ccx, |ws, cx| {
         ws.apply(

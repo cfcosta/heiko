@@ -12,9 +12,7 @@
       },
       "status": {
         "detail": null,
-        "piece": "status",
-        "text": "pruning large outputs · watching the window",
-        "tone": "neutral"
+        "text": "pruning large outputs · watching the window"
       }
     }
   },
@@ -58,9 +56,7 @@
       },
       "status": {
         "detail": null,
-        "piece": "status",
-        "text": "pruning large outputs · watching the window",
-        "tone": "neutral"
+        "text": "pruning large outputs · watching the window"
       }
     }
   },
@@ -252,9 +248,9 @@
       "calls": {
         "c3": {
           "badge": {
-            "label": "result dropped",
-            "piece": "stamp",
-            "tone": "neutral"
+            "mono": false,
+            "piece": "pill",
+            "text": "result dropped"
           },
           "dropped": "result"
         },
@@ -270,17 +266,17 @@
         },
         "c8": {
           "badge": {
-            "label": "result dropped",
-            "piece": "stamp",
-            "tone": "neutral"
+            "mono": false,
+            "piece": "pill",
+            "text": "result dropped"
           },
           "dropped": "result"
         },
         "c9": {
           "badge": {
-            "label": "result dropped",
-            "piece": "stamp",
-            "tone": "neutral"
+            "mono": false,
+            "piece": "pill",
+            "text": "result dropped"
           },
           "dropped": "result"
         }
@@ -335,11 +331,12 @@
                   "tone": "neutral"
                 },
                 {
-                  "lit": 25,
-                  "marked": [24],
-                  "piece": "ticks",
-                  "tone": "neutral",
-                  "total": 40
+                  "lit": 13,
+                  "marks": [
+                    12
+                  ],
+                  "piece": "bars",
+                  "total": 20
                 },
                 {
                   "piece": "mono",
@@ -354,11 +351,12 @@
                   "tone": "neutral"
                 },
                 {
-                  "lit": 12,
-                  "marked": [24],
-                  "piece": "ticks",
-                  "tone": "info",
-                  "total": 40
+                  "lit": 6,
+                  "marks": [
+                    12
+                  ],
+                  "piece": "bars",
+                  "total": 20
                 },
                 {
                   "piece": "mono",
@@ -366,7 +364,11 @@
                 }
               ]
             ],
-            "widths": [1, 8, 1]
+            "widths": [
+              1,
+              8,
+              1
+            ]
           },
           "text": "Pruned 91k tokens"
         }
@@ -375,7 +377,12 @@
         "children": [
           {
             "actions": [],
-            "meta": "heiko-fast-compaction",
+            "meta": [
+              {
+                "piece": "num",
+                "text": "heiko-fast-compaction"
+              }
+            ],
             "piece": "header",
             "title": "Pruned 91k tokens of this run's tool history"
           },
@@ -402,11 +409,12 @@
                         "tone": "neutral"
                       },
                       {
-                        "lit": 25,
-                        "marked": [24],
-                        "piece": "ticks",
-                        "tone": "neutral",
-                        "total": 40
+                        "lit": 13,
+                        "marks": [
+                          12
+                        ],
+                        "piece": "bars",
+                        "total": 20
                       },
                       {
                         "piece": "mono",
@@ -421,11 +429,12 @@
                         "tone": "neutral"
                       },
                       {
-                        "lit": 12,
-                        "marked": [24],
-                        "piece": "ticks",
-                        "tone": "info",
-                        "total": 40
+                        "lit": 6,
+                        "marks": [
+                          12
+                        ],
+                        "piece": "bars",
+                        "total": 20
                       },
                       {
                         "piece": "mono",
@@ -433,7 +442,11 @@
                       }
                     ]
                   ],
-                  "widths": [1, 8, 1]
+                  "widths": [
+                    1,
+                    8,
+                    1
+                  ]
                 },
                 {
                   "children": [
@@ -523,7 +536,10 @@
                 }
               ]
             ],
-            "widths": [1.4, 1]
+            "widths": [
+              1.4,
+              1
+            ]
           },
           {
             "piece": "text",
@@ -531,12 +547,24 @@
           },
           {
             "actions": [],
-            "meta": "11",
+            "meta": [
+              {
+                "piece": "num",
+                "text": "11"
+              }
+            ],
             "piece": "header",
             "title": "Ledger"
           },
           {
-            "head": ["tool", "input", "size", "still matters", "verbatim", "decision"],
+            "head": [
+              "tool",
+              "input",
+              "size",
+              "still matters",
+              "verbatim",
+              "decision"
+            ],
             "piece": "table",
             "rows": [
               [
@@ -565,20 +593,10 @@
                   "tone": "neutral"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "bright"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "pinned",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "pinned",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -607,20 +625,10 @@
                   "tone": "neutral"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "bright"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "pinned",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "pinned",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -640,9 +648,8 @@
                   "children": [
                     {
                       "lit": 6,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -656,9 +663,8 @@
                   "children": [
                     {
                       "lit": 2,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -669,19 +675,10 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "□"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "keep",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "keep",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -701,9 +698,8 @@
                   "children": [
                     {
                       "lit": 7,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -717,9 +713,8 @@
                   "children": [
                     {
                       "lit": 2,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -730,20 +725,9 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "info"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "drop result",
-                      "tone": "info"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "drop result"
                 }
               ],
               [
@@ -772,20 +756,10 @@
                   "tone": "neutral"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "bright"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "pinned",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "pinned",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -805,9 +779,8 @@
                   "children": [
                     {
                       "lit": 9,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -821,9 +794,8 @@
                   "children": [
                     {
                       "lit": 9,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -834,19 +806,10 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "□"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "keep",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "keep",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -875,20 +838,10 @@
                   "tone": "neutral"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "bright"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "pinned",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "pinned",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -908,9 +861,8 @@
                   "children": [
                     {
                       "lit": 2,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -924,9 +876,8 @@
                   "children": [
                     {
                       "lit": 0,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -937,19 +888,10 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "□"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "keep",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "keep",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -969,9 +911,8 @@
                   "children": [
                     {
                       "lit": 6,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -985,9 +926,8 @@
                   "children": [
                     {
                       "lit": 0,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -998,19 +938,10 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "□"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "keep",
-                      "tone": "neutral"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "keep",
+                  "tone": "neutral"
                 }
               ],
               [
@@ -1030,9 +961,8 @@
                   "children": [
                     {
                       "lit": 5,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -1046,9 +976,8 @@
                   "children": [
                     {
                       "lit": 1,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -1059,20 +988,9 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "info"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "drop result",
-                      "tone": "info"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "drop result"
                 }
               ],
               [
@@ -1092,9 +1010,8 @@
                   "children": [
                     {
                       "lit": 6,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -1108,9 +1025,8 @@
                   "children": [
                     {
                       "lit": 1,
-                      "marked": [],
-                      "piece": "ticks",
-                      "tone": "info",
+                      "marks": [],
+                      "piece": "bars",
                       "total": 10
                     },
                     {
@@ -1121,33 +1037,27 @@
                   "piece": "row"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "heading",
-                      "text": "■",
-                      "tone": "info"
-                    },
-                    {
-                      "mono": true,
-                      "piece": "toned",
-                      "text": "drop result",
-                      "tone": "info"
-                    }
-                  ],
-                  "piece": "row"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "drop result"
                 }
               ]
             ],
-            "widths": [1.3, 5, 0.7, 2, 2, 1.5]
+            "widths": [
+              1.3,
+              5,
+              0.7,
+              2,
+              2,
+              1.5
+            ]
           }
         ],
         "piece": "stack"
       },
       "status": {
         "detail": null,
-        "piece": "status",
-        "text": "3 pruned · −53%",
-        "tone": "neutral"
+        "text": "3 pruned · −53%"
       }
     }
   }

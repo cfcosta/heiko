@@ -715,13 +715,23 @@ fn plugin_item(
             )]
             .into(),
         };
-        parts.push(ws.plugin_tree(
-            known,
-            &format!("inbox-{}", item.id),
-            &of.detail,
-            origin,
-            cx,
-        ));
+        // Each piece of the detail is a part of the column, as far
+        // from the next as the card of answers is from the last.
+        let pieces = match &of.detail {
+            heiko_ui_plugin::tree::Node::Stack { children } => {
+                children.iter().collect()
+            }
+            whole => vec![whole],
+        };
+        for (n, piece) in pieces.into_iter().enumerate() {
+            parts.push(ws.plugin_tree(
+                known,
+                &format!("inbox-{}-{n}", item.id),
+                piece,
+                origin.clone(),
+                cx,
+            ));
+        }
     }
     if of.prompt.is_empty() && of.actions.is_empty() {
         return parts;

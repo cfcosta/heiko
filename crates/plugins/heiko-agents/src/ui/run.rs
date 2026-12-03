@@ -5,7 +5,7 @@
 use heiko_ui_plugin::{
     ViewCx,
     points::{AtMessage, AtRun},
-    tree::{Kind, MarkState, Node, Tone},
+    tree::{Kind, Node, State, Tone},
 };
 use serde_json::Value;
 
@@ -16,13 +16,17 @@ use super::{
     SECRET_NAME_INPUT,
     SECRET_VALUE_INPUT,
     act_button,
+    allowance_bars,
     allowance_share,
-    allowance_ticks,
     button,
     events,
     gap,
+    num,
     page::ruled,
+    small,
     state_mark,
+    status,
+    told,
 };
 use crate::{Act, Agent, Status, event::Message};
 
@@ -36,8 +40,9 @@ pub(super) fn banner(
     Some(banner_tree(agent, view.compact))
 }
 
-/// The banner's tree: one line. On a phone the panel is in the run's
-/// sheet: what the agent left the person opens it from here.
+/// The banner's tree: one line, where it stands said by its icon. On a
+/// phone the panel is in the run's sheet: what the agent left the
+/// person opens it from here.
 pub fn banner_tree(agent: &Agent, compact: bool) -> Node {
     let paused = agent.status == Status::Paused;
     let name = agent.name.clone();
@@ -50,7 +55,6 @@ pub fn banner_tree(agent: &Agent, compact: bool) -> Node {
         Node::Mono {
             text: agent.name.clone(),
         },
-        Node::text(agent.status.label()),
         Node::Toned {
             text: line,
             tone: Tone::Neutral,
@@ -62,15 +66,15 @@ pub fn banner_tree(agent: &Agent, compact: bool) -> Node {
     if compact && waits > 0 {
         head.push(button(
             &format!("{waits} for you"),
-            Kind::Hot,
+            Kind::Primary,
             DETAILS,
             Value::Null,
         ));
     }
     head.push(if paused {
-        act_button("Resume", Kind::Secondary, &Act::Resume { agent: name })
+        act_button("Resume", Kind::Ghost, &Act::Resume { agent: name })
     } else {
-        act_button("Pause", Kind::Secondary, &Act::Pause { agent: name })
+        act_button("Pause", Kind::Ghost, &Act::Pause { agent: name })
     });
     Node::Row { children: head }
 }
@@ -96,44 +100,52 @@ pub fn panel_tree(
     agent: &Agent,
     draft: &dyn Fn(&str) -> Option<String>,
 ) -> Node {
-    // A section: its head, with a count when there is one, over its
-    // rows.
-    let section = |title: &str, count: usize, children: Vec<Node>| {
+    // A section: its head, with `meta` at its end, over its rows.
+    let headed = |title: &str, meta: Option<Node>, children: Vec<Node>| {
         let mut section = vec![Node::Header {
             title: title.to_owned(),
-            meta: (count > 0).then(|| count.to_string()),
+            meta: meta.into_iter().collect(),
             actions: vec![],
         }];
         section.extend(children);
         Node::Stack { children: section }
     };
+    // The same, with a count when there is one.
+    let section = |title: &str, count: usize, children: Vec<Node>| {
+        headed(title, (count > 0).then(|| num(count.to_string())), children)
+    };
     let mut panel = Vec::new();
     let left = super::notices::rows(agent, false, draft);
     if !left.is_empty() {
-        panel.push(section("For you", left.len(), ruled(left)));
+        // What waits on the person is counted hot.
+        let count = Node::Badge {
+            text: left.len().to_string(),
+            hot: true,
+        };
+        panel.push(headed("For you", Some(count), ruled(left)));
         panel.push(gap());
     }
     // Today: the share of the allowance at the head's end, over its
-    // strip.
+    // bars.
     let mut today = vec![
         Node::Header {
             title: "Today".into(),
-            meta: Some(format!(
+            meta: vec![num(format!(
                 "{} of today's allowance",
                 allowance_share(agent)
-            )),
+            ))],
             actions: vec![],
         },
-        allowance_ticks(agent),
+        allowance_bars(agent),
     ];
     if agent.status == Status::AtCap {
-        today.push(Node::row([act_button(
+        today.push(Node::row([small(act_button(
             super::ALLOW_MORE,
-            Kind::Hot,
+            Kind::Primary,
             &Act::AllowMore {
                 agent: agent.name.clone(),
             },
-        )]));
+        ))]));
     }
     panel.push(Node::Stack { children: today });
     let wakes = wakes(agent, PANEL_ROOM);
@@ -158,11 +170,7 @@ pub fn panel_tree(
         panel.push(section(
             "Commands",
             0,
-            vec![Node::Status {
-                text: problem.clone(),
-                detail: None,
-                tone: Tone::Warn,
-            }],
+            vec![told(State::Flagged, problem)],
         ));
     }
     if let Status::Broken { error } = &agent.status {
@@ -170,10 +178,10 @@ pub fn panel_tree(
         panel.push(section(
             "Broken",
             0,
-            vec![Node::Status {
+            vec![Node::Toned {
                 text: error.clone(),
-                detail: None,
                 tone: Tone::Bad,
+                mono: true,
             }],
         ));
     }
@@ -194,7 +202,7 @@ pub(super) const PAGE_ROOM: usize = 96;
 /// How many of those characters a row's "drop" takes.
 const DROP_ROOM: usize = 6;
 
-/// What kind of thing wakes it, in mono: red when it is `failing`.
+/// What kind of thing wakes it, in mono: bad when it is `failing`.
 fn kind(label: &str, failing: bool) -> Node {
     Node::Toned {
         text: label.into(),
@@ -205,10 +213,10 @@ fn kind(label: &str, failing: bool) -> Node {
 
 /// The kind at the head of a row of what wakes the agent: on one line,
 /// filled to [`KIND_WIDTH`] so every row's text starts in one column.
-fn wake_kind(label: &str, failing: bool) -> Node {
+fn wake_kind(label: &str) -> Node {
     Node::Pill {
         text: format!("{label:\u{a0}<width$}", width = KIND_WIDTH),
-        tone: if failing { Tone::Bad } else { Tone::Info },
+        mono: true,
     }
 }
 
@@ -255,19 +263,18 @@ pub(super) fn wakes(agent: &Agent, room: usize) -> Vec<Node> {
         .triggers
         .iter()
         .map(|trigger| {
-            // A stream says whether it is open; the rest, when they fire
-            // next or fired last.
+            // A stream says whether it is open, as an icon; the rest,
+            // when they fire next or fired last.
             let when = match (trigger.connection(), trigger.next, trigger.last)
             {
-                (Some(connection), ..) => Some(Node::Toned {
-                    text: connection.into(),
-                    tone: if trigger.live == Some(true) {
-                        Tone::Good
+                (Some(connection), ..) => Some(status(
+                    if trigger.live == Some(true) {
+                        State::Met
                     } else {
-                        Tone::Neutral
+                        State::Idle
                     },
-                    mono: true,
-                }),
+                    connection,
+                )),
                 (None, Some(next), _) => Some(Node::Due {
                     id: format!("trigger-{}-{}-next", agent.name, trigger.name),
                     at: next * 1000,
@@ -278,17 +285,20 @@ pub(super) fn wakes(agent: &Agent, room: usize) -> Vec<Node> {
                 }),
                 (None, None, None) => None,
             };
-            // A poll or a stream that failed says why, under it.
+            // A poll or a stream that failed has the stopped icon, and
+            // says why under it.
             let error = trigger.error.as_ref().map(|error| Node::Toned {
                 text: error.clone(),
                 tone: Tone::Bad,
                 mono: true,
             });
+            let failing =
+                error.as_ref().map(|_| status(State::Stopped, "failing"));
             wake(
-                wake_kind(trigger.kind_label(), trigger.error.is_some()),
+                wake_kind(trigger.kind_label()),
                 &trigger.label(),
                 room,
-                when.into_iter().collect(),
+                failing.into_iter().chain(when).collect(),
                 error.into_iter().collect(),
             )
         })
@@ -324,7 +334,7 @@ fn scheduled(agent: &Agent, room: usize) -> Vec<Node> {
                 mono: false,
             });
             wake(
-                wake_kind(if repeats { "repeats" } else { "once" }, false),
+                wake_kind(if repeats { "repeats" } else { "once" }),
                 &scheduled.name,
                 room.saturating_sub(DROP_ROOM),
                 vec![
@@ -335,14 +345,14 @@ fn scheduled(agent: &Agent, room: usize) -> Vec<Node> {
                         ),
                         at: scheduled.next * 1000,
                     },
-                    act_button(
-                        "drop",
-                        Kind::Danger,
+                    small(act_button(
+                        "Drop",
+                        Kind::Ghost,
                         &Act::Unschedule {
                             agent: agent.name.clone(),
                             name: scheduled.name.clone(),
                         },
-                    ),
+                    )),
                 ],
                 under.into_iter().collect(),
             )
@@ -350,8 +360,10 @@ fn scheduled(agent: &Agent, room: usize) -> Vec<Node> {
         .collect()
 }
 
-/// The secrets `agent` names, a ruled row each, and a way to save one:
-/// heiko's secret store holds the values, which never come back here.
+/// The secrets `agent` names, a ruled row each, with the icon of
+/// whether the store has it and a way to remove one it has, and a way
+/// to save one: heiko's secret store holds the values, which never come
+/// back here.
 pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
     let mut rows: Vec<Node> = ruled(
         agent
@@ -359,35 +371,26 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
             .iter()
             .map(|secret| {
                 let mut row = vec![
-                    Node::Mark {
-                        state: if secret.set {
-                            MarkState::Met
-                        } else {
-                            MarkState::Asks
-                        },
-                        count: None,
+                    if secret.set {
+                        status(State::Met, "set")
+                    } else {
+                        status(State::Ask, "missing")
                     },
                     Node::Mono {
                         text: secret.name.clone(),
                     },
-                    Node::Spacer,
                 ];
-                row.push(if secret.set {
-                    act_button(
-                        "remove",
-                        Kind::Danger,
+                if secret.set {
+                    row.push(Node::Spacer);
+                    row.push(small(act_button(
+                        "Remove",
+                        Kind::Ghost,
                         &Act::RemoveSecret {
                             agent: agent.name.clone(),
                             name: secret.name.clone(),
                         },
-                    )
-                } else {
-                    Node::Toned {
-                        text: "missing".into(),
-                        tone: Tone::Warn,
-                        mono: true,
-                    }
-                });
+                    )));
+                }
                 Node::Row { children: row }
             })
             .collect(),
@@ -419,27 +422,26 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
     rows
 }
 
-/// A version of its `src/agent.luau`: live, failed, or one before.
+/// A version of its `src/agent.luau`, which its icon says is live,
+/// failed and was never live, or one before.
 fn version_row(version: &crate::Version) -> Node {
     let passed = version.tests.iter().filter(|test| test.passed).count();
-    let (state, word) = if version.live {
-        (MarkState::Met, "live")
+    let state = if version.live {
+        status(State::Met, "live")
     } else if version.error.is_some() {
-        (MarkState::Failing, "never live")
+        status(State::Stopped, "never live")
     } else {
-        (MarkState::Idle, "")
+        status(State::Done, "one before")
     };
     let short: String = version.commit.chars().take(8).collect();
     let mut row = vec![Node::row([
-        Node::Mark { state, count: None },
+        state,
         Node::text(version.summary.clone()),
         Node::Toned {
             text: short,
             tone: Tone::Neutral,
             mono: true,
         },
-        Node::Spacer,
-        Node::Mono { text: word.into() },
     ])];
     if !version.tests.is_empty() {
         row.push(Node::Toned {

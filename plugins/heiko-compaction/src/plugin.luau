@@ -185,6 +185,6 @@ return heiko.plugin({
 		return rewritten
 	end,
 	view = function(model, env)
-		return { status = ui.status("watching the window", nil, "neutral") }
+		return { status = ui.status_line("watching the window") }
 	end,
 })

@@ -32,22 +32,21 @@ use heiko_ui_kit::{
 };
 use heiko_ui_tree::{
     Act,
+    BarLabel,
+    BarsLook,
     BoardCard,
     BoardColumn,
     ButtonSize,
     Draw,
     GapSize,
     GraphNode,
-    Ink,
     KeyValue,
     Kind,
-    MarkState,
     Node,
     Segment,
-    SquareLook,
+    State,
     StepState,
     Tab,
-    TickLabel,
     Tone,
 };
 use serde_json::json;
@@ -136,9 +135,7 @@ impl Harness {
             let x: f32 = el.bounds.origin.x.into();
             let w: f32 = el.bounds.size.width.into();
             let h: f32 = el.bounds.size.height.into();
-            // What follows a leading square is not a control: it may be
-            // room alone, and so of no height.
-            if el.kind != "row-rest" && (w <= 0. || h <= 0.) {
+            if w <= 0. || h <= 0. {
                 problems.push(format!(
                     "{}({:?}) zero size ({w:.1}x{h:.1})",
                     el.kind, el.id
@@ -171,20 +168,41 @@ fn draw_tone(tc: &TestCase) -> Tone {
     }
 }
 
-fn draw_ink(tc: &TestCase) -> Ink {
-    const INKS: [Ink; 10] = [
-        Ink::Neutral,
-        Ink::Good,
-        Ink::Warn,
-        Ink::Bad,
-        Ink::Info,
-        Ink::Teal,
-        Ink::Cyan,
-        Ink::Purple,
-        Ink::Yellow,
-        Ink::Bright,
-    ];
-    INKS[below(tc, INKS.len())]
+const STATES: [State; 10] = [
+    State::Working,
+    State::Done,
+    State::Met,
+    State::Stopped,
+    State::Ask,
+    State::Ready,
+    State::Flagged,
+    State::Held,
+    State::Goal,
+    State::Idle,
+];
+
+fn draw_state(tc: &TestCase) -> State {
+    STATES[below(tc, STATES.len())]
+}
+
+const KINDS: [Kind; 3] = [Kind::Primary, Kind::Plain, Kind::Ghost];
+const SIZES: [ButtonSize; 3] =
+    [ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large];
+
+/// A count, or none.
+fn draw_count(tc: &TestCase) -> Option<u32> {
+    tc.draw(gs::booleans())
+        .then(|| tc.draw(gs::integers::<u32>().max_value(120)))
+}
+
+/// Labels under a row of bars.
+fn draw_bar_labels(tc: &TestCase) -> Vec<BarLabel> {
+    (0..below(tc, 3))
+        .map(|n| BarLabel {
+            at: n as u32 * 7,
+            text: format!("0.{n}"),
+        })
+        .collect()
 }
 
 /// A number under `count`.
@@ -236,15 +254,14 @@ fn draw_cell(tc: &TestCase, counter: &mut usize) -> Node {
         },
         3 => Node::Heading {
             text: draw_label(tc),
-            tone: draw_ink(tc),
         },
         4 => Node::Badge {
             text: draw_label(tc),
-            tone: draw_tone(tc),
+            hot: tc.draw(gs::booleans()),
         },
         5 => Node::Pill {
             text: draw_label(tc),
-            tone: draw_tone(tc),
+            mono: tc.draw(gs::booleans()),
         },
         6 => Node::Toned {
             text: draw_label(tc),
@@ -255,98 +272,54 @@ fn draw_cell(tc: &TestCase, counter: &mut usize) -> Node {
             label: format!("btn-{id}"),
             action: format!("act-{id}"),
             args: json!({ "id": id }),
-            kind: [Kind::Primary, Kind::Secondary, Kind::Danger, Kind::Hot]
-                [below(tc, 4)],
-            icon: None,
-            size: [ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large]
-                [below(tc, 3)],
+            kind: KINDS[below(tc, 3)],
+            icon: tc
+                .draw(gs::booleans())
+                .then(|| ["plus", "no-such-icon"][below(tc, 2)].into()),
+            size: SIZES[below(tc, 3)],
             wide: tc.draw(gs::booleans()),
-            detail: tc.draw(gs::booleans()).then(|| draw_label(tc)),
         },
         8 => Node::Button {
             label: String::new(),
             action: format!("act-{id}"),
             args: json!({ "id": id }),
-            kind: Kind::Secondary,
+            kind: KINDS[below(tc, 3)],
             icon: Some(["plus", "search", "no-such-icon"][below(tc, 3)].into()),
-            size: ButtonSize::Small,
+            size: SIZES[below(tc, 3)],
             wide: false,
-            detail: None,
         },
         9 => Node::Link {
             label: draw_label(tc),
             to: link(),
         },
-        10 => Node::Ticks {
+        10 => Node::Bars {
             lit: tc.draw(gs::integers::<u32>().max_value(30)),
             total: tc.draw(gs::integers::<u32>().max_value(30)),
-            tone: draw_ink(tc),
-            marked: tc.draw(
+            look: [BarsLook::Calm, BarsLook::Hot][below(tc, 2)],
+            marks: tc.draw(
                 gs::vecs(gs::integers::<u32>().max_value(30)).max_size(3),
             ),
-            labels: (0..below(tc, 3))
-                .map(|n| TickLabel {
-                    at: n as u32 * 7,
-                    text: format!("0.{n}"),
-                })
-                .collect(),
+            labels: draw_bar_labels(tc),
         },
-        11 => Node::Pips {
-            tones: (0..below(tc, 6)).map(|_| draw_ink(tc)).collect(),
-        },
-        12 => Node::Mark {
-            state: [
-                MarkState::Working,
-                MarkState::Asks,
-                MarkState::Failing,
-                MarkState::Met,
-                MarkState::Limit,
-                MarkState::Cap,
-                MarkState::Idle,
-            ][below(tc, 7)],
-            count: tc
-                .draw(gs::booleans())
-                .then(|| tc.draw(gs::integers::<u32>().max_value(120))),
-        },
-        13 => Node::Stamp {
-            label: draw_label(tc),
-            tone: draw_ink(tc),
-        },
-        14 => Node::Square {
-            label: if tc.draw(gs::booleans()) {
-                draw_word(tc)
-            } else {
-                String::new()
-            },
-            style: [
-                SquareLook::Quiet,
-                SquareLook::Outlined,
-                SquareLook::Filled,
-            ][below(tc, 3)],
-            tone: draw_ink(tc),
-            action: tc.draw(gs::booleans()).then(|| format!("act-{id}")),
-            args: json!({ "id": id }),
-        },
-        15 => Node::Slip {
+        11 => Node::Num {
             text: draw_label(tc),
-            tone: draw_ink(tc),
-            dashed: tc.draw(gs::booleans()),
-            to: tc.draw(gs::booleans()).then(link),
+        },
+        12 | 13 => Node::Status {
+            state: draw_state(tc),
+            count: draw_count(tc),
+            label: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+        },
+        14 => Node::Tool {
+            name: draw_label(tc),
+        },
+        15 => Node::Say {
+            text: format!("{} and `{}`", draw_label(tc), id),
         },
         16 => Node::Figure {
             text: ["4", "14:00", "0.82"][below(tc, 3)].to_owned(),
         },
-        17 => Node::Kanji {
-            text: ["的", "R1", "is-3f2a"][below(tc, 3)].to_owned(),
-            tone: draw_ink(tc),
-        },
-        18 => Node::Icon {
+        _ => Node::Icon {
             name: ["memory", "plus", "no-such-icon"][below(tc, 3)].to_owned(),
-            tone: draw_tone(tc),
-        },
-        _ => Node::Status {
-            text: draw_label(tc),
-            detail: tc.draw(gs::booleans()).then(|| draw_word(tc)),
             tone: draw_tone(tc),
         },
     }
@@ -359,7 +332,6 @@ fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
         0 => Node::Title {
             text: draw_label(tc),
             subtitle: tc.draw(gs::booleans()).then(|| draw_label(tc)),
-            tone: draw_ink(tc),
         },
         1 => Node::Empty {
             text: draw_label(tc),
@@ -379,9 +351,19 @@ fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
                 draw_label(tc)
             ),
         },
-        4 => Node::Progress {
-            share: [-1., 0., 0.004, 0.5, 1., 7.][below(tc, 6)],
-            label: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+        4 => Node::Note {
+            title: draw_label(tc),
+            pill: tc.draw(gs::booleans()).then(|| draw_word(tc)),
+            links: tc.draw(gs::booleans()).then(|| "2 links".to_owned()),
+            age: tc.draw(gs::booleans()).then(|| "3 days ago".to_owned()),
+            text: if tc.draw(gs::booleans()) {
+                draw_label(tc)
+            } else {
+                String::new()
+            },
+            to: tc.draw(gs::booleans()).then(link),
+            action: tc.draw(gs::booleans()).then(|| format!("act-{id}")),
+            args: json!({ "id": id }),
         },
         5 => Node::Code {
             lang: tc.draw(gs::booleans()).then(|| "rust".to_owned()),
@@ -412,7 +394,6 @@ fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
         10 => Node::Qr {
             text: draw_label(tc),
             size: 120.,
-            offset: tc.draw(gs::booleans()),
         },
         11 => Node::Diff {
             text: format!(
@@ -465,7 +446,6 @@ fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
             args: json!({ "id": id }),
         },
         16 => Node::Step {
-            label: "a".to_owned(),
             tool: ["read", "exec_command", "memory_recall"][below(tc, 3)]
                 .to_owned(),
             kind: [
@@ -493,6 +473,12 @@ fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
         },
         17 => Node::Invalid {
             why: draw_label(tc),
+        },
+        19 => Node::Search {
+            id,
+            placeholder: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+            submit: tc.draw(gs::booleans()).then(|| "find".to_owned()),
+            focus: None,
         },
         // Pieces only the interface draws, which keeps none here.
         18 => match below(tc, 7) {
@@ -570,6 +556,41 @@ fn draw_table(tc: &TestCase, counter: &mut usize) -> Node {
     }
 }
 
+/// A row of a list of changes, with any id, title and trailing pieces.
+fn draw_change(tc: &TestCase, counter: &mut usize) -> Node {
+    let id = next(counter);
+    Node::Change {
+        id: tc.draw(gs::booleans()).then(|| draw_word(tc)),
+        title: draw_label(tc),
+        mono: tc.draw(gs::booleans()),
+        trailing: draw_cells(tc, 2, counter),
+        to: tc.draw(gs::booleans()).then(link),
+        action: tc.draw(gs::booleans()).then(|| format!("act-{id}")),
+        args: json!({ "id": id }),
+    }
+}
+
+/// A rule's row, with any thresholds, state and actions.
+fn draw_rule_row(tc: &TestCase, counter: &mut usize) -> Node {
+    Node::RuleRow {
+        name: ["R1", "R12", "is-3f2a"][below(tc, 3)].to_owned(),
+        text: draw_label(tc),
+        checks: if tc.draw(gs::booleans()) {
+            format!("checks {}", draw_label(tc))
+        } else {
+            String::new()
+        },
+        example: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+        total: tc.draw(gs::integers::<u32>().max_value(30)),
+        marks: tc
+            .draw(gs::vecs(gs::integers::<u32>().max_value(30)).max_size(3)),
+        labels: draw_bar_labels(tc),
+        state: draw_state(tc),
+        count: draw_count(tc),
+        actions: draw_cells(tc, 2, counter),
+    }
+}
+
 fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
     if depth == 0 {
         return draw_leaf(tc, counter);
@@ -590,8 +611,12 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
         2 => Node::Card {
             children: held(2, counter),
         },
-        3 => Node::Band {
-            children: held(2, counter),
+        // A list of changes, and a change with something else.
+        3 => Node::Card {
+            children: (0..below(tc, 4))
+                .map(|_| draw_change(tc, counter))
+                .chain(tc.draw(gs::booleans()).then(|| Node::Rule))
+                .collect(),
         },
         4 => Node::Section {
             id,
@@ -606,6 +631,8 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
             tabs: (0..below(tc, 4))
                 .map(|_| Tab {
                     label: draw_label(tc),
+                    badge: tc.draw(gs::booleans()).then(|| draw_word(tc)),
+                    hot: tc.draw(gs::booleans()),
                     children: held(1, counter),
                 })
                 .collect(),
@@ -613,7 +640,7 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
         6 => draw_board(tc, counter),
         7 => Node::Header {
             title: draw_label(tc),
-            meta: tc.draw(gs::booleans()).then(|| draw_label(tc)),
+            meta: draw_cells(tc, 2, counter),
             actions: draw_cells(tc, 2, counter),
         },
         8 => draw_table(tc, counter),
@@ -634,9 +661,7 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
             height: [None, Some(0.), Some(6.), Some(400.)][below(tc, 4)],
             children: held(3, counter),
         },
-        12 => Node::Rail {
-            children: held(3, counter),
-        },
+        12 => draw_rule_row(tc, counter),
         13 => Node::Keys {
             id,
             keys: vec!["enter".to_owned()],
@@ -650,6 +675,18 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
             children: held(2, counter),
             dismiss: tc.draw(gs::booleans()).then(|| "close".to_owned()),
         },
+        15 => Node::Server {
+            state: draw_state(tc),
+            name: draw_word(tc),
+            command: draw_label(tc),
+            actions: draw_cells(tc, 3, counter),
+            children: held(2, counter),
+        },
+        16 => Node::Setting {
+            label: draw_label(tc),
+            children: draw_cells(tc, 2, counter),
+        },
+        17 => draw_change(tc, counter),
         _ => draw_leaf(tc, counter),
     }
 }
@@ -683,11 +720,10 @@ fn click_fidelity_emits_exact_declared_action() {
                 label: format!("Action {i}"),
                 action: format!("do-{i}"),
                 args: json!({ "idx": i, "tag": format!("t{i}") }),
-                kind: Kind::Secondary,
+                kind: KINDS[i % 3],
                 icon: None,
-                size: ButtonSize::Medium,
+                size: SIZES[i % 3],
                 wide: false,
-                detail: None,
             })
             .collect();
         harness.show(Node::Stack { children: buttons }, width);
@@ -768,59 +804,6 @@ fn section_inside_row_fits_narrow_viewport() {
     harness.assert_layout_clean(360.);
 }
 
-#[test]
-fn square_in_row_keeps_long_text_beside_not_below() {
-    use heiko_ui_tree::SquareLook;
-
-    let mut harness = Harness::new(360.);
-    harness.show(
-        Node::Row {
-            children: vec![
-                Node::Square {
-                    label: String::new(),
-                    style: SquareLook::Quiet,
-                    tone: Ink::Info,
-                    action: None,
-                    args: serde_json::Value::Null,
-                },
-                Node::Toned {
-                    text: "Compare default auto, a matching committed plan, \
-                           and unitPlan = null on a pinned representative \
-                           workspace for cold first builds."
-                        .to_owned(),
-                    tone: Tone::Neutral,
-                    mono: false,
-                },
-            ],
-        },
-        360.,
-    );
-    harness.assert_layout_clean(360.);
-    let probed = harness.probed();
-    let sq = probed
-        .iter()
-        .find(|el| el.kind == "square")
-        .expect("square must be probed");
-    let text = probed
-        .iter()
-        .find(|el| el.kind == "row-rest")
-        .expect("row body beside square must be probed");
-    let sq_right: f32 =
-        f32::from(sq.bounds.origin.x) + f32::from(sq.bounds.size.width);
-    let sq_bottom: f32 =
-        f32::from(sq.bounds.origin.y) + f32::from(sq.bounds.size.height);
-    let text_x: f32 = text.bounds.origin.x.into();
-    let text_y: f32 = text.bounds.origin.y.into();
-    assert!(
-        text_x >= sq_right - 1.0,
-        "text must sit beside square (text_x={text_x:.1} < sq_right={sq_right:.1})"
-    );
-    assert!(
-        text_y < sq_bottom,
-        "text must not wrap below square (text_y={text_y:.1} >= sq_bottom={sq_bottom:.1})"
-    );
-}
-
 /// Law: a board of any shape (no columns, empty columns, cards of
 /// nothing, titles of any length) keeps the layout laws at any width,
 /// side by side or as tabs.
@@ -876,7 +859,7 @@ fn a_board_takes_nothing_empty_columns_and_endless_titles() {
                         },
                         Node::Pill {
                             text: endless.to_owned(),
-                            tone: Tone::Info,
+                            mono: true,
                         },
                         Node::Link {
                             label: endless.to_owned(),
@@ -923,9 +906,9 @@ fn a_table_with_ragged_rows_keeps_the_layout_laws() {
 /// its head and its widths, as columns and as a phone's wrapped rows.
 #[test]
 fn a_table_takes_no_head_an_empty_row_and_a_wide_one() {
-    let cell = |text: &str| Node::Stamp {
-        label: text.to_owned(),
-        tone: Ink::Info,
+    let cell = |text: &str| Node::Pill {
+        text: text.to_owned(),
+        mono: true,
     };
     let tables = [
         (Vec::new(), vec![Vec::new()], Vec::new()),
@@ -965,15 +948,15 @@ fn bars_drawn(harness: &mut Harness) -> Vec<usize> {
         .collect()
 }
 
-fn ticks(lit: u32, total: u32, marked: Vec<u32>, labels: Vec<u32>) -> Node {
-    Node::Ticks {
+fn bars(lit: u32, total: u32, marks: Vec<u32>, labels: Vec<u32>) -> Node {
+    Node::Bars {
         lit,
         total,
-        tone: Ink::Bad,
-        marked,
+        look: BarsLook::Hot,
+        marks,
         labels: labels
             .into_iter()
-            .map(|at| TickLabel {
+            .map(|at| BarLabel {
                 at,
                 text: format!("0.{at}"),
             })
@@ -981,11 +964,12 @@ fn ticks(lit: u32, total: u32, marked: Vec<u32>, labels: Vec<u32>) -> Node {
     }
 }
 
-/// Law: ticks with any lit, total, marks and labels draw without a
+/// Law: bars with any lit, total, marks and labels draw without a
 /// panic, inside their width, and never with more bars than the kit
-/// allows or than their total.
+/// allows or than their total. A rule's thresholds are held to the
+/// same.
 #[test]
-fn ticks_never_draw_more_bars_than_the_kit_allows() {
+fn bars_never_draw_more_bars_than_the_kit_allows() {
     use heiko_ui_kit::components::BARS;
 
     let mut harness = Harness::new(800.);
@@ -994,12 +978,31 @@ fn ticks_never_draw_more_bars_than_the_kit_allows() {
             .draw(gs::integers::<u16>().min_value(320).max_value(1440))
             as f32;
         let total = tc.draw(gs::integers::<u32>());
-        let node = ticks(
-            tc.draw(gs::integers::<u32>()),
-            total,
-            tc.draw(gs::vecs(gs::integers::<u32>()).max_size(8)),
-            tc.draw(gs::vecs(gs::integers::<u32>()).max_size(8)),
-        );
+        let lit = tc.draw(gs::integers::<u32>());
+        let marks = tc.draw(gs::vecs(gs::integers::<u32>()).max_size(8));
+        let labels = tc.draw(gs::vecs(gs::integers::<u32>()).max_size(8));
+        let node = if tc.draw(gs::booleans()) {
+            bars(lit, total, marks, labels)
+        } else {
+            Node::RuleRow {
+                name: "R1".to_owned(),
+                text: "ok".to_owned(),
+                checks: String::new(),
+                example: None,
+                total,
+                marks,
+                labels: labels
+                    .into_iter()
+                    .map(|at| BarLabel {
+                        at,
+                        text: format!("0.{at}"),
+                    })
+                    .collect(),
+                state: State::Met,
+                count: None,
+                actions: Vec::new(),
+            }
+        };
         harness.show(node, width);
         harness.assert_layout_clean(width);
         let drawn = bars_drawn(&mut harness);
@@ -1010,29 +1013,26 @@ fn ticks_never_draw_more_bars_than_the_kit_allows() {
     });
 }
 
-/// Pinned: ticks of nothing draw no bar; more lit than there are, marks
+/// Pinned: bars of nothing draw no bar; more lit than there are, marks
 /// and labels past the end, and the largest total draw the kit's most.
 #[test]
-fn ticks_of_nothing_overfull_and_huge() {
+fn bars_of_nothing_overfull_and_huge() {
     use heiko_ui_kit::components::BARS;
 
     let mut harness = Harness::new(800.);
-    for (node, bars) in [
-        (ticks(5, 0, vec![0, 7], vec![0]), None),
+    for (node, count) in [
+        (bars(5, 0, vec![0, 7], vec![0]), None),
+        (bars(9, 3, vec![2, 3, u32::MAX], vec![3, u32::MAX]), Some(3)),
         (
-            ticks(9, 3, vec![2, 3, u32::MAX], vec![3, u32::MAX]),
-            Some(3),
-        ),
-        (
-            ticks(u32::MAX, u32::MAX, vec![u32::MAX - 1], vec![0]),
+            bars(u32::MAX, u32::MAX, vec![u32::MAX - 1], vec![0]),
             Some(BARS),
         ),
-        (ticks(0, 21, Vec::new(), Vec::new()), Some(BARS)),
+        (bars(0, 21, Vec::new(), Vec::new()), Some(BARS)),
     ] {
         for width in [320., 1440.] {
             harness.show(node.clone(), width);
             harness.assert_layout_clean(width);
-            assert_eq!(bars_drawn(&mut harness), Vec::from_iter(bars));
+            assert_eq!(bars_drawn(&mut harness), Vec::from_iter(count));
         }
     }
 }
@@ -1047,7 +1047,9 @@ fn a_header_keeps_endless_small_print_inside_its_width() {
     harness.show(
         Node::Header {
             title: "ok".to_owned(),
-            meta: Some(ENDLESS.to_owned()),
+            meta: vec![Node::Num {
+                text: ENDLESS.to_owned(),
+            }],
             actions: Vec::new(),
         },
         320.,
@@ -1084,7 +1086,7 @@ fn an_endless_link_stays_inside_what_holds_it() {
             "a header",
             Node::Header {
                 title: "ok".to_owned(),
-                meta: None,
+                meta: vec![endless()],
                 actions: vec![endless(), endless()],
             },
         ),
@@ -1108,11 +1110,42 @@ fn an_endless_link_stays_inside_what_holds_it() {
             },
         ),
         (
-            "a card in a rail",
-            Node::Rail {
+            "a card in a stack",
+            Node::Stack {
                 children: vec![Node::Card {
                     children: vec![endless()],
                 }],
+            },
+        ),
+        (
+            "a change",
+            Node::Card {
+                children: vec![Node::Change {
+                    id: Some("R6".to_owned()),
+                    title: ENDLESS.to_owned(),
+                    mono: true,
+                    trailing: vec![endless()],
+                    to: None,
+                    action: None,
+                    args: serde_json::Value::Null,
+                }],
+            },
+        ),
+        (
+            "a server",
+            Node::Server {
+                state: State::Ask,
+                name: "db".to_owned(),
+                command: ENDLESS.to_owned(),
+                actions: vec![endless()],
+                children: vec![endless()],
+            },
+        ),
+        (
+            "a setting",
+            Node::Setting {
+                label: ENDLESS.to_owned(),
+                children: vec![endless()],
             },
         ),
         (
@@ -1139,16 +1172,22 @@ fn an_endless_link_stays_inside_what_holds_it() {
     assert!(problems.is_empty(), "runs out of: {problems:?}");
 }
 
-/// Pinned: a progress whose label is one endless word, beside other
-/// things in a row, keeps its bars inside a phone's width.
+/// Pinned: bars whose label is one endless word, beside other things
+/// in a row, keep inside a phone's width.
 #[test]
-fn a_progress_with_an_endless_label_keeps_its_bars_in_a_row() {
+fn bars_with_an_endless_label_stay_in_a_row() {
     let mut harness = Harness::new(320.);
     harness.show(
         Node::Row {
-            children: vec![Node::Progress {
-                share: 0.5,
-                label: Some(ENDLESS.to_owned()),
+            children: vec![Node::Bars {
+                lit: 10,
+                total: 20,
+                look: BarsLook::Calm,
+                marks: Vec::new(),
+                labels: vec![BarLabel {
+                    at: 0,
+                    text: ENDLESS.to_owned(),
+                }],
             }],
         },
         320.,
@@ -1156,20 +1195,18 @@ fn a_progress_with_an_endless_label_keeps_its_bars_in_a_row() {
     harness.assert_layout_clean(320.);
 }
 
-/// Pinned: a row that is a square and then room alone draws: what
-/// follows the square has no height, and is no control.
+/// Pinned: a row that is a status and then room alone draws, and the
+/// status is there to find by its name.
 #[test]
-fn a_square_before_room_alone_is_no_zero_size_control() {
+fn a_status_before_room_alone_is_drawn() {
     let mut harness = Harness::new(360.);
     harness.show(
         Node::Row {
             children: vec![
-                Node::Square {
-                    label: "1".to_owned(),
-                    style: SquareLook::Outlined,
-                    tone: Ink::Info,
-                    action: None,
-                    args: serde_json::Value::Null,
+                Node::Status {
+                    state: State::Flagged,
+                    count: Some(1),
+                    label: Some("1 flagged".to_owned()),
                 },
                 Node::Spacer,
             ],
@@ -1177,21 +1214,544 @@ fn a_square_before_room_alone_is_no_zero_size_control() {
         360.,
     );
     harness.assert_layout_clean(360.);
-    assert!(harness.probed().iter().any(|el| el.kind == "square"));
+    let found: Vec<String> = harness
+        .probed()
+        .into_iter()
+        .filter(|el| el.kind == "status")
+        .map(|el| el.text)
+        .collect();
+    assert_eq!(found, ["1 flagged"]);
 }
 
-/// A small section is a line of the feed, and the line is its control
-/// (ADR 0075): no word says "open" or "fold" on it, closed or open.
+/// How wide the status `count` of `state` is drawn, at `width`.
+fn status_width(
+    harness: &mut Harness,
+    state: State,
+    count: Option<u32>,
+    width: f32,
+) -> f32 {
+    harness.show(
+        Node::Status {
+            state,
+            count,
+            label: None,
+        },
+        width,
+    );
+    harness.assert_layout_clean(width);
+    let status = harness
+        .probed()
+        .into_iter()
+        .find(|el| el.kind == "status")
+        .expect("a status is drawn");
+    status.bounds.size.width.into()
+}
+
+/// A status shows its count beside its icon only when more than one
+/// thing is in its state: no count, a count of none and a count of one
+/// are the icon alone, as wide as it, at a phone's and a desktop's
+/// widths.
 #[test]
-fn a_small_section_says_neither_open_nor_fold() {
+fn a_status_counts_only_more_than_one() {
+    let mut harness = Harness::new(800.);
+    hegel::hegel(|tc| {
+        let width = WIDTHS[below(&tc, WIDTHS.len())];
+        let state = draw_state(&tc);
+        let count = tc.draw(gs::integers::<u32>().max_value(10_000));
+        let alone = status_width(&mut harness, state, None, width);
+        let counted = status_width(&mut harness, state, Some(count), width);
+        if count > 1 {
+            assert!(counted > alone, "{count} is not drawn: {counted}");
+        } else {
+            assert_eq!(counted, alone, "a count of {count} is drawn");
+        }
+    });
+}
+
+/// Pinned: the mark of one flagged call is the flag alone, never a
+/// `1` beside it.
+#[test]
+fn a_status_of_one_is_its_icon_alone() {
+    let mut harness = Harness::new(390.);
+    let alone = status_width(&mut harness, State::Flagged, None, 390.);
+    let one = status_width(&mut harness, State::Flagged, Some(1), 390.);
+    let two = status_width(&mut harness, State::Flagged, Some(2), 390.);
+    assert_eq!(one, alone);
+    assert!(two > alone);
+}
+
+/// The widths the project's screens are drawn at: a small phone, the
+/// boards' phone, a narrow window, the boards' desktop, a wide one.
+const WIDTHS: [f32; 5] = [320., 390., 720., 1000., 1440.];
+
+fn small_button(label: &str) -> Node {
+    Node::Button {
+        label: label.to_owned(),
+        action: label.to_lowercase(),
+        args: json!({}),
+        kind: Kind::Ghost,
+        icon: None,
+        size: ButtonSize::Small,
+        wide: false,
+    }
+}
+
+/// Pinned: the constitution's page as its board has it (a header with
+/// totals, tabs with counts, rules that are clear and that hold calls,
+/// settings), at a phone's and a desktop's widths.
+#[test]
+fn the_rules_page_keeps_the_layout_laws_on_a_phone_and_a_desktop() {
+    let total = |state, count: u32, label: &str| Node::Status {
+        state,
+        count: Some(count),
+        label: Some(label.to_owned()),
+    };
+    let rule = |name: &str, text: &str, state, count: Option<u32>| Node::RuleRow {
+        name: name.to_owned(),
+        text: text.to_owned(),
+        checks: "checks edit.newText, write.content".to_owned(),
+        example: count
+            .is_some()
+            .then(|| "let secs: u64 = header.to_str().unwrap();".to_owned()),
+        total: 20,
+        marks: vec![5, 15],
+        labels: vec![
+            BarLabel {
+                at: 3,
+                text: "0.30".to_owned(),
+            },
+            BarLabel {
+                at: 14,
+                text: "0.80".to_owned(),
+            },
+        ],
+        state,
+        count,
+        actions: vec![small_button("Edit"), small_button("Remove")],
+    };
+    let segments = |labels: &[&str], picked: usize| Node::Segments {
+        choices: labels
+            .iter()
+            .enumerate()
+            .map(|(n, label)| Segment {
+                label: (*label).to_owned(),
+                value: json!(n),
+            })
+            .collect(),
+        picked: json!(picked),
+        action: "set".to_owned(),
+        args: json!({}),
+    };
+    let page = Node::stack([
+        Node::Header {
+            title: "Constitution".to_owned(),
+            meta: vec![
+                Node::Num {
+                    text: "5 checked".to_owned(),
+                },
+                total(State::Stopped, 1, "1 blocked"),
+                total(State::Flagged, 1, "1 flagged"),
+                total(State::Held, 1, "1 held"),
+            ],
+            actions: vec![Node::Button {
+                label: "Add a rule".to_owned(),
+                action: "add".to_owned(),
+                args: json!({}),
+                kind: Kind::Plain,
+                icon: Some("plus".to_owned()),
+                size: ButtonSize::Medium,
+                wide: false,
+            }],
+        },
+        Node::Tabs {
+            id: "views".to_owned(),
+            tabs: vec![
+                Tab {
+                    label: "Rules".to_owned(),
+                    badge: Some("6".to_owned()),
+                    hot: false,
+                    children: vec![
+                        rule("R1", "Never delete outside target/.", State::Flagged, Some(1)),
+                        rule("R2", ENDLESS, State::Stopped, Some(120)),
+                        rule("R3", "Every sqlx query uses the checked macros.", State::Met, None),
+                    ],
+                },
+                Tab {
+                    label: "Review".to_owned(),
+                    badge: Some("1".to_owned()),
+                    hot: true,
+                    children: Vec::new(),
+                },
+            ],
+        },
+        Node::Header {
+            title: "Settings".to_owned(),
+            meta: Vec::new(),
+            actions: Vec::new(),
+        },
+        Node::Setting {
+            label: "When the decider can't answer".to_owned(),
+            children: vec![segments(&["Let through", "Refuse"], 0)],
+        },
+        Node::Setting {
+            label: "Answers sent back per run".to_owned(),
+            children: vec![segments(&["1", "2", "3"], 2)],
+        },
+    ]);
+    let mut harness = Harness::new(800.);
+    for width in WIDTHS {
+        harness.show(page.clone(), width);
+        harness.assert_layout_clean(width);
+        let rules = harness
+            .probed()
+            .into_iter()
+            .filter(|el| el.kind == "rule")
+            .count();
+        assert_eq!(rules, 3, "at {width}");
+    }
+}
+
+/// Pinned: memory's and the servers' pages as their boards have them
+/// (a search field beside tabs with counts, notes; servers with their
+/// tools, an entry and an error), at a phone's and a desktop's widths.
+#[test]
+fn notes_and_servers_keep_the_layout_laws_on_a_phone_and_a_desktop() {
+    let note = |title: &str, pill: Option<&str>, links: Option<&str>| {
+        Node::Note {
+            title: title.to_owned(),
+            pill: pill.map(str::to_owned),
+            links: links.map(str::to_owned),
+            age: Some("2 days ago".to_owned()),
+            text: "429 means we sent too much; 503 means they are overloaded."
+                .to_owned(),
+            to: Some(link()),
+            action: None,
+            args: serde_json::Value::Null,
+        }
+    };
+    let tools = |names: &[&str]| -> Vec<Node> {
+        names
+            .iter()
+            .map(|name| Node::Tool {
+                name: (*name).to_owned(),
+            })
+            .collect()
+    };
+    let page = Node::stack([
+        Node::Row {
+            children: vec![
+                Node::Search {
+                    id: "q".to_owned(),
+                    placeholder: Some("Search notes".to_owned()),
+                    submit: None,
+                    focus: None,
+                },
+                Node::Spacer,
+                Node::Badge {
+                    text: "8".to_owned(),
+                    hot: false,
+                },
+            ],
+        },
+        note("429 vs 503 in the Responses API", Some("fact"), Some("1 link")),
+        note(ENDLESS, Some("convention"), None),
+        note("Tests use the fake OpenAI server", None, None),
+        Node::Num {
+            text: "~/.config/heiko/mcp.json, ~/Code/heiko-agent/.heiko/mcp.json"
+                .to_owned(),
+        },
+        Node::Server {
+            state: State::Ask,
+            name: "db".to_owned(),
+            command: "./scripts/db-mcp --readonly".to_owned(),
+            actions: Vec::new(),
+            children: vec![
+                Node::Code {
+                    lang: Some("json".to_owned()),
+                    text: "{\n  \"command\": \"./scripts/db-mcp\"\n}".to_owned(),
+                    first_line: None,
+                },
+                Node::Row {
+                    children: vec![
+                        Node::text(
+                            "The project's .heiko/mcp.json starts it. It \
+                             asks again if the entry changes.",
+                        ),
+                        Node::Spacer,
+                        Node::Button {
+                            label: "Approve".to_owned(),
+                            action: "approve".to_owned(),
+                            args: json!({}),
+                            kind: Kind::Primary,
+                            icon: None,
+                            size: ButtonSize::Large,
+                            wide: false,
+                        },
+                    ],
+                },
+            ],
+        },
+        Node::Server {
+            state: State::Met,
+            name: "git".to_owned(),
+            command: "uvx mcp-server-git".to_owned(),
+            actions: ["Details", "Reconnect", "Edit", "Remove"]
+                .into_iter()
+                .map(small_button)
+                .collect(),
+            children: vec![Node::Row {
+                children: tools(&["git_status", "git_push", ENDLESS])
+                    .into_iter()
+                    .chain([
+                        Node::Spacer,
+                        Node::text("This project only"),
+                        Node::Segments {
+                            choices: vec![
+                                Segment {
+                                    label: "Off".to_owned(),
+                                    value: json!(false),
+                                },
+                                Segment {
+                                    label: "On".to_owned(),
+                                    value: json!(true),
+                                },
+                            ],
+                            picked: json!(true),
+                            action: "enable".to_owned(),
+                            args: json!({}),
+                        },
+                    ])
+                    .collect(),
+            }],
+        },
+        Node::Server {
+            state: State::Stopped,
+            name: "browser".to_owned(),
+            command: "npx @playwright/mcp".to_owned(),
+            actions: vec![small_button("Reconnect")],
+            children: vec![Node::Toned {
+                text: "the environment variable 'PLAYWRIGHT_BROWSERS' is not set"
+                    .to_owned(),
+                tone: Tone::Bad,
+                mono: true,
+            }],
+        },
+    ]);
+    let mut harness = Harness::new(800.);
+    for width in WIDTHS {
+        harness.show(page.clone(), width);
+        harness.assert_layout_clean(width);
+        let notes = harness
+            .probed()
+            .into_iter()
+            .filter(|el| el.kind == "note")
+            .count();
+        assert_eq!(notes, 3, "at {width}");
+    }
+}
+
+/// Pinned: an inbox item's detail as its boards have it (a card of one
+/// change, what was said, an entry in its well), at a phone's and a
+/// desktop's widths; and a click on a change carries out its action.
+#[test]
+fn a_detail_of_changes_and_prose_keeps_the_laws_and_takes_a_click() {
+    let detail = Node::stack([
+        Node::Card {
+            children: vec![
+                Node::Change {
+                    id: Some("R6".to_owned()),
+                    title: "The final answer names the tests that ran."
+                        .to_owned(),
+                    mono: false,
+                    trailing: Vec::new(),
+                    to: None,
+                    action: Some("open-rule".to_owned()),
+                    args: json!({ "rule": "R6" }),
+                },
+                Node::Change {
+                    id: None,
+                    title: "./scripts/db-mcp --readonly".to_owned(),
+                    mono: true,
+                    trailing: vec![Node::Status {
+                        state: State::Ask,
+                        count: None,
+                        label: None,
+                    }],
+                    to: Some(link()),
+                    action: None,
+                    args: serde_json::Value::Null,
+                },
+            ],
+        },
+        Node::Say {
+            text: "Make the HTTP client honor `retry-after` on 429s".to_owned(),
+        },
+        Node::Code {
+            lang: Some("json".to_owned()),
+            text: "{\n  \"args\": [\"--readonly\"]\n}".to_owned(),
+            first_line: None,
+        },
+    ]);
+    let mut harness = Harness::new(800.);
+    for width in WIDTHS {
+        harness.show(detail.clone(), width);
+        harness.assert_layout_clean(width);
+    }
+    let row = harness
+        .probed()
+        .into_iter()
+        .find(|el| el.kind == "change" && el.text.starts_with("The final"))
+        .expect("the change is drawn");
+    harness
+        .cx
+        .simulate_click(row.bounds.center(), Modifiers::none());
+    harness.cx.run_until_parked();
+    assert_eq!(
+        *harness.acted.borrow(),
+        [Act::Plugin {
+            action: "open-rule".to_owned(),
+            args: json!({ "rule": "R6" }),
+        }]
+    );
+}
+
+/// Pinned, found by `total_renderer_never_panics_and_never_overflows`: a
+/// change whose trailing pieces are wider than a phone gives them the
+/// row and no more, and a server's actions wrap inside its head.
+#[test]
+fn trailing_pieces_wider_than_a_phone_stay_in_the_row() {
+    let wide = || -> Vec<Node> {
+        ["Send it back", "Let it through", "Open the run", "Remove"]
+            .into_iter()
+            .map(small_button)
+            .chain([Node::Bars {
+                lit: 3,
+                total: 20,
+                look: BarsLook::Hot,
+                marks: vec![6],
+                labels: Vec::new(),
+            }])
+            .collect()
+    };
+    let mut harness = Harness::new(320.);
+    for node in [
+        Node::Change {
+            id: Some("P2".to_owned()),
+            title: "ok".to_owned(),
+            mono: false,
+            trailing: wide(),
+            to: None,
+            action: None,
+            args: serde_json::Value::Null,
+        },
+        Node::Server {
+            state: State::Met,
+            name: "git".to_owned(),
+            command: "uvx mcp-server-git".to_owned(),
+            actions: wide(),
+            children: Vec::new(),
+        },
+        Node::Setting {
+            label: "ok".to_owned(),
+            children: wide(),
+        },
+        Node::Header {
+            title: "ok".to_owned(),
+            meta: wide(),
+            actions: wide(),
+        },
+    ] {
+        for width in [320., 390.] {
+            harness.show(node.clone(), width);
+            harness.assert_layout_clean(width);
+        }
+    }
+}
+
+/// A button is as tall as its size says: 24 px in a row, 28 px in a bar
+/// or on a page (the primary one 30 px), 30 px on a card. No kind is
+/// smaller than its size: a plain one in a header is not a row's.
+#[test]
+fn a_button_is_as_tall_as_its_size_says() {
+    let button = |label: &str, kind, size| Node::Button {
+        label: label.to_owned(),
+        action: "go".to_owned(),
+        args: json!({}),
+        kind,
+        icon: None,
+        size,
+        wide: false,
+    };
+    let mut cases = Vec::new();
+    for (kind, name) in
+        [(Kind::Primary, "primary"), (Kind::Plain, "plain"), (Kind::Ghost, "ghost")]
+    {
+        for (size, tall) in [
+            (ButtonSize::Small, 24.),
+            (
+                ButtonSize::Medium,
+                if kind == Kind::Primary { 30. } else { 28. },
+            ),
+            (ButtonSize::Large, 30.),
+        ] {
+            cases.push((format!("{name}-{tall}"), kind, size, tall));
+        }
+    }
+    let mut harness = Harness::new(900.);
+    // On a page, and as a header's action.
+    for in_header in [false, true] {
+        let buttons: Vec<Node> = cases
+            .iter()
+            .map(|(label, kind, size, _)| button(label, *kind, *size))
+            .collect();
+        let node = if in_header {
+            Node::Header {
+                title: "Constitution".to_owned(),
+                meta: Vec::new(),
+                actions: buttons,
+            }
+        } else {
+            Node::Row { children: buttons }
+        };
+        harness.show(node, 900.);
+        harness.assert_layout_clean(900.);
+        for (label, _, _, tall) in &cases {
+            let drawn = harness
+                .cx
+                .debug_bounds(Box::leak(
+                    format!("button:{label}").into_boxed_str(),
+                ))
+                .unwrap_or_else(|| panic!("no button {label}"));
+            let height: f32 = drawn.size.height.into();
+            assert!(
+                (height - tall).abs() < 0.01,
+                "{label} (header: {in_header}) is {height} px tall"
+            );
+        }
+    }
+    // A large one on a phone is a finger tall.
+    harness.show(button("answer", Kind::Plain, ButtonSize::Large), 390.);
+    let drawn = harness
+        .cx
+        .debug_bounds("button:answer")
+        .expect("the button");
+    assert_eq!(f32::from(drawn.size.height), 44.);
+}
+
+/// A section's heading is its control (ADR 0075): no word says "open"
+/// or "fold" on it, small or not, closed or open.
+#[test]
+fn a_section_says_neither_open_nor_fold() {
     let mut harness = Harness::new(720.);
-    for open in [false, true] {
+    for (open, small) in
+        [(false, true), (true, true), (false, false), (true, false)]
+    {
         harness.show(
             Node::Section {
                 id: "s".to_owned(),
                 title: "Recalled 3 notes".to_owned(),
                 open,
-                small: true,
+                small,
                 lead: Vec::new(),
                 children: vec![Node::Text {
                     text: "a note".to_owned(),
@@ -1206,7 +1766,7 @@ fn a_small_section_says_neither_open_nor_fold() {
             .filter(|el| el.text == "open" || el.text == "fold")
             .map(|el| format!("{}({:?})", el.kind, el.text))
             .collect();
-        assert!(words.is_empty(), "open={open}: {words:?}");
+        assert!(words.is_empty(), "open={open} small={small}: {words:?}");
     }
 }
 
@@ -1227,7 +1787,7 @@ fn a_small_sections_lead_squeezes_no_piece_to_nothing() {
                 },
                 Node::Pill {
                     text: "ok".to_owned(),
-                    tone: Tone::Neutral,
+                    mono: false,
                 },
             ],
             children: Vec::new(),

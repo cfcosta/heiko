@@ -1,6 +1,8 @@
 {
   "state": {
-    "step_calls": ["call_todo_3"],
+    "step_calls": [
+      "call_todo_3"
+    ],
     "steps": [
       {
         "status": "done",
@@ -26,10 +28,10 @@
         {
           "children": [
             {
-              "label": "✓",
-              "piece": "square",
-              "style": "filled",
-              "tone": "good"
+              "count": null,
+              "label": null,
+              "piece": "status",
+              "state": "done"
             },
             {
               "mono": false,
@@ -43,10 +45,10 @@
         {
           "children": [
             {
-              "label": "2",
-              "piece": "square",
-              "style": "outlined",
-              "tone": "info"
+              "count": null,
+              "label": null,
+              "piece": "status",
+              "state": "working"
             },
             {
               "piece": "text",
@@ -58,10 +60,9 @@
         {
           "children": [
             {
-              "label": "3",
-              "piece": "square",
-              "style": "quiet",
-              "tone": "info"
+              "mono": true,
+              "piece": "pill",
+              "text": "3"
             },
             {
               "mono": false,
@@ -75,10 +76,9 @@
         {
           "children": [
             {
-              "label": "4",
-              "piece": "square",
-              "style": "quiet",
-              "tone": "info"
+              "mono": true,
+              "piece": "pill",
+              "text": "4"
             },
             {
               "mono": false,
@@ -93,14 +93,14 @@
       "id": "todo-band",
       "lead": [
         {
-          "piece": "pips",
-          "tones": ["good", "warn", "neutral", "neutral"]
+          "lit": 1,
+          "marks": [],
+          "piece": "bars",
+          "total": 4
         },
         {
-          "mono": true,
-          "piece": "toned",
-          "text": "2 of 4",
-          "tone": "warn"
+          "piece": "num",
+          "text": "2 of 4"
         },
         {
           "piece": "text",

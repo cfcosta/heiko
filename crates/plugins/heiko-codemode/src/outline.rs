@@ -3,10 +3,10 @@
 //! the result's details ([`crate::result::output_details`]), so a
 //! string the script gave stays text and any other value stays JSON.
 //! It is a view tree (ADR 0045): each item a line after its numbered
-//! square, whether it is open the plugin's UI state.
+//! number, whether it is open the plugin's UI state.
 
 use heiko_ui_data::assets::Icon;
-use heiko_ui_plugin::tree::{Ink, KeyValue, Node, SquareLook, Tone, open_key};
+use heiko_ui_plugin::tree::{ButtonSize, KeyValue, Kind, Node, Tone, open_key};
 use serde_json::{Map, Value, json};
 
 use crate::result::preview;
@@ -230,13 +230,12 @@ pub fn key(call_id: &str, index: usize) -> String {
     format!("codemode-output-{call_id}-{index}")
 }
 
-/// The action of an item's square: set the UI state `key` to `open`.
+/// The action of an item's number: set the UI state `key` to `open`.
 pub const OPEN: &str = "open";
 
-/// The outline of a call's `items`: each a line after its numbered
-/// square, a hairline between them. A click on the square opens the
-/// item to what it holds, on a band under its line; `open` says which
-/// are. An image, which holds nothing to read, does not open.
+/// The outline of a call's `items`: each a line after its number, a
+/// hairline between them. A click on the number opens the item to what
+/// it holds, in a card under its line; `open` says which are. An image, which holds nothing to read, does not open.
 pub fn outline(
     call_id: &str,
     items: &[Shown],
@@ -255,24 +254,27 @@ pub fn outline(
         let line = line(item);
         let opens = !matches!(item, Shown::Image { .. });
         let open = opens && open(index);
+        // Its number, a button that opens it, filled while it is open.
+        let number = (index + 1).to_string();
         let mut row = vec![
-            Node::Square {
-                label: (index + 1).to_string(),
-                style: if open {
-                    SquareLook::Filled
-                } else {
-                    SquareLook::Quiet
-                },
-                tone: if open { Ink::Info } else { Ink::Neutral },
-                action: opens.then(|| OPEN.to_owned()),
-                args: if opens {
-                    json!({
+            if opens {
+                Node::Button {
+                    label: number,
+                    action: OPEN.to_owned(),
+                    args: json!({
                         "key": open_key(&key(call_id, index)),
                         "open": !open,
-                    })
-                } else {
-                    Value::Null
-                },
+                    }),
+                    kind: if open { Kind::Primary } else { Kind::Ghost },
+                    icon: None,
+                    size: ButtonSize::Small,
+                    wide: false,
+                }
+            } else {
+                Node::Pill {
+                    text: number,
+                    mono: true,
+                }
             },
             Node::Mono { text: line.title },
         ];
@@ -285,7 +287,7 @@ pub fn outline(
         }
         rows.push(Node::row(row));
         if open {
-            rows.push(Node::Band {
+            rows.push(Node::Card {
                 children: opened(item),
             });
         }

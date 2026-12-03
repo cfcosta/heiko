@@ -610,8 +610,14 @@ pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
         issue: None,
         detail: Node::stack([
             Node::Card {
-                children: vec![Node::Mono {
-                    text: row.transport.clone(),
+                children: vec![Node::Change {
+                    id: None,
+                    title: row.transport.clone(),
+                    mono: true,
+                    trailing: vec![],
+                    to: None,
+                    action: None,
+                    args: Value::Null,
                 }],
             },
             Node::Code {

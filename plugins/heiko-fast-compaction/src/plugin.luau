@@ -347,28 +347,29 @@ local CARD = { drop_result = "result dropped", drop_call = "call dropped" }
 -- What each decision reads as in the ledger.
 local LABEL = { pinned = "pinned", keep = "keep", drop_result = "drop result", drop_call = "drop call" }
 
-local TONE = { pinned = "neutral", keep = "neutral", drop_result = "info", drop_call = "warn" }
-
 -- The ledger page's link.
 local function ledger_link()
 	return ui.link("ledger", "luau-plugins", { plugin = "heiko-luau-plugins", params = { entry = NAME } })
 end
 
--- How many ticks the window is drawn on, and a probability.
-local WINDOW_TICKS = 40
+-- How many bars the window is drawn on, and a probability.
+local WINDOW_TICKS = 20
 local ODDS_TICKS = 10
 
--- The context before and after a pass, each a row of ticks of the
+-- The context before and after a pass, each a row of bars of the
 -- window (the larger of the two without one), where pruning starts
 -- marked on it.
 local function before_after(one)
 	local window = one.window ~= nil and one.window ~= json.null and one.window or math.max(one.before, 1)
-	local function strip(tokens, tone)
-		return ui.ticks(math.clamp(math.floor(tokens / window * WINDOW_TICKS + 0.5), 0, WINDOW_TICKS), WINDOW_TICKS, tone, { math.floor(COMPACT_AT / 100 * WINDOW_TICKS) })
+	local function strip(tokens)
+		return ui.bars(math.clamp(math.floor(tokens / window * WINDOW_TICKS + 0.5), 0, WINDOW_TICKS), {
+			total = WINDOW_TICKS,
+			marks = { math.floor(COMPACT_AT / 100 * WINDOW_TICKS) },
+		})
 	end
 	return ui.table({}, {
-		{ ui.toned("Before", "neutral"), strip(one.before, "neutral"), ui.mono(heiko.count.tokens(one.before)) },
-		{ ui.toned("After", "neutral"), strip(one.after, "info"), ui.mono(heiko.count.tokens(one.after)) },
+		{ ui.toned("Before", "neutral"), strip(one.before), ui.mono(heiko.count.tokens(one.before)) },
+		{ ui.toned("After", "neutral"), strip(one.after), ui.mono(heiko.count.tokens(one.after)) },
 	}, { widths = { 1, 8, 1 } })
 end
 
@@ -377,18 +378,13 @@ local function counted(n, what)
 	return ui.stack({ ui.figure(tostring(n)), ui.toned(what, "neutral") })
 end
 
--- A decision in the ledger: a small square, filled for what is pinned
--- or dropped and hollow for what is kept, and its name.
+-- A decision in the ledger: what is dropped outlined, what is kept or
+-- pinned in quiet print.
 local function decision(of)
-	local square
-	if of == "pinned" then
-		square = ui.heading("■", "bright")
-	elseif of == "keep" then
-		square = ui.heading("□")
-	else
-		square = ui.heading("■", TONE[of])
+	if of == "drop_result" or of == "drop_call" then
+		return ui.pill(LABEL[of], true)
 	end
-	return ui.row({ square, ui.toned(LABEL[of], TONE[of], true) })
+	return ui.toned(LABEL[of], "neutral", true)
 end
 
 -- How many characters of a call's argument a ledger row shows: what
@@ -432,7 +428,7 @@ local function ledger_page(state_now)
 				return ui.toned("·", "neutral", true)
 			end
 			return ui.row({
-				ui.ticks(math.floor(p * ODDS_TICKS + 0.5), ODDS_TICKS, "info"),
+				ui.bars(math.floor(p * ODDS_TICKS + 0.5), { total = ODDS_TICKS }),
 				ui.mono(string.format("%.2f", p)),
 			})
 		end
@@ -567,7 +563,7 @@ return heiko.plugin({
 		end
 		local view = { calls = {}, notes = {} }
 		if line ~= nil then
-			view.status = ui.status(line, nil, "neutral")
+			view.status = ui.status_line(line)
 		end
 		-- Each pass where it rewrote the transcript.
 		for at, one in ipairs(passes) do
@@ -582,7 +578,7 @@ return heiko.plugin({
 		for _, entry in ipairs(state_now.ledger or {}) do
 			if CARD[entry.decision] ~= nil then
 				view.calls[entry.call_id] = {
-					badge = ui.stamp(CARD[entry.decision], "neutral"),
+					badge = ui.pill(CARD[entry.decision]),
 					dropped = entry.decision == "drop_result" and "result" or "call",
 				}
 			else

@@ -59,11 +59,11 @@ return heiko.plugin {
 			return {}
 		end
 		return {
-			status = ui.status("waiting to ship " .. s.change),
+			status = ui.status_line("waiting to ship " .. s.change),
 			inspector = ui.row({
 				ui.text("Ship " .. s.change .. "?"),
 				ui.button("Ship it", "approve"),
-				ui.button("Not yet", "refuse", nil, "secondary"),
+				ui.button("Not yet", "refuse", nil, "plain"),
 			}),
 		}
 	end,

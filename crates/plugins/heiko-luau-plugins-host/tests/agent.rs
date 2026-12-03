@@ -79,7 +79,7 @@ return heiko.plugin { uses = { tools = { "exec_command" } },
     model.turns = (model.turns or 0) + 1
   end,
   view = function(state, env)
-    return { status = ui.status("on", tostring(state.turns or 0) .. " turns") }
+    return { status = ui.status_line("on", tostring(state.turns or 0) .. " turns") }
   end,
 }
 "#;

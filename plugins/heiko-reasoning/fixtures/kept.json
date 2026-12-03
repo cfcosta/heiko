@@ -149,28 +149,32 @@
         "body": {
           "children": [
             {
-              "label": "none",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "none",
               "tone": "neutral"
             },
             {
-              "label": "low",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "low",
               "tone": "neutral"
             },
             {
-              "label": "medium",
-              "piece": "stamp",
-              "tone": "warn"
+              "mono": true,
+              "piece": "pill",
+              "text": "medium"
             },
             {
-              "label": "high",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "high",
               "tone": "neutral"
             },
             {
-              "label": "xhigh",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "xhigh",
               "tone": "neutral"
             }
           ],
@@ -195,28 +199,32 @@
         "body": {
           "children": [
             {
-              "label": "none",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "none",
               "tone": "neutral"
             },
             {
-              "label": "low",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "low",
               "tone": "neutral"
             },
             {
-              "label": "medium",
-              "piece": "stamp",
-              "tone": "warn"
+              "mono": true,
+              "piece": "pill",
+              "text": "medium"
             },
             {
-              "label": "high",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "high",
               "tone": "neutral"
             },
             {
-              "label": "xhigh",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "xhigh",
               "tone": "neutral"
             }
           ],
@@ -243,9 +251,10 @@
                   "text": "message"
                 },
                 {
+                  "count": null,
                   "label": "applied",
-                  "piece": "stamp",
-                  "tone": "good"
+                  "piece": "status",
+                  "state": "met"
                 }
               ],
               "piece": "row"
@@ -253,28 +262,32 @@
             {
               "children": [
                 {
-                  "label": "none",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "none",
                   "tone": "neutral"
                 },
                 {
-                  "label": "low",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "low",
                   "tone": "neutral"
                 },
                 {
-                  "label": "medium",
-                  "piece": "stamp",
-                  "tone": "warn"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "medium"
                 },
                 {
-                  "label": "high",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "high",
                   "tone": "neutral"
                 },
                 {
-                  "label": "xhigh",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "xhigh",
                   "tone": "neutral"
                 }
               ],
@@ -290,9 +303,10 @@
                 },
                 {
                   "lit": 18,
-                  "marked": [14],
-                  "piece": "ticks",
-                  "tone": "good",
+                  "marks": [
+                    14
+                  ],
+                  "piece": "bars",
                   "total": 20
                 },
                 {
@@ -303,7 +317,12 @@
               "piece": "row"
             },
             {
-              "head": ["Effort", "", "p", "Suits"],
+              "head": [
+                "Effort",
+                "",
+                "p",
+                "Suits"
+              ],
               "piece": "table",
               "rows": [
                 [
@@ -313,9 +332,8 @@
                   },
                   {
                     "lit": 0,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -334,9 +352,8 @@
                   },
                   {
                     "lit": 1,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -355,9 +372,8 @@
                   },
                   {
                     "lit": 18,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "warn",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -376,9 +392,8 @@
                   },
                   {
                     "lit": 1,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -397,9 +412,8 @@
                   },
                   {
                     "lit": 0,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -412,7 +426,12 @@
                   }
                 ]
               ],
-              "widths": [1, 2, 1, 5]
+              "widths": [
+                1,
+                2,
+                1,
+                5
+              ]
             }
           ],
           "piece": "stack"
@@ -433,9 +452,19 @@
                   "text": "message"
                 },
                 {
-                  "label": "held · 48k cached",
-                  "piece": "stamp",
-                  "tone": "warn"
+                  "children": [
+                    {
+                      "count": null,
+                      "label": "held",
+                      "piece": "status",
+                      "state": "held"
+                    },
+                    {
+                      "piece": "num",
+                      "text": "48k cached"
+                    }
+                  ],
+                  "piece": "row"
                 }
               ],
               "piece": "row"
@@ -443,28 +472,32 @@
             {
               "children": [
                 {
-                  "label": "none",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "none",
                   "tone": "neutral"
                 },
                 {
-                  "label": "low",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "low",
                   "tone": "neutral"
                 },
                 {
-                  "label": "medium",
-                  "piece": "stamp",
-                  "tone": "warn"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "medium"
                 },
                 {
-                  "label": "high",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "high",
                   "tone": "neutral"
                 },
                 {
-                  "label": "xhigh",
-                  "piece": "stamp",
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "xhigh",
                   "tone": "neutral"
                 }
               ],
@@ -480,9 +513,10 @@
                 },
                 {
                   "lit": 16,
-                  "marked": [14],
-                  "piece": "ticks",
-                  "tone": "good",
+                  "marks": [
+                    14
+                  ],
+                  "piece": "bars",
                   "total": 20
                 },
                 {
@@ -493,7 +527,12 @@
               "piece": "row"
             },
             {
-              "head": ["Effort", "", "p", "Suits"],
+              "head": [
+                "Effort",
+                "",
+                "p",
+                "Suits"
+              ],
               "piece": "table",
               "rows": [
                 [
@@ -503,9 +542,8 @@
                   },
                   {
                     "lit": 0,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -524,9 +562,8 @@
                   },
                   {
                     "lit": 1,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -545,9 +582,8 @@
                   },
                   {
                     "lit": 2,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -566,9 +602,8 @@
                   },
                   {
                     "lit": 16,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "warn",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -587,9 +622,8 @@
                   },
                   {
                     "lit": 1,
-                    "marked": [],
-                    "piece": "ticks",
-                    "tone": "neutral",
+                    "marks": [],
+                    "piece": "bars",
                     "total": 20
                   },
                   {
@@ -602,7 +636,12 @@
                   }
                 ]
               ],
-              "widths": [1, 2, 1, 5]
+              "widths": [
+                1,
+                2,
+                1,
+                5
+              ]
             }
           ],
           "piece": "stack"
@@ -630,9 +669,19 @@
               "text": "message"
             },
             {
-              "label": "held · 48k cached",
-              "piece": "stamp",
-              "tone": "warn"
+              "children": [
+                {
+                  "count": null,
+                  "label": "held",
+                  "piece": "status",
+                  "state": "held"
+                },
+                {
+                  "piece": "num",
+                  "text": "48k cached"
+                }
+              ],
+              "piece": "row"
             }
           ],
           "piece": "row"
@@ -640,28 +689,32 @@
         {
           "children": [
             {
-              "label": "none",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "none",
               "tone": "neutral"
             },
             {
-              "label": "low",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "low",
               "tone": "neutral"
             },
             {
-              "label": "medium",
-              "piece": "stamp",
-              "tone": "warn"
+              "mono": true,
+              "piece": "pill",
+              "text": "medium"
             },
             {
-              "label": "high",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "high",
               "tone": "neutral"
             },
             {
-              "label": "xhigh",
-              "piece": "stamp",
+              "mono": true,
+              "piece": "toned",
+              "text": "xhigh",
               "tone": "neutral"
             }
           ],
@@ -677,9 +730,10 @@
             },
             {
               "lit": 16,
-              "marked": [14],
-              "piece": "ticks",
-              "tone": "good",
+              "marks": [
+                14
+              ],
+              "piece": "bars",
               "total": 20
             },
             {
@@ -690,7 +744,12 @@
           "piece": "row"
         },
         {
-          "head": ["Effort", "", "p", "Suits"],
+          "head": [
+            "Effort",
+            "",
+            "p",
+            "Suits"
+          ],
           "piece": "table",
           "rows": [
             [
@@ -700,9 +759,8 @@
               },
               {
                 "lit": 0,
-                "marked": [],
-                "piece": "ticks",
-                "tone": "neutral",
+                "marks": [],
+                "piece": "bars",
                 "total": 20
               },
               {
@@ -721,9 +779,8 @@
               },
               {
                 "lit": 1,
-                "marked": [],
-                "piece": "ticks",
-                "tone": "neutral",
+                "marks": [],
+                "piece": "bars",
                 "total": 20
               },
               {
@@ -742,9 +799,8 @@
               },
               {
                 "lit": 2,
-                "marked": [],
-                "piece": "ticks",
-                "tone": "neutral",
+                "marks": [],
+                "piece": "bars",
                 "total": 20
               },
               {
@@ -763,9 +819,8 @@
               },
               {
                 "lit": 16,
-                "marked": [],
-                "piece": "ticks",
-                "tone": "warn",
+                "marks": [],
+                "piece": "bars",
                 "total": 20
               },
               {
@@ -784,9 +839,8 @@
               },
               {
                 "lit": 1,
-                "marked": [],
-                "piece": "ticks",
-                "tone": "neutral",
+                "marks": [],
+                "piece": "bars",
                 "total": 20
               },
               {
@@ -799,16 +853,19 @@
               }
             ]
           ],
-          "widths": [1, 2, 1, 5]
+          "widths": [
+            1,
+            2,
+            1,
+            5
+          ]
         }
       ],
       "piece": "stack"
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "kept medium",
-      "tone": "neutral"
+      "text": "kept medium"
     }
   }
 }

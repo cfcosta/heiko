@@ -471,7 +471,7 @@ impl UiPlugin for LuauPluginsUi {
                 {
                     return Some(Step {
                         body: Some(Body::Tree {
-                            node: allow_card(ask, at),
+                            node: Box::new(allow_card(ask, at)),
                             folds: false,
                             inset: false,
                         }),
@@ -532,10 +532,18 @@ impl UiPlugin for LuauPluginsUi {
                 let state: &State = view.state?;
                 let flag = state.plugins.iter().find_map(|(name, plugin)| {
                     let reason = plugin.flags.get(&at.call_id)?;
-                    Some(Node::Badge {
-                        text: format!("flagged by {name}: {reason}"),
-                        tone: Tone::Warn,
-                    })
+                    Some(Node::row([
+                        Node::Status {
+                            state: heiko_ui_plugin::tree::State::Flagged,
+                            count: None,
+                            label: Some(format!("flagged by {name}")),
+                        },
+                        Node::Toned {
+                            text: format!("{name}: {reason}"),
+                            tone: Tone::Neutral,
+                            mono: false,
+                        },
+                    ]))
                 });
                 let drawn = on_card(state, &at.call_id, "badge");
                 match (flag, drawn) {

@@ -1,40 +1,32 @@
 //! The `vcs_log` card, as a view tree (ADR 0045): the working copy, the
-//! stack and trunk, newest first, each change a square on the line that
-//! joins them, with its id, first line, states and bookmarks. A change's id picks it, and
-//! the one picked shows its whole description and ids; which is picked
-//! is the plugin's UI state, under [`super::pick_key`].
+//! stack and trunk, newest first, each change a row of the list, with
+//! its id, first line, states and bookmarks. A click on a change picks
+//! it, and the one picked shows its whole description and ids; which is
+//! picked is the plugin's UI state, under [`super::pick_key`].
 
-use heiko_ui_plugin::tree::{KeyValue, Kind, Node};
+use heiko_ui_plugin::tree::{KeyValue, Node, State};
 use serde_json::json;
 
 use super::{
     Card,
-    SET,
-    bookmarks,
     change_log::{Change, ChangeLog},
-    first_line,
-    flags,
-    node,
+    change_row,
     pick,
     quiet,
-    short_id,
+    status,
 };
 
-/// The log: every change, newest first, its square on the line that
-/// joins them, with the detail of the change picked on a band under its
-/// row.
+/// The log: every change, newest first, a row each, with the detail of
+/// the change picked in a card under its row.
 pub fn body(card: &Card, log: &ChangeLog, picked: Option<&str>) -> Node {
-    let rows: Vec<Node> = log
+    let mut column: Vec<Node> = log
         .changes()
-        .map(|change| pickable(card, change, picked))
+        .flat_map(|change| pickable(card, change, picked))
         .collect();
-    let mut column = Vec::new();
-    if rows.is_empty() {
+    if column.is_empty() {
         column.push(Node::Empty {
             text: "No changes yet.".into(),
         });
-    } else {
-        column.push(Node::Rail { children: rows });
     }
     if log.more {
         column.push(quiet("older changes are past the call's limit"));
@@ -42,41 +34,23 @@ pub fn body(card: &Card, log: &ChangeLog, picked: Option<&str>) -> Node {
     Node::stack(column)
 }
 
-/// One change on the line: its square, filled when it is `on`, `id`,
-/// its first line, its states and its bookmarks.
-fn change_row(change: &Change, on: bool, id: Node) -> Node {
-    let mut row = vec![node(on), id, Node::text(first_line(change))];
-    row.extend(flags(change));
-    row.push(Node::Spacer);
-    row.extend(bookmarks(change));
-    Node::row(row)
-}
-
-/// A change's row, its id a button that picks it or puts it back, and
-/// the change's detail on a band under it while it is the one picked.
-fn pickable(card: &Card, change: &Change, picked: Option<&str>) -> Node {
+/// A change's row, which a click picks or puts back, the working copy
+/// named `@` as jj names it, and the change's detail in a card under it
+/// while it is the one picked.
+fn pickable(card: &Card, change: &Change, picked: Option<&str>) -> Vec<Node> {
     let id = change.info.change_id.as_str();
-    let button = Node::Button {
-        label: change.short_id().to_owned(),
-        action: SET.into(),
-        args: json!({ "key": card.pick_key(), "value": pick(picked, id) }),
-        kind: Kind::Secondary,
-        icon: None,
-        size: Default::default(),
-        wide: false,
-        detail: None,
-    };
-    let row = change_row(change, change.info.working_copy, button);
+    let at = change.info.working_copy.then(|| Node::Pill {
+        text: "@".into(),
+        mono: true,
+    });
+    let set = json!({ "key": card.pick_key(), "value": pick(picked, id) });
+    let mut rows = vec![change_row(change, at, Some(set))];
     if picked == Some(id) {
-        Node::stack([
-            row,
-            Node::Band {
-                children: vec![detail(change)],
-            },
-        ])
-    } else {
-        row
+        rows.push(Node::Card {
+            children: vec![detail(change)],
+        });
     }
+    rows
 }
 
 /// The picked change: its whole description, ids and state.
@@ -106,14 +80,18 @@ pub fn detail(change: &Change) -> Node {
 }
 
 /// Changes as they sit on a stack, newest first, without picking: a
-/// landing's preview and its card in the parent's chat. The newest, the
-/// tip that lands, has the filled square, and the line joins them.
+/// landing's preview and its card in the parent's chat, as a list of
+/// changes. The newest, the tip that lands, has the icon of what is
+/// ready to land.
 pub fn stack(changes: &[Change]) -> Node {
-    Node::Rail {
+    Node::Card {
         children: changes
             .iter()
             .enumerate()
-            .map(|(n, change)| change_row(change, n == 0, short_id(change)))
+            .map(|(n, change)| {
+                let tip = (n == 0).then(|| status(State::Ready, "Lands"));
+                change_row(change, tip, None)
+            })
             .collect(),
     }
 }

@@ -1000,6 +1000,21 @@ fn find(node: &Value, label: &str) -> Option<(String, Value)> {
                 let args = piece.get("args").cloned().unwrap_or(Value::Null);
                 return Some((action.to_owned(), args));
             }
+            // A segment sends its piece's action, with the piece's
+            // arguments and its own value, as the interface does.
+            if let (Some(action), Some(choices)) = (
+                piece.get("action").and_then(Value::as_str),
+                piece.get("choices").and_then(Value::as_array),
+            ) && let Some(choice) = choices.iter().find(|choice| {
+                choice.get("label").and_then(Value::as_str) == Some(label)
+            }) {
+                let mut args = match piece.get("args") {
+                    Some(Value::Object(args)) => args.clone(),
+                    _ => serde_json::Map::new(),
+                };
+                args.insert("value".to_owned(), choice["value"].clone());
+                return Some((action.to_owned(), Value::Object(args)));
+            }
             piece.values().find_map(|child| find(child, label))
         }
         Value::Array(children) => {
@@ -1139,7 +1154,7 @@ fn the_editor_sends_what_it_may() {
     let servers = servers();
     let repo = Some("r");
     let mut window = Window_::default();
-    window.click(repo, &servers, "add a server");
+    window.click(repo, &servers, "Add a server");
     assert_eq!(window.held().editor, Some(page::Editor::default()));
     window.type_in(page::NAME_INPUT, "linear");
     window.type_in(page::ENTRY_INPUT, "{ \"command\": \"x\" }");
@@ -1157,7 +1172,7 @@ fn the_editor_sends_what_it_may() {
     window.click(repo, &servers, "Save");
     assert_eq!(window.held().editor, None);
     // Edit opens on the server's entry as it is.
-    window.click(repo, &servers, "edit");
+    window.click(repo, &servers, "Edit");
     let held = window.held();
     assert_eq!(held.editor.unwrap().editing.as_deref(), Some("git"));
     assert_eq!(
@@ -1167,24 +1182,24 @@ fn the_editor_sends_what_it_may() {
     window.type_in(page::ENTRY_INPUT, "{ \"command\": \"git-mcp\" }");
     window.click(repo, &servers, "Save");
     // Cancel closes the editor, and forgets a removal asked.
-    window.click(repo, &servers, "add a server");
-    window.click(repo, &servers, "remove");
+    window.click(repo, &servers, "Add a server");
+    window.click(repo, &servers, "Remove");
     assert_eq!(window.held().removing.as_deref(), Some("git"));
-    window.click(repo, &servers, "cancel");
+    window.click(repo, &servers, "Cancel");
     assert_eq!(window.held(), page::Held::default());
     // Removing asks twice.
-    window.click(repo, &servers, "remove");
+    window.click(repo, &servers, "Remove");
     assert_eq!(window.held().removing.as_deref(), Some("git"));
-    window.click(repo, &servers, "remove it");
+    window.click(repo, &servers, "Remove it");
     assert_eq!(window.held().removing, None);
     // The rest asks the host half as clicked.
     // The first server is on: its "off" segment is the one to click.
-    window.click(None, &servers, "off");
+    window.click(None, &servers, "Off");
     window.click(repo, &servers, "Approve");
-    window.click(repo, &servers, "reconnect");
+    window.click(repo, &servers, "Reconnect");
     let mut unstarted = servers.clone();
     unstarted.started = false;
-    window.click(repo, &unstarted, "connect now");
+    window.click(repo, &unstarted, "Connect now");
     assert_eq!(
         window.acts,
         [
@@ -1512,7 +1527,7 @@ fn the_page_and_the_sidebar_draw_the_servers() {
         assert_eq!((repo, shown.servers.len()), (None, 0));
     });
     let mut window = Window_::default();
-    window.click(None, &repos["r"], "add a server");
+    window.click(None, &repos["r"], "Add a server");
     window.click(None, &repos["r"], "Save");
     assert!(window.held().editor.unwrap().problem.is_some());
     let shown = draw_page_in(&repos, BTreeMap::new(), false, window.ui);
@@ -1586,7 +1601,7 @@ fn the_page_signs_in_and_out() {
     let at_project = BTreeMap::from([("project".to_owned(), "r".to_owned())]);
     for compact in [false, true] {
         let shown = draw_page(&repos, at_project.clone(), compact);
-        for label in ["Sign in", "sign out", "ada@example.com"] {
+        for label in ["Sign in", "Sign out", "ada@example.com"] {
             assert!(shown.contains(label), "{label} in {shown}");
         }
     }
@@ -1601,7 +1616,7 @@ fn the_page_signs_in_and_out() {
 
     let mut window = Window_::default();
     window.click(Some("r"), &repos["r"], "Sign in");
-    window.click(None, &repos["r"], "sign out");
+    window.click(None, &repos["r"], "Sign out");
     McpUi.reply(
         serde_json::to_value(Reply::SignIn {
             server: "db".into(),
@@ -2279,8 +2294,14 @@ fn a_server_that_asks_is_the_boards_item() {
         item.detail,
         tree::Node::stack([
             tree::Node::Card {
-                children: vec![tree::Node::Mono {
-                    text: "./scripts/db-mcp --readonly".into()
+                children: vec![tree::Node::Change {
+                    id: None,
+                    title: "./scripts/db-mcp --readonly".into(),
+                    mono: true,
+                    trailing: vec![],
+                    to: None,
+                    action: None,
+                    args: Value::Null,
                 }],
             },
             tree::Node::Code {
@@ -2339,7 +2360,7 @@ fn a_server_that_asks_is_the_boards_item() {
         });
         assert!(items.is_empty(), "{items:?}");
     }
-    // Left for later: no item, and the page says so beside Approve.
+    // Left for later: no item, and the page still has it beside Approve.
     let later = Servers {
         pending: vec![heiko_mcp::ui::PendingRow { later: true, ..demo }],
         ..Servers::default()
@@ -2349,7 +2370,8 @@ fn a_server_that_asks_is_the_boards_item() {
     let at_project = BTreeMap::from([("project".to_owned(), "p".to_owned())]);
     for compact in [false, true] {
         let shown = draw_page(&repos, at_project.clone(), compact);
-        assert!(shown.contains("left for later"), "{shown}");
+        // It still asks on the page, as the board draws it.
+        assert!(shown.lines().any(|line| line == "ask"), "{shown}");
         assert!(shown.contains("Approve"), "{shown}");
     }
 }

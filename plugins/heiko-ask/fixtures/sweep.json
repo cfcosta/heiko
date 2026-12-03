@@ -23,12 +23,22 @@
         },
         "call": "call_sweep",
         "draft": {
-          "cursor": [0],
+          "cursor": [
+            0
+          ],
           "note_open": false,
-          "notes": [""],
-          "other": [""],
-          "other_on": [false],
-          "picked": [[]],
+          "notes": [
+            ""
+          ],
+          "other": [
+            ""
+          ],
+          "other_on": [
+            false
+          ],
+          "picked": [
+            []
+          ],
           "tab": 0
         },
         "focus": {
@@ -69,23 +79,16 @@
                   }
                 ]
               ],
-              "widths": [1, 4]
+              "widths": [
+                1,
+                4
+              ]
             },
             {
-              "children": [
-                {
-                  "count": null,
-                  "piece": "mark",
-                  "state": "asks"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "waiting for you",
-                  "tone": "warn"
-                }
-              ],
-              "piece": "row"
+              "count": null,
+              "label": "waiting for you",
+              "piece": "status",
+              "state": "ask"
             }
           ],
           "piece": "stack"
@@ -106,7 +109,12 @@
                   "tone": "neutral"
                 }
               ],
-              "meta": "1 of 1",
+              "meta": [
+                {
+                  "piece": "num",
+                  "text": "1 of 1"
+                }
+              ],
               "piece": "header",
               "title": "heiko asks"
             },
@@ -127,9 +135,10 @@
                   "args": {
                     "to": 1
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "submit",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
               "piece": "row"
@@ -142,16 +151,26 @@
                   "text": "Delete the 3 workspaces with no run, or keep them?"
                 },
                 {
-                  "action": "choose",
-                  "args": {
-                    "row": 0
-                  },
-                  "detail": "No run uses them.",
-                  "kind": "primary",
-                  "label": "› 1  Delete them",
-                  "piece": "button",
-                  "size": "large",
-                  "wide": true
+                  "children": [
+                    {
+                      "action": "choose",
+                      "args": {
+                        "row": 0
+                      },
+                      "kind": "primary",
+                      "label": "› 1  Delete them",
+                      "piece": "button",
+                      "size": "large",
+                      "wide": true
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "No run uses them.",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "stack"
                 },
                 {
                   "head": [],
@@ -163,10 +182,10 @@
                         "args": {
                           "row": 1
                         },
+                        "kind": "ghost",
                         "label": "2",
-                        "piece": "square",
-                        "style": "quiet",
-                        "tone": "neutral"
+                        "piece": "button",
+                        "size": "small"
                       },
                       {
                         "piece": "text",
@@ -174,7 +193,10 @@
                       }
                     ]
                   ],
-                  "widths": [1, 22]
+                  "widths": [
+                    1,
+                    22
+                  ]
                 },
                 {
                   "head": [],
@@ -182,10 +204,9 @@
                   "rows": [
                     [
                       {
-                        "label": "3",
-                        "piece": "square",
-                        "style": "quiet",
-                        "tone": "neutral"
+                        "mono": true,
+                        "piece": "pill",
+                        "text": "3"
                       },
                       {
                         "children": [
@@ -202,7 +223,10 @@
                       }
                     ]
                   ],
-                  "widths": [1, 22]
+                  "widths": [
+                    1,
+                    22
+                  ]
                 }
               ],
               "piece": "stack"
@@ -212,21 +236,21 @@
                 {
                   "action": "note-open",
                   "args": {},
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "add a note",
                   "piece": "button"
                 },
                 {
                   "action": "decline",
                   "args": {},
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "decline",
                   "piece": "button"
                 },
                 {
                   "action": "heiko.cancel",
                   "args": {},
-                  "kind": "danger",
+                  "kind": "plain",
                   "label": "cancel run",
                   "piece": "button"
                 },
@@ -238,8 +262,7 @@
                   "args": {},
                   "kind": "primary",
                   "label": "Next",
-                  "piece": "button",
-                  "size": "medium"
+                  "piece": "button"
                 }
               ],
               "piece": "row"
@@ -270,13 +293,13 @@
         "escape"
       ],
       "piece": "keys",
-      "through": ["escape"]
+      "through": [
+        "escape"
+      ]
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "1 question waiting",
-      "tone": "warn"
+      "text": "1 question waiting"
     }
   }
 }

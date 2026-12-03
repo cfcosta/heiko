@@ -116,8 +116,8 @@ pub(super) fn own_step(value: &Value, plugin: &str) -> Step {
     let mut step: Step =
         serde_json::from_value(value.clone()).unwrap_or_default();
     if let Some(Body::Tree { node, .. }) = &mut step.body {
-        *node =
-            embed(&serde_json::to_value(&*node).unwrap_or_default(), plugin);
+        **node =
+            embed(&serde_json::to_value(&**node).unwrap_or_default(), plugin);
     }
     step.action = step.action.take().map(|action| {
         embed(&serde_json::to_value(action).unwrap_or_default(), plugin)

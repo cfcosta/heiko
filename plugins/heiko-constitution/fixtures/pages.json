@@ -4,44 +4,68 @@
       {
         "actions": [
           {
-            "mono": true,
-            "piece": "toned",
-            "text": "1 run",
-            "tone": "neutral"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "5 checked",
-            "tone": "neutral"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "1 blocked",
-            "tone": "bad"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "1 flagged",
-            "tone": "warn"
-          },
-          {
-            "mono": true,
-            "piece": "toned",
-            "text": "1 held",
-            "tone": "info"
-          },
-          {
             "action": "open",
             "args": {},
-            "kind": "secondary",
+            "kind": "plain",
             "label": "add a rule",
             "piece": "button"
           }
         ],
-        "meta": null,
+        "meta": [
+          {
+            "piece": "num",
+            "text": "1 run"
+          },
+          {
+            "piece": "num",
+            "text": "5 checked"
+          },
+          {
+            "children": [
+              {
+                "count": null,
+                "label": null,
+                "piece": "status",
+                "state": "stopped"
+              },
+              {
+                "piece": "num",
+                "text": "1 blocked"
+              }
+            ],
+            "piece": "row"
+          },
+          {
+            "children": [
+              {
+                "count": null,
+                "label": null,
+                "piece": "status",
+                "state": "flagged"
+              },
+              {
+                "piece": "num",
+                "text": "1 flagged"
+              }
+            ],
+            "piece": "row"
+          },
+          {
+            "children": [
+              {
+                "count": null,
+                "label": null,
+                "piece": "status",
+                "state": "held"
+              },
+              {
+                "piece": "num",
+                "text": "1 held"
+              }
+            ],
+            "piece": "row"
+          }
+        ],
         "piece": "header",
         "title": "Constitution"
       },
@@ -52,626 +76,296 @@
           {
             "children": [
               {
-                "head": [],
-                "piece": "table",
-                "rows": [
-                  [
-                    {
-                      "label": "R1",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "piece": "rich",
-                          "text": "**Never delete outside target/ or rewrite published history.**"
+                "children": [
+                  {
+                    "actions": [
+                      {
+                        "action": "open",
+                        "args": {
+                          "rule": "R1"
                         },
-                        {
-                          "children": [
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "checks",
-                              "tone": "neutral"
-                            },
-                            {
-                              "piece": "mono",
-                              "text": "exec_command.cmd"
-                            },
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "last",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "rm -rf target/debug/incremental",
-                              "tone": "bad"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "mono": true,
-                          "piece": "toned",
-                          "text": "review 0.30 · block 0.60",
-                          "tone": "neutral"
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      },
+                      {
+                        "action": "remove",
+                        "args": {
+                          "id": "R1"
                         },
-                        {
-                          "labels": [
-                            {
-                              "at": 6,
-                              "text": "review"
-                            },
-                            {
-                              "at": 12,
-                              "text": "block"
-                            }
-                          ],
-                          "lit": 0,
-                          "marked": [6, 12],
-                          "piece": "ticks",
-                          "tone": "neutral",
-                          "total": 20
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "label": "1 flagged",
-                      "piece": "stamp",
-                      "tone": "warn"
-                    },
-                    {
-                      "children": [
-                        {
-                          "action": "open",
-                          "args": {
-                            "rule": "R1"
-                          },
-                          "kind": "secondary",
-                          "label": "edit",
-                          "piece": "button"
+                        "kind": "ghost",
+                        "label": "Remove",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "checks": "checks exec_command.cmd",
+                    "count": 1,
+                    "example": "rm -rf target/debug/incremental",
+                    "labels": [
+                      {
+                        "at": 6,
+                        "text": "0.30"
+                      },
+                      {
+                        "at": 12,
+                        "text": "0.60"
+                      }
+                    ],
+                    "marks": [
+                      6,
+                      12
+                    ],
+                    "name": "R1",
+                    "piece": "rule_row",
+                    "state": "flagged",
+                    "text": "Never delete outside target/ or rewrite published history.",
+                    "total": 20
+                  },
+                  {
+                    "actions": [
+                      {
+                        "action": "open",
+                        "args": {
+                          "rule": "R2"
                         },
-                        {
-                          "action": "remove",
-                          "args": {
-                            "id": "R1"
-                          },
-                          "kind": "danger",
-                          "label": "remove",
-                          "piece": "button"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  [
-                    {
-                      "label": "R2",
-                      "piece": "square",
-                      "style": "outlined",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "piece": "rich",
-                          "text": "**Library code returns errors. No unwrap or expect outside tests.**"
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      },
+                      {
+                        "action": "remove",
+                        "args": {
+                          "id": "R2"
                         },
-                        {
-                          "children": [
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "checks",
-                              "tone": "neutral"
-                            },
-                            {
-                              "piece": "mono",
-                              "text": "edit.newText, write.content"
-                            },
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "last",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "let secs: u64 = header.to_str().unwrap().parse().unwrap();",
-                              "tone": "bad"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "mono": true,
-                          "piece": "toned",
-                          "text": "review 0.30 · block 0.80",
-                          "tone": "neutral"
+                        "kind": "ghost",
+                        "label": "Remove",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "checks": "checks edit.newText, write.content",
+                    "count": 1,
+                    "example": "let secs: u64 = header.to_str().unwrap().parse().unwrap();",
+                    "labels": [
+                      {
+                        "at": 6,
+                        "text": "0.30"
+                      },
+                      {
+                        "at": 16,
+                        "text": "0.80"
+                      }
+                    ],
+                    "marks": [
+                      6,
+                      16
+                    ],
+                    "name": "R2",
+                    "piece": "rule_row",
+                    "state": "stopped",
+                    "text": "Library code returns errors. No unwrap or expect outside tests.",
+                    "total": 20
+                  },
+                  {
+                    "actions": [
+                      {
+                        "action": "open",
+                        "args": {
+                          "rule": "R3"
                         },
-                        {
-                          "labels": [
-                            {
-                              "at": 6,
-                              "text": "review"
-                            },
-                            {
-                              "at": 16,
-                              "text": "block"
-                            }
-                          ],
-                          "lit": 0,
-                          "marked": [6, 16],
-                          "piece": "ticks",
-                          "tone": "neutral",
-                          "total": 20
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "label": "1 blocked",
-                      "piece": "stamp",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "action": "open",
-                          "args": {
-                            "rule": "R2"
-                          },
-                          "kind": "secondary",
-                          "label": "edit",
-                          "piece": "button"
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      },
+                      {
+                        "action": "remove",
+                        "args": {
+                          "id": "R3"
                         },
-                        {
-                          "action": "remove",
-                          "args": {
-                            "id": "R2"
-                          },
-                          "kind": "danger",
-                          "label": "remove",
-                          "piece": "button"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  [
-                    {
-                      "label": "R3",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "piece": "rich",
-                          "text": "**Every sqlx query uses the checked macros.**"
+                        "kind": "ghost",
+                        "label": "Remove",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "checks": "checks edit.newText, write.content",
+                    "count": null,
+                    "example": null,
+                    "labels": [
+                      {
+                        "at": 8,
+                        "text": "0.40"
+                      },
+                      {
+                        "at": 17,
+                        "text": "0.85"
+                      }
+                    ],
+                    "marks": [
+                      8,
+                      17
+                    ],
+                    "name": "R3",
+                    "piece": "rule_row",
+                    "state": "met",
+                    "text": "Every sqlx query uses the checked macros.",
+                    "total": 20
+                  },
+                  {
+                    "actions": [
+                      {
+                        "action": "open",
+                        "args": {
+                          "rule": "R4"
                         },
-                        {
-                          "children": [
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "checks",
-                              "tone": "neutral"
-                            },
-                            {
-                              "piece": "mono",
-                              "text": "edit.newText, write.content"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "mono": true,
-                          "piece": "toned",
-                          "text": "review 0.40 · block 0.85",
-                          "tone": "neutral"
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      },
+                      {
+                        "action": "remove",
+                        "args": {
+                          "id": "R4"
                         },
-                        {
-                          "labels": [
-                            {
-                              "at": 8,
-                              "text": "review"
-                            },
-                            {
-                              "at": 17,
-                              "text": "block"
-                            }
-                          ],
-                          "lit": 0,
-                          "marked": [8, 17],
-                          "piece": "ticks",
-                          "tone": "neutral",
-                          "total": 20
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "count": null,
-                          "piece": "mark",
-                          "state": "met"
+                        "kind": "ghost",
+                        "label": "Remove",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "checks": "checks edit.newText",
+                    "count": null,
+                    "example": null,
+                    "labels": [
+                      {
+                        "at": 10,
+                        "text": "0.50"
+                      },
+                      {
+                        "at": 18,
+                        "text": "0.90"
+                      }
+                    ],
+                    "marks": [
+                      10,
+                      18
+                    ],
+                    "name": "R4",
+                    "piece": "rule_row",
+                    "state": "met",
+                    "text": "Comments explain why, not what the code does.",
+                    "total": 20
+                  },
+                  {
+                    "actions": [
+                      {
+                        "action": "open",
+                        "args": {
+                          "rule": "R5"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "clear",
-                          "tone": "good"
-                        }
-                      ],
-                      "piece": "row"
-                    },
-                    {
-                      "children": [
-                        {
-                          "action": "open",
-                          "args": {
-                            "rule": "R3"
-                          },
-                          "kind": "secondary",
-                          "label": "edit",
-                          "piece": "button"
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      },
+                      {
+                        "action": "remove",
+                        "args": {
+                          "id": "R5"
                         },
-                        {
-                          "action": "remove",
-                          "args": {
-                            "id": "R3"
-                          },
-                          "kind": "danger",
-                          "label": "remove",
-                          "piece": "button"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  [
-                    {
-                      "label": "R4",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "piece": "rich",
-                          "text": "**Comments explain why, not what the code does.**"
+                        "kind": "ghost",
+                        "label": "Remove",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "checks": "checks write.content",
+                    "count": null,
+                    "example": null,
+                    "labels": [
+                      {
+                        "at": 7,
+                        "text": "0.35"
+                      },
+                      {
+                        "at": 16,
+                        "text": "0.80"
+                      }
+                    ],
+                    "marks": [
+                      7,
+                      16
+                    ],
+                    "name": "R5",
+                    "piece": "rule_row",
+                    "state": "met",
+                    "text": "No network calls from tests except the fake server.",
+                    "total": 20
+                  },
+                  {
+                    "actions": [
+                      {
+                        "action": "open",
+                        "args": {
+                          "rule": "R6"
                         },
-                        {
-                          "children": [
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "checks",
-                              "tone": "neutral"
-                            },
-                            {
-                              "piece": "mono",
-                              "text": "edit.newText"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "mono": true,
-                          "piece": "toned",
-                          "text": "review 0.50 · block 0.90",
-                          "tone": "neutral"
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      },
+                      {
+                        "action": "remove",
+                        "args": {
+                          "id": "R6"
                         },
-                        {
-                          "labels": [
-                            {
-                              "at": 10,
-                              "text": "review"
-                            },
-                            {
-                              "at": 18,
-                              "text": "block"
-                            }
-                          ],
-                          "lit": 0,
-                          "marked": [10, 18],
-                          "piece": "ticks",
-                          "tone": "neutral",
-                          "total": 20
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "count": null,
-                          "piece": "mark",
-                          "state": "met"
-                        },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "clear",
-                          "tone": "good"
-                        }
-                      ],
-                      "piece": "row"
-                    },
-                    {
-                      "children": [
-                        {
-                          "action": "open",
-                          "args": {
-                            "rule": "R4"
-                          },
-                          "kind": "secondary",
-                          "label": "edit",
-                          "piece": "button"
-                        },
-                        {
-                          "action": "remove",
-                          "args": {
-                            "id": "R4"
-                          },
-                          "kind": "danger",
-                          "label": "remove",
-                          "piece": "button"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  [
-                    {
-                      "label": "R5",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "piece": "rich",
-                          "text": "**No network calls from tests except the fake server.**"
-                        },
-                        {
-                          "children": [
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "checks",
-                              "tone": "neutral"
-                            },
-                            {
-                              "piece": "mono",
-                              "text": "write.content"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "mono": true,
-                          "piece": "toned",
-                          "text": "review 0.35 · block 0.80",
-                          "tone": "neutral"
-                        },
-                        {
-                          "labels": [
-                            {
-                              "at": 7,
-                              "text": "review"
-                            },
-                            {
-                              "at": 16,
-                              "text": "block"
-                            }
-                          ],
-                          "lit": 0,
-                          "marked": [7, 16],
-                          "piece": "ticks",
-                          "tone": "neutral",
-                          "total": 20
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "count": null,
-                          "piece": "mark",
-                          "state": "met"
-                        },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "clear",
-                          "tone": "good"
-                        }
-                      ],
-                      "piece": "row"
-                    },
-                    {
-                      "children": [
-                        {
-                          "action": "open",
-                          "args": {
-                            "rule": "R5"
-                          },
-                          "kind": "secondary",
-                          "label": "edit",
-                          "piece": "button"
-                        },
-                        {
-                          "action": "remove",
-                          "args": {
-                            "id": "R5"
-                          },
-                          "kind": "danger",
-                          "label": "remove",
-                          "piece": "button"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  [
-                    {
-                      "label": "R6",
-                      "piece": "square",
-                      "style": "quiet",
-                      "tone": "bad"
-                    },
-                    {
-                      "children": [
-                        {
-                          "piece": "rich",
-                          "text": "**The final answer names the tests that ran and their result.**"
-                        },
-                        {
-                          "children": [
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "checks",
-                              "tone": "neutral"
-                            },
-                            {
-                              "piece": "mono",
-                              "text": "final answer"
-                            },
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "last",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": true,
-                              "piece": "toned",
-                              "text": "final answer, Make the HTTP client honor retry-after on 429s",
-                              "tone": "bad"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "children": [
-                        {
-                          "mono": true,
-                          "piece": "toned",
-                          "text": "review 0.40 · block 0.75",
-                          "tone": "neutral"
-                        },
-                        {
-                          "labels": [
-                            {
-                              "at": 8,
-                              "text": "review"
-                            },
-                            {
-                              "at": 15,
-                              "text": "block"
-                            }
-                          ],
-                          "lit": 0,
-                          "marked": [8, 15],
-                          "piece": "ticks",
-                          "tone": "neutral",
-                          "total": 20
-                        }
-                      ],
-                      "piece": "stack"
-                    },
-                    {
-                      "label": "1 held",
-                      "piece": "stamp",
-                      "tone": "info"
-                    },
-                    {
-                      "children": [
-                        {
-                          "action": "open",
-                          "args": {
-                            "rule": "R6"
-                          },
-                          "kind": "secondary",
-                          "label": "edit",
-                          "piece": "button"
-                        },
-                        {
-                          "action": "remove",
-                          "args": {
-                            "id": "R6"
-                          },
-                          "kind": "danger",
-                          "label": "remove",
-                          "piece": "button"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ]
+                        "kind": "ghost",
+                        "label": "Remove",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "checks": "checks final answer",
+                    "count": 1,
+                    "example": "final answer, Make the HTTP client honor retry-after on 429s",
+                    "labels": [
+                      {
+                        "at": 8,
+                        "text": "0.40"
+                      },
+                      {
+                        "at": 15,
+                        "text": "0.75"
+                      }
+                    ],
+                    "marks": [
+                      8,
+                      15
+                    ],
+                    "name": "R6",
+                    "piece": "rule_row",
+                    "state": "held",
+                    "text": "The final answer names the tests that ran and their result.",
+                    "total": 20
+                  }
                 ],
-                "widths": [0.6, 5.4, 4.5, 1.4, 1.6]
+                "piece": "stack"
               },
               {
                 "children": [
                   {
                     "actions": [],
-                    "meta": null,
+                    "meta": [],
                     "piece": "header",
                     "title": "Settings"
                   },
                   {
                     "children": [
-                      {
-                        "piece": "text",
-                        "text": "When the decider can't answer"
-                      },
-                      {
-                        "piece": "spacer"
-                      },
                       {
                         "action": "settings",
                         "args": {},
@@ -689,73 +383,36 @@
                         "piece": "segments"
                       }
                     ],
-                    "piece": "row"
-                  },
-                  {
-                    "piece": "rule"
+                    "label": "When the decider can't answer",
+                    "piece": "setting"
                   },
                   {
                     "children": [
                       {
-                        "piece": "text",
-                        "text": "Answers sent back per run"
-                      },
-                      {
-                        "piece": "spacer"
-                      },
-                      {
                         "action": "settings",
                         "args": {
                           "max_holds": 2
                         },
-                        "kind": "secondary",
+                        "kind": "plain",
                         "label": "−",
                         "piece": "button"
                       },
                       {
-                        "action": "settings",
-                        "args": {
-                          "max_holds": 1
-                        },
-                        "label": "1",
-                        "piece": "square",
-                        "style": "outlined",
-                        "tone": "warn"
-                      },
-                      {
-                        "action": "settings",
-                        "args": {
-                          "max_holds": 2
-                        },
-                        "label": "2",
-                        "piece": "square",
-                        "style": "outlined",
-                        "tone": "warn"
-                      },
-                      {
-                        "action": "settings",
-                        "args": {
-                          "max_holds": 3
-                        },
-                        "label": "3",
-                        "piece": "square",
-                        "style": "outlined",
-                        "tone": "warn"
+                        "piece": "num",
+                        "text": "3"
                       },
                       {
                         "action": "settings",
                         "args": {
                           "max_holds": 4
                         },
-                        "kind": "secondary",
+                        "kind": "plain",
                         "label": "+",
                         "piece": "button"
                       }
                     ],
-                    "piece": "row"
-                  },
-                  {
-                    "piece": "rule"
+                    "label": "Answers sent back per run",
+                    "piece": "setting"
                   }
                 ],
                 "piece": "stack"
@@ -792,10 +449,8 @@
                             "piece": "spacer"
                           },
                           {
-                            "mono": true,
-                            "piece": "toned",
-                            "text": "p 0.41",
-                            "tone": "warn"
+                            "piece": "num",
+                            "text": "p 0.41"
                           }
                         ],
                         "piece": "row"
@@ -809,10 +464,9 @@
                       {
                         "children": [
                           {
-                            "label": "R1",
-                            "piece": "square",
-                            "style": "outlined",
-                            "tone": "warn"
+                            "mono": true,
+                            "piece": "pill",
+                            "text": "R1"
                           },
                           {
                             "piece": "text",
@@ -833,9 +487,12 @@
                           }
                         ],
                         "lit": 8,
-                        "marked": [6, 12],
-                        "piece": "ticks",
-                        "tone": "warn",
+                        "look": "hot",
+                        "marks": [
+                          6,
+                          12
+                        ],
+                        "piece": "bars",
                         "total": 20
                       },
                       {
@@ -854,7 +511,7 @@
                             "args": {
                               "rule": "R1"
                             },
-                            "kind": "secondary",
+                            "kind": "plain",
                             "label": "adjust rule",
                             "piece": "button"
                           },
@@ -863,7 +520,7 @@
                             "args": {
                               "run": "demo"
                             },
-                            "kind": "secondary",
+                            "kind": "plain",
                             "label": "open in run",
                             "piece": "button"
                           }
@@ -886,10 +543,9 @@
                     "rows": [
                       [
                         {
-                          "label": "R2",
-                          "piece": "square",
-                          "style": "outlined",
-                          "tone": "bad"
+                          "mono": true,
+                          "piece": "pill",
+                          "text": "R2"
                         },
                         {
                           "piece": "mono",
@@ -902,17 +558,17 @@
                           "tone": "neutral"
                         },
                         {
+                          "count": null,
                           "label": "blocked",
-                          "piece": "stamp",
-                          "tone": "bad"
+                          "piece": "status",
+                          "state": "stopped"
                         }
                       ],
                       [
                         {
-                          "label": "R6",
-                          "piece": "square",
-                          "style": "outlined",
-                          "tone": "info"
+                          "mono": true,
+                          "piece": "pill",
+                          "text": "R6"
                         },
                         {
                           "piece": "mono",
@@ -925,13 +581,19 @@
                           "tone": "neutral"
                         },
                         {
+                          "count": null,
                           "label": "held",
-                          "piece": "stamp",
-                          "tone": "info"
+                          "piece": "status",
+                          "state": "held"
                         }
                       ]
                     ],
-                    "widths": [0.6, 6, 3, 1.4]
+                    "widths": [
+                      0.6,
+                      6,
+                      3,
+                      1.4
+                    ]
                   }
                 ],
                 "piece": "stack"
@@ -959,7 +621,7 @@
           {
             "action": "close",
             "args": {},
-            "kind": "secondary",
+            "kind": "plain",
             "label": "cancel",
             "piece": "button"
           },
@@ -1004,108 +666,44 @@
             "text": "Applies to"
           },
           {
-            "children": [
-              {
-                "label": "✓",
-                "piece": "square",
-                "style": "filled",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "exec_command.cmd"
-                },
-                "kind": "secondary",
-                "label": "exec_command · cmd",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "the shell command",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "exec_command.cmd"
+            },
+            "detail": "the shell command",
+            "label": "exec_command · cmd",
+            "on": true,
+            "piece": "switch"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "edit.newText"
-                },
-                "kind": "secondary",
-                "label": "edit · newText",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "each replacement",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "edit.newText"
+            },
+            "detail": "each replacement",
+            "label": "edit · newText",
+            "on": false,
+            "piece": "switch"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "write.content"
-                },
-                "kind": "secondary",
-                "label": "write · content",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "the whole file",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "write.content"
+            },
+            "detail": "the whole file",
+            "label": "write · content",
+            "on": false,
+            "piece": "switch"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "final answer"
-                },
-                "kind": "secondary",
-                "label": "final answer",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "sent back when broken",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "final answer"
+            },
+            "detail": "sent back when broken",
+            "label": "final answer",
+            "on": false,
+            "piece": "switch"
           },
           {
             "id": "rule-on",
@@ -1131,7 +729,7 @@
                 "args": {
                   "preset": "lenient"
                 },
-                "kind": "secondary",
+                "kind": "plain",
                 "label": "Lenient",
                 "piece": "button"
               },
@@ -1149,7 +747,7 @@
                 "args": {
                   "preset": "strict"
                 },
-                "kind": "secondary",
+                "kind": "plain",
                 "label": "Strict",
                 "piece": "button"
               }
@@ -1168,9 +766,11 @@
               }
             ],
             "lit": 0,
-            "marked": [6, 16],
-            "piece": "ticks",
-            "tone": "neutral",
+            "marks": [
+              6,
+              16
+            ],
+            "piece": "bars",
             "total": 20
           },
           {
@@ -1189,7 +789,7 @@
                       "delta": -0.05,
                       "mark": "review"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "−",
                     "piece": "button"
                   },
@@ -1203,7 +803,7 @@
                       "delta": 0.05,
                       "mark": "review"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "+",
                     "piece": "button"
                   }
@@ -1227,7 +827,7 @@
                       "delta": -0.05,
                       "mark": "block"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "−",
                     "piece": "button"
                   },
@@ -1241,7 +841,7 @@
                       "delta": 0.05,
                       "mark": "block"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "+",
                     "piece": "button"
                   }
@@ -1268,7 +868,7 @@
               {
                 "action": "try",
                 "args": {},
-                "kind": "secondary",
+                "kind": "plain",
                 "label": "try again",
                 "piece": "button"
               }
@@ -1300,19 +900,27 @@
                     }
                   ],
                   "lit": 16,
-                  "marked": [6, 16],
-                  "piece": "ticks",
-                  "tone": "bad",
+                  "look": "hot",
+                  "marks": [
+                    6,
+                    16
+                  ],
+                  "piece": "bars",
                   "total": 20
                 },
                 {
-                  "label": "0.82 would block",
-                  "piece": "stamp",
-                  "tone": "bad"
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "0.82 would block"
                 }
               ]
             ],
-            "widths": [1.5, 5, 3, 2]
+            "widths": [
+              1.5,
+              5,
+              3,
+              2
+            ]
           }
         ],
         "piece": "stack"
@@ -1335,7 +943,7 @@
           {
             "action": "close",
             "args": {},
-            "kind": "secondary",
+            "kind": "plain",
             "label": "cancel",
             "piece": "button"
           },
@@ -1380,108 +988,44 @@
             "text": "Applies to"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "exec_command.cmd"
-                },
-                "kind": "secondary",
-                "label": "exec_command · cmd",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "the shell command",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "exec_command.cmd"
+            },
+            "detail": "the shell command",
+            "label": "exec_command · cmd",
+            "on": false,
+            "piece": "switch"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "edit.newText"
-                },
-                "kind": "secondary",
-                "label": "edit · newText",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "each replacement",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "edit.newText"
+            },
+            "detail": "each replacement",
+            "label": "edit · newText",
+            "on": false,
+            "piece": "switch"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "write.content"
-                },
-                "kind": "secondary",
-                "label": "write · content",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "the whole file",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "write.content"
+            },
+            "detail": "the whole file",
+            "label": "write · content",
+            "on": false,
+            "piece": "switch"
           },
           {
-            "children": [
-              {
-                "label": "",
-                "piece": "square",
-                "style": "quiet",
-                "tone": "info"
-              },
-              {
-                "action": "place",
-                "args": {
-                  "place": "final answer"
-                },
-                "kind": "secondary",
-                "label": "final answer",
-                "piece": "button"
-              },
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "sent back when broken",
-                "tone": "neutral"
-              }
-            ],
-            "piece": "row"
+            "action": "place",
+            "args": {
+              "place": "final answer"
+            },
+            "detail": "sent back when broken",
+            "label": "final answer",
+            "on": false,
+            "piece": "switch"
           },
           {
             "id": "rule-on",
@@ -1507,7 +1051,7 @@
                 "args": {
                   "preset": "lenient"
                 },
-                "kind": "secondary",
+                "kind": "plain",
                 "label": "Lenient",
                 "piece": "button"
               },
@@ -1525,7 +1069,7 @@
                 "args": {
                   "preset": "strict"
                 },
-                "kind": "secondary",
+                "kind": "plain",
                 "label": "Strict",
                 "piece": "button"
               }
@@ -1544,9 +1088,11 @@
               }
             ],
             "lit": 0,
-            "marked": [6, 16],
-            "piece": "ticks",
-            "tone": "neutral",
+            "marks": [
+              6,
+              16
+            ],
+            "piece": "bars",
             "total": 20
           },
           {
@@ -1565,7 +1111,7 @@
                       "delta": -0.05,
                       "mark": "review"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "−",
                     "piece": "button"
                   },
@@ -1579,7 +1125,7 @@
                       "delta": 0.05,
                       "mark": "review"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "+",
                     "piece": "button"
                   }
@@ -1603,7 +1149,7 @@
                       "delta": -0.05,
                       "mark": "block"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "−",
                     "piece": "button"
                   },
@@ -1617,7 +1163,7 @@
                       "delta": 0.05,
                       "mark": "block"
                     },
-                    "kind": "secondary",
+                    "kind": "plain",
                     "label": "+",
                     "piece": "button"
                   }
@@ -1642,7 +1188,7 @@
           {
             "action": "try",
             "args": {},
-            "kind": "secondary",
+            "kind": "plain",
             "label": "try on recent calls",
             "piece": "button"
           }
@@ -1653,8 +1199,9 @@
         "children": [
           {
             "count": null,
-            "piece": "mark",
-            "state": "failing"
+            "label": null,
+            "piece": "status",
+            "state": "stopped"
           },
           {
             "piece": "text",
@@ -1671,20 +1218,21 @@
       {
         "actions": [
           {
-            "mono": false,
-            "piece": "toned",
-            "text": "Nothing checked yet.",
-            "tone": "neutral"
-          },
-          {
             "action": "open",
             "args": {},
-            "kind": "secondary",
+            "kind": "plain",
             "label": "add a rule",
             "piece": "button"
           }
         ],
-        "meta": null,
+        "meta": [
+          {
+            "mono": false,
+            "piece": "toned",
+            "text": "Nothing checked yet.",
+            "tone": "neutral"
+          }
+        ],
         "piece": "header",
         "title": "Constitution"
       },
@@ -1694,8 +1242,9 @@
             "children": [
               {
                 "count": null,
-                "piece": "mark",
-                "state": "failing"
+                "label": null,
+                "piece": "status",
+                "state": "stopped"
               },
               {
                 "piece": "heading",
@@ -1715,7 +1264,7 @@
                 "args": {
                   "yes": true
                 },
-                "kind": "danger",
+                "kind": "plain",
                 "label": "remove these rules",
                 "piece": "button"
               }
@@ -1734,8 +1283,9 @@
         "children": [
           {
             "count": null,
-            "piece": "mark",
-            "state": "asks"
+            "label": null,
+            "piece": "status",
+            "state": "ask"
           },
           {
             "piece": "heading",

@@ -28,7 +28,7 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtApp},
     services::names,
-    tree::{self, Kind, MarkState, Node, SquareLook, Tone},
+    tree::{ButtonSize, Kind, Node, Segment, State, Tone},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,8 +36,10 @@ use serde_json::{Value, json};
 pub const NAME: &str = "heiko-phones";
 /// The Phones page.
 pub const PAGE: &str = "phones";
-/// The page's one action: its `args` are the [`Act`] to carry out.
+/// The page's buttons' action: its `args` are the [`Act`] to carry out.
 pub const ACT: &str = "act";
+/// "Allow phones", as its two segments send it: `{ value }`, on or off.
+pub const ALLOW: &str = "allow";
 
 /// What the Phones page shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,24 +161,32 @@ impl UiPlugin for PhonesUi {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        if action == ACT
-            && let Ok(act) = serde_json::from_value::<Act>(args.clone())
-        {
-            view.handle.act(act);
+        match action {
+            ACT => {
+                if let Ok(act) = serde_json::from_value::<Act>(args.clone()) {
+                    view.handle.act(act);
+                }
+            }
+            ALLOW => {
+                if let Some(allow) = args.get("value").and_then(Value::as_bool)
+                {
+                    view.handle.act(Act::Allow { allow });
+                }
+            }
+            _ => {}
         }
     }
 }
 
-fn button(label: &str, act: &Act, kind: Kind) -> Node {
+fn button(label: &str, act: &Act, kind: Kind, size: ButtonSize) -> Node {
     Node::Button {
         label: label.into(),
         action: ACT.into(),
         args: json!(act),
         kind,
         icon: None,
-        size: Default::default(),
+        size,
         wide: false,
-        detail: None,
     }
 }
 
@@ -192,9 +202,9 @@ fn ruled(rows: impl IntoIterator<Item = Node>) -> Vec<Node> {
     ruled
 }
 
-/// A section's head, which does not fold: its title, small print at
-/// its end, and what the person can do after that.
-fn header(title: &str, meta: Option<String>, actions: Vec<Node>) -> Node {
+/// A section's title, with numbers and states at its end and what the
+/// person can do after them.
+fn header(title: &str, meta: Vec<Node>, actions: Vec<Node>) -> Node {
     Node::Header {
         title: title.into(),
         meta,
@@ -202,42 +212,41 @@ fn header(title: &str, meta: Option<String>, actions: Vec<Node>) -> Node {
     }
 }
 
-/// An empty line: the room between two sections.
+/// The room between two sections.
 fn gap() -> Node {
-    Node::text("\u{a0}")
-}
-
-/// Small print in mono.
-fn small(text: impl Into<String>) -> Node {
-    Node::Toned {
-        text: text.into(),
-        tone: Tone::Neutral,
-        mono: true,
+    Node::Gap {
+        size: Default::default(),
     }
 }
 
-/// One of the two segments of "Allow phones": outlined when it is the
-/// one that holds, else a click away.
-fn segment(label: &str, allow: bool, allowed: bool) -> Node {
-    let chosen = allow == allowed;
-    Node::Square {
+/// A number or a name that is data: an address, a time.
+fn num(text: impl Into<String>) -> Node {
+    Node::Num { text: text.into() }
+}
+
+/// A state's icon, named `label` for who cannot see it.
+fn status(state: State, label: &str) -> Node {
+    Node::Status {
+        state,
+        count: None,
+        label: Some(label.into()),
+    }
+}
+
+/// "Allow phones": the setting, and its two segments.
+fn allow(allowed: bool) -> Node {
+    let choice = |label: &str, value: bool| Segment {
         label: label.into(),
-        style: if chosen {
-            SquareLook::Outlined
-        } else {
-            SquareLook::Quiet
-        },
-        tone: if chosen {
-            tree::Ink::Info
-        } else {
-            tree::Ink::Neutral
-        },
-        action: (!chosen).then(|| ACT.to_owned()),
-        args: if chosen {
-            Value::Null
-        } else {
-            json!(Act::Allow { allow })
-        },
+        value: Value::Bool(value),
+    };
+    Node::Setting {
+        label: "Allow phones".into(),
+        children: vec![Node::Segments {
+            choices: vec![choice("Off", false), choice("On", true)],
+            picked: Value::Bool(allowed),
+            action: ALLOW.into(),
+            args: Value::Null,
+        }],
     }
 }
 
@@ -247,38 +256,26 @@ fn page(view: &mut ViewCx<'_, PhonesUi>) -> Node {
     tree(view.data, view.compact)
 }
 
-/// The page's tree; `compact` for a narrow window, one column.
+/// The page's tree: its head for the top bar, then its sections;
+/// `compact` for a narrow window, one column.
 fn tree(phones: &PhonesData, compact: bool) -> Node {
+    let head = header("Phones", vec![], vec![]);
     let mut main = vec![
-        header(
-            "Phones",
-            Some("on your network, or through your VPN".into()),
-            vec![],
-        ),
-        Node::row([
-            Node::stack([
-                Node::Rich {
-                    text: "**Allow phones**".into(),
-                },
-                Node::Toned {
-                    text: "Only while this app is open.".into(),
-                    tone: Tone::Neutral,
-                    mono: false,
-                },
-            ]),
-            Node::Spacer,
-            segment("off", false, phones.allowed),
-            segment("on", true, phones.allowed),
-        ]),
+        allow(phones.allowed),
+        Node::Toned {
+            text: "Only while this app is open, on your network or through \
+                   your VPN."
+                .into(),
+            tone: Tone::Neutral,
+            mono: false,
+        },
     ];
     if let Some(error) = &phones.error {
-        main.push(Node::Toned {
-            text: error.clone(),
-            tone: Tone::Bad,
-            mono: false,
-        });
+        main.push(Node::row([
+            status(State::Stopped, "Failed"),
+            Node::text(error.clone()),
+        ]));
     }
-    main.push(Node::Rule);
     if phones.allowed {
         main.push(gap());
         main.extend(listen_on(phones));
@@ -286,19 +283,24 @@ fn tree(phones: &PhonesData, compact: bool) -> Node {
     main.push(gap());
     main.extend(paired(phones));
     if !phones.allowed {
+        main.insert(0, head);
         return Node::stack(main);
     }
     let pair = pair(phones);
     if compact {
+        main.insert(0, head);
         main.push(gap());
         main.extend(pair);
         return Node::stack(main);
     }
-    Node::Table {
-        head: vec![],
-        rows: vec![vec![Node::stack(main), Node::stack(pair)]],
-        widths: vec![1.4, 1.],
-    }
+    Node::stack([
+        head,
+        Node::Table {
+            head: vec![],
+            rows: vec![vec![Node::stack(main), Node::stack(pair)]],
+            widths: vec![1.4, 1.],
+        },
+    ])
 }
 
 /// Where heiko listens, and a ruled row for each address it could: the
@@ -313,9 +315,10 @@ fn listen_on(phones: &PhonesData) -> Vec<Node> {
         let on = chosen == Some(address.ip.as_str());
         vec![
             Node::row([
-                Node::Mark {
-                    state: if on { MarkState::Met } else { MarkState::Idle },
-                    count: None,
+                if on {
+                    status(State::Met, "Listening")
+                } else {
+                    status(State::Idle, "Not listening")
                 },
                 if on {
                     Node::Rich {
@@ -327,22 +330,24 @@ fn listen_on(phones: &PhonesData) -> Vec<Node> {
                         &Act::ListenOn {
                             ip: address.ip.clone(),
                         },
-                        Kind::Secondary,
+                        Kind::Ghost,
+                        ButtonSize::Small,
                     )
                 },
             ]),
-            Node::Mono {
-                text: address.ip.clone(),
-            },
+            num(address.ip.clone()),
         ]
     });
     vec![
         header(
             "Listen on",
-            Some(match &phones.listening {
-                Some(address) => format!("listening on {address}"),
-                None => "not listening".into(),
-            }),
+            match &phones.listening {
+                Some(address) => vec![
+                    status(State::Met, "Listening"),
+                    num(address.clone()),
+                ],
+                None => vec![status(State::Idle, "Not listening")],
+            },
             vec![],
         ),
         Node::Table {
@@ -373,19 +378,24 @@ fn paired(phones: &PhonesData) -> Vec<Node> {
                 text: format!("**{}**", phone.name),
             },
             Node::Spacer,
-            small(format!("paired {} · {seen}", when(&phone.paired_at))),
+            num(format!("paired {} · {seen}", when(&phone.paired_at))),
             button(
-                "revoke",
+                "Revoke",
                 &Act::Revoke {
                     id: phone.id.clone(),
                 },
-                Kind::Danger,
+                Kind::Ghost,
+                ButtonSize::Small,
             ),
         ])
     });
     let mut children = vec![header(
         "Paired phones",
-        (!phones.paired.is_empty()).then(|| phones.paired.len().to_string()),
+        if phones.paired.is_empty() {
+            vec![]
+        } else {
+            vec![num(phones.paired.len().to_string())]
+        },
         vec![],
     )];
     children.extend(ruled(rows));
@@ -397,6 +407,15 @@ fn paired(phones: &PhonesData) -> Vec<Node> {
         children.push(Node::Rule);
     }
     children
+}
+
+/// What a row of the code's table holds, before it.
+fn label(text: &str) -> Node {
+    Node::Toned {
+        text: text.into(),
+        tone: Tone::Neutral,
+        mono: false,
+    }
 }
 
 /// How wide the pairing QR code is, in pixels: it fits its half of the
@@ -411,12 +430,13 @@ const CERTIFICATE_GROUPS: usize = 3;
 /// computer and the certificate, as ruled rows.
 fn pair(phones: &PhonesData) -> Vec<Node> {
     let Some(code) = &phones.code else {
-        let mut children = vec![header("Pair a phone", None, vec![])];
+        let mut children = vec![header("Pair a phone", vec![], vec![])];
         if phones.listening.is_some() {
             children.push(Node::row([button(
                 "Show pairing code",
                 &Act::ShowCode,
                 Kind::Primary,
+                ButtonSize::Large,
             )]));
         }
         return children;
@@ -424,15 +444,19 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
     vec![
         header(
             "Pair a phone",
-            None,
             vec![
-                small("expires"),
+                num("expires"),
                 Node::Due {
                     id: "code-expires".into(),
                     at: code.expires,
                 },
-                button("hide code", &Act::HideCode, Kind::Secondary),
             ],
+            vec![button(
+                "Hide code",
+                &Act::HideCode,
+                Kind::Ghost,
+                ButtonSize::Medium,
+            )],
         ),
         // Side by side, ruled under: the code and what to do with it
         // wrap in their half, beside the QR code.
@@ -442,10 +466,11 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
                 Node::Qr {
                     text: code.text.clone(),
                     size: QR,
-                    offset: true,
                 },
                 Node::stack([
-                    small("code"),
+                    Node::Heading {
+                        text: "Code".into(),
+                    },
                     Node::Figure {
                         text: code.secret.clone(),
                     },
@@ -460,16 +485,12 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
             head: vec![],
             rows: vec![
                 vec![
-                    small("address"),
-                    Node::Mono {
-                        text: code.address.clone(),
-                    },
+                    label("Address"),
+                    num(code.address.clone()),
                 ],
                 vec![
-                    small("certificate"),
-                    Node::Mono {
-                        text: code.certificate.clone(),
-                    },
+                    label("Certificate"),
+                    num(code.certificate.clone()),
                 ],
                 // Typing the address instead: the phone shows the whole
                 // certificate, to compare with this.
@@ -478,7 +499,7 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
                     Node::stack(
                         code.lines
                             .chunks(CERTIFICATE_GROUPS)
-                            .map(|groups| small(groups.join(" "))),
+                            .map(|groups| num(groups.join(" "))),
                     ),
                 ],
             ],

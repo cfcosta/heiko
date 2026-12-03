@@ -309,7 +309,7 @@ fn the_workspace_draws_and_copies_a_terminal(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // The card's copy button copies the command's text.
     let copy = cx
-        .debug_bounds("button:copy")
+        .debug_bounds("button:Copy")
         .expect("the card's copy button");
     cx.simulate_click(copy.center(), gpui::Modifiers::none());
     assert_eq!(

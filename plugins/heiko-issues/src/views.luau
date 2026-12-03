@@ -10,12 +10,9 @@ local beads = require("beads")
 
 local M = {}
 
--- A done-when criterion as a square: ticked once done.
+-- A done-when criterion's mark: met once done, else a goal.
 function M.check(done)
-	if done then
-		return ui.square("✓", "filled", "good")
-	end
-	return ui.square("", "quiet", "info")
+	return ui.status(done and "met" or "goal")
 end
 
 -- The views this page has, the first the one it opens on.
@@ -147,7 +144,7 @@ local function graph_view(all, params)
 		ui.row(picks),
 		ui.row({
 			ui.heading(all[epic].title),
-			ui.ticks(done, math.max(total, 1), "good"),
+			ui.bars(done, { total = math.max(total, 1) }),
 			ui.mono(done .. "/" .. total),
 		}),
 		ui.graph(nodes, edges, 16),

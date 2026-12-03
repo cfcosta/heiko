@@ -34,7 +34,7 @@
               "key": "n0",
               "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
             },
-            "kind": "secondary",
+            "kind": "plain",
             "label": "knew this already",
             "piece": "button"
           },
@@ -45,7 +45,7 @@
               "key": "n0",
               "line": "Queued forks now mark the repository tile in the sidebar even when no chat is waiting on a decision."
             },
-            "kind": "secondary",
+            "kind": "plain",
             "label": "chat about it",
             "piece": "button"
           }
@@ -90,9 +90,7 @@
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "1 note",
-      "tone": "neutral"
+      "text": "1 note"
     }
   }
 }

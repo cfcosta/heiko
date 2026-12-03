@@ -31,5 +31,5 @@ t.case("a failed edit changed nothing", function()
 end)
 
 t.case("the status line says it is watching", function()
-	t.equal(edited():view(), { status = ui.status("watching", "files changed", "info") })
+	t.equal(edited():view(), { status = ui.status_line("watching", "files changed") })
 end)

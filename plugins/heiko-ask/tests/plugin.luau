@@ -56,7 +56,6 @@ t.case("the call waits on its form, and the model reads the answers with their n
 	-- While it waits, the run says so and its panel takes the composer.
 	local view = run:view()
 	t.equal(view.status.text, "2 questions waiting")
-	t.equal(view.status.tone, "warn")
 	t.equal(view.asks, "How should the ask tool wait for your answer?")
 	t.equal(view.composer.piece, "keys")
 	-- The answers reach the call: the model reads them.
@@ -224,7 +223,7 @@ t.case("the panel draws the question in view, its preview, and the review", func
 	local head, tabs, question, foot = body.children[1], body.children[2], body.children[3], body.children[4]
 	t.equal(head.piece, "header")
 	t.equal(head.title, "heiko asks")
-	t.equal(head.meta, "1 of 2")
+	t.equal(head.meta, { heiko.ui.num("1 of 2") })
 	-- The word of the question in view is bright, the others links.
 	t.equal(tabs.children[1], { piece = "rich", text = "**Waiting**" })
 	t.equal(tabs.children[3].label, "Surfaces")
@@ -234,26 +233,29 @@ t.case("the panel draws the question in view, its preview, and the review", func
 	t.equal(question.children[1].piece, "title")
 	t.equal(question.children[1].text, "How should the ask tool wait for your answer?")
 	local first, second = question.children[2], question.children[3]
+	local said = first.children[2]
+	first = first.children[1]
 	t.equal(first.piece, "button")
 	t.equal(first.label, "› 1  Hold the call open (Recommended)")
 	t.equal(first.kind, "primary", "the row in focus, while none is picked")
 	t.equal(first.size, "large")
 	t.equal(first.wide, true, "a row the panel's width")
-	t.equal(first.detail, "Block until the answer comes.", "what it means, inside it")
-	-- A row not chosen is ruled: its key in a square that picks it, its
+	t.equal(said, heiko.ui.toned("Block until the answer comes.", "neutral"), "what it means, under it")
+	-- A row not chosen is ruled: its key on a button that picks it, its
 	-- label in plain text.
 	t.equal(second.piece, "table")
 	local key, label = second.rows[1][1], second.rows[1][2]
-	t.equal(key.piece, "square")
+	t.equal(key.piece, "button")
 	t.equal(key.label, "2")
-	t.equal(key.style, "quiet")
+	t.equal(key.kind, "ghost")
+	t.equal(key.size, "small")
 	t.equal(key.action, "choose")
 	t.equal(key.args, { row = 1 })
 	t.equal(label, { piece = "text", text = "End the turn" })
 	-- The person's own answer, after the choices; then the preview.
 	local own, side = question.children[#question.children - 1], question.children[#question.children]
 	t.equal(own.piece, "table")
-	t.equal(own.rows[1][1].label, "3")
+	t.equal(own.rows[1][1], heiko.ui.pill("3", true))
 	t.equal(own.rows[1][2].children[1].id, "ask-other-r1-c1-0")
 	t.equal(#side.children, 1, "its row says what it means already")
 	t.equal(side.children[1].text, "select! { a = rx => a }")
@@ -264,21 +266,21 @@ t.case("the panel draws the question in view, its preview, and the review", func
 	run:action("key", { key = "1" })
 	run:action("key", { key = "right" })
 	tree = run:view().composer
-	t.equal(tree.children[1].children[1].meta, "review · 1 of 2 answered")
+	t.equal(tree.children[1].children[1].meta, { heiko.ui.num("review · 1 of 2 answered") })
 	local review = tree.children[1].children[3]
 	t.equal(review.piece, "table")
 	t.equal(review.rows[1][2].text, "Hold the call open (Recommended)")
 	t.equal(review.rows[2][2].text, "not answered")
 	local send = tree.children[1].children[4].children[4]
 	t.equal(send.label, "Send answers · 1 left")
-	t.equal(send.kind, "secondary")
+	t.equal(send.kind, "plain")
 end)
 
 t.case("the card shows each answer with its note", function()
 	local run = t.run({})
 	local pending = run:begin_tool("ask", questions())
 	local waiting = run:view().calls.call_1.body
-	t.equal(waiting.children[2].children[2].text, "waiting for you")
+	t.equal(waiting.children[2], heiko.ui.status("ask", nil, "waiting for you"))
 	pending:answer({ answers = answered() })
 	local body = run:view().calls.call_1.body
 	local rows = body.children[1].rows

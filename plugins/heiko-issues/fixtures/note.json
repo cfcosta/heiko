@@ -75,9 +75,10 @@
           "args": {
             "forget": "is-4974"
           },
-          "kind": "secondary",
+          "kind": "ghost",
           "label": "undo",
-          "piece": "button"
+          "piece": "button",
+          "size": "small"
         },
         "receipt": [
           {

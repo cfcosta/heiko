@@ -1367,6 +1367,25 @@ impl Workspace {
                 (Route::Issues { .. }, _) => {
                     ui::bar_actions(self.issues_actions(t, cx)).gap(sp(1.5))
                 }
+                // A plugin's page gives its own: what its head
+                // measures, then its actions.
+                (Route::Plugin { .. }, _) => {
+                    let (meta, actions) = self.plugin_page_side(cx);
+                    let measures = (!meta.is_empty()).then(|| {
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(sp(3.5))
+                            .mr(sp(1.5))
+                            .children(meta)
+                            .into_any_element()
+                    });
+                    ui::bar_actions(
+                        measures.into_iter().chain(actions).collect(),
+                    )
+                    .gap(sp(1.5))
+                }
                 _ => ui::bar_actions(self.run_actions(t, cx)),
             });
         let body = div()

@@ -44,7 +44,8 @@ impl From<Tone> for theme::Tone {
     }
 }
 
-/// What a button is for, as its look says.
+/// What a button is for, as its look says (`.btn`): the one thing to
+/// do, anything else, or a word in a bar or a row.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
 )]
@@ -52,24 +53,23 @@ impl From<Tone> for theme::Tone {
 pub enum Kind {
     Primary,
     #[default]
-    Secondary,
-    Danger,
-    /// One that needs the person: a small block in the offset print.
-    Hot,
+    Plain,
+    Ghost,
 }
 
-/// How big a primary [`Node::Button`] is, by name on the wire.
+/// How big a [`Node::Button`] is, by name on the wire.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum ButtonSize {
-    /// In a header or a list.
-    #[default]
+    /// In a row or a card's foot (`.btn.sm`): 24 px.
     Small,
-    /// Beside a composer.
+    /// In a bar or on a page (`.btn`): 28 px, the primary one 30 px.
+    #[default]
     Medium,
-    /// A screen's main action.
+    /// On an end card or an ask (`.btn.md`): 30 px, and 44 px on a
+    /// phone, where a finger hits it.
     Large,
 }
 
@@ -78,50 +78,33 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
-/// The color a mark, a stamp, a square or a slip is printed in, by name
-/// on the wire: one of the tones, or one of the palette's other colors.
+/// The state a [`Node::Status`] shows as its icon, by name on the wire.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
 )]
 #[serde(rename_all = "lowercase")]
-pub enum Ink {
-    #[default]
-    Neutral,
-    Good,
-    Warn,
-    Bad,
-    Info,
-    Teal,
-    Cyan,
-    Purple,
-    Yellow,
-    Bright,
-}
-
-/// The state a [`Node::Mark`] shows, by name on the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MarkState {
+pub enum State {
+    /// At work: an outline, its left half filled.
     Working,
-    Asks,
-    Failing,
+    /// Done: a quiet check.
+    Done,
+    /// Met its goal, connected, clear: a check in the running color.
     Met,
-    Limit,
-    Cap,
-    Idle,
-}
-
-/// How a [`Node::Square`] is drawn, by name on the wire: not reached yet,
-/// outlined in its color, or filled with it.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum SquareLook {
+    /// Stopped, failed or refused: a cross.
+    Stopped,
+    /// Asks the person: a question mark.
+    Ask,
+    /// Ready to land: an arrow down onto a line.
+    Ready,
+    /// A call a rule flagged: a flag.
+    Flagged,
+    /// Held for the person, or paused: two bars.
+    Held,
+    /// Has a goal: an outline around a small square.
+    Goal,
+    /// Nothing to say yet: the quiet check.
     #[default]
-    Quiet,
-    Outlined,
-    Filled,
+    Idle,
 }
 
 /// How a [`Node::Step`] stands, by name on the wire.
@@ -152,10 +135,23 @@ pub enum GapSize {
     Large,
 }
 
-/// A label under a tick of [`Node::Ticks`]: the tick's index, from 0,
-/// and what it says.
+/// How a row of [`Node::Bars`] is drawn, by name on the wire.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum BarsLook {
+    /// A measure that only informs (`.bars.calm`): 8 px, lit in violet.
+    #[default]
+    Calm,
+    /// A measure that warns (`.bars`): 12 px, lit in pink.
+    Hot,
+}
+
+/// A label under a bar of [`Node::Bars`]: the bar's index, from 0, and
+/// what it says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TickLabel {
+pub struct BarLabel {
     pub at: u32,
     pub text: String,
 }
@@ -175,9 +171,14 @@ pub struct KeyValue {
     pub value: String,
 }
 
-/// One piece of a view tree.
+fn default_bars() -> u32 {
+    20
+}
+
+/// One piece of a view tree. Each is drawn by the piece of the boards
+/// of ADR 0075 its doc names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "piece", rename_all = "lowercase")]
+#[serde(tag = "piece", rename_all = "snake_case")]
 pub enum Node {
     Text {
         text: String,
@@ -189,18 +190,29 @@ pub enum Node {
     Mono {
         text: String,
     },
-    /// A small label over a group, in `tone` when given.
+    /// A number that is data (`.num`): a count with its noun, a time,
+    /// an id.
+    Num {
+        text: String,
+    },
+    /// What is said to the person, as the chat's prose is (`.say`):
+    /// large, with `code` in the tool color.
+    Say {
+        text: String,
+    },
+    /// A small quiet label over a group (`.sub`).
     Heading {
         text: String,
-        #[serde(default, skip_serializing_if = "is_default")]
-        tone: Ink,
     },
-    /// A section's head, which does not fold: its title over the heavy
-    /// rule, `meta` in small print at the right, then `actions`.
+    /// A page's head. First in a page's tree, it is the top bar's
+    /// content: `title` is the last crumb, `meta` sits at the bar's
+    /// right (numbers, a [`Node::Status`] with its total) and `actions`
+    /// after it. Anywhere else it is a section's title (`.h2`) with its
+    /// meta and actions at the right.
     Header {
         title: String,
-        #[serde(default)]
-        meta: Option<String>,
+        #[serde(default, deserialize_with = "nodes")]
+        meta: Vec<Node>,
         #[serde(default, deserialize_with = "nodes")]
         actions: Vec<Node>,
     },
@@ -215,30 +227,35 @@ pub enum Node {
         #[serde(default)]
         tone: Tone,
     },
+    /// A count (`.badge`); `hot` is one that needs the person.
     Badge {
         text: String,
         #[serde(default)]
-        tone: Tone,
+        hot: bool,
     },
-    /// A word or two in a tone, with no frame: a count, a state.
+    /// A word in an outline (`.pill`): a kind, a column; `mono` for a
+    /// code, such as a priority.
     Pill {
         text: String,
         #[serde(default)]
-        tone: Tone,
+        mono: bool,
     },
-    /// A mark, a line and small print: a plugin's status.
+    /// A state, as its icon (`.ic.st-*`), with `count` beside it when
+    /// given (`.st`): how many things are in it. `label` names it for
+    /// who cannot see it. A state is never a word.
     Status {
-        text: String,
+        state: State,
         #[serde(default)]
-        detail: Option<String>,
+        count: Option<u32>,
         #[serde(default)]
-        tone: Tone,
+        label: Option<String>,
     },
+    /// Properties (`.prop`): a name and its value on each line.
     Rows {
         #[serde(default)]
         rows: Vec<KeyValue>,
     },
-    /// A header row over rows of pieces.
+    /// A header row over rows of pieces (`.tbl`).
     /// `widths` are the columns' shares of the width; 1 each when not
     /// given.
     Table {
@@ -249,27 +266,19 @@ pub enum Node {
         #[serde(default, deserialize_with = "finite_sizes")]
         widths: Vec<f32>,
     },
-    /// A page's title, with what it is about under it.
+    /// A title on a page that has no bar of its own (`.title`), with
+    /// what it is about under it (`.desc`).
     Title {
         text: String,
         #[serde(default)]
         subtitle: Option<String>,
-        /// The title's ink; a note's title takes its tone.
-        #[serde(default, skip_serializing_if = "is_default")]
-        tone: Ink,
     },
     List {
         #[serde(default, deserialize_with = "nodes")]
         items: Vec<Node>,
     },
-    /// A strip of ticks `share` of the way lit, from 0 to 1.
-    Progress {
-        #[serde(default)]
-        share: f64,
-        #[serde(default)]
-        label: Option<String>,
-    },
-    /// `first_line`, when given, numbers its lines from it.
+    /// Code in a well (`.json`). `first_line`, when given, numbers its
+    /// lines from it.
     Code {
         #[serde(default)]
         lang: Option<String>,
@@ -278,7 +287,8 @@ pub enum Node {
         first_line: Option<u32>,
     },
     /// A line in a tone: a passed test in green, a line that matters
-    /// less dimmed (neutral). `mono` sets it in the monospace face.
+    /// less dimmed (neutral). `mono` sets it in the code face; a bad
+    /// one in mono is what went wrong, as a tool wrote it (`.err`).
     Toned {
         text: String,
         tone: Tone,
@@ -290,9 +300,7 @@ pub enum Node {
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
-    /// Pieces side by side, wrapping. After a [`Node::Kanji`] they do
-    /// not wrap under it: the glyph keeps its width and the rest takes
-    /// what is left.
+    /// Pieces side by side, wrapping.
     Row {
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
@@ -317,25 +325,104 @@ pub enum Node {
         #[serde(default)]
         size: GapSize,
     },
-    /// Pieces in a group of their own, under a hairline.
+    /// Pieces in a box of their own (`.card`). One that holds only
+    /// [`Node::Change`] rows is a list of them, with no room around.
     Card {
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
-    /// Pieces one under the other on the flat darker plane, padded: a
-    /// result.
-    Band {
+    /// A change, an issue or a rule as one row (`.chg`): its `id` in
+    /// quiet mono when given, its title (in the code face when `mono`),
+    /// and `trailing` at its end. A click opens `to`, or carries out
+    /// `action`, the plugin's own, with `args`.
+    Change {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        title: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        mono: bool,
+        #[serde(default, deserialize_with = "nodes")]
+        trailing: Vec<Node>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Link>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        args: Value,
+    },
+    /// A rule of the constitution (`.crule`): its `name` in a tag, what
+    /// it says, the line of what it `checks`, the last thing it caught
+    /// (`example`), its thresholds as `marks` on a calm row of `total`
+    /// bars with `labels` under them, its `state` with `count` (a rule
+    /// that is clear is [`State::Met`] with no count), and the
+    /// `actions` on it.
+    RuleRow {
+        name: String,
+        text: String,
+        #[serde(default)]
+        checks: String,
+        #[serde(default)]
+        example: Option<String>,
+        #[serde(default = "default_bars")]
+        total: u32,
+        #[serde(default)]
+        marks: Vec<u32>,
+        #[serde(default)]
+        labels: Vec<BarLabel>,
+        #[serde(default = "met")]
+        state: State,
+        #[serde(default)]
+        count: Option<u32>,
+        #[serde(default, deserialize_with = "nodes")]
+        actions: Vec<Node>,
+    },
+    /// A server (`.srv`): its `state`'s icon, its name and command, the
+    /// `actions` on it at the right, and under them `children`: its
+    /// tools, its entry, its error.
+    Server {
+        state: State,
+        name: String,
+        #[serde(default)]
+        command: String,
+        #[serde(default, deserialize_with = "nodes")]
+        actions: Vec<Node>,
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
-    /// Pieces one under the other, a line down the left joining the
-    /// squares they start with: the steps of a change, a queue.
-    Rail {
+    /// A tool's name in an outline (`.tool`).
+    Tool {
+        name: String,
+    },
+    /// A note of memory (`.note`): its title, its kind in a `pill`, how
+    /// many notes link it and how old it is as two numbers, and its
+    /// first line. A click opens `to`, or carries out `action`, the
+    /// plugin's own, with `args`.
+    Note {
+        title: String,
+        #[serde(default)]
+        pill: Option<String>,
+        #[serde(default)]
+        links: Option<String>,
+        #[serde(default)]
+        age: Option<String>,
+        #[serde(default)]
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Link>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        args: Value,
+    },
+    /// A setting (`.set`): what it decides, and its control at the
+    /// right: [`Node::Segments`], a [`Node::Switch`], an input.
+    Setting {
+        label: String,
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
-    /// A setting's row: its label and small print, and a switch showing
-    /// `on`. A click carries out `action`, the plugin's own.
+    /// A switch showing `on`, with its label and small print before it.
+    /// A click carries out `action`, the plugin's own.
     Switch {
         label: String,
         #[serde(default)]
@@ -348,8 +435,8 @@ pub enum Node {
     /// A heading that opens and closes the pieces under it. Whether it
     /// is open is the interface's state, under the plugin's `id`; until
     /// the person clicks, `open` says. A `small` one is a line inside a
-    /// note: its title in the mono face, over a hairline once open,
-    /// with the pieces of `lead` before the title.
+    /// card: its title in quiet print, over a hairline once open, with
+    /// the pieces of `lead` before the title.
     Section {
         id: String,
         title: String,
@@ -384,6 +471,19 @@ pub enum Node {
         secret: bool,
         /// Raised to give it the keys: each new number moves them here
         /// once, so drawing again never takes them back.
+        #[serde(default)]
+        focus: Option<u64>,
+    },
+    /// The field a list is searched with (`.search`): an input as
+    /// [`Node::Input`] is, 320 px wide. Its draft is kept under `id`;
+    /// Enter carries out `submit`, when given, with `{ "text": draft }`
+    /// and keeps the draft.
+    Search {
+        id: String,
+        #[serde(default)]
+        placeholder: Option<String>,
+        #[serde(default)]
+        submit: Option<String>,
         #[serde(default)]
         focus: Option<u64>,
     },
@@ -427,13 +527,11 @@ pub enum Node {
         height: Option<f32>,
     },
     /// `text` as a QR code `size` pixels wide, for a phone's camera: a
-    /// pairing code. With `offset`, printed over the hard offset.
+    /// pairing code.
     Qr {
         text: String,
         #[serde(deserialize_with = "finite")]
         size: f32,
-        #[serde(default, skip_serializing_if = "is_default")]
-        offset: bool,
     },
     /// A tree the interface fetches and keeps (ADR 0045), as a picture:
     /// `key` names it, and changes when what it shows does; `fetch` is the
@@ -451,7 +549,7 @@ pub enum Node {
         #[serde(default)]
         path: Option<String>,
     },
-    /// One line of code, the `spans` of it on a flat blue ground: a line
+    /// One line of code, the `spans` of it marked (`.hit mark`): a line
     /// a search found, and where. A span is the first and last byte it
     /// covers, counted from 1.
     Marked {
@@ -510,18 +608,19 @@ pub enum Node {
         #[serde(default)]
         edges: Vec<(String, String)>,
     },
-    /// Columns of cards. Dragging a card to another column carries out
-    /// `action` with `{ card, from, to }`, the card's id and the two
-    /// columns': what the move stands for is the plugin's to do. Too
-    /// narrow for its columns, as on a phone, it shows one at a time, as
-    /// tabs.
+    /// Columns of cards (`.kan`). Dragging a card to another column
+    /// carries out `action` with `{ card, from, to }`, the card's id and
+    /// the two columns': what the move stands for is the plugin's to do.
+    /// Too narrow for its columns, as on a phone, it shows one at a
+    /// time, as tabs.
     Board {
         action: String,
         #[serde(default)]
         columns: Vec<BoardColumn>,
     },
-    /// Tabs, one shown at a time. Which is chosen is the interface's
-    /// state, under the plugin's `id`; until the person picks, the first.
+    /// Tabs (`.tabx`), one shown at a time. Which is chosen is the
+    /// interface's state, under the plugin's `id`; until the person
+    /// picks, the first.
     Tabs {
         id: String,
         #[serde(default)]
@@ -531,11 +630,9 @@ pub enum Node {
     Empty {
         text: String,
     },
-    /// A button that asks the plugin to carry out `action` with `args`.
-    /// With no label and an icon, a small square around the icon.
-    /// `size` is a primary button's. A `wide` one takes the whole
-    /// width, its label at the left; a wide primary one may have
-    /// `detail`, a second line in smaller text inside the block.
+    /// A button (`.btn`) that asks the plugin to carry out `action`
+    /// with `args`. With no label and an icon, a small square around
+    /// the icon (`.ib`). A `wide` one takes the whole width.
     Button {
         label: String,
         action: String,
@@ -549,13 +646,11 @@ pub enum Node {
         size: ButtonSize,
         #[serde(default, skip_serializing_if = "is_default")]
         wide: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
     },
-    /// A labelled choice: its `choices` side by side, the one whose
-    /// value is `picked` outlined in blue over the offset, the others
-    /// quiet flat blocks. A click carries out `action`, the plugin's
-    /// own, with `args` and the choice's `value`.
+    /// A choice (`.seg`): its `choices` side by side in one outline,
+    /// the one whose value is `picked` on the raised fill. A click
+    /// carries out `action`, the plugin's own, with `args` and the
+    /// choice's `value`.
     Segments {
         #[serde(default)]
         choices: Vec<Segment>,
@@ -585,58 +680,26 @@ pub enum Node {
         #[serde(flatten)]
         rest: Map<String, Value>,
     },
-    /// A quantity: `total` square ticks, the first `lit` of them in
-    /// `tone`, those at the indexes in `marked` (from 0) white, as
-    /// thresholds on the strip. `labels` are small print under it, each
-    /// centred under its tick.
-    Ticks {
+    /// A measure (`.bars`): `total` bars (20 when not given), the first
+    /// `lit` of them lit, those at the indexes in `marks` (from 0) in
+    /// the text's color, as thresholds on the row. `labels` are small
+    /// print under it (`.cols`), each from the bar at its index.
+    Bars {
         #[serde(default)]
         lit: u32,
+        #[serde(default = "default_bars")]
         total: u32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        look: BarsLook,
         #[serde(default)]
-        tone: Ink,
-        #[serde(default)]
-        marked: Vec<u32>,
+        marks: Vec<u32>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        labels: Vec<TickLabel>,
+        labels: Vec<BarLabel>,
     },
-    /// One small square for each of a few things, each in its ink: the
-    /// calls a script made, by how they went. No wider than its squares.
-    Pips {
-        #[serde(default)]
-        tones: Vec<Ink>,
-    },
-    /// The small mark of a state; with a `count` above one, the count
-    /// before it.
-    Mark {
-        state: MarkState,
-        #[serde(default)]
-        count: Option<u32>,
-    },
-    /// A word or two in mono, outlined in `tone`: `exit 0`, `queued`.
-    Stamp {
-        label: String,
-        #[serde(default)]
-        tone: Ink,
-    },
-    /// A small square holding a number or a letter: a step, a check, a
-    /// place in a queue. With an `action`, the plugin's own, a click
-    /// carries it out with `args`: a segment, a toggle.
-    Square {
-        label: String,
-        #[serde(default)]
-        style: SquareLook,
-        #[serde(default)]
-        tone: Ink,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        action: Option<String>,
-        #[serde(default, skip_serializing_if = "Value::is_null")]
-        args: Value,
-    },
-    /// A call made inside another (ADR 0060): a lettered step, its tool
-    /// in its kind's color, what it is about, and what came back.
+    /// A call made inside another (ADR 0060), as a row of the feed
+    /// (`.ev`): its icon, its tool in the tool color, what it is
+    /// about, and what came back.
     Step {
-        label: String,
         tool: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<theme::ToolKind>,
@@ -647,33 +710,28 @@ pub enum Node {
         #[serde(default)]
         state: StepState,
     },
-    /// A note or an id on a label outlined in `tone`; `dashed` for one
-    /// proposed, not kept yet. With `to`, a click opens that page.
-    Slip {
-        text: String,
-        #[serde(default)]
-        tone: Ink,
-        #[serde(default)]
-        dashed: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<Link>,
-    },
-    /// A big number or time, in the display face.
+    /// A measured number set large (`.pv-top b`), in the code face.
     Figure {
         text: String,
-    },
-    /// A large glyph in the display face, in `tone`: the mark beside a
-    /// note.
-    Kanji {
-        text: String,
-        #[serde(default)]
-        tone: Ink,
     },
     /// A piece that did not read, and why.
     #[serde(skip_deserializing)]
     Invalid {
         why: String,
     },
+}
+
+fn met() -> State {
+    State::Met
+}
+
+/// A page's head, taken off its tree ([`Node::split_head`]): what the
+/// page is called, and what its bar holds at the right.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Head {
+    pub title: String,
+    pub meta: Vec<Node>,
+    pub actions: Vec<Node>,
 }
 
 /// A column of [`Node::Board`].
@@ -697,6 +755,12 @@ pub struct BoardCard {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
     pub label: String,
+    /// A count after its label (`.badge`), when given; `hot` is one
+    /// that needs the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub hot: bool,
     #[serde(default, deserialize_with = "nodes")]
     pub children: Vec<Node>,
 }
@@ -873,6 +937,247 @@ impl Node {
         }
     }
 
+    /// The tree with its head apart, when it starts with one: a
+    /// [`Node::Header`] that is the tree, or the first piece of the
+    /// stack that is. What draws a page puts the head in the page's
+    /// bar and the rest under it.
+    pub fn split_head(self) -> (Option<Head>, Node) {
+        let head = |title, meta, actions| {
+            Some(Head {
+                title,
+                meta,
+                actions,
+            })
+        };
+        match self {
+            Self::Header {
+                title,
+                meta,
+                actions,
+            } => (head(title, meta, actions), Self::stack([])),
+            Self::Stack { mut children }
+                if matches!(children.first(), Some(Self::Header { .. })) =>
+            {
+                let Self::Header {
+                    title,
+                    meta,
+                    actions,
+                } = children.remove(0)
+                else {
+                    unreachable!("the first piece is a header")
+                };
+                (head(title, meta, actions), Self::Stack { children })
+            }
+            other => (None, other),
+        }
+    }
+
+    /// The piece with each piece it holds put through `f`: its
+    /// children, a header's meta and actions, a table's cells, a tab's
+    /// or a card's pieces. A piece that holds none is given back as it
+    /// is. Every walk of a tree goes through here, so a piece that
+    /// holds others is known in one place.
+    pub fn map_children(self, f: &mut dyn FnMut(Node) -> Node) -> Node {
+        fn each(nodes: Vec<Node>, f: &mut dyn FnMut(Node) -> Node) -> Vec<Node> {
+            nodes.into_iter().map(&mut *f).collect()
+        }
+        match self {
+            Self::Stack { children } => Self::Stack {
+                children: each(children, f),
+            },
+            Self::Row { children } => Self::Row {
+                children: each(children, f),
+            },
+            Self::Line { children } => Self::Line {
+                children: each(children, f),
+            },
+            Self::Scroll { height, children } => Self::Scroll {
+                height,
+                children: each(children, f),
+            },
+            Self::Card { children } => Self::Card {
+                children: each(children, f),
+            },
+            Self::List { items } => Self::List {
+                items: each(items, f),
+            },
+            Self::Header {
+                title,
+                meta,
+                actions,
+            } => Self::Header {
+                title,
+                meta: each(meta, f),
+                actions: each(actions, f),
+            },
+            Self::Change {
+                id,
+                title,
+                mono,
+                trailing,
+                to,
+                action,
+                args,
+            } => Self::Change {
+                id,
+                title,
+                mono,
+                trailing: each(trailing, f),
+                to,
+                action,
+                args,
+            },
+            Self::RuleRow {
+                name,
+                text,
+                checks,
+                example,
+                total,
+                marks,
+                labels,
+                state,
+                count,
+                actions,
+            } => Self::RuleRow {
+                name,
+                text,
+                checks,
+                example,
+                total,
+                marks,
+                labels,
+                state,
+                count,
+                actions: each(actions, f),
+            },
+            Self::Server {
+                state,
+                name,
+                command,
+                actions,
+                children,
+            } => Self::Server {
+                state,
+                name,
+                command,
+                actions: each(actions, f),
+                children: each(children, f),
+            },
+            Self::Setting { label, children } => Self::Setting {
+                label,
+                children: each(children, f),
+            },
+            Self::Section {
+                id,
+                title,
+                open,
+                small,
+                lead,
+                children,
+            } => Self::Section {
+                id,
+                title,
+                open,
+                small,
+                lead: each(lead, f),
+                children: each(children, f),
+            },
+            Self::Keys {
+                id,
+                keys,
+                through,
+                action,
+                focus,
+                children,
+            } => Self::Keys {
+                id,
+                keys,
+                through,
+                action,
+                focus,
+                children: each(children, f),
+            },
+            Self::Modal {
+                title,
+                children,
+                dismiss,
+            } => Self::Modal {
+                title,
+                children: each(children, f),
+                dismiss,
+            },
+            Self::Table { head, rows, widths } => Self::Table {
+                head,
+                rows: rows.into_iter().map(|row| each(row, f)).collect(),
+                widths,
+            },
+            Self::Tabs { id, tabs } => Self::Tabs {
+                id,
+                tabs: tabs
+                    .into_iter()
+                    .map(|tab| Tab {
+                        children: each(tab.children, f),
+                        ..tab
+                    })
+                    .collect(),
+            },
+            Self::Board { action, columns } => Self::Board {
+                action,
+                columns: columns
+                    .into_iter()
+                    .map(|column| BoardColumn {
+                        cards: column
+                            .cards
+                            .into_iter()
+                            .map(|card| BoardCard {
+                                id: card.id,
+                                children: each(card.children, f),
+                            })
+                            .collect(),
+                        ..column
+                    })
+                    .collect(),
+            },
+            other => other,
+        }
+    }
+
+    /// The pieces this one holds, in the order they are drawn.
+    pub fn held(&self) -> Vec<&Node> {
+        match self {
+            Self::Stack { children }
+            | Self::Row { children }
+            | Self::Line { children }
+            | Self::Scroll { children, .. }
+            | Self::Card { children }
+            | Self::Setting { children, .. }
+            | Self::Keys { children, .. }
+            | Self::Modal { children, .. } => children.iter().collect(),
+            Self::List { items } => items.iter().collect(),
+            Self::Header { meta, actions, .. } => {
+                meta.iter().chain(actions).collect()
+            }
+            Self::Change { trailing, .. } => trailing.iter().collect(),
+            Self::RuleRow { actions, .. } => actions.iter().collect(),
+            Self::Server {
+                actions, children, ..
+            } => actions.iter().chain(children).collect(),
+            Self::Section { lead, children, .. } => {
+                lead.iter().chain(children).collect()
+            }
+            Self::Table { rows, .. } => rows.iter().flatten().collect(),
+            Self::Tabs { tabs, .. } => {
+                tabs.iter().flat_map(|tab| &tab.children).collect()
+            }
+            Self::Board { columns, .. } => columns
+                .iter()
+                .flat_map(|column| &column.cards)
+                .flat_map(|card| &card.children)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether it is one of the pieces a settings page binds.
     pub fn is_setting(&self) -> bool {
         matches!(
@@ -906,12 +1211,12 @@ mod tests {
     #[test]
     fn reads_and_writes_the_wire_shape() {
         let wire = json!({ "piece": "stack", "children": [
-            { "piece": "status", "text": "on", "detail": "2 turns", "tone": "good" },
+            { "piece": "status", "state": "working", "count": 2, "label": "2 running" },
             { "piece": "rows", "rows": [{ "key": "a", "value": "1" }] },
-            { "piece": "progress", "share": 0.5, "label": "half" },
+            { "piece": "bars", "lit": 10, "total": 20, "marks": [] },
             { "piece": "code", "lang": "rust", "text": "fn f() {}", "first_line": 3 },
-            { "piece": "button", "label": "Reset", "action": "reset", "args": { "n": 1 }, "kind": "danger", "icon": null },
-            { "piece": "row", "children": [{ "piece": "badge", "text": "x", "tone": "warn" }] },
+            { "piece": "button", "label": "Reset", "action": "reset", "args": { "n": 1 }, "kind": "ghost", "icon": null },
+            { "piece": "row", "children": [{ "piece": "badge", "text": "x", "hot": true }] },
             { "piece": "list", "items": [{ "piece": "mono", "text": "m" }] },
             { "piece": "table", "head": ["a"], "rows": [[{ "piece": "text", "text": "1" }]], "widths": [2.0] },
             { "piece": "title", "text": "Ledger", "subtitle": "What was pruned" },
@@ -928,7 +1233,7 @@ mod tests {
     }
 
     /// What Luau's builders leave out reads as missing: a bare string is
-    /// text, `null` is no value, a button without a kind is secondary.
+    /// text, `null` is no value, a button without a kind is plain.
     #[test]
     fn strings_nulls_and_defaults() {
         assert_eq!(Node::read(&json!("hi")), Node::text("hi"));
@@ -948,11 +1253,10 @@ mod tests {
                 label: "Go".into(),
                 action: "go".into(),
                 args: json!({}),
-                kind: Kind::Secondary,
+                kind: Kind::Plain,
                 icon: None,
-                size: ButtonSize::Small,
+                size: ButtonSize::Medium,
                 wide: false,
-                detail: None,
             }
         );
     }
@@ -1004,7 +1308,7 @@ mod tests {
             { "piece": "section", "id": "more", "title": "More", "open": true,
               "children": [{ "piece": "text", "text": "in" }] },
             { "piece": "tabs", "id": "views", "tabs": [
-                { "label": "One", "children": [{ "piece": "rule" }] },
+                { "label": "One", "badge": "3", "children": [{ "piece": "rule" }] },
                 { "label": "Two", "children": [{ "piece": "nope" }] },
             ] },
         ]});
@@ -1063,178 +1367,178 @@ mod tests {
         assert_eq!(tab_key("views"), "views.tab");
     }
 
-    /// The pieces of the printed language read and write their wire
-    /// shape; what a builder leaves out is neutral, quiet and unmarked,
-    /// and a color or a state with no such name does not read.
+    /// The tags of the pieces, as they are on the wire: a tree kept in a
+    /// fixture or sent to a phone reads by these, so a rename here is a
+    /// change of the contract.
     #[test]
-    fn marks_stamps_and_ticks() {
-        let wire = json!({ "piece": "row", "children": [
-            { "piece": "kanji", "text": "憶", "tone": "teal" },
-            { "piece": "ticks", "lit": 6, "total": 21, "tone": "bad", "marked": [6, 16] },
-            { "piece": "mark", "state": "asks", "count": 3 },
-            { "piece": "stamp", "label": "exit 0", "tone": "good" },
-            { "piece": "square", "label": "1", "style": "outlined", "tone": "yellow" },
-            { "piece": "slip", "text": "Cap applies to server hints too", "tone": "teal", "dashed": true },
-            { "piece": "figure", "text": "14:00" },
-        ]});
-        let node = Node::read(&wire);
-        assert!(
-            matches!(&node, Node::Row { children } if children.iter().all(|child| !matches!(child, Node::Invalid { .. }))),
-            "{node:?}"
-        );
-        assert_eq!(node.value(), wire);
-        assert_eq!(
-            Node::read(&json!({ "piece": "ticks", "total": 10 })),
-            Node::Ticks {
-                lit: 0,
-                total: 10,
-                tone: Ink::Neutral,
-                marked: Vec::new(),
-                labels: Vec::new(),
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "square", "label": "2" })),
-            Node::Square {
-                label: "2".into(),
-                style: SquareLook::Quiet,
-                tone: Ink::Neutral,
-                action: None,
-                args: Value::Null,
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "mark", "state": "met" })),
-            Node::Mark {
-                state: MarkState::Met,
-                count: None,
-            }
-        );
-        for bad in [
-            json!({ "piece": "mark", "state": "happy" }),
-            json!({ "piece": "stamp", "label": "x", "tone": "mauve" }),
-            json!({ "piece": "ticks", "lit": 2 }),
-        ] {
-            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
-        }
-    }
-
-    /// The pieces results and change lists are made of read and write
-    /// their wire shape; what a builder leaves out is not written, so a
-    /// piece from before them reads and writes as it did.
-    #[test]
-    fn headers_bands_rails_and_marked_lines() {
-        let wire = json!({ "piece": "stack", "children": [
-            { "piece": "header", "title": "Changes", "meta": "3 files", "actions": [
-                { "piece": "button", "label": "Land", "action": "land", "args": {},
-                  "kind": "hot", "icon": null },
-            ] },
-            { "piece": "heading", "text": "Recalled", "tone": "teal" },
-            { "piece": "band", "children": [
-                { "piece": "marked", "text": "let retry = after;", "spans": [[5, 9], [13, 17]] },
-            ] },
-            { "piece": "rail", "children": [
-                { "piece": "row", "children": [
-                    { "piece": "square", "label": "1", "style": "filled", "tone": "info",
-                      "action": "pick", "args": { "n": 1 } },
-                    { "piece": "text", "text": "first" },
-                ] },
-            ] },
-            { "piece": "slip", "text": "Cap applies to hints", "tone": "teal", "dashed": false,
-              "to": { "plugin": null, "page": "note", "params": { "id": "cap" } } },
-            { "piece": "button", "label": "Start", "action": "start", "args": {},
-              "kind": "primary", "icon": null, "size": "large" },
-        ]});
-        let node = Node::read(&wire);
-        let Node::Stack { children } = &node else {
-            panic!("a stack: {node:?}")
-        };
-        assert!(
-            children
-                .iter()
-                .all(|child| !matches!(child, Node::Invalid { .. })),
-            "{node:?}"
-        );
-        assert_eq!(node.value(), wire);
-        assert_eq!(
-            children[5],
-            Node::Button {
-                label: "Start".into(),
-                action: "start".into(),
-                args: json!({}),
-                kind: Kind::Primary,
-                icon: None,
-                size: ButtonSize::Large,
-                wide: false,
-                detail: None,
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "header", "title": "Files" })),
-            Node::Header {
-                title: "Files".into(),
-                meta: None,
-                actions: Vec::new(),
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "marked", "text": "plain" })),
-            Node::Marked {
-                text: "plain".into(),
-                spans: Vec::new(),
-            }
-        );
-        // Pieces from before these: nothing new is written for them.
-        for old in [
-            json!({ "piece": "heading", "text": "Rules" }),
-            json!({ "piece": "square", "label": "2", "style": "quiet", "tone": "neutral" }),
-            json!({ "piece": "slip", "text": "kept", "tone": "good", "dashed": false }),
-            json!({ "piece": "button", "label": "Go", "action": "go", "args": {},
-                    "kind": "secondary", "icon": null }),
-        ] {
-            let node = Node::read(&old);
+    fn the_wire_names_of_the_pieces_are_pinned() {
+        let link = json!({ "plugin": null, "page": "note", "params": {} });
+        let pieces = [
+            json!({ "piece": "text", "text": "x" }),
+            json!({ "piece": "rich", "text": "x" }),
+            json!({ "piece": "mono", "text": "x" }),
+            json!({ "piece": "num", "text": "5 checked" }),
+            json!({ "piece": "say", "text": "x" }),
+            json!({ "piece": "heading", "text": "x" }),
+            json!({ "piece": "header", "title": "x" }),
+            json!({ "piece": "markdown", "text": "x" }),
+            json!({ "piece": "icon", "name": "memory" }),
+            json!({ "piece": "badge", "text": "3", "hot": true }),
+            json!({ "piece": "pill", "text": "fact", "mono": true }),
+            json!({ "piece": "status", "state": "working" }),
+            json!({ "piece": "rows" }),
+            json!({ "piece": "table" }),
+            json!({ "piece": "title", "text": "x" }),
+            json!({ "piece": "list" }),
+            json!({ "piece": "code", "text": "x" }),
+            json!({ "piece": "toned", "text": "x", "tone": "bad" }),
+            json!({ "piece": "stack" }),
+            json!({ "piece": "row" }),
+            json!({ "piece": "line" }),
+            json!({ "piece": "scroll" }),
+            json!({ "piece": "rule" }),
+            json!({ "piece": "gap" }),
+            json!({ "piece": "card" }),
+            json!({ "piece": "change", "title": "x", "to": link }),
+            json!({ "piece": "rule_row", "name": "R1", "text": "x" }),
+            json!({ "piece": "server", "state": "ask", "name": "db" }),
+            json!({ "piece": "tool", "name": "git_push" }),
+            json!({ "piece": "note", "title": "x" }),
+            json!({ "piece": "setting", "label": "x" }),
+            json!({ "piece": "switch", "label": "x", "on": true, "action": "a" }),
+            json!({ "piece": "section", "id": "s", "title": "x" }),
+            json!({ "piece": "input", "id": "i" }),
+            json!({ "piece": "search", "id": "q" }),
+            json!({ "piece": "keys", "id": "k", "action": "a" }),
+            json!({ "piece": "modal", "title": "x" }),
+            json!({ "piece": "image", "key": "k", "mime": "image/png", "fetch": {} }),
+            json!({ "piece": "qr", "text": "x", "size": 120.0 }),
+            json!({ "piece": "fetched", "key": "k", "fetch": {} }),
+            json!({ "piece": "diff", "text": "x" }),
+            json!({ "piece": "marked", "text": "x" }),
+            json!({ "piece": "terminal", "id": "t" }),
+            json!({ "piece": "ticker", "id": "t", "since": 0 }),
+            json!({ "piece": "due", "id": "d", "at": 0 }),
+            json!({ "piece": "ago", "id": "a", "at": 0 }),
+            json!({ "piece": "spacer" }),
+            json!({ "piece": "graph" }),
+            json!({ "piece": "board", "action": "move" }),
+            json!({ "piece": "tabs", "id": "t" }),
+            json!({ "piece": "empty", "text": "x" }),
+            json!({ "piece": "button", "label": "x", "action": "a" }),
+            json!({ "piece": "segments", "action": "a" }),
+            json!({ "piece": "link", "label": "x", "to": link }),
+            json!({ "piece": "toggle", "key": "k" }),
+            json!({ "piece": "choice", "key": "k" }),
+            json!({ "piece": "field", "key": "k" }),
+            json!({ "piece": "bars", "lit": 3 }),
+            json!({ "piece": "step", "tool": "read" }),
+            json!({ "piece": "figure", "text": "0.95" }),
+        ];
+        for piece in &pieces {
+            let node = Node::read(piece);
             assert!(!matches!(node, Node::Invalid { .. }), "{node:?}");
-            assert_eq!(node.value(), old);
+            assert_eq!(node.value()["piece"], piece["piece"], "{piece}");
         }
-        assert_eq!(
-            Node::read(&json!({ "piece": "heading", "text": "Rules" })),
-            Node::Heading {
-                text: "Rules".into(),
-                tone: Ink::Neutral,
-            }
-        );
-        for bad in [
-            json!({ "piece": "button", "label": "Go", "action": "go", "size": "huge" }),
-            json!({ "piece": "heading", "text": "x", "tone": "mauve" }),
-            json!({ "piece": "marked", "text": "x", "spans": [[1]] }),
-            json!({ "piece": "header" }),
+        // Every piece but the one that did not read is in the list.
+        let named: Vec<&str> = PIECES.iter().map(|(name, _)| *name).collect();
+        for piece in &pieces {
+            let name = piece["piece"].as_str().unwrap();
+            assert!(named.contains(&name), "{name} is not drawn by `wire`");
+        }
+        assert_eq!(named.len(), pieces.len() + 1, "a piece with no pin");
+        // The names of what a field holds.
+        for (value, name) in [
+            (json!(Kind::Primary), "primary"),
+            (json!(Kind::Plain), "plain"),
+            (json!(Kind::Ghost), "ghost"),
+            (json!(ButtonSize::Small), "small"),
+            (json!(ButtonSize::Medium), "medium"),
+            (json!(ButtonSize::Large), "large"),
+            (json!(State::Working), "working"),
+            (json!(State::Done), "done"),
+            (json!(State::Met), "met"),
+            (json!(State::Stopped), "stopped"),
+            (json!(State::Ask), "ask"),
+            (json!(State::Ready), "ready"),
+            (json!(State::Flagged), "flagged"),
+            (json!(State::Held), "held"),
+            (json!(State::Goal), "goal"),
+            (json!(State::Idle), "idle"),
+            (json!(BarsLook::Calm), "calm"),
+            (json!(BarsLook::Hot), "hot"),
+            (json!(Tone::Neutral), "neutral"),
+            (json!(Tone::Good), "good"),
+            (json!(Tone::Warn), "warn"),
+            (json!(Tone::Bad), "bad"),
+            (json!(Tone::Info), "info"),
         ] {
-            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
+            assert_eq!(value, json!(name));
         }
     }
 
-    /// Wide buttons, gaps, tick labels, the printed QR code and segments
-    /// read and write their wire shape; what a builder leaves out is not
-    /// written, so a piece from before them reads and writes as it did.
+    /// The pieces of the old printed look are gone: a tree that still
+    /// names one says so where it stands.
     #[test]
-    fn wide_buttons_gaps_labels_and_segments() {
+    fn the_old_pieces_do_not_read() {
+        for old in [
+            json!({ "piece": "kanji", "text": "憶" }),
+            json!({ "piece": "slip", "text": "a note" }),
+            json!({ "piece": "stamp", "label": "exit 0" }),
+            json!({ "piece": "square", "label": "1" }),
+            json!({ "piece": "pips", "tones": [] }),
+            json!({ "piece": "ticks", "total": 10 }),
+            json!({ "piece": "progress", "share": 0.5 }),
+            json!({ "piece": "mark", "state": "met" }),
+            json!({ "piece": "rail" }),
+            json!({ "piece": "band" }),
+            json!({ "piece": "status", "text": "on", "tone": "good" }),
+            json!({ "piece": "button", "label": "x", "action": "a", "kind": "hot" }),
+            json!({ "piece": "button", "label": "x", "action": "a", "kind": "danger" }),
+            json!({ "piece": "button", "label": "x", "action": "a", "kind": "secondary" }),
+        ] {
+            assert!(matches!(Node::read(&old), Node::Invalid { .. }), "{old}");
+        }
+    }
+
+    /// States, counts, measures and the rows of the project's screens
+    /// read and write their wire shape; what a builder leaves out is
+    /// quiet, calm and unmarked, and a state or a look with no such
+    /// name does not read.
+    #[test]
+    fn statuses_bars_and_rows() {
         let wire = json!({ "piece": "stack", "children": [
-            { "piece": "button", "label": "Start a run", "action": "start", "args": {},
-              "kind": "primary", "icon": null, "size": "large", "wide": true,
-              "detail": "on main, with the plan" },
-            { "piece": "button", "label": "Skip", "action": "skip", "args": {},
-              "kind": "secondary", "icon": null, "wide": true },
-            { "piece": "gap", "size": "large" },
-            { "piece": "ticks", "lit": 6, "total": 21, "tone": "info", "marked": [16],
-              "labels": [{ "at": 0, "text": "0" }, { "at": 16, "text": "compacts" }] },
-            { "piece": "qr", "text": "heiko://pair", "size": 200.0, "offset": true },
-            { "piece": "segments",
-              "choices": [
-                { "label": "Daily", "value": "daily" },
-                { "label": "Weekly", "value": "weekly" },
-                { "label": "3", "value": 3 },
-              ],
-              "picked": "weekly", "action": "every", "args": { "agent": "tidy" } },
+            { "piece": "status", "state": "flagged", "count": 1, "label": "1 flagged" },
+            { "piece": "badge", "text": "8", "hot": true },
+            { "piece": "pill", "text": "P1", "mono": true },
+            { "piece": "bars", "lit": 19, "total": 20, "look": "hot", "marks": [6, 16],
+              "labels": [{ "at": 6, "text": "review" }, { "at": 16, "text": "block" }] },
+            { "piece": "rule_row", "name": "R6", "text": "The final answer names the tests.",
+              "checks": "checks final answer", "example": "Make the client honor retry-after",
+              "total": 20, "marks": [7, 14],
+              "labels": [{ "at": 5, "text": "0.40" }, { "at": 13, "text": "0.75" }],
+              "state": "held", "count": 1,
+              "actions": [{ "piece": "button", "label": "Edit", "action": "edit", "args": {},
+                            "kind": "ghost", "icon": null, "size": "small" }] },
+            { "piece": "server", "state": "met", "name": "linear", "command": "https://mcp.linear.app/mcp",
+              "actions": [], "children": [
+                { "piece": "row", "children": [{ "piece": "tool", "name": "list_issues" }] },
+              ] },
+            { "piece": "note", "title": "16 in flight per connection", "pill": "fact",
+              "links": "1 link", "age": "3 days ago", "text": "The pool enforces the limit.",
+              "to": { "plugin": null, "page": "note", "params": { "id": "n1" } } },
+            { "piece": "setting", "label": "Answers sent back per run", "children": [
+                { "piece": "segments", "choices": [{ "label": "1", "value": 1 }],
+                  "picked": 1, "action": "retries", "args": {} },
+            ] },
+            { "piece": "search", "id": "q", "placeholder": "Search notes", "submit": "find", "focus": null },
+            { "piece": "card", "children": [
+                { "piece": "change", "id": "R6", "title": "The final answer names the tests.", "trailing": [] },
+                { "piece": "change", "title": "./scripts/db-mcp --readonly", "mono": true, "trailing": [],
+                  "action": "open", "args": { "n": 1 } },
+            ] },
+            { "piece": "say", "text": "Make the HTTP client honor `retry-after` on 429s" },
+            { "piece": "figure", "text": "0.95" },
         ]});
         let node = Node::read(&wire);
         let Node::Stack { children } = &node else {
@@ -1249,51 +1553,165 @@ mod tests {
         assert_eq!(node.value(), wire);
         assert_eq!(Node::read(&node.value()), node);
         assert_eq!(
-            children[0],
+            Node::read(&json!({ "piece": "bars" })),
+            Node::Bars {
+                lit: 0,
+                total: 20,
+                look: BarsLook::Calm,
+                marks: Vec::new(),
+                labels: Vec::new(),
+            }
+        );
+        assert_eq!(
+            Node::read(&json!({ "piece": "status", "state": "met" })),
+            Node::Status {
+                state: State::Met,
+                count: None,
+                label: None,
+            }
+        );
+        // A rule with nothing said of its state is clear.
+        assert_eq!(
+            Node::read(&json!({ "piece": "rule_row", "name": "R3", "text": "x" })),
+            Node::RuleRow {
+                name: "R3".into(),
+                text: "x".into(),
+                checks: String::new(),
+                example: None,
+                total: 20,
+                marks: Vec::new(),
+                labels: Vec::new(),
+                state: State::Met,
+                count: None,
+                actions: Vec::new(),
+            }
+        );
+        assert_eq!(
+            Node::read(&json!({ "piece": "badge", "text": "3" })),
+            Node::Badge {
+                text: "3".into(),
+                hot: false,
+            }
+        );
+        for bad in [
+            json!({ "piece": "status", "state": "happy" }),
+            json!({ "piece": "status" }),
+            json!({ "piece": "bars", "look": "loud" }),
+            json!({ "piece": "bars", "labels": [{ "at": 1 }] }),
+            json!({ "piece": "badge", "text": "x", "hot": "yes" }),
+            json!({ "piece": "server", "name": "db" }),
+            json!({ "piece": "change" }),
+        ] {
+            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
+        }
+    }
+
+    /// Headers, marked lines and buttons read and write their wire
+    /// shape; what a builder leaves out is not written.
+    #[test]
+    fn headers_marked_lines_and_buttons() {
+        let wire = json!({ "piece": "stack", "children": [
+            { "piece": "header", "title": "Constitution",
+              "meta": [
+                { "piece": "num", "text": "5 checked" },
+                { "piece": "status", "state": "stopped", "count": 1, "label": "1 blocked" },
+              ],
+              "actions": [
+                { "piece": "button", "label": "Add a rule", "action": "add", "args": {},
+                  "kind": "plain", "icon": "plus" },
+            ] },
+            { "piece": "heading", "text": "Recalled" },
+            { "piece": "marked", "text": "let retry = after;", "spans": [[5, 9], [13, 17]] },
+            { "piece": "button", "label": "Start", "action": "start", "args": {},
+              "kind": "primary", "icon": null, "size": "large" },
+            { "piece": "button", "label": "Skip", "action": "skip", "args": {},
+              "kind": "ghost", "icon": null, "size": "small", "wide": true },
+        ]});
+        let node = Node::read(&wire);
+        let Node::Stack { children } = &node else {
+            panic!("a stack: {node:?}")
+        };
+        assert!(
+            children
+                .iter()
+                .all(|child| !matches!(child, Node::Invalid { .. })),
+            "{node:?}"
+        );
+        assert_eq!(node.value(), wire);
+        assert_eq!(
+            children[3],
             Node::Button {
-                label: "Start a run".into(),
+                label: "Start".into(),
                 action: "start".into(),
                 args: json!({}),
                 kind: Kind::Primary,
                 icon: None,
                 size: ButtonSize::Large,
-                wide: true,
-                detail: Some("on main, with the plan".into()),
+                wide: false,
             }
         );
         assert_eq!(
-            children[3],
-            Node::Ticks {
-                lit: 6,
-                total: 21,
-                tone: Ink::Info,
-                marked: vec![16],
-                labels: vec![
-                    TickLabel {
-                        at: 0,
-                        text: "0".into(),
-                    },
-                    TickLabel {
-                        at: 16,
-                        text: "compacts".into(),
-                    },
-                ],
+            Node::read(&json!({ "piece": "header", "title": "Files" })),
+            Node::Header {
+                title: "Files".into(),
+                meta: Vec::new(),
+                actions: Vec::new(),
             }
         );
-        // What a builder leaves out: a medium gap, a plain QR code,
-        // nothing picked.
+        assert_eq!(
+            Node::read(&json!({ "piece": "marked", "text": "plain" })),
+            Node::Marked {
+                text: "plain".into(),
+                spans: Vec::new(),
+            }
+        );
+        for bad in [
+            json!({ "piece": "button", "label": "Go", "action": "go", "size": "huge" }),
+            json!({ "piece": "button", "label": "Go", "action": "go", "wide": "yes" }),
+            json!({ "piece": "marked", "text": "x", "spans": [[1]] }),
+            json!({ "piece": "header" }),
+            json!({ "piece": "header", "title": "x", "meta": "3 files" }),
+        ] {
+            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
+        }
+    }
+
+    /// Gaps, the QR code, segments and tabs with counts read and write
+    /// their wire shape.
+    #[test]
+    fn gaps_segments_and_counted_tabs() {
+        let wire = json!({ "piece": "stack", "children": [
+            { "piece": "gap", "size": "large" },
+            { "piece": "qr", "text": "heiko://pair", "size": 200.0 },
+            { "piece": "segments",
+              "choices": [
+                { "label": "Daily", "value": "daily" },
+                { "label": "Weekly", "value": "weekly" },
+                { "label": "3", "value": 3 },
+              ],
+              "picked": "weekly", "action": "every", "args": { "agent": "tidy" } },
+            { "piece": "tabs", "id": "views", "tabs": [
+                { "label": "Rules", "badge": "6", "children": [] },
+                { "label": "Review", "badge": "1", "hot": true, "children": [] },
+                { "label": "Plain", "children": [] },
+            ] },
+        ]});
+        let node = Node::read(&wire);
+        let Node::Stack { children } = &node else {
+            panic!("a stack: {node:?}")
+        };
+        assert!(
+            children
+                .iter()
+                .all(|child| !matches!(child, Node::Invalid { .. })),
+            "{node:?}"
+        );
+        assert_eq!(node.value(), wire);
+        assert_eq!(Node::read(&node.value()), node);
         assert_eq!(
             Node::read(&json!({ "piece": "gap" })),
             Node::Gap {
                 size: GapSize::Medium,
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "qr", "text": "x", "size": 120.0 })),
-            Node::Qr {
-                text: "x".into(),
-                size: 120.,
-                offset: false,
             }
         );
         assert_eq!(
@@ -1305,26 +1723,113 @@ mod tests {
                 args: Value::Null,
             }
         );
-        // Pieces from before these: nothing new is written for them.
-        for old in [
-            json!({ "piece": "button", "label": "Go", "action": "go", "args": {},
-                    "kind": "primary", "icon": null, "size": "medium" }),
-            json!({ "piece": "ticks", "lit": 2, "total": 10, "tone": "good", "marked": [] }),
-            json!({ "piece": "qr", "text": "x", "size": 200.0 }),
-        ] {
-            let node = Node::read(&old);
-            assert!(!matches!(node, Node::Invalid { .. }), "{node:?}");
-            assert_eq!(node.value(), old);
-        }
         for bad in [
             json!({ "piece": "gap", "size": "huge" }),
-            json!({ "piece": "ticks", "total": 4, "labels": [{ "at": 1 }] }),
             json!({ "piece": "segments", "choices": [{ "label": "x", "value": 1 }] }),
             json!({ "piece": "segments", "action": "pick", "choices": [{ "value": 1 }] }),
-            json!({ "piece": "button", "label": "Go", "action": "go", "wide": "yes" }),
         ] {
             assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
         }
+    }
+
+    /// A walk of a tree reaches every piece a piece holds, by either
+    /// way of walking: a piece that holds others is known in one place.
+    #[test]
+    fn a_walk_reaches_what_every_piece_holds() {
+        let leaf = |n: u32| json!({ "piece": "num", "text": n.to_string() });
+        let holders = [
+            json!({ "piece": "stack", "children": [leaf(1)] }),
+            json!({ "piece": "row", "children": [leaf(1)] }),
+            json!({ "piece": "line", "children": [leaf(1)] }),
+            json!({ "piece": "scroll", "children": [leaf(1)] }),
+            json!({ "piece": "card", "children": [leaf(1)] }),
+            json!({ "piece": "list", "items": [leaf(1)] }),
+            json!({ "piece": "header", "title": "t", "meta": [leaf(1)], "actions": [leaf(2)] }),
+            json!({ "piece": "change", "title": "t", "trailing": [leaf(1)] }),
+            json!({ "piece": "rule_row", "name": "R1", "text": "t", "actions": [leaf(1)] }),
+            json!({ "piece": "server", "state": "met", "name": "s", "actions": [leaf(1)], "children": [leaf(2)] }),
+            json!({ "piece": "setting", "label": "l", "children": [leaf(1)] }),
+            json!({ "piece": "section", "id": "s", "title": "t", "lead": [leaf(1)], "children": [leaf(2)] }),
+            json!({ "piece": "keys", "id": "k", "action": "a", "children": [leaf(1)] }),
+            json!({ "piece": "modal", "title": "t", "children": [leaf(1)] }),
+            json!({ "piece": "table", "rows": [[leaf(1), leaf(2)]] }),
+            json!({ "piece": "tabs", "id": "t", "tabs": [{ "label": "a", "children": [leaf(1)] }] }),
+            json!({ "piece": "board", "action": "a", "columns": [
+                { "id": "c", "title": "C", "cards": [{ "id": "k", "children": [leaf(1)] }] },
+            ] }),
+        ];
+        for holder in holders {
+            let node = Node::read(&holder);
+            let held = node.held().len();
+            assert!(held > 0, "{holder}");
+            let mut seen = 0;
+            let mapped = node.clone().map_children(&mut |child| {
+                seen += 1;
+                assert!(matches!(child, Node::Num { .. }), "{child:?}");
+                Node::Rule
+            });
+            assert_eq!(seen, held, "{holder}");
+            assert!(
+                mapped.held().iter().all(|child| **child == Node::Rule),
+                "{mapped:?}"
+            );
+        }
+        // Every piece that reads with pieces in it is one of them.
+        for (name, fields) in PIECES {
+            let holds = fields.iter().any(|(_, field)| {
+                matches!(field, Field::Children | Field::Rows)
+            });
+            let mut object = Map::new();
+            object.insert("piece".into(), json!(name));
+            for (field, kind) in *fields {
+                let value = match kind {
+                    Field::Children => json!([leaf(1)]),
+                    Field::Rows => json!([[leaf(1)]]),
+                    Field::Text | Field::MaybeText => json!("x"),
+                    Field::Flag => json!(true),
+                    Field::Tone => json!("good"),
+                    Field::State => json!("met"),
+                    Field::Kind => json!("plain"),
+                    Field::Look => json!("calm"),
+                    Field::Short | Field::Count | Field::Time => json!(1),
+                    Field::Size => continue,
+                    Field::Any => json!({}),
+                    Field::To => {
+                        json!({ "plugin": null, "page": "p", "params": {} })
+                    }
+                };
+                object.insert((*field).into(), value);
+            }
+            let node = Node::read(&Value::Object(object));
+            if holds && !matches!(node, Node::Invalid { .. }) {
+                assert!(!node.held().is_empty(), "{name} holds pieces");
+            }
+        }
+    }
+
+    /// A page's head comes off a tree that starts with one, and off no
+    /// other: a header further down is a section's title.
+    #[test]
+    fn a_tree_that_starts_with_a_header_gives_its_head() {
+        let header = |title: &str| Node::Header {
+            title: title.into(),
+            meta: vec![Node::Num { text: "5".into() }],
+            actions: vec![Node::Rule],
+        };
+        let (head, rest) =
+            Node::stack([header("Memory"), Node::text("a")]).split_head();
+        let head = head.unwrap();
+        assert_eq!(head.title, "Memory");
+        assert_eq!(head.meta, [Node::Num { text: "5".into() }]);
+        assert_eq!(head.actions, [Node::Rule]);
+        assert_eq!(rest, Node::stack([Node::text("a")]));
+        let (head, rest) = header("Alone").split_head();
+        assert_eq!(head.unwrap().title, "Alone");
+        assert_eq!(rest, Node::stack([]));
+        let later = Node::stack([Node::text("a"), header("Settings")]);
+        assert_eq!(later.clone().split_head(), (None, later));
+        let row = Node::row([header("In a row")]);
+        assert_eq!(row.clone().split_head(), (None, row));
     }
 
     /// Every icon a tree can name is found by its file's name.
@@ -1342,14 +1847,15 @@ mod tests {
         MaybeText,
         Flag,
         Tone,
-        Ink,
+        State,
+        Kind,
+        Look,
         Children,
         Rows,
         Short,
         Count,
         Time,
         Size,
-        Share,
         Any,
         To,
     }
@@ -1362,26 +1868,25 @@ mod tests {
             ("text", &[("text", Text)]),
             ("rich", &[("text", Text)]),
             ("mono", &[("text", Text)]),
-            ("heading", &[("text", Text), ("tone", Ink)]),
+            ("num", &[("text", Text)]),
+            ("say", &[("text", Text)]),
+            ("heading", &[("text", Text)]),
             (
                 "header",
-                &[("title", Text), ("meta", MaybeText), ("actions", Children)],
+                &[("title", Text), ("meta", Children), ("actions", Children)],
             ),
             ("markdown", &[("text", Text)]),
             ("icon", &[("name", Text), ("tone", Tone)]),
-            ("badge", &[("text", Text), ("tone", Tone)]),
-            ("pill", &[("text", Text), ("tone", Tone)]),
+            ("badge", &[("text", Text), ("hot", Flag)]),
+            ("pill", &[("text", Text), ("mono", Flag)]),
             (
                 "status",
-                &[("text", Text), ("detail", MaybeText), ("tone", Tone)],
+                &[("state", State), ("count", Count), ("label", MaybeText)],
             ),
+            ("rows", &[]),
             ("table", &[("rows", Rows), ("widths", Size)]),
-            (
-                "title",
-                &[("text", Text), ("subtitle", MaybeText), ("tone", Ink)],
-            ),
+            ("title", &[("text", Text), ("subtitle", MaybeText)]),
             ("list", &[("items", Children)]),
-            ("progress", &[("share", Share), ("label", MaybeText)]),
             (
                 "code",
                 &[("lang", MaybeText), ("text", Text), ("first_line", Count)],
@@ -1392,9 +1897,58 @@ mod tests {
             ("line", &[("children", Children)]),
             ("scroll", &[("height", Size), ("children", Children)]),
             ("rule", &[]),
+            ("gap", &[]),
             ("card", &[("children", Children)]),
-            ("band", &[("children", Children)]),
-            ("rail", &[("children", Children)]),
+            (
+                "change",
+                &[
+                    ("id", MaybeText),
+                    ("title", Text),
+                    ("mono", Flag),
+                    ("trailing", Children),
+                    ("to", To),
+                    ("action", MaybeText),
+                    ("args", Any),
+                ],
+            ),
+            (
+                "rule_row",
+                &[
+                    ("name", Text),
+                    ("text", Text),
+                    ("checks", Text),
+                    ("example", MaybeText),
+                    ("total", Count),
+                    ("state", State),
+                    ("count", Count),
+                    ("actions", Children),
+                ],
+            ),
+            (
+                "server",
+                &[
+                    ("state", State),
+                    ("name", Text),
+                    ("command", Text),
+                    ("actions", Children),
+                    ("children", Children),
+                ],
+            ),
+            ("tool", &[("name", Text)]),
+            (
+                "note",
+                &[
+                    ("title", Text),
+                    ("pill", MaybeText),
+                    ("links", MaybeText),
+                    ("age", MaybeText),
+                    ("text", Text),
+                    ("to", To),
+                    ("action", MaybeText),
+                    ("args", Any),
+                ],
+            ),
+            ("setting", &[("label", Text), ("children", Children)]),
             (
                 "switch",
                 &[
@@ -1425,6 +1979,16 @@ mod tests {
                 ],
             ),
             (
+                "search",
+                &[
+                    ("id", Text),
+                    ("placeholder", MaybeText),
+                    ("submit", MaybeText),
+                    ("focus", Count),
+                ],
+            ),
+            ("keys", &[("id", Text), ("action", Text), ("children", Children)]),
+            (
                 "modal",
                 &[
                     ("title", Text),
@@ -1441,7 +2005,7 @@ mod tests {
                     ("height", Size),
                 ],
             ),
-            ("qr", &[("text", Text), ("size", Size), ("offset", Flag)]),
+            ("qr", &[("text", Text), ("size", Size)]),
             ("fetched", &[("key", Text), ("fetch", Any)]),
             ("diff", &[("text", Text), ("path", MaybeText)]),
             ("marked", &[("text", Text)]),
@@ -1459,6 +2023,8 @@ mod tests {
             ("ago", &[("id", Text), ("at", Time)]),
             ("spacer", &[]),
             ("graph", &[("height", Size)]),
+            ("board", &[("action", Text)]),
+            ("tabs", &[("id", Text)]),
             ("empty", &[("text", Text)]),
             (
                 "button",
@@ -1466,33 +2032,25 @@ mod tests {
                     ("label", Text),
                     ("action", Text),
                     ("args", Any),
+                    ("kind", Kind),
                     ("icon", MaybeText),
                     ("wide", Flag),
-                    ("detail", MaybeText),
                 ],
             ),
+            ("segments", &[("action", Text), ("picked", Any)]),
             ("link", &[("label", Text), ("to", To)]),
             ("toggle", &[("key", Text), ("label", MaybeText)]),
             ("choice", &[("key", Text), ("args", Any)]),
             ("field", &[("key", Text)]),
-            ("ticks", &[("lit", Count), ("total", Count), ("tone", Ink)]),
-            ("mark", &[("count", Count)]),
-            ("stamp", &[("label", Text), ("tone", Ink)]),
             (
-                "square",
-                &[
-                    ("label", Text),
-                    ("tone", Ink),
-                    ("action", MaybeText),
-                    ("args", Any),
-                ],
+                "bars",
+                &[("lit", Count), ("total", Count), ("look", Look)],
             ),
             (
-                "slip",
-                &[("text", Text), ("tone", Ink), ("dashed", Flag), ("to", To)],
+                "step",
+                &[("tool", Text), ("subject", Text), ("receipt", Text)],
             ),
             ("figure", &[("text", Text)]),
-            ("kanji", &[("text", Text), ("tone", Ink)]),
             ("invalid", &[("why", Text)]),
         ]
     };
@@ -1533,9 +2091,13 @@ mod tests {
                 Field::Tone => json!(
                     ["neutral", "good", "warn", "bad", "info", "loud"][pick(5)]
                 ),
-                Field::Ink => {
-                    json!(["neutral", "teal", "bright", "bad", "loud"][pick(4)])
+                Field::State => {
+                    json!(["working", "met", "ask", "held", "happy"][pick(4)])
                 }
+                Field::Kind => {
+                    json!(["primary", "plain", "ghost", "hot"][pick(3)])
+                }
+                Field::Look => json!(["calm", "hot", "loud"][pick(2)]),
                 Field::Children => children(tc),
                 Field::Rows => {
                     let rows = pick(2);
@@ -1554,7 +2116,6 @@ mod tests {
                     4 => json!(0.1),
                     _ => json!(12),
                 },
-                Field::Share => json!([0.5, 1e300, -0.0, 2.0][pick(3)]),
                 Field::Any => match pick(3) {
                     0 => Value::Null,
                     1 => json!({ "n": 1 }),

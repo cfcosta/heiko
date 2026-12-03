@@ -17,7 +17,7 @@ use gpui::{
     rems,
 };
 use heiko_ui_kit::{
-    assets::Icon,
+    assets::{Icon, State as Glyph},
     components::*,
     markdown::Align,
     prose::{markdown, rich},
@@ -25,6 +25,8 @@ use heiko_ui_kit::{
 };
 pub use heiko_ui_plugin::tree::{
     Act,
+    BarLabel,
+    BarsLook,
     BoardCard,
     BoardColumn,
     ButtonSize,
@@ -32,19 +34,16 @@ pub use heiko_ui_plugin::tree::{
     GapSize,
     GraphNode,
     ImageSpec,
-    Ink,
     KeyValue,
     Kind,
     MAX_CHILDREN,
     MAX_DEPTH,
-    MarkState,
     Node,
     Segment,
-    SquareLook,
+    State,
     StepState,
     Tab,
     TerminalSpec,
-    TickLabel,
     TickerSpec,
     Tone,
     draft_key,
@@ -53,53 +52,57 @@ pub use heiko_ui_plugin::tree::{
 };
 use serde_json::{Map, Value};
 
-/// How big a button of `kind` and `size` is: a quiet one in a list is
-/// small, and the one thing to do is never smaller than a bar's button.
-fn btn_size(kind: Kind, size: ButtonSize) -> BtnSize {
-    match (kind, size) {
-        (Kind::Hot, _)
-        | (Kind::Secondary | Kind::Danger, ButtonSize::Small) => BtnSize::Small,
-        (Kind::Primary, ButtonSize::Small)
-        | (Kind::Secondary | Kind::Danger, ButtonSize::Medium) => BtnSize::Base,
-        (Kind::Primary, ButtonSize::Medium)
-        | (Kind::Secondary | Kind::Danger, ButtonSize::Large) => {
-            BtnSize::Medium
-        }
-        (Kind::Primary, ButtonSize::Large) => BtnSize::Touch,
+/// How big a button of `size` is: 24 px in a row, 28 px in a bar or on
+/// a page (the primary one 30 px), 30 px on a card, where a phone has
+/// the 44 px a finger hits.
+fn btn_size(size: ButtonSize, compact: bool) -> BtnSize {
+    match size {
+        ButtonSize::Small => BtnSize::Small,
+        ButtonSize::Medium => BtnSize::Base,
+        ButtonSize::Large if compact => BtnSize::Touch,
+        ButtonSize::Large => BtnSize::Medium,
     }
 }
 
-fn mark_state(state: MarkState) -> State {
+/// The kit's icon of a state.
+fn glyph(state: State) -> Glyph {
     match state {
-        MarkState::Working => State::Working,
-        MarkState::Asks => State::Asks,
-        MarkState::Failing => State::Failing,
-        MarkState::Met => State::Met,
-        MarkState::Limit => State::Limit,
-        MarkState::Cap => State::Cap,
-        MarkState::Idle => State::Idle,
+        State::Working => Glyph::Working,
+        State::Done | State::Idle => Glyph::Idle,
+        State::Met => Glyph::Met,
+        State::Stopped => Glyph::Failing,
+        State::Ask => Glyph::Asks,
+        State::Ready => Glyph::ReadyToLand,
+        State::Flagged => Glyph::Flagged,
+        State::Held => Glyph::Held,
+        State::Goal => Glyph::Goal,
     }
 }
 
-/// The color an ink writes in: lime for good, pink for bad, violet for
-/// what waits on the person, cyan for what a tool wrote.
-fn ink_color(ink: Ink, t: &Theme) -> Hsla {
-    match ink {
-        Ink::Good => t.green,
-        Ink::Bad => t.red,
-        Ink::Warn | Ink::Info | Ink::Purple => t.accent_text,
-        Ink::Teal | Ink::Cyan => t.roles.code,
-        Ink::Bright => t.text,
-        Ink::Yellow | Ink::Neutral => t.text_soft,
+/// What a state is called, for who cannot see its icon.
+fn state_name(state: State) -> &'static str {
+    match state {
+        State::Working => "working",
+        State::Done => "done",
+        State::Met => "met",
+        State::Stopped => "stopped",
+        State::Ask => "ask",
+        State::Ready => "ready",
+        State::Flagged => "flagged",
+        State::Held => "held",
+        State::Goal => "goal",
+        State::Idle => "idle",
     }
 }
 
-/// The color an ink outlines in: a neutral one is any thin border.
-fn ink_outline(ink: Ink, t: &Theme) -> Hsla {
-    match ink {
-        Ink::Neutral => t.border_strong,
-        ink => ink_color(ink, t),
-    }
+/// Where a piece stands among those it is drawn with.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// The first of its list, or the tree's root.
+    first: bool,
+    /// Right after a [`Node::Change`]: a change here is the next row of
+    /// the same list, under a line.
+    joined: bool,
 }
 
 /// The color a tone writes in, a neutral one in `quiet`.
@@ -148,7 +151,8 @@ fn card_title(children: &[Node]) -> String {
             Node::Text { text }
             | Node::Rich { text }
             | Node::Mono { text }
-            | Node::Heading { text, .. }
+            | Node::Say { text }
+            | Node::Heading { text }
             | Node::Title { text, .. } => Some(text.clone()),
             Node::Row { children } | Node::Stack { children } => {
                 Some(card_title(children)).filter(|title| !title.is_empty())
@@ -321,7 +325,11 @@ impl<'a> Draw<'a> {
 
     /// Draws `node`.
     pub fn draw(&self, node: &Node, cx: &mut App) -> AnyElement {
-        self.at(node, 0, &self.id, cx)
+        let root = Place {
+            first: true,
+            joined: false,
+        };
+        self.placed(node, 0, &self.id, root, cx)
     }
 
     fn children(
@@ -333,7 +341,17 @@ impl<'a> Draw<'a> {
     ) -> Vec<AnyElement> {
         let mut drawn = Vec::new();
         for (n, child) in nodes.iter().take(MAX_CHILDREN).enumerate() {
-            drawn.push(self.at(child, depth + 1, &format!("{path}.{n}"), cx));
+            let place = Place {
+                first: n == 0,
+                joined: n > 0 && matches!(nodes[n - 1], Node::Change { .. }),
+            };
+            drawn.push(self.placed(
+                child,
+                depth + 1,
+                &format!("{path}.{n}"),
+                place,
+                cx,
+            ));
         }
         drawn
     }
@@ -341,28 +359,6 @@ impl<'a> Draw<'a> {
     /// Whether the tree is drawn in a phone's width.
     fn compact(&self) -> bool {
         self.width < f32::from(theme::PHONE_MAX)
-    }
-
-    /// Pieces one under the other, as a stack draws them: a header that
-    /// is not the first has room over it, so sections stand apart.
-    fn stacked(
-        &self,
-        nodes: &[Node],
-        depth: usize,
-        path: &str,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
-        self.children(nodes, depth, path, cx)
-            .into_iter()
-            .zip(nodes)
-            .enumerate()
-            .map(|(n, (drawn, node))| match node {
-                Node::Header { .. } if n > 0 => {
-                    div().pt(sp(4.)).child(drawn).into_any_element()
-                }
-                _ => drawn,
-            })
-            .collect()
     }
 
     /// Which of `count` tabs is chosen under `key` of the UI state: the
@@ -670,7 +666,18 @@ impl<'a> Draw<'a> {
         path: &str,
         cx: &mut App,
     ) -> AnyElement {
-        let drawn = self.piece(node, depth, path, cx);
+        self.placed(node, depth, path, Place::default(), cx)
+    }
+
+    fn placed(
+        &self,
+        node: &Node,
+        depth: usize,
+        path: &str,
+        place: Place,
+        cx: &mut App,
+    ) -> AnyElement {
+        let drawn = self.piece(node, depth, path, place, cx);
         // Pieces that size to their content keep it in a column or a
         // table's cell, which would stretch them across.
         match node {
@@ -680,10 +687,9 @@ impl<'a> Draw<'a> {
             | Node::Button { wide: false, .. }
             | Node::Segments { .. }
             | Node::Link { .. }
-            | Node::Mark { .. }
-            | Node::Stamp { .. }
-            | Node::Kanji { .. }
-            | Node::Square { .. } => div()
+            | Node::Status { .. }
+            | Node::Tool { .. }
+            | Node::Figure { .. } => div()
                 .flex()
                 .min_w(size::NONE)
                 .max_w_full()
@@ -693,11 +699,51 @@ impl<'a> Draw<'a> {
         }
     }
 
+    /// A click that opens `to`, or else carries out `action` with
+    /// `args`, when clicks do something and there is one of the two.
+    fn opens(
+        &self,
+        to: &Option<heiko_ui_plugin::Link>,
+        action: &Option<String>,
+        args: &Value,
+    ) -> Option<impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static>
+    {
+        let act = match (to, action) {
+            (Some(to), _) => Act::Navigate(to.clone()),
+            (None, Some(action)) => Act::Plugin {
+                action: action.clone(),
+                args: args.clone(),
+            },
+            (None, None) => return None,
+        };
+        self.click(act)
+    }
+
+    /// Pieces side by side at a row's end: its actions, what trails it.
+    /// They give way when the row is too short for them, and are cut
+    /// at its edge.
+    fn beside(&self, drawn: Vec<AnyElement>) -> Option<AnyElement> {
+        (!drawn.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .min_w(size::NONE)
+                .max_w_full()
+                .overflow_hidden()
+                .gap(sp(1.5))
+                .children(drawn)
+                .into_any_element()
+        })
+    }
+
     fn piece(
         &self,
         node: &Node,
         depth: usize,
         path: &str,
+        place: Place,
         cx: &mut App,
     ) -> AnyElement {
         let t = self.theme;
@@ -715,34 +761,45 @@ impl<'a> Draw<'a> {
             Node::Mono { text } => {
                 mono(text.clone(), Type::PATH, t.text_soft).into_any_element()
             }
-            Node::Heading { text, tone } => sub_heading(text.clone(), t)
-                .when(*tone != Ink::Neutral, |heading| {
-                    heading.text_color(ink_color(*tone, t))
-                })
+            Node::Num { text } => num(text.clone(), t).into_any_element(),
+            Node::Say { text } => feed_prose(text, self.compact(), t)
+                .ml(size::NONE)
                 .into_any_element(),
+            Node::Heading { text } => {
+                sub_heading(text.clone(), t).into_any_element()
+            }
+            // In a body it is a section's title; the page that holds
+            // the tree lifts a first one into its bar.
             Node::Header {
                 title,
                 meta,
                 actions,
             } => {
-                let actions = self.children(actions, depth, path, cx);
-                section_header(
+                let mut side =
+                    self.children(meta, depth, &format!("{path}:meta"), cx);
+                side.extend(self.children(actions, depth, path, cx));
+                heiko_ui_kit::probe::attach(
+                    div()
+                        .w_full()
+                        .min_w(size::NONE)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(sp(3.))
+                        .gap_y(sp(1.5))
+                        .child(
+                            section_title(title.clone(), t)
+                                .flex_1()
+                                .min_w(size::NONE)
+                                // The first thing drawn has no room
+                                // over it.
+                                .when(place.first, |title| title.mt(size::NONE)),
+                        )
+                        .children(self.beside(side)),
                     title.clone(),
-                    meta.clone().map(SharedString::from),
-                    t,
+                    "heading",
+                    title.clone(),
                 )
-                .when(!actions.is_empty(), |head| {
-                    head.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .max_w_full()
-                            .gap_x(sp(2.))
-                            .gap_y(sp(1.5))
-                            .children(actions),
-                    )
-                })
                 .into_any_element()
             }
             Node::Markdown { text } => div()
@@ -757,42 +814,43 @@ impl<'a> Draw<'a> {
                 None => error_line(format!("no icon `{name}`"), t)
                     .into_any_element(),
             },
-            // A count: on the violet wash when it waits on the person.
-            Node::Badge { text, tone } => {
-                badge(text.clone(), *tone == Tone::Warn, t)
-                    .when(matches!(tone, Tone::Good | Tone::Bad), |badge| {
-                        badge.text_color(tone_color(*tone, t.dim, t))
-                    })
-                    .into_any_element()
+            Node::Badge { text, hot } => {
+                badge(text.clone(), *hot, t).into_any_element()
             }
-            Node::Pill { text, tone } => pill(text.clone(), t)
-                .text_color(tone_color(*tone, t.text_soft, t))
-                .into_any_element(),
-            Node::Status { text, detail, tone } => div()
-                .max_w_full()
-                .flex()
-                .items_center()
-                .gap(sp(2.))
-                .child(status_icon_in(
-                    match tone {
-                        Tone::Good => State::Met,
-                        Tone::Warn => State::Asks,
-                        Tone::Bad => State::Failing,
-                        Tone::Neutral | Tone::Info => State::Idle,
-                    },
-                    tone_color(*tone, t.dim, t),
-                ))
-                .child(
-                    div()
-                        .min_w(size::NONE)
-                        .typeset(Type::CONTROL)
-                        .text_color(t.text)
-                        .child(text.clone()),
+            Node::Pill { text, mono: true } => {
+                mono_pill(text.clone(), t).into_any_element()
+            }
+            Node::Pill { text, mono: false } => {
+                pill(text.clone(), t).into_any_element()
+            }
+            Node::Status {
+                state,
+                count,
+                label,
+            } => {
+                // One thing in a state is the icon alone: a count of
+                // one says nothing the icon does not.
+                let drawn = match count {
+                    Some(count) if *count > 1 => {
+                        state_count(glyph(*state), *count as usize, t)
+                    }
+                    _ => div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .child(status_icon(glyph(*state), t)),
+                };
+                let name = label
+                    .clone()
+                    .unwrap_or_else(|| state_name(*state).to_owned());
+                heiko_ui_kit::probe::attach(
+                    drawn,
+                    format!("{path}:status"),
+                    "status",
+                    name,
                 )
-                .when_some(detail.clone(), |row, detail| {
-                    row.child(num(detail, t))
-                })
-                .into_any_element(),
+                .into_any_element()
+            }
             Node::Rows { rows } => div()
                 .flex()
                 .flex_col()
@@ -804,15 +862,8 @@ impl<'a> Draw<'a> {
                     )
                 }))
                 .into_any_element(),
-            Node::Title {
-                text,
-                subtitle,
-                tone,
-            } => {
-                let title = page_title(text.clone(), self.compact(), t)
-                    .when(*tone != Ink::Neutral, |title| {
-                        title.text_color(ink_color(*tone, t))
-                    });
+            Node::Title { text, subtitle } => {
+                let title = page_title(text.clone(), self.compact(), t);
                 match subtitle {
                     Some(subtitle) => div()
                         .flex()
@@ -920,28 +971,18 @@ impl<'a> Draw<'a> {
                     ),
                 )
                 .into_any_element(),
-            Node::Progress { share, label } => {
-                let share = share.clamp(0., 1.);
-                let lit = (share * BARS as f64).round() as usize;
-                // Any share above none lights a bar.
-                let lit = if share > 0. { lit.max(1) } else { 0 };
-                div()
-                    .max_w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(sp(1.5))
-                    .when_some(label.clone(), |column, label| {
-                        column.child(num(label, t))
-                    })
-                    .child(bars(lit, BARS, BarsLook::Calm, &[], t))
-                    .into_any_element()
-            }
             Node::Code {
                 lang,
                 text,
                 first_line,
             } => numbered_code_block(lang.as_deref(), text, *first_line, t)
                 .into_any_element(),
+            // What went wrong, as a tool wrote it.
+            Node::Toned {
+                text: said,
+                tone: Tone::Bad,
+                mono: true,
+            } => error_line(said.clone(), t).into_any_element(),
             Node::Toned {
                 text: said,
                 tone,
@@ -957,48 +998,17 @@ impl<'a> Draw<'a> {
                 .flex()
                 .flex_col()
                 .gap(sp(2.))
-                .children(self.stacked(children, depth, path, cx))
+                .children(self.children(children, depth, path, cx))
                 .into_any_element(),
-            Node::Row { children } => {
-                let mut drawn = self.children(children, depth, path, cx);
-                let row = div()
-                    .w_full()
-                    .min_w(size::NONE)
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(sp(2.));
-                let led = matches!(
-                    children.first(),
-                    Some(Node::Square { .. } | Node::Kanji { .. })
-                );
-                if !led || drawn.len() < 2 {
-                    return row.children(drawn).into_any_element();
-                }
-                // What leads keeps its width; the rest takes what is
-                // left, and wraps there, never under it.
-                let lead = drawn.remove(0);
-                let rest = div().flex_1().min_w(size::NONE);
-                let rest = if drawn.len() == 1 {
-                    rest.children(drawn)
-                } else {
-                    rest.child(row.children(drawn))
-                };
-                div()
-                    .w_full()
-                    .min_w(size::NONE)
-                    .flex()
-                    .items_start()
-                    .gap(sp(2.5))
-                    .child(lead)
-                    .child(heiko_ui_kit::probe::attach(
-                        rest,
-                        format!("{path}:row-rest"),
-                        "row-rest",
-                        "",
-                    ))
-                    .into_any_element()
-            }
+            Node::Row { children } => div()
+                .w_full()
+                .min_w(size::NONE)
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(sp(2.))
+                .children(self.children(children, depth, path, cx))
+                .into_any_element(),
             Node::Line { children } => {
                 let mut drawn = self.children(children, depth, path, cx);
                 let last = drawn.pop();
@@ -1027,7 +1037,7 @@ impl<'a> Draw<'a> {
                         rems(height.clamp(2., 80.))
                     }))
                     .overflow_y_scroll()
-                    .children(self.stacked(children, depth, path, cx))
+                    .children(self.children(children, depth, path, cx))
                     .into_any_element()
             }
             Node::Rule => rule(t).into_any_element(),
@@ -1039,6 +1049,18 @@ impl<'a> Draw<'a> {
                     GapSize::Large => 8.,
                 }))
                 .into_any_element(),
+            // A list of changes: its rows reach the card's edges.
+            Node::Card { children }
+                if !children.is_empty()
+                    && children
+                        .iter()
+                        .all(|child| matches!(child, Node::Change { .. })) =>
+            {
+                feed_card(false, Hang::Flush, t)
+                    .max_w_full()
+                    .children(self.children(children, depth, path, cx))
+                    .into_any_element()
+            }
             Node::Card { children } => feed_card(false, Hang::Flush, t)
                 .max_w_full()
                 .gap(sp(2.))
@@ -1046,14 +1068,129 @@ impl<'a> Draw<'a> {
                 .py(sp(3.))
                 .children(self.children(children, depth, path, cx))
                 .into_any_element(),
-            Node::Band { children } => band(t)
-                .max_w_full()
-                .children(self.children(children, depth, path, cx))
-                .into_any_element(),
-            Node::Rail { children } => {
-                rail(self.children(children, depth, path, cx), t)
-                    .max_w_full()
-                    .into_any_element()
+            Node::Change {
+                id,
+                title,
+                mono,
+                trailing,
+                to,
+                action,
+                args,
+            } => {
+                let trailing = self.children(trailing, depth, path, cx);
+                let row = change_row(
+                    id.clone().unwrap_or_default(),
+                    title.clone(),
+                    self.beside(trailing),
+                    !place.joined,
+                    *mono,
+                    t,
+                )
+                .id(SharedString::from(format!("{path}:change")))
+                .debug_selector(selector("change", title));
+                match self.opens(to, action, args) {
+                    Some(click) => row.on_click(click).into_any_element(),
+                    None => row.cursor_default().into_any_element(),
+                }
+            }
+            Node::RuleRow {
+                name,
+                text,
+                checks,
+                example,
+                total,
+                marks,
+                labels,
+                state,
+                count,
+                actions,
+            } => {
+                let total = *total as usize;
+                let marks: Vec<usize> = marks
+                    .iter()
+                    .take(MAX_CHILDREN)
+                    .map(|at| *at as usize)
+                    .collect();
+                let labels = bar_labels_of(labels);
+                let actions = self.children(actions, depth, path, cx);
+                rule_row(
+                    name.clone(),
+                    text.clone(),
+                    checks.clone(),
+                    example.clone().map(SharedString::from),
+                    thresholds(total, &marks, &labels, t),
+                    state_count(
+                        glyph(*state),
+                        count.unwrap_or_default() as usize,
+                        t,
+                    ),
+                    actions,
+                    t,
+                )
+                .into_any_element()
+            }
+            Node::Server {
+                state,
+                name,
+                command,
+                actions,
+                children,
+            } => {
+                let actions =
+                    self.children(actions, depth, &format!("{path}:act"), cx);
+                let body = self.children(children, depth, path, cx);
+                server_row(
+                    status_icon(glyph(*state), t),
+                    name.clone(),
+                    command.clone(),
+                    actions,
+                    body,
+                    t,
+                )
+                .into_any_element()
+            }
+            Node::Tool { name } => tool_chip(name.clone(), t).into_any_element(),
+            Node::Note {
+                title,
+                pill,
+                links,
+                age,
+                text,
+                to,
+                action,
+                args,
+            } => {
+                let row = note_row(
+                    title.clone(),
+                    pill.clone().unwrap_or_default(),
+                    links.clone().map(SharedString::from),
+                    age.clone().unwrap_or_default(),
+                    text.clone(),
+                    t,
+                )
+                .id(SharedString::from(format!("{path}:note")))
+                .debug_selector(selector("note", title));
+                match self.opens(to, action, args) {
+                    Some(click) => row.on_click(click).into_any_element(),
+                    None => row.cursor_default().into_any_element(),
+                }
+            }
+            Node::Setting { label, children } => {
+                let control = self.children(children, depth, path, cx);
+                setting_row(
+                    label.clone(),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .min_w(size::NONE)
+                        .max_w_full()
+                        .gap(sp(2.))
+                        .children(control),
+                    t,
+                )
+                .into_any_element()
             }
             Node::Switch {
                 label,
@@ -1102,9 +1239,6 @@ impl<'a> Draw<'a> {
                     .and_then(|ui| ui.get(&key))
                     .and_then(Value::as_bool)
                     .unwrap_or(*open);
-                // One wording opens and folds a section under its
-                // heading (ADR 0073).
-                let turn: &'static str = if open { "fold" } else { "open" };
                 let head = if *small {
                     div()
                         .w_full()
@@ -1163,7 +1297,16 @@ impl<'a> Draw<'a> {
                             )
                         })
                 } else {
-                    section_header(title.clone(), Some(turn.into()), t)
+                    // A page's section: the chevron that says which way
+                    // a click turns it, and no word (ADR 0075).
+                    section_header(title.clone(), None, t).child(
+                        icon(
+                            if open { Icon::Up } else { Icon::Down },
+                            IconSize::BASE,
+                            t.dim,
+                        )
+                        .flex_shrink_0(),
+                    )
                 };
                 let head = head
                     .id(SharedString::from(format!("{path}:section")))
@@ -1185,7 +1328,7 @@ impl<'a> Draw<'a> {
                     .gap(sp(3.))
                     .child(head)
                     .when(open, |column| {
-                        column.children(self.stacked(children, depth, path, cx))
+                        column.children(self.children(children, depth, path, cx))
                     })
                     .into_any_element()
             }
@@ -1201,7 +1344,9 @@ impl<'a> Draw<'a> {
                             tab_with(
                                 None,
                                 tab.label.clone(),
-                                None,
+                                tab.badge.clone().map(|count| {
+                                    badge(count, tab.hot, t).into_any_element()
+                                }),
                                 n == chosen,
                                 self.compact(),
                                 t,
@@ -1217,7 +1362,7 @@ impl<'a> Draw<'a> {
                     .child(bar)
                     .children(tabs.get(chosen).map(|tab| {
                         div().flex().flex_col().gap(sp(2.)).children(
-                            self.stacked(
+                            self.children(
                                 &tab.children,
                                 depth,
                                 &format!("{path}:{chosen}"),
@@ -1293,6 +1438,60 @@ impl<'a> Draw<'a> {
                     }))
                     .into_any_element()
             }
+            Node::Search {
+                id,
+                placeholder,
+                submit,
+                focus,
+            } => {
+                let key = self.key(draft_key(id));
+                let draft = self
+                    .ui
+                    .and_then(|ui| ui.get(&key))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let placeholder = placeholder.clone().unwrap_or_default();
+                let on_submit = match (submit, &self.on_act) {
+                    (Some(action), Some(on_act)) => {
+                        let (action, on_act) = (action.clone(), on_act.clone());
+                        Some(Rc::new(move |text: String, cx: &mut App| {
+                            on_act(
+                                Act::Plugin {
+                                    action: action.clone(),
+                                    args: serde_json::json!({ "text": text }),
+                                },
+                                cx,
+                            )
+                        }) as OnSubmit)
+                    }
+                    _ => None,
+                };
+                match self.inputs {
+                    Some(inputs) => search_field(
+                        &inputs(
+                            InputSpec {
+                                key,
+                                draft,
+                                placeholder,
+                                multiline: false,
+                                keep: true,
+                                secret: false,
+                                focus: *focus,
+                                on_submit,
+                            },
+                            cx,
+                        ),
+                        t,
+                    ),
+                    // Without an editor, what it holds, or what it asks.
+                    None if draft.is_empty() => {
+                        search_box(placeholder, t).text_color(t.dim)
+                    }
+                    None => search_box(draft, t),
+                }
+                .into_any_element()
+            }
             Node::Image {
                 key,
                 mime,
@@ -1310,13 +1509,8 @@ impl<'a> Draw<'a> {
                 ),
                 None => kept("an image", t),
             },
-            Node::Qr { text, size, offset } => {
-                let code = if *offset {
-                    printed_qr_code(text, *size, t)
-                } else {
-                    qr_code(text, *size)
-                };
-                code.map_or_else(
+            Node::Qr { text, size } => {
+                printed_qr_code(text, *size, t).map_or_else(
                     || {
                         error_line("text too long for a QR code", t)
                             .into_any_element()
@@ -1593,10 +1787,9 @@ impl<'a> Draw<'a> {
                 action,
                 args,
                 kind,
+                icon: glyph,
                 size,
                 wide,
-                detail,
-                ..
             } => {
                 let Some(click) = self.click(Act::Plugin {
                     action: action.clone(),
@@ -1605,44 +1798,42 @@ impl<'a> Draw<'a> {
                     return text(label.clone(), Type::SMALL, t.dim)
                         .into_any_element();
                 };
-                let primary = matches!(kind, Kind::Primary | Kind::Hot);
-                let drawn = if *wide && *kind == Kind::Primary {
-                    wide_block(
-                        label.clone(),
-                        detail.clone().map(SharedString::from),
-                        match size {
-                            ButtonSize::Large => BlockSize::Large,
-                            _ => BlockSize::Medium,
-                        },
-                        t,
-                    )
-                } else {
-                    let button = btn(
-                        label.clone(),
-                        if primary {
-                            BtnKind::Primary
-                        } else {
-                            BtnKind::Plain
-                        },
-                        btn_size(*kind, *size),
-                        t,
-                    )
-                    .when(*kind == Kind::Danger, |button| {
-                        button.text_color(t.red)
-                    });
-                    // A wide one that is a word takes the row's width,
-                    // the word at its left.
-                    if *wide {
-                        div().w_full().flex().cursor_pointer().child(button)
-                    } else {
-                        button
-                    }
+                let (kind, ink) = match kind {
+                    Kind::Primary => (BtnKind::Primary, t.roles.on_primary),
+                    Kind::Plain => (BtnKind::Plain, t.text),
+                    Kind::Ghost => (BtnKind::Ghost, t.text_soft),
                 };
-                drawn
-                    .id(SharedString::from(format!("{path}:button")))
-                    .debug_selector(selector("button", label))
-                    .on_click(click)
-                    .into_any_element()
+                let leading = match glyph.as_deref().map(Icon::named) {
+                    Some(Some(glyph)) => {
+                        Some(icon(glyph, IconSize::BASE, ink).into_any_element())
+                    }
+                    Some(None) => {
+                        return error_line(
+                            format!(
+                                "no icon `{}`",
+                                glyph.as_deref().unwrap_or_default()
+                            ),
+                            t,
+                        )
+                        .into_any_element();
+                    }
+                    None => None,
+                };
+                btn_with(
+                    leading,
+                    label.clone(),
+                    None,
+                    kind,
+                    btn_size(*size, self.compact()),
+                    t,
+                )
+                // A wide one takes the row's width, its word in the
+                // middle, as an answer on a phone does.
+                .when(*wide, |button| button.w_full().justify_center())
+                .id(SharedString::from(format!("{path}:button")))
+                .debug_selector(selector("button", label))
+                .on_click(click)
+                .into_any_element()
             }
             Node::Segments {
                 choices,
@@ -1696,31 +1887,23 @@ impl<'a> Draw<'a> {
                 error_line("a setting, drawn on a settings page only", t)
                     .into_any_element()
             }
-            Node::Ticks {
+            Node::Bars {
                 lit,
                 total,
-                tone,
-                marked,
+                look,
+                marks,
                 labels,
             } => {
                 let total = *total as usize;
-                let marked: Vec<usize> = marked
+                let marks: Vec<usize> = marks
                     .iter()
                     .take(MAX_CHILDREN)
                     .map(|at| *at as usize)
                     .collect();
-                let labels: Vec<(usize, SharedString)> = labels
-                    .iter()
-                    .take(MAX_CHILDREN)
-                    .map(|label| (label.at as usize, label.text.clone().into()))
-                    .collect();
-                let look = match tone {
-                    Ink::Bad => BarsLook::Alert,
-                    Ink::Neutral => BarsLook::Calm,
-                    ink => BarsLook::In {
-                        color: ink_color(*ink, t),
-                        calm: true,
-                    },
+                let labels = bar_labels_of(labels);
+                let look = match look {
+                    BarsLook::Calm => heiko_ui_kit::pieces::BarsLook::Calm,
+                    BarsLook::Hot => heiko_ui_kit::pieces::BarsLook::Alert,
                 };
                 // It takes the room a row gives it, and never less than
                 // its bars need.
@@ -1730,69 +1913,11 @@ impl<'a> Draw<'a> {
                     .flex()
                     .flex_col()
                     .gap(sp(1.5))
-                    .child(bars(*lit as usize, total, look, &marked, t))
+                    .child(bars(*lit as usize, total, look, &marks, t))
                     .when(!labels.is_empty(), |column| {
-                        column.child(bar_labels(total, &labels, true, t))
+                        column.child(bar_labels(total, &labels, false, t))
                     })
                     .into_any_element()
-            }
-            Node::Pips { tones } => {
-                let pips: Vec<(Hsla, bool)> = tones
-                    .iter()
-                    .take(MAX_CHILDREN)
-                    .map(|tone| (ink_outline(*tone, t), false))
-                    .collect();
-                kind_ticks(&pips).into_any_element()
-            }
-            Node::Mark { state, count } => match count {
-                Some(count) => {
-                    state_count(mark_state(*state), *count as usize, t)
-                        .into_any_element()
-                }
-                None => status_icon(mark_state(*state), t).into_any_element(),
-            },
-            Node::Stamp { label, tone } => mono_pill(label.clone(), t)
-                .text_color(ink_color(*tone, t))
-                .into_any_element(),
-            Node::Square {
-                label,
-                style,
-                tone,
-                action,
-                args,
-            } => {
-                let color = ink_color(*tone, t);
-                let square = square(
-                    label.clone(),
-                    match style {
-                        SquareLook::Quiet => SquareStyle::Quiet,
-                        SquareLook::Outlined => SquareStyle::Outlined(color),
-                        SquareLook::Filled => SquareStyle::Filled(color),
-                    },
-                    t,
-                );
-                let click = action.clone().and_then(|action| {
-                    self.click(Act::Plugin {
-                        action,
-                        args: args.clone(),
-                    })
-                });
-                let square = match click {
-                    Some(click) => square
-                        .id(SharedString::from(format!("{path}:square")))
-                        .debug_selector(selector("square", label))
-                        .cursor_pointer()
-                        .on_click(click)
-                        .into_any_element(),
-                    None => square.into_any_element(),
-                };
-                heiko_ui_kit::probe::attach(
-                    div().flex_shrink_0().child(square),
-                    format!("square:{label}"),
-                    "square",
-                    label.clone(),
-                )
-                .into_any_element()
             }
             Node::Step {
                 tool,
@@ -1800,7 +1925,6 @@ impl<'a> Draw<'a> {
                 subject,
                 receipt,
                 state,
-                ..
             } => {
                 let glyph = match state {
                     StepState::Done => feed_icon(
@@ -1815,10 +1939,10 @@ impl<'a> Draw<'a> {
                         },
                         t,
                     ),
-                    StepState::Running => status_icon(State::Working, t),
-                    StepState::Failed => status_icon(State::Failing, t),
-                    StepState::Waits => status_icon(State::Asks, t),
-                    StepState::Stopped => status_icon_in(State::Limit, t.dim),
+                    StepState::Running => status_icon(Glyph::Working, t),
+                    StepState::Failed => status_icon(Glyph::Failing, t),
+                    StepState::Waits => status_icon(Glyph::Asks, t),
+                    StepState::Stopped => status_icon_in(Glyph::Limit, t.dim),
                 };
                 feed_row(
                     glyph,
@@ -1837,38 +1961,7 @@ impl<'a> Draw<'a> {
                 .max_w_full()
                 .into_any_element()
             }
-            Node::Slip {
-                text,
-                tone,
-                dashed,
-                to,
-            } => {
-                let slip =
-                    slip_in(text.clone(), ink_outline(*tone, t), *dashed, t)
-                        .max_w_full();
-                let click =
-                    to.clone().and_then(|to| self.click(Act::Navigate(to)));
-                match click {
-                    // In a row, so only the slip takes the click.
-                    Some(click) => div()
-                        .flex()
-                        .child(
-                            slip.id(SharedString::from(format!("{path}:slip")))
-                                .debug_selector(selector("slip", text))
-                                .cursor_pointer()
-                                .on_click(click),
-                        )
-                        .into_any_element(),
-                    None => slip.into_any_element(),
-                }
-            }
-            Node::Figure { text } => {
-                big_figure(text.clone(), t).into_any_element()
-            }
-            // A quiet name tag of its text, for now.
-            Node::Kanji { text, tone } => name_tag(text.clone(), t)
-                .text_color(ink_color(*tone, t))
-                .into_any_element(),
+            Node::Figure { text } => figure(text.clone(), t).into_any_element(),
             Node::Invalid { why } => {
                 error_line(why.clone(), t).into_any_element()
             }
@@ -1878,8 +1971,8 @@ impl<'a> Draw<'a> {
 
 /// A clickable piece's name for tests (`debug_bounds`): its kind and
 /// what it says, `button:Save`, `link:Memory`, `switch:Compact idle
-/// chats`, `section:Details`, `tab:Rules`, `square:1`, `slip:a note`,
-/// `segment:Weekly`.
+/// chats`, `section:Details`, `tab:Rules`, `change:Fix the retry`,
+/// `note:A fact`, `segment:Weekly`.
 fn selector(kind: &str, label: &str) -> impl Fn() -> String + 'static {
     let name = format!("{kind}:{label}");
     move || name.clone()
@@ -1890,4 +1983,13 @@ fn selector(kind: &str, label: &str) -> impl Fn() -> String + 'static {
 fn kept(what: &str, t: &Theme) -> AnyElement {
     error_line(format!("{what}, drawn where the interface keeps one"), t)
         .into_any_element()
+}
+
+/// The labels under a row of bars, as the kit takes them.
+fn bar_labels_of(labels: &[BarLabel]) -> Vec<(usize, SharedString)> {
+    labels
+        .iter()
+        .take(MAX_CHILDREN)
+        .map(|label| (label.at as usize, label.text.clone().into()))
+        .collect()
 }

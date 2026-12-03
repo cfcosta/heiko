@@ -200,7 +200,7 @@ return heiko.plugin({
 		return {
 			notes = notes,
 			band = band and heads_up_band(band) or nil,
-			status = text and ui.status(text) or nil,
+			status = text and ui.status_line(text) or nil,
 		}
 	end,
 })

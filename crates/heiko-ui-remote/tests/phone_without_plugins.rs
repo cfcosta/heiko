@@ -114,11 +114,10 @@ fn answer(asked: &[heiko_ui_plugin::wire::ViewKey]) -> HostUpdate {
                         label: "Pause".into(),
                         action: "act".into(),
                         args: json!("Pause"),
-                        kind: Kind::Secondary,
+                        kind: Kind::Plain,
                         icon: None,
                         size: Default::default(),
                         wide: false,
-                        detail: None,
                     })))
                 }
                 _ => None,

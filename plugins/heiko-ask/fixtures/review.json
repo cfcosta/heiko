@@ -64,12 +64,39 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [0, 2, 1],
+          "cursor": [
+            0,
+            2,
+            1
+          ],
           "note_open": false,
-          "notes": ["", "Only when the run has waited a while.", ""],
-          "other": ["", "", ""],
-          "other_on": [false, false, false],
-          "picked": [[0], [0, 2], [1]],
+          "notes": [
+            "",
+            "Only when the run has waited a while.",
+            ""
+          ],
+          "other": [
+            "",
+            "",
+            ""
+          ],
+          "other_on": [
+            false,
+            false,
+            false
+          ],
+          "picked": [
+            [
+              0
+            ],
+            [
+              0,
+              2
+            ],
+            [
+              1
+            ]
+          ],
           "tab": 3
         },
         "focus": {
@@ -148,23 +175,16 @@
                   }
                 ]
               ],
-              "widths": [1, 4]
+              "widths": [
+                1,
+                4
+              ]
             },
             {
-              "children": [
-                {
-                  "count": null,
-                  "piece": "mark",
-                  "state": "asks"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "waiting for you",
-                  "tone": "warn"
-                }
-              ],
-              "piece": "row"
+              "count": null,
+              "label": "waiting for you",
+              "piece": "status",
+              "state": "ask"
             }
           ],
           "piece": "stack"
@@ -185,7 +205,12 @@
                   "tone": "neutral"
                 }
               ],
-              "meta": "review · 3 of 3 answered",
+              "meta": [
+                {
+                  "piece": "num",
+                  "text": "review · 3 of 3 answered"
+                }
+              ],
               "piece": "header",
               "title": "heiko asks"
             },
@@ -196,9 +221,10 @@
                   "args": {
                     "to": 0
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "✓ Waiting",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "mono": false,
@@ -211,9 +237,10 @@
                   "args": {
                     "to": 1
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "✓ Surfaces ✎",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "mono": false,
@@ -226,9 +253,10 @@
                   "args": {
                     "to": 2
                   },
-                  "kind": "secondary",
+                  "kind": "ghost",
                   "label": "✓ Timeout",
-                  "piece": "button"
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "mono": false,
@@ -263,9 +291,10 @@
                     "args": {
                       "to": 0
                     },
-                    "kind": "secondary",
+                    "kind": "ghost",
                     "label": "edit",
-                    "piece": "button"
+                    "piece": "button",
+                    "size": "small"
                   }
                 ],
                 [
@@ -284,9 +313,10 @@
                     "args": {
                       "to": 1
                     },
-                    "kind": "secondary",
+                    "kind": "ghost",
                     "label": "edit",
-                    "piece": "button"
+                    "piece": "button",
+                    "size": "small"
                   }
                 ],
                 [
@@ -305,27 +335,32 @@
                     "args": {
                       "to": 2
                     },
-                    "kind": "secondary",
+                    "kind": "ghost",
                     "label": "edit",
-                    "piece": "button"
+                    "piece": "button",
+                    "size": "small"
                   }
                 ]
               ],
-              "widths": [1, 4, 1]
+              "widths": [
+                1,
+                4,
+                1
+              ]
             },
             {
               "children": [
                 {
                   "action": "decline",
                   "args": {},
-                  "kind": "secondary",
+                  "kind": "plain",
                   "label": "decline",
                   "piece": "button"
                 },
                 {
                   "action": "heiko.cancel",
                   "args": {},
-                  "kind": "danger",
+                  "kind": "plain",
                   "label": "cancel run",
                   "piece": "button"
                 },
@@ -368,13 +403,13 @@
         "escape"
       ],
       "piece": "keys",
-      "through": ["escape"]
+      "through": [
+        "escape"
+      ]
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "3 questions waiting",
-      "tone": "warn"
+      "text": "3 questions waiting"
     }
   }
 }

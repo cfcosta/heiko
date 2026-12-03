@@ -1294,16 +1294,13 @@ fn the_body_lists_the_calls_and_keeps_the_script_closed() {
     );
     // Four steps, then the rest.
     assert_eq!(children.len(), ui::LISTED_CALLS + 1);
-    let letters = |nodes: &[Node]| -> Vec<String> {
+    let steps = |nodes: &[Node]| {
         nodes
             .iter()
-            .filter_map(|node| match node {
-                Node::Step { label, .. } => Some(label.clone()),
-                _ => None,
-            })
-            .collect()
+            .filter(|node| matches!(node, Node::Step { .. }))
+            .count()
     };
-    assert_eq!(letters(children), ["a", "b", "c", "d"]);
+    assert_eq!(steps(children), 4);
     let Some(Node::Section {
         id,
         title,
@@ -1320,7 +1317,7 @@ fn the_body_lists_the_calls_and_keeps_the_script_closed() {
         (title.as_str(), *open, *small),
         ("+ 2 more calls", false, true)
     );
-    assert_eq!(letters(rest), ["e", "f"]);
+    assert_eq!(steps(rest), 2);
 
     let opened = ui::body(
         CALL,
@@ -1358,7 +1355,6 @@ fn a_call_is_a_step_with_its_subject() {
     assert_eq!(
         children[0],
         Node::Step {
-            label: "a".into(),
             tool: "grep".into(),
             kind: Some(heiko_ui_data::theme::ToolKind::Search),
             subject: "\"retry\" src".into(),
@@ -1378,7 +1374,4 @@ fn a_call_is_a_step_with_its_subject() {
     assert_eq!(subject, r#"{"path":"a very long pa"#);
     assert_eq!(*state, StepState::Failed);
     assert_eq!(receipt, "");
-    assert_eq!(ui::letter(25), "z");
-    assert_eq!(ui::letter(26), "aa");
-    assert_eq!(ui::letter(27), "ab");
 }

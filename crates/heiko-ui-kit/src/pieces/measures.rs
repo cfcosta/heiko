@@ -175,6 +175,14 @@ pub fn bar_labels(
         }))
 }
 
+/// A measured number set large (`.pv-top b`), in the code face.
+pub fn figure(text: impl Into<SharedString>, t: &Theme) -> Div {
+    div()
+        .typeset(Type::FIGURE)
+        .text_color(t.text)
+        .child(text.into())
+}
+
 /// How sure the decider is that a call breaks a rule (`.pv`): the name
 /// of the measure, its value set large, the bars, and what the
 /// thresholds on them are called.
@@ -200,12 +208,7 @@ pub fn violation_meter(
                 .typeset(Type::SMALL)
                 .text_color(t.text_soft)
                 .child(name.into())
-                .child(
-                    div()
-                        .typeset(Type::FIGURE)
-                        .text_color(t.text)
-                        .child(value.into()),
-                ),
+                .child(figure(value, t)),
         )
         .child(bars(lit, total, BarsLook::Alert, &[], t))
         .child(bar_labels(total, labels, false, t))

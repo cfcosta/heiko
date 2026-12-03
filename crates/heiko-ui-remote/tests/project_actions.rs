@@ -63,11 +63,10 @@ fn action(at: &points::AtProject, _: &mut ViewCx<'_, Tidy>) -> Option<Node> {
         label: "Tidy".into(),
         action: "tidy".into(),
         args: serde_json::json!({ "tidy": at.project }),
-        kind: Kind::Secondary,
+        kind: Kind::Plain,
         icon: None,
         size: Default::default(),
         wide: false,
-        detail: None,
     })
 }
 

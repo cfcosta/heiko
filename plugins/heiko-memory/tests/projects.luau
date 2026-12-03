@@ -138,8 +138,8 @@ local function own_only(w, project)
 	local page = run_in(w, project, 1)
 	local want = expected(w, project, 1, false)
 	local listed = {}
-	for _, slip in ipairs(t.ui.find(page:page("notes", {}), "slip")) do
-		listed[slip.to.params.note] = slip.text
+	for _, row in ipairs(t.ui.find(page:page("notes", {}), "note")) do
+		listed[row.to.params.note] = row.title
 	end
 	t.equal(listed, want, "what the page of " .. project .. " lists")
 	local data = page:project_data()
@@ -221,7 +221,7 @@ t.machine("a project's notes are its repositories' and the person's", {
 			local title = w.notes[note.repo][note.id]
 			local recalled = { id = id_from(REPOS[note.project][home], note.repo, note.id), title = title }
 			local run = run_in(w, note.project, home, { log = { { kind = "recalled", notes = { recalled } } } })
-			local to = t.ui.find(run:view().notes.m0.body, "slip")[1].to
+			local to = t.ui.find(run:view().notes.m0.body, "link")[1].to
 			t.equal(to.params.project, note.project)
 			local open = run_in(w, note.project, 1):page("notes", { note = to.params.note })
 			t.equal(t.ui.find(open, "title")[1].text, title)
@@ -272,7 +272,7 @@ t.case("a note of another project's repository is not found, read or listed", fu
 	t.errors(function()
 		run:tool("memory_link", { from = "@core:" .. id, to = "x", type = "relates" })
 	end, "names no repository of this project")
-	t.equal(#t.ui.find(run:page("notes", {}), "slip"), 0)
+	t.equal(#t.ui.find(run:page("notes", {}), "note"), 0)
 	t.equal(run:project_data().notes, 0)
 end)
 
@@ -307,8 +307,8 @@ t.case("the project's page says which repository each note is in, where it has s
 	local page = run_in(w, "alpha-2", 1):page("notes", {})
 	t.equal(t.ui.has_text(page, "lib") and t.ui.has_text(page, "lib-docs"), true)
 	local names = {}
-	for _, slip in ipairs(t.ui.find(page, "slip")) do
-		table.insert(names, slip.to.params.note)
+	for _, row in ipairs(t.ui.find(page, "note")) do
+		table.insert(names, row.to.params.note)
 	end
 	table.sort(names)
 	t.equal(names, { "@lib-docs:" .. docs, lib })
@@ -317,9 +317,16 @@ t.case("the project's page says which repository each note is in, where it has s
 	-- With one repository, nothing says which.
 	write(w, "alpha", 1, "repository")
 	local alone = run_in(w, "alpha", 1):page("notes", {})
-	t.equal(#t.ui.find(alone, "slip"), 1)
-	t.equal(#t.ui.find(alone, "toned", "core"), 0)
-	t.equal(#t.ui.find(page, "toned", "lib-docs"), 1)
+	local rows = t.ui.find(alone, "note")
+	t.equal(#rows, 1)
+	t.equal(string.find(rows[1].age, "core", 1, true), nil)
+	local in_docs = 0
+	for _, row in ipairs(t.ui.find(page, "note")) do
+		if string.sub(row.age, 1, #"lib-docs · ") == "lib-docs · " then
+			in_docs += 1
+		end
+	end
+	t.equal(in_docs, 1)
 end)
 
 t.case("an update of another repository's note stays in that repository", function()
@@ -338,7 +345,7 @@ t.case("a note a run recalled opens by the name the project's page has for it", 
 	local _, id = write(w, "beta", 3, "repository")
 	-- The run's home is web, the project's first repository api.
 	local log = { { kind = "recalled", notes = { { id = id, title = "T" }, { id = "@api:x", title = "A" }, { id = "user:y", title = "Y" } } } }
-	local slips = t.ui.find(run_in(w, "beta", 3, { log = log }):view().notes.m0.body, "slip")
+	local slips = t.ui.find(run_in(w, "beta", 3, { log = log }):view().notes.m0.body, "link")
 	t.equal(slips[1].to.params, { note = "@web:" .. id, project = "beta" })
 	t.equal(slips[2].to.params, { note = "x", project = "beta" })
 	t.equal(slips[3].to.params, { note = "y" })

@@ -964,7 +964,7 @@ fn folded(ws: &Workspace, run: &RunView, card: &ToolCard) -> Option<Folded> {
 /// What a call's receipt says of what came back, as data: counts, a
 /// diff's lines added and removed, how it ended.
 fn receipt_parts(step: &Step, card: &ToolCard, t: &Theme) -> Vec<AnyElement> {
-    use heiko_ui_plugin::tree::Ink;
+    use heiko_ui_plugin::tree::Tone as Said;
     let mut parts: Vec<AnyElement> = step
         .receipt
         .iter()
@@ -977,7 +977,7 @@ fn receipt_parts(step: &Step, card: &ToolCard, t: &Theme) -> Vec<AnyElement> {
                 .into_any_element(),
             Receipt::Stamp {
                 text,
-                tone: Ink::Bad | Ink::Warn,
+                tone: Said::Bad | Said::Warn,
             } => super::text(text.clone(), Type::LABEL, t.red)
                 .flex_shrink_0()
                 .into_any_element(),
@@ -990,7 +990,7 @@ fn receipt_parts(step: &Step, card: &ToolCard, t: &Theme) -> Vec<AnyElement> {
         matches!(
             part,
             Receipt::Stamp {
-                tone: Ink::Bad | Ink::Warn,
+                tone: Said::Bad | Said::Warn,
                 ..
             }
         )

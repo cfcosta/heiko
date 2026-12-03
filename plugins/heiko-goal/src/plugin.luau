@@ -25,32 +25,30 @@ local QUESTION = {
 	no = "The goal does not hold yet, or nothing shown proves it.",
 }
 
--- heiko-goal's mark, in the goal's ink.
-local function target(ink)
-	return ui.kanji("的", ink)
-end
+-- The state a goal's icon shows: at work while it is checked, held
+-- while paused, met, or stopped.
+local STATE = { active = "working", paused = "held", met = "met", stopped = "stopped" }
 
--- A note's or the banner's title, in the display face; `ink` is the
--- color it asks for.
-local function title(text, ink)
-	return ui.title(text, { tone = ink })
+-- The banner's title: the goal, or what became of it, in bold.
+local function title(text)
+	return ui.rich("**" .. heiko.text.escape_rich(text) .. "**")
 end
 
 local function button(label, kind, what)
 	return ui.button(label, "act", { what = what }, kind)
 end
 
--- The checks as squares, oldest first, of whether each was met: a cross
--- for one not met, a tick for the one that met it; then `last`, the
--- square after them, when there is one.
+-- A check, as the icon of whether it was met.
+local function check_mark(met)
+	return ui.status(met and "met" or "stopped", nil, met and "met" or "not met")
+end
+
+-- The checks, oldest first, each the icon of whether it was met; then
+-- `last`, the number of the check to come, when there is one.
 local function squares(checks, last)
 	local row = {}
 	for _, met in ipairs(checks) do
-		if met then
-			table.insert(row, ui.square("✓", "filled", "good"))
-		else
-			table.insert(row, ui.square("✕", "outlined", "bad"))
-		end
+		table.insert(row, check_mark(met))
 	end
 	if last then
 		table.insert(row, last)
@@ -75,7 +73,7 @@ local function note_of(entry, stopped)
 	elseif entry.kind == "stopped" then
 		local actions = nil
 		if stopped then
-			actions = { button("raise the limit", "secondary", "keep_going"), button("clear", "secondary", "clear") }
+			actions = { button("raise the limit", "plain", "keep_going"), button("clear", "plain", "clear") }
 		end
 		return { text = "Goal stopped, not met", tone = "bad", actions = actions }
 	elseif entry.kind == "failed" then
@@ -121,30 +119,29 @@ end
 local STATUS = { active = "not met", paused = "paused", met = "met", stopped = "stopped · not met" }
 
 -- Above the transcript while the conversation has a goal: the goal
--- beside its mark, each check a square, how many continuations it took
--- over them as ticks the banner's width, and its actions, then why
--- nothing checks it when nothing does.
+-- beside its state's icon, each check's icon, how many continuations
+-- it took over them as bars, and its actions, then why nothing checks
+-- it when nothing does.
 local function banner(g, why)
 	local tone = goal.tone(g)
 	local heading, actions, last
 	if g.status == "active" then
 		heading = g.condition
-		last = ui.square(tostring(#g.checks + 1))
-		actions = { button("pause", "secondary", "pause"), button("edit", "secondary", "edit"), button("clear", "secondary", "clear") }
+		last = ui.pill(tostring(#g.checks + 1), true)
+		actions = { button("pause", "plain", "pause"), button("edit", "plain", "edit"), button("clear", "plain", "clear") }
 	elseif g.status == "paused" then
 		heading = g.condition
-		last = ui.square(tostring(#g.checks + 1))
-		actions = { button("resume", "primary", "keep_going"), button("edit", "secondary", "edit"), button("clear", "secondary", "clear") }
+		last = ui.pill(tostring(#g.checks + 1), true)
+		actions = { button("resume", "primary", "keep_going"), button("edit", "plain", "edit"), button("clear", "plain", "clear") }
 	elseif g.status == "met" then
 		heading = "Goal met"
-		actions = { button("new goal", "secondary", "edit"), button("clear", "secondary", "clear") }
+		actions = { button("new goal", "plain", "edit"), button("clear", "plain", "clear") }
 	else
 		heading = "Goal stopped, not met"
-		last = ui.square("■", "filled", "bad")
 		actions = {
 			button("raise the limit", "primary", "keep_going"),
-			button("edit", "secondary", "edit"),
-			button("clear", "secondary", "clear"),
+			button("edit", "plain", "edit"),
+			button("clear", "plain", "clear"),
 		}
 	end
 	if why ~= nil then
@@ -158,19 +155,14 @@ local function banner(g, why)
 	if heading == g.condition then
 		body = { title(heading) }
 	else
-		body = { title(heading, g.status == "met" and "good" or "bad"), ui.text(g.condition) }
+		body = { title(heading), ui.text(g.condition) }
 	end
 	table.insert(body, ui.row(squares(met_of(g), last)))
-	-- Where it stands, when it is not just going, and the count, over
-	-- the strip.
-	local count = { ui.spacer(), ui.mono(g.continuations .. " of " .. g.max_continuations) }
-	if g.status == "paused" then
-		table.insert(count, 1, ui.toned(STATUS[g.status], tone))
-	end
-	table.insert(body, ui.row(count))
-	table.insert(body, ui.ticks(g.continuations, g.max_continuations, tone == "bad" and "bad" or "good"))
+	-- The count over the bars; they warn once the goal stopped.
+	table.insert(body, ui.row({ ui.spacer(), ui.num(g.continuations .. " of " .. g.max_continuations) }))
+	table.insert(body, ui.bars(g.continuations, { total = g.max_continuations, look = tone == "bad" and "hot" or nil }))
 	table.insert(body, ui.row(actions))
-	return ui.row({ target(g.status == "stopped" and "bad" or "good"), ui.stack(body) })
+	return ui.row({ ui.status(STATE[g.status], nil, STATUS[g.status]), ui.stack(body) })
 end
 
 -- The goal's section of the inspector: the condition, where it stands,
@@ -178,7 +170,7 @@ end
 local function section(g, live)
 	local checks = {}
 	if live and g.status == "active" then
-		table.insert(checks, { ui.mark("working"), ui.toned("working", "neutral"), ui.text(""), ui.text("") })
+		table.insert(checks, { ui.status("working"), ui.text("checking"), ui.text(""), ui.text("") })
 	end
 	for at = #g.checks, 1, -1 do
 		local check = g.checks[at]
@@ -191,18 +183,18 @@ local function section(g, live)
 			then_ = "stopped here"
 		end
 		table.insert(checks, {
-			check.met and ui.square("✓", "filled", "good") or ui.square("✕", "outlined", "bad"),
+			check_mark(check.met),
 			ui.text(then_),
 			ui.mono("turn " .. check.turn),
 			ui.mono("p " .. string.format("%.2f", check.p)),
 		})
 	end
 	local children = {
-		ui.row({ ui.heading("Goal"), ui.spacer(), ui.toned(STATUS[g.status], goal.tone(g)) }),
+		ui.row({ ui.heading("Goal"), ui.spacer(), ui.status(STATE[g.status], nil, STATUS[g.status]) }),
 		ui.rich(g.condition),
 		ui.row({
 			ui.toned("continuations", "neutral"),
-			ui.ticks(g.continuations, g.max_continuations, "good"),
+			ui.bars(g.continuations, { total = g.max_continuations }),
 			ui.mono(g.continuations .. " of " .. g.max_continuations),
 		}),
 		ui.heading("Checks"),
@@ -213,7 +205,7 @@ local function section(g, live)
 		table.insert(children, ui.table({}, checks, { widths = { 0.6, 4, 1.5, 1.5 } }))
 	end
 	if g.error ~= nil then
-		table.insert(children, ui.row({ ui.mark("failing"), ui.text(g.error) }))
+		table.insert(children, ui.row({ ui.status("stopped"), ui.text(g.error) }))
 	end
 	return ui.stack(children)
 end
@@ -226,7 +218,7 @@ local function popover(decide)
 	end
 	local children = { ui.row({ ui.mono("/goal"), ui.mono("<condition>") }) }
 	if not decide then
-		table.insert(children, ui.row({ ui.mark("asks"), ui.text("Goals are checked with the decider: add a TypeSafe key (Models).") }))
+		table.insert(children, ui.row({ ui.status("ask"), ui.text("Goals are checked with the decider: add a TypeSafe key (Models).") }))
 	end
 	table.insert(children, ui.rule())
 	table.insert(
@@ -528,7 +520,7 @@ return heiko.plugin({
 		return {
 			notes = notes,
 			messages = messages,
-			status = ui.status(goal.status(g)),
+			status = ui.status_line(goal.status(g)),
 			banner = banner(g, goal.unchecked(g, state.checks)),
 			inspector = section(g, state.live ~= nil),
 			row = {

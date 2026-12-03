@@ -66,9 +66,7 @@
     },
     "status": {
       "detail": null,
-      "piece": "status",
-      "text": "1 note",
-      "tone": "neutral"
+      "text": "1 note"
     }
   }
 }
