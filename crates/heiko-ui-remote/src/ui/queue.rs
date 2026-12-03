@@ -167,7 +167,7 @@ fn conflicts_card(
             .child(btn(
                 "Resolve in this run",
                 BtnKind::Primary,
-                BtnSize::Medium,
+                hang.button(),
                 t,
             ))
             .on_click(cx.listener(move |ws, _, _, cx| {
@@ -180,7 +180,7 @@ fn conflicts_card(
                 .child(btn(
                     "Show the conflict",
                     BtnKind::Plain,
-                    BtnSize::Medium,
+                    hang.button(),
                     t,
                 ))
                 .on_click(
@@ -208,7 +208,7 @@ pub fn queued(
     let (land, unqueue) = (run.id.clone(), run.id.clone());
     let unqueue = div()
         .id(SharedString::from(format!("unqueue-own-{}", run.id)))
-        .child(btn("Unqueue", BtnKind::Plain, BtnSize::Medium, t))
+        .child(btn("Unqueue", BtnKind::Plain, hang.button(), t))
         .on_click(cx.listener(move |ws, _, _, cx| ws.unqueue(&unqueue, cx)))
         .into_any_element();
     if waiting.needs_confirmation() {
@@ -217,7 +217,7 @@ pub fn queued(
             .child(btn(
                 "Land and resolve",
                 BtnKind::Primary,
-                BtnSize::Medium,
+                hang.button(),
                 t,
             ))
             .on_click(cx.listener(move |ws, _, _, cx| ws.land(&land, cx)))

@@ -49,6 +49,9 @@ pub const DONE_KEPT: usize = 50;
 /// beside the list, under the run's first message.
 pub const TAIL: usize = 4;
 
+/// How many a phone shows: the one it waits on (`phone-ask`).
+pub const PHONE_TAIL: usize = 1;
+
 /// What a run's one item is, in the order that decides it: a run with
 /// several things to wait for shows the first.
 #[derive(

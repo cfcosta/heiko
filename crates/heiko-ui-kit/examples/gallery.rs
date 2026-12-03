@@ -949,6 +949,7 @@ impl Gallery {
                     ItemLook {
                         selected: open == Some(n),
                         touch,
+                        tall: n % 2 == 0,
                         ..ItemLook::default()
                     },
                     t,

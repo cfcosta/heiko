@@ -14,6 +14,7 @@ main chat, with no issue (`tool-states`); `is-3f2a` is worked on by
 its fork `backoff, fork` (`issue`); the chats under the main chat are
 newest first. Where the app draws a state the boards were drawn
 without (the main chat's panel, the Details row under an issue's
+panel and under the main chat's, which holds what plugins add to the
 panel), the board follows the app.
 
 | Board | What it shows |

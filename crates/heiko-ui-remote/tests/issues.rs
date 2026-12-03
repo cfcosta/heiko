@@ -80,6 +80,9 @@ fn book() -> Option<IssueBook> {
     BOOK.lock().unwrap().clone()
 }
 
+/// Whether [`Tracker`] adds a group to a run's panel.
+static PANEL_NOTE: Mutex<bool> = Mutex::new(false);
+
 /// A plugin that keeps [`PROJECT`]'s issues, lists them in the sidebar
 /// with how many are ready, and tells the host of every action asked
 /// of it.
@@ -103,6 +106,11 @@ impl UiPlugin for Tracker {
         Manifest::new()
             .contribute(points::ISSUES, |at: &points::AtProject, _| {
                 book().filter(|_| at.project == PROJECT)
+            })
+            .contribute(points::INSPECTOR, |_: &points::AtRun, _| {
+                PANEL_NOTE.lock().unwrap().then(|| {
+                    heiko_ui_plugin::tree::Node::text("The tracker's note")
+                })
             })
             .contribute(points::SIDEBAR_PROJECT, |at: &points::AtProject, _| {
                 let book = book().filter(|_| at.project == PROJECT)?;
@@ -147,6 +155,33 @@ fn id(name: &str) -> RunId {
 }
 
 /// A book and the runs core knows.
+/// Pinned: a phone opens the board on Blocked, then Done, then Ready.
+/// Blocked and Done start past the right edge of the row at 390 px;
+/// each opened tab is scrolled fully into view, and Ready scrolls the
+/// row back.
+#[gpui::test]
+fn a_phone_scrolls_the_open_column_into_view(cx: &mut TestAppContext) {
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            ..IssueBook::default()
+        },
+        runs: Vec::new(),
+    };
+    let (ws, mut cx, _) = open(&world, 390., cx);
+    for column in ["blocked", "done", "ready"] {
+        ws.update(&mut cx, |ws, cx| {
+            ws.show_issues(IssuesView::Board, Some(column.into()), None, cx)
+        });
+        settle(&mut cx);
+        let tab = at(&mut cx, format!("issue-column:{column}")).unwrap();
+        assert!(
+            left(tab) >= 0. && f32::from(tab.right()) <= 390.,
+            "the tab of {column} at {tab:?}"
+        );
+    }
+}
+
 #[derive(Debug, Clone)]
 struct World {
     book: IssueBook,
@@ -1158,14 +1193,20 @@ fn answer(
 }
 
 /// A phone draws the board the computer built: a column at a time, the
-/// same issues in each, and the same head and tabs on a run.
+/// same issues in each, and the same head and tabs on a run. Every
+/// column, then any columns in any order: the open one's tab is in
+/// view, though the row of five is wider than the phone.
 #[hegel::test(test_cases = 20)]
 fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
     let world = world(&tc);
     let mut app = TestAppContext::single();
     let (computer, mut computer_cx, _) = open(&world, 1440., &mut app);
     let (phone, mut cx, events) = phone(&computer, &mut app);
-    for (column, _) in COLUMNS {
+    let ids: Vec<&str> = COLUMNS.iter().map(|(id, _)| *id).collect();
+    let more = tc.draw(
+        gs::vecs(gs::sampled_from(ids.clone())).max_size(6),
+    );
+    for column in ids.into_iter().chain(more) {
         phone.update(&mut cx, |ws, cx| {
             ws.show_issues(IssuesView::Board, Some(column.into()), None, cx)
         });
@@ -1189,10 +1230,16 @@ fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
                 above = top(card);
             }
         }
-        // Every column is a tab, with its count.
+        // Every column is a tab, with its count; the open one is in
+        // view.
         for (other, _) in COLUMNS {
             assert!(at(&mut cx, format!("issue-column:{other}")).is_some());
         }
+        let tab = at(&mut cx, format!("issue-column:{column}")).unwrap();
+        assert!(
+            left(tab) >= 0. && f32::from(tab.right()) <= 390.,
+            "the tab of {column} at {tab:?}"
+        );
         assert_eq!(problems(&mut cx, 390.), Vec::<String>::new());
     }
     for run in &world.runs {
@@ -1685,9 +1732,10 @@ fn an_issues_panel_shows_what_the_board_does_and_details_hold_the_rest(
     assert_eq!(problems(&mut cx, 1440.), Vec::<String>::new());
 }
 
-/// A run whose issue no plugin keeps has its panel in one, as before:
-/// where it stands, its repositories, its context and its limits over
-/// the event log's row, with Details and Push in its top bar.
+/// A run whose issue no plugin keeps has its panel in one, as the
+/// `tool-states` board draws it: where it stands, its repositories, its
+/// context and its limits, over Details (what plugins add) and the
+/// event log's row, with Details and Push in its top bar.
 #[gpui::test]
 fn a_run_with_no_kept_issue_keeps_its_one_panel_and_its_bar(
     cx: &mut TestAppContext,
@@ -1704,12 +1752,84 @@ fn a_run_with_no_kept_issue_keeps_its_one_panel_and_its_bar(
             "panel-context",
             "panel-group:context",
             "panel-group:limits",
+            "panel-details",
             "panel-events",
         ]
     );
     let bar = buttons(&mut cx);
     assert!(bar.iter().any(|label| label == "Details"), "{bar:?}");
     assert!(bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
+}
+
+/// The groups plugins add to a run's panel, and its plugins, as the
+/// panel can draw them: by their place among the drawn.
+const ADDED: [&str; 9] = [
+    "panel-group:plugin:0",
+    "panel-group:plugin:1",
+    "panel-group:plugin:2",
+    "panel-group:plugin:3",
+    "panel-group:plugin:4",
+    "panel-group:plugin:5",
+    "panel-group:plugin:6",
+    "panel-group:plugin:7",
+    "panel-group:plugins",
+];
+
+/// A main chat's panel (the `tool-states` board): for any run with no
+/// kept issue, whether a plugin adds to it or not, at a desktop's
+/// width or a narrow one, after any taps on Details and back. Its
+/// first view holds the run's own groups and nothing plugins add;
+/// Details is there when plugins add something, and its second view
+/// holds all they add (the tracker's note too), under the way back and
+/// over the event log's row. Nothing is lost: what the second view
+/// holds is all a plugin adds, and back returns to the first view.
+#[hegel::test(test_cases = 30)]
+fn a_main_chats_panel_keeps_what_plugins_add_behind_details(tc: TestCase) {
+    let world = one_issue();
+    *BOOK.lock().unwrap() = None;
+    let note = tc.draw(gs::booleans());
+    *PANEL_NOTE.lock().unwrap() = note;
+    let width = tc.draw(gs::sampled_from(vec![1440., 1100.]));
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) =
+        open_in(world.runs.clone(), ahead(), width, &mut app);
+    go(&ws, Route::Run(id("run-0")), &mut cx);
+    let first = shown(&mut cx, &PANEL);
+    let added_first = shown(&mut cx, &ADDED);
+    assert!(added_first.is_empty(), "{added_first:?} in the first view");
+    assert!(first.contains(&"panel-group:standing"), "{first:?}");
+    assert!(!first.contains(&"panel-back"), "{first:?}");
+    let details = first.contains(&"panel-details");
+    if note {
+        assert!(details, "{first:?}");
+    }
+    let taps = tc.draw(gs::integers::<usize>().max_value(4));
+    let mut seen: Option<Vec<&str>> = None;
+    for _ in 0..taps {
+        if !details {
+            break;
+        }
+        let back = at(&mut cx, "panel-back".into()).is_some();
+        click(&mut cx, if back { "panel-back" } else { "panel-details" });
+        let panel = shown(&mut cx, &PANEL);
+        let added = shown(&mut cx, &ADDED);
+        if back {
+            assert_eq!(panel, first);
+            assert!(added.is_empty(), "{added:?}");
+        } else {
+            assert_eq!(panel, ["panel-back", "panel-events"]);
+            assert!(!added.is_empty());
+            if note {
+                assert!(added.contains(&"panel-group:plugin:0"), "{added:?}");
+            }
+            // The second view holds the same each time.
+            if let Some(seen) = &seen {
+                assert_eq!(&added, seen);
+            }
+            seen = Some(added);
+        }
+        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
+    }
 }
 
 /// On a phone the five columns are one row of tabs that scrolls

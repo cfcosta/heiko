@@ -112,6 +112,7 @@ pub fn rows(
                     selected: selected == Some(at),
                     answered: true,
                     touch,
+                    tall: at % 2 == 0,
                     ..ItemLook::default()
                 };
                 let row = item_row(
@@ -133,6 +134,7 @@ pub fn rows(
                 let look = ItemLook {
                     selected: selected == Some(at),
                     touch,
+                    tall: at % 2 == 0,
                     ..ItemLook::default()
                 };
                 let row = item_row(
@@ -471,13 +473,15 @@ fn body(
     match &item.about {
         About::Run(_) => run_body(ws, true, compact, t, cx),
         About::Move { id, .. } => vec![page(
-            ui::screens::issue::move_detail(ws, id, t, cx)
+            ui::screens::issue::move_detail(ws, id, compact, t, cx)
                 .map(IntoElement::into_any_element)
                 .into_iter()
                 .collect(),
             compact,
         )],
-        About::Push { repo } => vec![page(push(ws, repo, t, cx), compact)],
+        About::Push { repo } => {
+            vec![page(push(ws, repo, compact, t, cx), compact)]
+        }
         About::Issues => vec![page(issues(ws, t, cx), compact)],
         About::Plugin { plugin, item: of } => vec![page(
             plugin_item(ws, &project, &item, plugin, of, compact, t, cx),
@@ -553,6 +557,7 @@ fn run_body(
 fn push(
     ws: &Workspace,
     repo: &str,
+    compact: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
@@ -585,7 +590,7 @@ fn push(
                     .child(btn(
                         "Fetch and push",
                         BtnKind::Primary,
-                        BtnSize::Medium,
+                        ui::screens::issue::touch(compact),
                         t,
                     ))
                     .on_click(cx.listener(move |ws, _, _, cx| {
@@ -617,7 +622,7 @@ fn push(
                         .child(btn(
                             if pushing { "Pushing\u{2026}" } else { "Push" },
                             BtnKind::Primary,
-                            BtnSize::Medium,
+                            ui::screens::issue::touch(compact),
                             t,
                         ))
                         .when(pushing, |button| button.opacity(0.6))
@@ -737,11 +742,7 @@ fn plugin_item(
     if of.prompt.is_empty() && of.actions.is_empty() {
         return parts;
     }
-    let size = if compact {
-        BtnSize::Touch
-    } else {
-        BtnSize::Medium
-    };
+    let size = ui::screens::issue::touch(compact);
     let actions = of
         .actions
         .iter()

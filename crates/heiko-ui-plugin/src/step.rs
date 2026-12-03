@@ -447,6 +447,7 @@ impl Body {
                     subject: call.subject.clone(),
                     receipt: String::new(),
                     state: call.went.state(),
+                    icon: None,
                 })),
                 rest: None,
             },

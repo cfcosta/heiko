@@ -383,7 +383,7 @@ type HeikoUi = {
 	marked: (text: string, spans: { { number } }?) -> UiPiece,
 	bars: (lit: number, opts: { total: number?, look: BarsLook?, marks: { number }?, labels: { BarLabel }? }?) -> UiPiece,
 	status: (of: State, count: number?, label: string?) -> UiPiece,
-	step: (step: { tool: string?, kind: ToolKind?, subject: string?, receipt: string?, state: StepState? }) -> UiPiece,
+	step: (step: { tool: string?, kind: ToolKind?, subject: string?, receipt: string?, state: StepState?, icon: string? }) -> UiPiece,
 	figure: (text: string) -> UiPiece,
 	change: (title: string, opts: (Opens & { id: string?, mono: boolean?, named: boolean?, trailing: { UiChild }?, action: string?, args: { [string]: any }? })?) -> UiPiece,
 	rule_row: (rule: { name: string, text: string, checks: string?, example: string?, total: number?, marks: { number }?, labels: { BarLabel }?, state: State?, count: number?, actions: { UiChild }? }) -> UiPiece,

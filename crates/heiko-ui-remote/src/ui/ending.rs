@@ -42,7 +42,7 @@ pub fn landed_card(
             .child(btn(
                 format!("Open {target}"),
                 BtnKind::Plain,
-                BtnSize::Medium,
+                hang.button(),
                 t,
             ))
             .on_click(cx.listener(move |ws, _, _, cx| {
@@ -71,7 +71,7 @@ pub fn landed_card(
         actions.push(
             div()
                 .id("push-landed")
-                .child(btn("Push", BtnKind::Primary, BtnSize::Medium, t))
+                .child(btn("Push", BtnKind::Primary, hang.button(), t))
                 .on_click(
                     cx.listener(move |ws, _, _, cx| ws.push(&repo, false, cx)),
                 )
@@ -86,7 +86,7 @@ pub fn landed_card(
         actions.push(
             div()
                 .id("compare-landed")
-                .child(btn("Compare", BtnKind::Plain, BtnSize::Medium, t))
+                .child(btn("Compare", BtnKind::Plain, hang.button(), t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     ws.navigate(route.clone(), cx)
                 }))
@@ -142,7 +142,7 @@ pub fn pull_request_card(
         .child(btn(
             "Open the pull request",
             BtnKind::Primary,
-            BtnSize::Medium,
+            hang.button(),
             t,
         ))
         .on_click(cx.listener(move |ws, _, _, cx| match &url {
@@ -186,7 +186,12 @@ pub fn note(
     let project = run.project.clone();
     let new = div()
         .id("new-chat-from-main")
-        .child(btn("New run", BtnKind::Primary, BtnSize::Medium, t))
+        .child(btn(
+            "New run",
+            BtnKind::Primary,
+            if compact { BtnSize::Touch } else { BtnSize::Medium },
+            t,
+        ))
         .on_click(cx.listener(move |ws, _, window, cx| {
             ws.new_run_in(&project, window, cx)
         }));

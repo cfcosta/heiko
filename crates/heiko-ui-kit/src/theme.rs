@@ -882,6 +882,9 @@ pub mod size {
     pub const PROP_ROW: Rems = of(32.);
     /// A repository's row.
     pub const REPO_ROW: Rems = of(30.);
+    /// The least a note's title keeps beside its kind, links and age:
+    /// with less, as on a phone, they go under it.
+    pub const NOTE_TITLE: Rems = of(200.);
     /// A feed row, its icon's box, and what hangs under it.
     pub const FEED_ROW: Rems = of(30.);
     /// A feed row in a card, as a call's calls are (`.card .ev`).

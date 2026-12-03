@@ -461,6 +461,18 @@ fn phone_board(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let open = ws.board_column(book, column, filter);
+    // A column opened is brought into view once: on the frame after
+    // the row is first laid out, when it was not yet.
+    if ws.revealed_column.get() != Some(open) {
+        if ui::reveal_tab(&ws.column_tabs, open, ws.rem()) {
+            ws.revealed_column.set(Some(open));
+        } else {
+            let this = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            });
+        }
+    }
     let tabs = book
         .columns
         .iter()
@@ -506,8 +518,13 @@ fn phone_board(
         .flex()
         .flex_col()
         // Five columns are more than a phone is wide: the row scrolls
-        // sideways.
-        .child(ui::phone_tabs("issue-columns", tabs, t))
+        // sideways, and brings the open one into view once opened.
+        .child(ui::phone_tabs_scrolled(
+            "issue-columns",
+            tabs,
+            &ws.column_tabs,
+            t,
+        ))
         .child(
             div()
                 .id("issues-board")
@@ -641,8 +658,9 @@ fn priority(issue: &IssueHead, t: &Theme) -> AnyElement {
     ui::table_pill(issue.priority.clone(), t).into_any_element()
 }
 
-/// An issue's row where a table has no room: its id and its title,
-/// then its runs, its priority and who made it.
+/// An issue's row where a table has no room, as its card on the board
+/// reads: its id, priority and who made it, then its title, then its
+/// runs or the action that starts one.
 fn narrow_row(
     ws: &Workspace,
     book: &IssueBook,
@@ -662,31 +680,31 @@ fn narrow_row(
         .child(
             div()
                 .flex()
-                .items_baseline()
-                .gap(sp(2.5))
-                .child(ui::num(issue.id.clone(), t).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(size::NONE)
-                        .typeset(Type::ENTRY)
-                        .text_color(t.text)
-                        .child(issue.shown_title().to_owned()),
-                ),
-        )
-        .child(
-            div()
-                .flex()
                 .items_center()
                 .gap(sp(2.))
-                .font_weight(weight::EMPHASIS)
                 .child(
-                    div()
+                    ui::num(issue.id.clone(), t)
                         .flex_1()
                         .min_w(size::NONE)
-                        .child(row_runs(ws, book, issue, t, cx)),
+                        .truncate(),
                 )
                 .child(priority(issue, t))
                 .child(maker(ws, issue, t)),
+        )
+        .child(
+            div()
+                .min_w(size::NONE)
+                .typeset(Type::ENTRY)
+                .text_color(t.text)
+                .child(issue.shown_title().to_owned()),
+        )
+        .child(
+            // Its runs, or the button that starts one, at their own
+            // width.
+            div()
+                .flex()
+                .min_w(size::NONE)
+                .font_weight(weight::EMPHASIS)
+                .child(row_runs(ws, book, issue, t, cx)),
         )
 }

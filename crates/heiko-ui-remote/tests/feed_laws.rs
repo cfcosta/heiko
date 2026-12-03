@@ -258,13 +258,22 @@ fn stop(stop: heiko_agent::event::StopReason) -> Item {
 }
 
 /// An inbox item's tail (ADR 0075): for any run, it starts at or after
-/// the run's first message, holds at most `TAIL` items that draw and
+/// the run's first message, holds at most as many items that draw as it
+/// takes (`TAIL`, a phone's `PHONE_TAIL`, or any other count) and
 /// as many as there are, and the steps it leaves out ("Earlier steps")
 /// are only ever ones that draw.
 #[hegel::test(test_cases = 500)]
 fn a_tail_holds_the_last_steps_that_draw(tc: hegel::TestCase) {
     use heiko_agent::event::StopReason;
-    use heiko_ui_remote::{inbox::TAIL, ui::transcript::tail_from};
+    use heiko_ui_remote::{
+        inbox::{PHONE_TAIL, TAIL},
+        ui::transcript::tail_from,
+    };
+    let take = match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => TAIL,
+        1 => PHONE_TAIL,
+        _ => tc.draw(gs::integers::<usize>().max_value(8)),
+    };
     let len = tc.draw(gs::integers::<usize>().max_value(30));
     let mut items: Vec<Item> = (0..len)
         .map(|n| match tc.draw(gs::integers::<u8>().max_value(9)) {
@@ -277,13 +286,13 @@ fn a_tail_holds_the_last_steps_that_draw(tc: hegel::TestCase) {
         items.push(stop(StopReason::Cancelled));
     }
     let after = tc.draw(gs::integers::<usize>().max_value(items.len()));
-    let from = tail_from(&items, after);
+    let from = tail_from(&items, after, take);
     assert!(after <= from && from <= items.len(), "{after} {from}");
     let drawn = |range: std::ops::Range<usize>| {
         range.filter(|at| tail_draws(&items, *at)).count()
     };
     let shown = drawn(from..items.len());
-    assert_eq!(shown, drawn(after..items.len()).min(TAIL));
+    assert_eq!(shown, drawn(after..items.len()).min(take));
     // What it leaves out ends with a step that draws, or is nothing.
     if from > after {
         assert!(tail_draws(&items, from - 1), "{from}");
@@ -296,7 +305,10 @@ fn a_tail_holds_the_last_steps_that_draw(tc: hegel::TestCase) {
 #[test]
 fn a_tail_skips_what_draws_nothing() {
     use heiko_agent::event::StopReason;
-    use heiko_ui_remote::ui::transcript::tail_from;
+    use heiko_ui_remote::{
+        inbox::{PHONE_TAIL, TAIL},
+        ui::transcript::tail_from,
+    };
     let note = |key: &str| Item::Anchor {
         plugin: "goal".into(),
         key: key.into(),
@@ -313,7 +325,9 @@ fn a_tail_skips_what_draws_nothing() {
         note("g3"),
         stop(StopReason::Cancelled),
     ];
-    assert_eq!(tail_from(&items, 1), 2);
+    assert_eq!(tail_from(&items, 1, TAIL), 2);
     // Only the message before it: nothing to leave out.
-    assert_eq!(tail_from(&items[..4], 1), 1);
+    assert_eq!(tail_from(&items[..4], 1, TAIL), 1);
+    // A phone's one: the last note, and the turn's end before it.
+    assert_eq!(tail_from(&items, 1, PHONE_TAIL), 6);
 }

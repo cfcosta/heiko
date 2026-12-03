@@ -100,7 +100,8 @@ The inbox holds:
 
 - a run that asks a question, or asks to work in another repository;
 - a run that stopped (stopped, failed, goal not met, out of budget),
-  with continue, fork and close;
+  with continue and close, and fork when the run can be forked (only a
+  top-level run can, [0016](0016-runs-nest-one-level.md));
 - a run that is ready to land, with its changes;
 - a proposed move of an issue;
 - changes that are not pushed;

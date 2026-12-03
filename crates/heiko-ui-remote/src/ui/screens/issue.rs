@@ -247,6 +247,7 @@ pub fn move_card(
     plugin: &'static str,
     proposed: &ProposedMove,
     hang: Hang,
+    size: BtnSize,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
@@ -259,7 +260,7 @@ pub fn move_card(
         div()
             .id(SharedString::from(format!("move-{which}-{}", proposed.id)))
             .debug_selector(move || selector.clone())
-            .child(ui::btn(answer.label.clone(), kind, BtnSize::Medium, t))
+            .child(ui::btn(answer.label.clone(), kind, size, t))
             .on_click(cx.listener(move |ws, _, _, cx| {
                 ws.answer_move(plugin, &carried, cx)
             }))
@@ -296,7 +297,9 @@ pub fn move_cards(
 ) -> Vec<Div> {
     ws.moves_at(run)
         .into_iter()
-        .map(|(plugin, proposed)| move_card(plugin, &proposed, hang, t, cx))
+        .map(|(plugin, proposed)| {
+            move_card(plugin, &proposed, hang, hang.button(), t, cx)
+        })
         .collect()
 }
 
@@ -306,6 +309,7 @@ pub fn move_cards(
 pub fn move_detail(
     ws: &Workspace,
     id: &str,
+    compact: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
@@ -325,7 +329,10 @@ pub fn move_detail(
                     .max_w(size::MOVE_CARD)
                     .child(super::issues::card(ws, &book, head, t, cx)),
             )
-            .child(move_card(plugin, proposed, Hang::Flush, t, cx).mt(sp(2.))),
+            .child(
+                move_card(plugin, proposed, Hang::Flush, touch(compact), t, cx)
+                    .mt(sp(2.)),
+            ),
     )
 }
 
@@ -354,7 +361,9 @@ pub fn empty_page(
     let moves: Vec<Div> = book
         .moves_of(&head.id)
         .filter(|proposed| proposed.to != head.column)
-        .map(|proposed| move_card(plugin, proposed, Hang::Flush, t, cx))
+        .map(|proposed| {
+            move_card(plugin, proposed, Hang::Flush, touch(compact), t, cx)
+        })
         .collect();
     let column = div()
         .w_full()
@@ -412,4 +421,9 @@ pub fn empty_page(
         .child(thread)
         .child(panel)
         .into_any_element()
+}
+
+/// A card's buttons on a page that is no feed: a phone's for a finger.
+pub fn touch(compact: bool) -> BtnSize {
+    if compact { BtnSize::Touch } else { BtnSize::Medium }
 }

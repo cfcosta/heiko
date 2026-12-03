@@ -224,6 +224,20 @@ pub fn side_row(
     )
 }
 
+/// A [`side_row`] for a finger, on a phone's More: 44 px, in the
+/// reading size.
+pub fn touch_row(
+    leading: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    trailing: Option<AnyElement>,
+    selected: bool,
+    t: &Theme,
+) -> Div {
+    side_row(leading, label, trailing, selected, t)
+        .h(size::TOUCH)
+        .typeset(Type::CONTROL.sized(Type::LEAD.size))
+}
+
 /// A [`side_row`] in a menu (`.pop .row`): 32 px.
 pub fn menu_row(
     leading: Option<AnyElement>,

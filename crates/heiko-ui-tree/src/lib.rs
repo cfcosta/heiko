@@ -79,6 +79,37 @@ fn glyph(state: State) -> Glyph {
     }
 }
 
+/// A step's icon (ADR 0060): one that is done has its kind's line icon,
+/// or the one it names (`goal`); else its state's mark.
+pub fn step_glyph(
+    kind: Option<theme::ToolKind>,
+    icon: Option<&str>,
+    state: StepState,
+    t: &Theme,
+) -> AnyElement {
+    match state {
+        StepState::Done => feed_icon(
+            icon.and_then(Icon::named).unwrap_or(match kind {
+                Some(theme::ToolKind::Look) => Icon::File,
+                Some(theme::ToolKind::Search) => Icon::Search,
+                Some(theme::ToolKind::Change) => Icon::Pencil,
+                Some(theme::ToolKind::Run) => Icon::Terminal,
+                Some(theme::ToolKind::Reach) => Icon::Plug,
+                Some(theme::ToolKind::People) => Icon::SubAgent,
+                None => Icon::Braces,
+            }),
+            t,
+        )
+        .into_any_element(),
+        StepState::Running => status_icon(Glyph::Working, t).into_any_element(),
+        StepState::Failed => status_icon(Glyph::Failing, t).into_any_element(),
+        StepState::Waits => status_icon(Glyph::Asks, t).into_any_element(),
+        StepState::Stopped => {
+            status_icon_in(Glyph::Limit, t.dim).into_any_element()
+        }
+    }
+}
+
 /// What a state is called, for who cannot see its icon.
 fn state_name(state: State) -> &'static str {
     match state {
@@ -391,8 +422,10 @@ impl<'a> Draw<'a> {
         path: &str,
         tabs: impl Iterator<Item = (String, Div)>,
     ) -> Div {
-        div().flex().flex_wrap().gap(sp(0.5)).children(
-            tabs.take(MAX_CHILDREN).enumerate().map(|(n, (name, tab))| {
+        let tabs: Vec<gpui::Stateful<Div>> = tabs
+            .take(MAX_CHILDREN)
+            .enumerate()
+            .map(|(n, (name, tab))| {
                 tab.id(SharedString::from(format!("{path}:tab{n}")))
                     .debug_selector(selector("tab", &name))
                     .when_some(
@@ -402,8 +435,27 @@ impl<'a> Draw<'a> {
                         }),
                         |tab, click| tab.on_click(click),
                     )
-            }),
-        )
+            })
+            .collect();
+        // A phone keeps its tabs on one line, which scrolls sideways
+        // (`.ptabs`); wider, they wrap.
+        if self.compact() && !tabs.is_empty() {
+            let id = format!("{path}:tabs");
+            return div().w_full().min_w(size::NONE).child(
+                heiko_ui_kit::probe::scroller(
+                    div()
+                        .id(SharedString::from(id.clone()))
+                        .flex()
+                        .gap(sp(0.5))
+                        .overflow_x_scroll()
+                        .children(
+                            tabs.into_iter().map(|tab| tab.flex_shrink_0()),
+                        ),
+                    id,
+                ),
+            );
+        }
+        div().flex().flex_wrap().gap(sp(0.5)).children(tabs)
     }
 
     /// A board (`.kan`): its columns side by side, each card draggable
@@ -1451,7 +1503,20 @@ impl<'a> Draw<'a> {
                 // What comes before the tabs shares their row, the tabs
                 // at its right, as a list's search does (`.pgc`'s row).
                 let shared = !before.is_empty();
-                let bar = if shared {
+                // On a phone what comes before stands over the tabs.
+                let bar = if shared && self.compact() {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(sp(2.5))
+                        .children(self.children(
+                            before,
+                            depth,
+                            &format!("{path}:before"),
+                            cx,
+                        ))
+                        .child(bar)
+                } else if shared {
                     div()
                         .flex()
                         .flex_wrap()
@@ -2046,27 +2111,10 @@ impl<'a> Draw<'a> {
                 subject,
                 receipt,
                 state,
+                icon,
             } => {
-                let glyph = match state {
-                    StepState::Done => feed_icon(
-                        match kind {
-                            Some(theme::ToolKind::Look) => Icon::File,
-                            Some(theme::ToolKind::Search) => Icon::Search,
-                            Some(theme::ToolKind::Change) => Icon::Pencil,
-                            Some(theme::ToolKind::Run) => Icon::Terminal,
-                            Some(theme::ToolKind::Reach) => Icon::Plug,
-                            Some(theme::ToolKind::People) => Icon::SubAgent,
-                            None => Icon::Braces,
-                        },
-                        t,
-                    ),
-                    StepState::Running => status_icon(Glyph::Working, t),
-                    StepState::Failed => status_icon(Glyph::Failing, t),
-                    StepState::Waits => status_icon(Glyph::Asks, t),
-                    StepState::Stopped => status_icon_in(Glyph::Limit, t.dim),
-                };
                 feed_row(
-                    glyph,
+                    step_glyph(*kind, icon.as_deref(), *state, t),
                     tool.clone(),
                     subject.clone(),
                     true,

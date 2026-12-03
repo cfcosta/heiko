@@ -376,18 +376,22 @@
     },
     "notes": {
       "g0": {
+        "icon": "goal",
         "receipt": "p 0.12",
         "text": "Not met yet at check 1"
       },
       "g1": {
+        "icon": "goal",
         "receipt": "p 0.11",
         "text": "Not met yet at check 2"
       },
       "g2": {
+        "icon": "goal",
         "receipt": "p 0.11",
         "text": "Not met yet at check 3"
       },
       "g3": {
+        "state": "failed",
         "text": "Stopped, 2 of 2 continuations used"
       }
     },

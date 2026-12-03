@@ -470,6 +470,10 @@ fn draw_leaf(tc: &TestCase, counter: &mut usize) -> Node {
                 StepState::Waits,
                 StepState::Stopped,
             ][below(tc, 5)],
+            // A line icon by name, one the kit lacks too.
+            icon: [None, Some("goal"), Some("note"), Some("no-such-icon")]
+                [below(tc, 4)]
+            .map(str::to_owned),
         },
         17 => Node::Invalid {
             why: draw_label(tc),
@@ -1991,5 +1995,37 @@ fn narrow_line_input_bars_named_change_and_ragged_table_hold_layout_laws() {
             harness.show(node.clone(), width);
             harness.assert_layout_clean(width);
         }
+    }
+}
+
+/// Pinned: on a phone, tabs stay on one line that scrolls sideways
+/// (`.ptabs`): a long label runs on in the row, not past the phone, and
+/// tabs with none to show draw no empty row (the law found both).
+#[test]
+fn a_phones_tabs_scroll_and_none_draw_nothing() {
+    let mut harness = Harness::new(320.);
+    let tab = |label: &str| Tab {
+        label: label.to_owned(),
+        badge: Some("2".to_owned()),
+        hot: false,
+        children: vec![Node::text("held")],
+    };
+    for tabs in [
+        vec![
+            tab("a moderately long label with spaces"),
+            tab("verylongunbrokentokenwithoutanyspacesatall1234567890"),
+            tab("Done"),
+        ],
+        Vec::new(),
+    ] {
+        harness.show(
+            Node::Tabs {
+                id: "views".to_owned(),
+                tabs,
+                before: vec![Node::text("before the tabs")],
+            },
+            320.,
+        );
+        harness.assert_layout_clean(320.);
     }
 }

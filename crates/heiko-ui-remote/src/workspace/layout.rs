@@ -203,17 +203,23 @@ impl Render for Workspace {
                 .justify_center()
                 .bg(t.backdrop)
                 .child(
+                    // The device's edge is drawn outside its 390×844, so
+                    // the screen inside is the phone's to the pixel.
                     div()
-                        .w(px(390.))
-                        .h(px(844.))
-                        .max_h_full()
                         .flex_shrink_0()
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(t.border_strong)
+                        .p(size::LINE)
                         .rounded(crate::theme::radius::DEVICE)
-                        .bg(t.bg)
-                        .child(body),
+                        .bg(t.border_strong)
+                        .child(
+                            div()
+                                .w(px(390.))
+                                .h(px(844.))
+                                .max_h(height)
+                                .overflow_hidden()
+                                .rounded(crate::theme::radius::DEVICE)
+                                .bg(t.bg)
+                                .child(body),
+                        ),
                 )
                 .into_any_element()
         } else if let Some((width, height)) = self.frame {
@@ -372,7 +378,10 @@ impl Workspace {
                     }
                     None => transcript::head(ws, run, &theme, compact, cx),
                     Some(index) => {
-                        transcript::item(ws, run, index, &theme, compact, cx)
+                        let ended = ws.ends_on_card(run);
+                        transcript::item(
+                            ws, run, index, ended, &theme, compact, cx,
+                        )
                     }
                 }
             }),
@@ -811,7 +820,7 @@ impl Workspace {
             .shown_run()
             .filter(|_| compact)
             .and_then(|run| screens::issue::run_head(self, run, true, t, cx))
-            .map(|head| ui::thread_row(head, true).pt(sp(4.)));
+            .map(|head| ui::thread_row(head, true).pt(sp(4.)).pb(sp(4.)));
         div()
             .flex_1()
             .min_w(size::NONE)
@@ -830,6 +839,7 @@ impl Workspace {
     /// issues that are ready to pick up.
     pub(super) fn new_run_screen(
         &self,
+        compact: bool,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -842,13 +852,16 @@ impl Workspace {
             .min_h(size::NONE)
             .overflow_y_scroll()
             .child(
-                ui::thread(false).pt(sp(24.)).pb(sp(8.)).child(
+                ui::thread(compact)
+                    .pt(sp(if compact { 4. } else { 24. }))
+                    .pb(sp(8.))
+                    .child(
                     ui::thread_column()
                         .flex_none()
-                        .gap(sp(7.))
+                        .gap(sp(if compact { 5. } else { 7. }))
                         .child(ui::page_title(
                             "What should this run do?",
-                            false,
+                            compact,
                             t,
                         ))
                         .child(self.new_run_composer(None, t, cx))
@@ -1038,7 +1051,9 @@ impl Workspace {
             .child(ui::btn_with(
                 None,
                 "Start",
-                Some(ui::kbd_on("\u{21b5}", t).into_any_element()),
+                // A phone has no Enter to name.
+                (!self.compact())
+                    .then(|| ui::kbd_on("\u{21b5}", t).into_any_element()),
                 ui::BtnKind::Primary,
                 ui::BtnSize::Base,
                 t,
@@ -1117,12 +1132,12 @@ impl Workspace {
                 .flex_col()
                 .children(screens::inbox::detail(self, true, t, cx))
                 .into_any_element(),
-            Route::NewRun if !compact => self.new_run_screen(t, cx),
-            Route::Run(_) | Route::NewRun => {
+            Route::NewRun => self.new_run_screen(compact, t, cx),
+            Route::Run(_) => {
                 self.run_screen(compact, t, cx).into_any_element()
             }
             Route::Runs => {
-                chrome::phone_run_list(self, t, cx).into_any_element()
+                chrome::phone_run_list(self, compact, t, cx).into_any_element()
             }
             Route::More => chrome::more_list(self, compact, t, cx),
             Route::History => screens::history::render(self, compact, t, cx),
@@ -1531,6 +1546,21 @@ impl Workspace {
                     .child(big("Pull request".into(), ui::BtnKind::Plain))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.open_pull_request(&id, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // An issue's run closes here: its bar has no Close.
+        if !self.is_main(&run.id) && self.book_of_run(run).is_some() {
+            let id = run.id.clone();
+            actions.push(
+                div()
+                    .id("sheet-close")
+                    .flex()
+                    .flex_1()
+                    .child(big("Close".into(), ui::BtnKind::Plain))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.close_run_to_list(&id, cx)
                     }))
                     .into_any_element(),
             );

@@ -201,6 +201,8 @@ impl Workspace {
             asked: _,
             ticking: _,
             phone_preview: _,
+            column_tabs: _,
+            revealed_column: _,
             mirrored: _,
             frame: _,
             system_bars: _,

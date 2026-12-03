@@ -435,3 +435,62 @@ fn a_stopped_run_draws_its_end_card_in_the_transcript(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// A phone's Runs and More (ADR 0075), at any width: for any width and
+/// any taps on the phone's places, the place tapped opens, and draws
+/// within the window: a phone's with its tabs, a desktop's in the
+/// reading column beside the sidebar.
+#[test]
+fn the_phones_places_open_and_fit_at_any_width() {
+    use heiko_ui_remote::route::Tab;
+    let mut cx = TestAppContext::single();
+    install(&mut cx);
+    hegel::hegel(|tc| {
+        let width = f32::from(
+            tc.draw(gs::integers::<u16>().min_value(320).max_value(1440)),
+        );
+        let taps = tc.draw(
+            gs::vecs(
+                gs::sampled_from(vec![Tab::Inbox, Tab::Runs, Tab::More])
+                    .print_as_debug(),
+            )
+            .min_size(1)
+            .max_size(5),
+        );
+        let (workspace, mut cx) = open(runs(), catalog(), width, &mut cx);
+        for tab in taps {
+            workspace.update(&mut cx, |ws, cx| ws.switch_tab(tab, cx));
+            let found = problems(&mut cx, width);
+            assert!(found.is_empty(), "{tab:?} at {width}: {}", found.join("\n"));
+            let route = workspace.read_with(&cx, |ws, _| ws.route().clone());
+            assert_eq!(route, tab.route(), "at {width}");
+        }
+        cx.update(|window, _| window.remove_window());
+    });
+}
+
+/// Pinned: a desktop asked for the phone's Runs and More, as the demo's
+/// `runs` and `more` screens ask, draws them in the reading column, not
+/// across the whole panel.
+#[gpui::test]
+fn a_desktop_draws_runs_and_more_in_the_reading_column(
+    cx: &mut TestAppContext,
+) {
+    install(cx);
+    let (workspace, mut cx) = open(runs(), catalog(), 1440., cx);
+    for route in [Route::Runs, Route::More] {
+        workspace.update(&mut cx, |ws, cx| ws.navigate(route.clone(), cx));
+        assert_eq!(problems(&mut cx, 1440.), Vec::<String>::new());
+        let shown = workspace.read_with(&cx, |ws, _| ws.route().clone());
+        assert_eq!(shown, route);
+        // Right of the sidebar, every row and item is in a column at
+        // most the thread's 720 px wide.
+        for el in drawn(&mut cx) {
+            let x: f32 = el.bounds.origin.x.into();
+            let w: f32 = el.bounds.size.width.into();
+            if x > 244. && matches!(el.kind, "row" | "item") {
+                assert!(w <= 721., "{route:?}: {} {:?} is {w:.1} wide", el.kind, el.text);
+            }
+        }
+    }
+}

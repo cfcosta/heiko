@@ -642,7 +642,11 @@ heiko-luau-plugins the plugins repository.
   name, as a call is under its tool's (ADR 0074): its words, in its
   tone when it has one, which open on its `body` and then its
   `actions`; a note that is a tree is drawn in a card beside that
-  name. A call
+  name. A note with neither `body` nor `actions` that names an `icon`
+  (one of the interface's line icons, `goal`) or a `state` (a step's:
+  `failed`, `waits`, …) is a row as a call's is, under that icon or
+  that state's mark, with its `receipt` at the end (heiko-goal's
+  checks). A call
   that was refused, flagged, dropped or given a badge keeps its line. A
   button, a switch, an input's Enter or a key in one of its trees
   names one of the plugin's actions, which the interface hands to

@@ -960,6 +960,7 @@ async fn a_step_is_the_trees_step() {
             subject: "README.md".into(),
             receipt: "7 lines".into(),
             state: StepState::Done,
+            icon: None,
         }
     );
     let refused = step("tool = \"ls\", state = \"late\"").await.unwrap_err();

@@ -483,6 +483,7 @@ mod tests {
                     StepState::Waits,
                     StepState::Stopped,
                 ])),
+                icon: tc.draw(gs::booleans()).then(|| word(tc)),
             },
             _ => Node::stack([Node::text(word(tc)), Node::Rule]),
         }

@@ -176,13 +176,30 @@ pub(super) fn over_step(
 /// tone, then its actions, and its receipt at the line's end; with a
 /// body, a line that opens on the body and then the actions, so the
 /// words keep the line. None for a note that is a tree
-/// of its own.
-pub(super) fn note_line(key: &str, note: &Value) -> Option<Value> {
+/// of its own. A note with neither body nor actions that names its
+/// `icon` (one of the interface's line icons) or its `state` (a step's)
+/// is a step of `plugin`'s: the row a call has, with that icon.
+pub(super) fn note_line(
+    plugin: &str,
+    key: &str,
+    note: &Value,
+) -> Option<Value> {
     if note.get("piece").is_some() {
         return None;
     }
     let text = note.get("text")?.as_str()?;
     let given = |name: &str| note.get(name).filter(|value| !value.is_null());
+    let marked = given("icon").is_some() || given("state").is_some();
+    if marked && given("body").is_none() && given("actions").is_none() {
+        return Some(serde_json::json!({
+            "piece": "step",
+            "tool": plugin,
+            "subject": text,
+            "receipt": given("receipt").cloned().unwrap_or(Value::from("")),
+            "state": given("state").cloned().unwrap_or(Value::from("done")),
+            "icon": given("icon").cloned(),
+        }));
+    }
     // Words in a tone say so; the rest read as a call's subject does
     // (ADR 0074).
     let words = match given("tone").filter(|tone| *tone != "neutral") {

@@ -138,6 +138,25 @@ pub fn render(
         )
         .into_any_element();
     }
+    // A phone has no room for four columns: each repository is a block
+    // of its own, its name, branch and Push over the runs working in it.
+    if compact {
+        let mut list = div()
+            .id("repositories")
+            .debug_selector(|| "repositories".to_owned())
+            .flex_1()
+            .min_h(size::NONE)
+            .flex()
+            .flex_col()
+            .overflow_y_scroll();
+        for repo in repos {
+            list = list.child(phone_row(ws, repo, t, cx));
+            if ws.repo_row_menu.as_deref() == Some(&*repo.name) {
+                list = list.child(detail(ws, repo, true, t, cx));
+            }
+        }
+        return list.into_any_element();
+    }
     let head = ui::table_head(
         ["Repository", "Branch", "Runs working in it", "Not pushed"]
             .into_iter()
@@ -165,15 +184,75 @@ pub fn render(
     table.into_any_element()
 }
 
-/// A repository's row: its name, its branch, the runs working in it
+/// A repository's cells: its name, its branch, the runs working in it
 /// each with its status icon, and what is not pushed as a count with
 /// Push beside it.
+struct Cells {
+    named: AnyElement,
+    branch: AnyElement,
+    runs: gpui::Div,
+    not_pushed: gpui::Div,
+}
+
+/// A repository's row of the table.
 fn row(
     ws: &Workspace,
     repo: &Repo,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    let cells = cells(ws, repo, BtnSize::Small, t, cx);
+    ui::table_row(
+        vec![
+            cells.named,
+            cells.branch,
+            cells.runs.into_any_element(),
+            cells.not_pushed.into_any_element(),
+        ],
+        &[],
+        &WEIGHTS,
+        t,
+    )
+}
+
+/// A repository on a phone: its name, branch and what is not pushed on
+/// one line, the runs working in it under them.
+fn phone_row(
+    ws: &Workspace,
+    repo: &Repo,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let cells = cells(ws, repo, BtnSize::Touch, t, cx);
+    let working = !ws.runs_working_in(repo).is_empty();
+    div()
+        .flex()
+        .flex_col()
+        .gap(sp(2.))
+        .px(sp(4.))
+        .py(sp(3.))
+        .border_b_1()
+        .border_color(t.border)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(sp(3.))
+                .min_h(size::TOUCH)
+                .child(div().flex_1().min_w(size::NONE).child(cells.named))
+                .child(cells.branch)
+                .child(cells.not_pushed.flex_nowrap().flex_shrink_0()),
+        )
+        .when(working, |block| block.child(cells.runs.pl(sp(6.))))
+}
+
+fn cells(
+    ws: &Workspace,
+    repo: &Repo,
+    push_size: BtnSize,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Cells {
     let name = repo.name.clone();
     let open = name.clone();
     let named = div()
@@ -232,7 +311,7 @@ fn row(
                     })
                     .cursor_pointer()
                     .when(pushing, |push| push.opacity(0.5))
-                    .child(ui::btn("Push", BtnKind::Plain, BtnSize::Small, t))
+                    .child(ui::btn("Push", BtnKind::Plain, push_size, t))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.push(&push, false, cx)
                     }))
@@ -241,17 +320,12 @@ fn row(
         }
         None => div(),
     };
-    ui::table_row(
-        vec![
-            named.into_any_element(),
-            branch.into_any_element(),
-            runs.into_any_element(),
-            not_pushed.into_any_element(),
-        ],
-        &[],
-        &WEIGHTS,
-        t,
-    )
+    Cells {
+        named: named.into_any_element(),
+        branch: branch.into_any_element(),
+        runs,
+        not_pushed,
+    }
 }
 
 /// What a repository's row opens on: where its clone is and where it

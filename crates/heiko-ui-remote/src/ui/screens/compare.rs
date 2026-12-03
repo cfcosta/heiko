@@ -165,22 +165,20 @@ fn checkpoints(
         .child(line(at, fork_end, FORK_Y, fork_color))
         .children((1..=main_turns).map(|turn| node(turn, MAIN_Y, main_color)))
         .children((1..=fork_turns).map(|n| node(at + n, FORK_Y, fork_color)))
-        .children((1..=main_turns).map(|turn| {
-            mono(
-                if turn == at {
-                    format!("t{turn} · fork")
-                } else {
-                    format!("t{turn}")
-                },
-                Type::MICRO,
-                if turn == at { t.text } else { t.dim },
-            )
-            .absolute()
-            .left(relative(x(turn)))
-            .top_0()
-            .ml(rems(-SQUARE / 2.))
-            .whitespace_nowrap()
-        }))
+        .children(turn_labels(main_turns, at, compact, x).into_iter().map(
+            |(turn, text)| {
+                mono(
+                    text,
+                    Type::MICRO,
+                    if turn == at { t.text } else { t.dim },
+                )
+                .absolute()
+                .left(relative(x(turn)))
+                .top_0()
+                .ml(rems(-SQUARE / 2.))
+                .whitespace_nowrap()
+            },
+        ))
         .child(label(main_turns, MAIN_Y, main.title.clone(), main_color))
         .child(label(fork_end, FORK_Y, fork.title.clone(), fork_color))
         .when_some(steer, |graph, steer| {
@@ -197,6 +195,50 @@ fn checkpoints(
                 .whitespace_nowrap(),
             )
         })
+}
+
+/// About how wide a character of a turn's label is, in rems (11 px
+/// code face).
+const LABEL_CHAR: f32 = 0.4125;
+/// About how wide the timeline is, in rems: a phone's column, or the
+/// reading column.
+const GRAPH: (f32, f32) = (22.375, 45.);
+
+/// The main line's turns that are labelled, and their labels: the
+/// fork's always, and any other whose label has room after the one
+/// before it, as turns crowd on a phone.
+fn turn_labels(
+    turns: u32,
+    at: u32,
+    compact: bool,
+    x: impl Fn(u32) -> f32,
+) -> Vec<(u32, String)> {
+    let width = if compact { GRAPH.0 } else { GRAPH.1 };
+    let label = |turn: u32| {
+        if turn == at {
+            format!("t{turn} · fork")
+        } else {
+            format!("t{turn}")
+        }
+    };
+    // Where a label at `turn` ends, as a share of the timeline.
+    let end = |turn: u32| {
+        x(turn) + (label(turn).chars().count() as f32 + 1.) * LABEL_CHAR / width
+    };
+    let mut shown: Vec<u32> = Vec::new();
+    for turn in 1..=turns {
+        let fits_before = shown.last().is_none_or(|&last| end(last) <= x(turn));
+        // A turn before the fork leaves room for the fork's label.
+        let fits_after = turn >= at || at > turns || end(turn) <= x(at);
+        if turn == at {
+            // The fork's label takes the place of one it would cover.
+            shown.retain(|&last| end(last) <= x(at));
+            shown.push(turn);
+        } else if fits_before && fits_after {
+            shown.push(turn);
+        }
+    }
+    shown.into_iter().map(|turn| (turn, label(turn))).collect()
 }
 
 /// How many lines of a file's diff the screen shows before cutting.
@@ -623,4 +665,60 @@ pub(crate) fn card_stat(
         .into_iter()
         .next()?;
     Some(stat)
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators::{self as gs};
+
+    use super::*;
+
+    /// The timeline's `x` for `turns` main turns and a fork that runs
+    /// to `fork_end`, as [`checkpoints`] lays it out.
+    fn x_of(turns: u32, fork_end: u32, compact: bool) -> impl Fn(u32) -> f32 {
+        let total = turns.max(fork_end).max(2) as f32;
+        let span = if compact { 0.6 } else { 0.8 };
+        move |turn: u32| {
+            0.01 + span * (turn.saturating_sub(1) as f32 / (total - 1.))
+        }
+    }
+
+    /// For any main line and fork, on a phone or a desktop: the fork's
+    /// turn is always labelled, labels go left to right, and none runs
+    /// into the next.
+    #[hegel::test(test_cases = 500)]
+    fn turn_labels_never_run_into_each_other(tc: hegel::TestCase) {
+        let turns = tc.draw(gs::integers::<u32>().min_value(1).max_value(40));
+        let at = tc.draw(gs::integers::<u32>().min_value(1).max_value(turns));
+        let fork_end =
+            at + tc.draw(gs::integers::<u32>().min_value(1).max_value(40));
+        let compact = tc.draw(gs::booleans());
+        let x = x_of(turns, fork_end, compact);
+        let shown = turn_labels(turns, at, compact, &x);
+        assert!(shown.iter().any(|(turn, _)| *turn == at), "{shown:?}");
+        let width = if compact { GRAPH.0 } else { GRAPH.1 };
+        for pair in shown.windows(2) {
+            let ((a, text), (b, _)) = (&pair[0], &pair[1]);
+            assert!(a < b, "{shown:?}");
+            let end = x(*a)
+                + (text.chars().count() as f32 + 1.) * LABEL_CHAR / width;
+            assert!(end <= x(*b) + f32::EPSILON, "{shown:?}");
+        }
+    }
+
+    /// Pinned: the demo's compare on a phone (three main turns, the fork
+    /// at the second running eight more): "t2 · fork" covered "t3".
+    #[test]
+    fn a_phone_drops_the_turn_the_forks_label_covers() {
+        let x = x_of(3, 10, true);
+        let shown = turn_labels(3, 2, true, &x);
+        assert_eq!(
+            shown,
+            vec![(1, "t1".to_owned()), (2, "t2 · fork".to_owned())]
+        );
+        // A longer main line in the reading column labels its turns
+        // past the fork too.
+        let x = x_of(12, 10, false);
+        assert!(turn_labels(12, 2, false, &x).len() > 2);
+    }
 }

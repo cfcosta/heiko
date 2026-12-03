@@ -540,7 +540,7 @@ impl UiPlugin for LuauPluginsUi {
                 let (plugin, note) = view.state?.notes.get(&at.key)?.clone();
                 // A note is a row's words (ADR 0074); a tree, as a
                 // plugin not yet moved to that draws, keeps its card.
-                Some(match run::note_line(&at.key, &note) {
+                Some(match run::note_line(&plugin, &at.key, &note) {
                     Some(line) => embed(&line, &plugin),
                     None => Node::Card {
                         children: vec![embed(&note, &plugin)],
@@ -568,6 +568,7 @@ impl UiPlugin for LuauPluginsUi {
                         })
                         .unwrap_or_default(),
                     state: StepState::Done,
+                    icon: None,
                 })
             })
             .contribute(points::USER_MESSAGE, |at: &AtMessage, view| {

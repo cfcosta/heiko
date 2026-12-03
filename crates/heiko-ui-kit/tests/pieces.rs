@@ -536,6 +536,7 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                     answered,
                     alert,
                     touch: compact(width),
+                    tall: selected,
                 };
                 el(list_pane(t)
                     .child(item_row(
@@ -1237,6 +1238,45 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                         )),
                         el(tab_with(None, "Done", None, false, true, t)),
                     ],
+                    t,
+                ))
+            }),
+        ),
+        (
+            "touch_row",
+            piece(|t, _, _| {
+                el(touch_row(
+                    None,
+                    "Repositories",
+                    Some(el(badge("2", false, t))),
+                    false,
+                    t,
+                ))
+            }),
+        ),
+        (
+            // The board's five columns, wider than a phone: the row
+            // scrolls, and keeps the laws.
+            "phone_tabs_scrolled",
+            piece(|t, _, _| {
+                let handle = gpui::ScrollHandle::new();
+                el(phone_tabs_scrolled(
+                    "columns",
+                    ["Ready", "In progress", "To land", "Blocked", "Done"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, column)| {
+                            el(tab_with(
+                                None,
+                                column,
+                                Some(el(badge(n.to_string(), false, t))),
+                                n == 1,
+                                true,
+                                t,
+                            ))
+                        })
+                        .collect(),
+                    &handle,
                     t,
                 ))
             }),
@@ -1956,4 +1996,62 @@ fn a_long_description_in_a_left_cell_does_not_fold() {
         .expect("the words are drawn");
     let w: f32 = cell.bounds.size.width.into();
     assert!(w > 600., "{w:.1}");
+}
+
+/// A phone's row of tabs brings a tab into view (`reveal`): for any row
+/// and any tab on it, the row ends scrolled within its range; the tab
+/// and the room beside it are in view when they fit, and the row shows
+/// the tab's start when they do not; a tab already in view moves
+/// nothing, any other moves the row only as far as it must; and once
+/// in view, it stays.
+#[hegel::test(test_cases = 1000)]
+fn a_tab_brought_into_view_moves_the_row_as_little_as_it_must(
+    tc: hegel::TestCase,
+) {
+    use heiko_ui_kit::pieces::reveal;
+    let int = |tc: &hegel::TestCase, min: u32, max: u32| {
+        tc.draw(gs::integers::<u32>().min_value(min).max_value(max)) as f32
+    };
+    let view = int(&tc, 40, 600);
+    let max = int(&tc, 0, 2000);
+    let room = int(&tc, 0, 16);
+    // The tab and its room are on the row: from 0 to `max + view`.
+    let start = int(&tc, room as u32, (max + view - room - 1.).max(room) as u32);
+    let end = start
+        + int(&tc, 1, (max + view - room - start).max(1.) as u32);
+    let offset = int(&tc, 0, max as u32);
+    let scrolled = reveal(offset, view, start, end, room, max);
+    assert!((0. ..=max).contains(&scrolled), "{scrolled} of {max}");
+    let (from, to) = (start - room, end + room);
+    if to - from <= view {
+        assert!(
+            from >= scrolled && to <= scrolled + view,
+            "{from}..{to} out of {scrolled}+{view}"
+        );
+    } else {
+        assert_eq!(scrolled, from.min(max));
+    }
+    let shown = from >= offset && to <= offset + view;
+    if shown {
+        assert_eq!(scrolled, offset);
+    } else if scrolled < offset {
+        assert_eq!(scrolled, from);
+    } else if scrolled > offset {
+        assert!(scrolled == to - view || scrolled == from, "{scrolled}");
+    }
+    assert_eq!(reveal(scrolled, view, start, end, room, max), scrolled);
+}
+
+/// Pinned: the phone board's Done tab, half past the row's right edge
+/// at 390 px, scrolls in with the row's 12 px beside it; Ready, back at
+/// the start, scrolls the row home.
+#[test]
+fn the_board_scrolls_a_column_into_view() {
+    use heiko_ui_kit::pieces::reveal;
+    // Five tabs, 12 px in, 4 px apart: the row is 520 px, 390 shown.
+    let done = (436., 508.);
+    assert_eq!(reveal(0., 390., done.0, done.1, 12., 130.), 130.);
+    assert_eq!(reveal(130., 390., 12., 90., 12., 130.), 0.);
+    // Blocked, in view once the row is scrolled, stays put.
+    assert_eq!(reveal(130., 390., 340., 432., 12., 130.), 130.);
 }

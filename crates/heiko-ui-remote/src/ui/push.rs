@@ -103,7 +103,7 @@ fn moved_card(
     let repo = repo.to_owned();
     let fetch = div()
         .id("fetch-and-push")
-        .child(btn("Fetch and push", BtnKind::Primary, BtnSize::Medium, t))
+        .child(btn("Fetch and push", BtnKind::Primary, hang.button(), t))
         .on_click(cx.listener(move |ws, _, _, cx| ws.push(&repo, true, cx)));
     end_card(
         format!("{forge}'s {branch} moved since the last fetch"),

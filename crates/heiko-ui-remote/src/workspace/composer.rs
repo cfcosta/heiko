@@ -164,11 +164,14 @@ impl Workspace {
         let shell = ui::composer_shell(
             self.composer.clone(),
             ui::with_sentence(sentence, t),
-            // A phone keeps the one that has no key: attaching a file.
-            self.composer_hints(t, cx)
-                .into_iter()
-                .take(if compact { 1 } else { 2 })
-                .collect(),
+            // A phone's run composer has neither, as its boards draw it
+            // (`phone-ask`, `phone-issue`); its new-run composer keeps
+            // both.
+            if compact {
+                Vec::new()
+            } else {
+                self.composer_hints(t, cx)
+            },
             actions,
             if compact {
                 ui::ComposerLook::Phone

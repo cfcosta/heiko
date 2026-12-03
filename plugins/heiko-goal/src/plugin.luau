@@ -64,27 +64,28 @@ local function said(entry)
 	return entry.text .. " · " .. entry.detail
 end
 
--- One of heiko-goal's notes, as a line of words (ADR 0073), as the
--- inbox board draws them: a check not met or the goal met, at which
--- check, its probability at the right; the goal stopped, and why; a
--- check not made. The way on from a stopped goal is the run's end card.
+-- One of heiko-goal's notes, as a row (ADR 0074), as the
+-- `inbox-stopped` board draws them: a check not met or the goal met,
+-- at which check, under the goal's icon, its probability at the right;
+-- the goal stopped, and why, under the stopped mark; a check not made.
+-- The way on from a stopped goal is the run's end card.
 local function note_of(entry, g)
 	local n = #(entry.checks or {})
 	local check = g and g.checks and g.checks[n]
 	local p = check and ("p " .. string.format("%.2f", check.p)) or nil
 	if entry.kind == "met" then
-		return { text = "Met at check " .. n, receipt = p }
+		return { text = "Met at check " .. n, receipt = p, icon = "goal" }
 	elseif entry.kind == "not_met" then
-		return { text = "Not met yet at check " .. n, receipt = p }
+		return { text = "Not met yet at check " .. n, receipt = p, icon = "goal" }
 	elseif entry.kind == "stopped" then
 		local why = g and g.exhausted == "budget" and "Stopped, over its budget"
 			or g and ("Stopped, " .. g.continuations .. " of " .. g.max_continuations .. " continuations used")
 			or "Stopped, not met"
-		return { text = why }
+		return { text = why, state = "failed" }
 	elseif entry.kind == "failed" then
-		return { text = said(entry), tone = "bad" }
+		return { text = said(entry), state = "failed" }
 	end
-	return { text = said(entry) }
+	return { text = said(entry), icon = "goal" }
 end
 
 -- The person setting a goal: the condition, and how many times the goal

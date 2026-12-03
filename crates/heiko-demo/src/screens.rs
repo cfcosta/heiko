@@ -152,6 +152,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("issue", |ws, _, cx| {
         issue_day(ws);
+        // Opened from the board, so its way back leads there.
+        board(ws, cx);
         ws.navigate(Route::issue("is-3f2a"), cx)
     }),
     // More of a call's states, and the card a run the person stopped

@@ -106,21 +106,93 @@ pub fn phone_tabs(
     tabs: Vec<AnyElement>,
     t: &Theme,
 ) -> Div {
-    crate::probe::scroller(
-        div()
-            .id(id)
-            .flex()
-            .gap(sp(1.))
-            .px(sp(3.))
-            .py(sp(2.))
-            .border_b_1()
-            .border_color(t.border)
-            .overflow_x_scroll()
-            .children(
-                tabs.into_iter().map(|tab| div().flex_shrink_0().child(tab)),
-            ),
-        id,
-    )
+    crate::probe::scroller(tab_row(id, tabs, t), id)
+}
+
+/// [`phone_tabs`] whose scrolling `handle` keeps, so a tab can be
+/// brought into view ([`reveal_tab`]).
+pub fn phone_tabs_scrolled(
+    id: &'static str,
+    tabs: Vec<AnyElement>,
+    handle: &gpui::ScrollHandle,
+    t: &Theme,
+) -> Div {
+    crate::probe::scroller(tab_row(id, tabs, t).track_scroll(handle), id)
+}
+
+fn tab_row(
+    id: &'static str,
+    tabs: Vec<AnyElement>,
+    t: &Theme,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .gap(sp(1.))
+        .px(TAB_ROW_SIDE)
+        .py(sp(2.))
+        .border_b_1()
+        .border_color(t.border)
+        .overflow_x_scroll()
+        .children(tabs.into_iter().map(|tab| div().flex_shrink_0().child(tab)))
+}
+
+/// The room at either end of a row of tabs (`.ptabs`' 12 px), which a
+/// tab brought into view keeps beside it.
+const TAB_ROW_SIDE: gpui::Rems = sp(3.);
+
+/// How far a row of tabs is scrolled once the tab from `start` to `end`
+/// (along the row's content) is in view, keeping `room` beside it: as
+/// little a move from `offset` as that takes, never past `0..=max`. A
+/// row `view` wide that cannot hold the tab and its room shows its
+/// start.
+pub fn reveal(
+    offset: f32,
+    view: f32,
+    start: f32,
+    end: f32,
+    room: f32,
+    max: f32,
+) -> f32 {
+    let from = start - room;
+    let to = end + room;
+    let moved = if to - from > view || from < offset {
+        from
+    } else if to > offset + view {
+        to - view
+    } else {
+        offset
+    };
+    moved.clamp(0., max.max(0.))
+}
+
+/// Scrolls the row of tabs `handle` keeps so its tab `index` is in
+/// view, as [`reveal`] says. A row not laid out yet cannot be: false,
+/// and the caller asks again once it is drawn.
+pub fn reveal_tab(
+    handle: &gpui::ScrollHandle,
+    index: usize,
+    rem: gpui::Pixels,
+) -> bool {
+    let row = handle.bounds();
+    let Some(tab) = handle
+        .bounds_for_item(index)
+        .filter(|_| row.size.width > gpui::px(0.))
+    else {
+        return false;
+    };
+    let offset = -f32::from(handle.offset().x);
+    let start = f32::from(tab.left() - row.left());
+    let scrolled = reveal(
+        offset,
+        f32::from(row.size.width),
+        start,
+        start + f32::from(tab.size.width),
+        f32::from(TAB_ROW_SIDE.to_pixels(rem)),
+        f32::from(handle.max_offset().x),
+    );
+    handle.set_offset(gpui::point(gpui::px(-scrolled), handle.offset().y));
+    true
 }
 
 /// One place of the [`phone_nav`]: its icon over its name, the open one

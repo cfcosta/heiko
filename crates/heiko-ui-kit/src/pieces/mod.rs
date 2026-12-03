@@ -62,4 +62,13 @@ impl Hang {
     pub(crate) fn flush(self) -> bool {
         self == Self::Flush
     }
+
+    /// How big an end card's buttons are under this hang: a phone's
+    /// for a finger (`.ph .ask .btn`, 44 px), else `.btn.md`.
+    pub fn button(self) -> BtnSize {
+        match self {
+            Self::Phone => BtnSize::Touch,
+            Self::Feed | Self::Flush => BtnSize::Medium,
+        }
+    }
 }

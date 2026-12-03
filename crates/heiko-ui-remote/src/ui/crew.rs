@@ -66,15 +66,20 @@ pub fn tray(
     let lanes: Vec<Div> = crew
         .into_iter()
         .filter(|member| !compact || member.standing.is_working())
-        .map(|member| lane(member, t, cx))
+        .map(|member| lane(member, compact, t, cx))
         .collect();
     Some(feed_card(false, Hang::Flush, t).child(head).children(lanes))
 }
 
 /// One sub-agent's row: the icon of where it stands, its title, what it
-/// does now or what it brought, and the ways into its chat and to stop
-/// it.
-fn lane(member: Member<'_>, t: &Theme, cx: &mut Context<Workspace>) -> Div {
+/// does now (not on a phone, which has no room for it) or what it
+/// brought, and the ways into its chat and to stop it.
+fn lane(
+    member: Member<'_>,
+    compact: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
     let run = member.run;
     let ended = !member.standing.is_working();
     let (state, fact): (State, Option<String>) = match &member.standing {
@@ -92,7 +97,7 @@ fn lane(member: Member<'_>, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let doing = match &member.standing {
         Standing::Working {
             doing: Some(doing), ..
-        } => Some(match doing.split_once(' ') {
+        } if !compact => Some(match doing.split_once(' ') {
             Some((tool, rest)) => (tool.to_owned(), rest.to_owned()),
             None => (doing.clone(), String::new()),
         }),
@@ -145,6 +150,9 @@ fn lane(member: Member<'_>, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .items_baseline()
                 .flex_1()
                 .min_w(size::NONE)
+                // Narrow, the tool's name is cut, not drawn over what
+                // follows.
+                .overflow_hidden()
                 .gap(sp(2.25))
                 .child(
                     div()

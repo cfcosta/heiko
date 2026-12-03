@@ -859,8 +859,9 @@ local STEP_STATES = { done = true, running = true, failed = true, waits = true, 
 -- A call made inside another (ADR 0060), as a row of the feed.
 -- `step` holds its `tool`, and may hold its `kind` (look, search,
 -- change, run, reach or people), its `subject` (a path, a command), its
--- `receipt` (`29 lines`) and its `state`: done (the default), running,
--- failed, waits or stopped.
+-- `receipt` (`29 lines`), its `state`: done (the default), running,
+-- failed, waits or stopped, and the `icon` a done step shows in place
+-- of its kind's, one of the interface's line icons by name (`goal`).
 function ui.step(step)
 	local state = step.state or "done"
 	if not STEP_STATES[state] then
@@ -876,6 +877,7 @@ function ui.step(step)
 		subject = tostring(step.subject or ""),
 		receipt = tostring(step.receipt or ""),
 		state = state,
+		icon = step.icon ~= nil and tostring(step.icon) or nil,
 	}
 end
 

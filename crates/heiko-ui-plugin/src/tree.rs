@@ -719,6 +719,10 @@ pub enum Node {
         receipt: String,
         #[serde(default)]
         state: StepState,
+        /// One of the interface's line icons by name (`goal`), for a
+        /// step that is done: in place of its kind's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
     },
     /// A measured number set large (`.pv-top b`), in the code face.
     Figure {
@@ -2070,7 +2074,12 @@ mod tests {
             ),
             (
                 "step",
-                &[("tool", Text), ("subject", Text), ("receipt", Text)],
+                &[
+                    ("tool", Text),
+                    ("subject", Text),
+                    ("receipt", Text),
+                    ("icon", MaybeText),
+                ],
             ),
             ("figure", &[("text", Text)]),
             ("invalid", &[("why", Text)]),

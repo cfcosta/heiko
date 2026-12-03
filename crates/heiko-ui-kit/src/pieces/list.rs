@@ -35,6 +35,10 @@ pub struct ItemLook {
     pub alert: bool,
     /// On a phone (`.ph .item`): more room, larger text.
     pub touch: bool,
+    /// Every other row of a phone's list, from the first. The board's
+    /// rows are 73.5 px, which a browser draws 74 and 73 in turn; gpui
+    /// rounds every length, so the list gives these rows the pixel.
+    pub tall: bool,
 }
 
 /// An item of the inbox or of a list of runs (`.item`): its icon, its
@@ -63,13 +67,18 @@ pub fn item_row_of(
 ) -> Div {
     let name = name.into();
     // The board's two 13 px lines are 19.5 px each, gpui's 19: the gap
-    // takes the pixel the lines lose, so an item is 65 px as there.
+    // takes the pixel the lines lose, so an item is 65 px as there. A
+    // phone's item is 73.5 px there: 73 here, and 74 when `tall`.
     let row = div()
         .flex()
         .flex_col()
         .w_full()
         .min_w(size::NONE)
-        .gap(sp(if look.touch { 0.5 } else { 0.75 }))
+        .gap(sp(match (look.touch, look.tall) {
+            (true, true) => 0.75,
+            (true, false) => 0.5,
+            (false, _) => 0.75,
+        }))
         .border_b_1()
         .border_color(t.border)
         .cursor_pointer();
@@ -292,7 +301,9 @@ pub fn note_row(
                     .gap_y(sp(1.))
                     .child(
                         div()
-                            .flex_1()
+                            .flex_grow_1()
+                            .flex_shrink_1()
+                            .flex_basis(size::NOTE_TITLE)
                             .min_w(size::NONE)
                             // One endless word is cut at the row's edge.
                             .overflow_hidden()
@@ -301,13 +312,23 @@ pub fn note_row(
                             .text_color(t.text)
                             .child(title.clone()),
                     )
-                    .children(
-                        Some(kind)
-                            .filter(|kind| !kind.is_empty())
-                            .map(|kind| pill(kind, t)),
-                    )
-                    .children(links.map(num))
-                    .children(Some(age).filter(|age| !age.is_empty()).map(num)),
+                    // Kind, links and age go under the title as one.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(sp(4.))
+                            .children(
+                                Some(kind)
+                                    .filter(|kind| !kind.is_empty())
+                                    .map(|kind| pill(kind, t)),
+                            )
+                            .children(links.map(num))
+                            .children(
+                                Some(age).filter(|age| !age.is_empty()).map(num),
+                            ),
+                    ),
             )
             .children(
                 Some(line)

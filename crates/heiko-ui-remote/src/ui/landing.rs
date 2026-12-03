@@ -86,7 +86,7 @@ fn several(
                 .child(btn(
                     land_all_label(waiting),
                     BtnKind::Primary,
-                    BtnSize::Medium,
+                    hang.button(),
                     t,
                 ))
                 .on_click(cx.listener(move |ws, _, _, cx| {
@@ -106,7 +106,7 @@ fn several(
         actions.push(
             div()
                 .id(SharedString::from(format!("compare-land-{}", run.id)))
-                .child(btn("Compare", BtnKind::Plain, BtnSize::Medium, t))
+                .child(btn("Compare", BtnKind::Plain, hang.button(), t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     ws.navigate(route.clone(), cx)
                 }))
@@ -118,7 +118,7 @@ fn several(
         actions.push(
             div()
                 .id(SharedString::from(format!("drop-{}", run.id)))
-                .child(btn("Drop this fork", BtnKind::Plain, BtnSize::Medium, t))
+                .child(btn("Drop this fork", BtnKind::Plain, hang.button(), t))
                 .on_click(cx.listener(move |ws, _, _, cx| ws.ask_drop(&id, cx)))
                 .into_any_element(),
         );
@@ -318,10 +318,10 @@ pub fn controls(
     let keyed =
         |key: &str| div().id(SharedString::from(format!("{key}-{}", run.id)));
     let plain = |label: String, key: &str| {
-        keyed(key).child(btn(label, BtnKind::Plain, BtnSize::Medium, t))
+        keyed(key).child(btn(label, BtnKind::Plain, hang.button(), t))
     };
     let primary = |label: String, key: &str| {
-        keyed(key).child(btn(label, BtnKind::Primary, BtnSize::Medium, t))
+        keyed(key).child(btn(label, BtnKind::Primary, hang.button(), t))
     };
     let says = |line: String, bad: bool| {
         end_card(line, Vec::new(), Vec::new(), bad, hang, t)

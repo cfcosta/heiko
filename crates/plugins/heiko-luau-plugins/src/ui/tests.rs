@@ -2092,3 +2092,50 @@ fn a_packages_rewrite_names_itself() {
     state.rewritten(json!({ "summary": "x" }), &mut run);
     assert_eq!(run.rewrites.len(), 2);
 }
+
+/// A note that names its icon or its state, with no body and no
+/// actions, is a step of its plugin's (the goal's checks on the
+/// `inbox-stopped` board): its words the subject, its receipt at the
+/// end, the icon it names when done; one with a body keeps its line.
+#[test]
+fn a_note_that_names_its_icon_or_state_is_a_step() {
+    use heiko_ui_plugin::tree::{Node, StepState};
+    let step = |note: Value| {
+        Node::read(&super::run::note_line("heiko-goal", "g0", &note).unwrap())
+    };
+    assert_eq!(
+        step(json!({
+            "text": "Not met yet at check 1",
+            "receipt": "p 0.12",
+            "icon": "goal",
+        })),
+        Node::Step {
+            tool: "heiko-goal".into(),
+            kind: None,
+            subject: "Not met yet at check 1".into(),
+            receipt: "p 0.12".into(),
+            state: StepState::Done,
+            icon: Some("goal".into()),
+        }
+    );
+    assert_eq!(
+        step(json!({ "text": "Stopped", "state": "failed" })),
+        Node::Step {
+            tool: "heiko-goal".into(),
+            kind: None,
+            subject: "Stopped".into(),
+            receipt: String::new(),
+            state: StepState::Failed,
+            icon: None,
+        }
+    );
+    let opens = step(json!({
+        "text": "Kept",
+        "icon": "goal",
+        "body": { "piece": "text", "text": "why" },
+    }));
+    assert!(!matches!(opens, Node::Step { .. }), "{opens:?}");
+    // A plain note is the words it was.
+    let plain = step(json!({ "text": "Kept" }));
+    assert!(!matches!(plain, Node::Step { .. }), "{plain:?}");
+}

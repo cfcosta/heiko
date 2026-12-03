@@ -52,6 +52,7 @@ use super::{
     phone_project,
     phone_tabs,
     phone_top_bar,
+    touch_row,
     project_square,
     project_switcher,
     row_meta,
@@ -150,7 +151,7 @@ pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             body.push(side_section("Runs", t).into_any_element());
             body.extend(runs(ws, id, t, cx));
             body.push(side_section("Project", t).into_any_element());
-            body.extend(project_rows(ws, id, t, cx));
+            body.extend(project_rows(ws, id, false, t, cx));
         }
         None => body.push(quiet("No projects yet.", t)),
     }
@@ -172,7 +173,7 @@ pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .children(body),
         )
         .children(activity(ws, t, cx))
-        .child(side_foot().flex_shrink_0().children(foot(ws, t, cx)))
+        .child(side_foot().flex_shrink_0().children(foot(ws, false, t, cx)))
 }
 
 /// Quiet words where a list would be.
@@ -722,11 +723,33 @@ fn nav_trailing(entry: &NavEntry, t: &Theme) -> Option<AnyElement> {
 }
 
 /// The row of something a plugin lists.
-fn nav_row(id: String, entry: &NavEntry, on: bool, t: &Theme) -> Stateful<Div> {
+fn nav_row(
+    id: String,
+    entry: &NavEntry,
+    on: bool,
+    touch: bool,
+    t: &Theme,
+) -> Stateful<Div> {
     pressed(
         id,
-        side_row(None, entry.label.clone(), nav_trailing(entry, t), on, t),
+        place_row(touch, None, entry.label.clone(), nav_trailing(entry, t), on, t),
     )
+}
+
+/// A sidebar's row, or a phone's More's when `touch`.
+fn place_row(
+    touch: bool,
+    leading: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    trailing: Option<AnyElement>,
+    on: bool,
+    t: &Theme,
+) -> Div {
+    if touch {
+        touch_row(leading, label, trailing, on, t)
+    } else {
+        side_row(leading, label, trailing, on, t)
+    }
 }
 
 /// The route of a link a plugin lists under `project`: its page, of
@@ -751,6 +774,7 @@ fn project_link(
 fn project_pages(
     ws: &Workspace,
     project: &ProjectId,
+    touch: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
@@ -772,7 +796,7 @@ fn project_pages(
                     Route::Issues { .. } | Route::Issue { .. }
                 );
                 return Some(to(
-                    nav_row(format!("nav-{n}"), entry, on, t)
+                    nav_row(format!("nav-{n}"), entry, on, touch, t)
                         .debug_selector(|| "nav-issues".to_owned()),
                     Route::board(),
                     cx,
@@ -780,7 +804,13 @@ fn project_pages(
             }
             let route = project_link(ws, &entry.to, project)?;
             Some(to(
-                nav_row(format!("nav-{n}"), entry, ws.route == route, t),
+                nav_row(
+                    format!("nav-{n}"),
+                    entry,
+                    ws.route == route,
+                    touch,
+                    t,
+                ),
                 route,
                 cx,
             ))
@@ -826,6 +856,7 @@ fn issues_entry(
 fn project_rows(
     ws: &Workspace,
     project: &ProjectId,
+    touch: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
@@ -836,7 +867,8 @@ fn project_rows(
         rows.push(
             pressed(
                 "repositories-row",
-                side_row(
+                place_row(
+                    touch,
                     None,
                     "Repositories",
                     Some(badge(repos.to_string(), false, t).into_any_element()),
@@ -850,7 +882,7 @@ fn project_rows(
             .into_any_element(),
         );
     }
-    rows.extend(project_pages(ws, project, t, cx));
+    rows.extend(project_pages(ws, project, touch, t, cx));
     rows
 }
 
@@ -1004,7 +1036,7 @@ fn agent_rows(
         ));
     }
     if let Some(project) = ws.catalog.project_of_repo(name) {
-        rows.extend(project_pages(ws, &project.id, t, cx));
+        rows.extend(project_pages(ws, &project.id, false, t, cx));
     }
     rows
 }
@@ -1013,6 +1045,7 @@ fn agent_rows(
 /// plugins list everywhere, and models and accounts.
 fn foot(
     ws: &Workspace,
+    touch: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
@@ -1023,13 +1056,14 @@ fn foot(
     let on_plugins =
         ws.route == Route::Plugins || yours.as_ref() == Some(&ws.route);
     let plain = |id: &'static str, label: &'static str, on: bool| {
-        pressed(id, side_row(None, label, None, on, t))
+        pressed(id, place_row(touch, None, label, None, on, t))
     };
     let mut rows = vec![
         to(
             pressed(
                 "plugins",
-                side_row(
+                place_row(
+                    touch,
                     None,
                     "Plugins",
                     (waiting > 0).then(|| {
@@ -1058,7 +1092,13 @@ fn foot(
             continue;
         };
         rows.push(to(
-            nav_row(format!("everywhere-{n}"), &entry, ws.route == route, t),
+            nav_row(
+                format!("everywhere-{n}"),
+                &entry,
+                ws.route == route,
+                touch,
+                t,
+            ),
             route,
             cx,
         ));
@@ -1302,8 +1342,9 @@ pub fn phone_run_bar(
             .on_click(cx.listener(|ws, _, _, cx| ws.toggle_sheet(cx)))
             .into_any_element(),
     );
-    // A repository's main chat stays open.
-    if !main {
+    // A repository's main chat stays open; an issue's run closes from
+    // its sheet, as the `phone-issue` board's bar has no Close.
+    if !main && !of_issue {
         actions.push(
             touch("phone-close", Icon::Close, t)
                 .on_click(cx.listener(move |ws, _, _, cx| {
@@ -1393,8 +1434,19 @@ pub fn phone_header(
             .truncate()
             .child(ws.route_title())
             .into_any_element();
-        // A plugin's page puts its head's actions here.
+        // A plugin's page puts its head's actions here: buttons with
+        // words, apart from one another and from the phone's edge as
+        // the bar's icons are.
         let (_, actions) = ws.plugin_page_side(cx);
+        let actions = (!actions.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(sp(1.5))
+                .pr(sp(2.))
+                .children(actions)
+                .into_any_element()
+        });
         return phone_top_bar(
             back(ws, t, cx),
             Some(title),
@@ -1432,6 +1484,7 @@ pub fn phone_header(
 /// way to the project's repositories.
 pub fn phone_run_list(
     ws: &Workspace,
+    compact: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
@@ -1457,10 +1510,17 @@ pub fn phone_run_list(
         );
         if let Some(chats) = ws.rows_of_project(name) {
             for row in ws.project_tree(&chats) {
+                let look = ItemLook {
+                    touch: compact,
+                    tall: compact && rows.len().is_multiple_of(2),
+                    ..ItemLook::default()
+                };
                 rows.push(match row {
-                    TreeRow::Run { run, .. } => phone_run_row(ws, run, t, cx),
+                    TreeRow::Run { run, .. } => {
+                        phone_run_row(ws, run, look, t, cx)
+                    }
                     TreeRow::Child { child, .. } => {
-                        phone_child_row(row.route(), child, t, cx)
+                        phone_child_row(row.route(), child, look, t, cx)
                     }
                 });
             }
@@ -1485,12 +1545,25 @@ pub fn phone_run_list(
             }
         }
     }
+    let empty = ws.catalog.listed().next().is_none();
+    let list = div()
+        .flex()
+        .flex_col()
+        .children(rows)
+        .when(empty, |list| {
+            list.child(div().px(sp(4.)).child(super::empty(
+                "No projects yet. Add one to start runs in it.",
+                t,
+            )))
+        });
     div()
         .flex_1()
         .min_h(size::NONE)
         .flex()
         .flex_col()
-        .child(phone_tabs("phone-pages", tabs, t))
+        // A desktop's sidebar holds the project: the list alone, in the
+        // reading column.
+        .when(compact, |page| page.child(phone_tabs("phone-pages", tabs, t)))
         .child(
             div()
                 .id("phone-runs")
@@ -1499,12 +1572,12 @@ pub fn phone_run_list(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(rows)
-                .when(ws.catalog.listed().next().is_none(), |list| {
-                    list.child(div().px(sp(4.)).child(super::empty(
-                        "No projects yet. Add one to start runs in it.",
-                        t,
-                    )))
+                .map(|scroll| {
+                    if compact {
+                        scroll.child(list)
+                    } else {
+                        scroll.pt(sp(5.)).child(super::thread_row(list, false))
+                    }
                 }),
         )
 }
@@ -1523,16 +1596,19 @@ pub fn more_list(
     let mut rows: Vec<AnyElement> = Vec::new();
     if let Some(project) = ws.open_project() {
         rows.push(side_section("Project", t).into_any_element());
-        rows.extend(project_rows(ws, &project, t, cx));
+        rows.extend(project_rows(ws, &project, compact, t, cx));
     }
     rows.push(side_section("heiko", t).into_any_element());
-    rows.extend(foot(ws, t, cx));
+    rows.extend(foot(ws, compact, t, cx));
     super::screen(
         "more",
         compact,
         div()
             .flex()
             .flex_col()
+            // A desktop's rows stay in the reading column, their counts
+            // beside their names.
+            .when(!compact, |rows| rows.w_full().max_w(size::THREAD).mx_auto())
             .children(rows)
             .children(phone_kinds(ws, t, cx)),
     )
@@ -1622,6 +1698,7 @@ fn phone_kind(
 fn phone_run_row(
     ws: &Workspace,
     run: &RunView,
+    look: ItemLook,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
@@ -1638,8 +1715,7 @@ fn phone_run_row(
             ItemLook {
                 alert,
                 answered: ws.has_ended(run),
-                touch: true,
-                ..ItemLook::default()
+                ..look
             },
             t,
         ))
@@ -1652,6 +1728,7 @@ fn phone_run_row(
 fn phone_child_row(
     route: Option<Route>,
     child: &ChildRun,
+    look: ItemLook,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
@@ -1662,10 +1739,7 @@ fn phone_child_row(
             child.title.clone(),
             None,
             "Fork",
-            ItemLook {
-                touch: true,
-                ..ItemLook::default()
-            },
+            look,
             t,
         ));
     match route {

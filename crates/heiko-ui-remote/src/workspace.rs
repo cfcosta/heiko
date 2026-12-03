@@ -700,6 +700,11 @@ pub struct Workspace {
     ticking: bool,
     /// Draw the phone layout in a phone-sized frame, whatever the width.
     phone_preview: bool,
+    /// How far the phone board's row of columns is scrolled, and the
+    /// column it last brought into view: a column opened is scrolled
+    /// to once, and the person scrolls the row freely after.
+    pub(crate) column_tabs: gpui::ScrollHandle,
+    pub(crate) revealed_column: std::cell::Cell<Option<usize>>,
     /// Echo what the host applies, for phones.
     mirrored: bool,
     /// Lay out at exactly this size, pinned to the top left: for
@@ -994,6 +999,8 @@ impl Workspace {
             asked: HashMap::new(),
             ticking: false,
             phone_preview: false,
+            column_tabs: gpui::ScrollHandle::new(),
+            revealed_column: std::cell::Cell::new(None),
             mirrored: false,
             frame: None,
             system_bars: None,

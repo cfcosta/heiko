@@ -300,10 +300,12 @@
     },
     "notes": {
       "g0": {
+        "icon": "goal",
         "receipt": "p 0.20",
         "text": "Not met yet at check 1"
       },
       "g1": {
+        "icon": "goal",
         "receipt": "p 0.96",
         "text": "Met at check 2"
       }

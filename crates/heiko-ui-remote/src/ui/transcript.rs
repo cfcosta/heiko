@@ -111,38 +111,49 @@ impl Kind {
 
 /// The room between an item and the one before it: rows that follow one
 /// another touch, what is said stands apart from rows, and a message
-/// stands apart from everything.
-fn room(before: Option<Kind>, kind: Kind) -> gpui::Rems {
+/// stands apart from everything, by the column's gap (20 px, a phone's
+/// 16).
+fn room(before: Option<Kind>, kind: Kind, compact: bool) -> gpui::Rems {
     match (before, kind) {
         (None, _) | (_, Kind::Gap) | (Some(Kind::Row), Kind::Row) => sp(0.),
-        (Some(Kind::Message), _) | (_, Kind::Message) => sp(5.),
+        (Some(Kind::Message), _) | (_, Kind::Message) => {
+            sp(if compact { 4. } else { 5. })
+        }
         _ => sp(3.5),
     }
 }
 
+/// How the turn's line runs beside one thing on it.
+#[derive(Clone, Copy, Default)]
+struct Line {
+    /// Up through the room above, to the item before; else it starts at
+    /// the content's first icon.
+    joined: bool,
+    /// The last thing on the line before a message or the end of the
+    /// chat: the line stops short of its foot, as a feed's does
+    /// (`.feed`'s 8 px).
+    last: bool,
+}
+
 /// `content` on the turn's line, `above` under what came before.
-/// `joined` runs the line up through the room above, to the item
-/// before; else it starts at the content's first icon.
 fn on_line(
     content: AnyElement,
     above: gpui::Rems,
-    joined: bool,
+    line: Line,
     t: &Theme,
 ) -> Div {
-    if joined {
+    let drawn = feed_line(line.joined, t)
+        .when(line.last, |drawn| drawn.bottom(size::FEED_LINE_INSET));
+    if line.joined {
         div()
             .relative()
             .w_full()
             .pt(above)
-            .child(feed_line(true, t))
+            .child(drawn)
             .child(content)
     } else {
         div().w_full().pt(above).child(
-            div()
-                .relative()
-                .w_full()
-                .child(feed_line(false, t))
-                .child(content),
+            div().relative().w_full().child(drawn).child(content),
         )
     }
 }
@@ -214,9 +225,10 @@ pub fn head(
 ) -> AnyElement {
     let issue = super::screens::issue::run_head(ws, run, compact, t, cx);
     // The feed stands the column's gap under an issue's tabs (`.col`,
-    // 20 px), and that and the head's margin under a title alone.
+    // 20 px; a phone's 16), and that and the head's margin under a
+    // title alone.
     let under = match (issue.is_some(), compact) {
-        (_, true) => 3.5,
+        (_, true) => 4.,
         (true, false) => 5.,
         (false, false) => 5.25,
     };
@@ -246,12 +258,14 @@ pub fn head(
 /// The run's item at `index`, as the transcript lays it out (ADR 0074):
 /// the transcript is a list that builds only the items in view. What
 /// the agent did is a row on the turn's line, what it said stands
-/// beside the line, and the person's message breaks it. `compact` is
-/// the phone layout.
+/// beside the line, and the person's message breaks it. `ended` says
+/// the end of the chat is drawn under the items; `compact` is the phone
+/// layout.
 pub fn item(
     ws: &Workspace,
     run: &RunView,
     index: usize,
+    ended: bool,
     t: &Theme,
     compact: bool,
     cx: &mut Context<Workspace>,
@@ -292,10 +306,31 @@ pub fn item(
         .filter(|at| folded_at(*at) != Some(Folded::Away))
         .map(|at| Kind::of(&run.items[at]))
         .find(|kind| *kind != Kind::Gap);
-    let above = room(before, kind);
+    let above = room(before, kind, compact);
     let joined = before.is_some_and(Kind::on_line);
+    // What comes next on the line: a message, or nothing at the end of
+    // the chat, and the line stops short of this item's foot.
+    let last_at = run.items.len().saturating_sub(1);
+    let last = !(index + 1..run.items.len())
+        .filter(|at| folded_at(*at) != Some(Folded::Away))
+        .filter(|at| {
+            !(*at == last_at && matches!(run.items[*at], Item::Stop { .. }))
+        })
+        .map(|at| Kind::of(&run.items[at]))
+        .find(|kind| *kind != Kind::Gap)
+        .map_or_else(
+            // At the chat's end, the line runs on into what the end
+            // draws, when it is drawn.
+            || ended && Ending::of(ws, run, compact, t, cx).draws(),
+            Kind::on_line,
+        );
+    let parts = shown.len();
     let mut drawn: Vec<AnyElement> = Vec::new();
-    for part in shown {
+    for (at, part) in shown.into_iter().enumerate() {
+        let line = Line {
+            joined,
+            last: last && at + 1 == parts,
+        };
         match part {
             Shown::Item(_) if nothing => {}
             Shown::Item(_) => {
@@ -305,7 +340,7 @@ pub fn item(
                     continue;
                 };
                 drawn.push(if kind.on_line() {
-                    on_line(content, above, joined, t).into_any_element()
+                    on_line(content, above, line, t).into_any_element()
                 } else {
                     div().w_full().pt(above).child(content).into_any_element()
                 });
@@ -318,7 +353,10 @@ pub fn item(
                 on_line(
                     more_row(run, stretch, hidden, folded, t, cx),
                     sp(0.),
-                    true,
+                    Line {
+                        joined: true,
+                        ..line
+                    },
                     t,
                 )
                 .into_any_element(),
@@ -367,6 +405,76 @@ fn more_row(
         .into_any_element()
 }
 
+/// What the end of the chat draws on the turn's line: the model
+/// reasoning before its first word, whether the run asks (it stands
+/// right under its row), and the cards the run ends on.
+struct Ending {
+    waited: Option<std::time::Duration>,
+    asks: bool,
+    cards: Vec<Div>,
+}
+
+impl Ending {
+    fn of(
+        ws: &Workspace,
+        run: &RunView,
+        compact: bool,
+        t: &Theme,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
+        let hang = hang(compact);
+        // The model asked and nothing back yet: it reasons.
+        let open = matches!(
+            run.items.last(),
+            Some(Item::Thinking { secs: None, .. })
+        );
+        let waited = ws.reasoning_for(&run.id).filter(|_| !open);
+        // A run that ended says where its work went; one that stopped
+        // short says so, and a fork has its landing under that, unless
+        // it stopped with nothing known to land.
+        let ended = match run.ending {
+            Some(_) => vec![super::ending::landed_card(ws, run, hang, t, cx)],
+            None => {
+                let stopped = super::stopped::card(ws, run, hang, t, cx);
+                let lands = stopped.is_none()
+                    || ws.landing(&run.id).is_some()
+                    || ws.queued(&run.id).is_some()
+                    || run.landing_forecast().is_some_and(|forecast| {
+                        forecast.changes > 0 || !forecast.conflicts.is_empty()
+                    });
+                let landing = lands
+                    .then(|| super::landing::card(ws, run, hang, t, cx))
+                    .flatten();
+                vec![stopped, landing]
+            }
+        };
+        // The cards it ends on, apart from the feed.
+        let asks = false;
+        let cards: Vec<Div> = super::queue::cards(ws, run, hang, t, cx)
+            .into_iter()
+            .chain(ended.into_iter().flatten())
+            .chain(Some(run).filter(|run| !run.status.is_live()).and_then(
+                |run| super::ending::pull_request_card(ws, run, hang, t, cx),
+            ))
+            .chain(super::push::card(ws, run, hang, t, cx))
+            // What the run proposes for its issue, last: after what it
+            // says happened.
+            .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
+            .collect();
+        Self {
+            waited,
+            asks,
+            cards,
+        }
+    }
+
+    /// Whether it draws anything: then the last item's line runs on
+    /// into it.
+    fn draws(&self) -> bool {
+        self.waited.is_some() || !self.cards.is_empty()
+    }
+}
+
 /// The end of the chat: the model reasoning before its first word, then
 /// the cards the run ends on: what waits to land on a main chat and
 /// conflicts left on it, where a landed chat's work went, a run heiko's
@@ -378,7 +486,6 @@ fn end(
     compact: bool,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let hang = hang(compact);
     let before = run
         .items
         .iter()
@@ -386,48 +493,22 @@ fn end(
         .map(Kind::of)
         .find(|kind| *kind != Kind::Gap);
     let joined = before.is_some_and(Kind::on_line);
-    // The model asked and nothing back yet: it reasons.
-    let open =
-        matches!(run.items.last(), Some(Item::Thinking { secs: None, .. }));
-    let waiting = ws.reasoning_for(&run.id).filter(|_| !open).map(|waited| {
+    let Ending {
+        waited,
+        asks,
+        cards,
+    } = Ending::of(ws, run, compact, t, cx);
+    let waiting = waited.map(|waited| {
         on_line(
             reasoning_row("", None, Some(waited), None, false, t),
-            room(before, Kind::Row),
-            joined,
+            room(before, Kind::Row, compact),
+            Line {
+                joined,
+                last: cards.is_empty(),
+            },
             t,
         )
     });
-    // A run that ended says where its work went; one that stopped
-    // short says so, and a fork has its landing under that, unless it
-    // stopped with nothing known to land.
-    let ended = match run.ending {
-        Some(_) => vec![super::ending::landed_card(ws, run, hang, t, cx)],
-        None => {
-            let stopped = super::stopped::card(ws, run, hang, t, cx);
-            let lands = stopped.is_none()
-                || ws.landing(&run.id).is_some()
-                || ws.queued(&run.id).is_some()
-                || run.landing_forecast().is_some_and(|forecast| {
-                    forecast.changes > 0 || !forecast.conflicts.is_empty()
-                });
-            let landing = lands
-                .then(|| super::landing::card(ws, run, hang, t, cx))
-                .flatten();
-            vec![stopped, landing]
-        }
-    };
-    let asks = false;
-    let cards: Vec<Div> = super::queue::cards(ws, run, hang, t, cx)
-        .into_iter()
-        .chain(ended.into_iter().flatten())
-            .chain(Some(run).filter(|run| !run.status.is_live()).and_then(
-                |run| super::ending::pull_request_card(ws, run, hang, t, cx),
-            ))
-            .chain(super::push::card(ws, run, hang, t, cx))
-            // What the run proposes for its issue, last: after what it
-            // says happened.
-            .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
-            .collect();
     // The cards stand as apart as the feed's parts (`.feed`'s 14 px
     // gap), each over its own margin.
     let cards = (!cards.is_empty()).then(|| {
@@ -443,11 +524,19 @@ fn end(
             div().w_full().child(cards)
         } else {
             let above = sp(match (compact, asks) {
-                (true, _) => 1.5,
-                (false, true) => 0.,
+                (_, true) => 0.,
+                (true, false) => 1.5,
                 (false, false) => 3.,
             });
-            on_line(cards, above, joined || waiting.is_some(), t)
+            on_line(
+                cards,
+                above,
+                Line {
+                    joined: joined || waiting.is_some(),
+                    last: true,
+                },
+                t,
+            )
         }
     });
     super::thread_row(
@@ -482,9 +571,14 @@ pub fn tail(
         .position(|item| matches!(item, Item::User(_)))
         .filter(|_| from_start);
     let after = first.map_or(0, |first| first + 1);
-    let from = tail_from(&run.items, after);
+    let take = if compact {
+        crate::inbox::PHONE_TAIL
+    } else {
+        crate::inbox::TAIL
+    };
+    let from = tail_from(&run.items, after, take);
     let mut drawn: Vec<AnyElement> = first
-        .map(|first| item(ws, run, first, t, compact, cx))
+        .map(|first| item(ws, run, first, true, t, compact, cx))
         .into_iter()
         .collect();
     if from > after {
@@ -505,8 +599,14 @@ pub fn tail(
             super::thread_row(
                 on_line(
                     earlier.into_any_element(),
-                    sp(if first.is_some() { 5. } else { 0. }),
-                    false,
+                    // A phone's message stands as far from the feed as
+                    // its column's parts (`.pbody.pad`'s 16 px gap).
+                    sp(match (first.is_some(), compact) {
+                        (false, _) => 0.,
+                        (true, true) => 4.,
+                        (true, false) => 5.,
+                    }),
+                    Line::default(),
                     t,
                 ),
                 compact,
@@ -514,7 +614,9 @@ pub fn tail(
             .into_any_element(),
         );
     }
-    drawn.extend((from..=count).map(|at| item(ws, run, at, t, compact, cx)));
+    drawn.extend(
+        (from..=count).map(|at| item(ws, run, at, true, t, compact, cx)),
+    );
     drawn
 }
 
@@ -528,17 +630,16 @@ pub fn repository_answer(card: &ToolCard) -> Option<&'static str> {
     }
 }
 
-/// Where the tail of `items` starts: at the [`crate::inbox::TAIL`]th
-/// item from the end that draws something (a turn's end and a quiet
-/// stop draw nothing, and the last stop is the end card's), and never
-/// before `after`.
-pub fn tail_from(items: &[Item], after: usize) -> usize {
+/// Where the tail of `items` starts: at the `take`th item from the end
+/// that draws something (a turn's end and a quiet stop draw nothing,
+/// and the last stop is the end card's), and never before `after`.
+pub fn tail_from(items: &[Item], after: usize, take: usize) -> usize {
     let last = items.len().saturating_sub(1);
     let drawn = |at: usize, item: &Item| {
         Kind::of(item) != Kind::Gap
             && !(matches!(item, Item::Stop { .. }) && at == last)
     };
-    let mut left = crate::inbox::TAIL;
+    let mut left = take;
     let mut from = items.len();
     while from > after && left > 0 {
         from -= 1;
@@ -601,11 +702,53 @@ fn content(
         Item::Tool(card) => tool(ws, run, card, false, t, compact, cx),
         Item::Plugin(note) => plugin_note(ws, run, index, note, t, cx),
         Item::Anchor { plugin, key, by } => {
-            let at = heiko_ui_plugin::points::AtAnchor {
+            use heiko_ui_plugin::{points, tree::Node};
+            let at = points::AtAnchor {
                 run: run.info(),
                 key: key.clone(),
                 index,
             };
+            // A note that is a step is a row as a call's is, under the
+            // name and with the icon its plugin gives; its words in the
+            // reading face, as the `inbox-stopped` board draws a goal's
+            // checks.
+            let step = ws
+                .contributions_of(plugin, points::TRANSCRIPT, &at)
+                .into_iter()
+                .next();
+            if let Some(Node::Step {
+                tool,
+                kind,
+                subject,
+                receipt: says,
+                state,
+                icon,
+            }) = step
+            {
+                return Some(
+                    feed_row(
+                        heiko_ui_tree::step_glyph(
+                            kind,
+                            icon.as_deref(),
+                            state,
+                            t,
+                        ),
+                        short(&tool),
+                        subject,
+                        false,
+                        receipt(
+                            (!says.is_empty())
+                                .then(|| said(says))
+                                .into_iter()
+                                .collect(),
+                            false,
+                            t,
+                        ),
+                        t,
+                    )
+                    .into_any_element(),
+                );
+            }
             let said = ws.drawn_of(
                 plugin,
                 heiko_ui_plugin::points::TRANSCRIPT,
@@ -1934,12 +2077,17 @@ mod line_tests {
     /// Rows that follow one another touch; anything else stands apart.
     #[test]
     fn rows_touch_and_words_stand_apart() {
-        assert_eq!(room(Some(Kind::Row), Kind::Row), sp(0.));
-        assert_eq!(room(Some(Kind::Said), Kind::Row), sp(3.5));
-        assert_eq!(room(Some(Kind::Row), Kind::Said), sp(3.5));
-        assert_eq!(room(Some(Kind::Message), Kind::Row), sp(5.));
-        assert_eq!(room(Some(Kind::Row), Kind::Message), sp(5.));
-        assert_eq!(room(None, Kind::Message), sp(0.));
+        for compact in [false, true] {
+            assert_eq!(room(Some(Kind::Row), Kind::Row, compact), sp(0.));
+            assert_eq!(room(Some(Kind::Said), Kind::Row, compact), sp(3.5));
+            assert_eq!(room(Some(Kind::Row), Kind::Said, compact), sp(3.5));
+            assert_eq!(room(None, Kind::Message, compact), sp(0.));
+        }
+        assert_eq!(room(Some(Kind::Message), Kind::Row, false), sp(5.));
+        assert_eq!(room(Some(Kind::Row), Kind::Message, false), sp(5.));
+        // A phone's column has a 16 px gap (`.pbody.pad`).
+        assert_eq!(room(Some(Kind::Message), Kind::Row, true), sp(4.));
+        assert_eq!(room(Some(Kind::Row), Kind::Message, true), sp(4.));
     }
 }
 

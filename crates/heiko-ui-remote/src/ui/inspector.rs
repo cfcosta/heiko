@@ -9,9 +9,12 @@
 //! its plan, its forks and sub-agents, what plugins add, its plugins,
 //! and the event log.
 //!
-//! Any other run shows it all in one: where the run stands, its
-//! repositories, its context, then those groups, over the event log's
-//! row. The phone shows the same in a bottom sheet.
+//! Any other run, as a main chat, shows what the `tool-states` board
+//! does: where the run stands, its repositories, its context, its
+//! limits, its plan and its forks and sub-agents, over the Details row
+//! and the event log's row. What plugins add and its plugins are the
+//! second view, behind Details. The phone shows the same in a bottom
+//! sheet.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 
@@ -81,12 +84,23 @@ pub fn groups(
         ],
         Some(_) => details(ws, run, t, cx),
         None => {
+            // Behind Details, what plugins add; with nothing added, the
+            // first view.
+            let added = ws
+                .panel_details()
+                .then(|| added(ws, run, t, cx))
+                .filter(|added| !added.is_empty());
+            if let Some(added) = added {
+                let mut groups = vec![details_back(t, cx)];
+                groups.extend(added);
+                return groups;
+            }
             let mut groups = vec![
                 group("standing", standing(ws, run, t)),
                 group("repositories", repositories(ws, run, true, t, cx)),
                 group("context", context(ws, run, t, cx)),
             ];
-            groups.extend(rest(ws, run, t, cx));
+            groups.extend(own(ws, run, t, cx));
             groups
         }
     }
@@ -101,15 +115,30 @@ pub fn foot(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    if ws.book_of_run(run).is_some() && !ws.panel_details() {
-        details_row(t, cx)
-    } else {
-        events(ws, run, t, cx)
+    if ws.book_of_run(run).is_some() {
+        return if ws.panel_details() {
+            events(ws, run, t, cx)
+        } else {
+            details_row(t, cx)
+        };
     }
+    // Any other run's first view: Details, when plugins add something,
+    // over the event log's row. Its second view has the log alone.
+    let more = !added(ws, run, t, cx).is_empty();
+    if more && ws.panel_details() {
+        return events(ws, run, t, cx);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .when(more, |foot| foot.child(details_row(t, cx)))
+        .child(events(ws, run, t, cx))
 }
 
 /// A group of the panel, which tests find by `name`.
-fn group(name: &'static str, group: AnyElement) -> AnyElement {
+fn group(name: impl Into<SharedString>, group: AnyElement) -> AnyElement {
+    let name = name.into();
     div()
         .debug_selector(move || format!("panel-group:{name}"))
         .child(group)
@@ -124,11 +153,34 @@ fn rest(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
+    let mut groups = own(ws, run, t, cx);
+    groups.extend(added(ws, run, t, cx));
+    groups
+}
+
+/// The run's own groups after its first ones: its limits, its plan,
+/// and its forks and sub-agents.
+fn own(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
     let mut groups = Vec::new();
     groups.extend(limits(run, t).map(|limits| group("limits", limits)));
     groups.extend(plan(ws, run, t, cx).map(|plan| group("plan", plan)));
     groups.extend(forks(ws, run, t, cx).map(|forks| group("forks", forks)));
-    // What plugins add to the panel, a group each.
+    groups
+}
+
+/// What plugins add to the panel, a group each, then the run's plugins.
+fn added(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
+    let mut groups = Vec::new();
     groups.extend(
         ws.drawn(
             heiko_ui_plugin::points::INSPECTOR,
@@ -136,8 +188,12 @@ fn rest(
             cx,
         )
         .into_iter()
-        .map(|drawn| {
-            group("plugin", prop_group(None, vec![drawn], t).into_any_element())
+        .enumerate()
+        .map(|(n, drawn)| {
+            group(
+                format!("plugin:{n}"),
+                prop_group(None, vec![drawn], t).into_any_element(),
+            )
         }),
     );
     groups.extend(
@@ -155,25 +211,7 @@ fn details(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let back = div()
-        .id("panel-back")
-        .debug_selector(|| "panel-back".to_owned())
-        .flex()
-        .items_center()
-        .gap(sp(1.5))
-        .min_h(size::PROP_ROW)
-        .font_weight(weight::EMPHASIS)
-        .text_color(t.text)
-        .cursor_pointer()
-        .child(super::icon(
-            crate::assets::Icon::Back,
-            crate::theme::IconSize::BASE,
-            t.text_soft,
-        ))
-        .child("Details")
-        .on_click(cx.listener(|ws, _, _, cx| ws.toggle_panel_details(cx)))
-        .into_any_element();
-    let mut groups = vec![back];
+    let mut groups = vec![details_back(t, cx)];
     let parts = context_parts(ws, run, t, cx);
     if !parts.is_empty() {
         groups.push(group(
@@ -192,7 +230,29 @@ fn details(
     groups
 }
 
-/// The row pinned under an issue's panel that opens its second view.
+/// The head of the panel's second view: the way back to the first.
+fn details_back(t: &Theme, cx: &mut Context<Workspace>) -> AnyElement {
+    div()
+        .id("panel-back")
+        .debug_selector(|| "panel-back".to_owned())
+        .flex()
+        .items_center()
+        .gap(sp(1.5))
+        .min_h(size::PROP_ROW)
+        .font_weight(weight::EMPHASIS)
+        .text_color(t.text)
+        .cursor_pointer()
+        .child(super::icon(
+            crate::assets::Icon::Back,
+            crate::theme::IconSize::BASE,
+            t.text_soft,
+        ))
+        .child("Details")
+        .on_click(cx.listener(|ws, _, _, cx| ws.toggle_panel_details(cx)))
+        .into_any_element()
+}
+
+/// The row pinned under the panel that opens its second view.
 fn details_row(t: &Theme, cx: &mut Context<Workspace>) -> Div {
     div()
         .flex()

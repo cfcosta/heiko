@@ -172,7 +172,8 @@ pub fn title_block(
         .flex_col()
         .items_start()
         .gap(sp(3.))
-        .mb(sp(1.5))
+        // A phone's column spaces its parts by its own gap alone.
+        .when(!compact, |block| block.mb(sp(1.5)))
         .children(name.map(|name| name_tag(name, t)))
         .child(page_title(title, compact, t))
         .children(desc.map(|desc| description(desc, t)))

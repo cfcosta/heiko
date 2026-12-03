@@ -5,7 +5,7 @@
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 use heiko_agent::event::StopReason;
 
-use super::{BtnKind, BtnSize, Hang, btn, end_card};
+use super::{BtnKind, Hang, btn, end_card};
 use crate::{
     inbox::{Rank, stopped_line},
     theme::{Theme, Tone},
@@ -109,7 +109,7 @@ pub fn card(
                 } else {
                     "continue-run"
                 })
-                .child(btn(label, BtnKind::Primary, BtnSize::Medium, t))
+                .child(btn(label, BtnKind::Primary, hang.button(), t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     ws.continue_run(&id, plugin.as_ref(), cx)
                 }))
@@ -123,7 +123,7 @@ pub fn card(
                     .child(btn(
                         if resumes { "Fork from here" } else { "Fork" },
                         BtnKind::Plain,
-                        BtnSize::Medium,
+                        hang.button(),
                         t,
                     ))
                     .on_click(cx.listener(move |ws, _, window, cx| {
@@ -155,7 +155,7 @@ pub fn card(
                         .child(btn(
                             "Leave it",
                             BtnKind::Ghost,
-                            BtnSize::Medium,
+                            hang.button(),
                             t,
                         ))
                         .on_click(cx.listener(move |ws, _, _, cx| {
@@ -168,7 +168,7 @@ pub fn card(
             actions.push(
                 div()
                     .id("close-run")
-                    .child(btn("Close run", BtnKind::Ghost, BtnSize::Medium, t))
+                    .child(btn("Close run", BtnKind::Ghost, hang.button(), t))
                     .on_click(
                         cx.listener(move |ws, _, _, cx| ws.close_run(&id, cx)),
                     )
