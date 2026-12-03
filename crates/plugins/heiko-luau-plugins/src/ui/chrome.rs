@@ -1,13 +1,15 @@
 //! App and project chrome contributions drawn from active Luau plugins.
 
+use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     NavEntry,
     points::{
         ComposerHint,
-        HomeAction,
-        HomeList,
-        HomeRow,
+        InboxAction,
+        InboxItem,
+        InboxMark,
+        InboxOpen,
         IssueBook,
         IssueView,
         SetupAt,
@@ -19,7 +21,7 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use super::{
-    embed::{LUAU_APP, LUAU_PROJECT, embed_app, embed_as},
+    embed::{LUAU_APP, LUAU_PROJECT, embed_app, embed_as, embed_project},
     pages::{app_page_link, entry_link, project_page_link},
 };
 use crate::{Act, Overview, Standing};
@@ -144,7 +146,8 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
 
 /// The active plugins' entries under the project with the id `project`,
 /// each opening its page there, with what it keeps of the project: its
-/// `nav`'s `detail`, and its `badge` with a `tone`.
+/// `nav`'s `detail`. What of it waits on the person is an item of its
+/// `inbox` ([`inbox_items`]), never a mark on its row (ADR 0075).
 pub(super) fn project_nav_entries<'a>(
     overview: &'a Overview,
     kept: Option<&'a crate::ProjectValues>,
@@ -168,14 +171,6 @@ pub(super) fn project_nav_entries<'a>(
             item.detail = said
                 .and_then(|nav| nav["detail"].as_str())
                 .map(str::to_owned);
-            item.badge =
-                said.and_then(|nav| nav["badge"].as_str()).map(|badge| {
-                    let tone = match nav_tone(said) {
-                        Some(tone) => tone,
-                        None => heiko_ui_data::theme::Tone::Quiet,
-                    };
-                    (badge.to_owned(), tone)
-                });
             Some(item)
         })
 }
@@ -212,49 +207,121 @@ pub(super) fn composer_hint(
         })
 }
 
-pub(super) fn home_lists<'a>(
+/// What the active plugins put in the inbox of the project with the id
+/// `project` (ADR 0075): each item of their `project_data`'s `inbox`
+/// list, then each of their `app`'s, which is not one project's and so
+/// is in every project's inbox. An item is `{ id, icon or status,
+/// title, line, at, run, issue, detail, prompt, actions, open }`, as
+/// [`InboxItem`] names them. `icon` is one of the interface's icons by
+/// name and `status` a state's; `detail` is a tree; an action is `{
+/// label, action, args, primary, said }`, one of the plugin's own,
+/// carried out in the project (the app's, in the app); `open` is `{
+/// label, page, params }`, one of its pages of the project (of the
+/// app). An item with no id or no title is left out.
+pub(super) fn inbox_items<'a>(
     overview: &'a Overview,
     kept: Option<&'a crate::ProjectValues>,
-) -> impl Iterator<Item = HomeList> + 'a {
+    project: &'a str,
+) -> impl Iterator<Item = InboxItem> + 'a {
+    let listed = |value: Option<&'a Value>| {
+        value
+            .and_then(|value| value["inbox"].as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
     overview
         .plugins
         .iter()
         .filter(|entry| matches!(entry.standing, Standing::Active))
-        .filter_map(move |entry| {
-            let home = &kept?.0.get(&entry.name)?["home"];
-            let text =
-                |value: &Value| value.as_str().unwrap_or_default().to_owned();
-            let rows: Vec<HomeRow> = home["rows"]
-                .as_array()?
+        .flat_map(move |entry| {
+            let own = listed(kept.and_then(|kept| kept.0.get(&entry.name)))
                 .iter()
-                .filter_map(|row| {
-                    let action = match (&row["write"], &row["action"]) {
-                        (Value::String(write), _) => {
-                            HomeAction::Write(write.clone())
-                        }
-                        (_, Value::String(action)) => HomeAction::Act {
-                            action: format!(
-                                "{LUAU_PROJECT}{}/{action}",
-                                entry.name
-                            ),
-                            args: row["args"].clone(),
-                        },
-                        _ => return None,
-                    };
-                    Some(HomeRow {
-                        id: text(&row["id"]),
-                        title: text(&row["title"]),
-                        detail: text(&row["detail"]),
-                        action,
-                    })
-                })
-                .collect();
-            (!rows.is_empty()).then(|| HomeList {
-                title: text(&home["title"]),
-                meta: home["meta"].as_str().map(str::to_owned),
-                rows,
+                .filter_map(move |item| {
+                    inbox_item(&entry.name, item, Some(project))
+                });
+            let app = listed(entry.app.as_ref().map(|app| &app.value))
+                .iter()
+                .filter_map(move |item| inbox_item(&entry.name, item, None));
+            own.chain(app)
+        })
+}
+
+/// One of `plugin`'s inbox items, read from its table: of `project`, or
+/// of the app for none.
+fn inbox_item(
+    plugin: &str,
+    item: &Value,
+    project: Option<&str>,
+) -> Option<InboxItem> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let some = |value: &Value| {
+        value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
+    };
+    let mark = match project {
+        Some(_) => LUAU_PROJECT,
+        None => LUAU_APP,
+    };
+    let id = some(&item["id"])?;
+    let title = some(&item["title"])?;
+    let drawn_with = match (item["status"].as_str(), item["icon"].as_str()) {
+        (Some(status), _) => InboxMark::Status(
+            serde_json::from_value(Value::String(status.to_owned())).ok()?,
+        ),
+        (None, Some(icon)) => InboxMark::Icon(Icon::named(icon)?),
+        (None, None) => InboxMark::default(),
+    };
+    let actions = item["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|action| {
+            Some(InboxAction {
+                label: some(&action["label"])?,
+                action: format!("{mark}{plugin}/{}", some(&action["action"])?),
+                args: action["args"].clone(),
+                primary: action["primary"].as_bool().unwrap_or(false),
+                said: text(&action["said"]),
             })
         })
+        .collect();
+    let open = item["open"].as_object().and_then(|open| {
+        let page = open.get("page")?.as_str()?;
+        let mut link = match project {
+            Some(project) => project_page_link(plugin, page, project),
+            None => app_page_link(plugin, page),
+        };
+        let params = open.get("params").and_then(Value::as_object);
+        for (name, value) in params.into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                link = link.param(name, value);
+            }
+        }
+        Some(InboxOpen {
+            label: open.get("label")?.as_str()?.to_owned(),
+            link,
+        })
+    });
+    Some(InboxItem {
+        // An item of the app is told from a project's of the same name.
+        id: match project {
+            Some(_) => id,
+            None => format!("app:{id}"),
+        },
+        mark: drawn_with,
+        title,
+        line: text(&item["line"]),
+        at: item["at"].as_i64(),
+        run: some(&item["run"]).map(|run| RunId(run.into())),
+        issue: some(&item["issue"]),
+        detail: match (&item["detail"], project) {
+            (Value::Null, _) => Node::Spacer,
+            (detail, Some(project)) => embed_project(detail, plugin, project),
+            (detail, None) => embed_app(detail, plugin),
+        },
+        prompt: text(&item["prompt"]),
+        actions,
+        open,
+    })
 }
 
 /// The issues of the project with the id `project` (ADR 0075), from the
@@ -509,16 +576,6 @@ pub(super) fn app_run_status<'a>(
         })
 }
 
-fn nav_tone(nav: Option<&Value>) -> Option<heiko_ui_data::theme::Tone> {
-    Some(match nav?["tone"].as_str()? {
-        "good" => heiko_ui_data::theme::Tone::Good,
-        "warn" => heiko_ui_data::theme::Tone::Warn,
-        "bad" => heiko_ui_data::theme::Tone::Danger,
-        "info" => heiko_ui_data::theme::Tone::Info,
-        _ => return None,
-    })
-}
-
 /// The active plugins' sidebar entries, by name, each opening its page.
 pub(super) fn nav_entries(
     overview: &Overview,
@@ -536,17 +593,11 @@ pub(super) fn nav_entries(
                 None => entry_link(&entry.name),
             };
             let mut item = NavEntry::new(nav.label.clone(), icon, to);
-            // What its `app` keeps says the entry's detail and badge.
+            // What its `app` keeps says the entry's detail.
             let said = entry.app.as_ref().map(|app| &app.value["nav"]);
             item.detail = said
                 .and_then(|nav| nav["detail"].as_str())
                 .map(str::to_owned);
-            item.badge =
-                said.and_then(|nav| nav["badge"].as_str()).map(|badge| {
-                    let tone = nav_tone(said)
-                        .unwrap_or(heiko_ui_data::theme::Tone::Quiet);
-                    (badge.to_owned(), tone)
-                });
             Some(item)
         })
 }

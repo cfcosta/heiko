@@ -26,12 +26,19 @@ The Luau, under `src/`:
 | `lib/rules.luau`  | Rules: targets, checking a rule, reading one back, editing, what a rule reads     |
 | `lib/checks.luau` | What the decider is asked, the records a check makes, their fold, the counts      |
 | `lib/page.luau`   | The project's page: the editor's draft, Try it, and the page's tree               |
+| `src/inbox.luau`  | The project's inbox items: a final answer a rule holds, by run                    |
 | `tests/*.luau`    | Its tests: cases, properties and a state machine, against fake runs               |
 
 A rule applies to tool arguments (`edit.newText` is every `newText` in
 an `edit` call's arguments, however deep) or to the final answer
 (`final answer`). The rules, the review queue and what the checks did
 live in the plugin's store in each project, and the page edits them.
+
+A final answer a rule holds for the person is an item in the project's
+inbox (ADR 0075), one a run: Send it back (`send_back`) tells the run
+the rules its answer breaks, and Let it through (`fine`) takes it off
+the queue. A flagged call stays on the page's Review tab. The sidebar's
+row carries no count and no mark.
 
 ## How it fits
 
@@ -52,7 +59,9 @@ cargo nextest run --release -p heiko-built-in-tests -E 'test(/^constitution::/)'
 `heiko-plugin test` loads the plugin as heiko does and runs its Luau tests.
 `tests/fixtures.luau` makes the demo's fixtures, which it holds to
 `fixtures/`; a case there checks the demo run's stats and marks, and the
-store's review item and answers.
+store's review item and answers. `tests/inbox.luau` holds the inbox
+item's lifecycle as a state machine, and draws its detail on the desktop
+and a phone.
 `heiko-built-in-tests/tests/constitution/live.rs` asks the real decider and is
 ignored without `TYPESAFE_API_KEY` (`--run-ignored only`). heiko-ui's
 `tests/constitution.rs` runs it in a host.

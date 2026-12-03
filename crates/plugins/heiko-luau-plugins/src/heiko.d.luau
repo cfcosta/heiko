@@ -419,6 +419,65 @@ type HeikoUi = {
 	form: HeikoUiForm,
 }
 
+-- One of the person's answers to an inbox item, or a plugin's own
+-- answer on its run's card (`row.waits.answer`): a button that carries
+-- out the plugin's action `action` with `args`. `said` is what the
+-- inbox's Done tab says once it was given.
+export type InboxAction = {
+	label: string,
+	action: string,
+	args: { [string]: any }?,
+	primary: boolean?,
+	said: string?,
+}
+
+-- What a plugin puts in a project's inbox: an entry of the `inbox` list
+-- `project_data` returns (of the project) or `app` returns (of the app,
+-- in every project's inbox). `id` stays the same while the thing waits;
+-- `icon` names one of the interface's icons, or `status` a state's;
+-- `run` makes it that run's one item; `detail` is drawn beside the
+-- list, and `prompt` is the bold line of its card of answers.
+export type InboxItem = {
+	id: string,
+	icon: string?,
+	status: MarkState?,
+	title: string,
+	line: string?,
+	at: number?,
+	run: string?,
+	issue: string?,
+	detail: UiPiece?,
+	prompt: string?,
+	actions: { InboxAction }?,
+	open: { label: string, page: string, params: { [string]: string }? }?,
+}
+
+-- What a sidebar entry shows (`project_data().nav`, `app().nav`): a
+-- count, drawn as a quiet number. What needs the person is an
+-- `InboxItem`, never a mark on the row.
+export type NavData = {
+	detail: string?,
+}
+
+-- What a view's `row.waits` says of its run's item in the inbox: the
+-- item's `line`, the bold `prompt` of a stopped run's card, and the
+-- plugin's own first `answer` there, carried out on the run.
+export type RowWaits = {
+	line: string,
+	prompt: string?,
+	answer: InboxAction?,
+}
+
+-- The run's row in the sidebar, as a view's `row`.
+export type RunRow = {
+	line: string,
+	count: string?,
+	tone: ("good" | "warn" | "bad")?,
+	icon: string?,
+	phone_line: string?,
+	waits: RowWaits?,
+}
+
 type HeikoMachine = {
 	initial: { [string]: any },
 	tag: string,

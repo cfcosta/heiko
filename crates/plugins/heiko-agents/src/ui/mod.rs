@@ -30,7 +30,15 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
-    points::{self, AtApp, AtProject, AtRun},
+    points::{
+        self,
+        AtApp,
+        AtProject,
+        AtRun,
+        InboxItem,
+        InboxMark,
+        InboxOpen,
+    },
     tree::{self, Node, draft_key},
 };
 use serde_json::{Value, json};
@@ -521,6 +529,9 @@ impl UiPlugin for AgentsUi {
                 let project = at.project.as_str();
                 keys_entry(agent_of(project, view)?, project)
             })
+            // What of the agent itself waits on the person, in its own
+            // project's inbox. What it left them is under WAITING.
+            .contribute_many(points::INBOX, inbox)
             .contribute(points::WAITING, |_: &AtApp, view| {
                 Some(crate::alert::waiting(view.data))
             })
@@ -570,19 +581,110 @@ pub fn wakes_entry(agent: &Agent, project: &str) -> NavEntry {
         .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
 }
 
-/// An agent's entry for the keys its triggers name, with how many the
-/// store lacks as what waits on the person; none for an agent that
-/// names no key.
+/// An agent's entry for the keys its triggers name, with how many
+/// they are; none for an agent that names no key. The keys the store
+/// lacks are an item of its inbox ([`inbox_items`]).
 pub fn keys_entry(agent: &Agent, project: &str) -> Option<NavEntry> {
     if agent.secrets.is_empty() {
         return None;
     }
-    let missing = agent.secrets.iter().filter(|key| !key.set).count();
     Some(
         NavEntry::new("Keys", Icon::Key, section_link(project, KEYS))
-            .detail(agent.secrets.len().to_string())
-            .badge((missing > 0).then(|| (missing.to_string(), Tone::Warn))),
+            .detail(agent.secrets.len().to_string()),
     )
+}
+
+/// The id of an agent's missing keys among its project's inbox items.
+pub const KEYS_ITEM: &str = "keys";
+/// The id of an agent nothing wakes among its project's inbox items.
+pub const BROKEN_ITEM: &str = "broken";
+
+/// What the inbox of an agent's own project holds of the agent
+/// ([`inbox_items`]); nothing in a project that is no agent's.
+pub fn inbox(
+    at: &AtProject,
+    view: &mut ViewCx<'_, AgentsUi>,
+) -> Vec<InboxItem> {
+    let project = at.project.as_str();
+    agent_of(project, view)
+        .map(|agent| inbox_items(agent, project))
+        .unwrap_or_default()
+}
+
+/// What of `agent` waits on the person, for the inbox of the project
+/// with the id `project`, which is its own: the keys its triggers name
+/// that the store lacks, as one item that leads to where they are set;
+/// and that nothing wakes it, with why. Neither has an answer to give
+/// in place: the first goes once the keys are saved, the second once a
+/// version of the agent loads. Its notes, its questions and its spent
+/// day are [`points::WAITING`]'s.
+pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
+    let item = |id: &str, mark, line: String, detail, open| InboxItem {
+        id: id.to_owned(),
+        mark,
+        title: agent.name.clone(),
+        line,
+        at: None,
+        run: None,
+        issue: None,
+        detail,
+        prompt: String::new(),
+        actions: Vec::new(),
+        open: Some(open),
+    };
+    let mut items = Vec::new();
+    let missing: Vec<&str> = agent
+        .secrets
+        .iter()
+        .filter(|key| !key.set)
+        .map(|key| key.name.as_str())
+        .collect();
+    if !missing.is_empty() {
+        let line = match missing.len() {
+            1 => "1 key is not set".to_owned(),
+            n => format!("{n} keys are not set"),
+        };
+        let rows = missing.iter().map(|name| {
+            Node::row([
+                Node::Mark {
+                    state: tree::MarkState::Asks,
+                    count: None,
+                },
+                Node::Mono {
+                    text: (*name).to_owned(),
+                },
+            ])
+        });
+        items.push(item(
+            KEYS_ITEM,
+            InboxMark::Icon(Icon::Key),
+            line,
+            Node::Card {
+                children: page::ruled(rows.collect()),
+            },
+            InboxOpen {
+                label: "Keys".into(),
+                link: section_link(project, KEYS),
+            },
+        ));
+    }
+    if let Status::Broken { error } = &agent.status {
+        items.push(item(
+            BROKEN_ITEM,
+            InboxMark::Status(tree::MarkState::Failing),
+            "Nothing wakes it".into(),
+            Node::Code {
+                lang: None,
+                text: error.clone(),
+                first_line: None,
+            },
+            InboxOpen {
+                label: "All agents".into(),
+                link: Link::page(OVERVIEW),
+            },
+        ));
+    }
+    items
 }
 
 /// Where an agent stands, on its row's end: what it left the person

@@ -108,7 +108,7 @@ fn a_repo_added_while_waiting_opens_on_main(cx: &mut TestAppContext) {
                     repo().name,
                     [repo().id],
                 ),
-                repo: repo(),
+                repo: Box::new(repo()),
                 main: Some(Box::new(main_chat())),
             },
             cx,

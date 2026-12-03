@@ -787,10 +787,15 @@ await. What it returns goes in these places:
 - `composer`: pieces in the composer's place, while the run goes on: a
   form the run waits on. Only one plugin's draws, the first by name;
   the composer comes back once none does.
-- `row`: `{ line, count?, tone?, icon?, phone_line? }`, the run's line
-  under its title in the sidebar; `tone` is `"good"`, `"warn"` or
-  `"bad"`, `icon` one of the interface's icons, and `phone_line` the
-  line on a phone, when it differs.
+- `row`: `{ line, count?, tone?, icon?, phone_line?, waits? }`, the
+  run's line under its title in the sidebar; `tone` is `"good"`,
+  `"warn"` or `"bad"`, `icon` one of the interface's icons, and
+  `phone_line` the line on a phone, when it differs. `waits`, `{ line,
+  prompt?, answer? }`, words the run's item in the inbox once the run
+  rests: `line` is the item's line, `prompt` the bold line of a stopped
+  run's card, and `answer`, `{ label, action, args?, said? }`, the
+  plugin's own first answer there, one of its `actions` carried out on
+  the run; `said` is what the inbox's Done tab says once it was given.
 - `calls`: `{ [call_id] = { subject?, receipt?, action?, waits?, line?, badge?, body?, stat?, mark?, reason?, dropped?, cut? } }`,
   what a view says of a call, live. On its own tool's call, `subject`,
   `receipt` and `action` replace its step's (`action = false` takes the
@@ -931,8 +936,9 @@ page is a hook: it may await its store and files. A run's view
 links to one of them with `params.project`:
 `ui.link("Review", "rules", { params = { project = env.run.project } })`. `project_nav`, `{ label, page, icon? }`, is its entry under
 each project in the sidebar, opening that page of that project; `project_data(_, model, env)`
-returns what the entry shows, `{ nav = { detail?, badge?, tone? } }`
-among it. Its `project_data.composer`, `{ placeholder, prompt }`, is a
+returns what the entry shows, `{ nav = { detail? } }` among it:
+`detail` is a count (`"8 notes"`), which the row draws as a quiet
+number, and nothing on the row asks for attention. Its `project_data.composer`, `{ placeholder, prompt }`, is a
 suggestion for the next run there: the empty composer of a new run says
 `placeholder`, and Tab puts `prompt` in it. The first active plugin's
 shows. A page's buttons and inputs carry out the plugin's `actions`
@@ -963,6 +969,28 @@ label, action, args }, refuse = { label, action, args } } }, filters = {
 and a move's `action`s name the plugin's own `actions`, carried out in
 the project (`save` with `{ text }`); a view opens one of its pages
 there.
+
+What waits on the person's decision is an item in the project's inbox,
+never a mark on a sidebar row. `project_data.inbox` is the plugin's
+items there: `{ { id, icon or status, title, line, at?, run?, issue?,
+detail?, prompt?, actions?, open? } }`. `id` is the item's own and
+stays the same while the thing waits; `icon` names one of the
+interface's icons, or `status` a state (`"asks"`); `title` says whose
+it is and `line` what waits; `at` is when, in seconds; `run` names the
+run it holds, which makes it that run's one item, and `issue` the issue
+it is about; `detail` is a tree drawn beside the list; `prompt` is the
+bold line of its card of answers; each of `actions` is `{ label,
+action, args?, primary?, said? }`, one of the plugin's own `actions`
+carried out in the project, `said` being what the Done tab says once
+that answer was given (`"You sent it back"`); and `open` is `{ label,
+page, params? }`, one of its pages of the project. List an item while
+the thing waits, exactly one per thing, and leave it out once it is
+answered: every answer on the card must take the item away. The same
+list in what `app` returns (`app.inbox`) is not one project's and shows
+in every project's inbox, its actions carried out with no project. In
+tests, read it from `run:project_data().inbox` or `run:app().inbox`,
+carry an action out with `run:action(action.action, action.args)`, and
+draw `detail` with `t.screen` at both sizes.
 
 With `uses = { chats = true }`, hooks and actions start or steer chats
 directly via Elm commands: `local started = heiko.await(heiko.cmd.chats.start{
@@ -1057,7 +1085,7 @@ What a plugin keeps of the whole app, outside any run:
 app = function(_, model, env)        -- no input: cmd.files as uses.files names
   local roots = heiko.await(cmd.files.roots())
   local found = heiko.await(cmd.files.list(roots.skills))
-  return { count = #found, nav = { detail = #found .. " found", badge = nil, tone = nil } }
+  return { count = #found, nav = { detail = #found .. " found" } }
 end,
 page = function(app, model, env)     -- the page `nav` opens
   return ui.stack({ ui.heading("Found"), ui.button("Open folder", "heiko.reveal", { path = "..." }) })
@@ -1069,7 +1097,8 @@ commands = {                         -- in place of a table of commands
 ```
 
 The host runs `app` as it draws the catalog, at most once a second; its
-`nav` gives the sidebar entry's `detail` and `badge`. `page` draws in
+`nav` gives the sidebar entry's `detail`, a count, and its `inbox` what
+of the app waits on the person. `page` draws in
 place of the plugin's card on the plugins page, and its buttons are its
 actions, run with no run and no project; `heiko.reveal` shows a folder
 `uses.files` names in the file manager. `commands.list` gives the

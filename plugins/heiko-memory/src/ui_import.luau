@@ -128,6 +128,81 @@ function M.banner(repo, imports)
 	})
 end
 
+-- The inbox ------------------------------------------------------------------
+
+-- The action that keeps a repository's ticked proposals from the inbox.
+M.KEEP = "import_keep"
+
+-- What of `imports` waits on the person in a project whose repositories
+-- are `repositories`, by name (ADR 0075): for each one whose banner says
+-- notes are ready, one item, under the repository's name, from when
+-- they are ready until they are kept, dropped or left for later. Its
+-- card keeps the ticked ones or leaves them all; the review page, which
+-- it opens, decides each.
+function M.inbox(repositories, imports)
+	local items = array({})
+	for _, repo in ipairs(repositories) do
+		local banner = (imports.banners or {})[repo]
+		local ready, ticked = {}, 0
+		for _, pending in ipairs(imports.pending or {}) do
+			if pending.repo == repo then
+				table.insert(ready, pending)
+				if pending.keep then
+					ticked += 1
+				end
+			end
+		end
+		if banner ~= nil and #ready > 0 then
+			local shown = { ui.text(kept(banner)) }
+			for _, pending in ipairs(ready) do
+				local said = { ui.text(pending.title), ui.toned(pending.description, "neutral") }
+				local f = pending.flags or {}
+				if f.disagrees ~= nil and f.disagrees ~= json.null then
+					table.insert(said, ui.toned("disagrees with " .. f.disagrees, "neutral"))
+				end
+				if f.replaces ~= nil and f.replaces ~= json.null then
+					table.insert(said, ui.toned("replaces " .. f.replaces, "neutral"))
+				end
+				if f.secret == true then
+					table.insert(said, ui.toned("held a secret", "bad"))
+				end
+				table.insert(shown, ui.row({ ui.mono(pending.type), ui.stack(said) }))
+			end
+			local line = plural(#ready, "note is", "notes are") .. " ready to look at"
+			if #repositories > 1 then
+				line ..= " in " .. repo
+			end
+			local actions = {}
+			if ticked > 0 then
+				table.insert(actions, {
+					label = "Keep " .. plural(ticked, "note"),
+					action = M.KEEP,
+					args = { repo = repo },
+					primary = true,
+					said = "You kept " .. plural(ticked, "note"),
+				})
+			end
+			table.insert(actions, {
+				label = "Not now",
+				action = "act",
+				args = act({ act = "not_now", repo = repo }),
+				said = "You left them for later",
+			})
+			table.insert(items, {
+				id = "import:" .. repo,
+				icon = "memory",
+				title = "Memory",
+				line = line,
+				detail = ui.stack(shown),
+				prompt = "Claude Code and Codex know this repository",
+				actions = actions,
+				open = { label = "Review " .. plural(#ready, "note"), page = "import", params = { repo = repo } },
+			})
+		end
+	end
+	return items
+end
+
 -- The review page ----------------------------------------------------------
 
 -- The tab `params` shows: `{ kind = "all" | "you" | "look" }`, or a

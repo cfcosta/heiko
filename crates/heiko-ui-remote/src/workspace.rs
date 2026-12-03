@@ -94,7 +94,8 @@ actions!(
         ZoomReset,
         SlashUp,
         SlashDown,
-        SlashComplete
+        SlashComplete,
+        OpenItem
     ]
 );
 
@@ -537,6 +538,9 @@ pub struct Workspace {
     /// Whether the person opened the run's details: the inspector,
     /// beside the transcript. Closed, the transcript has the width.
     pub(crate) details_open: bool,
+    /// Whether an issue's panel shows its second view, the rest of the
+    /// open run, in place of what the board shows.
+    panel_details: bool,
     /// The person's images this window has drawn, or asked the host for,
     /// by key ([`crate::pictures`]).
     pub(crate) pictures:
@@ -641,6 +645,27 @@ pub struct Workspace {
     pub(crate) folded: HashSet<RunId>,
     /// The project whose menu is open.
     pub(crate) project_menu: Option<heiko_ui_plugin::ProjectId>,
+    /// The inbox's selected row, from 0: where the selection stays
+    /// when its item leaves the list.
+    /// The keys were taken from the composer while a screen drew none:
+    /// it has them back once it is drawn again.
+    composer_unseen: bool,
+    pub(crate) inbox_at: std::cell::Cell<usize>,
+    /// What waits in each project, as worked out for the frame being
+    /// drawn: a frame asks for it many times, and nothing changes
+    /// while it draws. None between frames.
+    pub(crate) inbox_frame: std::cell::RefCell<
+        Option<
+            HashMap<heiko_ui_plugin::ProjectId, Vec<crate::inbox::Item>>,
+        >,
+    >,
+    /// What the person answered in the inbox here, until each item
+    /// leaves Waiting and Done says how ([`crate::inbox`]).
+    pub(crate) answers: Vec<(
+        heiko_ui_plugin::ProjectId,
+        crate::inbox::Item,
+        crate::inbox::Answer,
+    )>,
     /// Why an onboarding step was opened from the app, if it was: once
     /// that is done, go back rather than on through onboarding.
     pub(crate) setup_goal: Option<SetupGoal>,
@@ -864,7 +889,7 @@ impl Workspace {
             name: name.into(),
             runs,
             catalog,
-            route: Route::Home,
+            route: Route::inbox(),
             back_stack: Vec::new(),
             current,
             composer,
@@ -899,6 +924,7 @@ impl Workspace {
             run_models: HashMap::new(),
             inspector_shown: false,
             details_open: true,
+            panel_details: false,
             pictures: std::cell::RefCell::new(HashMap::new()),
             blob_cache: None,
             pane_open: HashSet::new(),
@@ -943,6 +969,10 @@ impl Workspace {
             all_runs: HashSet::new(),
             folded: HashSet::new(),
             project_menu: None,
+            composer_unseen: false,
+            inbox_at: std::cell::Cell::new(0),
+            inbox_frame: std::cell::RefCell::new(None),
+            answers: Vec::new(),
             setup_goal: None,
             setup_finished: false,
             setup_motion: Default::default(),

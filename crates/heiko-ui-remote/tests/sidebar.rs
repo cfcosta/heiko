@@ -196,11 +196,13 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
     let order: Vec<String> =
         said.iter().map(|(title, _)| title.clone()).collect();
     assert_eq!(order, order_before);
-    // Asking, ready to land and would conflict need the person.
-    let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(&REPO.into()));
-    assert_eq!(need_you, 3);
-    // Each row says it with one icon, the Inbox counts the three that
-    // need the person, and Home lists them as waiting on the person.
+    // Asking, ready to land, would conflict and cut off wait on the
+    // person.
+    let need_you =
+        workspace.update(&mut cx, |ws, _| ws.waiting_count(&REPO.into()));
+    assert_eq!(need_you, 4);
+    // Each row says it with one icon, and the inbox holds the four that
+    // wait on the person, each as the one thing it waits for.
     workspace.update(&mut cx, |ws, _| {
         use heiko_ui_kit::assets::State;
         let icon = |name: &str| ws.run_state(ws.run(&id(name)).unwrap());
@@ -210,20 +212,26 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
         assert_eq!(icon("conflict"), State::Failing);
         assert_eq!(icon("interrupted"), State::Failing);
         assert_eq!(icon("main"), State::Idle);
-        assert_eq!(ws.inbox_count(), 3);
-        assert_eq!(ws.need_you_everywhere(), 3);
-        let since = ws.since();
-        let hot: Vec<(&str, &str)> = since
+        assert_eq!(ws.inbox_count(), 4);
+        assert_eq!(ws.waiting_everywhere(), 4);
+        use heiko_ui_remote::inbox::Rank;
+        let waiting = ws.inbox_waiting();
+        let ranks: Vec<(&str, Rank)> = waiting
             .iter()
-            .filter(|happened| happened.hot)
-            .map(|happened| (happened.name.as_str(), happened.action.as_str()))
+            .filter_map(|item| {
+                Some((item.title.as_str(), item.run.as_ref()?.1))
+            })
             .collect();
-        assert!(hot.contains(&("asks", "answer")), "{since:?}");
-        assert!(hot.contains(&("ready", "land")), "{since:?}");
-        assert!(hot.contains(&("conflict", "compare")), "{since:?}");
-        // The run at work is first, and nothing is said of main at rest.
-        assert_eq!(since[0].name, "working");
-        assert!(since.iter().all(|happened| happened.name != "main"));
+        assert!(ranks.contains(&("asks", Rank::Ask)), "{waiting:?}");
+        assert!(ranks.contains(&("ready", Rank::Land)), "{waiting:?}");
+        assert!(ranks.contains(&("conflict", Rank::Stopped)), "{waiting:?}");
+        assert!(ranks.contains(&("interrupted", Rank::Stopped)), "{waiting:?}");
+        // What asks is first; nothing is said of the run at work, nor
+        // of main at rest.
+        assert_eq!(waiting[0].title, "asks");
+        assert!(waiting.iter().all(|item| {
+            item.title != "main" && item.title != "working"
+        }));
     });
 
     // A phone takes the computer's snapshot and says the same.
@@ -231,10 +239,10 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
     phone.update(&mut cx, |ws, cx| ws.apply(snapshot, cx));
     cx.run_until_parked();
     let on_phone = phone.update(&mut cx, |ws, _| {
-        let need_you = ws.need_you(&REPO.into());
+        let need_you = ws.waiting_count(&REPO.into());
         (rows(ws), need_you)
     });
-    assert_eq!(on_phone, (said, 3));
+    assert_eq!(on_phone, (said, 4));
 
     // Answered, the chat works again; landed, the chat that was ready
     // says so, and no longer needs the person; dropped, the one that
@@ -263,7 +271,8 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
             cx,
         );
         assert!(ws.is_closed(&id("ready")) && ws.is_closed(&id("conflict")));
-        assert_eq!(ws.need_you(&REPO.into()), 0);
+        // The one heiko's closing cut off still waits.
+        assert_eq!(ws.waiting_count(&REPO.into()), 1);
         let said = rows(ws);
         let order: Vec<&str> =
             said.iter().map(|(title, _)| title.as_str()).collect();
@@ -408,7 +417,8 @@ fn queued_chats_and_conflicts_on_main_say_so(cx: &mut TestAppContext) {
     assert_eq!(said_of("idle"), Attention::Idle);
     // Main's conflicts and the chat waiting for a confirmation need the
     // person; the clean one waits on main alone.
-    let need_you = workspace.update(&mut cx, |ws, _| ws.need_you(&REPO.into()));
+    let need_you =
+        workspace.update(&mut cx, |ws, _| ws.waiting_count(&REPO.into()));
     assert_eq!(need_you, 2);
 
     let snapshot = workspace.read_with(&cx, |ws, _| ws.snapshot());
@@ -458,7 +468,7 @@ fn queued_chats_and_conflicts_on_main_say_so(cx: &mut TestAppContext) {
                 needs_confirmation: false
             }))
         );
-        assert_eq!(ws.need_you(&REPO.into()), 0);
+        assert_eq!(ws.waiting_count(&REPO.into()), 0);
     });
 }
 

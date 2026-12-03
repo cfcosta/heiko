@@ -36,6 +36,15 @@ It was the Rust crates `heiko-memory` and `heiko-memory-host` until
 - `src/drawn.luau`: what the tests draw; only tests use it.
 - `tests/demo.luau`: the fixture `demo`, what heiko's demo shows of
   memory, made by the plugin's own functions.
+- `tests/inbox.luau`: the inbox item's lifecycle, as a state machine on
+  fake files, and its detail on the desktop and a phone.
+
+The notes an import has ready for one of a project's repositories are
+an item in the project's inbox (ADR 0075; `ui_import.inbox`), under the
+repository's name: Keep N notes (`import_keep`) keeps the ticked ones
+and leaves the rest to the review page, Not now leaves them all there,
+and Review opens that page. The sidebar's row counts the notes and
+carries no mark.
 
 `heiko-plugin test plugins/heiko-memory` runs its tests; `--bless` writes
 its fixtures again.

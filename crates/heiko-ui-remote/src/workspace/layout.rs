@@ -3,7 +3,6 @@
 //! the run screen, the phone's layout, and the transcript.
 
 use super::*;
-use crate::attention::{Happened, Sign};
 
 impl Workspace {
     /// How wide a screen beside the sidebar is drawn: the content
@@ -65,10 +64,19 @@ impl Workspace {
             path
         };
         match &self.route {
-            Route::Home | Route::NewRun => project(None)
+            Route::NewRun => project(None)
                 .into_iter()
                 .chain(std::iter::once("New run".into()))
                 .collect(),
+            Route::Inbox { .. } => project(None)
+                .into_iter()
+                .chain(std::iter::once("Inbox".into()))
+                .collect(),
+            Route::Runs => project(None)
+                .into_iter()
+                .chain(std::iter::once("Runs".into()))
+                .collect(),
+            Route::More => vec!["More".into()],
             Route::Run(id) => of_run(id),
             Route::Compare { main, .. } => under(main, "Compare"),
             Route::Plan(id) => under(id, "Plan"),
@@ -111,6 +119,7 @@ impl Render for Workspace {
         let _span = heiko_perf::span("render", "workspace");
         heiko_ui_kit::probe::clear(cx);
         self.settle_issue_route();
+        self.settle_inbox_route();
         self.sync_transcript();
         self.release_focus(window, cx);
         self.plugin_focus(window, cx);
@@ -154,14 +163,17 @@ impl Render for Workspace {
         });
         self.inspector_shown = !phone
             && width / self.zoom >= NARROW_MAX
-            && self.details_open
+            && self.panel_open()
             && pane.is_none()
             && matches!(self.route, Route::Run(_));
+        // What waits is worked out once for the frame.
+        *self.inbox_frame.borrow_mut() = Some(Default::default());
         let body = if phone {
             self.phone(pane, &t, cx)
         } else {
             self.desktop(width / self.zoom >= NARROW_MAX, pane, &t, cx)
         };
+        *self.inbox_frame.borrow_mut() = None;
         // Drawing found nothing in the composer's place where something
         // was: the composer takes the keys back.
         if self.composer_back.take() {
@@ -253,13 +265,21 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &GoBack, _, cx| ws.escape(cx)))
             // Up and down move through the slash menu, else between the
             // composer's lines.
+            // In the inbox they move its selection, once the composer
+            // has no line to go to.
             .on_action(cx.listener(|ws, _: &SlashUp, window, cx| {
-                if !ws.slash_move(-1, cx) && !ws.composer_row(-1, window, cx) {
+                if !ws.slash_move(-1, cx)
+                    && !ws.composer_row(-1, window, cx)
+                    && !ws.move_inbox(-1, cx)
+                {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|ws, _: &SlashDown, window, cx| {
-                if !ws.slash_move(1, cx) && !ws.composer_row(1, window, cx) {
+                if !ws.slash_move(1, cx)
+                    && !ws.composer_row(1, window, cx)
+                    && !ws.move_inbox(1, cx)
+                {
                     cx.propagate();
                 }
             }))
@@ -281,7 +301,7 @@ impl Render for Workspace {
                 ws.open_search(window, cx)
             }))
             .on_action(cx.listener(|ws, _: &ShowRuns, _, cx| {
-                ws.switch_tab(route::Tab::Runs, cx)
+                ws.switch_tab(route::Tab::Inbox, cx)
             }))
             .on_key_down(cx.listener(
                 |ws, event: &gpui::KeyDownEvent, _, cx| {
@@ -294,10 +314,16 @@ impl Render for Workspace {
                 },
             ))
             .on_action(cx.listener(|ws, _: &ShowHistory, _, cx| {
-                ws.switch_tab(route::Tab::History, cx)
+                ws.navigate(Route::History, cx)
             }))
             .on_action(cx.listener(|ws, _: &ShowPlugins, _, cx| {
-                ws.switch_tab(route::Tab::Plugins, cx)
+                ws.navigate(Route::Plugins, cx)
+            }))
+            // Enter in the inbox opens the selected item in full.
+            .on_action(cx.listener(|ws, _: &OpenItem, _, cx| {
+                if !ws.open_inbox_item(cx) {
+                    cx.propagate();
+                }
             }))
             .size_full()
             // The window's ground: the one content panel sits on it.
@@ -398,8 +424,33 @@ impl Workspace {
                     .read(cx)
                     .focus_handle(cx)
                     .is_focused(window));
-        if stranded {
+        // The composer is not drawn beside an item of the inbox that
+        // is no run's, nor on a phone's lists: the keys are the
+        // screen's then, so the selection moves and search opens.
+        let no_composer = matches!(
+            self.route,
+            Route::Inbox { .. } | Route::Runs | Route::More
+        ) && self.shown_run().is_none();
+        let unseen = no_composer
+            && self.composer.read(cx).focus_handle(cx).is_focused(window);
+        if unseen {
+            self.composer_unseen = true;
+        }
+        if stranded || unseen || window.focused(cx).is_none() {
             self.focus.focus(window, cx);
+        }
+        // Drawn again, the composer has the keys back, unless the
+        // person gave them to something else since.
+        let composer_drawn = match &self.route {
+            Route::Run(_) | Route::NewRun | Route::Issue { .. } => true,
+            Route::Inbox { .. } => self.shown_run().is_some(),
+            _ => false,
+        };
+        if composer_drawn
+            && std::mem::take(&mut self.composer_unseen)
+            && self.focus.is_focused(window)
+        {
+            self.composer.read(cx).focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -469,7 +520,10 @@ impl Workspace {
     /// compare, pull request, land, a plugin's pane, Details, and Push
     /// for a main chat ahead of the forge; then Fork, "Cancel the run"
     /// while it runs, and a new run on its issue when a plugin keeps
-    /// the issue. A chat that ended is read-only, and says so.
+    /// the issue. An issue's page has neither Details nor Push: its
+    /// panel is always there with its own Details row, and the
+    /// Repositories screen pushes. A chat that ended is read-only, and
+    /// says so.
     fn run_actions(
         &self,
         t: &Theme,
@@ -566,7 +620,8 @@ impl Workspace {
         }
         // The run's panel beside the chat: where it stands, its
         // context, limits and plugins.
-        if self.width / self.zoom >= NARROW_MAX {
+        let on_issue = self.book_of_run(run).is_some();
+        if self.width / self.zoom >= NARROW_MAX && !on_issue {
             actions.push(
                 div()
                     .id("details")
@@ -577,6 +632,7 @@ impl Workspace {
         }
         actions.extend(
             ui::push::header(self, run, t, cx)
+                .filter(|_| !on_issue)
                 .map(IntoElement::into_any_element),
         );
         if self.can_fork(run) {
@@ -630,7 +686,7 @@ impl Workspace {
     }
 
     /// The run's panel (`.props`), at the content panel's right: its
-    /// groups, which scroll, over the row that opens the event log.
+    /// groups, which scroll, over the row pinned under them.
     pub(super) fn inspector(
         &self,
         t: &Theme,
@@ -657,7 +713,48 @@ impl Workspace {
                             .max_w_full()
                     })),
             )
-            .children(run.map(|run| inspector::events(self, run, t, cx)))
+            .children(run.map(|run| inspector::foot(self, run, t, cx)))
+    }
+
+    /// What stands under a run's chat for the person to write in: a
+    /// plugin's panel while it needs their input more than a message
+    /// (a question the run waits on), the note of a chat that ended and
+    /// takes no more, else the composer.
+    pub(crate) fn run_composer(
+        &self,
+        at: Option<&heiko_ui_plugin::points::AtRun>,
+        compact: bool,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // A plugin that needs the person's input more than a message
+        // draws in the composer's place, taking the keys as it comes
+        // back there; once none does, the composer takes them back.
+        self.tree_widgets.borrow_mut().composer_anew =
+            !self.composer_replaced.get();
+        let instead = at.and_then(|at| {
+            self.drawn(heiko_ui_plugin::points::COMPOSER, at, cx)
+                .into_iter()
+                .next()
+        });
+        self.tree_widgets.borrow_mut().composer_anew = false;
+        if self.composer_replaced.replace(instead.is_some())
+            && instead.is_none()
+        {
+            self.composer_back.set(true);
+        }
+        // A chat that ended takes no more messages.
+        let ended = self
+            .shown_run()
+            .and_then(|run| ui::ending::note(run, compact, t, cx));
+        match (instead, ended) {
+            (_, Some(note)) => note.into_any_element(),
+            // In the chat's column, as the composer it stands in for.
+            (Some(instead), None) => ui::thread_row(instead, compact)
+                .py(sp(5.))
+                .into_any_element(),
+            (None, None) => self.composer(compact, t, cx).into_any_element(),
+        }
     }
 
     /// The run screen: its chat, with its page head as the first thing
@@ -708,34 +805,7 @@ impl Workspace {
                 )
                 .pt(sp(2.))
             });
-        // A plugin that needs the person's input more than a message
-        // draws in the composer's place, taking the keys as it comes
-        // back there; once none does, the composer takes them back.
-        self.tree_widgets.borrow_mut().composer_anew =
-            !self.composer_replaced.get();
-        let instead = at.as_ref().and_then(|at| {
-            self.drawn(heiko_ui_plugin::points::COMPOSER, at, cx)
-                .into_iter()
-                .next()
-        });
-        self.tree_widgets.borrow_mut().composer_anew = false;
-        if self.composer_replaced.replace(instead.is_some())
-            && instead.is_none()
-        {
-            self.composer_back.set(true);
-        }
-        // A chat that ended takes no more messages.
-        let ended = self
-            .shown_run()
-            .and_then(|run| ui::ending::note(run, compact, t, cx));
-        let composer = match (instead, ended) {
-            (_, Some(note)) => note.into_any_element(),
-            // In the chat's column, as the composer it stands in for.
-            (Some(instead), None) => ui::thread_row(instead, compact)
-                .py(sp(5.))
-                .into_any_element(),
-            (None, None) => self.composer(compact, t, cx).into_any_element(),
-        };
+        let composer = self.run_composer(at.as_ref(), compact, t, cx);
         // On a phone an issue's title and its runs stay over the chat,
         // which opens at its end.
         let pinned = self
@@ -758,21 +828,17 @@ impl Workspace {
     }
 
     /// A new run, on a desktop: its composer, and the open project's
-    /// issues that are ready to pick up; with no plugin keeping issues,
-    /// what plugins list of the project. Home, until the inbox takes
-    /// its place (step 7 of the redesign), is the same screen over what
-    /// happened since the person last looked.
-    pub(super) fn home(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let lists = match self.issue_book() {
-            Some((_, book)) => {
-                self.ready_list(&book, t, cx).into_iter().collect()
-            }
-            None => self.home_lists(t, cx),
-        };
-        let since = (self.route == Route::Home)
-            .then(|| self.since_list(t, cx));
+    /// issues that are ready to pick up.
+    pub(super) fn new_run_screen(
+        &self,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ready = self
+            .issue_book()
+            .and_then(|(_, book)| self.ready_list(&book, t, cx));
         div()
-            .id("home")
+            .id("new-run-screen")
             .flex_1()
             .min_h(size::NONE)
             .overflow_y_scroll()
@@ -787,8 +853,7 @@ impl Workspace {
                             t,
                         ))
                         .child(self.new_run_composer(None, t, cx))
-                        .children(lists)
-                        .children(since),
+                        .children(ready),
                 ),
             )
             .into_any_element()
@@ -892,7 +957,7 @@ impl Workspace {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let ready = ready_issues(book);
+        let ready = crate::inbox::ready_issues(book);
         let named = chosen
             .filter(|id| !ready.iter().any(|issue| issue.id == *id))
             .and_then(|id| book.issue(id));
@@ -955,7 +1020,7 @@ impl Workspace {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        let ready = ready_issues(book);
+        let ready = crate::inbox::ready_issues(book);
         if ready.is_empty() {
             return None;
         }
@@ -1123,146 +1188,6 @@ impl Workspace {
             .children(self.slash_popover(true, t, cx))
     }
 
-    /// What plugins list on Home of the selected project
-    /// ([`heiko_ui_plugin::points::HOME`]): each list with rows a quiet
-    /// heading over a card of rows, a row its id, its title and its
-    /// small print. None while no plugin lists anything.
-    fn home_lists(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let Some(repo) = self.selected_project().map(|id| id.0.clone()) else {
-            return Vec::new();
-        };
-        let at = heiko_ui_plugin::points::AtProject::new(repo.as_str());
-        self.contributions_by(heiko_ui_plugin::points::HOME, &at)
-            .into_iter()
-            .filter(|(_, list)| !list.rows.is_empty())
-            .enumerate()
-            .map(|(nth, (plugin, list))| {
-                let rows = list.rows.into_iter().enumerate().map(|(n, row)| {
-                    let (repo, action) = (repo.clone(), row.action);
-                    let selector = format!("home-row:{}", row.id);
-                    let detail = (!row.detail.is_empty())
-                        .then(|| ui::pill(row.detail, t).into_any_element());
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "home-row-{nth}-{n}"
-                        )))
-                        .debug_selector(move || selector.clone())
-                        .child(ui::change_row(
-                            row.id,
-                            row.title,
-                            detail,
-                            n == 0,
-                            false,
-                            t,
-                        ))
-                        .on_click(cx.listener(move |ws, _, window, cx| {
-                            ws.home_act(plugin, &repo, &action, window, cx)
-                        }))
-                });
-                let section = format!("home-list:{plugin}");
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(sp(2.5))
-                    .child(
-                        div()
-                            .debug_selector(move || section.clone())
-                            .flex()
-                            .items_baseline()
-                            .gap(sp(2.5))
-                            .child(ui::sub_heading(list.title, t))
-                            .children(
-                                list.meta.map(|meta| ui::row_meta(meta, t)),
-                            ),
-                    )
-                    .child(
-                        ui::feed_card(false, ui::Hang::Flush, t).children(rows),
-                    )
-            })
-            .collect()
-    }
-
-    /// What clicking a row of one of Home's lists does: its words go in
-    /// the new run's composer, which takes the keys, or `plugin` carries
-    /// out its action in `repo`.
-    fn home_act(
-        &mut self,
-        plugin: &str,
-        repo: &str,
-        action: &heiko_ui_plugin::points::HomeAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use heiko_ui_plugin::points::HomeAction;
-        match action {
-            HomeAction::Write(text) => {
-                self.set_composer(text, cx);
-                self.composer.read(cx).focus_handle(cx).focus(window, cx);
-            }
-            HomeAction::Act { action, args } => {
-                let origin = crate::plugins::Origin {
-                    run: None,
-                    params: [(
-                        crate::route::PROJECT_PARAM.to_owned(),
-                        repo.to_owned(),
-                    )]
-                    .into(),
-                };
-                self.plugin_action(plugin, action, args, &origin, cx);
-            }
-        }
-    }
-
-    /// What happened across runs and agents, on Home: a list, each
-    /// thing with its icon, whose it is, when, and one line. Choosing
-    /// one does the one thing there is to do about it.
-    fn since_list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let list = self.since();
-        let waiting = list.iter().filter(|happened| happened.hot).count();
-        // As far back as the oldest thing listed.
-        let oldest = list
-            .iter()
-            .rev()
-            .find(|happened| !happened.day.is_empty())
-            .map(|happened| (happened.day.as_str(), happened.when.as_str()));
-        let title = match oldest {
-            None | Some(("Today", _)) => "Today".to_owned(),
-            // Yesterday's is said with its part of the day; older, by
-            // its date.
-            Some(("Yesterday", when)) => match part_of_day(when) {
-                Some(part) => format!("Since yesterday {part}"),
-                None => "Since yesterday".to_owned(),
-            },
-            Some(("Earlier", _)) => "Earlier".to_owned(),
-            Some((day, _)) => format!("Since {day}"),
-        };
-        let none = list.is_empty();
-        div()
-            .flex()
-            .flex_col()
-            .gap(sp(2.5))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(sp(2.5))
-                    .child(ui::sub_heading(title, t))
-                    .when(waiting > 0, |head| {
-                        head.child(ui::badge(waiting.to_string(), true, t))
-                    }),
-            )
-            .when(none, |column| column.child(ui::empty("Nothing yet.", t)))
-            .when(!none, |column| {
-                column.child(
-                    ui::feed_card(false, ui::Hang::Flush, t).children(
-                        list.into_iter().enumerate().map(|(n, happened)| {
-                            happened_row(n, happened, t, cx)
-                        }),
-                    ),
-                )
-            })
-    }
-
     /// Any screen but a run's.
     pub(super) fn screen(
         &self,
@@ -1271,10 +1196,27 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match &self.route {
-            Route::Home | Route::NewRun if !compact => self.home(t, cx),
-            Route::Home | Route::Run(_) | Route::NewRun => {
+            Route::Inbox { .. } if !compact => {
+                screens::inbox::render(self, t, cx)
+            }
+            Route::Inbox { item: None, .. } => {
+                screens::inbox::phone_list(self, t, cx).into_any_element()
+            }
+            Route::Inbox { .. } => div()
+                .flex_1()
+                .min_h(size::NONE)
+                .flex()
+                .flex_col()
+                .children(screens::inbox::detail(self, true, t, cx))
+                .into_any_element(),
+            Route::NewRun if !compact => self.new_run_screen(t, cx),
+            Route::Run(_) | Route::NewRun => {
                 self.run_screen(compact, t, cx).into_any_element()
             }
+            Route::Runs => {
+                chrome::phone_run_list(self, t, cx).into_any_element()
+            }
+            Route::More => chrome::more_list(self, compact, t, cx),
             Route::History => screens::history::render(self, compact, t, cx),
             Route::Compare { main, fork } => {
                 screens::compare::render(self, main, fork, compact, t, cx)
@@ -1410,9 +1352,11 @@ impl Workspace {
                 .into_any_element();
         }
         // An open pane takes the panel's place.
-        let details = self.details_open
+        let details = self.panel_open()
             && pane.is_none()
             && matches!(self.route, Route::Run(_));
+        // The inbox has bars of its own: the list's, and its item's.
+        let own_bars = matches!(self.route, Route::Inbox { .. });
         let bar = ui::top_bar(t)
             .child(ui::crumbs(None, &self.crumbs(), t))
             .children(self.issues_tabs(t, cx))
@@ -1452,7 +1396,28 @@ impl Workspace {
             .size_full()
             .flex()
             .child(chrome::sidebar(self, t, cx))
-            .child(ui::content_panel(t).child(bar).child(body))
+            .child(
+                ui::content_panel(t)
+                    .relative()
+                    .when(!own_bars, |panel| panel.child(bar))
+                    .child(body)
+                    // What is the project's own, from the Repositories
+                    // screen's bar: under it, at its right.
+                    .children(
+                        self.project_menu
+                            .clone()
+                            .and_then(|about| {
+                                chrome::project_menu(self, &about, false, t, cx)
+                            })
+                            .map(|menu| {
+                                div()
+                                    .absolute()
+                                    .top(size::TOP_BAR)
+                                    .right(sp(3.))
+                                    .child(menu)
+                            }),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -1513,7 +1478,7 @@ impl Workspace {
                 .into_any_element(),
             // An issue with no run, under the way back to the board.
             (Route::Issue { issue }, _) => screen
-                .child(chrome::phone_issue_bar(issue, Vec::new(), t, cx))
+                .child(chrome::phone_issue_bar(self, issue, Vec::new(), t, cx))
                 .child(
                     div()
                         .flex_1()
@@ -1523,10 +1488,18 @@ impl Workspace {
                         .child(self.screen(true, t, cx)),
                 )
                 .into_any_element(),
-            (Route::Home, _) => screen
-                .child(chrome::phone_header(self, t, cx))
-                .child(chrome::phone_run_list(self, t, cx))
-                .child(chrome::phone_tab_bar(self, t, cx))
+            // An item of the inbox, opened: under the way back to the
+            // list.
+            (Route::Inbox { item: Some(_), .. }, _) => screen
+                .child(screens::inbox::phone_bar(self, t, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(size::NONE)
+                        .flex()
+                        .flex_col()
+                        .child(self.screen(true, t, cx)),
+                )
                 .into_any_element(),
             _ => screen
                 .child(chrome::phone_header(self, t, cx))
@@ -1541,6 +1514,22 @@ impl Workspace {
                 .when(self.route.is_top_level(), |screen| {
                     screen.child(chrome::phone_tab_bar(self, t, cx))
                 })
+                // What is the project's own, from the Repositories
+                // screen: over the screen, under its bar.
+                .children(
+                    self.project_menu
+                        .clone()
+                        .and_then(|about| {
+                            chrome::project_menu(self, &about, true, t, cx)
+                        })
+                        .map(|menu| {
+                            div()
+                                .absolute()
+                                .top(size::TOP_BAR)
+                                .right(sp(3.))
+                                .child(menu)
+                        }),
+                )
                 .into_any_element(),
         }
     }
@@ -1658,7 +1647,7 @@ impl Workspace {
                                 .max_w_full(),
                             ),
                     )
-                    .child(inspector::events(self, run, t, cx))
+                    .child(inspector::foot(self, run, t, cx))
                     .when(!actions.is_empty(), |sheet| {
                         sheet.child(
                             div()
@@ -1676,63 +1665,3 @@ impl Workspace {
 
 /// What the new run's sentence calls an issue the run makes.
 const NEW_ISSUE: &str = "a new issue";
-
-/// The issues of `book` that are ready to pick up: those of its first
-/// column that show with no filter on.
-fn ready_issues(
-    book: &heiko_ui_plugin::points::IssueBook,
-) -> Vec<&heiko_ui_plugin::points::IssueHead> {
-    book.columns
-        .first()
-        .map(|first| {
-            book.in_column(&first.id)
-                .filter(|issue| super::issues::shows(issue, None))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The part of the day a time of day (`19:02`) is in, as a title says
-/// it. None for anything else, such as `now`.
-fn part_of_day(when: &str) -> Option<&'static str> {
-    let hour: u8 = when.split_once(':')?.0.parse().ok()?;
-    Some(match hour {
-        0..=11 => "morning",
-        12..=17 => "afternoon",
-        _ => "evening",
-    })
-}
-
-/// One thing that happened, in Home's list: its icon, whose it is,
-/// when, and what happened. One that waits on the person is lit; the
-/// others are quiet. Choosing it does its one action.
-fn happened_row(
-    n: usize,
-    happened: Happened,
-    t: &Theme,
-    cx: &mut Context<Workspace>,
-) -> gpui::Stateful<gpui::Div> {
-    let sign = match happened.sign {
-        Sign::State(state) => ui::status_icon(state, t).into_any_element(),
-        Sign::Note => {
-            ui::icon(Icon::Note, IconSize::BASE, t.text_soft).into_any_element()
-        }
-        Sign::Push => ui::icon(Icon::Push, IconSize::BASE, t.accent_text)
-            .into_any_element(),
-    };
-    let act = happened.act;
-    div()
-        .id(("since", n))
-        .child(ui::item_row(
-            sign,
-            happened.name,
-            (!happened.when.is_empty()).then(|| happened.when.into()),
-            happened.line,
-            ui::ItemLook {
-                answered: !happened.hot,
-                ..ui::ItemLook::default()
-            },
-            t,
-        ))
-        .on_click(cx.listener(move |ws, _, _, cx| ws.act_on(act.clone(), cx)))
-}

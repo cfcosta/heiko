@@ -169,7 +169,7 @@ pub enum WireOut {
     Step(Box<crate::step::Step>),
     PaneView(Box<crate::points::PaneView>),
     ComposerHint(crate::points::ComposerHint),
-    HomeList(crate::points::HomeList),
+    InboxItem(Box<crate::points::InboxItem>),
     IssueBook(Box<crate::points::IssueBook>),
     Weight(f32),
     Text(String),
@@ -228,6 +228,7 @@ wired_boxed!(
     Step => crate::step::Step,
     PaneView => crate::points::PaneView,
     IssueBook => crate::points::IssueBook,
+    InboxItem => crate::points::InboxItem,
 );
 
 wired!(
@@ -238,7 +239,6 @@ wired!(
     PlanField => crate::PlanField,
     RowNote => crate::RowNote,
     ComposerHint => crate::points::ComposerHint,
-    HomeList => crate::points::HomeList,
     Weight => f32,
     Text => String,
 );
@@ -508,9 +508,10 @@ mod tests {
             Waiting,
             points::{
                 ComposerHint,
-                HomeAction,
-                HomeList,
-                HomeRow,
+                InboxAction,
+                InboxItem,
+                InboxMark,
+                InboxOpen,
                 IssueBook,
                 IssueColumn,
                 IssueFilter,
@@ -543,7 +544,7 @@ mod tests {
         let ic = icon(&tc);
         let entry = NavEntry::new(word(&tc), ic, Link::page(word(&tc)))
             .detail(word(&tc))
-            .badge(tc.draw(gs::booleans()).then(|| (word(&tc), tone(&tc))));
+;
         wired_back(&entry);
 
         let kind = RepoKind {
@@ -599,6 +600,19 @@ mod tests {
             count: maybe(&tc),
             icon: ic,
             tone: tone(&tc),
+            waits: tc.draw(gs::booleans()).then(|| crate::RowWaits {
+                line: word(&tc),
+                prompt: word(&tc),
+                answer: tc.draw(gs::booleans()).then(|| {
+                    crate::points::InboxAction {
+                        label: word(&tc),
+                        action: word(&tc),
+                        args: serde_json::json!({ "n": 2 }),
+                        primary: true,
+                        said: word(&tc),
+                    }
+                }),
+            }),
         };
         wired_back(&note);
 
@@ -647,26 +661,37 @@ mod tests {
         };
         wired_back(&hint);
 
-        let home = HomeList {
+        let item = InboxItem {
+            id: word(&tc),
+            mark: if tc.draw(gs::booleans()) {
+                InboxMark::Icon(heiko_ui_data::assets::Icon::Shield)
+            } else {
+                InboxMark::Status(crate::tree::MarkState::Asks)
+            },
             title: word(&tc),
-            meta: maybe(&tc),
-            rows: (0..tc.draw(gs::integers::<usize>().max_value(2)))
-                .map(|_| HomeRow {
-                    id: word(&tc),
-                    title: word(&tc),
-                    detail: word(&tc),
-                    action: if tc.draw(gs::booleans()) {
-                        HomeAction::Write(word(&tc))
-                    } else {
-                        HomeAction::Act {
-                            action: word(&tc),
-                            args: serde_json::json!({ "a": word(&tc) }),
-                        }
-                    },
+            line: word(&tc),
+            at: tc.draw(gs::booleans()).then(|| {
+                tc.draw(gs::integers::<i64>().min_value(0).max_value(1 << 40))
+            }),
+            run: tc.draw(gs::booleans()).then(|| run(&tc)),
+            issue: maybe(&tc),
+            detail: node(&tc),
+            prompt: word(&tc),
+            actions: (0..tc.draw(gs::integers::<usize>().max_value(2)))
+                .map(|n| InboxAction {
+                    label: word(&tc),
+                    action: word(&tc),
+                    args: serde_json::json!({ "a": word(&tc) }),
+                    primary: n == 0,
+                    said: word(&tc),
                 })
                 .collect(),
+            open: tc.draw(gs::booleans()).then(|| InboxOpen {
+                label: word(&tc),
+                link: Link::page(word(&tc)),
+            }),
         };
-        wired_back(&home);
+        wired_back(&item);
 
         let reference = |tc: &TestCase| IssueRef {
             id: word(tc),

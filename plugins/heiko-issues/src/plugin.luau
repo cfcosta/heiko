@@ -832,25 +832,6 @@ for name, action in pairs(actions) do
 	actions[name] = refreshing(action, EXTERNAL_ACTIONS[name] == true)
 end
 
--- How many ready issues Home lists.
-local HOME_ROWS = 3
-
--- What Home lists of the project: the first ready issues, each
--- putting what a run on it starts with in the new run's composer.
-local function home(all, ready)
-	local rows = array({})
-	for n = 1, math.min(HOME_ROWS, #ready) do
-		local issue = all[ready[n]]
-		table.insert(rows, {
-			id = issue.id,
-			title = issue.title,
-			detail = "P" .. issue.priority,
-			write = "Work on " .. issue.id .. ": " .. issue.title .. ".",
-		})
-	end
-	return { title = "Ready to pick up", meta = "this project's issues", rows = rows }
-end
-
 return heiko.plugin({
 	uses = { store = true, chats = true },
 	tools = tools,
@@ -866,9 +847,10 @@ return heiko.plugin({
 		return {
 			rev = heiko.store.get("rev") or 0,
 			ready = #ready,
-			-- The count beside Issues is quiet: what is ready to pick up.
-			nav = { detail = #ready .. " ready" },
-			home = home(all, ready),
+			-- The count beside Issues: what is ready to pick up. That they
+			-- are ready, and each proposed move, heiko puts in the inbox
+			-- from the book (ADR 0075).
+			nav = { detail = tostring(#ready) },
 			issues = issues.book(heiko.store, heiko.now(env)),
 		}
 	end,

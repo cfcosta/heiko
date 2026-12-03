@@ -1,6 +1,7 @@
 -- heiko-test-stats: reads ended `exec_command` outputs for test summaries
 -- (nextest, cargo test, pytest, vitest/jest, go test) and exposes them on
--- `CARD_STAT` for the branch compare screen.
+-- `CARD_STAT` for the branch compare screen, worded so the two read as
+-- one line where the run is ready to land: `52 of 52` `tests passed`.
 local heiko = require("heiko")
 local parse = require("parse")
 
@@ -35,8 +36,8 @@ return heiko.plugin({
 		for id, stat in pairs(state.stats) do
 			calls[id] = {
 				stat = {
-					name = "tests",
-					state = tostring(stat.passed) .. " / " .. tostring(stat.total),
+					name = "tests passed",
+					state = tostring(stat.passed) .. " of " .. tostring(stat.total),
 					tone = stat.passed == stat.total and "neutral" or "bad",
 				},
 			}

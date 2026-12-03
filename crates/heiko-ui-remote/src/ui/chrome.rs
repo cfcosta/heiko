@@ -119,7 +119,7 @@ pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .flex_shrink_0()
         .cursor_pointer()
         .child(brand(t))
-        .on_click(cx.listener(|ws, _, _, cx| ws.navigate(Route::Home, cx)));
+        .on_click(cx.listener(|ws, _, _, cx| ws.open_inbox(false, cx)));
     let new_run = listed.then(|| {
         pressed(
             "new-run",
@@ -154,7 +154,6 @@ pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         }
         None => body.push(quiet("No projects yet.", t)),
     }
-    body.extend(agents(ws, t, cx));
     side_column(t)
         .h_full()
         .child(home)
@@ -189,25 +188,30 @@ fn quiet(text: impl Into<SharedString>, t: &Theme) -> AnyElement {
 }
 
 /// Inbox, with how many things wait on the person in the open
-/// project. Until the inbox is a screen of its own it opens Home.
+/// project.
 fn inbox(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> AnyElement {
     let waits = ws.inbox_count();
-    to(
-        pressed(
-            "inbox",
-            side_row(
-                None,
-                "Inbox",
-                (waits > 0).then(|| {
-                    badge(waits.to_string(), true, t).into_any_element()
-                }),
-                ws.route == Route::Home,
-                t,
-            ),
+    pressed(
+        "inbox",
+        side_row(
+            None,
+            "Inbox",
+            (waits > 0).then(|| {
+                // The count tells the test probe what it says.
+                heiko_ui_kit::probe::attach(
+                    badge(waits.to_string(), true, t),
+                    "inbox",
+                    "inbox-count",
+                    waits.to_string(),
+                )
+                .into_any_element()
+            }),
+            matches!(ws.route, Route::Inbox { .. }),
+            t,
         ),
-        Route::Home,
-        cx,
     )
+    .on_click(cx.listener(|ws, _, _, cx| ws.open_inbox(false, cx)))
+    .into_any_element()
 }
 
 /// The letters on each project's square, by its name: its first
@@ -324,7 +328,7 @@ fn switcher(
             .filter(|project| &project.id != open)
             .take(SQUARES_SHOWN)
             .map(|project| {
-                let (choose, more) = (project.id.clone(), project.id.clone());
+                let choose = project.id.clone();
                 div()
                     .id(SharedString::from(format!("tile-{}", project.name)))
                     .cursor_pointer()
@@ -333,13 +337,6 @@ fn switcher(
                         cx.stop_propagation();
                         ws.choose_project(&choose, cx)
                     }))
-                    // The other button opens its menu.
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |ws, _, _, cx| {
-                            ws.toggle_project_menu(&more, cx)
-                        }),
-                    )
                     .into_any_element()
             })
             .collect();
@@ -362,12 +359,6 @@ fn switcher(
         }
         project_switcher(of(open), name, rest, t)
     };
-    // The menu is about the project a square's other button named, else
-    // the open one.
-    let about = ws
-        .project_menu
-        .clone()
-        .or_else(|| ws.switcher_open.then(|| open.clone()));
     div()
         .id("switcher")
         .flex_shrink_0()
@@ -375,20 +366,19 @@ fn switcher(
         .cursor_pointer()
         .child(head)
         .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_switcher(cx)))
-        .when_some(about, |head, about| {
-            head.child(switcher_popup(ws, open, &about, phone, t, cx))
+        .when(ws.switcher_open, |head| {
+            head.child(switcher_popup(ws, open, t, cx))
         })
         .into_any_element()
 }
 
-/// The switcher's menu: every project with how many things wait in it,
-/// New project, then what is the one it is `about`'s own: what plugins
-/// keep per project, and removing it.
+/// The switcher's menu: every project with how many things wait in
+/// its inbox, a rule, and New project. What is a project's own (what
+/// plugins keep for it, and removing it) is on its Repositories screen
+/// ([`project_menu`]).
 fn switcher_popup(
     ws: &Workspace,
     open: &ProjectId,
-    about: &ProjectId,
-    phone: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
@@ -399,11 +389,12 @@ fn switcher_popup(
         .map(|project| {
             let id = project.id.clone();
             let current = &id == open;
-            let waits = ws.need_you(&id);
+            let waits = ws.waiting_count(&id);
             let square = project_square(
                 letters.get(&id).cloned().unwrap_or_else(|| "?".into()),
+                // In the menu the open one is filled (`.pop .sq.cur`).
                 if current {
-                    SquareLook::Current
+                    SquareLook::Filled
                 } else {
                     SquareLook::Dim
                 },
@@ -428,50 +419,26 @@ fn switcher_popup(
             .into_any_element()
         })
         .collect();
-    let entry = |id: &'static str, lead: Option<Icon>, label: String| {
-        pressed(
-            id,
-            menu_row(lead.map(|lead| glyph(lead, t)), label, None, false, t),
-        )
-        .debug_selector(|| id.to_owned())
-    };
     if !ws.draws_remote_views() {
         rows.push(menu_rule(t).into_any_element());
         rows.push(
-            entry("menu-new-project", Some(Icon::Plus), "New project".into())
-                .on_click(cx.listener(|ws, _, _, cx| {
-                    cx.stop_propagation();
-                    ws.new_project(cx)
-                }))
-                .into_any_element(),
+            pressed(
+                "menu-new-project",
+                menu_row(
+                    Some(glyph(Icon::Plus, t)),
+                    "New project",
+                    None,
+                    false,
+                    t,
+                ),
+            )
+            .debug_selector(|| "menu-new-project".to_owned())
+            .on_click(cx.listener(|ws, _, _, cx| {
+                cx.stop_propagation();
+                ws.new_project(cx)
+            }))
+            .into_any_element(),
         );
-    }
-    if ws.catalog.is_listed_project(about) {
-        // What plugins keep per project: their entries, then heiko's
-        // own way to stop listing it.
-        let mut own = ws.drawn(
-            points::PROJECT_MENU,
-            &AtProject {
-                project: about.clone(),
-            },
-            cx,
-        );
-        if !phone {
-            let remove = about.clone();
-            own.push(
-                entry("menu-remove", None, "Remove from heiko".into())
-                    .text_color(t.red)
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        cx.stop_propagation();
-                        ws.remove_project(&remove, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if !own.is_empty() {
-            rows.push(menu_rule(t).into_any_element());
-            rows.extend(own);
-        }
     }
     let menu = div()
         .id("project-menu")
@@ -479,7 +446,6 @@ fn switcher_popup(
         .occlude()
         .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
             ws.switcher_open = false;
-            ws.close_project_menu(cx);
             cx.notify();
         }));
     deferred(
@@ -490,6 +456,58 @@ fn switcher_popup(
             .child(menu),
     )
     .with_priority(1)
+}
+
+/// What is the project `about`'s own, as a menu its Repositories screen
+/// opens: what plugins keep per project (`points::PROJECT_MENU`), then
+/// heiko's own way to stop listing it. Nothing for a project the person
+/// does not list.
+pub fn project_menu(
+    ws: &Workspace,
+    about: &ProjectId,
+    phone: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Option<AnyElement> {
+    if !ws.catalog.is_listed_project(about) {
+        return None;
+    }
+    let mut rows = ws.drawn(
+        points::PROJECT_MENU,
+        &AtProject {
+            project: about.clone(),
+        },
+        cx,
+    );
+    if !phone {
+        let remove = about.clone();
+        rows.push(
+            pressed(
+                "menu-remove",
+                menu_row(None, "Remove from heiko", None, false, t),
+            )
+            .debug_selector(|| "menu-remove".to_owned())
+            .text_color(t.red)
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                cx.stop_propagation();
+                ws.remove_project(&remove, cx)
+            }))
+            .into_any_element(),
+        );
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        div()
+            .id("own-project-menu")
+            .child(switcher_menu(rows, t))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
+                ws.close_project_menu(cx);
+            }))
+            .into_any_element(),
+    )
 }
 
 /// `rows`, each `depth` levels in, as a tree: the rows under a row sit
@@ -678,14 +696,10 @@ fn child_row(
     }
 }
 
-/// What a plugin's row ends with: a hot badge for what it wants looked
-/// at, a quiet one for a count (`8 notes` is 8), or its small print.
+/// What a plugin's row ends with: a quiet badge for a count (`8 notes`
+/// is 8), or its small print. Never a mark that asks for the person:
+/// what needs them is in the inbox (ADR 0075).
 fn nav_trailing(entry: &NavEntry, t: &Theme) -> Option<AnyElement> {
-    if let Some((count, _)) = &entry.badge {
-        return Some(
-            badge(count.trim().to_owned(), true, t).into_any_element(),
-        );
-    }
     let detail = entry.detail.as_ref()?;
     let digits: String =
         detail.chars().take_while(char::is_ascii_digit).collect();
@@ -841,10 +855,11 @@ fn project_rows(
 }
 
 /// The agents (ADR 0037), and any other kind of repository a plugin
-/// makes: a section for each kind, a row for each of its repositories,
-/// and under the open one its sub-agents, what plugins keep for it and
-/// its repository.
-fn agents(
+/// makes, as the Plugins screen lists them under its plugins: a section
+/// for each kind, a row for each of its repositories, and under the
+/// open one its sub-agents, what plugins keep for it and its
+/// repository. No board has them in the sidebar.
+pub fn agents(
     ws: &Workspace,
     t: &Theme,
     cx: &mut Context<Workspace>,
@@ -923,13 +938,13 @@ fn kind_rows(
     rows
 }
 
-/// How many of an agent's things wait on the person: what it left for
-/// them (`points::WAITING`), and its chats that need them.
+/// How many of an agent's things wait on the person: the items of
+/// its own project's inbox, what it left for them
+/// (`points::WAITING`) and its chats that need them.
 fn agent_needs(ws: &Workspace, name: &str) -> usize {
-    ws.agent_waits(name)
-        + ws.catalog
-            .project_of_repo(name)
-            .map_or(0, |project| ws.need_you(&project.id))
+    ws.catalog
+        .project_of_repo(name)
+        .map_or(0, |project| ws.waiting_count(&project.id))
 }
 
 /// An agent's row: its conversation's icon, its name, and how many of
@@ -1001,6 +1016,8 @@ fn foot(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
+    // How many of the person's own plugins have something to say: a
+    // count, as every row's.
     let waiting = ws.catalog.yours_need_you();
     let yours = ws.yours_route(None);
     let on_plugins =
@@ -1016,7 +1033,7 @@ fn foot(
                     None,
                     "Plugins",
                     (waiting > 0).then(|| {
-                        badge(waiting.to_string(), true, t).into_any_element()
+                        badge(waiting.to_string(), false, t).into_any_element()
                     }),
                     on_plugins,
                     t,
@@ -1265,7 +1282,10 @@ pub fn phone_run_bar(
             title.child(status_icon(ws.run_state(run), t))
         })
         .child(name_tag(super::run_name(run), t).min_w(size::NONE));
+    // An issue's bar has no Push (the `phone-issue` board): its sheet
+    // pushes.
     let mut actions: Vec<AnyElement> = super::push::header(ws, run, t, cx)
+        .filter(|_| !of_issue)
         .into_iter()
         .map(IntoElement::into_any_element)
         .collect();
@@ -1292,7 +1312,15 @@ pub fn phone_run_bar(
                 .into_any_element(),
         );
     }
-    let back = if of_issue {
+    // An issue opened from the inbox goes back to the inbox; any other
+    // goes back to the board.
+    let back = if ws.came_from_inbox() {
+        div()
+            .id("phone-back")
+            .flex_shrink_0()
+            .child(phone_back("Inbox", t))
+            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
+    } else if of_issue {
         to_board(t, cx)
     } else {
         back(ws, t, cx)
@@ -1312,13 +1340,24 @@ fn to_board(t: &Theme, cx: &mut Context<Workspace>) -> Stateful<Div> {
 /// The phone's top bar above an issue with no run: back to the board,
 /// and the issue's id in its tag.
 pub fn phone_issue_bar(
+    ws: &Workspace,
     issue: &str,
     actions: Vec<AnyElement>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
+    // One opened from the inbox goes back to it.
+    let back = if ws.came_from_inbox() {
+        div()
+            .id("phone-back")
+            .flex_shrink_0()
+            .child(phone_back("Inbox", t))
+            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
+    } else {
+        to_board(t, cx)
+    };
     phone_top_bar(
-        to_board(t, cx),
+        back,
         Some(
             name_tag(issue.to_owned(), t)
                 .min_w(size::NONE)
@@ -1387,9 +1426,8 @@ pub fn phone_header(
     phone_top_bar(switcher(ws, open.as_ref(), true, t, cx), None, actions, t)
 }
 
-/// The phone's home: Runs and Project as a row of tabs, then the open
-/// project's runs, then the agents. Project opens the project's
-/// repositories.
+/// The phone's Runs: the open project's runs, one row each, under a
+/// way to the project's repositories.
 pub fn phone_run_list(
     ws: &Workspace,
     t: &Theme,
@@ -1465,9 +1503,38 @@ pub fn phone_run_list(
                         "No projects yet. Add one to start runs in it.",
                         t,
                     )))
-                })
-                .children(phone_kinds(ws, t, cx)),
+                }),
         )
+}
+
+/// More (ADR 0075): the rest of a phone's places, one row each. What
+/// the open project keeps (its repositories and what plugins keep for
+/// it), then what is the same under every project (Plugins, History,
+/// what plugins list everywhere, Models and accounts), then the
+/// repositories of each kind plugins make, an agent's.
+pub fn more_list(
+    ws: &Workspace,
+    compact: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if let Some(project) = ws.open_project() {
+        rows.push(side_section("Project", t).into_any_element());
+        rows.extend(project_rows(ws, &project, t, cx));
+    }
+    rows.push(side_section("heiko", t).into_any_element());
+    rows.extend(foot(ws, t, cx));
+    super::screen(
+        "more",
+        compact,
+        div()
+            .flex()
+            .flex_col()
+            .children(rows)
+            .children(phone_kinds(ws, t, cx)),
+    )
+    .into_any_element()
 }
 
 /// The phone's repositories of each kind plugins make (`REPO_KIND`),
@@ -1608,23 +1675,23 @@ fn phone_child_row(
 /// The icon of one of the phone's places.
 fn tab_icon(tab: Tab) -> Icon {
     match tab {
-        Tab::Runs => Icon::Goal,
+        Tab::Inbox => Icon::Note,
         Tab::Issues => Icon::Runs,
-        Tab::History => Icon::History,
-        Tab::Plugins => Icon::Plug,
-        Tab::Models => Icon::Settings,
+        Tab::Runs => Icon::Goal,
+        Tab::More => Icon::Plus,
     }
 }
 
-/// The bar at the phone's bottom: its places, the open one lit, with
-/// how many things wait on the person beside Runs.
+/// The bar at the phone's bottom (ADR 0075): Inbox, with how many
+/// things wait on the person in the open project, Issues, Runs and
+/// More; the open one lit.
 pub fn phone_tab_bar(
     ws: &Workspace,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
     let current = ws.route.tab();
-    let waits = ws.need_you_everywhere();
+    let waits = ws.inbox_count();
     // Issues is a place while a plugin keeps the open project's.
     let issues = ws.issue_book().is_some();
     phone_nav(
@@ -1632,7 +1699,7 @@ pub fn phone_tab_bar(
             .into_iter()
             .filter(|tab| issues || *tab != Tab::Issues)
             .map(|tab| {
-                let waits = (tab == Tab::Runs && waits > 0).then(|| {
+                let waits = (tab == Tab::Inbox && waits > 0).then(|| {
                     badge(waits.to_string(), true, t).into_any_element()
                 });
                 div()

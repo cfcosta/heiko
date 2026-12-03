@@ -17,7 +17,7 @@ mod half;
 pub use bridge::Phones;
 #[cfg(feature = "host")]
 pub use half::PhonesHost;
-use heiko_ui_data::{assets::Icon, theme::Tone as Ink};
+use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Declaration,
     Link,
@@ -142,14 +142,14 @@ impl UiPlugin for PhonesUi {
             )
             .contribute(points::EVERYWHERE, |_: &AtApp, view| {
                 let paired = view.data.paired.len();
-                Some(
-                    NavEntry::new("Phones", Icon::Phone, Link::page(PAGE))
-                        .badge(
-                            (paired > 0).then(|| {
-                                (format!("{paired} paired"), Ink::Good)
-                            }),
-                        ),
-                )
+                let entry =
+                    NavEntry::new("Phones", Icon::Phone, Link::page(PAGE));
+                // How many are paired, as a count.
+                Some(if paired > 0 {
+                    entry.detail(paired.to_string())
+                } else {
+                    entry
+                })
             })
     }
 

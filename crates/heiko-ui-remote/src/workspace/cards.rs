@@ -223,6 +223,28 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether the run's panel is open beside its chat: an issue's page
+    /// always shows it (ADR 0075), any other run's is as the person
+    /// left it.
+    pub(crate) fn panel_open(&self) -> bool {
+        self.details_open
+            || self
+                .current()
+                .is_some_and(|run| self.book_of_run(run).is_some())
+    }
+
+    /// Whether an issue's panel shows its second view: the rest of the
+    /// open run, behind the panel's Details row.
+    pub fn panel_details(&self) -> bool {
+        self.panel_details
+    }
+
+    /// Turns an issue's panel to its second view, or back.
+    pub fn toggle_panel_details(&mut self, cx: &mut Context<Self>) {
+        self.panel_details = !self.panel_details;
+        cx.notify();
+    }
+
     /// Whether the pane of `run` is open.
     pub fn pane_is_open(&self, run: &RunId) -> bool {
         self.pane_open.contains(run)

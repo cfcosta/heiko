@@ -554,12 +554,12 @@ fn phone_does_not_echo_close_run_or_get_hijacked_by_other_dropped_run(
                 turn: 0,
             });
         ws.apply(HostUpdate::History(vec![child]), cx);
-        ws.navigate(Route::Home, cx);
+        ws.navigate(Route::Runs, cx);
     });
     cx.run_until_parked();
     events.borrow_mut().clear();
 
-    // Computer drops `fork-1` while phone is on `Route::Home`.
+    // Computer drops `fork-1` while phone is on `Route::Runs`.
     workspace.update(&mut cx, |ws, cx| {
         ws.apply(
             HostUpdate::Dropped {
@@ -573,7 +573,7 @@ fn phone_does_not_echo_close_run_or_get_hijacked_by_other_dropped_run(
 
     assert_eq!(
         workspace.read_with(&cx, |ws, _| ws.route().clone()),
-        Route::Home,
+        Route::Runs,
         "phone on Home must not be hijacked to parent run"
     );
     assert!(

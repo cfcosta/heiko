@@ -468,6 +468,38 @@ function goal.badge(g)
 	return g.continuations .. "/" .. g.max_continuations
 end
 
+-- How many more continuations going on from a stopped goal grants: as
+-- many again as it had, the default at most, and one at least.
+function goal.grant(g)
+	return math.clamp(g.max_continuations, 1, goal.DEFAULT_CONTINUATIONS)
+end
+
+-- What the goal says of its run's item in the inbox (ADR 0075), once
+-- the run rests: met, at which check; stopped unmet, why, and the way
+-- on (`act`'s `keep_going`). A goal still checked, or paused, says
+-- nothing: the run's own stop does.
+function goal.waits(g)
+	if g.status == "met" then
+		return { line = "Goal met at check " .. #g.checks }
+	elseif g.status ~= "stopped" then
+		return nil
+	end
+	local why = g.continuations .. " of " .. g.max_continuations .. " continuations used"
+	if g.exhausted == "budget" then
+		why = "its budget is used"
+	end
+	return {
+		line = "The goal is not met, " .. why,
+		prompt = "The goal is not met",
+		answer = {
+			label = "Continue, " .. goal.grant(g) .. " more",
+			action = "act",
+			args = { what = "keep_going" },
+			said = "You continued it",
+		},
+	}
+end
+
 -- The goal's tone: working, met, or stopped.
 function goal.tone(g)
 	if g.status == "met" then

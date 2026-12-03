@@ -232,9 +232,9 @@ impl HeadlessState {
                     .iter_mut()
                     .find(|r| r.name == repo.name)
                 {
-                    *slot = repo.clone();
+                    *slot = (**repo).clone();
                 } else {
-                    self.synced.catalog.repos.push(repo.clone());
+                    self.synced.catalog.repos.push((**repo).clone());
                 }
                 let catalog = &mut self.synced.catalog;
                 match catalog.project_mut(&project.id) {

@@ -365,9 +365,19 @@ fn open_with(
     width: f32,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, VisualTestContext, Events) {
+    open_in(runs, catalog(), width, cx)
+}
+
+/// [`open_with`], with the catalog the host gave.
+fn open_in(
+    runs: Vec<RunView>,
+    catalog: Catalog,
+    width: f32,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, VisualTestContext, Events) {
     install(cx);
     let window = cx.add_window(|window, cx| {
-        Workspace::new("heiko", runs, catalog(), window, cx)
+        Workspace::new("heiko", runs, catalog, window, cx)
     });
     let workspace = window.root(cx).unwrap();
     let events = Events::default();
@@ -430,7 +440,8 @@ fn drawn(cx: &mut VisualTestContext) -> Vec<ProbedElement> {
 /// What breaks the layout laws in what was drawn last: a piece of zero
 /// size, or one outside the window.
 fn problems(cx: &mut VisualTestContext, width: f32) -> Vec<String> {
-    drawn(cx)
+    let all = drawn(cx);
+    all.clone()
         .into_iter()
         .filter_map(|el| {
             let x: f32 = el.bounds.origin.x.into();
@@ -438,7 +449,7 @@ fn problems(cx: &mut VisualTestContext, width: f32) -> Vec<String> {
             let h: f32 = el.bounds.size.height.into();
             let what = if w <= 0. || h <= 0. {
                 format!("zero size ({w:.1}x{h:.1})")
-            } else if x < -1. || x + w > width + 1. {
+            } else if probe::runs_out(&el, &all, width) {
                 format!("outside 0..{width}: {x:.1}..{:.1}", x + w)
             } else {
                 return None;
@@ -1031,7 +1042,7 @@ fn with_no_book_every_screen_still_draws(tc: TestCase) {
         Route::board(),
         Route::issue("is-0"),
         Route::NewRun,
-        Route::Home,
+        Route::inbox(),
     ] {
         // An issue some run names opens on that run, book or no book.
         go(&ws, route.clone(), &mut cx);
@@ -1389,4 +1400,299 @@ fn the_screens_of_issues_draw_where_the_layout_changes(
         let (ws, mut cx, _) = open(&world, width, cx);
         check_widths(&world, &ws, width, &mut cx);
     }
+}
+
+/// One issue the person made, in progress, with the run `run-0` on it:
+/// turn 3 of 20, 21k of a 272k window, after one message of the
+/// person's; and one issue the agent made, with no run.
+fn one_issue() -> World {
+    let mut run = RunView::new(id("run-0"), "retry-after", "coder", "gpt-5.5")
+        .in_repo(PROJECT)
+        .on_issue("is-0");
+    run.turn = 3;
+    run.limits.max_turns = Some(20);
+    run.context.used = 21_000;
+    run.context.window = Some(272_000);
+    run.push_user("Honor it, and add tests.");
+    World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![
+                IssueHead {
+                    id: "is-0".into(),
+                    title: "Honor Retry-After".into(),
+                    column: "in_progress".into(),
+                    priority: "P1".into(),
+                    maker: IssueMaker::Person,
+                    created: Some(1_700_000_000),
+                    runs: vec![id("run-0")],
+                    ..IssueHead::default()
+                },
+                IssueHead {
+                    id: "is-1".into(),
+                    title: "Jitter".into(),
+                    column: "in_progress".into(),
+                    maker: IssueMaker::Agent,
+                    ..IssueHead::default()
+                },
+            ],
+            ..IssueBook::default()
+        },
+        runs: vec![run],
+    }
+}
+
+/// A catalog whose repository has `run-0` for its main chat, three
+/// changes ahead of the forge.
+fn ahead() -> Catalog {
+    Catalog {
+        repos: vec![Repo {
+            main: Some(id("run-0")),
+            unpushed: 3,
+            ..Repo::new(PROJECT, "")
+        }],
+        pull_requests: true,
+        ..catalog()
+    }
+}
+
+/// The labels of the buttons drawn last.
+fn buttons(cx: &mut VisualTestContext) -> Vec<String> {
+    drawn(cx)
+        .into_iter()
+        .filter(|el| el.kind == "button")
+        .map(|el| el.text)
+        .collect()
+}
+
+fn click(cx: &mut VisualTestContext, selector: &str) {
+    let bounds = at(cx, selector.to_owned())
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    settle(cx);
+}
+
+/// Which of `selectors` are drawn.
+fn shown(
+    cx: &mut VisualTestContext,
+    selectors: &[&'static str],
+) -> Vec<&'static str> {
+    selectors
+        .iter()
+        .copied()
+        .filter(|selector| at(cx, (*selector).to_owned()).is_some())
+        .collect()
+}
+
+/// Every group and pinned row an issue's or a run's panel can draw.
+const PANEL: [&str; 13] = [
+    "panel-back",
+    "panel-group:issue",
+    "panel-group:standing",
+    "panel-group:repositories",
+    "panel-group:this-run",
+    "panel-context",
+    "panel-group:context",
+    "panel-group:run",
+    "panel-group:limits",
+    "panel-group:plan",
+    "panel-group:forks",
+    "panel-details",
+    "panel-events",
+];
+
+/// The person's initial is the first letter or digit of their name, in
+/// upper case; with no name it is Y, for "you".
+#[test]
+fn the_persons_initial_is_their_names_first_letter() {
+    for (person, letter) in [
+        ("cfcosta", "C"),
+        ("C", "C"),
+        ("ada lovelace", "A"),
+        ("_\u{e9}mile", "\u{c9}"),
+        ("7of9", "7"),
+        ("", "Y"),
+        ("--", "Y"),
+    ] {
+        let catalog = Catalog {
+            person: person.into(),
+            ..Catalog::default()
+        };
+        assert_eq!(catalog.person_initial(), letter, "{person:?}");
+    }
+}
+
+/// The catalog carries the person's name to a phone, and one that says
+/// none still reads: its person has no name.
+#[test]
+fn the_catalog_travels_with_the_person_and_reads_without_one() {
+    let catalog = Catalog {
+        person: "cfcosta".into(),
+        ..catalog()
+    };
+    let mut wire = serde_json::to_value(&catalog).unwrap();
+    assert_eq!(wire["person"], json!("cfcosta"));
+    let back: Catalog = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(back, catalog);
+    wire.as_object_mut().unwrap().remove("person");
+    let bare: Catalog = serde_json::from_value(wire).unwrap();
+    assert_eq!(bare.person, "");
+    assert_eq!(bare.person_initial(), "Y");
+}
+
+/// The mark of an issue the person made is the person's initial, on
+/// the board, in the list and in the issue's panel, and so is their
+/// avatar on what they wrote in the chat; the agent's issue has the
+/// agent's mark whoever the person is.
+#[gpui::test]
+fn the_maker_mark_and_the_avatar_are_the_persons_initial(
+    cx: &mut TestAppContext,
+) {
+    let world = one_issue();
+    for (person, letter) in [("cfcosta", "C"), ("ada", "A"), ("", "Y")] {
+        *BOOK.lock().unwrap() = Some(world.book.clone());
+        let catalog = Catalog {
+            person: person.into(),
+            ..catalog()
+        };
+        let (ws, mut cx, _) = open_in(world.runs.clone(), catalog, 1440., cx);
+        for view in [IssuesView::Board, IssuesView::List] {
+            go(
+                &ws,
+                Route::Issues {
+                    view,
+                    column: None,
+                    filter: None,
+                },
+                &mut cx,
+            );
+            assert!(
+                at(&mut cx, format!("issue-maker:is-0:{letter}")).is_some(),
+                "{person:?} on {view:?}"
+            );
+            assert!(
+                at(&mut cx, "issue-maker:is-1:agent".into()).is_some(),
+                "the agent's on {view:?}"
+            );
+        }
+        go(&ws, Route::Run(id("run-0")), &mut cx);
+        assert!(
+            at(&mut cx, format!("issue-made-by:{letter}")).is_some(),
+            "{person:?} in the panel"
+        );
+        assert!(
+            at(&mut cx, format!("you:{letter}")).is_some(),
+            "{person:?} in the chat"
+        );
+    }
+}
+
+/// An issue's panel shows what the `issue` board shows, in its order:
+/// the issue, the run's repositories, and "This run" with how full its
+/// context is. Its top bar has neither Details nor Push, though the run
+/// is a main chat ahead of the forge. The rest of the run is the
+/// panel's second view, behind its Details row, with the event log's
+/// row; the way back returns to the first.
+#[gpui::test]
+fn an_issues_panel_shows_what_the_board_does_and_details_hold_the_rest(
+    cx: &mut TestAppContext,
+) {
+    let world = one_issue();
+    *BOOK.lock().unwrap() = Some(world.book.clone());
+    let (ws, mut cx, _) = open_in(world.runs.clone(), ahead(), 1440., cx);
+    go(&ws, Route::Run(id("run-0")), &mut cx);
+    let first = [
+        "panel-group:issue",
+        "panel-group:repositories",
+        "panel-group:this-run",
+        "panel-context",
+        "panel-details",
+    ];
+    assert_eq!(shown(&mut cx, &PANEL), first);
+    let tops: Vec<f32> = first[..3]
+        .iter()
+        .map(|selector| top(at(&mut cx, (*selector).to_owned()).unwrap()))
+        .collect();
+    assert!(tops[0] < tops[1] && tops[1] < tops[2], "{tops:?}");
+    // How full the context is closes "This run".
+    let this_run = at(&mut cx, "panel-group:this-run".into()).unwrap();
+    let context = at(&mut cx, "panel-context".into()).unwrap();
+    assert_eq!(this_run.bottom(), context.bottom());
+    let bar = buttons(&mut cx);
+    assert!(!bar.iter().any(|label| label == "Details"), "{bar:?}");
+    assert!(!bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
+    assert!(
+        bar.iter().any(|label| label == "New run on this issue"),
+        "{bar:?}"
+    );
+
+    click(&mut cx, "panel-details");
+    assert_eq!(
+        shown(&mut cx, &PANEL),
+        [
+            "panel-back",
+            "panel-group:context",
+            "panel-group:run",
+            "panel-group:limits",
+            "panel-events",
+        ]
+    );
+    assert_eq!(problems(&mut cx, 1440.), Vec::<String>::new());
+
+    click(&mut cx, "panel-back");
+    assert_eq!(shown(&mut cx, &PANEL), first);
+    assert_eq!(problems(&mut cx, 1440.), Vec::<String>::new());
+}
+
+/// A run whose issue no plugin keeps has its panel in one, as before:
+/// where it stands, its repositories, its context and its limits over
+/// the event log's row, with Details and Push in its top bar.
+#[gpui::test]
+fn a_run_with_no_kept_issue_keeps_its_one_panel_and_its_bar(
+    cx: &mut TestAppContext,
+) {
+    let world = one_issue();
+    *BOOK.lock().unwrap() = None;
+    let (ws, mut cx, _) = open_in(world.runs.clone(), ahead(), 1440., cx);
+    go(&ws, Route::Run(id("run-0")), &mut cx);
+    assert_eq!(
+        shown(&mut cx, &PANEL),
+        [
+            "panel-group:standing",
+            "panel-group:repositories",
+            "panel-context",
+            "panel-group:context",
+            "panel-group:limits",
+            "panel-events",
+        ]
+    );
+    let bar = buttons(&mut cx);
+    assert!(bar.iter().any(|label| label == "Details"), "{bar:?}");
+    assert!(bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
+}
+
+/// On a phone the five columns are one row of tabs that scrolls
+/// sideways (`.ptabs`): all on one line, the last past the phone's
+/// side, and no layout law broken.
+#[gpui::test]
+fn a_phones_column_tabs_are_one_row_that_scrolls_sideways(
+    cx: &mut TestAppContext,
+) {
+    let world = one_issue();
+    let (ws, mut cx, _) = open(&world, 390., cx);
+    go(&ws, Route::board(), &mut cx);
+    let tabs: Vec<Bounds<Pixels>> = COLUMNS
+        .iter()
+        .map(|(column, _)| {
+            at(&mut cx, format!("issue-column:{column}"))
+                .unwrap_or_else(|| panic!("the tab of {column}"))
+        })
+        .collect();
+    for pair in tabs.windows(2) {
+        assert_eq!(top(pair[0]), top(pair[1]), "one row: {tabs:?}");
+        assert!(left(pair[1]) >= left(pair[0]) + 1., "in order: {tabs:?}");
+    }
+    let end: f32 = tabs[4].right().into();
+    assert!(end > 390., "five tabs fit a phone: {tabs:?}");
+    assert_eq!(problems(&mut cx, 390.), Vec::<String>::new());
 }

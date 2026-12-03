@@ -133,7 +133,15 @@ pub fn standing(
     rows.push(row(
         "Created by",
         match head.maker {
-            IssueMaker::Person => by.child(ui::avatar(ui::YOU, t)).child("You"),
+            IssueMaker::Person => {
+                let letter = ws.catalog.person_initial();
+                let selector = format!("issue-made-by:{letter}");
+                by.child(
+                    ui::avatar(letter, t)
+                        .debug_selector(move || selector.clone()),
+                )
+                .child("You")
+            }
             IssueMaker::Agent => by
                 .child(ui::maker_mark(ui::Maker::Agent, t))
                 .child("The agent"),
@@ -309,7 +317,7 @@ pub fn move_detail(
                     .max_w(size::MOVE_CARD)
                     .child(super::issues::card(ws, &book, head, t, cx)),
             )
-            .child(move_card(plugin, proposed, Hang::Flush, t, cx)),
+            .child(move_card(plugin, proposed, Hang::Flush, t, cx).mt(sp(2.))),
     )
 }
 

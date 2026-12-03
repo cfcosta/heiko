@@ -89,6 +89,13 @@ longer active, is dropped.
   ticks, and every check, newest first: its square, what followed
   (sent back, the run stopped, stopped here), its turn and the decider's
   probability.
+- **The inbox** (ADR 0075): the goal words its run's one item there,
+  through its row's `waits`. Met, the item's line is `Goal met at check
+  2`. Stopped unmet, it is `The goal is not met, 2 of 2 continuations
+  used` (or `its budget is used`), the card says `The goal is not met`,
+  and its first answer, `Continue, 2 more`, is `keep_going`: as many
+  continuations again as the goal had, ten at most, and Done says `You
+  continued it`. A goal still checked, or paused, words nothing.
 - **Notes:** a goal met or stopped is a note under the mark with its
   checks as squares; a stopped one offers raise the limit and clear
   while the goal still stands stopped. A `/goal` message draws as the

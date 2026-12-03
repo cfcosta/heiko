@@ -57,6 +57,8 @@ t.case("the tick asks, and the composer says the newest", function()
 		prompt = "Find other tests that read the wall clock.",
 	})
 	t.equal(data.nav, { detail = "2" })
+	-- An offer waits on no one: it is no item in the inbox.
+	t.equal(data.inbox, nil)
 	t.equal(r.store.suggestions[1].model, "gpt-6-luna")
 	-- Nothing more to ask: the next tick asks nothing.
 	r:job("suggest")

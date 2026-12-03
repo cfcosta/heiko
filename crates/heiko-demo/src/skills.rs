@@ -1,5 +1,5 @@
-//! The demo's skills (heiko-skills, ADR 0050 gap K): a folder of two to
-//! load, one with a key heiko ignores, and one that is not a skill; and
+//! The demo's skills (heiko-skills, ADR 0050 gap K): a folder of three
+//! to load, one with a key heiko ignores; and
 //! what the Luau plugin draws of it with those heiko ships, as the app's
 //! sidebar, page and composer have it.
 
@@ -33,7 +33,8 @@ pub fn seed(dir: &Path) -> io::Result<()> {
     )?;
     skill(
         "deploy-staging",
-        "---\nname: deploy-staging\n---\n\nDeploy.\n",
+        "---\nname: deploy-staging\ndescription: Deploys the branch to \
+         staging and waits for its health check.\n---\n\nDeploy.\n",
     )
 }
 

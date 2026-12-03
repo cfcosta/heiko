@@ -146,6 +146,7 @@ impl Workspace {
             inspector_shown: _,
             // How this window is laid out and filtered.
             details_open: _,
+            panel_details: _,
             pictures: _,
             pane_open: _,
             pane_seen: _,
@@ -182,6 +183,10 @@ impl Workspace {
             all_runs: _,
             folded: _,
             project_menu: _,
+            composer_unseen: _,
+            inbox_at: _,
+            inbox_frame: _,
+            answers: _,
             setup_goal: _,
             setup_finished: _,
             setup_motion: _,

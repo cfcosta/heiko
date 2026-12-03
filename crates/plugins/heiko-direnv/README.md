@@ -13,7 +13,7 @@ whitelists the repositories the person allowed.
 
 | Item                 | What it is                                                                                                 |
 | -------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `DirenvUi`           | The plugin's `UiPlugin`: the question, loading and failure cards, menu toggle, settings pane               |
+| `DirenvUi`           | The `UiPlugin`: the question (composer and inbox), loading and failure cards, menu toggle, settings pane   |
 | `Record`             | What the plugin publishes about a run's workspace: `Asked`, `Loading`, `Loaded`, `Failed`, `Denied`, `Off` |
 | `Settings`           | The person's answer per repository (`repos`)                                                               |
 | `ProjectData`        | A project's repositories that have an `.envrc`, and whether direnv is on `PATH`                            |

@@ -1163,7 +1163,7 @@ impl HostPhoneParity {
                     ws.apply(
                         HostUpdate::Repo {
                             project,
-                            repo,
+                            repo: Box::new(repo),
                             main: None,
                         },
                         cx,
@@ -1283,7 +1283,7 @@ impl HostPhoneParity {
                     ws.apply(
                         HostUpdate::Repo {
                             project,
-                            repo,
+                            repo: Box::new(repo),
                             main: Some(Box::new(main)),
                         },
                         cx,
@@ -1326,7 +1326,7 @@ impl HostPhoneParity {
     fn phone_navigate_and_draw(&mut self, tc: TestCase) {
         let idx = tc.draw(gs::integers::<usize>().max_value(PHONES - 1));
         let target = match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => Route::Home,
+            0 => Route::inbox(),
             1 => Route::Run(main_id()),
             _ if self.fork_alive => Route::Run(fork_id()),
             _ => Route::Run(main_id()),

@@ -144,7 +144,7 @@ impl Harness {
                     el.kind, el.id
                 ));
             }
-            if x < -1. || x + w > width + 1. {
+            if probe::runs_out(el, &elements, width) {
                 problems.push(format!(
                     "{}({:?}) overflows: x={x:.1}..{:.1} outside 0..{width:.1}",
                     el.kind,
@@ -1178,6 +1178,36 @@ fn a_square_before_room_alone_is_no_zero_size_control() {
     );
     harness.assert_layout_clean(360.);
     assert!(harness.probed().iter().any(|el| el.kind == "square"));
+}
+
+/// A small section is a line of the feed, and the line is its control
+/// (ADR 0075): no word says "open" or "fold" on it, closed or open.
+#[test]
+fn a_small_section_says_neither_open_nor_fold() {
+    let mut harness = Harness::new(720.);
+    for open in [false, true] {
+        harness.show(
+            Node::Section {
+                id: "s".to_owned(),
+                title: "Recalled 3 notes".to_owned(),
+                open,
+                small: true,
+                lead: Vec::new(),
+                children: vec![Node::Text {
+                    text: "a note".to_owned(),
+                }],
+            },
+            720.,
+        );
+        harness.assert_layout_clean(720.);
+        let words: Vec<String> = harness
+            .probed()
+            .into_iter()
+            .filter(|el| el.text == "open" || el.text == "fold")
+            .map(|el| format!("{}({:?})", el.kind, el.text))
+            .collect();
+        assert!(words.is_empty(), "open={open}: {words:?}");
+    }
 }
 
 /// Pinned: what leads a small section shares its one line: a word

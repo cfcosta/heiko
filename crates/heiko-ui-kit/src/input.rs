@@ -293,6 +293,10 @@ impl TextInput {
             if !self.keep_on_submit {
                 self.clear(cx);
             }
+        } else {
+            // Nothing to send: Enter is the screen's, as in the inbox,
+            // where it opens the selected item.
+            cx.propagate();
         }
     }
 

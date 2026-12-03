@@ -3,5 +3,6 @@
 //! costs (docs/reference/testing.md, "One binary per crate").
 
 mod alert;
+mod inbox;
 mod shown;
 mod types;

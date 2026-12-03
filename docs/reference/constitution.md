@@ -75,8 +75,17 @@ run, so history shows it again:
 
 ## In heiko-ui
 
-- The repository's page (`pages.rules`, its row in the repository's
-  tree in the sidebar, with how many rules and what waits for review):
+- **The inbox** (ADR 0075): a final answer a rule holds for the
+  person, one the rules flagged or could send back no more, is an item
+  of its run in the project's inbox (`project_data.inbox`): the rule's
+  id and words on a card, then the answer's words, under `This final
+  answer is held`. Send it back (`send_back`) tells the run each rule
+  its answer breaks, so it answers again (`uses.chats`); Let it through
+  (`fine`) takes it off the queue. All that waits of one run's answers
+  is one item, under the id of the oldest. A flagged call already ran:
+  it stays on the page's Review tab and is no item.
+- The project's page (`pages.rules`, its row in the sidebar's Project
+  section, which carries no count and no mark):
   - **Rules:** each rule under its id in a square, with its places,
     its flag and block marks, what it last caught and what it did over
     the repository's runs, from the runs' counts in the store; edit and
@@ -95,7 +104,8 @@ run, so history shows it again:
     as ticks against its thresholds; looks fine takes one off the queue,
     adjust rule opens the rule in the editor, and open in run opens its
     run (`heiko.open_run`). Next to it, what the rules handled on their
-    own, each with a stamp of what was done.
+    own and what the person sent back or let through, each with a stamp
+    of what was done.
   - **Settings:** what happens when the decider cannot answer (`on_error`: let
     through or refuse), and how many times one run's answer may be sent
     back (`max_holds`, 0 to 10, as numbered squares).

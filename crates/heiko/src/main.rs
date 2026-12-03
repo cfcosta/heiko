@@ -746,7 +746,7 @@ fn stress(
     }
     cx.spawn(async move |this, cx| {
         let places = [
-            ("home", Route::Home),
+            ("inbox", Route::inbox()),
             ("run", Route::Run(demo::run_id())),
             ("long run", Route::Run(long)),
             ("run beside", Route::Run(beside)),

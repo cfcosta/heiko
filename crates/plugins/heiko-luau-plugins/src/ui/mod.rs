@@ -67,7 +67,7 @@ use chrome::setup_step;
 use chrome::{
     composer_hint,
     issue_book,
-    home_lists,
+    inbox_items,
     models_section,
     nav_entries,
     project_menu,
@@ -603,9 +603,10 @@ impl UiPlugin for LuauPluginsUi {
                     }
                 },
             )
-            // On Home, what each plugin lists of the project open.
-            .contribute_many(points::HOME, |at: &AtProject, view| {
-                home_lists(view.data, view.project(at.project.as_str()))
+            // What each plugin puts in the project's inbox (ADR 0075).
+            .contribute_many(points::INBOX, |at: &AtProject, view| {
+                let project = at.project.as_str();
+                inbox_items(view.data, view.project(project), project)
                     .collect()
             })
             // The new run's composer: the first plugin's suggestion for the

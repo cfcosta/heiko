@@ -897,6 +897,9 @@ pub mod size {
     pub const DESCRIPTION: Rems = of(656.);
     /// The inbox's list, at its narrowest and widest.
     pub const LIST: Rems = of(340.);
+    /// The least room what the inbox's open item shows takes beside
+    /// the list: with less, it goes under the list.
+    pub const INBOX_DETAIL: Rems = of(480.);
     pub const LIST_MAX: Rems = of(380.);
     /// The properties panel, at its narrowest and widest.
     pub const PROPS: Rems = of(280.);

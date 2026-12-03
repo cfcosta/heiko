@@ -210,9 +210,21 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
                 files: vec!["README.md".into()]
             }
         );
-        // The project counts the one chat that needs the person.
+        // The project's inbox has the one chat that needs the person.
         let project = ws.catalog().project_of_repo("hello").unwrap();
-        assert_eq!(ws.need_you(&project.id), 1);
+        let chats: Vec<String> = ws
+            .waiting_in(&project.id)
+            .into_iter()
+            // The chat that landed proposed its issue's move: that
+            // is the issue's to answer.
+            .filter(|item| {
+                item.run.as_ref().is_some_and(|(_, rank)| {
+                    *rank != heiko_ui_remote::inbox::Rank::Move
+                })
+            })
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(chats.len(), 1, "{chats:?}");
     });
     // Forecasting changed nothing: main has the second chat's line.
     let trunk = checkout.blocking().trunk().unwrap();

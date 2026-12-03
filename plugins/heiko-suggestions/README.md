@@ -17,6 +17,10 @@ of a project lists them, with Put in composer, Start and Dismiss, and
 asks for a new set from the last run on Suggest again. What the requests
 cost is booked to the plugin.
 
+A suggestion is an offer, not something that waits on the person, so
+the plugin puts no item in the project's inbox (ADR 0075): the row in
+the sidebar carries the count of pending ones, and nothing else.
+
 `src/plugin.luau` has the hooks, the tick, the page and its actions;
 `src/suggest.luau` cuts the conversation down, writes the request with
 its rules, and keeps the list.

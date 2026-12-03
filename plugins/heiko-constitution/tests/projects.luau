@@ -100,14 +100,17 @@ local function own_only(w, project)
 	local r = run_in(w, project, 1)
 	only(r:page("rules", {}), project, "the page of " .. project)
 	local data = r:project_data()
-	t.equal(data.nav.detail, heiko.count.plural(#w.rules[project], "rule"))
+	t.equal(data.rules, #w.rules[project])
+	-- Its row in the sidebar says nothing: what waits is in the inbox.
+	t.equal(data.nav, nil)
 	local waiting = 0
 	for key in pairs(kept) do
 		if string.sub(key, 1, 7) == "review/" then
 			waiting += 1
 		end
 	end
-	t.equal(data.nav.badge, waiting > 0 and tostring(waiting) or nil, "what waits in " .. project)
+	t.equal(data.waiting, waiting, "what waits in " .. project)
+	only(data.inbox, project, "the inbox of " .. project)
 end
 
 local function a_run(draw)
@@ -246,7 +249,7 @@ t.case("a rule written in one project checks no run of another", function()
 		t.equal(r:start({ input = "x" }), nil)
 		t.equal(r:before_tool({ id = "c1", name = "exec_command", args = { cmd = "rm" } }), nil)
 		t.equal(#w.asked, 0)
-		t.equal(r:project_data().nav.detail, "0 rules")
+		t.equal(r:project_data().rules, 0)
 		t.equal(w.stores[other].constitution, nil)
 	end
 end)
@@ -256,7 +259,7 @@ t.case("a project's rules are the same from each of its repositories", function(
 	local text = write_rule(w, "beta", 2)
 	for home = 1, 3 do
 		local r = run_in(w, "beta", home)
-		t.equal(r:project_data().nav.detail, "1 rule")
+		t.equal(r:project_data().rules, 1)
 		t.equal(tagged(json.encode(r:page("rules", {}))).beta, true, text)
 		check_run(w, "beta", home, "r1", 0.1)
 	end
@@ -267,9 +270,9 @@ t.case("what one project's rules flag waits in that project only", function()
 	write_rule(w, "alpha", 1)
 	write_rule(w, "alpha-2", 1)
 	check_run(w, "alpha-2", 2, "r1", 0.6)
-	t.equal(run_in(w, "alpha-2", 1):project_data().nav.badge, "1")
-	t.equal(run_in(w, "alpha", 1):project_data().nav.badge, nil)
-	t.equal(run_in(w, "beta", 1):project_data().nav.badge, nil)
+	t.equal(run_in(w, "alpha-2", 1):project_data().waiting, 1)
+	t.equal(run_in(w, "alpha", 1):project_data().waiting, 0)
+	t.equal(run_in(w, "beta", 1):project_data().waiting, 0)
 	only(run_in(w, "alpha", 1):page("rules", {}), "alpha", "the page of alpha")
 	-- A run of the same name in another project keeps its own counts.
 	check_run(w, "alpha", 1, "r1", 0.1)

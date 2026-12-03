@@ -1,7 +1,10 @@
 //! Landing a fork or a sub-agent's work on its parent, or dropping it.
 
 use super::*;
-use crate::queue::{MainConflicts, Waiting};
+use crate::{
+    inbox::{Answer, Rank},
+    queue::{MainConflicts, Waiting},
+};
 
 impl Workspace {
     /// Asks what landing `run` on its parent would do (ADR 0014).
@@ -50,6 +53,7 @@ impl Workspace {
 
     /// Lands `run` on its parent.
     pub fn land(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        self.answering_run(run, |_| Some(Answer::Landed), cx);
         self.landings.insert(run.clone(), LandingState::Landing);
         cx.emit(WorkspaceEvent::Land { run: run.clone() });
         cx.notify();
@@ -67,6 +71,7 @@ impl Workspace {
         let landing = match landing {
             Ok(landing) => landing,
             Err(error) => {
+                self.forget_answer_of(run);
                 // One that works in several repositories keeps what it
                 // has in the others: its card says which one failed.
                 let home = self
@@ -142,7 +147,8 @@ impl Workspace {
             self.closed.insert(run.clone());
             self.emit_close_run(run.clone(), cx);
         }
-        if asked {
+        // Asked for from the inbox, the inbox stays.
+        if asked && !matches!(self.route, Route::Inbox { .. }) {
             self.navigate(Route::Run(parent), cx);
         }
     }
@@ -175,6 +181,7 @@ impl Workspace {
         error: String,
     ) {
         self.repo_landings.remove(&(run.clone(), repo.clone()));
+        self.forget_answer_of(run);
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
             view.settle_landings();
             view.landing_in(repo).failed = Some(error);
@@ -198,6 +205,7 @@ impl Workspace {
             .and_then(|landing| landing.forecast.as_ref())
             .map(|forecast| forecast.conflicts.clone())
             .unwrap_or_default();
+        self.answering_run(run, |_| Some(Answer::Landed), cx);
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
             view.landing_in(repo).failed = None;
         }
@@ -343,9 +351,28 @@ impl Workspace {
         allow: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.run(run).is_none_or(|view| view.repo_ask.is_none()) {
+        let Some(ask) = self.run(run).and_then(|view| view.repo_ask.clone())
+        else {
             return;
-        }
+        };
+        let said = if allow {
+            format!("You allowed {}", ask.repo)
+        } else {
+            let home = self
+                .run(run)
+                .and_then(|view| view.repos.first())
+                .and_then(|home| self.catalog.repo_by_id(home))
+                .map(|home| home.name.clone());
+            match home {
+                Some(home) => format!("You kept it to {home}"),
+                None => format!("You refused {}", ask.repo),
+            }
+        };
+        self.answering_run(
+            run,
+            |rank| (rank == Rank::Ask).then_some(Answer::Said(said)),
+            cx,
+        );
         self.follow = true;
         cx.emit(WorkspaceEvent::AnswerRepositoryAsk {
             run: run.clone(),
@@ -484,6 +511,11 @@ impl Workspace {
 
     /// Drops `run`: its own changes are abandoned, and it closes.
     pub fn drop_child(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        self.answering_run(
+            run,
+            |_| Some(Answer::Said("You dropped it".into())),
+            cx,
+        );
         self.landings.insert(run.clone(), LandingState::Dropping);
         cx.emit(WorkspaceEvent::DropChild { run: run.clone() });
         cx.notify();
@@ -530,9 +562,11 @@ impl Workspace {
             self.closed.insert(run.clone());
             self.emit_close_run(run.clone(), cx);
         }
-        if let Some(parent) =
-            parent.filter(|_| asked || self.route == Route::Run(run.clone()))
-        {
+        // Asked for from the inbox, the inbox stays.
+        let from_inbox = matches!(self.route, Route::Inbox { .. });
+        if let Some(parent) = parent.filter(|_| {
+            (asked && !from_inbox) || self.route == Route::Run(run.clone())
+        }) {
             self.navigate(Route::Run(parent), cx);
         }
     }
@@ -540,6 +574,11 @@ impl Workspace {
     /// Goes on with `run`, which heiko closing cut off: the host shows
     /// heiko's message saying so, and resumes it in its workspace.
     pub fn resume_cut_off(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        self.answering_run(
+            run,
+            |_| Some(Answer::Said("You continued it".into())),
+            cx,
+        );
         self.follow = true;
         cx.emit(WorkspaceEvent::ResumeCutOff { run: run.clone() });
         cx.notify();
@@ -579,12 +618,26 @@ impl Workspace {
 
     /// Takes `run` out of its main chat's landing queue.
     pub fn unqueue(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        self.answering_run(
+            run,
+            |rank| {
+                (rank == Rank::Ask).then(|| {
+                    Answer::Said("You took it out of the queue".into())
+                })
+            },
+            cx,
+        );
         cx.emit(WorkspaceEvent::Unqueue { run: run.clone() });
         cx.notify();
     }
 
     /// Starts heiko's resolving turn on `main` again.
     pub fn resolve_again(&mut self, main: &RunId, cx: &mut Context<Self>) {
+        self.answering_run(
+            main,
+            |_| Some(Answer::Said("You asked heiko to resolve it".into())),
+            cx,
+        );
         self.follow = true;
         cx.emit(WorkspaceEvent::ResolveAgain { main: main.clone() });
         cx.notify();
@@ -593,6 +646,11 @@ impl Workspace {
     /// The person will resolve `main`'s conflicts themselves: the card
     /// goes; main stays marked until it is clean.
     pub fn dismiss_conflicts(&mut self, main: &RunId, cx: &mut Context<Self>) {
+        self.answering_run(
+            main,
+            |_| Some(Answer::Said("You will resolve it yourself".into())),
+            cx,
+        );
         if let Some(conflicts) = self
             .runs
             .iter_mut()
@@ -602,6 +660,7 @@ impl Workspace {
             conflicts.dismissed = true;
         }
         cx.emit(WorkspaceEvent::DismissConflicts { main: main.clone() });
+        self.settle_inbox(cx);
         cx.notify();
     }
 

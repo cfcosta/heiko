@@ -576,7 +576,7 @@ impl Workspace {
                 // From a page with no composer, to a new run's.
                 if !matches!(
                     self.route,
-                    Route::Run(_) | Route::Home | Route::NewRun
+                    Route::Run(_) | Route::NewRun
                 ) {
                     self.navigate(Route::NewRun, cx);
                 }
@@ -991,6 +991,32 @@ impl Workspace {
     /// at `origin`: the plugin reads its values again, and what it asks
     /// is carried out after.
     pub fn plugin_action(
+        &mut self,
+        plugin: &str,
+        action: &str,
+        args: &Value,
+        origin: &Origin,
+        cx: &mut Context<Self>,
+    ) {
+        // A plugin's action on a run it holds for an answer is the
+        // answer: Done says so once the run asks no more.
+        if let Some(run) = &origin.run {
+            self.answering_run(
+                run,
+                |rank| {
+                    (rank == crate::inbox::Rank::Ask).then(|| {
+                        crate::inbox::Answer::Said("You answered it".into())
+                    })
+                },
+                cx,
+            );
+        }
+        self.act_as(plugin, action, args, origin, cx);
+        self.settle_inbox(cx);
+    }
+
+    /// [`Self::plugin_action`], said to be no answer to anything.
+    pub(crate) fn act_as(
         &mut self,
         plugin: &str,
         action: &str,

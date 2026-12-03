@@ -1,8 +1,17 @@
 //! The run's side panel (`.props`): groups of properties, one under the
-//! other. From the top: where the run stands, its repositories, how
-//! full its context is, its limits, its plan, its forks and sub-agents,
-//! what plugins add, and its plugins. The event log opens from a row
-//! pinned under it. The phone shows the same groups in a bottom sheet.
+//! other.
+//!
+//! A run of an issue a plugin keeps shows what the `issue` board of ADR
+//! 0075 does and no more: the issue, the run's repositories, and "This
+//! run" with its turn, model, mode and how full its context is. The
+//! rest is the panel's second view, behind the Details row pinned under
+//! it: what fills the context, the run's agent and start, its limits,
+//! its plan, its forks and sub-agents, what plugins add, its plugins,
+//! and the event log.
+//!
+//! Any other run shows it all in one: where the run stands, its
+//! repositories, its context, then those groups, over the event log's
+//! row. The phone shows the same in a bottom sheet.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 
@@ -60,21 +69,65 @@ pub fn groups(
     let issue = book.as_ref().and_then(|(_, book)| {
         Some((book, book.issue(run.issue.as_deref()?)?))
     });
-    let mut groups = match issue {
-        Some((book, head)) => vec![
-            super::screens::issue::standing(ws, book, head, t, cx),
-            repositories(ws, run, t, cx),
-            this_run(ws, run, t, cx),
+    match issue {
+        // What the board shows of an issue, and no more.
+        Some((book, head)) if !ws.panel_details() => vec![
+            group(
+                "issue",
+                super::screens::issue::standing(ws, book, head, t, cx),
+            ),
+            group("repositories", repositories(ws, run, false, t, cx)),
+            group("this-run", this_run(ws, run, t)),
         ],
-        None => vec![
-            standing(ws, run, t),
-            repositories(ws, run, t, cx),
-            context(ws, run, t, cx),
-        ],
-    };
-    groups.extend(limits(run, t));
-    groups.extend(plan(ws, run, t, cx));
-    groups.extend(forks(ws, run, t, cx));
+        Some(_) => details(ws, run, t, cx),
+        None => {
+            let mut groups = vec![
+                group("standing", standing(ws, run, t)),
+                group("repositories", repositories(ws, run, true, t, cx)),
+                group("context", context(ws, run, t, cx)),
+            ];
+            groups.extend(rest(ws, run, t, cx));
+            groups
+        }
+    }
+}
+
+/// What is pinned under the panel: on an issue's page the row that
+/// opens the rest of the run, and in that second view, as for any
+/// other run, the event log's row.
+pub fn foot(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    if ws.book_of_run(run).is_some() && !ws.panel_details() {
+        details_row(t, cx)
+    } else {
+        events(ws, run, t, cx)
+    }
+}
+
+/// A group of the panel, which tests find by `name`.
+fn group(name: &'static str, group: AnyElement) -> AnyElement {
+    div()
+        .debug_selector(move || format!("panel-group:{name}"))
+        .child(group)
+        .into_any_element()
+}
+
+/// The groups every run has after its first ones: its limits, its
+/// plan, its forks and sub-agents, what plugins add, and its plugins.
+fn rest(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
+    let mut groups = Vec::new();
+    groups.extend(limits(run, t).map(|limits| group("limits", limits)));
+    groups.extend(plan(ws, run, t, cx).map(|plan| group("plan", plan)));
+    groups.extend(forks(ws, run, t, cx).map(|forks| group("forks", forks)));
     // What plugins add to the panel, a group each.
     groups.extend(
         ws.drawn(
@@ -83,10 +136,96 @@ pub fn groups(
             cx,
         )
         .into_iter()
-        .map(|drawn| prop_group(None, vec![drawn], t).into_any_element()),
+        .map(|drawn| {
+            group("plugin", prop_group(None, vec![drawn], t).into_any_element())
+        }),
     );
-    groups.extend(plugins_section(ws, run, t, cx));
+    groups.extend(
+        plugins_section(ws, run, t, cx)
+            .map(|plugins| group("plugins", plugins)),
+    );
     groups
+}
+
+/// The second view of an issue's panel: the way back, then what the
+/// first view leaves out of the open run.
+fn details(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
+    let back = div()
+        .id("panel-back")
+        .debug_selector(|| "panel-back".to_owned())
+        .flex()
+        .items_center()
+        .gap(sp(1.5))
+        .min_h(size::PROP_ROW)
+        .font_weight(weight::EMPHASIS)
+        .text_color(t.text)
+        .cursor_pointer()
+        .child(super::icon(
+            crate::assets::Icon::Back,
+            crate::theme::IconSize::BASE,
+            t.text_soft,
+        ))
+        .child("Details")
+        .on_click(cx.listener(|ws, _, _, cx| ws.toggle_panel_details(cx)))
+        .into_any_element();
+    let mut groups = vec![back];
+    let parts = context_parts(ws, run, t, cx);
+    if !parts.is_empty() {
+        groups.push(group(
+            "context",
+            prop_group(Some("Context".into()), parts, t).into_any_element(),
+        ));
+    }
+    let more = more_rows(run, t);
+    if !more.is_empty() {
+        groups.push(group(
+            "run",
+            prop_group(Some("Run".into()), more, t).into_any_element(),
+        ));
+    }
+    groups.extend(rest(ws, run, t, cx));
+    groups
+}
+
+/// The row pinned under an issue's panel that opens its second view.
+fn details_row(t: &Theme, cx: &mut Context<Workspace>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(t.border)
+        .child(
+            div()
+                .id("panel-details")
+                .debug_selector(|| "panel-details".to_owned())
+                .flex()
+                .items_center()
+                .gap(sp(3.))
+                .min_h(size::TOP_BAR)
+                .px(sp(4.5))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(|ws, _, _, cx| ws.toggle_panel_details(cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .typeset(Type::LABEL)
+                        .text_color(t.dim)
+                        .child("Details"),
+                )
+                .child(super::icon(
+                    crate::assets::Icon::Chevron,
+                    crate::theme::IconSize::BASE,
+                    t.dim,
+                )),
+        )
 }
 
 fn row(
@@ -160,28 +299,25 @@ fn more_rows(run: &RunView, t: &Theme) -> Vec<AnyElement> {
     rows
 }
 
-/// The open run of an issue ("This run"): its turn, model and mode,
-/// how full its context is and what fills it, then the rest of where
-/// it stands. Its state is the icon on its tab.
-fn this_run(
-    ws: &Workspace,
-    run: &RunView,
-    t: &Theme,
-    cx: &mut Context<Workspace>,
-) -> AnyElement {
+/// The open run of an issue ("This run"), as the `issue` board draws
+/// it: its turn, model and mode, then how full its context is. Its
+/// state is the icon on its tab.
+fn this_run(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
     let mut rows = turn_rows(ws, run, t);
-    rows.extend(context_rows(ws, run, t, cx));
-    rows.extend(more_rows(run, t));
+    rows.push(context_meter(ws, run, true, t));
     prop_group(Some("This run".into()), rows, t).into_any_element()
 }
 
 /// The repositories the run works in, its home first, each with what
 /// the run changed in it once that is worked out, and opening the
-/// project's Repositories screen. A main chat's also says its branch
-/// and what the forge lacks.
+/// project's Repositories screen. With `forge`, a main chat's also
+/// says its branch and what the forge lacks; an issue's page leaves
+/// those to the Repositories screen, which says both of each
+/// repository.
 fn repositories(
     ws: &Workspace,
     run: &RunView,
+    forge: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
@@ -224,7 +360,7 @@ fn repositories(
                 .into_any_element()
         })
         .collect();
-    if ws.is_main(&run.id) {
+    if forge && ws.is_main(&run.id) {
         let branch = ws
             .repo_named(&name)
             .trunk
@@ -258,28 +394,33 @@ fn context_rows(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let trigger = ws.context_trigger(run);
+    let mut rows = vec![context_meter(ws, run, false, t)];
+    rows.extend(context_parts(ws, run, t, cx));
+    rows
+}
+
+/// How full the context window is: the count over its bars, with the
+/// mark where a plugin steps in. A run whose window is not known says
+/// the count alone. The `last` thing of its group has no room under
+/// it.
+fn context_meter(
+    ws: &Workspace,
+    run: &RunView,
+    last: bool,
+    t: &Theme,
+) -> AnyElement {
     let context = &run.context;
-    let extras = ws.drawn(
-        heiko_ui_plugin::points::CONTEXT,
-        &heiko_ui_plugin::points::AtRun { run: run.info() },
-        cx,
-    );
     let count = |text: String| {
         div().typeset(Type::CONTROL).text_color(t.text).child(text)
     };
     let Some(window) = context.window.filter(|window| *window > 0) else {
-        let mut rows = vec![
-            count(format!("{} tokens", tokens(context.used)))
-                .into_any_element(),
-        ];
-        rows.extend(extras);
-        return rows;
+        return count(format!("{} tokens", tokens(context.used)))
+            .into_any_element();
     };
     let (used, total) = (context.used as usize, window as usize);
-    let share = context.used as f32 / window as f32;
     // The bar a plugin steps in at.
-    let marks: Vec<usize> = trigger
+    let marks: Vec<usize> = ws
+        .context_trigger(run)
         .map(|trigger| {
             let cells = bar_count(total);
             ((trigger.clamp(0., 1.) * cells as f32) as usize)
@@ -287,6 +428,47 @@ fn context_rows(
         })
         .into_iter()
         .collect();
+    div()
+        .debug_selector(|| "panel-context".to_owned())
+        .flex()
+        .flex_col()
+        .gap(sp(2.))
+        .mt(sp(2.))
+        .when(!last, |meter| meter.mb(sp(2.)))
+        .child(count(format!(
+            "{} of {} tokens",
+            tokens(context.used),
+            tokens(window)
+        )))
+        .child(bars(
+            bars_lit(used, total),
+            bar_count(total),
+            BarsLook::Calm,
+            &marks,
+            t,
+        ))
+        .into_any_element()
+}
+
+/// What fills the context window, what rewrites dropped, then what
+/// plugins add. A run whose window is not known has only the last.
+fn context_parts(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
+    let trigger = ws.context_trigger(run);
+    let context = &run.context;
+    let extras = ws.drawn(
+        heiko_ui_plugin::points::CONTEXT,
+        &heiko_ui_plugin::points::AtRun { run: run.info() },
+        cx,
+    );
+    let Some(window) = context.window.filter(|window| *window > 0) else {
+        return extras;
+    };
+    let share = context.used as f32 / window as f32;
     let parts = run.context_parts().unwrap_or_default();
     let (mut results, mut calls) = (0, 0);
     for item in &run.items {
@@ -299,25 +481,6 @@ fn context_rows(
         }
     }
     let mut rows = vec![
-        div()
-            .flex()
-            .flex_col()
-            .gap(sp(2.))
-            .mt(sp(2.))
-            .mb(sp(2.))
-            .child(count(format!(
-                "{} of {} tokens",
-                tokens(context.used),
-                tokens(window)
-            )))
-            .child(bars(
-                bars_lit(used, total),
-                bar_count(total),
-                BarsLook::Calm,
-                &marks,
-                t,
-            ))
-            .into_any_element(),
         row("Fixed", num(tokens(parts.fixed), t), t),
         row("Chat", num(tokens(parts.conversation), t), t),
         row("Results", num(tokens(parts.results), t), t),
@@ -673,6 +836,7 @@ pub fn events(
         .child(
             div()
                 .id("toggle-events")
+                .debug_selector(|| "panel-events".to_owned())
                 .flex()
                 .items_center()
                 .gap(sp(3.))

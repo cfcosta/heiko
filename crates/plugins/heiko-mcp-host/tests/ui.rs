@@ -1325,6 +1325,7 @@ fn servers() -> Servers {
             transport: "./scripts/db-mcp".into(),
             entry: json!({ "command": "./scripts/db-mcp" }),
             hash: "abc".into(),
+            later: false,
         }],
         errors: vec![
             "repository file: server `x`: `command` must be a string".into(),
@@ -1465,8 +1466,8 @@ fn draw_page(
 }
 
 /// The page draws a project's servers on a computer and a phone, the
-/// user's alone without one; the sidebar counts the servers and what
-/// waits; the run's line sums them up.
+/// user's alone without one; the sidebar leads to the page; the run's
+/// line sums them up.
 #[test]
 fn the_page_and_the_sidebar_draw_the_servers() {
     let repos = BTreeMap::from([("r".to_owned(), servers())]);
@@ -1520,9 +1521,10 @@ fn the_page_and_the_sidebar_draw_the_servers() {
         ui::sidebar(&AtProject::new("r"), view)
     })
     .unwrap();
+    // The row is the way to the page and no more: what waits is in the
+    // project's inbox.
     assert_eq!(entry.label, "MCP servers");
-    assert_eq!(entry.detail.as_deref(), Some("2"));
-    assert_eq!(entry.badge.as_ref().map(|(n, _)| n.as_str()), Some("1"));
+    assert_eq!(entry.detail, None);
     assert_eq!(entry.to.params["project"], "r");
     let run = info("r");
     let status =
@@ -1991,4 +1993,421 @@ fn a_tool_called_outside_a_run_answers_its_structured_value() {
         .runtime
         .block_on(fail.call_outside(serde_json::json!({}), &cancel));
     assert!(failed.is_err(), "{failed:?}");
+}
+
+// The inbox.
+
+/// The servers a project's file may name, and the entries each may
+/// have: a change of entry is another thing to approve.
+const ASKING: [&str; 3] = ["db", "git", "a-b"];
+const ENTRIES: u8 = 3;
+
+/// What happens to a project's servers that ask to start.
+#[derive(Debug, Clone)]
+enum Waits {
+    /// The file names the server, with this entry; or names it no more.
+    Write {
+        project: usize,
+        server: usize,
+        entry: Option<u8>,
+    },
+    /// The person takes the item's first answer, or its second.
+    Answer {
+        project: usize,
+        server: usize,
+        approve: bool,
+    },
+}
+
+hegel::pretty_print_as_debug!(Waits);
+
+#[hegel::composite]
+fn waits(tc: &TestCase) -> Waits {
+    let project = tc.draw(gs::integers().max_value(PROJECTS.len() - 1));
+    let server = tc.draw(gs::integers().max_value(ASKING.len() - 1));
+    if tc.draw(gs::booleans()) {
+        Waits::Write {
+            project,
+            server,
+            entry: tc.draw(gs::optional(
+                gs::integers::<u8>().max_value(ENTRIES - 1),
+            )),
+        }
+    } else {
+        Waits::Answer {
+            project,
+            server,
+            approve: tc.draw(gs::booleans()),
+        }
+    }
+}
+
+/// The file of a project whose servers have the entries `entries`.
+fn asking_file(entries: &BTreeMap<usize, u8>) -> McpConfig {
+    McpConfig {
+        servers: entries
+            .iter()
+            .map(|(server, entry)| {
+                ServerConfig::new(
+                    ASKING[*server],
+                    Transport::Stdio(StdioConfig {
+                        command: "./scripts/mcp".into(),
+                        args: vec![format!("--entry={entry}")],
+                        env: Vec::new(),
+                        cwd: None,
+                    }),
+                )
+            })
+            .collect(),
+    }
+}
+
+/// What the host reads of `project`, and its page's data of what waits
+/// there, as the host makes it.
+fn asking(
+    settings: &Settings,
+    project: &str,
+    file: &McpConfig,
+) -> (Sources, Servers) {
+    let sources = Sources::merge(None, settings, Some(project), &[Some(file)]);
+    let servers = Servers {
+        pending: sources
+            .pending
+            .iter()
+            .map(|pending| PendingRow {
+                name: pending.server.name.clone(),
+                repo: project.to_owned(),
+                transport: "./scripts/mcp".into(),
+                entry: pending.server.to_entry().unwrap_or(Value::Null),
+                hash: pending.hash.clone(),
+                later: pending.later,
+            })
+            .collect(),
+        ..Servers::default()
+    };
+    (sources, servers)
+}
+
+/// An item as the phone reads it: its wire form, read back.
+fn crossed(item: &heiko_ui_plugin::points::InboxItem) {
+    use heiko_ui_plugin::wire::Wired as _;
+    let wire = item.to_wire().expect("an inbox item crosses");
+    let json = serde_json::to_string(&wire).unwrap();
+    let back = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        heiko_ui_plugin::points::InboxItem::from_wire(back).as_ref(),
+        Some(item)
+    );
+}
+
+/// Whatever the files say and the person answers, in whatever order, a
+/// project's inbox holds one item for each of its servers that asks
+/// and was not answered, and none for another: approved or left for
+/// later it is gone, alone; a changed entry asks again under another
+/// id; an item keeps its id while it waits; no project holds another's;
+/// each answer is the page's own act in the item's project; and every
+/// item crosses to a phone as it is.
+#[hegel::test(test_cases = 300)]
+fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
+    let steps: Vec<Waits> = tc.draw(gs::vecs(waits()).max_size(24));
+    let none = BTreeSet::new();
+    let mut settings = Settings::default();
+    // By project: each server's entry, and the (server, entry) pairs
+    // approved and left for later.
+    let mut files = [BTreeMap::new(), BTreeMap::new()];
+    let mut approved = [BTreeSet::new(), BTreeSet::new()];
+    let mut later = [BTreeSet::new(), BTreeSet::new()];
+    // The id each waiting (project, server, entry) had when first seen.
+    let mut ids: BTreeMap<(usize, usize, u8), String> = BTreeMap::new();
+    let items_of = |settings: &Settings, files: &[BTreeMap<usize, u8>; 2]| {
+        [0, 1].map(|at| {
+            let (_, servers) =
+                asking(settings, PROJECTS[at], &asking_file(&files[at]));
+            ui::inbox_items(PROJECTS[at], &servers)
+        })
+    };
+    for step in steps {
+        let before = items_of(&settings, &files);
+        match step {
+            Waits::Write {
+                project,
+                server,
+                entry,
+            } => match entry {
+                Some(entry) => {
+                    files[project].insert(server, entry);
+                }
+                None => {
+                    files[project].remove(&server);
+                }
+            },
+            Waits::Answer {
+                project,
+                server,
+                approve,
+            } => {
+                let line = format!("{} asks to start", ASKING[server]);
+                let item =
+                    before[project].iter().find(|item| item.line == line);
+                let waits = files[project].get(&server).is_some_and(|entry| {
+                    !approved[project].contains(&(server, *entry))
+                        && !later[project].contains(&(server, *entry))
+                });
+                assert_eq!(item.is_some(), waits, "{line}");
+                let Some(item) = item else {
+                    continue;
+                };
+                let answer = &item.actions[usize::from(!approve)];
+                assert_eq!(answer.action, page::ACT);
+                assert_eq!(answer.primary, approve);
+                let act: Act = serde_json::from_value(answer.args.clone())
+                    .expect("an answer is one of the page's acts");
+                let (sources, _) = asking(
+                    &settings,
+                    PROJECTS[project],
+                    &asking_file(&files[project]),
+                );
+                settings = heiko_mcp_host::apply(
+                    &settings,
+                    &none,
+                    &sources.pending,
+                    &act,
+                )
+                .expect("the answer is carried out");
+                let entry = files[project][&server];
+                match approve {
+                    true => approved[project].insert((server, entry)),
+                    false => later[project].insert((server, entry)),
+                };
+                // Exactly that item is gone, there and nowhere else.
+                let after = items_of(&settings, &files);
+                let mut left = before.clone();
+                left[project].retain(|other| other.id != item.id);
+                assert_eq!(after, left);
+            }
+        }
+        let after = items_of(&settings, &files);
+        let mut seen = BTreeSet::new();
+        for (project, items) in after.iter().enumerate() {
+            let waiting: Vec<(usize, u8)> = files[project]
+                .iter()
+                .map(|(server, entry)| (*server, *entry))
+                .filter(|pair| {
+                    !approved[project].contains(pair)
+                        && !later[project].contains(pair)
+                })
+                .collect();
+            assert_eq!(items.len(), waiting.len(), "{items:?}");
+            for ((server, entry), item) in waiting.into_iter().zip(items) {
+                assert_eq!(item.title, "MCP servers");
+                assert_eq!(
+                    item.line,
+                    format!("{} asks to start", ASKING[server])
+                );
+                // Its id is the one it had, and no other thing's.
+                let id = ids
+                    .entry((project, server, entry))
+                    .or_insert_with(|| item.id.clone());
+                assert_eq!(*id, item.id);
+                assert!(seen.insert((project, item.id.clone())));
+                for answer in &item.actions {
+                    assert_eq!(
+                        answer.args["project"], PROJECTS[project],
+                        "an answer acts in its own project"
+                    );
+                }
+                assert_eq!(
+                    item.open.as_ref().unwrap().link.params["project"],
+                    PROJECTS[project]
+                );
+                crossed(item);
+            }
+        }
+        // The same server with another entry is another item.
+        let mut by_id: BTreeMap<(usize, &String), (usize, u8)> =
+            BTreeMap::new();
+        for ((project, server, entry), id) in &ids {
+            let other = by_id.insert((*project, id), (*server, *entry));
+            assert_eq!(other, None, "{id} names two things");
+        }
+        // The settings survive saving.
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Settings>(saved).unwrap(),
+            settings
+        );
+    }
+}
+
+/// The item of a server that asks is the board's: the plug, `MCP
+/// servers`, `db asks to start`; the command in a card over the entry
+/// whole; the sentence, Approve first and Not now; and the way to all
+/// the servers. A server left for later is no item, and the page still
+/// lists it with Approve.
+#[test]
+fn a_server_that_asks_is_the_boards_item() {
+    use heiko_ui_plugin::points::{InboxMark, InboxOpen};
+    let demo = heiko_mcp::ui::PendingRow {
+        name: "db".into(),
+        repo: "heiko-agent".into(),
+        transport: "./scripts/db-mcp --readonly".into(),
+        entry: json!({ "command": "./scripts/db-mcp", "args": ["--readonly"] }),
+        hash: "4f1c".into(),
+        later: false,
+    };
+    let servers = Servers {
+        pending: vec![demo.clone()],
+        ..Servers::default()
+    };
+    let repos = BTreeMap::from([("p".to_owned(), servers.clone())]);
+    let items = with_view(&repos, &BTreeMap::new(), None, false, |view| {
+        ui::inbox(&AtProject::new("p"), view)
+    });
+    assert_eq!(items, ui::inbox_items("p", &servers));
+    let [item] = items.as_slice() else {
+        panic!("one item: {items:?}");
+    };
+    assert_eq!(item.id, "server:db:4f1c");
+    assert_eq!(
+        item.mark,
+        InboxMark::Icon(heiko_ui_data::assets::Icon::Plug)
+    );
+    assert_eq!(item.title, "MCP servers");
+    assert_eq!(item.line, "db asks to start");
+    assert_eq!((item.at, &item.run, &item.issue), (None, &None, &None));
+    assert_eq!(
+        item.detail,
+        tree::Node::stack([
+            tree::Node::Card {
+                children: vec![tree::Node::Mono {
+                    text: "./scripts/db-mcp --readonly".into()
+                }],
+            },
+            tree::Node::Code {
+                lang: Some("json".into()),
+                text: "{\n  \"command\": \"./scripts/db-mcp\",\n  \"args\": \
+                       [\n    \"--readonly\"\n  ]\n}"
+                    .into(),
+                first_line: None,
+            },
+        ])
+    );
+    assert_eq!(
+        item.prompt,
+        "The project's .heiko/mcp.json wants to start db"
+    );
+    let said: Vec<(&str, bool, &str)> = item
+        .actions
+        .iter()
+        .map(|a| (a.label.as_str(), a.primary, a.said.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Approve", true, "You approved db"),
+            ("Not now", false, "You left db for later"),
+        ]
+    );
+    assert_eq!(
+        serde_json::from_value::<Act>(item.actions[0].args.clone()).unwrap(),
+        Act::Approve {
+            project: "p".into(),
+            server: "db".into(),
+            hash: "4f1c".into(),
+        }
+    );
+    assert_eq!(
+        serde_json::from_value::<Act>(item.actions[1].args.clone()).unwrap(),
+        Act::Later {
+            project: "p".into(),
+            server: "db".into(),
+            hash: "4f1c".into(),
+        }
+    );
+    assert_eq!(
+        item.open,
+        Some(InboxOpen {
+            label: "All servers".into(),
+            link: heiko_ui_plugin::Link::page("servers").param("project", "p"),
+        })
+    );
+    crossed(item);
+    // Another project's inbox has none of it, nor has one not listed.
+    for elsewhere in ["q", ""] {
+        let items = with_view(&repos, &BTreeMap::new(), None, false, |view| {
+            ui::inbox(&AtProject::new(elsewhere), view)
+        });
+        assert!(items.is_empty(), "{items:?}");
+    }
+    // Left for later: no item, and the page says so beside Approve.
+    let later = Servers {
+        pending: vec![heiko_mcp::ui::PendingRow { later: true, ..demo }],
+        ..Servers::default()
+    };
+    assert!(ui::inbox_items("p", &later).is_empty());
+    let repos = BTreeMap::from([("p".to_owned(), later)]);
+    let at_project = BTreeMap::from([("project".to_owned(), "p".to_owned())]);
+    for compact in [false, true] {
+        let shown = draw_page(&repos, at_project.clone(), compact);
+        assert!(shown.contains("left for later"), "{shown}");
+        assert!(shown.contains("Approve"), "{shown}");
+    }
+}
+
+/// Through the host: "Not now" saves the entry's hash as left for
+/// later, approving nothing, so the server waits on the page and is out
+/// of the inbox; approving it there approves it and forgets that it was
+/// left; and a server that does not wait is refused.
+#[test]
+fn not_now_leaves_a_server_for_later() {
+    let fixture = Fixture::new(
+        None,
+        Some(
+            json!({ "mcpServers": { "git": { "command": MISSING, "args": ["x"] } } }),
+        ),
+    );
+    let data = fixture.project_data();
+    let [item] = ui::inbox_items("r", &data).try_into().unwrap();
+    let hash = data.pending[0].hash.clone();
+    let not_now: Act =
+        serde_json::from_value(item.actions[1].args.clone()).unwrap();
+    fixture.act(not_now.clone()).unwrap();
+    let settings = fixture.settings();
+    assert!(settings.approved.is_empty());
+    assert_eq!(
+        settings.later,
+        BTreeMap::from([("r".to_owned(), BTreeSet::from([hash.clone()]))])
+    );
+    assert_eq!(
+        serde_json::to_value(&settings).unwrap(),
+        json!({ "laterServers": { "r": [hash] } })
+    );
+    let data = fixture.project_data();
+    assert!(data.servers.is_empty(), "nothing was approved");
+    assert_eq!(data.pending.len(), 1);
+    assert!(data.pending[0].later);
+    assert!(ui::inbox_items("r", &data).is_empty());
+    // Said twice, it is the same.
+    fixture.act(not_now).unwrap();
+    assert_eq!(fixture.settings(), settings);
+    // Approved on the page.
+    let approve: Act =
+        serde_json::from_value(item.actions[0].args.clone()).unwrap();
+    fixture.act(approve).unwrap();
+    let settings = fixture.settings();
+    assert!(settings.later.is_empty());
+    assert!(settings.is_approved("r", &hash));
+    let data = fixture.project_data();
+    assert!(data.pending.is_empty());
+    assert!(ui::inbox_items("r", &data).is_empty());
+    // Nothing waits under that name now.
+    assert!(
+        fixture
+            .act(Act::Later {
+                project: "r".into(),
+                server: "git".into(),
+                hash,
+            })
+            .is_err()
+    );
 }

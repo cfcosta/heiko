@@ -18,6 +18,7 @@ A Luau package of heiko's own (ADR 0050, gap K).
 | `skills/`             | The skills heiko ships, read where the package is installed                                    |
 | `tests/scan.luau`     | The folders' rules, as cases and properties, on fake files                                     |
 | `tests/plugin.luau`   | The run, the page and the commands, on fake files                                              |
+| `tests/inbox.luau`    | The folders that are no skill as one item in the inbox, as a property and on a screen          |
 | `tests/loop.luau`     | The list and the tool in a real run                                                            |
 | `tests/fixtures.luau` | The demo's run that loaded a skill                                                             |
 
@@ -38,7 +39,11 @@ heiko-agents' own). A skill of the person's with the same name as one heiko
 ships is offered instead. The folders are read as each run starts, so a
 skill added during a run is listed the next time; `app` reads them again
 for the sidebar's count, the page and the commands, at most once a
-second.
+second. The folders there that are no skill are one item in every
+project's inbox (`app.inbox`, ADR 0075), each with why the model is not
+offered it and the way to its folder; the item is gone once each is
+fixed or removed. The sidebar's row counts the skills and carries no
+mark.
 
 ## The skills it ships
 

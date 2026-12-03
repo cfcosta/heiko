@@ -975,6 +975,15 @@ pub struct Settings {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub approved: BTreeMap<String, BTreeSet<String>>,
+    /// The repository servers the user left for later in each project,
+    /// as the approvals are kept: they wait on the page, out of the
+    /// project's inbox.
+    #[serde(
+        rename = "laterServers",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub later: BTreeMap<String, BTreeSet<String>>,
     #[serde(
         rename = "disabledServers",
         default,
@@ -997,9 +1006,35 @@ impl Settings {
             .is_some_and(|hashes| hashes.contains(hash))
     }
 
-    /// Approves the entry hashed `hash` in `project`.
+    /// Approves the entry hashed `hash` in `project`: it is left for
+    /// later no more.
     pub fn approve(&mut self, project: &str, hash: &str) {
         self.approved
+            .entry(project.to_owned())
+            .or_default()
+            .insert(hash.to_owned());
+        if let Some(hashes) = self.later.get_mut(project) {
+            hashes.remove(hash);
+        }
+        self.later.retain(|_, hashes| !hashes.is_empty());
+    }
+
+    /// Whether the user left the entry hashed `hash` for later in
+    /// `project`: it waits for approval still, and asks no more. An
+    /// entry that changes has another hash, so it asks again.
+    pub fn is_later(&self, project: &str, hash: &str) -> bool {
+        self.later
+            .get(project)
+            .is_some_and(|hashes| hashes.contains(hash))
+    }
+
+    /// Leaves the entry hashed `hash` for later in `project`; one that
+    /// is approved there stays approved.
+    pub fn leave_for_later(&mut self, project: &str, hash: &str) {
+        if self.is_approved(project, hash) {
+            return;
+        }
+        self.later
             .entry(project.to_owned())
             .or_default()
             .insert(hash.to_owned());
@@ -1096,6 +1131,9 @@ pub struct PendingApproval {
     /// What to approve in the project to approve it
     /// ([`Settings::approve`]).
     pub hash: String,
+    /// The user left it for later in the project
+    /// ([`Settings::leave_for_later`]): it waits, and asks no more.
+    pub later: bool,
 }
 
 /// Every server heiko would connect to, after merging and approval.
@@ -1165,7 +1203,13 @@ impl Sources {
             if approved {
                 servers.push((origin, server));
             } else {
-                pending.push(PendingApproval { server, hash });
+                let later = project
+                    .is_some_and(|project| settings.is_later(project, &hash));
+                pending.push(PendingApproval {
+                    server,
+                    hash,
+                    later,
+                });
             }
         }
         Self {

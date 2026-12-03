@@ -549,13 +549,19 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .child(panel.w(rems(28.75))),
-            // On Home, under the words that open it, in the screen's
-            // first column.
-            PickerTarget::Next if self.at_home() => div()
-                .absolute()
-                .left(self.width - self.screen_width() + px(52. * self.zoom))
-                .top(rems(19.5))
-                .child(panel.w(rems(26.875))),
+            // On a new run's screen, under the words that open it, in
+            // the screen's first column.
+            PickerTarget::Next
+                if !self.compact() && self.route == Route::NewRun =>
+            {
+                div()
+                    .absolute()
+                    .left(
+                        self.width - self.screen_width() + px(52. * self.zoom),
+                    )
+                    .top(rems(19.5))
+                    .child(panel.w(rems(26.875)))
+            }
             // Above the composer, by its send button.
             PickerTarget::Next | PickerTarget::Run(_) | PickerTarget::Fork => {
                 div()

@@ -6,6 +6,10 @@
 //! their painted bounds and labels into the `UiProbe` GPUI global on each
 //! frame so tests can address elements by id or text and check layout
 //! invariants (zero-size controls, horizontal overflow).
+//!
+//! A container that scrolls sideways is recorded too ([`scroller`]):
+//! what is inside one may run past the screen's side, since the person
+//! scrolls to it, while the container itself may not ([`runs_out`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -73,6 +77,57 @@ pub fn push(
             bounds,
         });
     }
+}
+
+/// The kind of a container that scrolls sideways.
+pub const SCROLLER: &str = "scroller";
+
+/// Wraps `scrolling`, an element that scrolls sideways, in a box of
+/// its size that the probe records as a [`SCROLLER`]. The box is a
+/// column that does not shrink and is as wide as where it sits.
+pub fn scroller(
+    scrolling: impl gpui::IntoElement,
+    id: impl Into<String>,
+) -> Div {
+    use gpui::{ParentElement as _, Styled as _};
+    attach(
+        gpui::div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .min_w(crate::theme::size::NONE),
+        id,
+        SCROLLER,
+        "",
+    )
+    .child(scrolling)
+}
+
+/// Whether `el` is inside one of the sideways scrollers among
+/// `elements`: between the top and the bottom of one. Where it is
+/// along the row says nothing, since the row scrolls.
+pub fn in_scroller(el: &ProbedElement, elements: &[ProbedElement]) -> bool {
+    let slack = gpui::px(1.);
+    el.kind != SCROLLER
+        && elements.iter().any(|scroller| {
+            scroller.kind == SCROLLER
+                && el.bounds.top() >= scroller.bounds.top() - slack
+                && el.bounds.bottom() <= scroller.bounds.bottom() + slack
+        })
+}
+
+/// The layout law of the screen's sides: whether `el` runs out of a
+/// screen `width` wide, by more than a pixel. What is inside a
+/// sideways scroller does not, wherever it is; the scroller itself is
+/// held to the law.
+pub fn runs_out(
+    el: &ProbedElement,
+    elements: &[ProbedElement],
+    width: f32,
+) -> bool {
+    let x: f32 = el.bounds.origin.x.into();
+    let w: f32 = el.bounds.size.width.into();
+    (x < -1. || x + w > width + 1.) && !in_scroller(el, elements)
 }
 
 /// Attaches a prepaint bounds probe to `el` when UI probing is enabled.

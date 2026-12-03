@@ -34,6 +34,12 @@ owner-only. heiko never opens a browser by itself: a server that answers
 401 waits in the `needs-auth` state until the user signs in from the
 Servers page.
 
+A repository's server starts once the person approves its entry, from
+the Servers page or from its item in the project's inbox. `apply` saves
+the answer in the settings: `Act::Approve` the entry's hash as approved,
+`Act::Later` ("Not now") as left for later, which approves nothing and
+takes the item out of the inbox until the entry changes.
+
 ## How it fits
 
 This is the host half (decision 0030). Its partner is `heiko-mcp`, the

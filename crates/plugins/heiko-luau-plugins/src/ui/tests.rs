@@ -5,9 +5,10 @@ use heiko_ui_plugin::{
     RunInfo,
     points::{
         ComposerHint,
-        HomeAction,
-        HomeList,
-        HomeRow,
+        InboxAction,
+        InboxItem,
+        InboxMark,
+        InboxOpen,
         IssueBook,
         IssueColumn,
         IssueFilter,
@@ -395,10 +396,6 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
     let nav: Vec<NavEntry> = nav_entries(&overview).collect();
     assert_eq!(nav.len(), 1);
     assert_eq!(nav[0].detail.as_deref(), Some("2 skills"));
-    assert_eq!(
-        nav[0].badge,
-        Some(("1".to_owned(), heiko_ui_data::theme::Tone::Danger))
-    );
 }
 
 /// Each active plugin that asks for a sidebar entry has one, opening
@@ -443,12 +440,15 @@ fn active_plugins_with_nav_are_in_the_sidebar() {
     assert_eq!(entries[0].to, entry_link("deploys"));
 }
 
-/// An active plugin's `home`, of what it keeps of a project, is
-/// its list on Home: each row writes in the composer or carries out
-/// the plugin's action in the project. A list with no rows, and a
-/// plugin that is not active, give none.
+/// An active plugin's `inbox`, of what it keeps of a project, is its
+/// items of the project's inbox (ADR 0075): an item's actions are the
+/// plugin's own, carried out in the project, and its way to the rest
+/// one of the plugin's pages of the project. An item with no id, no
+/// title or a state the interface has no icon for, an action with no
+/// label or nothing to carry out, and a plugin that is not active, give
+/// none.
 #[test]
-fn what_a_plugin_keeps_as_home_is_its_list_there() {
+fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
     let entry = |name: &str, standing: Standing| Entry {
         name: name.into(),
         description: String::new(),
@@ -469,51 +469,182 @@ fn what_a_plugin_keeps_as_home_is_its_list_there() {
         ],
         ..Overview::default()
     };
-    let home = json!({
-        "title": "Ready to pick up",
-        "meta": "this repository's issues",
-        "rows": [
-            { "id": "td-1", "title": "Log once", "detail": "P3",
-              "write": "Work on td-1: Log once." },
-            { "id": "td-2", "title": "Jitter", "detail": "P2",
-              "action": "start", "args": { "issue": "td-2" } },
-            { "id": "td-3", "title": "Does nothing", "detail": "P2" },
-        ],
-    });
+    let inbox = json!([
+        { "id": "held-1", "icon": "shield", "title": "Constitution",
+          "line": "Rule R6 holds a final answer", "at": 1700000000,
+          "run": "run-1", "issue": "is-1",
+          "detail": { "piece": "text", "text": "The answer" },
+          "prompt": "This final answer is held",
+          "actions": [
+            { "label": "Send it back", "action": "send_back",
+              "args": { "id": 1 }, "primary": true,
+              "said": "You sent it back" },
+            { "label": "Let it through", "action": "let_through" },
+            { "label": "Does nothing" },
+          ],
+          "open": { "label": "All rules", "page": "rules",
+                    "params": { "rule": "R6" } } },
+        { "id": "asks-2", "status": "asks", "title": "Server" },
+        { "id": "", "title": "No id" },
+        { "id": "no-title" },
+        { "id": "odd", "title": "Odd", "status": "no-such-state" },
+    ]);
     let kept = crate::ProjectValues(
         [
-            ("todo".to_owned(), json!({ "home": home })),
-            ("empty".to_owned(), json!({ "home": { "rows": [] } })),
-            ("new".to_owned(), json!({ "home": home })),
+            ("todo".to_owned(), json!({ "inbox": inbox })),
+            ("empty".to_owned(), json!({ "inbox": {} })),
+            ("new".to_owned(), json!({ "inbox": inbox })),
         ]
         .into(),
     );
-    let lists: Vec<HomeList> = home_lists(&overview, Some(&kept)).collect();
+    let items: Vec<InboxItem> =
+        inbox_items(&overview, Some(&kept), "work").collect();
     assert_eq!(
-        lists,
-        [HomeList {
-            title: "Ready to pick up".into(),
-            meta: Some("this repository's issues".into()),
-            rows: vec![
-                HomeRow {
-                    id: "td-1".into(),
-                    title: "Log once".into(),
-                    detail: "P3".into(),
-                    action: HomeAction::Write("Work on td-1: Log once.".into()),
-                },
-                HomeRow {
-                    id: "td-2".into(),
-                    title: "Jitter".into(),
-                    detail: "P2".into(),
-                    action: HomeAction::Act {
-                        action: "luau-project/todo/start".into(),
-                        args: json!({ "issue": "td-2" }),
+        items,
+        [
+            InboxItem {
+                id: "held-1".into(),
+                mark: InboxMark::Icon(heiko_ui_data::assets::Icon::Shield),
+                title: "Constitution".into(),
+                line: "Rule R6 holds a final answer".into(),
+                at: Some(1_700_000_000),
+                run: Some(heiko_agent::tool::RunId("run-1".into())),
+                issue: Some("is-1".into()),
+                detail: Node::text("The answer"),
+                prompt: "This final answer is held".into(),
+                actions: vec![
+                    InboxAction {
+                        label: "Send it back".into(),
+                        action: "luau-project/todo/send_back".into(),
+                        args: json!({ "id": 1 }),
+                        primary: true,
+                        said: "You sent it back".into(),
                     },
-                },
-            ],
-        }]
+                    InboxAction {
+                        label: "Let it through".into(),
+                        action: "luau-project/todo/let_through".into(),
+                        args: Value::Null,
+                        primary: false,
+                        said: String::new(),
+                    },
+                ],
+                open: Some(InboxOpen {
+                    label: "All rules".into(),
+                    link: project_page_link("todo", "rules", "work")
+                        .param("rule", "R6"),
+                }),
+            },
+            InboxItem {
+                id: "asks-2".into(),
+                mark: InboxMark::Status(heiko_ui_plugin::tree::MarkState::Asks),
+                title: "Server".into(),
+                line: String::new(),
+                at: None,
+                run: None,
+                issue: None,
+                detail: Node::Spacer,
+                prompt: String::new(),
+                actions: Vec::new(),
+                open: None,
+            },
+        ]
     );
-    assert_eq!(home_lists(&overview, None).count(), 0);
+    assert_eq!(inbox_items(&overview, None, "work").count(), 0);
+}
+
+/// What an active plugin keeps of the app as `inbox` is not one
+/// project's: it is in every project's inbox, after the plugin's own
+/// items there. Its id is told from a project's item of the same name
+/// (`app:`), its actions are carried out in the app, and its way to the
+/// rest is a page of the app. A plugin that is not active gives none.
+#[test]
+fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
+    let entry = |name: &str, standing: Standing, app: Option<Value>| Entry {
+        name: name.into(),
+        description: String::new(),
+        version: String::new(),
+        standing,
+        declaration: Some(Declaration::named(name)),
+        tests: Vec::new(),
+        keeps_earlier: false,
+        built_in: false,
+        overrides_built_in: false,
+        app: app.map(|value| crate::AppView {
+            value,
+            ..crate::AppView::default()
+        }),
+    };
+    let inbox = json!([
+        { "id": "not-skills", "icon": "skill", "title": "Skills",
+          "line": "1 folder is not a skill",
+          "detail": { "piece": "text", "text": "notes" },
+          "actions": [
+            { "label": "Ignore it", "action": "ignore",
+              "args": { "dir": "notes" }, "said": "You ignored it" },
+          ],
+          "open": { "label": "All skills", "page": "list",
+                    "params": { "dir": "notes" } } },
+    ]);
+    let overview = Overview {
+        plugins: vec![
+            entry(
+                "skills",
+                Standing::Active,
+                Some(json!({ "inbox": inbox })),
+            ),
+            entry("quiet", Standing::Active, Some(json!({ "nav": {} }))),
+            entry("none", Standing::Active, None),
+            entry(
+                "new",
+                Standing::Failing,
+                Some(json!({ "inbox": inbox })),
+            ),
+        ],
+        ..Overview::default()
+    };
+    let of_the_app = InboxItem {
+        id: "app:not-skills".into(),
+        mark: InboxMark::Icon(heiko_ui_data::assets::Icon::Skill),
+        title: "Skills".into(),
+        line: "1 folder is not a skill".into(),
+        at: None,
+        run: None,
+        issue: None,
+        detail: Node::text("notes"),
+        prompt: String::new(),
+        actions: vec![InboxAction {
+            label: "Ignore it".into(),
+            action: "luau-app/skills/ignore".into(),
+            args: json!({ "dir": "notes" }),
+            primary: false,
+            said: "You ignored it".into(),
+        }],
+        open: Some(InboxOpen {
+            label: "All skills".into(),
+            link: app_page_link("skills", "list").param("dir", "notes"),
+        }),
+    };
+    // With nothing kept of the project, and in each project alike.
+    for project in ["work", "home"] {
+        let items: Vec<InboxItem> =
+            inbox_items(&overview, None, project).collect();
+        assert_eq!(items, std::slice::from_ref(&of_the_app), "in {project}");
+    }
+    // After the plugin's own item of the project, which keeps its id
+    // though the two are named alike.
+    let kept = crate::ProjectValues(
+        [(
+            "skills".to_owned(),
+            json!({ "inbox": [{ "id": "not-skills", "title": "Here" }] }),
+        )]
+        .into(),
+    );
+    let items: Vec<InboxItem> =
+        inbox_items(&overview, Some(&kept), "work").collect();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].id, "not-skills");
+    assert_eq!(items[0].title, "Here");
+    assert_eq!(items[1], of_the_app);
 }
 
 /// The project's issues are the first active plugin's `issues` table of

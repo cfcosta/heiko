@@ -27,9 +27,9 @@ impl Workspace {
         self.entered(cx);
     }
 
-    /// Returns to the previous screen, or to the run list.
+    /// Returns to the previous screen, or to the inbox.
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        self.route = self.back_stack.pop().unwrap_or(Route::Home);
+        self.route = self.back_stack.pop().unwrap_or_else(Route::inbox);
         self.entered(cx);
     }
 
@@ -46,7 +46,14 @@ impl Workspace {
 
     pub(crate) fn entered(&mut self, cx: &mut Context<Self>) {
         self.settle_issue_route();
-        if let Some(run) = self.route.run().cloned() {
+        self.settle_inbox_route();
+        // The inbox shows the run its selected item is about, and its
+        // composer writes to it.
+        let run = match &self.route {
+            Route::Inbox { .. } => self.inbox_run(),
+            route => route.run().cloned(),
+        };
+        if let Some(run) = run {
             if matches!(self.route, Route::Run(_))
                 && self.current.as_ref() != Some(&run)
             {

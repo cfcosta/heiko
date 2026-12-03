@@ -100,7 +100,10 @@ impl Workspace {
                 let run = run.id.clone();
                 self.say_with(&run, text, images, cx);
             }
-            _ => self.start_in_repo_with(text, images, cx),
+            // Beside an item of the inbox that is no run's there is
+            // nothing to write to.
+            None if matches!(self.route, Route::Inbox { .. }) => {}
+            None => self.start_in_repo_with(text, images, cx),
         }
         cx.notify();
     }
@@ -179,6 +182,22 @@ impl Workspace {
             return false;
         };
         let model = self.run_models.remove(run).unwrap_or(on);
+        // A message to a run that waits on the person answers it.
+        self.answering_run(
+            run,
+            |rank| {
+                let said = match rank {
+                    crate::inbox::Rank::Ask => "You answered in your own words",
+                    crate::inbox::Rank::Land => "You asked for a change",
+                    crate::inbox::Rank::Stopped => "You continued it",
+                    crate::inbox::Rank::Held | crate::inbox::Rank::Move => {
+                        return None;
+                    }
+                };
+                Some(crate::inbox::Answer::Said(said.into()))
+            },
+            cx,
+        );
         self.follow = true;
         // Opening a run via `Say` is a Class A CRDT edit (symmetric with
         // `CloseRun`), except on main chats which are never closed.
@@ -283,6 +302,7 @@ impl Workspace {
     }
 
     pub(super) fn after_update(&mut self, cx: &mut Context<Self>) {
+        self.settle_inbox(cx);
         self.mark_open_seen();
         self.sync_placeholder(cx);
         cx.notify();
@@ -318,7 +338,7 @@ impl Workspace {
     pub fn close_run_to_list(&mut self, run: &RunId, cx: &mut Context<Self>) {
         self.close_run(run, cx);
         self.back_stack.clear();
-        self.route = Route::Home;
+        self.route = Route::Runs;
         self.entered(cx);
         cx.notify();
     }
@@ -328,6 +348,11 @@ impl Workspace {
         if self.is_main(run) {
             return;
         }
+        self.answering_run(
+            run,
+            |_| Some(crate::inbox::Answer::Said("You closed it".into())),
+            cx,
+        );
         if self.run(run).is_some_and(|view| view.status.is_live()) {
             cx.emit(WorkspaceEvent::Cancel { run: run.clone() });
         }
@@ -335,7 +360,13 @@ impl Workspace {
         // (`HostUpdate::Closed`), on every interface alike.
         self.hovered_run = None;
         self.emit_close_run(run.clone(), cx);
-        if self.route.run() == Some(run) || self.current.as_ref() == Some(run) {
+        // Closed from the inbox, the inbox stays: its next item takes
+        // the row.
+        if matches!(self.route, Route::Inbox { .. }) {
+            self.entered(cx);
+        } else if self.route.run() == Some(run)
+            || self.current.as_ref() == Some(run)
+        {
             // Show the next open conversation, or a new one.
             let next = self
                 .runs
@@ -354,6 +385,8 @@ impl Workspace {
             };
             self.entered(cx);
         }
+        // It left the inbox at once: Done says so.
+        self.settle_inbox(cx);
         cx.notify();
     }
 
@@ -386,9 +419,25 @@ impl Workspace {
         let continues = self.continues_chat();
         let hint = self.composer_hint().map(|hint| hint.placeholder);
         let on_issue = matches!(self.route, Route::Issue { .. });
+        // Beside an item of the inbox the composer says what a message
+        // does about it.
+        let waits = self
+            .inbox_item()
+            .and_then(|item| item.run)
+            .map(|(_, rank)| rank);
         self.composer.update(cx, |input, _| {
             input.set_placeholder(if forking {
                 "What should the fork try instead?"
+            } else if let Some(rank) = waits {
+                match rank {
+                    crate::inbox::Rank::Ask | crate::inbox::Rank::Held => {
+                        "Or answer in your own words"
+                    }
+                    crate::inbox::Rank::Stopped => "Tell it what to do next",
+                    crate::inbox::Rank::Land | crate::inbox::Rank::Move => {
+                        "Ask for a change before landing"
+                    }
+                }
             } else if live {
                 "Steer the run"
             } else if continues {

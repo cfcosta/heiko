@@ -117,7 +117,7 @@ impl Harness {
                     el.kind, el.id
                 ));
             }
-            if x < -1. || x + w > width + 1. {
+            if probe::runs_out(el, &elements, width) {
                 problems.push(format!(
                     "{}({:?}) overflows: x={x:.1}..{:.1} outside \
                      0..{width:.1}",
@@ -1651,6 +1651,156 @@ fn the_harness_sees_an_overflow_and_a_zero_size() {
         problems.iter().any(|problem| problem.contains("zero size")),
         "{problems:?}"
     );
+}
+
+/// Five tabs with their counts, as the phone's board has them: more
+/// than a phone is wide.
+fn five_tabs(t: &Theme) -> AnyElement {
+    let tab = |label: &'static str, count: &'static str, on: bool| {
+        el(tab_with(
+            None,
+            label,
+            Some(el(badge(count, false, t))),
+            on,
+            true,
+            t,
+        ))
+    };
+    el(phone_tabs(
+        "columns",
+        vec![
+            tab("Ready", "3", false),
+            tab("In progress", "3", true),
+            tab("To land", "2", false),
+            tab("Blocked", "1", false),
+            tab("Done", "0", false),
+        ],
+        t,
+    ))
+}
+
+/// The phone's tabs are one row that scrolls sideways (`.ptabs`): five
+/// of them stand on one line, at their own widths, with the last ones
+/// past a phone's side, and the layout laws hold, since the row that
+/// scrolls stays inside the width.
+#[test]
+fn tabs_wider_than_a_phone_scroll_sideways_in_one_row() {
+    let mut harness = Harness::new();
+    for width in [320., 390.] {
+        harness.show(piece(|t, _, _| five_tabs(t)), width);
+        let problems = harness.problems(width);
+        assert!(problems.is_empty(), "at {width}: {problems:?}");
+        let elements = harness.cx.update(|_, cx| probe::snapshot(cx));
+        let tabs: Vec<_> =
+            elements.iter().filter(|el| el.kind == "tab").collect();
+        assert_eq!(tabs.len(), 5, "at {width}");
+        // One row: every tab starts at the same height, each after the
+        // one before it.
+        for pair in tabs.windows(2) {
+            assert_eq!(
+                pair[0].bounds.top(),
+                pair[1].bounds.top(),
+                "{:?} and {:?} are not on one row at {width}",
+                pair[0].text,
+                pair[1].text
+            );
+            assert!(
+                pair[1].bounds.left() >= pair[0].bounds.right(),
+                "{:?} overlaps {:?} at {width}",
+                pair[1].text,
+                pair[0].text
+            );
+        }
+        // The row is wider than the phone, so its end is scrolled to.
+        let end: f32 = tabs[4].bounds.right().into();
+        assert!(end > width, "the tabs fit in {width}: nothing to scroll");
+        // The scroller itself is as wide as the phone, no wider.
+        let scroller = elements
+            .iter()
+            .find(|el| el.kind == probe::SCROLLER)
+            .expect("the tabs' row is a scroller");
+        let right: f32 = scroller.bounds.right().into();
+        assert!(right <= width + 1., "the scroller ends at {right}");
+        assert!(!probe::runs_out(scroller, &elements, width));
+    }
+}
+
+/// A probed element at `x`, `y`, `w` wide and 20 tall.
+fn probed_at(
+    kind: &'static str,
+    x: f32,
+    y: f32,
+    w: f32,
+) -> probe::ProbedElement {
+    probe::ProbedElement {
+        id: kind.to_owned(),
+        kind,
+        text: String::new(),
+        bounds: gpui::Bounds {
+            origin: gpui::point(px(x), px(y)),
+            size: size(px(w), px(20.)),
+        },
+    }
+}
+
+/// The law of sideways scrollers: what is between a scroller's top and
+/// bottom may be past the screen's side; what is above or under it may
+/// not; and the scroller itself may not.
+#[test]
+fn only_what_is_inside_a_sideways_scroller_may_run_out() {
+    let scroller = probed_at(probe::SCROLLER, 0., 100., 390.);
+    let inside = probed_at("tab", 380., 100., 80.);
+    let scrolled_away = probed_at("tab", -60., 100., 50.);
+    let under = probed_at("button", 380., 130., 80.);
+    let above = probed_at("button", 380., 70., 80.);
+    let all = vec![
+        scroller.clone(),
+        inside.clone(),
+        scrolled_away.clone(),
+        under.clone(),
+        above.clone(),
+    ];
+    assert!(!probe::runs_out(&inside, &all, 390.));
+    assert!(!probe::runs_out(&scrolled_away, &all, 390.));
+    assert!(probe::runs_out(&under, &all, 390.));
+    assert!(probe::runs_out(&above, &all, 390.));
+    assert!(!probe::runs_out(&scroller, &all, 390.));
+    // With no scroller, the same tab runs out.
+    assert!(probe::runs_out(&inside, std::slice::from_ref(&inside), 390.));
+    // A scroller wider than the screen runs out itself, and excuses
+    // itself of nothing.
+    let wide = probed_at(probe::SCROLLER, 0., 100., 500.);
+    assert!(probe::runs_out(&wide, std::slice::from_ref(&wide), 390.));
+}
+
+/// The harness still sees an overflow beside a scroller: a word that
+/// may not shrink under a row of tabs runs out, and is reported.
+#[test]
+fn the_harness_sees_an_overflow_under_a_scroller() {
+    let mut harness = Harness::new();
+    harness.show(
+        piece(|t, _, _| {
+            el(div().flex().flex_col().child(five_tabs(t)).child(
+                div().flex().child(btn(
+                    "x".repeat(400),
+                    BtnKind::Plain,
+                    BtnSize::Base,
+                    t,
+                )),
+            ))
+        }),
+        320.,
+    );
+    let problems = harness.problems(320.);
+    assert_eq!(
+        problems
+            .iter()
+            .filter(|problem| problem.contains("overflows"))
+            .count(),
+        1,
+        "{problems:?}"
+    );
+    assert!(problems[0].starts_with("button"), "{problems:?}");
 }
 
 /// The icon of a tool's row comes from its name first, then from what

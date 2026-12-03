@@ -11,6 +11,7 @@ cards the desktop does.
 | Item                    | What it is                                                    |
 | ----------------------- | ------------------------------------------------------------- |
 | `CodemodeUi`            | The `UiPlugin`: the card, the inspector, the plugin-list line |
+| `ui::inbox_items`       | A run's promotion requests that wait, as inbox items          |
 | `PLUGIN`                | The plugin's name, `heiko-codemode`                           |
 | `Outcome`, `Rendered`   | What a script returned, and what the model reads              |
 | `CallRow`, `CallStatus` | One nested call on the card, and its status                   |

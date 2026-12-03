@@ -149,11 +149,11 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
         })
     });
 
-    // heiko's own: the Runs tab.
+    // heiko's own: the inbox.
     cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
     workspace
-        .read_with(&cx, |ws, _| assert_eq!(*ws.route(), Tab::Runs.route()));
+        .read_with(&cx, |ws, _| assert_eq!(*ws.route(), Tab::Inbox.route()));
 
     // The plugin's own key, in the repository the person is in.
     cx.simulate_keystrokes("ctrl-5");
@@ -245,7 +245,7 @@ fn ctrl_2_opens_the_repositorys_memory_and_conflicting_keys_are_dropped(
     cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
     workspace
-        .read_with(&cx, |ws, _| assert_eq!(*ws.route(), Tab::Runs.route()));
+        .read_with(&cx, |ws, _| assert_eq!(*ws.route(), Tab::Inbox.route()));
 
     // With heiko-memory disabled, `ctrl-2` is released to `Keys`.
     cx.simulate_keystrokes("ctrl-2");

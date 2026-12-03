@@ -8,11 +8,11 @@ pub mod components;
 pub mod crew;
 pub mod ending;
 pub mod inspector;
-pub mod interrupted;
 pub mod landing;
 pub mod push;
 pub mod queue;
 pub mod screens;
+pub mod stopped;
 pub mod stretch;
 pub mod transcript;
 
@@ -42,9 +42,6 @@ pub fn thread_row(content: impl gpui::IntoElement, compact: bool) -> gpui::Div {
             .child(div().w_full().max_w(size::THREAD).mx_auto().child(content))
     }
 }
-
-/// The person's letter, on their messages and on what they made.
-pub const YOU: &str = "Y";
 
 /// A run's short name, for its tag: its issue's id when it works on
 /// one (ADR 0075), else its own id, or the start of a long one.

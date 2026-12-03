@@ -257,7 +257,8 @@ fn the_constitution_blocks_a_call_that_breaks_a_rule() {
     // A rule saved the way the Constitution page saves one.
     write_rule(&host, "No unwrap.", "write.content");
     assert_eq!(kept(&host)["rules"], 1);
-    assert_eq!(kept(&host)["nav"]["detail"], "1 rule");
+    // Its row in the sidebar says nothing (ADR 0075).
+    assert!(kept(&host)["nav"].is_null());
     let drawn = page(&host);
     assert!(
         drawn.contains(
@@ -442,7 +443,9 @@ fn what_waits_for_a_person_outlasts_the_host() {
     assert!(view.items.iter().any(|item| matches!(item, Item::Tool(card)
         if matches!(&card.state, ToolState::Flagged { .. }))));
     assert_eq!(kept(&host)["waiting"], 1);
-    assert_eq!(kept(&host)["nav"]["badge"], "1");
+    // A flagged call waits on the page, and is no item in the inbox.
+    assert!(kept(&host)["nav"].is_null());
+    assert_eq!(kept(&host)["inbox"], json!([]));
     drop(host);
 
     let (host, _events) = host_at(&dir, &ScriptedModel::new(), Some(0.5));

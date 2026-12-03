@@ -245,7 +245,7 @@ how many bars it drew.
 | `phone_top_bar(leading: impl IntoElement, title: Option<AnyElement>, actions: Vec<AnyElement>, t: &Theme) -> Div` | `.ptop` |
 | `phone_project(letters: impl Into<SharedString>, name: impl Into<SharedString>, t: &Theme) -> Div` | `.pproj` |
 | `phone_back(label: impl Into<SharedString>, t: &Theme) -> Div` | `.pback` |
-| `phone_tabs(id: &'static str, tabs: Vec<AnyElement>, t: &Theme) -> Stateful<Div>` | `.ptabs` |
+| `phone_tabs(id: &'static str, tabs: Vec<AnyElement>, t: &Theme) -> Div` | `.ptabs` |
 | `phone_nav_item(glyph: Icon, label: impl Into<SharedString>, on: bool, badge: Option<AnyElement>, t: &Theme) -> Div` | `.pnav a` |
 | `phone_nav(items: Vec<AnyElement>, t: &Theme) -> Div` | `.pnav` |
 

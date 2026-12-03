@@ -85,10 +85,10 @@ impl Link {
 pub struct NavEntry {
     pub label: String,
     pub icon: Icon,
-    /// Small print beside the label: `12 notes`.
+    /// A count beside the label, or small print: `12 notes`. What of
+    /// it waits on the person is an item of the inbox
+    /// ([`crate::points::INBOX`]), never a mark here (ADR 0075).
     pub detail: Option<String>,
-    /// A count that wants attention: reviews waiting.
-    pub badge: Option<(String, Tone)>,
     pub to: Link,
 }
 
@@ -98,7 +98,6 @@ impl NavEntry {
             label: label.into(),
             icon,
             detail: None,
-            badge: None,
             to,
         }
     }
@@ -108,10 +107,6 @@ impl NavEntry {
         self
     }
 
-    pub fn badge(mut self, badge: Option<(String, Tone)>) -> Self {
-        self.badge = badge;
-        self
-    }
 }
 
 /// A plugin's line in a run's plugin list: what it is doing.
@@ -134,6 +129,27 @@ pub struct RowNote {
     pub count: Option<String>,
     pub icon: Icon,
     pub tone: Tone,
+    /// What the plugin says of the run's item in the inbox, while the
+    /// run waits there (ADR 0075): a goal's.
+    #[serde(default)]
+    pub waits: Option<RowWaits>,
+}
+
+/// What a plugin says of a run's item in the inbox ([`RowNote::waits`]):
+/// the item is the run's own, and the plugin words it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RowWaits {
+    /// The item's line: `The goal is not met, 2 of 2 continuations
+    /// used`.
+    pub line: String,
+    /// What the card the run ends on says, for a run that stopped: `The
+    /// goal is not met`. Empty leaves the card heiko's own words.
+    #[serde(default)]
+    pub prompt: String,
+    /// The plugin's answer on that card, before heiko's own: `Continue,
+    /// 2 more`. One of its actions, carried out on the run.
+    #[serde(default)]
+    pub answer: Option<crate::points::InboxAction>,
 }
 
 /// A kind of repository the plugin makes, with a section of the sidebar

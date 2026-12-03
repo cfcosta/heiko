@@ -583,7 +583,7 @@ fn branch(
 
 /// What a plugin says of `card` for the branch (`CARD_STAT`): the
 /// first to answer.
-fn card_stat(
+pub(crate) fn card_stat(
     ws: &Workspace,
     run: &RunView,
     card: &ToolCard,

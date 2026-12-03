@@ -11,13 +11,24 @@ pub const PROJECT_PARAM: &str = "project";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
-    /// Home. On a desktop, a new run's composer beside what happened
-    /// since the person last looked; on a phone, the list of runs.
-    Home,
+    /// The open project's inbox (ADR 0075): what waits on the person,
+    /// or what they answered. Where the app opens.
+    Inbox {
+        /// The Done tab, not Waiting.
+        done: bool,
+        /// The row that is selected, by its item's id. None is the
+        /// first on a desktop, and the list alone on a phone, where an
+        /// item opens to its answer.
+        item: Option<String>,
+    },
     Run(RunId),
-    /// A new run's composer: Home's on a desktop, a screen of its own
-    /// on a phone.
+    /// A new run's composer.
     NewRun,
+    /// The open project's runs, as a phone lists them.
+    Runs,
+    /// The rest of a phone's places: History, Plugins, Models and what
+    /// plugins list everywhere.
+    More,
     Compare {
         main: RunId,
         fork: RunId,
@@ -76,6 +87,14 @@ pub enum IssuesView {
 }
 
 impl Route {
+    /// The open project's inbox, on what waits.
+    pub fn inbox() -> Self {
+        Self::Inbox {
+            done: false,
+            item: None,
+        }
+    }
+
     /// The open project's board.
     pub fn board() -> Self {
         Self::Issues {
@@ -93,44 +112,38 @@ impl Route {
     }
 }
 
-/// The phone's bottom tabs.
+/// The phone's places, in the bar at its bottom (ADR 0075).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    /// Runs, grouped by repository, with each one's memory and rules.
-    Runs,
+    /// The open project's inbox.
+    Inbox,
     /// The open project's board, while a plugin keeps its issues.
     Issues,
-    History,
-    Plugins,
-    Models,
+    /// The open project's runs.
+    Runs,
+    /// History, Plugins, Models and the rest.
+    More,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [
-        Self::Runs,
-        Self::Issues,
-        Self::History,
-        Self::Plugins,
-        Self::Models,
-    ];
+    pub const ALL: [Self; 4] =
+        [Self::Inbox, Self::Issues, Self::Runs, Self::More];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Runs => "Runs",
+            Self::Inbox => "Inbox",
             Self::Issues => "Issues",
-            Self::History => "History",
-            Self::Plugins => "Plugins",
-            Self::Models => "Models",
+            Self::Runs => "Runs",
+            Self::More => "More",
         }
     }
 
     pub fn route(self) -> Route {
         match self {
-            Self::Runs => Route::Home,
+            Self::Inbox => Route::inbox(),
             Self::Issues => Route::board(),
-            Self::History => Route::History,
-            Self::Plugins => Route::Plugins,
-            Self::Models => Route::Models,
+            Self::Runs => Route::Runs,
+            Self::More => Route::More,
         }
     }
 }
@@ -161,9 +174,10 @@ impl Route {
     /// The tab a screen belongs under.
     pub fn tab(&self) -> Tab {
         match self {
-            Self::History => Tab::History,
-            Self::Plugins => Tab::Plugins,
-            Self::Models => Tab::Models,
+            Self::Inbox { .. } => Tab::Inbox,
+            Self::History | Self::Plugins | Self::Models | Self::More => {
+                Tab::More
+            }
             Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
             _ => Tab::Runs,
         }
@@ -172,9 +186,11 @@ impl Route {
     /// The screen's name in the title bar.
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Home => "Home",
+            Self::Inbox { .. } => "Inbox",
             Self::Run(_) => "Run",
             Self::NewRun => "New run",
+            Self::Runs => "Runs",
+            Self::More => "More",
             Self::Compare { .. } => "Compare forks",
             Self::History => "History",
             Self::Plugins => "Plugins",
@@ -203,14 +219,15 @@ impl Route {
         }
     }
 
-    /// Top-level screens get the phone's tab bar.
+    /// Top-level screens get the phone's bar of places: the inbox's
+    /// list, the board, the runs and More. An item of the inbox opened
+    /// on a phone is under its list.
     pub fn is_top_level(&self) -> bool {
         matches!(
             self,
-            Self::Home
-                | Self::History
-                | Self::Plugins
-                | Self::Models
+            Self::Inbox { item: None, .. }
+                | Self::Runs
+                | Self::More
                 | Self::Issues { .. }
         )
     }
@@ -241,7 +258,20 @@ mod tests {
                 .collect(),
         };
         let table: Vec<Row> = vec![
-            (Route::Home, None, None, Tab::Runs, true, false),
+            (Route::inbox(), None, None, Tab::Inbox, true, false),
+            (
+                Route::Inbox {
+                    done: true,
+                    item: Some("ask:run".into()),
+                },
+                None,
+                None,
+                Tab::Inbox,
+                false,
+                false,
+            ),
+            (Route::Runs, None, None, Tab::Runs, true, false),
+            (Route::More, None, None, Tab::More, true, false),
             (
                 Route::Run(main.clone()),
                 Some(&main),
@@ -262,8 +292,8 @@ mod tests {
                 false,
                 false,
             ),
-            (Route::History, None, None, Tab::History, true, false),
-            (Route::Plugins, None, None, Tab::Plugins, true, false),
+            (Route::History, None, None, Tab::More, false, false),
+            (Route::Plugins, None, None, Tab::More, false, false),
             (
                 Route::Plan(fork.clone()),
                 Some(&fork),
@@ -296,7 +326,7 @@ mod tests {
                 false,
                 true,
             ),
-            (Route::Models, None, None, Tab::Models, true, false),
+            (Route::Models, None, None, Tab::More, false, false),
             (
                 Route::Repositories,
                 None,

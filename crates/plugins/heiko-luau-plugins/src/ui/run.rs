@@ -8,7 +8,7 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
-use super::{State, embed::embed};
+use super::{State, embed::{LUAU, embed}};
 use crate::{Overview, ToolSpec};
 
 /// What every plugin on in the run drew as `key` of its view, each in
@@ -290,13 +290,16 @@ pub(super) fn user_message(state: &State, text: &str) -> Option<Node> {
 }
 
 /// The run's row in the sidebar, from the first plugin whose view says
-/// `row = { line, count?, tone?, icon?, phone_line? }`.
+/// `row = { line, count?, tone?, icon?, phone_line?, waits? }`. `waits`
+/// words the run's item in the inbox (ADR 0075): `{ line, prompt?,
+/// answer? }`, `answer` being `{ label, action, args?, said? }`, one of
+/// the plugin's actions, carried out on the run.
 pub(super) fn row(state: &State) -> Option<RowNote> {
     state
         .plugins
-        .values()
-        .filter(|plugin| plugin.off.is_none())
-        .find_map(|plugin| {
+        .iter()
+        .filter(|(_, plugin)| plugin.off.is_none())
+        .find_map(|(name, plugin)| {
             let row = plugin.view.get("row")?;
             let line = row["line"].as_str()?.to_owned();
             Some(RowNote {
@@ -315,6 +318,29 @@ pub(super) fn row(state: &State) -> Option<RowNote> {
                     Some("bad") => heiko_ui_data::theme::Tone::Danger,
                     _ => heiko_ui_data::theme::Tone::Quiet,
                 },
+                waits: row_waits(name, &row["waits"]),
             })
         })
+}
+
+/// What `plugin`'s row says of its run's item in the inbox.
+fn row_waits(plugin: &str, waits: &Value) -> Option<heiko_ui_plugin::RowWaits> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let answer = &waits["answer"];
+    Some(heiko_ui_plugin::RowWaits {
+        line: waits["line"].as_str()?.to_owned(),
+        prompt: text(&waits["prompt"]),
+        answer: match (answer["label"].as_str(), answer["action"].as_str()) {
+            (Some(label), Some(action)) => {
+                Some(heiko_ui_plugin::points::InboxAction {
+                    label: label.to_owned(),
+                    action: format!("{LUAU}{plugin}/{action}"),
+                    args: answer["args"].clone(),
+                    primary: true,
+                    said: text(&answer["said"]),
+                })
+            }
+            _ => None,
+        },
+    })
 }

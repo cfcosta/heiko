@@ -45,7 +45,14 @@ fn the_host_draws_its_commands_page_and_folders() {
         .map(|command| command.name.as_str())
         .collect();
     assert_eq!(names, ["release-notes"]);
-    assert_eq!(view.value["nav"]["badge"], json!("1"));
+    // The folder that is no skill waits in the inbox, not on the row.
+    assert!(view.value["nav"]["detail"].is_string());
+    assert!(view.value["nav"]["badge"].is_null());
+    assert_eq!(view.value["inbox"][0]["id"], json!("not-skills"));
+    assert_eq!(
+        view.value["inbox"][0]["line"],
+        json!("1 folder is not a skill")
+    );
     let page = serde_json::to_string(view.page.as_ref().unwrap()).unwrap();
     assert!(page.contains("\"heiko.reveal\""), "{page}");
     assert!(page.contains("\"label\":\"not offered\""), "{page}");

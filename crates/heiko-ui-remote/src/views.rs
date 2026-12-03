@@ -750,7 +750,7 @@ impl Workspace {
                 at!(points::PICKER_AUTO, at_app())
             }
             p if p == points::ACTIVITY.name => at!(points::ACTIVITY, at_app()),
-            p if p == points::HOME.name => at!(points::HOME, at_project()),
+            p if p == points::INBOX.name => at!(points::INBOX, at_project()),
             p if p == points::COMPOSER_HINT.name => {
                 at!(points::COMPOSER_HINT, at_project())
             }

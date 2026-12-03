@@ -89,7 +89,8 @@ pub mod host {
     }
 
     /// The repository moves to the project `to`; a project it leaves
-    /// empty goes. Says whether it moved.
+    /// empty goes, and one left with removed repositories alone is no
+    /// longer listed, nor open. Says whether it moved.
     pub fn move_repo(catalog: &mut Catalog, name: &str, to: &ProjectId) -> bool {
         let Some(repo) = catalog.repo(name) else {
             return false;
@@ -104,8 +105,12 @@ pub mod host {
         }
         catalog.project_mut(to).expect("listed").repos.push(id);
         catalog.projects.retain(|project| !project.repos.is_empty());
-        let left: Vec<ProjectId> =
-            catalog.projects.iter().map(|p| p.id.clone()).collect();
+        let left: Vec<ProjectId> = catalog
+            .projects
+            .iter()
+            .filter(|project| !catalog.repos_of(&project.id).is_empty())
+            .map(|project| project.id.clone())
+            .collect();
         catalog.open_projects.retain(|open| left.contains(open));
         true
     }
@@ -336,7 +341,7 @@ pub fn assert_hidden_out_of_sight(ws: &Workspace) {
             "search offers the hidden project {}",
             project.name
         );
-        assert_eq!(ws.need_you(&project.id), 0, "{} asks", project.name);
+        assert_eq!(ws.waiting_count(&project.id), 0, "{} asks", project.name);
         // Every run of it is in History, under it.
         let its = ws.runs_of(&project.id).count();
         assert_eq!(ws.history_runs(Some(&project.id)).count(), its);

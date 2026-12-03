@@ -1108,10 +1108,21 @@ impl Host {
                 if listed.forge.is_some()
                     && let Some(repository) = slot.checkout.ready()
                 {
-                    repo.unpushed = repository
-                        .unpushed()
-                        .await
-                        .map_or(0, |changes| changes.len() as u32);
+                    let ahead = repository.unpushed().await.unwrap_or_default();
+                    repo.unpushed = ahead.len() as u32;
+                    // Their titles, the newest first, for the inbox.
+                    repo.ahead = ahead
+                        .iter()
+                        .rev()
+                        .map(|change| {
+                            change
+                                .description
+                                .lines()
+                                .next()
+                                .unwrap_or_default()
+                                .to_owned()
+                        })
+                        .collect();
                     repo.trunk = repository.trunk_name().await.ok();
                 }
                 repo.model = self.conversation_model(slot).await;
@@ -1134,7 +1145,19 @@ impl Host {
         let (registered, plugin_data, plugin_settings) =
             self.registered_catalog().await;
         plugins.extend(registered);
+        // The person: their account on the forge, else their user on
+        // this machine.
+        let signed_in = match self.forge() {
+            Some(forge) => forge.signed_in().await,
+            None => None,
+        };
+        let person = signed_in
+            .clone()
+            .or_else(|| std::env::var("USER").ok())
+            .or_else(|| std::env::var("LOGNAME").ok())
+            .unwrap_or_default();
         Catalog {
+            person,
             plugin_data,
             plugin_settings,
             project_plugin_settings: self.project_plugin_settings(),
@@ -1159,10 +1182,7 @@ impl Host {
                                output_tokens) from runs group by agent"
                     .into(),
             },
-            pull_requests: match self.forge() {
-                Some(forge) => forge.signed_in().await.is_some(),
-                None => false,
-            },
+            pull_requests: signed_in.is_some(),
             forge: self.forge().map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
             checkout,
@@ -2599,6 +2619,30 @@ mod tests {
         assert_one_project_each(&list);
     }
 
+    /// Pinned: a project whose last repository not removed moves away
+    /// is not listed, nor open, and stays for its removed ones; a
+    /// repository moved into it lists it again.
+    #[test]
+    fn a_project_left_with_removed_repositories_alone_is_not_listed() {
+        let mut list = ProjectList::default();
+        list.list(&a_listed("a"), &AddTo::Own);
+        list.list(&a_listed("b"), &AddTo::Own);
+        let a = list.project_of_named("a").unwrap().id.clone();
+        let b = list.project_of_named("b").unwrap().id.clone();
+        list.list(&a_listed("c"), &AddTo::Project(b.clone()));
+        list.open = vec![a.clone(), b.clone()];
+        assert!(list.remove_repo("b"));
+        assert!(list.lists(&b));
+        assert!(list.move_repo("c", &a));
+        assert_eq!(list.project(&b).unwrap().repos, [list.id_of("b")]);
+        assert!(!list.lists(&b), "only a removed repository is left");
+        assert_eq!(list.open, std::slice::from_ref(&a));
+        assert!(!list.remove_repo("b") && !list.shows("b"));
+        assert!(list.move_repo("c", &b));
+        assert!(list.lists(&b) && list.shows("c"));
+        assert_one_project_each(&list);
+    }
+
     /// A removed project leaves the open ones; a repository of it added
     /// again lists it again, where it was.
     #[test]
@@ -2726,9 +2770,17 @@ mod tests {
                 });
             }
         }
+        // Only a listed project is open: one not hidden, with a
+        // repository that is not removed.
+        let shown = |project: &ListedProject| {
+            !project.hidden
+                && repos.iter().any(|listed| {
+                    !listed.hidden && project.repos.contains(&listed.id)
+                })
+        };
         let open = projects
             .iter()
-            .filter(|project| !project.hidden && tc.draw(gs::booleans()))
+            .filter(|project| shown(project) && tc.draw(gs::booleans()))
             .map(|project| project.id.clone())
             .collect();
         ProjectList {
@@ -2887,6 +2939,13 @@ mod tests {
             let to = tc.draw(gs::sampled_from(projects).print_as_debug());
             let id = self.list.id_of(&name);
             let from = self.list.project_of(&id).unwrap().id.clone();
+            // The person may have the project it leaves open.
+            if self.list.lists(&from)
+                && !self.list.open.contains(&from)
+                && tc.draw(gs::booleans())
+            {
+                self.list.open.push(from.clone());
+            }
             let moved = self.list.move_repo(&name, &to);
             assert_eq!(moved, from != to);
             assert_eq!(self.list.project_of(&id).unwrap().id, to);
@@ -2907,6 +2966,24 @@ mod tests {
             _tc: hegel::TestCase,
         ) {
             assert_one_project_each(&self.list);
+        }
+
+        /// A project with no repository left, each removed or moved
+        /// away, is not listed, and so not open.
+        #[invariant]
+        fn an_open_project_is_listed(&mut self, _tc: hegel::TestCase) {
+            for id in &self.list.open {
+                assert!(self.list.lists(id), "{id:?}: {:#?}", self.list);
+            }
+            for project in &self.list.projects {
+                assert_eq!(
+                    self.list.lists(&project.id),
+                    !project.hidden
+                        && !self.list.repos_of(&project.id).is_empty(),
+                    "{}",
+                    project.name
+                );
+            }
         }
     }
 

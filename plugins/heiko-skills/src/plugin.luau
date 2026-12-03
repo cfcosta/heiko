@@ -79,6 +79,33 @@ local function list(skills)
 	return ui.table({}, rows, { widths = { 2, 7, 1.5 } })
 end
 
+-- The folders that are no skill, as one item in the inbox (ADR 0075):
+-- each by name with why the model is not offered it, and the way to its
+-- folder, where the person fixes or removes it. It waits while any
+-- such folder is there, in every project: skills are the app's.
+local function inbox(problems)
+	if #problems == 0 then
+		return nil
+	end
+	local rows = {}
+	for _, problem in ipairs(problems) do
+		table.insert(rows, {
+			ui.mono(string.match(problem.dir, "([^/]+)$") or problem.dir),
+			ui.stack({ ui.text(problem.reason), ui.mono(problem.dir) }),
+			ui.button("open folder", "heiko.reveal", { path = problem.dir }, "secondary"),
+		})
+	end
+	return {
+		{
+			id = "not-skills",
+			icon = "skill",
+			title = "Skills",
+			line = #problems == 1 and "1 folder is not a skill" or (#problems .. " folders are not skills"),
+			detail = ui.table({}, rows, { widths = { 2, 7, 1.5 } }),
+		},
+	}
+end
+
 return heiko.plugin({
 	uses = { files = { PERSONS, "package/skills", "data/skills" } },
 	nav = { label = "Skills", icon = "skill" },
@@ -157,17 +184,14 @@ return heiko.plugin({
 	},
 
 	-- What the folders hold, for the sidebar, the page and the commands:
-	-- how many skills, and a badge for the folders that are not one.
+	-- how many skills, and the folders that are not one as an item in
+	-- the inbox.
 	app = function()
 		local skills = skills_of()
-		local problems = #skills.problems
 		return {
 			skills = skills,
-			nav = {
-				detail = heiko.count.plural(#skills.found, "skill"),
-				badge = problems > 0 and tostring(problems) or nil,
-				tone = problems > 0 and "bad" or nil,
-			},
+			nav = { detail = heiko.count.plural(#skills.found, "skill") },
+			inbox = inbox(skills.problems),
 		}
 	end,
 

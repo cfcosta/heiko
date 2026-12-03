@@ -23,7 +23,16 @@ use heiko_ui_plugin::{
     PluginStatus,
     UiPlugin,
     ViewCx,
-    points::{self, AtProject, AtRun},
+    points::{
+        self,
+        AtProject,
+        AtRun,
+        InboxAction,
+        InboxItem,
+        InboxMark,
+        InboxOpen,
+    },
+    tree::Node,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -191,6 +200,17 @@ pub struct PendingRow {
     pub entry: Value,
     /// What approving it saves.
     pub hash: String,
+    /// The person left it for later: it waits here, out of the
+    /// project's inbox, until its entry changes.
+    pub later: bool,
+}
+
+impl PendingRow {
+    /// Its name among the project's inbox items, the same while this
+    /// entry waits: another entry of the same name is another item.
+    pub fn item_id(&self) -> String {
+        format!("server:{}:{}", self.name, self.hash)
+    }
 }
 
 /// The servers of a project, from the files of all its repositories,
@@ -340,6 +360,14 @@ pub enum Act {
         server: String,
         hash: String,
     },
+    /// Leaves the repository server `server` of `project` for later, as
+    /// the page showed it: it waits on the page, not approved, and is
+    /// out of the project's inbox until its entry changes.
+    Later {
+        project: String,
+        server: String,
+        hash: String,
+    },
     /// Adds a server to the settings.
     Add { name: String, entry: Value },
     /// Replaces a settings server's entry.
@@ -471,6 +499,7 @@ impl UiPlugin for McpUi {
                     .title(|_| "MCP servers".to_owned()),
             )
             .contribute(points::SIDEBAR_PROJECT, sidebar)
+            .contribute_many(points::INBOX, inbox)
             .contribute(points::CARD, card::card)
             .contribute(points::STATUS, status)
             .listed_commands(commands, run_prompt)
@@ -517,26 +546,112 @@ pub fn run_prompt(
     }
 }
 
-/// The project's servers in the sidebar: how many, and how many wait
-/// for approval.
+/// The project's servers in the sidebar: the way to their page, and
+/// no more. One that waits for approval is an item of the project's
+/// inbox ([`inbox`]).
 pub fn sidebar(
     at: &AtProject,
-    view: &mut ViewCx<'_, McpUi>,
+    _: &mut ViewCx<'_, McpUi>,
 ) -> Option<NavEntry> {
-    let servers = view
-        .project(at.project.as_str())
-        .cloned()
-        .unwrap_or_default();
-    let waiting = servers.pending.len();
-    Some(
-        NavEntry::new(
-            "MCP servers",
-            Icon::Plug,
-            Link::page("servers").param("project", at.project.as_str()),
-        )
-        .detail(servers.servers.len().to_string())
-        .badge((waiting > 0).then(|| (waiting.to_string(), Tone::Warn))),
-    )
+    Some(NavEntry::new(
+        "MCP servers",
+        Icon::Plug,
+        servers_page(at.project.as_str()),
+    ))
+}
+
+/// The Servers page of the project with the id `project`.
+fn servers_page(project: &str) -> Link {
+    Link::page("servers").param("project", project)
+}
+
+/// What the project's inbox holds of its servers (ADR 0075): each one
+/// a repository's file wants to start that the person has not answered.
+pub fn inbox(at: &AtProject, view: &mut ViewCx<'_, McpUi>) -> Vec<InboxItem> {
+    let project = at.project.as_str();
+    view.project(project)
+        .map(|servers| inbox_items(project, servers))
+        .unwrap_or_default()
+}
+
+/// [`inbox`] for the servers of the project with the id `project`: one
+/// item for each that waits for approval and was not left for later.
+pub fn inbox_items(project: &str, servers: &Servers) -> Vec<InboxItem> {
+    servers
+        .pending
+        .iter()
+        .filter(|row| !row.later)
+        .map(|row| inbox_item(project, row))
+        .collect()
+}
+
+/// A server that asks to start, as the inbox lists and answers it: the
+/// command, the entry whole, and the two answers. Approving is the
+/// page's own Approve; "Not now" leaves it for later ([`Act::Later`]),
+/// on the page, where it can still be approved.
+pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
+    let answer = |label: &str, act: Act, primary: bool, said: String| {
+        InboxAction {
+            label: label.into(),
+            action: page::ACT.into(),
+            args: serde_json::to_value(act).unwrap_or(Value::Null),
+            primary,
+            said,
+        }
+    };
+    let (server, hash) = (row.name.clone(), row.hash.clone());
+    InboxItem {
+        id: row.item_id(),
+        mark: InboxMark::Icon(Icon::Plug),
+        title: "MCP servers".into(),
+        line: format!("{} asks to start", row.name),
+        at: None,
+        run: None,
+        issue: None,
+        detail: Node::stack([
+            Node::Card {
+                children: vec![Node::Mono {
+                    text: row.transport.clone(),
+                }],
+            },
+            Node::Code {
+                lang: Some("json".into()),
+                text: serde_json::to_string_pretty(&row.entry)
+                    .unwrap_or_default(),
+                first_line: None,
+            },
+        ]),
+        prompt: format!(
+            "The project's .heiko/mcp.json wants to start {}",
+            row.name
+        ),
+        actions: vec![
+            answer(
+                "Approve",
+                Act::Approve {
+                    project: project.to_owned(),
+                    server: server.clone(),
+                    hash: hash.clone(),
+                },
+                true,
+                format!("You approved {}", row.name),
+            ),
+            answer(
+                "Not now",
+                Act::Later {
+                    project: project.to_owned(),
+                    server,
+                    hash,
+                },
+                false,
+                format!("You left {} for later", row.name),
+            ),
+        ],
+        open: Some(InboxOpen {
+            label: "All servers".into(),
+            link: servers_page(project),
+        }),
+    }
 }
 
 /// The plugin's line in a run's plugin list: its project's servers.

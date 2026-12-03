@@ -207,16 +207,16 @@ fn the_sidebar_reads_top_to_bottom(cx: &mut TestAppContext) {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// Inbox counts what needs the person in the open repository: the chat
-/// ready to land and the one that would conflict. Until it is a screen
-/// of its own it opens Home.
+/// Inbox counts what waits on the person in the open project: the chat
+/// ready to land and the one that would conflict. Its row opens the
+/// inbox.
 #[gpui::test]
 fn the_inbox_counts_what_needs_the_person(cx: &mut TestAppContext) {
     install(cx);
     let (workspace, mut cx) = open(runs(), catalog(), 1280., cx);
     workspace.update(&mut cx, |ws, cx| {
         assert_eq!(ws.inbox_count(), 2);
-        assert_eq!(ws.inbox_count(), ws.need_you(&REPO.into()));
+        assert_eq!(ws.inbox_count(), ws.waiting_count(&REPO.into()));
         // Another project's count is its own.
         ws.choose_project(&OTHER.into(), cx);
         assert_eq!(ws.open_project(), Some(OTHER.into()));
@@ -230,7 +230,7 @@ fn the_inbox_counts_what_needs_the_person(cx: &mut TestAppContext) {
         .expect("the Inbox row is drawn");
     cx.simulate_click(row.bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    workspace.update(&mut cx, |ws, _| assert_eq!(ws.route(), &Route::Home));
+    workspace.update(&mut cx, |ws, _| assert_eq!(ws.route(), &Route::inbox()));
 }
 
 /// The top bar says where the open screen is: the repository, then the
@@ -248,7 +248,7 @@ fn the_crumbs_say_where_each_screen_is(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         })
     };
-    assert_eq!(crumbs(Route::Home), [REPO, "New run"]);
+    assert_eq!(crumbs(Route::inbox()), [REPO, "Inbox"]);
     assert_eq!(crumbs(Route::NewRun), [REPO, "New run"]);
     assert_eq!(crumbs(Route::Run(id("working"))), [REPO, "working"]);
     assert_eq!(
@@ -292,7 +292,7 @@ fn the_composer_is_a_sentence_of_words(cx: &mut TestAppContext) {
     let under_a_run = words(&mut cx);
     assert_eq!(under_a_run.len(), 2, "{under_a_run:?}");
     assert_eq!(under_a_run[0], "gpt-5.5");
-    workspace.update(&mut cx, |ws, cx| ws.navigate(Route::Home, cx));
+    workspace.update(&mut cx, |ws, cx| ws.navigate(Route::NewRun, cx));
     let new_run = words(&mut cx);
     // With no model chosen yet for the next run, the word says so: a
     // word is never empty, so there is always something to press.

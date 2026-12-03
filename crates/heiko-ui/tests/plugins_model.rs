@@ -1174,7 +1174,7 @@ impl Heiko {
             ws.apply(
                 HostUpdate::Repo {
                     project,
-                    repo,
+                    repo: Box::new(repo),
                     main: Some(Box::new(main)),
                 },
                 cx,

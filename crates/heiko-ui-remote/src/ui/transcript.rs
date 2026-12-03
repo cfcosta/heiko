@@ -25,7 +25,6 @@ use super::{
     btn,
     card_foot,
     change_counts,
-    end_card,
     feed_card,
     feed_icon,
     feed_line,
@@ -384,15 +383,29 @@ fn end(
             t,
         )
     });
-    let card = match run.ending {
-        Some(_) => super::ending::landed_card(ws, run, hang, t, cx),
-        None => super::interrupted::card(run, hang, t, cx)
-            .or_else(|| super::landing::card(ws, run, hang, t, cx)),
+    // A run that ended says where its work went; one that stopped
+    // short says so, and a fork has its landing under that, unless it
+    // stopped with nothing known to land.
+    let ended = match run.ending {
+        Some(_) => vec![super::ending::landed_card(ws, run, hang, t, cx)],
+        None => {
+            let stopped = super::stopped::card(ws, run, hang, t, cx);
+            let lands = stopped.is_none()
+                || ws.landing(&run.id).is_some()
+                || ws.queued(&run.id).is_some()
+                || run.landing_forecast().is_some_and(|forecast| {
+                    forecast.changes > 0 || !forecast.conflicts.is_empty()
+                });
+            let landing = lands
+                .then(|| super::landing::card(ws, run, hang, t, cx))
+                .flatten();
+            vec![stopped, landing]
+        }
     };
     let cards: Vec<Div> = super::landing::repository_ask(ws, run, hang, compact, t, cx)
         .into_iter()
         .chain(super::queue::cards(ws, run, hang, t, cx))
-        .chain(card)
+        .chain(ended.into_iter().flatten())
         .chain(super::push::card(ws, run, hang, t, cx))
         // What the run proposes for its issue, last: after what it
         // says happened.
@@ -425,6 +438,61 @@ fn end(
     .into_any_element()
 }
 
+/// The end of `run`'s chat, as its item in the inbox shows it beside
+/// the list (ADR 0075): the run's first message when `from_start`, a
+/// way to the steps before, the run's last items, then the cards it
+/// ends on. Not a list: there are few enough to lay them all out.
+pub fn tail(
+    ws: &Workspace,
+    run: &RunView,
+    from_start: bool,
+    t: &Theme,
+    compact: bool,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
+    let count = run.items.len();
+    let first = run
+        .items
+        .iter()
+        .position(|item| matches!(item, Item::User(_)))
+        .filter(|_| from_start);
+    let after = first.map_or(0, |first| first + 1);
+    let from = count.saturating_sub(crate::inbox::TAIL).max(after);
+    let mut drawn: Vec<AnyElement> = first
+        .map(|first| item(ws, run, first, t, compact, cx))
+        .into_iter()
+        .collect();
+    if from > after {
+        let id = run.id.clone();
+        let earlier = div()
+            .id("earlier-steps")
+            .cursor_pointer()
+            .child(feed_row_of(
+                feed_icon(Icon::Chevron, t),
+                more_link("Earlier steps", t),
+                None,
+                t,
+            ))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                ws.navigate(Route::Run(id.clone()), cx)
+            }));
+        drawn.push(
+            super::thread_row(
+                on_line(
+                    earlier.into_any_element(),
+                    sp(if first.is_some() { 5. } else { 0. }),
+                    false,
+                    t,
+                ),
+                compact,
+            )
+            .into_any_element(),
+        );
+    }
+    drawn.extend((from..=count).map(|at| item(ws, run, at, t, compact, cx)));
+    drawn
+}
+
 /// What `item` draws, if anything.
 fn content(
     ws: &Workspace,
@@ -450,7 +518,7 @@ fn content(
             )
             .into_iter()
             .next()
-            .unwrap_or_else(|| user(text, t).into_any_element()),
+            .unwrap_or_else(|| user(ws, text, t).into_any_element()),
         Item::Pictures(pictures) => {
             self::pictures(ws, run, pictures, t, compact, cx).into_any_element()
         }
@@ -558,85 +626,41 @@ fn content(
             stop: StopReason::Stop,
             ..
         } => return None,
+        // At the chat's end the card the run ends on says it
+        // ([`super::stopped::card`]); further up it is a row.
+        Item::Stop { .. } if index + 1 == run.items.len() => return None,
         Item::Stop {
             stop,
             turns,
             tokens: used,
             ..
-        } => stopped(
-            ws,
-            run,
-            stop,
-            *turns,
-            *used,
-            index + 1 == run.items.len(),
-            hang,
-            t,
-            cx,
-        ),
-    })
-}
-
-/// A run that stopped short. At the chat's end it is the card the run
-/// ends on, with what to do next; further up it is a row.
-#[allow(clippy::too_many_arguments)]
-fn stopped(
-    ws: &Workspace,
-    run: &RunView,
-    stop: &StopReason,
-    turns: u32,
-    used: u64,
-    last: bool,
-    hang: Hang,
-    t: &Theme,
-    cx: &mut Context<Workspace>,
-) -> AnyElement {
-    let (line, detail) = match stop {
-        StopReason::Cancelled => ("You stopped the run".to_owned(), None),
-        StopReason::Limit(kind) => (
-            format!("The run reached its limit of {}", kind.name()),
-            None,
-        ),
-        StopReason::Error(error) => {
-            ("The run failed".to_owned(), Some(error.clone()))
-        }
-        StopReason::Stop => (String::new(), None),
-    };
-    let spent = format!("{turns} turns, {} tokens", tokens(used));
-    let bad = !matches!(stop, StopReason::Cancelled);
-    if !last {
-        return feed_row(
-            status_icon(State::Failing, t),
-            "run",
-            detail.unwrap_or(line),
-            false,
-            receipt(vec![said(spent)], false, t),
-            t,
-        )
-        .into_any_element();
-    }
-    let fork = ws.can_fork(run).then(|| {
-        div()
-            .id("fork-from-here")
-            .child(btn("Fork from here", BtnKind::Plain, BtnSize::Medium, t))
-            .on_click(
-                cx.listener(|ws, _, window, cx| ws.start_fork(window, cx)),
+        } => {
+            let line = match stop {
+                StopReason::Error(error) if !error.trim().is_empty() => {
+                    error.lines().next().unwrap_or_default().to_owned()
+                }
+                stop => crate::inbox::stopped_line(
+                    &crate::view::RunStatus::Finished(stop.clone()),
+                ),
+            };
+            feed_row(
+                status_icon(State::Failing, t),
+                "run",
+                line,
+                false,
+                receipt(
+                    vec![said(format!(
+                        "{turns} turns, {} tokens",
+                        tokens(*used)
+                    ))],
+                    false,
+                    t,
+                ),
+                t,
             )
             .into_any_element()
-    });
-    end_card(
-        line,
-        fork.into_iter().collect(),
-        detail
-            .into_iter()
-            .chain(std::iter::once(spent))
-            .map(SharedString::from)
-            .collect(),
-        bad,
-        hang,
-        t,
-    )
-    .into_any_element()
+        }
+    })
 }
 
 /// What a plugin drew for the chat, as a row of the same shape as a
@@ -660,7 +684,9 @@ fn said_by(plugin: &str, said: Vec<AnyElement>, t: &Theme) -> AnyElement {
 /// What the person wrote (`.cm`): their mark on the line, then their
 /// words in a box. Attached files show as their names, not their
 /// content.
-fn user(text: &str, t: &Theme) -> Div {
+fn user(ws: &Workspace, text: &str, t: &Theme) -> Div {
+    let letter = ws.catalog.person_initial();
+    let selector = format!("you:{letter}");
     let (said, files) = split_attachments(text);
     let names = (!files.is_empty()).then(|| {
         div().flex().flex_wrap().gap(sp(2.)).pt(sp(2.)).children(
@@ -673,7 +699,11 @@ fn user(text: &str, t: &Theme) -> Div {
         .flex()
         .items_start()
         .gap(sp(3.))
-        .child(super::avatar(super::YOU, t).mt(size::AVATAR_DROP))
+        .child(
+            super::avatar(letter, t)
+                .mt(size::AVATAR_DROP)
+                .debug_selector(move || selector.clone()),
+        )
         .child(
             message_box(t)
                 .flex_1()
@@ -1131,6 +1161,25 @@ fn tool(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     use heiko_ui_plugin::points;
+    // The run's ask to work in another repository (ADR 0075) is an ask,
+    // not a call to stop: its card under it has the answers while it
+    // waits, and the row keeps the question once it was answered.
+    if card.tool == heiko_ui_plugin::ENTER_REPOSITORY {
+        let waits = run.repo_ask.is_some()
+            && matches!(card.state, ToolState::Running);
+        let question = card.data.args["reason"]
+            .as_str()
+            .filter(|_| !waits)
+            .unwrap_or_default()
+            .to_owned();
+        let mark = if waits {
+            status_icon(State::Asks, t)
+        } else {
+            super::status_icon_in(State::Asks, t.dim)
+        };
+        return feed_row(mark, "ask", question, false, None, t)
+            .into_any_element();
+    }
     let hang = hang(compact);
     let dropped = card.dropped.is_some();
     let card_origin = crate::plugins::Origin {

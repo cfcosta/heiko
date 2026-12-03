@@ -258,7 +258,8 @@ end
 
 return heiko.plugin({
 	uses = { decide = true },
-	-- A goal allows 10 continuations by default, and Keep going adds 10.
+	-- A goal allows 10 continuations by default, and going on from a
+	-- stopped one adds as many again, 10 at most.
 	continues = 20,
 
 	-- As a message comes in: a `/goal` sets or clears the goal, and the
@@ -422,7 +423,7 @@ return heiko.plugin({
 				if g.status == "paused" then
 					goal.resume(state)
 				elseif g.status == "stopped" then
-					goal.extend(state, goal.DEFAULT_CONTINUATIONS, g.exhausted == "budget" and goal.DEFAULT_BUDGET or nil)
+					goal.extend(state, goal.grant(g), g.exhausted == "budget" and goal.DEFAULT_BUDGET or nil)
 				end
 				-- A finished conversation goes on.
 				if not env.run.live then
@@ -536,6 +537,7 @@ return heiko.plugin({
 				count = goal.badge(g),
 				icon = "target",
 				tone = goal.tone(g),
+				waits = goal.waits(g),
 			},
 		}
 	end,

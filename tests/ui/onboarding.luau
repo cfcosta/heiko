@@ -44,5 +44,6 @@ t.screen("failed clone on Ready can retry or skip to app", function(app)
 	)
 
 	app:click("Skip to app")
-	t.equal(app:route(), "Home", "Skip to app exits onboarding to Home")
+	-- The app opens on the inbox, on its Waiting tab with no item open.
+	t.equal(app:route(), "Inbox { done: false, item: None }", "Skip to app exits onboarding to the inbox")
 end)

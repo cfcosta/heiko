@@ -124,7 +124,6 @@ pub const GOAL: &str = "All tests in heiko-ai pass and cargo clippy is clean";
 pub fn history() -> Vec<RunView> {
     let mut runs = vec![rotation_jitter(), backoff_fork()];
     let stop = || StopReason::Stop;
-    let limit = || StopReason::Limit(heiko_agent::event::LimitKind::Tokens);
     // (repo, title, started, stop, turns, tokens, cost); no stop is live.
     // Each repository's main chat, then its chats.
     let stubs = [
@@ -168,7 +167,8 @@ pub fn history() -> Vec<RunView> {
             "heiko-agent",
             "lane-audit",
             "Sep 26 11:47",
-            Some(limit()),
+            // Its goal stopped it, with its continuations used.
+            Some(stop()),
             17,
             462_000,
             2.0,
@@ -177,7 +177,7 @@ pub fn history() -> Vec<RunView> {
             "heiko-agent",
             "grep-all-cores",
             "Sep 25 16:20",
-            Some(StopReason::Cancelled),
+            Some(stop()),
             5,
             96_000,
             0.112,
@@ -326,6 +326,13 @@ pub fn history() -> Vec<RunView> {
                 return view;
             };
             view.status = RunStatus::Finished(stop.clone());
+            // It met its goal, and its changes wait to land.
+            if id == "mutants-triage" {
+                view.forecast = Some(heiko_ui_remote::attention::Forecast {
+                    changes: 4,
+                    conflicts: Vec::new(),
+                });
+            }
             view.items.push(heiko_ui_remote::view::Item::Stop {
                 stop,
                 turns,
@@ -1492,6 +1499,48 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 };
                 workspace.update(cx, |ws, cx| ws.apply(record, cx))
             }
+            // The person's answer to a run that asked for another
+            // repository: it works there too, or stays where it is.
+            WorkspaceEvent::AnswerRepositoryAsk { run, allow } => {
+                let entered = workspace
+                    .read(cx)
+                    .run(run)
+                    .and_then(|view| view.repo_ask.as_ref())
+                    .filter(|_| *allow)
+                    .map(|ask| heiko_ui_plugin::RepoId(ask.repo.clone()));
+                let answered = HostUpdate::RepositoryAnswered {
+                    run: run.clone(),
+                    entered,
+                };
+                workspace.update(cx, |ws, cx| ws.apply(answered, cx))
+            }
+            // Landing in one of a run's repositories: it lands.
+            WorkspaceEvent::LandIn { run, repo, .. } => {
+                let home = workspace
+                    .read(cx)
+                    .run(run)
+                    .and_then(|view| view.repos.first().cloned());
+                let landing = Ok(landing_preview(false));
+                let landed = if home.as_ref() == Some(repo) {
+                    HostUpdate::Landed {
+                        run: run.clone(),
+                        landing,
+                    }
+                } else {
+                    HostUpdate::LandedIn {
+                        run: run.clone(),
+                        repo: repo.clone(),
+                        landing,
+                    }
+                };
+                host.landed();
+                workspace.update(cx, |ws, cx| {
+                    ws.apply(landed, cx);
+                    // Landed, it proposes moving its issue.
+                    let catalog = host.catalog(ws.catalog().clone());
+                    ws.apply(HostUpdate::catalog(catalog), cx)
+                })
+            }
             WorkspaceEvent::KeepBranch { run } => {
                 let kept = HostUpdate::BranchKept(run.clone());
                 workspace.update(cx, |ws, cx| ws.apply(kept, cx))
@@ -1657,11 +1706,20 @@ pub fn catalog() -> Catalog {
         plugins: Vec::new(),
         agent: "coder".into(),
         agent_source: Some("ChatGPT plan".into()),
+        // The demo's person, whose mark the boards show: C.
+        person: "cfcosta".into(),
         repos: vec![
             // Its main chat has changes GitHub does not have yet.
             Repo {
                 main: Some(run_id()),
                 unpushed: 3,
+                ahead: vec![
+                    "feat(heiko-ai): cap backoff at 30 s, honor retry-after \
+                     when present"
+                        .into(),
+                    "feat(heiko-ai): jittered exponential backoff".into(),
+                    "feat(host): load AGENTS.md into the system prompt".into(),
+                ],
                 trunk: Some("main".into()),
                 forge: Some("cfcosta/heiko-agent".into()),
                 ..Repo::new("heiko-agent", "~/Code/cfcosta/heiko-agent")
@@ -1674,8 +1732,13 @@ pub fn catalog() -> Catalog {
                 ..Repo::new("heiko-plugins", "~/Code/cfcosta/heiko-plugins")
                     .in_project("heiko-agent")
             },
+            // Two things wait in it: what was imported to look at,
+            // and a change not pushed.
             Repo {
                 main: Some(RunId(Arc::from("docbert-main"))),
+                unpushed: 1,
+                trunk: Some("main".into()),
+                ahead: vec!["fix(index): keep CJK runs whole".into()],
                 forge: Some("cfcosta/docbert".into()),
                 ..Repo::new("docbert", "~/Code/cfcosta/docbert")
             },
@@ -1957,8 +2020,8 @@ impl Script {
                 "calls": {
                     call_id: {
                         "stat": {
-                            "name": "tests",
-                            "state": format!("{passed} / {total}"),
+                            "name": "tests passed",
+                            "state": format!("{passed} of {total}"),
                             "tone": tone,
                         }
                     }
@@ -3369,7 +3432,7 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), listed, "a name opens one screen");
         for name in [
-            "home",
+            "inbox",
             "run",
             "memory",
             "constitution",

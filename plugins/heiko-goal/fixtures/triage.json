@@ -305,7 +305,10 @@
       "icon": "target",
       "line": "goal met · Every mutant in retry.rs is caught",
       "phone_line": "goal · met at check 2 · 1 continuations",
-      "tone": "good"
+      "tone": "good",
+      "waits": {
+        "line": "Goal met at check 2"
+      }
     },
     "status": {
       "detail": null,

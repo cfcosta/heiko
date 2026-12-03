@@ -16,9 +16,42 @@ pub type Screen = fn(&mut Workspace, &DemoHost, &mut Context<Workspace>);
 const OWN_PLUGINS: &str = "heiko-own-plugins";
 
 pub static SCREENS: &[(&str, Screen)] = &[
-    // A new run's composer, and what happened since: on a phone, the
-    // list of runs.
-    ("home", |ws, _, cx| ws.navigate(Route::Home, cx)),
+    // The open project's inbox (ADR 0075), on each kind of item its
+    // boards draw: a run that asks to work in another repository, one
+    // that stopped with its goal not met, one ready to land in two
+    // repositories, a move it proposes once landed, changes not pushed,
+    // issues ready to pick up, a rule holding a final answer, a server
+    // asking to start; and Done, with the switcher's menu open. A phone
+    // shows the list alone for `inbox`, and each item opened.
+    ("inbox", |ws, _, cx| ws.open_inbox(false, cx)),
+    ("inbox-ask", |ws, _, cx| inbox_on(ws, "ask:plugin-docs", cx)),
+    ("inbox-stopped", |ws, _, cx| inbox_on(ws, "stopped:lane-audit", cx)),
+    ("inbox-land", |ws, _, cx| inbox_on(ws, "land:rotation-jitter", cx)),
+    ("inbox-move", |ws, _, cx| {
+        issue_day(ws);
+        ws.open_inbox(false, cx);
+        ws.land_everywhere(&RunId(Arc::from("rotation-jitter")), cx);
+        // The move is proposed once the host says it landed.
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |ws, cx| inbox_on(ws, "move:", cx));
+        })
+        .detach();
+    }),
+    ("inbox-push", |ws, _, cx| inbox_on(ws, "push:heiko-agent", cx)),
+    ("inbox-issues", |ws, _, cx| inbox_on(ws, "issues", cx)),
+    ("inbox-rule", |ws, _, cx| inbox_item_titled(ws, "Constitution", cx)),
+    ("inbox-server", |ws, _, cx| inbox_item_titled(ws, "MCP servers", cx)),
+    ("inbox-done", |ws, _, cx| {
+        ws.open_inbox(false, cx);
+        // Done lists the newest first: the landing, then the answer.
+        ws.land_everywhere(&RunId(Arc::from("rotation-jitter")), cx);
+        ws.answer_repository_ask(&RunId(Arc::from("plugin-docs")), true, cx);
+        ws.show_inbox_tab(true, cx);
+        ws.toggle_switcher(cx);
+    }),
+    // The phone's Runs and More.
+    ("runs", |ws, _, cx| ws.navigate(Route::Runs, cx)),
+    ("more", |ws, _, cx| ws.navigate(Route::More, cx)),
     ("run", |ws, _, cx| ws.navigate(Route::Run(run_id()), cx)),
     // Main's crew tray: two sub-agents at work, one landed, one failed.
     ("crew", |ws, _, cx| crew(ws, cx)),
@@ -126,7 +159,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("new-run", |ws, _, cx| ws.navigate(Route::NewRun, cx)),
     ("issue-move", |ws, _, cx| {
         issue_day(ws);
-        ws.navigate(Route::Run(RunId(Arc::from("rotation-jitter"))), cx)
+        let run = RunId(Arc::from("rotation-jitter"));
+        ws.navigate(Route::Run(run.clone()), cx);
+        ws.land_everywhere(&run, cx);
+        // Landed, its chat is closed: the move waits at its end.
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |ws, cx| {
+                ws.navigate(Route::Run(run.clone()), cx)
+            });
+        })
+        .detach();
     }),
     ("suggestions", |ws, _, cx| {
         let link = heiko_luau_plugins::ui::project_page_link(
@@ -764,6 +806,35 @@ fn board(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         },
         cx,
     );
+}
+
+/// Opens the inbox on the waiting item whose id starts with `id`.
+fn inbox_on(ws: &mut Workspace, id: &str, cx: &mut Context<Workspace>) {
+    ws.open_inbox(false, cx);
+    let row = ws
+        .inbox_waiting()
+        .iter()
+        .position(|item| item.id.starts_with(id));
+    if let Some(row) = row {
+        ws.select_inbox(row, cx);
+    }
+}
+
+/// Opens the inbox on the waiting item of no run titled `title`: a
+/// plugin's.
+fn inbox_item_titled(
+    ws: &mut Workspace,
+    title: &str,
+    cx: &mut Context<Workspace>,
+) {
+    ws.open_inbox(false, cx);
+    let row = ws
+        .inbox_waiting()
+        .iter()
+        .position(|item| item.title == title);
+    if let Some(row) = row {
+        ws.select_inbox(row, cx);
+    }
 }
 
 /// Sets the workspace's clock to the day heiko-issues' demo book was
@@ -1759,7 +1830,7 @@ fn agents(
         }
         AgentsAt::Conversation => ws.open_agent("pr-triage", cx),
         AgentsAt::New => ws.navigate(agents(heiko_agents::ui::NEW), cx),
-        AgentsAt::Home => ws.navigate(Route::Home, cx),
+        AgentsAt::Home => ws.open_inbox(false, cx),
         AgentsAt::Details => {
             ws.open_agent("pr-triage", cx);
             ws.toggle_sheet(cx);
@@ -2604,7 +2675,7 @@ fn sidebar_states(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     workspace.show_older_runs(&"heiko-agent".into(), cx);
     // On main; a phone shows its list of runs.
     workspace.navigate(Route::Run(main), cx);
-    workspace.navigate(Route::Home, cx);
+    workspace.open_inbox(false, cx);
 }
 
 /// A chat that scheduled itself a look at a review, woke on it, and has

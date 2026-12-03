@@ -1102,7 +1102,8 @@ impl<'a> Draw<'a> {
                     .and_then(|ui| ui.get(&key))
                     .and_then(Value::as_bool)
                     .unwrap_or(*open);
-                // One wording opens and folds everything (ADR 0073).
+                // One wording opens and folds a section under its
+                // heading (ADR 0073).
                 let turn: &'static str = if open { "fold" } else { "open" };
                 let head = if *small {
                     div()
@@ -1152,7 +1153,15 @@ impl<'a> Draw<'a> {
                                     )
                                 }),
                         )
-                        .child(link_action(turn, t))
+                        // The line is the control: an open one ends
+                        // with the chevron that folds it, a closed
+                        // one with nothing (ADR 0075).
+                        .when(open, |head| {
+                            head.child(
+                                icon(Icon::Up, IconSize::BASE, t.dim)
+                                    .flex_shrink_0(),
+                            )
+                        })
                 } else {
                     section_header(title.clone(), Some(turn.into()), t)
                 };

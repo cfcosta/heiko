@@ -1,49 +1,26 @@
 -- What a project gives heiko of its issues outside the board: the
--- first ready ones for Home, as `project_data`'s `home`, and the quiet
--- count beside Issues. The fixture `demo` is what heiko's demo
--- (crates/heiko-demo) shows of heiko-agent: the book of the boards in
--- docs/design/0075, id for id.
+-- count beside Issues, and the book heiko lists what is ready and each
+-- proposed move from, in the inbox (ADR 0075). The fixture `demo` is
+-- what heiko's demo (crates/heiko-demo) shows of heiko-agent: the book of
+-- the boards in docs/design/0075, id for id.
 local heiko = require("heiko")
 local t = heiko.test
 local issues = require("issues")
 
--- A list's rows, as plain tables.
-local function plain(rows)
-	local out = {}
-	for _, row in ipairs(rows) do
-		table.insert(out, { id = row.id, title = row.title, detail = row.detail, write = row.write })
-	end
-	return out
-end
-
-t.case("home lists the ready issues, each writing what a run on it starts with", function()
+t.case("the count beside Issues is the ready ones, and the list of them is the book's", function()
 	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
-	t.equal(#run:project_data().home.rows, 0)
+	t.equal(run:project_data().nav, { detail = "0" })
 	local a = run:tool("issue_create", { title = "fix the sync", priority = "P1" }).issue.id
 	run:at("2026-11-05T10:00:00Z")
-	local b = run:tool("issue_create", { title = "draw the board", priority = "P0" }).issue.id
+	run:tool("issue_create", { title = "draw the board", priority = "P0" })
 	run:tool("issue_create", { title = "write the docs", blocked_by = { a } })
 	local data = run:project_data()
-	local home = data.home
-	t.equal(home.title, "Ready to pick up")
-	t.equal(home.meta, "this project's issues")
-	t.equal(plain(home.rows), {
-		{ id = b, title = "draw the board", detail = "P0", write = "Work on " .. b .. ": draw the board." },
-		{ id = a, title = "fix the sync", detail = "P1", write = "Work on " .. a .. ": fix the sync." },
-	})
-	-- The count beside Issues is the ready ones, and asks for nothing.
 	t.equal(data.ready, 2)
-	t.equal(data.nav, { detail = "2 ready" })
-end)
-
-t.case("home lists three issues at most", function()
-	local run = t.run({})
-	for n = 1, 5 do
-		run:tool("issue_create", { title = "issue " .. n })
-	end
-	local data = run:project_data()
-	t.equal(data.ready, 5)
-	t.equal(#data.home.rows, 3)
+	t.equal(data.nav, { detail = "2" })
+	-- Home is gone: heiko lists what is ready from the book, in the inbox.
+	t.equal(data.home, nil)
+	t.equal(data.inbox, nil)
+	t.equal(#data.issues.issues, 3)
 end)
 
 -- The demo's project, as the boards draw it. The ids are the boards',
@@ -155,16 +132,19 @@ t.case("the demo's book is the boards', id for id", function()
 		"Landed. Move is-7a20 to Done?",
 	})
 	t.equal({ move.confirm.label, move.refuse.label }, { "Move to Done", "Leave in To land" })
-	-- Beside Issues: the three that are ready; Home lists them.
-	t.equal(data.nav, { detail = "3 ready" })
+	-- Beside Issues: the three that are ready, as the book has them.
+	t.equal(data.nav, { detail = "3" })
 	local titles = {}
-	for _, row in ipairs(data.home.rows) do
-		table.insert(titles, row.title .. " " .. row.detail)
+	for _, issue in ipairs(book.issues) do
+		if issue.column == "ready" then
+			table.insert(titles, issue.title .. " " .. issue.priority)
+		end
 	end
+	table.sort(titles)
 	t.equal(titles, {
 		"Jitter on top of the hint P2",
-		"Retry budget per request P2",
 		"Log malformed headers once per run P3",
+		"Retry budget per request P2",
 	})
 end)
 

@@ -1,6 +1,6 @@
 # What needs the person
 
-With several chats going, the sidebar and Home say which need the
+With several chats going, the sidebar and the inbox say which need the
 person, and heiko notifies the desktop while its window is not focused. Code:
 `heiko_ui_remote::attention`, `heiko-ui`'s `host/forecast.rs` and
 `notify.rs`.
@@ -50,22 +50,77 @@ confirm (`Waiting::needs_confirmation`); only then has it a mark.
 - **Ended chats stay listed:** a chat that landed or was dropped is
   closed, but its row stays, dim, with no marks and no close button. A
   chat closed by hand leaves the sidebar.
-- **What needs the person** (`Attention::needs_you`): open chats that
-  ask, would conflict, are ready to land, or wait in the queue for a
-  confirmation, and a main chat with conflicts on it. A repository's
-  or an agent's tile on the rail has a pip while it holds one, and
-  Home's tile counts them all, with what plugins hold for the person.
-- **Home** lists what happened across runs and agents
-  (`Workspace::since`, at most 14): the runs at work, then those that
-  ask, are ready to land or would conflict, failed, met a goal or
-  stopped at a limit, or have replies not read; what agents left for
-  the person; and each repository's changes the forge lacks. Each is
-  when, its mark, whose it is, one line and one action (answer, read,
-  push). The action of one that waits on the person stands out.
+- **What waits on the person** is in the project's inbox (below). The
+  sidebar's Inbox row has the count of what waits in the open project,
+  and the switcher's menu has each project's. No other row carries a
+  mark that asks for the person: the rows of issues, the constitution,
+  memory and MCP servers carry counts only (ADR 0075).
 - **Phones** fold the same facts from the snapshot and the updates
   they get. A phone's row leads with the mark and has the line under
   its name; a working chat keeps a plugin's line (a goal's) when it
   has one.
+
+## The inbox
+
+Each project has one inbox (ADR 0075, `heiko_ui_remote::inbox`), with
+two tabs. The app opens on it; on a desktop the list is at the left and
+what the selected item is about at the right, and a phone shows the
+list alone and opens an item to its answer.
+
+**Waiting** is worked out, never kept (`Workspace::waiting_in`), from
+what every interface already has, so a phone works out the same list.
+In order:
+
+1. the project's runs that wait, by what they wait for, the newest
+   first;
+2. the moves proposed for its issues (the book of `points::ISSUES`);
+3. each repository's changes the forge lacks;
+4. `Issues`, one item, while issues are ready to pick up;
+5. what plugins put there (`points::INBOX`), in the plugins' order;
+6. what plugins' things left for the person (`points::WAITING`, an
+   agent's words): they are no project's, so every listed project has
+   them.
+
+A run is in the inbox at most once, as the one thing it waits for. The
+order that decides it is `inbox::Rank`; of a run's items the first
+stays (`inbox::one_per_run`):
+
+| Rank      | The run                                                                 |
+| --------- | ----------------------------------------------------------------------- |
+| `Ask`     | asks a question, asks to work in another repository, or waits in the landing queue for conflicts to be confirmed |
+| `Held`    | is named by a plugin's item (`InboxItem::run`): a rule holds its final answer |
+| `Stopped` | was stopped, failed, reached a limit, was cut off by heiko closing, left its goal not met, or has conflicts |
+| `Land`    | is ready to land                                                        |
+| `Move`    | proposed a move of its issue                                            |
+
+A run at work that needs nothing is not there, nor one that waits its
+turn in the landing queue, landed, was dropped or was closed. A
+sub-agent is there only when it asks. A plugin words its run's item
+through its row (`RowNote::waits`): a goal says "The goal is not met, 2
+of 2 continuations used" and offers "Continue, 2 more". With no such
+words, a run ready to land says what its newest call says of the run
+(`points::CARD_STAT`: "52 of 52 tests passed"), else how many changes
+would land.
+
+An item is answered where it is listed, with the cards a run's chat
+ends on: the ask's answers, the landing card, and for a run that
+stopped the card with Continue (the plugin's own answer, or Resume
+after heiko closed), Fork where the run can be forked, and Close run
+(`ui/stopped.rs`). A main chat, which stays open, has "Leave it" there
+instead: it takes the item out, and nothing else changes. Enter opens
+the selected item's run or issue in full, and Esc returns to the same
+row. Up and down move the selection.
+
+**Done** is kept: each answer is a value of the interface's state
+(`heiko_ui_plugin::UiState`, ADR 0045) under `heiko-inbox`, as
+`done/<project>/<stamp>/<item id>`, so the computer saves it and every
+phone shows it. The device the person answered on writes it once the
+item has left Waiting (`Workspace::settle_inbox`), with how it was
+answered: "You allowed heiko-plugins", "Landed in heiko-agent and
+heiko-plugins", an answer's own `said`. An answer nothing came of (a
+landing or a push that failed) is forgotten, and its item waits on.
+Done keeps the newest 50 of a project. An item left as it is has a
+second key, `left/<project>/<item id>`.
 
 ## Landing forecasts
 

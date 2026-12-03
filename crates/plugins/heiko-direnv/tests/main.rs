@@ -3,4 +3,5 @@
 //! costs (docs/reference/testing.md, "One binary per crate").
 
 mod host;
+mod inbox;
 mod real_direnv;

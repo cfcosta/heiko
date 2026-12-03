@@ -47,6 +47,9 @@ pub struct DemoHost {
     /// The projects' own copies, by project id, then plugin.
     repo_settings: Mutex<BTreeMap<String, BTreeMap<String, Value>>>,
     pushed: Mutex<Option<mpsc::UnboundedReceiver<Push>>>,
+    /// Whether the run that is ready to land has landed: it proposes
+    /// moving its issue only then.
+    landed: std::sync::atomic::AtomicBool,
     /// Plugins whose entry and data a screen set, whatever their host
     /// half says.
     pinned: Mutex<Vec<(PluginInfo, PluginValue)>>,
@@ -168,6 +171,7 @@ impl DemoHost {
             settings,
             repo_settings: Mutex::default(),
             pushed: Mutex::new(Some(pushed)),
+            landed: std::sync::atomic::AtomicBool::new(false),
             pinned: Mutex::default(),
             skills_app,
             github,
@@ -182,6 +186,13 @@ impl DemoHost {
     /// host never reaches.
     pub fn pin(&self, info: PluginInfo, data: PluginValue) {
         self.pinned.lock().expect("not poisoned").push((info, data));
+    }
+
+    /// The run that was ready to land has landed: its issue's move is
+    /// proposed from here on.
+    pub fn landed(&self) {
+        self.landed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `catalog` with what the plugins have now: their entries, data and
@@ -302,23 +313,59 @@ impl DemoHost {
             .filter_map(|plugin| {
                 let kept = &crate::luau_fixture(plugin, "demo")["project_data"]
                     [&repo.id.0];
-                (!kept.is_null()).then(|| (plugin.to_owned(), kept.clone()))
+                let mut kept = kept.clone();
+                // A run proposes its issue's move once it landed.
+                if !self.landed.load(std::sync::atomic::Ordering::Relaxed)
+                    && let Some(moves) = kept.pointer_mut("/issues/moves")
+                {
+                    *moves = serde_json::json!([]);
+                }
+                (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
             .collect();
             if repo.name == "heiko-agent" {
-                // heiko-constitution's project_data for heiko-agent: 6 rules, 1
-                // waiting in review (matching plugins/heiko-constitution/fixtures/pages.json).
+                // heiko-constitution's project_data for heiko-agent: 6
+                // rules, and a final answer of the main chat that R6
+                // holds, as its item in the inbox (what
+                // plugins/heiko-constitution/src/inbox.luau makes of it).
                 values.insert(
                     heiko_luau_plugins::names::CONSTITUTION.to_owned(),
                     serde_json::json!({
                         "rev": 0,
                         "rules": 6,
                         "waiting": 1,
-                        "nav": {
-                            "detail": "6 rules",
-                            "badge": "1",
-                            "tone": "warn",
-                        },
+                        "inbox": [{
+                            "id": "review/001",
+                            "icon": "shield",
+                            "title": "Constitution",
+                            "line": "Rule R6 holds a final answer",
+                            "run": "retry-after",
+                            "detail": { "piece": "stack", "children": [
+                                { "piece": "card", "children": [
+                                    { "piece": "row", "children": [
+                                        { "piece": "mono", "text": "R6" },
+                                        { "piece": "text", "text": "The final \
+                                          answer names the tests that ran and \
+                                          their result." },
+                                    ] },
+                                ] },
+                                { "piece": "text", "text": "Make the HTTP \
+                                  client honor retry-after on 429s" },
+                            ] },
+                            "prompt": "This final answer is held",
+                            "actions": [
+                                { "label": "Send it back",
+                                  "action": "send_back",
+                                  "args": { "ids": ["review/001"] },
+                                  "primary": true,
+                                  "said": "You sent it back" },
+                                { "label": "Let it through",
+                                  "action": "fine",
+                                  "args": { "ids": ["review/001"] },
+                                  "said": "You let it through" },
+                            ],
+                            "open": { "label": "All rules", "page": "rules" },
+                        }],
                     }),
                 );
             }

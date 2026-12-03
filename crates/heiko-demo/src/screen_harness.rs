@@ -558,8 +558,9 @@ impl Driver {
             "assert_layout_clean" => {
                 let elements = self.probed();
                 let mut problems = Vec::new();
-                for el in elements {
-                    if let Some(issue) = layout_issue(&el, self.width) {
+                for el in &elements {
+                    if let Some(issue) = layout_issue(el, &elements, self.width)
+                    {
                         problems
                             .push(format!("{}({:?}): {issue}", el.kind, el.id));
                     }
@@ -601,7 +602,9 @@ impl Driver {
             elements
                 .iter()
                 .enumerate()
-                .map(|(i, el)| (i, el, layout_issue(el, self.width)))
+                .map(|(i, el)| {
+                    (i, el, layout_issue(el, &elements, self.width))
+                })
                 .collect();
         // Surface offending elements first if the screen has many controls.
         if indexed.len() > MAX_SHOWN {
@@ -815,12 +818,22 @@ impl Driver {
     }
 }
 
-fn layout_issue(el: &ProbedElement, viewport_width: f32) -> Option<String> {
+/// What of the layout laws `el` breaks: no size, or a side of it out
+/// of the screen. What is inside a sideways scroller among `elements`
+/// may be out of it.
+fn layout_issue(
+    el: &ProbedElement,
+    elements: &[ProbedElement],
+    viewport_width: f32,
+) -> Option<String> {
     let x: f32 = el.bounds.origin.x.into();
     let w: f32 = el.bounds.size.width.into();
     let h: f32 = el.bounds.size.height.into();
     if w <= 0. || h <= 0. {
         return Some(format!("ZERO SIZE ({w:.1}x{h:.1})"));
+    }
+    if !probe::runs_out(el, elements, viewport_width) {
+        return None;
     }
     if x < -1. {
         return Some(format!(
@@ -938,7 +951,7 @@ fn annotate_violations(
     let thickness = (2.0 * scale).round() as u32;
     let mut has_overflow = false;
     for el in elements {
-        if layout_issue(el, viewport_width).is_none() {
+        if layout_issue(el, elements, viewport_width).is_none() {
             continue;
         }
         let x: f32 = el.bounds.origin.x.into();
@@ -1080,8 +1093,8 @@ mod tests {
         let runner = screen_runner();
         let mut session = runner.start().expect("start screen session");
         session
-            .call(json!({ "op": "open", "screen": "home" }))
-            .expect("open home");
+            .call(json!({ "op": "open", "screen": "inbox" }))
+            .expect("open inbox");
         session
             .call(json!({ "op": "resize", "width": 390.0, "height": 844.0 }))
             .expect("resize");

@@ -158,6 +158,7 @@ pub use view::{
     RepoKind,
     Request,
     RowNote,
+    RowWaits,
     RunInfo,
     SCOPE,
     Sink,

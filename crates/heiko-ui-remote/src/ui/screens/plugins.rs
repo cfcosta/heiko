@@ -286,6 +286,19 @@ fn list(
         // Choices first: who fills a slot several plugins can.
         .children(roles)
         .children(groups)
+        // What plugins make that runs work in: the agents, each with
+        // its conversation.
+        .children(
+            Some(ui::chrome::agents(ws, t, cx))
+                .filter(|rows| !rows.is_empty())
+                .map(|rows| {
+                    div()
+                        .debug_selector(|| "plugins-kinds".to_owned())
+                        .flex()
+                        .flex_col()
+                        .children(rows)
+                }),
+        )
         .into_any_element()
 }
 

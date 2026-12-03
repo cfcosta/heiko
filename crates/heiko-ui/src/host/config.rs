@@ -295,7 +295,8 @@ impl ProjectList {
     /// names each of its repositories once and no repository the list
     /// lacks; a repository two projects name stays in the first; one no
     /// project names gets a project of its own; a project left with no
-    /// repository goes, and with it its place among the open ones.
+    /// repository goes, and one that is not listed ([`Self::lists`]) has
+    /// no place among the open ones.
     pub(super) fn settle(&mut self) {
         let mut taken: std::collections::BTreeSet<RepoId> = Default::default();
         let known: Vec<RepoId> =
@@ -326,7 +327,7 @@ impl ProjectList {
         let projects: Vec<ProjectId> = self
             .projects
             .iter()
-            .filter(|project| !project.hidden)
+            .filter(|project| self.lists(&project.id))
             .map(|project| project.id.clone())
             .collect();
         self.open.retain(|id| projects.contains(id));
@@ -393,6 +394,15 @@ impl ProjectList {
             .filter_map(|id| self.repo_by_id(id))
             .filter(|listed| !listed.hidden)
             .collect()
+    }
+
+    /// Whether the project `id` is listed: it is not removed, and has a
+    /// repository the person has not removed. One whose repositories
+    /// were all removed or moved away stays for History alone, which
+    /// names it for their runs.
+    pub(super) fn lists(&self, id: &ProjectId) -> bool {
+        self.project(id).is_some_and(|project| !project.hidden)
+            && !self.repos_of(id).is_empty()
     }
 
     /// Whether the repository listed as `name` shows: neither it nor its
@@ -594,7 +604,8 @@ impl ProjectList {
 
     /// Moves the repository listed as `name` into the project `to`: it
     /// leaves the one it was in, which goes when that was its last
-    /// repository. Says whether it moved.
+    /// repository, and is no longer listed ([`Self::lists`]) when only
+    /// removed ones are left in it. Says whether it moved.
     pub(super) fn move_repo(&mut self, name: &str, to: &ProjectId) -> bool {
         let Some(id) = self.repo(name).map(|listed| listed.id.clone()) else {
             return false;

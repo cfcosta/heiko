@@ -179,7 +179,24 @@ impl Workspace {
         answer: &MoveAnswer,
         cx: &mut Context<Self>,
     ) {
+        // Done says the answer once the move no longer waits.
+        let proposed = self.open_project().and_then(|project| {
+            let (_, book) = self.issue_book_of(&project)?;
+            let proposed = book.moves.iter().find(|proposed| {
+                &proposed.confirm == answer || &proposed.refuse == answer
+            })?;
+            Some((project, format!("move:{}", proposed.id)))
+        });
+        if let Some((project, id)) = proposed {
+            self.answering(
+                &project,
+                &id,
+                crate::inbox::Answer::Said(answer.label.clone()),
+                cx,
+            );
+        }
         self.act_in_project(plugin, &answer.action, &answer.args, cx);
+        self.settle_inbox(cx);
     }
 
     /// Carries out `plugin`'s `action` as a button of its page of the
@@ -251,7 +268,7 @@ impl Workspace {
     pub(super) fn start_issue(&self) -> Option<String> {
         match &self.route {
             Route::Issue { issue } => Some(issue.clone()),
-            Route::Home | Route::NewRun => self.new_run_issue(),
+            Route::NewRun => self.new_run_issue(),
             _ => None,
         }
     }

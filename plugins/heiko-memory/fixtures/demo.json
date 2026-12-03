@@ -3095,6 +3095,101 @@
         }
       ],
       "edited": "2 days ago",
+      "inbox": [
+        {
+          "actions": [
+            {
+              "action": "import_keep",
+              "args": {
+                "repo": "docbert"
+              },
+              "label": "Keep 2 notes",
+              "primary": true,
+              "said": "You kept 2 notes"
+            },
+            {
+              "action": "act",
+              "args": {
+                "act": {
+                  "act": "not_now",
+                  "repo": "docbert"
+                }
+              },
+              "label": "Not now",
+              "said": "You left them for later"
+            }
+          ],
+          "detail": {
+            "children": [
+              {
+                "piece": "text",
+                "text": "Claude Code kept 9 notes for ~/Code/cfcosta/docbert, and Codex 4 task summaries."
+              },
+              {
+                "children": [
+                  {
+                    "piece": "mono",
+                    "text": "fact"
+                  },
+                  {
+                    "children": [
+                      {
+                        "piece": "text",
+                        "text": "Searches go through the BM25 index first"
+                      },
+                      {
+                        "mono": false,
+                        "piece": "toned",
+                        "text": "Candidates come from BM25 before ColBERT reranks them.",
+                        "tone": "neutral"
+                      }
+                    ],
+                    "piece": "stack"
+                  }
+                ],
+                "piece": "row"
+              },
+              {
+                "children": [
+                  {
+                    "piece": "mono",
+                    "text": "decision"
+                  },
+                  {
+                    "children": [
+                      {
+                        "piece": "text",
+                        "text": "Embeddings are rebuilt when the model changes"
+                      },
+                      {
+                        "mono": false,
+                        "piece": "toned",
+                        "text": "The cache is keyed by model, so a new model re-encodes.",
+                        "tone": "neutral"
+                      }
+                    ],
+                    "piece": "stack"
+                  }
+                ],
+                "piece": "row"
+              }
+            ],
+            "piece": "stack"
+          },
+          "icon": "memory",
+          "id": "import:docbert",
+          "line": "2 notes are ready to look at",
+          "open": {
+            "label": "Review 2 notes",
+            "page": "import",
+            "params": {
+              "repo": "docbert"
+            }
+          },
+          "prompt": "Claude Code and Codex know this repository",
+          "title": "Memory"
+        }
+      ],
       "nav": {
         "detail": "3 notes"
       },

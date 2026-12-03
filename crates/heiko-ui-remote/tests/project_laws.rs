@@ -7,6 +7,8 @@
 //! - hiding a project, or removing a repository from one, takes its
 //!   runs out of the sidebar, search and the need-you counts, and
 //!   History still lists them under the project's name;
+//! - a project with no repository left, each removed or moved away, is
+//!   not listed, and History still names it;
 //! - the selection is always a listed project, and a new run starts in
 //!   one of its repositories.
 
@@ -284,7 +286,7 @@ fn a_hidden_projects_runs_are_in_history_alone(cx: &mut TestAppContext) {
                 .iter()
                 .all(|hit| { hit.pick != Pick::Run(RunId("fix".into())) })
         );
-        assert_eq!(ws.need_you(&a), 0);
+        assert_eq!(ws.waiting_count(&a), 0);
         let history: Vec<&str> =
             ws.history_runs(Some(&a)).map(|run| &*run.id.0).collect();
         assert_eq!(history, ["a-main", "fix"]);
@@ -316,6 +318,57 @@ fn a_moved_repository_takes_its_runs_along(cx: &mut TestAppContext) {
         let of_a: Vec<&str> = ws.runs_of(&a).map(|run| &*run.id.0).collect();
         assert_eq!(of_a, ["fix"]);
         assert_eq!(ws.catalog().repos_of(&"a".into()).len(), 2);
+        check(ws);
+    });
+}
+
+/// Pinned: a project whose other repositories were removed is not
+/// listed once its last one moves away, though it was the one selected;
+/// History still lists the removed ones' runs under its name.
+#[gpui::test]
+fn a_project_with_no_repository_left_is_not_listed(cx: &mut TestAppContext) {
+    let mut catalog = Catalog::default();
+    let mut runs = Vec::new();
+    for (project, repos) in [("p0", 1), ("p1", 1), ("p2", 3), ("p3", 1)] {
+        let mut ids = Vec::new();
+        for r in 0..repos {
+            let name = format!("{project}-r{r}");
+            let main = RunId(format!("{name}-main").into());
+            catalog.repos.push(Repo {
+                main: Some(main.clone()),
+                ..Repo::new(&*name, format!("/home/p/{name}"))
+                    .in_project(project)
+            });
+            runs.push(
+                RunView::new(main, "main", "coder", "m")
+                    .in_project(project, &*name),
+            );
+            ids.push(RepoId(name));
+        }
+        catalog.projects.push(Project::new(project, project, ids));
+    }
+    let (workspace, mut cx) = open(cx, runs, catalog);
+    let (p0, p2) = (ProjectId::from("p0"), ProjectId::from("p2"));
+    workspace.update(&mut cx, |ws, cx| {
+        ws.remove_repo("p2-r0", cx);
+        ws.remove_repo("p2-r1", cx);
+        ws.choose_project(&p2, cx);
+        assert_eq!(ws.selected_repo(), Some("p2-r2"));
+        // The host moved the last one to another project.
+        let mut moved = ws.catalog().clone();
+        let id = moved.repo("p2-r2").unwrap().id.clone();
+        moved.project_mut(&p2).unwrap().repos.retain(|repo| repo != &id);
+        moved.project_mut(&p0).unwrap().repos.push(id);
+        moved.repo_mut("p2-r2").unwrap().project = p0.clone();
+        ws.apply(HostUpdate::catalog(moved), cx);
+        assert!(!ws.catalog().is_listed_project(&p2));
+        assert!(ws.project_rows("").iter().all(|rows| rows.project.id != p2));
+        assert_eq!(ws.selected_project(), Some(&p0));
+        assert_eq!(ws.selected_repo(), Some("p0-r0"));
+        let history: Vec<&str> =
+            ws.history_runs(Some(&p2)).map(|run| &*run.id.0).collect();
+        assert_eq!(history, ["p2-r0-main", "p2-r1-main"]);
+        assert_eq!(ws.catalog().project_name(&p2), "p2");
         check(ws);
     });
 }

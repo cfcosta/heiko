@@ -246,8 +246,14 @@ impl Workspace {
         if self.open_projects.insert(id.clone()) {
             self.emit_open_projects(cx);
         }
+        // Another project opens on its inbox, from the top.
         if self.tree_of() != Some(TreeOf::Project(id.clone())) {
-            self.navigate(Route::Home, cx);
+            self.open_inbox(false, cx);
+        }
+        if matches!(self.route, Route::Inbox { .. }) {
+            self.inbox_at.set(0);
+            self.route = Route::inbox();
+            self.entered(cx);
         }
         // An issue is its project's: another project shows its board.
         if matches!(self.route, Route::Issue { .. }) {
@@ -866,7 +872,7 @@ impl Workspace {
             || self.route == Route::Repositories
         {
             self.back_stack.clear();
-            self.route = Route::Home;
+            self.route = Route::inbox();
         }
         let stamp = self.tick_hlc();
         let replica = self.hlc.replica();

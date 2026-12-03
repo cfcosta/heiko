@@ -1,7 +1,7 @@
 //! The phone's own chrome: its top bar, a row of tabs, and the bar at
 //! the bottom.
 
-use gpui::{AnyElement, Div, SharedString, Stateful, div, prelude::*};
+use gpui::{AnyElement, Div, SharedString, div, prelude::*};
 
 use super::{SquareLook, probed, project_square};
 use crate::{
@@ -65,7 +65,9 @@ pub fn phone_project(
             .font_weight(weight::STRONG)
             .text_color(t.text)
             .cursor_pointer()
-            .child(project_square(letters.into(), SquareLook::Current, t))
+            // Outside the sidebar's switcher the open project's
+            // square is filled (`.sq`).
+            .child(project_square(letters.into(), SquareLook::Filled, t))
             .child(div().min_w(size::NONE).truncate().child(name.clone()))
             .child(icon(Icon::Down, IconSize::BASE, t.text)),
         "project",
@@ -95,24 +97,30 @@ pub fn phone_back(label: impl Into<SharedString>, t: &Theme) -> Div {
     )
 }
 
-/// A row of tabs under the phone's top bar (`.ptabs`). It scrolls
-/// sideways when the tabs do not fit.
+/// A row of tabs under the phone's top bar (`.ptabs`): one row, each
+/// tab at its own width (`.ph .tabx`), which scrolls sideways when the
+/// tabs do not fit. The probe knows it as a sideways scroller, so a
+/// tab past the screen's side breaks no layout law.
 pub fn phone_tabs(
     id: &'static str,
     tabs: Vec<AnyElement>,
     t: &Theme,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_shrink_0()
-        .gap(sp(1.))
-        .px(sp(3.))
-        .py(sp(2.))
-        .border_b_1()
-        .border_color(t.border)
-        .overflow_x_scroll()
-        .children(tabs)
+) -> Div {
+    crate::probe::scroller(
+        div()
+            .id(id)
+            .flex()
+            .gap(sp(1.))
+            .px(sp(3.))
+            .py(sp(2.))
+            .border_b_1()
+            .border_color(t.border)
+            .overflow_x_scroll()
+            .children(
+                tabs.into_iter().map(|tab| div().flex_shrink_0().child(tab)),
+            ),
+        id,
+    )
 }
 
 /// One place of the [`phone_nav`]: its icon over its name, the open one

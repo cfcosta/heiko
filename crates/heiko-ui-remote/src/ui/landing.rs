@@ -304,14 +304,21 @@ pub(super) fn landed_row(
     end_repo_row(name, changed, Some(action), t)
 }
 
+/// How much of a parent's title a landing's buttons say.
+const TARGET_SHOWN: usize = 32;
+
 /// Where `run` lands, as its buttons name it: its parent's title for a
 /// fork. None for a sub-agent, which lands as it returns, and for a
 /// main chat, which commits on trunk.
 pub fn target(ws: &Workspace, run: &RunView) -> Option<String> {
     match &run.origin {
+        // A long title is cut: a button never runs past its card.
         Origin::Fork { from, .. } => Some(ws.run(from).map_or_else(
             || "its parent".to_owned(),
-            |view| view.title.clone(),
+            |view| match view.title.char_indices().nth(TARGET_SHOWN) {
+                Some((cut, _)) => format!("{}\u{2026}", &view.title[..cut]),
+                None => view.title.clone(),
+            },
         )),
         Origin::Root | Origin::SubAgent { .. } => None,
     }

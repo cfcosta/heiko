@@ -11,7 +11,7 @@
     "store": true,
     "transcript": false,
     "archive": false,
-    "chats": false,
+    "chats": true,
     "files": []
   },
   "settings": null,
@@ -50,6 +50,7 @@
     "remove",
     "reset",
     "save",
+    "send_back",
     "settings",
     "try",
     "write"

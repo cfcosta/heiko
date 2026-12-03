@@ -5,6 +5,7 @@ use gpui::{App, KeyBinding};
 use super::{
     GoBack,
     NewRun,
+    OpenItem,
     Search,
     ShowHistory,
     ShowPlugins,
@@ -164,6 +165,8 @@ fn own_keys() -> Vec<KeyBinding> {
         KeyBinding::new("up", SlashUp, Some(CONTEXT)),
         KeyBinding::new("down", SlashDown, Some(CONTEXT)),
         KeyBinding::new("tab", SlashComplete, Some(CONTEXT)),
+        // The inbox: Enter opens the selected item in full.
+        KeyBinding::new("enter", OpenItem, Some(CONTEXT)),
     ]
 }
 

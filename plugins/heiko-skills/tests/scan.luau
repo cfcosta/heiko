@@ -40,7 +40,10 @@ t.case("a folder with a SKILL.md and a description is a skill", function()
 	t.equal(reasons.Bad, 'its name, "Bad", is not lower-case letters, digits and hyphens, up to 64')
 	t.equal(reasons.twin, "another skill is named release-notes; this one is not offered")
 	t.equal(reasons[".hidden"], nil)
-	t.equal(app.nav, { detail = "1 skill", badge = "4", tone = "bad" })
+	-- The row counts the skills; the four that are none wait in the inbox.
+	t.equal(app.nav, { detail = "1 skill" })
+	t.equal(#app.inbox, 1)
+	t.equal(app.inbox[1].line, "4 folders are not skills")
 end)
 
 t.case("a skill of the person's is offered over one heiko ships", function()

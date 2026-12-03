@@ -15,6 +15,7 @@ local ui = heiko.ui
 local rules = require("rules")
 local checks = require("checks")
 local page = require("page")
+local inbox = require("inbox")
 
 local store = heiko.store
 local NAME = checks.NAME
@@ -391,6 +392,49 @@ local function drafting(fresh, change)
 	store.bump()
 end
 
+-- The review queue's keys `args` names: `id`, and each of `ids`.
+local function queued(args)
+	local ids = {}
+	table.insert(ids, heiko.values.opt(args.id))
+	local many = heiko.values.opt(args.ids)
+	for _, id in ipairs(type(many) == "table" and many or {}) do
+		table.insert(ids, id)
+	end
+	-- Only the queue's own: any other key is not an answer's to settle.
+	local queue = {}
+	for _, id in ipairs(ids) do
+		if type(id) == "string" and string.sub(id, 1, #"review/") == "review/" then
+			table.insert(queue, id)
+		end
+	end
+	return queue
+end
+
+-- Takes each of `ids` that still waits off the review queue, for good,
+-- and lists it as handled, `what` saying how; whether any did.
+local function settle(ids, what)
+	return store.transact(function(tx)
+		local list = heiko.values.copy_list(tx.get("handled") or {})
+		local changed = false
+		for _, id in ipairs(ids) do
+			local item = tx.get(id)
+			if item ~= nil then
+				tx.delete(id)
+				local shown = item.tool and (item.tool .. " " .. item.shown) or ("final answer: " .. item.shown)
+				table.insert(list, { what = what, shown = shown, rule = item.rule, title = item.title })
+				changed = true
+			end
+		end
+		while #list > HANDLED do
+			table.remove(list, 1)
+		end
+		if changed then
+			tx.put("handled", list)
+		end
+		return changed
+	end)
+end
+
 local actions = {
 	-- Opens the editor on a new rule, or on `rule`.
 	open = function(args, _, env)
@@ -533,34 +577,49 @@ local actions = {
 		store.bump()
 	end,
 	-- A flagged call or answer looked fine: off the queue, for good.
-	fine = function(args, _, env)
-		local id = heiko.values.opt(args.id)
-		if type(id) ~= "string" then
+	-- `id` is one of the queue's, or `ids` several: a held answer the
+	-- person lets through from the inbox.
+	fine = function(args)
+		if settle(queued(args), "fine") then
+			store.bump()
+		end
+	end,
+	-- The person sends a held final answer back from the inbox: its run
+	-- is told each rule it breaks, and answers again. `ids` are the
+	-- queue's, all of one run. A run that takes no message keeps the
+	-- answer waiting, and says why.
+	send_back = function(args)
+		local run, reasons, told = nil, {}, {}
+		local constitution = constitution_of()
+		local ids = {}
+		for _, id in ipairs(queued(args)) do
+			local item = store.get(id)
+			if item ~= nil and item.tool == nil and (run == nil or item.run == run) then
+				run = item.run
+				table.insert(ids, id)
+				if not told[item.rule] then
+					told[item.rule] = true
+					local rule = constitution and rules.find(constitution, item.rule)
+					table.insert(reasons, inbox.reason(item.rule, rule and rule.text))
+				end
+			end
+		end
+		if run == nil then
 			return
 		end
-		local changed = store.transact(function(tx)
-			local item = tx.get(id)
-			if item == nil then
-				return false
-			end
-			tx.delete(id)
-			local shown = item.tool and (item.tool .. " " .. item.shown) or ("final answer: " .. item.shown)
-			local list = heiko.values.copy_list(tx.get("handled") or {})
-			table.insert(list, { what = "fine", shown = shown, rule = item.rule, title = item.title })
-			while #list > HANDLED do
-				table.remove(list, 1)
-			end
-			tx.put("handled", list)
-			return true
-		end)
-		if changed then
+		local ok, why = heiko.try(heiko.cmd.chats.steer({ run = run, text = table.concat(reasons, "\n") }))
+		if not ok then
+			error("Could not send the answer back: " .. tostring(why), 0)
+		end
+		if settle(ids, "sent_back") then
 			store.bump()
 		end
 	end,
 }
 
 return heiko.plugin({
-	uses = { decide = true, store = true },
+	-- It steers a chat only as the person sends a held answer back.
+	uses = { decide = true, store = true, chats = true },
 	-- The page lets an answer go back up to ten times.
 	continues = page.MAX_HOLDS,
 
@@ -692,20 +751,21 @@ return heiko.plugin({
 	actions = actions,
 	pages = { rules = rules_page },
 	project_nav = { label = "Constitution", page = "rules", icon = "blocked" },
-	-- The sidebar's entry: how many rules, and what waits for a person.
+	-- What it keeps of the project: how many rules, how much waits for
+	-- review on its page, and its items in the inbox, a final answer a
+	-- rule holds each. Its row in the sidebar carries no count and no
+	-- mark: what needs the person is in the inbox (ADR 0075).
 	project_data = function()
 		local constitution = constitution_of()
-		local count = constitution and #constitution.rules or 0
-		local waiting = #store.list("review/")
+		local waiting = {}
+		for _, entry in ipairs(store.list("review/")) do
+			table.insert(waiting, entry.value)
+		end
 		return {
 			rev = store.get("rev") or 0,
-			rules = count,
-			waiting = waiting,
-			nav = {
-				detail = heiko.count.plural(count, "rule"),
-				badge = waiting > 0 and tostring(waiting) or nil,
-				tone = "warn",
-			},
+			rules = constitution and #constitution.rules or 0,
+			waiting = #waiting,
+			inbox = inbox.items(waiting, constitution),
 		}
 	end,
 })

@@ -819,15 +819,19 @@ local plugin = heiko.plugin({
 	end,
 
 	-- What the sidebar's entry and the page of a project say: its notes,
-	-- and what the tools know of its repositories.
+	-- and what the tools know of its repositories. The notes they kept
+	-- that are ready to look at wait in the project's inbox (ADR 0075).
 	project_data = function(_, _model, env)
 		local book = project_book(memory.scopes(env), env)
-		local banners = banners_of(env, import.imports(env_of(env)))
+		local imports = import.imports(env_of(env))
+		local banners = banners_of(env, imports)
+		local inbox = ui_import.inbox(memory.repositories(env), imports)
 		return {
 			nav = { detail = heiko.count.plural(#book, "note") },
 			notes = #book,
 			edited = book[1] and book[1].edited or nil,
 			banners = #banners > 0 and banners or nil,
+			inbox = #inbox > 0 and inbox or nil,
 		}
 	end,
 
@@ -884,6 +888,31 @@ local plugin = heiko.plugin({
 			local answer = import.act(env_of(env), args.act)
 			if type(args.act) == "table" and args.act.act == "keep" and answer then
 				host.files.write(host.files.roots()[memory.DATA] .. "/import/kept.json", json.encode(answer))
+			end
+			return nil
+		end,
+		-- The inbox's Keep, for the repository `repo`: its ticked
+		-- proposals are kept as notes, and what is left of it, which the
+		-- review page decides, is left for later.
+		[ui_import.KEEP] = function(args, _model, env)
+			local of = env_of(env)
+			local ids = {}
+			for _, pending in ipairs(import.imports(of).pending) do
+				if pending.repo == args.repo and pending.keep then
+					table.insert(ids, pending.id)
+				end
+			end
+			if #ids > 0 then
+				local answer = import.act(of, { act = "keep", ids = ids })
+				if answer then
+					host.files.write(host.files.roots()[memory.DATA] .. "/import/kept.json", json.encode(answer))
+				end
+			end
+			for _, pending in ipairs(import.imports(of).pending) do
+				if pending.repo == args.repo then
+					import.act(of, { act = "not_now", repo = args.repo })
+					break
+				end
 			end
 			return nil
 		end,

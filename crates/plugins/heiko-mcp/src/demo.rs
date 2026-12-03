@@ -92,6 +92,7 @@ pub fn servers() -> Servers {
             transport: "./scripts/db-mcp --readonly".into(),
             entry: serde_json::json!({ "command": "./scripts/db-mcp", "args": ["--readonly"] }),
             hash: "4f1c…".into(),
+            later: false,
         }],
         errors: Vec::new(),
         user_names: ["linear".to_owned()].into(),

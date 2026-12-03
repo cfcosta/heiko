@@ -9,7 +9,7 @@ mod core_names_no_plugin;
 mod design;
 mod feed_laws;
 mod fresh_main;
-mod home_list;
+mod inbox;
 mod issues;
 mod landed_itself;
 mod live_reload_laws;

@@ -14,8 +14,8 @@ t.property("nextest summaries preserve passed and total counts across ANSI", fun
 	local run = t.run({})
 	run:after_tool_result({ id = "c1", name = "exec_command", args = {}, ok = passed == total, text = text })
 	local stat = run:view().calls.c1.stat
-	t.equal(stat.name, "tests")
-	t.equal(stat.state, passed .. " / " .. total)
+	t.equal(stat.name, "tests passed")
+	t.equal(stat.state, passed .. " of " .. total)
 	t.equal(stat.tone, passed == total and "neutral" or "bad")
 end, { cases = 100 })
 
@@ -72,6 +72,6 @@ t.case("ignores non-exec_command tools and caps retained stats", function()
 	t.equal(calls.c1, nil, "oldest entry evicted")
 	t.equal(calls.c4, nil, "4th oldest entry evicted")
 	t.equal(calls.c5 ~= nil, true, "5th entry retained")
-	t.equal(calls.c260.stat.state, "7 / 10", "duplicate call id updated in place")
+	t.equal(calls.c260.stat.state, "7 of 10", "duplicate call id updated in place")
 	t.equal(calls.c260.stat.tone, "bad")
 end)

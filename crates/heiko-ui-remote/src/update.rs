@@ -240,7 +240,8 @@ pub enum HostUpdate {
     /// the chat under it, so it needs the chat's view as well as its id.
     Repo {
         project: Project,
-        repo: Repo,
+        /// Boxed: with its changes' titles it is the largest update.
+        repo: Box<Repo>,
         main: Option<Box<RunView>>,
     },
     /// Onboarding moved on. Only the machine being set up shows it.
@@ -657,7 +658,7 @@ mod tests {
                 view.plugin_states.insert(plugin, value());
                 HostUpdate::Repo {
                     project: Project::default(),
-                    repo: Repo::default(),
+                    repo: Box::new(Repo::default()),
                     main: Some(Box::new(view)),
                 }
             }
@@ -666,7 +667,7 @@ mod tests {
                 project.plugins.insert(plugin, value());
                 HostUpdate::Repo {
                     project,
-                    repo: Repo::default(),
+                    repo: Box::new(Repo::default()),
                     main: None,
                 }
             }
@@ -675,7 +676,7 @@ mod tests {
                 project.plugins.insert(plugin, value());
                 HostUpdate::Repo {
                     project,
-                    repo: Repo::default(),
+                    repo: Box::new(Repo::default()),
                     main: Some(Box::new(RunView::new(run, "t", "a", "m"))),
                 }
             }

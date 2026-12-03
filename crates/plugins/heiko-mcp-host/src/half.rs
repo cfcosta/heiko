@@ -1049,6 +1049,7 @@ fn servers_view(
                 transport: transport(&pending.server),
                 entry: pending.server.to_entry().unwrap_or(Value::Null),
                 hash: pending.hash.clone(),
+                later: pending.later,
             })
             .collect(),
         errors: sources.errors.iter().map(ToString::to_string).collect(),
@@ -1135,6 +1136,22 @@ pub fn apply(
                 ));
             }
             next.approve(project, hash);
+        }
+        Act::Later {
+            project,
+            server,
+            hash,
+        } => {
+            let waiting = pending
+                .iter()
+                .find(|pending| pending.server.name == *server)
+                .ok_or_else(|| {
+                    format!("`{server}` is not waiting for approval.")
+                })?;
+            // The entry changed since: the new one asks for itself.
+            if waiting.hash == *hash {
+                next.leave_for_later(project, hash);
+            }
         }
         Act::Add { name, entry } => {
             if user_names.contains(name) {
@@ -1588,6 +1605,7 @@ async fn act(
         act => {
             let place = match act {
                 Act::Approve { project, .. }
+                | Act::Later { project, .. }
                 | Act::Enable {
                     project: Some(project),
                     ..

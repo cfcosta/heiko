@@ -761,8 +761,7 @@ local function invariant(w)
 	end
 	-- The count of ready issues, said three ways.
 	t.equal(data.ready, ready, "project_data().ready")
-	t.equal(data.nav.detail, ready .. " ready", "the count beside Issues")
-	t.equal(data.nav.badge, nil, "the count is quiet")
+	t.equal(data.nav, { detail = tostring(ready) }, "the count beside Issues, and no mark")
 	-- Every run that started is one issue's; a fork's is its parent's.
 	local of_run = {}
 	for _, issue in ipairs(book.issues) do
@@ -1022,7 +1021,7 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 			end
 		end
 		t.equal(data.ready, ready)
-		t.equal(data.nav.detail, ready .. " ready")
+		t.equal(data.nav.detail, tostring(ready))
 		local moved = {}
 		for _, move in ipairs(data.issues.moves) do
 			t.equal(moved[move.issue], nil, "one move an issue")

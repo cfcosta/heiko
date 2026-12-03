@@ -458,7 +458,8 @@ fn a_goal_keeps_the_chat_going_until_it_holds() {
     let goal = state()["goal"].clone();
     assert_eq!(goal["condition"], "it is released");
     assert_eq!(goal["status"], "paused");
-    assert_eq!(goal["max_continuations"], 10);
+    // Going on grants as many again as it had, one at least.
+    assert_eq!(goal["max_continuations"], 1);
     llm.assert_exhausted();
 }
 

@@ -11,12 +11,13 @@ the page and the cards without linking the MCP client.
 | Item                   | What it is                                                       |
 | ---------------------- | ---------------------------------------------------------------- |
 | `McpUi`                | The `UiPlugin`: Servers page, tool cards, sidebar row, commands  |
+| `ui::inbox_items`      | A project's servers that ask to start, as items of its inbox     |
 | `NAME`                 | The plugin's name, `heiko-mcp`                                   |
 | `config`               | The `mcpServers` format, its checks, and where servers come from |
 | `config::McpConfig`    | One file's servers: `parse`, `from_value`, `to_json`             |
 | `config::ServerConfig` | One validated entry, with its `Transport` and `Exposure`         |
 | `config::Sources`      | Every server heiko would run, merged, with errors and approvals  |
-| `config::Settings`     | The page's servers, approvals and servers off, per project       |
+| `config::Settings`     | The page's servers, approvals, servers left for later and off    |
 | `names`                | `mcp__<server>__<tool>` names: `tool_names`, `namespace`         |
 | `prompts`              | Prompts as `/mcp__<server>__<prompt> key=value` commands         |
 | `info`                 | What a server lists: tool `Annotations`, resources, prompts      |
@@ -29,6 +30,13 @@ Servers come from three places, merged in this order: the user's
 and the `.heiko/mcp.json` (`config::REPO_FILE`) of each repository of
 the project. A repository's servers wait for the user's approval, given
 per project.
+
+A server that waits is an item of its project's inbox (ADR 0075): its
+command, its entry whole, and two answers. Approve approves the entry
+shown. Not now leaves it for later (`Act::Later`, saved under
+`laterServers`): it is not approved, it leaves the inbox, and it stays
+on the Servers page with its Approve. It asks again when its entry
+changes. The sidebar's row is the way to the page, with no count.
 
 ## How it fits
 

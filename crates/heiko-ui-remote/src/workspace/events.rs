@@ -62,26 +62,22 @@ impl Workspace {
         self.current.as_ref().and_then(|id| self.run(id))
     }
 
-    /// The run on screen: the current one, on its own screens. Home
-    /// and a new run's screen show none, and what is written there
-    /// starts a run.
+    /// The run on screen: the current one, on its own screens. The
+    /// inbox shows the run its selected item is about; a new run's
+    /// screen, the board and a phone's lists show none, and what is
+    /// written there starts a run.
     pub(crate) fn shown_run(&self) -> Option<&RunView> {
-        self.current().filter(|_| {
-            !matches!(
-                self.route,
-                Route::Home
-                    | Route::NewRun
-                    | Route::Issues { .. }
-                    | Route::Issue { .. }
-            )
-        })
-    }
-
-    /// Whether the screen is Home, as a desktop draws it: a new run's
-    /// composer, and what happened since the person last looked. A
-    /// phone's Home is its list of runs.
-    pub(crate) fn at_home(&self) -> bool {
-        !self.compact() && matches!(self.route, Route::Home | Route::NewRun)
+        match &self.route {
+            Route::Inbox { .. } => {
+                self.inbox_run().and_then(|run| self.run(&run))
+            }
+            Route::NewRun
+            | Route::Runs
+            | Route::More
+            | Route::Issues { .. }
+            | Route::Issue { .. } => None,
+            _ => self.current(),
+        }
     }
 
     pub fn route(&self) -> &Route {
@@ -171,7 +167,12 @@ impl Workspace {
         }
         match &self.route {
             Route::Run(run) => Some(format!("draft.run.{run}")),
-            Route::Home | Route::NewRun => Some("draft.new".to_owned()),
+            // What is written beside an item of the inbox is for its
+            // run.
+            Route::Inbox { .. } => {
+                self.inbox_run().map(|run| format!("draft.run.{run}"))
+            }
+            Route::NewRun => Some("draft.new".to_owned()),
             Route::Issue { issue } => Some(format!("draft.issue.{issue}")),
             _ => None,
         }
@@ -351,12 +352,20 @@ impl Workspace {
         self.navigate(Route::Run(id), cx);
     }
 
-    /// Applies what the host says, and echoes it while mirrored.
+    /// Applies what the host says, and echoes it while mirrored. What
+    /// the person answered in the inbox goes to Done once the host's
+    /// word took its item out of Waiting.
     pub fn apply(&mut self, update: HostUpdate, cx: &mut Context<Self>) {
         let _span = heiko_perf::span("apply", update.kind());
         if self.mirrored {
             cx.emit(update.clone());
         }
+        self.apply_update(update, cx);
+        self.settle_inbox(cx);
+        self.settle_inbox_route();
+    }
+
+    fn apply_update(&mut self, update: HostUpdate, cx: &mut Context<Self>) {
         match update {
             HostUpdate::Event(event) => self.apply_event(&event, cx),
             HostUpdate::Reasoned {
@@ -566,12 +575,11 @@ impl Workspace {
                     self.add_history(vec![*main], cx);
                     id
                 });
-                self.add_repo(project, repo, cx);
+                self.add_repo(project, *repo, cx);
                 // Waiting on a new run with no chat open, the person
                 // talks to the repository's main next, not to a chat
                 // forked from it.
-                let waiting = self.route == Route::NewRun
-                    || (self.route == Route::Home && self.current().is_none());
+                let waiting = self.route == Route::NewRun;
                 if let Some(main) = main.filter(|_| waiting) {
                     self.navigate(Route::Run(main), cx);
                 }
@@ -661,7 +669,7 @@ impl Workspace {
         }
         if self.route.run().is_some_and(|id| self.run(id).is_none()) {
             self.back_stack.clear();
-            self.route = Route::Home;
+            self.route = Route::inbox();
             self.entered(cx);
         }
         self.listed = None;

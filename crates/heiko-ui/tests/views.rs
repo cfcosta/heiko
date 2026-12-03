@@ -126,7 +126,7 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
         for repo in ws.catalog().repos.clone() {
             let at = || AtProject::new(repo.name.clone());
             count(same!(points::SIDEBAR_PROJECT, at()));
-            count(same!(points::HOME, at()));
+            count(same!(points::INBOX, at()));
             count(same!(points::COMPOSER_HINT, at()));
             count(same!(points::ISSUES, at()));
             count(same!(points::PROJECT_MENU, at()));

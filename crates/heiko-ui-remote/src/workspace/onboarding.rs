@@ -234,9 +234,10 @@ impl Workspace {
 
     /// Goes back to the screen an onboarding step was opened from.
     pub fn leave_setup(&mut self, cx: &mut Context<Self>) {
-        let mut route = self.back_stack.pop().unwrap_or(Route::Home);
+        let mut route =
+            self.back_stack.pop().unwrap_or_else(Route::inbox);
         while let Route::Setup(_) = route {
-            route = self.back_stack.pop().unwrap_or(Route::Home);
+            route = self.back_stack.pop().unwrap_or_else(Route::inbox);
         }
         self.route = route;
         self.entered(cx);
@@ -310,7 +311,7 @@ impl Workspace {
         self.route = if self.runs.is_empty() {
             Route::NewRun
         } else {
-            Route::Home
+            Route::inbox()
         };
         self.entered(cx);
     }

@@ -31,6 +31,24 @@ impl Workspace {
         if matches!(self.pushes.get(repo), Some(PushState::Pushing { .. })) {
             return;
         }
+        if let Some(project) =
+            self.catalog.project_of_repo(repo).map(|project| project.id.clone())
+        {
+            let said = match self.unpushed(repo) {
+                Some((ahead, _)) => format!(
+                    "You pushed {} to {}",
+                    crate::attention::count(ahead as usize, "change"),
+                    self.catalog.forge_name()
+                ),
+                None => "You pushed it".to_owned(),
+            };
+            self.answering(
+                &project,
+                &format!("push:{repo}"),
+                crate::inbox::Answer::Said(said),
+                cx,
+            );
+        }
         self.pushes
             .insert(repo.to_owned(), PushState::Pushing { fetching: fetch });
         self.follow = true;
@@ -59,12 +77,14 @@ impl Workspace {
                     .insert(repo.to_owned(), PushState::Pushed(pushed));
             }
             Err(PushFailure::Moved { branch, ahead }) => {
+                self.forget_answer(&format!("push:{repo}"));
                 self.pushes.insert(
                     repo.to_owned(),
                     PushState::Moved { branch, ahead },
                 );
             }
             Err(PushFailure::Failed(error)) => {
+                self.forget_answer(&format!("push:{repo}"));
                 self.pushes.remove(repo);
                 self.show_alert(format!("Could not push {repo}"), error, cx);
             }

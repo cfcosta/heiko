@@ -29,7 +29,7 @@ t.screen("example", function(app)
 	app:assert_visible("Skip to app")
 	app:assert_layout_clean()
 	app:click("Skip to app")
-	t.equal(app:route(), "Home")
+	t.equal(app:route(), "Inbox { done: false, item: None }")
 end)
 ```
 

@@ -234,15 +234,18 @@ fn column_issues<'a>(
         .filter(move |issue| shows(issue, filter))
 }
 
-/// Who made an issue, as the small square on its card.
-pub(crate) fn maker(issue: &IssueHead, t: &Theme) -> Div {
-    ui::maker_mark(
-        match issue.maker {
-            IssueMaker::Person => ui::Maker::You(ui::YOU.into()),
-            IssueMaker::Agent => ui::Maker::Agent,
-        },
-        t,
-    )
+/// Who made an issue, as the small square on its card: the person's
+/// initial, as the catalog has it, or the agent's spark.
+pub(crate) fn maker(ws: &Workspace, issue: &IssueHead, t: &Theme) -> Div {
+    let (maker, who) = match issue.maker {
+        IssueMaker::Person => {
+            let letter = ws.catalog.person_initial();
+            (ui::Maker::You(letter.clone().into()), letter)
+        }
+        IssueMaker::Agent => (ui::Maker::Agent, "agent".to_owned()),
+    };
+    let selector = format!("issue-maker:{}:{who}", issue.id);
+    ui::maker_mark(maker, t).debug_selector(move || selector.clone())
 }
 
 /// What an issue's card or row ends with.
@@ -384,7 +387,7 @@ pub(crate) fn card(
         .cursor_pointer()
         .child(ui::issue_card(
             issue.id.clone(),
-            maker(issue, t),
+            maker(ws, issue, t),
             issue.priority.clone(),
             issue.title.clone(),
             runs,
@@ -502,9 +505,9 @@ fn phone_board(
         .min_h(size::NONE)
         .flex()
         .flex_col()
-        // Five columns are more than a phone is wide: the row wraps, so
-        // no tab runs off its side.
-        .child(ui::phone_tabs("issue-columns", tabs, t).flex_wrap())
+        // Five columns are more than a phone is wide: the row scrolls
+        // sideways.
+        .child(ui::phone_tabs("issue-columns", tabs, t))
         .child(
             div()
                 .id("issues-board")
@@ -594,7 +597,7 @@ fn list(
                         issue.title.clone().into_any_element(),
                         row_runs(ws, book, issue, t, cx),
                         priority(issue, t),
-                        maker(issue, t).into_any_element(),
+                        maker(ws, issue, t).into_any_element(),
                     ],
                     &[],
                     &WEIGHTS,
@@ -679,6 +682,6 @@ fn narrow_row(
                         .child(row_runs(ws, book, issue, t, cx)),
                 )
                 .child(priority(issue, t))
-                .child(maker(issue, t)),
+                .child(maker(ws, issue, t)),
         )
 }

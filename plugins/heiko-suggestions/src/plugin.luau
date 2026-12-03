@@ -130,7 +130,9 @@ return heiko.plugin({
 		},
 	},
 
-	-- The composer's suggestion, and the entry's count.
+	-- The composer's suggestion, and the entry's count. A suggestion is
+	-- an offer, not something that waits on the person: it is no item in
+	-- the inbox (ADR 0075).
 	project_data = function(_, _, env)
 		if not env.settings.on then
 			return {}

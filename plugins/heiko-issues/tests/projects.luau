@@ -93,9 +93,6 @@ local function own_only(w, project)
 		end
 	end
 	local data = r:project_data()
-	for _, row in ipairs(data.home.rows) do
-		t.equal(tagged(row.title), project, "Home of " .. project)
-	end
 	-- The book heiko draws the board from lists them all, and no other.
 	local booked = {}
 	for _, issue in ipairs(data.issues.issues) do

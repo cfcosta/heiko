@@ -60,7 +60,8 @@ impl Workspace {
     }
 
     /// What the top bar offers on the Repositories screen: what plugins
-    /// do for the whole project, then Add a repository.
+    /// do for the whole project, the project's own menu, then Add a
+    /// repository.
     pub(crate) fn repositories_actions(
         &self,
         project: &ProjectId,
@@ -73,6 +74,21 @@ impl Workspace {
                 project: project.clone(),
             },
             cx,
+        );
+        // What is the project's own: what plugins keep per project,
+        // and removing it.
+        let about = project.clone();
+        actions.push(
+            div()
+                .id("project-own")
+                .debug_selector(|| "project-own".to_owned())
+                .cursor_pointer()
+                .child(ui::btn("Project", BtnKind::Ghost, BtnSize::Base, t))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    cx.stop_propagation();
+                    ws.toggle_project_menu(&about, cx)
+                }))
+                .into_any_element(),
         );
         if !self.draws_remote_views() {
             actions.push(

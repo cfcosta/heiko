@@ -136,7 +136,7 @@ the computer started.
 - **Elsewhere:** while a call waits, the view's `asks` is its first
   question, and its status says how many questions wait. The run's row
   in the sidebar has the asks mark, on a phone it says "Asks you a
-  question", Home lists it with answer as its action, and a
+  question", the project's inbox lists it with its answers, and a
   desktop notification shows the question while heiko's window is not
   focused ([attention.md](attention.md)).
 

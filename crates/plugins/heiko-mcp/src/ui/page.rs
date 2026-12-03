@@ -530,7 +530,10 @@ fn pending(project: Option<&str>, row: &PendingRow, compact: bool) -> Node {
             name(&row.name),
             mono(row.transport.clone()),
         ]),
-        toned("needs approval", Tone::Warn),
+        match row.later {
+            true => toned("left for later", Tone::Neutral),
+            false => toned("needs approval", Tone::Warn),
+        },
         Node::Rich {
             text: format!(
                 "{}'s `.heiko/mcp.json` starts it. It asks again if the \

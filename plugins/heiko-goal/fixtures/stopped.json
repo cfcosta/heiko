@@ -404,7 +404,19 @@
       "icon": "target",
       "line": "goal not met · All tests in heiko-ai pass and cargo clippy is clean",
       "phone_line": "goal · stopped: 2 of 2 continuations used · not met",
-      "tone": "bad"
+      "tone": "bad",
+      "waits": {
+        "answer": {
+          "action": "act",
+          "args": {
+            "what": "keep_going"
+          },
+          "label": "Continue, 2 more",
+          "said": "You continued it"
+        },
+        "line": "The goal is not met, 2 of 2 continuations used",
+        "prompt": "The goal is not met"
+      }
     },
     "status": {
       "detail": null,

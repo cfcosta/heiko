@@ -744,7 +744,7 @@ t.case("the book names its columns, filters and views, and how to save", functio
 	})
 	t.equal({ b.save, b.issues, b.moves }, { "save", {}, {} })
 	local data = run:project_data()
-	t.equal(data.nav, { detail = "0 ready" })
+	t.equal(data.nav, { detail = "0" })
 end)
 
 t.case("an issue's tags say which filters it passes; one Done before today shows only by All done", function()

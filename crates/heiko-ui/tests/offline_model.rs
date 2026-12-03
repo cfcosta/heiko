@@ -405,8 +405,11 @@ impl Heiko {
         let log = self.log.borrow();
         // A chat that lands is closed by the host, not the person: only
         // the person's chats count as theirs to open and close.
+        // What the inbox writes to Done as an answered item leaves is
+        // heiko's own too, made by the device the person answered on.
         let theirs = |(reg, _): &&(Reg, Value)| match reg {
             Reg::Open(run) => self.chats.contains(run),
+            Reg::Ui(plugin, _) => plugin != heiko_ui_remote::inbox::STATE,
             _ => true,
         };
         let key =

@@ -191,7 +191,7 @@ fn setup_without_repositories_ends_at_a_new_run(cx: &mut TestAppContext) {
         chatgpt_says(ws, demo::connected(), cx);
         assert_eq!(ws.route(), &Route::Setup(demo::CHATGPT_STEP));
         ws.plugin_setup_step_done(heiko_chatgpt::NAME, cx);
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::inbox());
         assert!(!ws.can_go_back());
     });
 }
@@ -805,7 +805,7 @@ fn projects_and_repositories_are_added_and_removed(cx: &mut TestAppContext) {
         assert!(ws.catalog().project(&docbert).unwrap().hidden);
         assert!(!ws.catalog().is_listed("docbert"));
         // Its screen closes with it.
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::inbox());
         // Its runs stay, for History.
         assert_eq!(ws.history_runs(Some(&docbert)).count(), before);
         assert!(
@@ -1219,7 +1219,7 @@ fn a_phone_closes_the_conversation_it_shows(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, _| {
         assert!(ws.is_closed(&done));
         // Back to the list, with nothing to go back to.
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::Runs);
         assert!(!ws.can_go_back());
     });
     assert!(events.borrow().iter().any(|event| matches!(
@@ -1535,10 +1535,9 @@ fn a_slash_lists_the_commands_that_work_here(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, cx| ws.navigate(Route::NewRun, cx));
     // A new run has no conversation to fork, close or open a PR from.
     // The demo's skills and those heiko ships come with the plugins'
-    // commands, by name, but not the folder that is not a skill, nor
-    // the principles.
+    // commands, by name, but not the principles.
     let mut skills: Vec<String> =
-        ["code-review", "release-notes", "heiko-plugins"]
+        ["code-review", "release-notes", "deploy-staging", "heiko-plugins"]
             .into_iter()
             .map(str::to_owned)
             .chain(shipped_skills())
@@ -1921,6 +1920,9 @@ fn a_fork_lands_on_its_parent(cx: &mut TestAppContext) {
         );
         assert!(waiting(ws), "the fork waits in its parent's chat");
         assert_eq!(ws.landing(&fork), None);
+        // Asked for from the fork's chat, its parent opens once it
+        // landed; from the inbox, the inbox stays.
+        ws.navigate(Route::Run(fork.clone()), cx);
         ws.preview_landing(&fork, cx);
         assert_eq!(ws.landing(&fork), Some(&LandingState::Previewing));
         ws.set_landing_preview(&fork, Ok(landing.clone()), cx);
@@ -1960,6 +1962,7 @@ fn a_fork_is_dropped_after_asking(cx: &mut TestAppContext) {
     let fork = demo::fork_id();
     let parent = demo::run_id();
     workspace.update(&mut cx, |ws, cx| {
+        ws.navigate(Route::Run(fork.clone()), cx);
         ws.ask_drop(&fork, cx);
         assert_eq!(ws.landing(&fork), Some(&LandingState::ConfirmDrop));
         assert!(events.borrow().is_empty(), "asking sends nothing");
@@ -2324,7 +2327,7 @@ fn plan_alerts_lead_to_signing_in(cx: &mut TestAppContext) {
         heiko_ai::retry::Recovery::EnablePlanUsage,
     ] {
         workspace.update(&mut cx, |ws, cx| {
-            ws.navigate(Route::Home, cx);
+            ws.navigate(Route::inbox(), cx);
             let mut refusal = demo::usage_limit();
             refusal.recovery = recovery;
             let alert = stopped(&refusal).unwrap();
@@ -2374,7 +2377,7 @@ fn scanning_pairs_then_opens_the_runs(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     workspace.update(&mut cx, |ws, cx| ws.open_heiko(cx));
-    workspace.update(&mut cx, |ws, _| assert_eq!(ws.route(), &Route::Home));
+    workspace.update(&mut cx, |ws, _| assert_eq!(ws.route(), &Route::inbox()));
     // With no name typed, none is sent.
     assert_eq!(
         events.borrow().as_slice(),
@@ -2513,7 +2516,7 @@ fn an_unreachable_computer_leads_back_once_it_answers(cx: &mut TestAppContext) {
         // Tapping again while it tries asks nothing more.
         ws.retry_connection(cx);
         ws.update_pairing(PairingUpdate::Connected(computer()), cx);
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::inbox());
         assert_eq!(ws.pairing().tries, 0);
     });
     cx.run_until_parked();
@@ -2687,7 +2690,7 @@ fn a_new_repository_lists_its_main_chat(cx: &mut TestAppContext) {
         ws.apply(
             HostUpdate::Repo {
                 project: Project::new("hello", "hello", [repo.id.clone()]),
-                repo,
+                repo: Box::new(repo),
                 main: Some(Box::new(view)),
             },
             cx,
@@ -3931,7 +3934,7 @@ fn home_starts_a_run_and_steers_none(cx: &mut TestAppContext) {
             ws.composer_target(),
             Some(PickerTarget::Run(demo::run_id()))
         );
-        ws.navigate(Route::Home, cx);
+        ws.navigate(Route::NewRun, cx);
         assert_eq!(ws.composer_target(), Some(PickerTarget::Next));
         ws.submit_prompt("log malformed headers once".into(), cx);
     });
@@ -3964,7 +3967,7 @@ fn the_sidebar_s_tree_follows_the_screen_and_the_switcher(cx: &mut TestAppContex
         );
         assert_eq!(ws.tree_of(), repo("docbert"));
         ws.choose_project(&"homelab".into(), cx);
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::inbox());
         assert_eq!(ws.tree_of(), repo("homelab"));
         assert_eq!(ws.selected_project(), Some(&"homelab".into()));
         assert_eq!(ws.selected_repo(), Some("homelab.nix"));

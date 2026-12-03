@@ -777,6 +777,36 @@ heiko-luau-plugins the plugins repository.
   `heiko_ui_plugin::waiting::Watch` tells each new item once, and a
   group's `away` once, on the desktop (`heiko-ui`'s notices) and on the
   phone (Android's) alike; an item that stops waiting is forgotten.
+- **A project's inbox.** `points::INBOX`
+  (`Point<AtProject, InboxItem>`) takes what of the plugin waits on the
+  person's decision in a project, outside a run's chat
+  ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
+  A Rust plugin gives them with `Manifest::contribute_many`: every
+  `InboxItem` it returns for the project is one row of Waiting. An item
+  has an `id` that stays the same while it waits and that no other
+  thing of the plugin shares, a `mark` (`InboxMark::Icon` or
+  `InboxMark::Status`), a `title` (whose it is: `MCP servers`), a
+  `line`, a `detail` tree drawn beside the list, the `prompt` of its
+  card of answers, and its `actions`. An `InboxAction` names one of the
+  plugin's own actions (`UiPlugin::on_action`) with its `args`; core
+  carries it out with the page parameter `project` set, as a button of
+  the plugin's page of that project would, and Done then says the
+  action's `said` (`You approved db`). The plugin lists an item while
+  it waits and stops once it is answered: core keeps nothing of it but
+  the answer. `run` names the run the item holds, which makes it that
+  run's one item; `open` is the way to the plugin's page, in the
+  detail's bar (`All servers`). A sidebar row (`NavEntry`) has a count
+  and no mark: what needs the person is an item here. The Rust plugins
+  that fill it: heiko-mcp (a server a repository's file wants to start:
+  Approve, or Not now, which leaves it on the Servers page until its
+  entry changes), heiko-agents (an agent's keys that are not set, and
+  an agent nothing wakes, in the agent's own project), heiko-codemode
+  (a module's promotion request: Approve or Decline) and heiko-direnv
+  (an `.envrc` a live run asks to load: Load it, or Run without it).
+  Tests: `the_inbox_holds_each_server_that_asks_once` (heiko-mcp-host),
+  `an_agents_inbox_holds_its_missing_keys_once` (heiko-agents),
+  `the_inbox_holds_each_request_that_waits_once` (heiko-codemode-host),
+  `the_inbox_holds_each_envrc_that_asks_once` (heiko-direnv).
 - **Landing's changes and a card's stat.** `points::CHANGES`
   (`Point<AtChanges>`) draws the changes a landing brings, in its
   preview and on the card it leaves in the parent's chat: heiko-vcs's.
@@ -1163,6 +1193,67 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   table, is an empty list; the first active plugin with an `issues`
   table gives the project's, and a table that is no such book gives
   none (`ui::tests::the_issue_book_is_the_first_active_plugins_issues`).
+  Core lists the ready issues and each proposed move in the inbox from
+  this book: the plugin gives no item of its own for them, and its
+  `nav.detail` is the count of ready issues.
+- **The inbox.** What of a plugin waits on the person's decision in a
+  project is its `project_data`'s `inbox`, a list that feeds the point
+  `heiko.project.inbox` (`points::INBOX`,
+  [0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)):
+
+  ```luau
+  inbox = { {
+    id = "review/000000004",          -- its own, the same while it waits
+    icon = "shield",                  -- or status = "asks", a state's icon
+    title = "Constitution", line = "Rule R6 holds a final answer",
+    at = 1764720000,                  -- seconds, when there is a time to say
+    run = "r2", issue = nil,          -- the run it holds, the issue it is about
+    detail = ui.stack({ ... }),       -- drawn beside the list
+    prompt = "This final answer is held",
+    actions = {
+      { label = "Send it back", action = "send_back", args = { ids = { "review/000000004" } },
+        primary = true, said = "You sent it back" },
+      { label = "Let it through", action = "fine", args = { ids = { "review/000000004" } },
+        said = "You let it through" },
+    },
+    open = { label = "All rules", page = "rules", params = {} },
+  } }
+  ```
+
+  An action is one of the plugin's own `actions`, carried out in the
+  project as a button of its page there is; `said` is what Done says
+  once that answer was given, and `open` one of its pages of the
+  project. The plugin lists an item while the thing waits and leaves it
+  out once it is answered: every answer on the card must take the item
+  away, since core keeps only the answer. An item that names a `run` is
+  that run's one item. The same list under what `app` keeps
+  (`app.inbox`) is not one project's: it is in every project's inbox,
+  its id told apart by `app:`, its actions carried out in the app
+  (`luau-app/`) and its `open` a page of the app. An item with no id or
+  no title, or a `status` the interface has no icon for, is left out,
+  and an action with no label or nothing to carry out too
+  (`ui::tests::what_a_plugin_keeps_as_inbox_is_its_items_there`,
+  `ui::tests::what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects`).
+  `nav` carries `detail` only, a count the sidebar draws as a quiet
+  number: a row has no mark that asks for attention.
+
+  A run's own item (it asks, it stopped, it is ready to land) is core's.
+  The plugin that gives the run's `row` words it with `row.waits`, `{
+  line, prompt?, answer? }`: `line` is the item's line, `prompt` the
+  bold line of the stopped run's card, and `answer`, `{ label, action,
+  args?, said? }`, the plugin's own first answer there, one of its
+  actions carried out on the run.
+
+  The Luau plugins that fill it: heiko-constitution (a final answer a
+  rule holds, by run: Send it back, or Let it through), heiko-memory
+  (the notes an import has ready for a repository: Keep them, or Not
+  now) and heiko-skills (`app.inbox`: the folders that are no skill).
+  heiko-suggestions gives none: a suggestion is an offer, and its row
+  carries the count.
+  heiko-goal words its run's item through `row.waits` (`Goal met at
+  check 2`; `The goal is not met, 2 of 2 continuations used`, with
+  `Continue, 2 more`). Each has the item's lifecycle as a machine or a
+  property in its own `tests/inbox.luau`.
 - **Tests.** A fake run (`t.run`) takes `project` (`test` by default),
   `project_name`, `run_repos` (`env.run.repos`; one repository `test` at
   `/test` by default) and `project_repos` (`env.project.repos`; the
@@ -1572,7 +1663,9 @@ gap L; it was the Rust crates `heiko-memory` and `heiko-memory-host` until
     repository and Need a look. On the Memory tab, "Import from Claude
     Code or Codex…" (also in a repository's menu), and a banner when the
     tools know a repository: proposals wait for it, or there is what no
-    import read. Places match listed repositories by folder or by the
+    import read. The proposals ready for a repository are also an item
+    in its project's inbox (`project_data.inbox`): Keep N notes keeps
+    the ticked ones, Not now leaves them to the review page. Places match listed repositories by folder or by the
     remote the host reads (`cmd.files.repositories()`), never by reading
     project folders. All of it is drawn by the plugin's pages and `app`,
     and acts through its actions, so the review page and the banner work
@@ -1723,6 +1816,9 @@ Built: `plugins/heiko-goal`, a Luau plugin heiko comes with (ADR
   conversation, so a resumed run keeps it; its banner's buttons and the
   `/goal` command pause, extend or clear it, and the check reads the
   model again after the decider answers, so a Pause pressed meanwhile stands.
+- **The inbox:** its row's `waits` words the run's item: the check a
+  goal was met at, or that it stopped unmet, with Continue as the
+  card's first answer (`keep_going`).
 
 ### `heiko-watcher`: notes what you missed
 

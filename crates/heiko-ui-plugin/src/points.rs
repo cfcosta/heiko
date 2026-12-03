@@ -346,41 +346,94 @@ pub struct ComposerHint {
     pub prompt: String,
 }
 
-/// What a plugin lists on Home for a repository ([`HOME`]): a titled
-/// section of a few rows, under the new run's composer.
+/// What a plugin puts in a project's inbox ([`INBOX`], ADR 0075): a
+/// thing that waits on the person, answered where it is listed. The
+/// plugin lists it while it waits, and stops once it is answered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HomeList {
-    /// The section's title: `Ready to pick up`.
-    pub title: String,
-    /// Small print at the title's end: `this repository's issues`.
-    pub meta: Option<String>,
-    pub rows: Vec<HomeRow>,
-}
-
-/// A row of a [`HomeList`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HomeRow {
-    /// What the plugin calls the thing, before its title: `td-3f2a`.
+pub struct InboxItem {
+    /// The plugin's own name for it, the same while it waits: `held-41`.
     pub id: String,
+    /// What it is drawn with, before its title.
+    #[serde(default)]
+    pub mark: InboxMark,
+    /// Whose it is: `Constitution`.
+    #[serde(default)]
     pub title: String,
-    /// Small print at the row's end: `P2`.
-    pub detail: String,
-    /// What clicking the row does.
-    pub action: HomeAction,
+    /// One line under the title: `Rule R6 holds a final answer`.
+    #[serde(default)]
+    pub line: String,
+    /// When it started to wait, in seconds since the epoch.
+    #[serde(default)]
+    pub at: Option<i64>,
+    /// The run it holds, when it holds one: then it is that run's one
+    /// item, in place of what the run would wait for otherwise.
+    #[serde(default)]
+    pub run: Option<RunId>,
+    /// The id of the issue it is about: what Enter opens, with no run.
+    #[serde(default)]
+    pub issue: Option<String>,
+    /// What it is about, drawn beside the list over its answers.
+    #[serde(default = "nothing")]
+    pub detail: Node,
+    /// What the card of answers says: `This final answer is held`.
+    #[serde(default)]
+    pub prompt: String,
+    /// The person's answers, in order.
+    #[serde(default)]
+    pub actions: Vec<InboxAction>,
+    /// The way to the rest of it, in the detail's bar: `All rules`.
+    #[serde(default)]
+    pub open: Option<InboxOpen>,
 }
 
-/// What clicking a [`HomeRow`] does.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+fn nothing() -> Node {
+    Node::Spacer
+}
+
+/// What an [`InboxItem`] is drawn with: one of the interface's icons,
+/// or the icon of a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum HomeAction {
-    /// Puts this in the new run's composer, for the person to start.
-    Write(String),
-    /// One of the plugin's own actions, as a button of its page of the
-    /// repository carries it out: with the page parameter `repo`.
-    Act {
-        action: String,
-        args: serde_json::Value,
-    },
+pub enum InboxMark {
+    Icon(heiko_ui_data::assets::Icon),
+    Status(crate::tree::MarkState),
+}
+
+impl Default for InboxMark {
+    fn default() -> Self {
+        Self::Icon(heiko_ui_data::assets::Icon::Note)
+    }
+}
+
+/// One of the person's answers to an [`InboxItem`]: a button that
+/// carries out one of the plugin's actions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InboxAction {
+    /// `Send it back`.
+    #[serde(default)]
+    pub label: String,
+    /// The plugin's action, as a button of its page of the project
+    /// carries it out.
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    /// The answer the card leads with.
+    #[serde(default)]
+    pub primary: bool,
+    /// What Done says of the item once this answered it: `You sent it
+    /// back`. Empty says the label.
+    #[serde(default)]
+    pub said: String,
+}
+
+/// The way from an [`InboxItem`] to the page it is part of.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxOpen {
+    /// `All rules`.
+    pub label: String,
+    #[serde(default)]
+    pub link: crate::Link,
 }
 
 /// The project's issues ([`ISSUES`], ADR 0075), as the plugin that keeps
@@ -633,10 +686,11 @@ pub const EVERYWHERE: Point<AtApp, NavEntry> =
 /// list.
 pub const SIDEBAR_PROJECT: Point<AtProject, NavEntry> =
     Point::new("heiko.sidebar.project");
-/// A section of Home on a desktop, under the new run's composer: what
-/// the plugin has of the selected repository for the person to pick up,
-/// as its ready issues. Every contribution with rows is drawn, in order.
-pub const HOME: Point<AtProject, HomeList> = Point::new("heiko.home.list");
+/// What waits on the person in a project, beyond what its runs wait
+/// for (ADR 0075): every contribution is an item of the project's
+/// inbox, in the plugins' order.
+pub const INBOX: Point<AtProject, InboxItem> =
+    Point::new("heiko.project.inbox");
 /// A section of the Models screen.
 pub const MODELS: Point<AtApp> = Point::new("heiko.models.section");
 /// Hits search offers besides the navigation's entries.
@@ -717,7 +771,7 @@ pub const ALL: [&str; 38] = [
     SIDEBAR.name,
     EVERYWHERE.name,
     SIDEBAR_PROJECT.name,
-    HOME.name,
+    INBOX.name,
     MODELS.name,
     SEARCH.name,
     PLAN_STEPS.name,

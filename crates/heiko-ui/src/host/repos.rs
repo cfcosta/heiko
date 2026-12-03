@@ -308,7 +308,7 @@ pub(super) fn clone_into_heiko(
                     &out,
                     HostUpdate::Repo {
                         project,
-                        repo,
+                        repo: Box::new(repo),
                         main,
                     },
                 );
@@ -1272,7 +1272,8 @@ impl Host {
     }
 
     /// Moves the repository `name` into the project `to`. The project it
-    /// leaves goes when that was its last repository.
+    /// leaves goes when that was its last repository, and is no longer
+    /// listed when only removed ones are left in it.
     pub async fn move_repo(
         &self,
         name: &str,

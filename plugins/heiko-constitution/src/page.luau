@@ -466,6 +466,7 @@ end
 local HANDLED = {
 	blocked = { "blocked", "bad" },
 	held = { "held", "info" },
+	sent_back = { "sent back", "info" },
 	fine = { "looked fine", "good" },
 }
 

@@ -234,7 +234,7 @@
     "setup": true,
     "models": false
   },
-  "actions": ["act", "import", "setup_choose", "setup_start"],
+  "actions": ["act", "import", "import_keep", "setup_choose", "setup_start"],
   "events": [],
   "fills": [],
   "compaction": null,

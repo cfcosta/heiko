@@ -3,6 +3,7 @@
 
 pub mod compare;
 pub mod history;
+pub mod inbox;
 pub mod issue;
 pub mod issues;
 pub mod models;

@@ -784,8 +784,8 @@ pub struct Entry {
 /// What a plugin's `app` keeps, and what it draws and lists of it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppView {
-    /// What `app` gave; its `nav` gives the sidebar entry's `detail` and
-    /// `badge`.
+    /// What `app` gave; its `nav` gives the sidebar entry's `detail`,
+    /// and its `inbox` its items in every project's inbox.
     pub value: Value,
     /// What `commands.list` gave of it.
     #[serde(default)]

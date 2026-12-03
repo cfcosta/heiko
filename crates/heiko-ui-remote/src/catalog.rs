@@ -18,8 +18,9 @@ pub struct Catalog {
     /// The projects, in the switcher's order (ADR 0075). Each holds
     /// repositories, and has its own issues, notes and rules. A project
     /// of one of heiko's own repositories is among them, and so is a
-    /// hidden one, whose runs History still names: only
-    /// [`Catalog::listed_projects`] are the person's to switch between.
+    /// hidden one or one with no repository left, whose runs History
+    /// still names: only [`Catalog::listed_projects`] are the person's
+    /// to switch between.
     #[serde(default)]
     pub projects: Vec<Project>,
     /// The repositories runs work in, each in exactly one project.
@@ -39,6 +40,12 @@ pub struct Catalog {
     /// plugin fills the forge's slot.
     #[serde(default)]
     pub forge: Option<String>,
+    /// The person's name, as the host knows it: their account on the
+    /// forge, else their user on the host's machine. Empty when the
+    /// host knows neither. Their mark is its initial
+    /// ([`Catalog::person_initial`]).
+    #[serde(default)]
+    pub person: String,
     /// Each slot some plugin can fill, with those plugins in the slot's
     /// order (ADR 0045): the first fills it until the person picks
     /// another, which the UI state keeps (`heiko_ui_plugin::slots::PICKS`).
@@ -99,6 +106,19 @@ impl Catalog {
     /// plugin fills its slot.
     pub fn forge_name(&self) -> &str {
         self.forge.as_deref().unwrap_or("the forge")
+    }
+
+    /// The person's letter, on their messages and on what they made:
+    /// the first letter or digit of their name, in upper case, or `Y`
+    /// (for "you") when the host gave no name.
+    pub fn person_initial(&self) -> String {
+        self.person
+            .chars()
+            .find(|letter| letter.is_alphanumeric())
+            .map_or_else(
+                || "Y".to_owned(),
+                |letter| letter.to_uppercase().collect(),
+            )
     }
 
     pub fn repo(&self, name: &str) -> Option<&Repo> {
@@ -162,10 +182,16 @@ impl Catalog {
     }
 
     /// The person's projects, in the switcher's order: hidden ones and
-    /// those of heiko's own repositories are left out.
+    /// those of heiko's own repositories are left out, and so is one
+    /// with no repository left, each removed or moved away, which
+    /// History still names for their runs.
     pub fn listed_projects(&self) -> impl Iterator<Item = &Project> {
         self.projects.iter().filter(|project| {
-            !project.hidden && self.project_kind(&project.id).is_none()
+            !project.hidden
+                && self.project_kind(&project.id).is_none()
+                && project.repos.iter().any(|id| {
+                    self.repo_by_id(id).is_some_and(|repo| !repo.hidden)
+                })
         })
     }
 
@@ -368,6 +394,10 @@ pub struct Repo {
     /// not come from the forge.
     #[serde(default)]
     pub unpushed: u32,
+    /// The titles of those changes, the newest first, when the host
+    /// read them: what the inbox lists over Push.
+    #[serde(default)]
+    pub ahead: Vec<String>,
     /// Trunk's branch, which `origin/<trunk>` names on the forge.
     #[serde(default)]
     pub trunk: Option<String>,

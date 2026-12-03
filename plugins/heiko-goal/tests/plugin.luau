@@ -120,7 +120,8 @@ t.case("a goal outlives the run and takes what the interface changes", function(
 	first:action("act", { what = "keep_going" })
 	t.equal(first.interfaces[#first.interfaces], { action = "send", args = { text = goal.KEEP_GOING } })
 	t.equal(first.state.goal.status, "active")
-	t.equal(first.state.goal.max_continuations, 11)
+	-- As many again as it had: one more.
+	t.equal(first.state.goal.max_continuations, 2)
 	-- Paused: the next message is not checked.
 	first:action("act", { what = "pause" })
 	local paused = run({ id = "r2", state = first.state, decide = fake })

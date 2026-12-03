@@ -358,7 +358,10 @@
       "icon": "target",
       "line": "goal met · All tests in heiko-ai pass and cargo clippy is clean",
       "phone_line": "goal · met at check 3 · 2 continuations",
-      "tone": "good"
+      "tone": "good",
+      "waits": {
+        "line": "Goal met at check 3"
+      }
     },
     "status": {
       "detail": null,

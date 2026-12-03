@@ -44,7 +44,7 @@ impl Workspace {
             // is being named.
             PairingUpdate::Connected(_) => {
                 matches!(self.route, Route::Pair(PairStep::Unreachable))
-                    .then_some(Route::Home)
+                    .then(Route::inbox)
             }
             PairingUpdate::Progress(_)
             | PairingUpdate::Reaching { .. }
@@ -141,7 +141,7 @@ impl Workspace {
             cx.emit(WorkspaceEvent::Pair(PairRequest::Name(name)));
         }
         self.back_stack.clear();
-        self.route = Route::Home;
+        self.route = Route::inbox();
         self.entered(cx);
     }
 
