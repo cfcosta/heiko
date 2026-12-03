@@ -464,12 +464,16 @@ pub fn connect(
     let (news, mut arrivals) = mpsc::unbounded_channel();
     let credentials = load(&platform.dir);
     let mut outbox = Outbox::load(&platform.dir);
-    if let Some(creds) = &credentials {
-        outbox.bind_host(creds.host_id);
-    }
+    // The app closed between a pairing and its news: what it kept is
+    // another computer's, and none of it merges into this one's.
+    let switched = credentials
+        .as_ref()
+        .is_some_and(|creds| outbox.bind_host(creds.host_id));
     let replica = outbox.replica();
     let blobs = BlobCache::open(platform.dir.join(BLOBS_DIR));
-    let persisted_replica = PersistedReplica::load(&platform.dir, replica);
+    let persisted_replica = (!switched)
+        .then(|| PersistedReplica::load(&platform.dir, replica))
+        .flatten();
     workspace.update(cx, |ws, cx| {
         ws.set_blob_cache(blobs);
         if let Some(replica) = persisted_replica {
@@ -496,6 +500,12 @@ pub fn connect(
         disk,
         _news: None,
     }));
+
+    if switched {
+        let kept = state.borrow().outbox.clone();
+        state.borrow().disk.save_outbox(kept);
+        persist_replica(&state, workspace, cx);
+    }
 
     let (reader, entity) = (state.clone(), workspace.downgrade());
     let task = cx.spawn(async move |cx| {

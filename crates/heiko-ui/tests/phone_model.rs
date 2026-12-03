@@ -1056,6 +1056,27 @@ impl Machine {
                 && self.up.load(Ordering::SeqCst)
                 && self.computers[c].impostor.is_none(),
         );
+        self.pair_and_close_with(c);
+    }
+
+    /// The phone hides, or renames, one of its computer's projects.
+    fn change_project(&mut self, project: &heiko_ui_plugin::ProjectId, hide: bool) {
+        self.changes += 1;
+        let n = self.changes;
+        let phone = self.phone();
+        phone.workspace.update(&mut phone.cx, |ws, cx| {
+            if hide {
+                ws.remove_project(project, cx);
+            } else {
+                ws.rename_project(project, &format!("phone's {n}"), cx);
+            }
+        });
+        phone.cx.run_until_parked();
+    }
+
+    /// The phone pairs with the computer `c`, and closes once the
+    /// computer gave it its token, before it kept it.
+    fn pair_and_close_with(&mut self, c: usize) {
         let before = self.computers[c].devices_on_disk();
         let code = self.computers[c].code();
         *self.code.lock().unwrap() = Some(code);
@@ -1312,8 +1333,6 @@ impl Machine {
         trace(|| "person_changes_a_project".into());
         tc.assume(self.paired.is_some());
         tc.assume(!matches!(self.expect(), Expect::Revoked(_)));
-        self.changes += 1;
-        let n = self.changes;
         let phone = self.phone();
         let catalog = phone
             .workspace
@@ -1324,14 +1343,7 @@ impl Machine {
         let hide = tc.draw(gs::booleans());
         // Another stays listed, as the sidebar asks before it hides one.
         tc.assume(!hide || catalog.listed_projects().count() > 1);
-        phone.workspace.update(&mut phone.cx, |ws, cx| {
-            if hide {
-                ws.remove_project(&project, cx);
-            } else {
-                ws.rename_project(&project, &format!("phone's {n}"), cx);
-            }
-        });
-        phone.cx.run_until_parked();
+        self.change_project(&project, hide);
     }
 
     /// On the phone and on every computer, whatever arrived: every
@@ -1551,6 +1563,46 @@ fn a_changed_certificate_is_said_so() {
         format!("{:?} {:?}", ws.alert(), ws.pairing().progress())
     });
     assert!(said.contains("certificate"), "{said}");
+}
+
+/// The case the model found: the phone hides a project of one computer,
+/// pairs with the other and closes before it kept the pairing. It
+/// starts again on the other computer with none of the first one's
+/// state, so it settles on what that computer shows.
+#[test]
+fn a_phone_that_closed_mid_pairing_keeps_nothing_of_the_other_computer() {
+    let world = |prefix: &str| {
+        let mut catalog = heiko_ui_remote::catalog::Catalog::default();
+        let mut runs = Vec::new();
+        for p in 0..2 {
+            let project = format!("{prefix}{p}");
+            let name = format!("{project}-r0");
+            let main = format!("{name}-main");
+            catalog.repos.push(heiko_ui_remote::catalog::Repo {
+                main: Some(RunId(main.as_str().into())),
+                ..heiko_ui_remote::catalog::Repo::new(&*name, format!("/home/p/{name}"))
+                    .in_project(&*project)
+            });
+            runs.push(projects::run_in(&main, "main", &project, &name));
+        }
+        catalog.settle_projects();
+        Some(World { catalog, runs })
+    };
+    let mut m = Machine::with_worlds(vec![world("a"), world("b")]);
+    m.pair_with(1);
+    m.settle();
+    m.change_project(&heiko_ui_plugin::ProjectId::from("b0"), true);
+    m.settle();
+    m.pair_and_close_with(0);
+    m.settle();
+    let theirs = m.computers[0]
+        .workspace
+        .read_with(&m.computers[0].cx, |ws, _| ws.synced().crdt);
+    let phone = m.phone();
+    let hidden = phone
+        .workspace
+        .read_with(&phone.cx, |ws, _| ws.synced().crdt == theirs);
+    assert!(hidden, "the phone kept the other computer's state");
 }
 
 /// The phone goes from one computer to the other, as a person does when
