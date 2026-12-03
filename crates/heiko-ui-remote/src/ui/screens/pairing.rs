@@ -2,8 +2,10 @@
 //! do on the computer, the camera or a typed address, the phone's name
 //! once paired, and what to check when the computer does not answer.
 //!
-//! These are phone screens; a desktop window (`--open pair`) shows them
-//! in a column of a phone's width.
+//! These are phone screens, in ADR 0075's look: the phone's top bar,
+//! then a title, a sentence, rows and the actions under the thumb. A
+//! desktop window (`--open pair`) shows them in the content panel, in a
+//! column of a phone's width.
 
 use gpui::{
     AnyElement,
@@ -17,26 +19,9 @@ use gpui::{
 };
 
 use crate::{
-    assets::Icon,
     pairing::{Computer, PairStep, Progress},
-    theme::{Design as _, Theme, Tone, Type, sp, weight},
-    ui::components::{
-        BlockSize,
-        State,
-        field,
-        icon_button,
-        key_values,
-        label,
-        link_action,
-        logo,
-        mark,
-        mono,
-        notice,
-        phone_body,
-        primary_block,
-        section_header,
-        stamp,
-    },
+    theme::{Design as _, Theme, Type, radius, size, sp, weight},
+    ui::{self, BtnKind, BtnSize, SquareLook, State, field, phone_body},
     workspace::Workspace,
 };
 
@@ -54,19 +39,16 @@ pub fn render(
         PairStep::Paired => paired(ws, t, cx),
         PairStep::Unreachable => unreachable(ws, t, cx),
     };
-    // The task screens have a way back; the others are where the phone
-    // starts, or stands until it reaches the computer.
-    let bar = matches!(step, PairStep::Scan | PairStep::Address)
-        .then(|| title_bar(ws, step.title(), t, cx));
     div()
         .size_full()
         .flex()
         .flex_col()
         .bg(t.bg)
-        .children(bar)
+        .child(title_bar(ws, step.title(), compact, t, cx))
         .child(
             phone_body("pair-body")
-                .typeset(Type::PHONE)
+                .typeset(Type::BASE_PHONE)
+                .text_color(t.text_soft)
                 .when(!compact, |body| body.items_center())
                 .child(
                     div()
@@ -82,60 +64,48 @@ pub fn render(
         .into_any_element()
 }
 
-/// A task screen's head: the way back and its title in the display
-/// face, over a heavy rule.
+/// The screen's top bar: the way back when there is one, else heiko's
+/// mark, and the screen's title. On a desktop, the panel's bar with
+/// heiko's brand and the crumbs.
 fn title_bar(
     ws: &Workspace,
     title: &'static str,
+    compact: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    div()
-        .flex_shrink_0()
-        .mx(sp(4.))
-        .pt(sp(2.))
-        .pb(sp(1.5))
-        .flex()
-        .items_center()
-        .gap(sp(1.))
-        .border_b_2()
-        .border_color(t.rule)
-        .when(ws.can_go_back(), |bar| {
-            bar.child(
-                // Its chevron on the screen's margin, the title close
-                // beside it, as a phone's other headers.
-                icon_button("task-back", Icon::Back, 44., t)
-                    .w(rems(1.5))
-                    .justify_start()
-                    .on_click(cx.listener(|ws, _, _, cx| ws.back(cx))),
-            )
-        })
-        .child(
-            div()
-                .typeset(Type::SECTION.sized(19.))
-                .text_color(t.bright)
-                .child(title),
-        )
+    if !compact {
+        return ui::top_bar(t)
+            .pl(sp(3.5))
+            .child(ui::brand(t).mb(size::NONE))
+            .child(ui::crumbs(None, &["Phone".into(), title.into()], t));
+    }
+    let leading = if ws.can_go_back() {
+        div()
+            .id("task-back")
+            .cursor_pointer()
+            .child(ui::phone_back("Back", t))
+            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
+            .into_any_element()
+    } else {
+        ui::brand_mark(t).into_any_element()
+    };
+    ui::phone_top_bar(
+        leading,
+        Some(div().truncate().child(title).into_any_element()),
+        Vec::new(),
+        t,
+    )
 }
 
-/// A screen's title in the display face, and the paragraph under it.
+/// A screen's title and the sentence under it.
 fn heading_block(text: String, sub: &str, t: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(sp(2.5))
-        .child(
-            div()
-                .typeset(Type::PAGE_TITLE)
-                .text_color(t.bright)
-                .child(text),
-        )
-        .child(
-            div()
-                .typeset(Type::LEAD.leading(1.55))
-                .text_color(t.text_soft)
-                .child(sub.to_owned()),
-        )
+        .child(ui::page_title(text, true, t))
+        .child(ui::description(sub.to_owned(), t))
 }
 
 /// The screen's main action, as wide as the phone.
@@ -144,37 +114,52 @@ fn primary(
     label: &'static str,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
-    div().id(id).w_full().flex().flex_col().child(primary_block(
+    div().id(id).w_full().flex().flex_col().child(ui::btn(
         label,
-        BlockSize::Large,
+        BtnKind::Primary,
+        BtnSize::Touch,
         t,
     ))
 }
 
-/// Another action: an underlined word, easy to hit.
+/// Another action: a ghost button, as easy to hit.
 fn secondary(
     id: &'static str,
     label: &'static str,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .justify_center()
-        .py(sp(2.))
-        .child(link_action(label, t))
+    div().id(id).w_full().flex().flex_col().child(ui::btn(
+        label,
+        BtnKind::Ghost,
+        BtnSize::Touch,
+        t,
+    ))
 }
 
-/// A ruled row: what stands at its left, and its lines.
+/// A heading over a group of rows.
+fn group(heading: &'static str, t: &Theme) -> Div {
+    div()
+        .pb(sp(2.))
+        .border_b_1()
+        .border_color(t.border)
+        .child(ui::sub_heading(heading, t))
+}
+
+/// A number in its square, at a row's left.
+fn number(n: usize, t: &Theme) -> Div {
+    ui::project_square((n + 1).to_string(), SquareLook::Dim, t)
+}
+
+/// A row over a line: what stands at its left, and its lines.
 fn row(lead: impl IntoElement, lines: Div, t: &Theme) -> Div {
     div()
         .flex()
         .items_start()
         .gap(sp(3.))
-        .py(sp(2.75))
+        .py(sp(3.))
         .border_b_1()
-        .border_color(t.hairline)
-        .child(div().pt(sp(1.)).flex_shrink_0().child(lead))
+        .border_color(t.border)
+        .child(div().flex_shrink_0().child(lead))
         .child(
             lines
                 .flex_1()
@@ -185,14 +170,16 @@ fn row(lead: impl IntoElement, lines: Div, t: &Theme) -> Div {
         )
 }
 
-/// Something under way: the working mark and what it is, in blue.
+/// Something under way: the working icon and what it is.
 fn working(text: impl Into<SharedString>, t: &Theme) -> Div {
     div()
         .flex()
         .items_center()
+        .justify_center()
         .gap(sp(2.5))
-        .text_color(t.blue)
-        .child(mark(State::Working, t))
+        .min_h(size::BUTTON_TOUCH)
+        .text_color(t.text_soft)
+        .child(ui::status_icon(State::Working, t))
         .child(div().flex_1().min_w(rems(0.)).child(text.into()))
 }
 
@@ -213,8 +200,8 @@ fn welcome(t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .flex_col()
         .flex_1()
         .gap(sp(7.))
-        .pt(sp(8.))
-        .child(logo(t, 56.))
+        .pt(sp(4.))
+        .child(div().flex().child(ui::brand(t)))
         .child(heading_block(
             "heiko, from your phone".into(),
             "Connect to the heiko running on your computer. Your runs work \
@@ -226,11 +213,11 @@ fn welcome(t: &Theme, cx: &mut Context<Workspace>) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .child(section_header("On your computer", None, t))
+                .child(group("On your computer", t))
                 .children(steps.into_iter().enumerate().map(|(n, step)| {
                     row(
-                        mono((n + 1).to_string(), Type::CAPTION, t.dim),
-                        div().child(step),
+                        number(n, t),
+                        div().text_color(t.text).child(step),
                         t,
                     )
                 })),
@@ -253,35 +240,38 @@ fn welcome(t: &Theme, cx: &mut Context<Workspace>) -> Div {
         )
 }
 
-/// A step of connecting, as a ruled row: met, under way in blue, or not
-/// reached yet.
+/// A step of connecting, as a row: met, under way, or not reached yet,
+/// as its icon says.
 fn check(state: State, text: &str, detail: Option<String>, t: &Theme) -> Div {
     let (ink, strong): (Hsla, bool) = match state {
-        State::Met => (t.bright, true),
-        State::Working => (t.blue, false),
+        State::Met => (t.text, true),
+        State::Working => (t.text, false),
         _ => (t.dim, false),
     };
     row(
-        mark(state, t),
+        ui::status_icon(state, t),
         div()
             .child(
                 div()
                     .text_color(ink)
-                    .when(strong, |text| text.font_weight(weight::STRONG))
+                    .when(strong, |text| text.font_weight(weight::EMPHASIS))
                     .child(text.to_owned()),
             )
-            .children(detail.map(|d| mono(d, Type::CAPTION, t.dim))),
+            .children(detail.map(|d| ui::num(d, t).text_color(t.dim))),
         t,
     )
 }
 
-/// The camera's frame: a flat dark plane with four blue corner
+/// The camera's frame: the card's fill with four violet corner
 /// brackets. heiko's viewfinder opens over this screen and reads the
 /// code; this stands in for it once it closes.
 fn viewfinder(t: &Theme) -> Div {
     let corner = |top: bool, left: bool| {
-        let side = rems(0.1875);
-        let mark = div().absolute().size(rems(2.25)).border_color(t.blue);
+        let side = rems(0.125);
+        let mark = div()
+            .absolute()
+            .size(rems(2.25))
+            .border_color(t.accent_text);
         let mark = if top {
             mark.top_0().border_t(side)
         } else {
@@ -298,7 +288,10 @@ fn viewfinder(t: &Theme) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(t.panel)
+        .bg(t.card)
+        .border_1()
+        .border_color(t.border)
+        .rounded(radius::CARD)
         .child(
             div()
                 .relative()
@@ -356,7 +349,7 @@ fn scan(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .child(section_header("Pairing", None, t))
+                .child(group("Pairing", t))
                 .child(check(found.0, "Found heiko", found.1, t))
                 .child(check(
                     certificate.0,
@@ -367,7 +360,7 @@ fn scan(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .child(check(pairing, "Pairing…", None, t)),
         )
         .when_some(failed, |col, error| {
-            col.child(notice(Icon::Warning, error, t.red, Type::SMALL, t))
+            col.child(ui::error_line(error, t))
                 .child(primary("pair-rescan", "Scan again", t).on_click(
                     cx.listener(|ws, _, _, cx| ws.scan_pairing_code(cx)),
                 ))
@@ -406,17 +399,17 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             .flex()
             .flex_col()
             .gap(sp(3.))
-            .child(section_header("Certificate", None, t))
+            .child(group("Certificate", t))
             .child(
                 div()
-                    .text_color(t.bright)
-                    .font_weight(weight::STRONG)
+                    .text_color(t.text)
+                    .font_weight(weight::EMPHASIS)
                     .child("Does your computer show this certificate?"),
             )
             .child(
                 div()
                     .typeset(Type::SMALL)
-                    .text_color(t.muted)
+                    .text_color(t.dim)
                     .child("Compare it with Certificate under Pair a phone."),
             )
             .child(
@@ -425,7 +418,7 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                     fingerprint
                         .lines()
                         .into_iter()
-                        .map(|line| mono(line, Type::CODE, t.text).w_1_2()),
+                        .map(|line| ui::num(line, t).text_color(t.text).w_1_2()),
                 ),
             )
             .child(
@@ -442,7 +435,7 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             .flex()
             .flex_col()
             .gap(sp(3.))
-            .child(notice(Icon::Warning, error.clone(), t.red, Type::SMALL, t))
+            .child(ui::error_line(error.clone(), t))
             .child(connect())
             .into_any_element(),
     };
@@ -462,7 +455,7 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(sp(2.))
-                .child(label("Address", t))
+                .child(ui::sub_heading("Address", t))
                 .child(field(&ws.pair_address, true, t)),
         )
         .child(
@@ -470,7 +463,7 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(sp(2.))
-                .child(label("Pairing code", t))
+                .child(ui::sub_heading("Pairing code", t))
                 .child(field(&ws.pair_code, true, t)),
         )
         .child(status)
@@ -484,34 +477,30 @@ fn paired(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let computer = ws.pairing.computer.as_ref();
     let details = computer.map(|c| {
         let mut rows = vec![
-            ("Computer".into(), div().child(c.name.clone())),
-            (
-                "Address".into(),
-                mono(c.address.to_string(), Type::CAPTION, t.text),
-            ),
+            ui::prop_row("Computer", div().child(c.name.clone()), t),
+            ui::prop_row("Address", ui::num(c.address.to_string(), t), t),
         ];
         if let Some(via) = &c.via {
-            rows.push(("Reaches it".into(), div().child(via.clone())));
+            rows.push(ui::prop_row("Reaches it", div().child(via.clone()), t));
         }
-        rows.push((
-            "Certificate".into(),
-            mono(c.fingerprint.short(), Type::CAPTION, t.text),
+        rows.push(ui::prop_row(
+            "Certificate",
+            ui::num(c.fingerprint.short(), t),
+            t,
         ));
-        div()
-            .flex()
-            .flex_col()
-            .gap(sp(3.))
-            .typeset(Type::SMALL)
-            .child(section_header("Computer", None, t))
-            .child(key_values(rows, t))
+        ui::prop_group(
+            Some("Computer".into()),
+            rows.into_iter().map(IntoElement::into_any_element).collect(),
+            t,
+        )
     });
     div()
         .flex()
         .flex_col()
         .flex_1()
         .gap(sp(6.))
-        .pt(sp(8.))
-        .child(div().flex().child(stamp("paired", Tone::Good, t)))
+        .pt(sp(4.))
+        .child(div().flex().child(ui::status_icon(State::Met, t)))
         .child(heading_block(
             format!("Paired with {}", computer_name(computer)),
             "This phone now has its own key, kept in its keystore. You can \
@@ -523,7 +512,10 @@ fn paired(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(sp(2.))
-                .child(label("This phone's name, as your computer lists it", t))
+                .child(ui::sub_heading(
+                    "This phone's name, as your computer lists it",
+                    t,
+                ))
                 .child(field(&ws.phone_name, false, t)),
         )
         .children(details)
@@ -558,19 +550,19 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .flex_col()
         .flex_1()
         .gap(sp(5.))
-        .pt(sp(8.))
-        .child(div().flex().child(stamp("no answer", Tone::Danger, t)))
-        .when_some(failed, |col, error| {
-            col.child(notice(Icon::Warning, error, t.red, Type::SMALL, t))
-        })
+        .pt(sp(4.))
+        .child(div().flex().child(ui::status_icon(State::Failing, t)))
+        .when_some(failed, |col, error| col.child(ui::error_line(error, t)))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(sp(2.))
                 .child(
-                    div().typeset(Type::PAGE_TITLE).text_color(t.bright).child(
+                    ui::page_title(
                         format!("Can't reach {}", computer_name(computer)),
+                        true,
+                        t,
                     ),
                 )
                 .children(computer.map(|c| {
@@ -579,12 +571,8 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                         .flex_wrap()
                         .gap(sp(1.))
                         .typeset(Type::SMALL)
-                        .text_color(t.muted)
-                        .child(mono(
-                            c.address.to_string(),
-                            Type::SMALL,
-                            t.text_soft,
-                        ))
+                        .text_color(t.dim)
+                        .child(ui::num(c.address.to_string(), t))
                         .child(format!("didn't answer after {tries}."))
                 })),
         )
@@ -592,17 +580,17 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .child(section_header("Check", None, t))
+                .child(group("Check", t))
                 .children(checks.into_iter().enumerate().map(
                     |(n, (ask, hint))| {
                         row(
-                            mono((n + 1).to_string(), Type::CAPTION, t.dim),
+                            number(n, t),
                             div()
-                                .child(div().text_color(t.bright).child(ask))
+                                .child(div().text_color(t.text).child(ask))
                                 .child(
                                     div()
                                         .typeset(Type::CAPTION)
-                                        .text_color(t.muted)
+                                        .text_color(t.dim)
                                         .child(hint),
                                 ),
                             t,

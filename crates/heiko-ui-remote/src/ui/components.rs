@@ -1,43 +1,35 @@
 //! The components that know heiko's own types. The rest are
 //! `heiko-ui-kit`'s, re-exported here.
 
-use gpui::{Context, Div, SharedString, div, prelude::*, rems};
+use gpui::{Context, Div, SharedString, div, prelude::*};
 pub use heiko_ui_kit::components::*;
 
-use crate::{
-    assets::Icon,
-    theme::{Design as _, Theme, Type, sp},
-    workspace::Workspace,
-};
+use crate::{theme::Theme, workspace::Workspace};
 
-/// The phone's header on a task screen: back, and the title in the
-/// display face, over a hairline.
+/// The phone's top bar on a task screen (`.ptop`): the way back when
+/// there is one, else heiko's mark, and the screen's title.
 pub fn phone_bar(
     ws: &Workspace,
     title: impl Into<SharedString>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    div()
-        .h(rems(3.5))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(sp(2.5))
-        .px(sp(2.))
-        .border_b_1()
-        .border_color(t.hairline)
-        .when(ws.can_go_back(), |bar| {
-            bar.child(
-                icon_button("task-back", Icon::Back, 44., t)
-                    .on_click(cx.listener(|ws, _, _, cx| ws.back(cx))),
-            )
-        })
-        .when(!ws.can_go_back(), |bar| bar.pl(sp(4.)))
-        .child(
-            div()
-                .typeset(Type::SECTION.sized(17.))
-                .text_color(t.bright)
-                .child(title.into()),
-        )
+    let leading = if ws.can_go_back() {
+        div()
+            .id("task-back")
+            .flex_shrink_0()
+            .cursor_pointer()
+            .child(phone_back("Back", t))
+            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
+            .into_any_element()
+    } else {
+        brand_mark(t).into_any_element()
+    };
+    let title: SharedString = title.into();
+    phone_top_bar(
+        leading,
+        Some(div().truncate().child(title).into_any_element()),
+        Vec::new(),
+        t,
+    )
 }

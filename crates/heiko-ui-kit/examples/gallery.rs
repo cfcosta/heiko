@@ -41,7 +41,6 @@ use heiko_ui_kit::{
         IconSize,
         SANS,
         Theme,
-        Tone,
         Type,
         sp,
         theme,
@@ -2394,30 +2393,15 @@ impl Gallery {
             .bg(t.bg)
             .typeset(Type::BASE)
             .text_color(t.text_soft)
-            .child(group(
-                "Brand",
-                vec![
-                    el(wordmark(15., t)),
-                    el(wordmark(28., t)),
-                    el(logo(t, 22.)),
-                    el(logo(t, 44.)),
-                ],
-            ))
+            .child(group("Brand", vec![el(brand(t)), el(brand_mark(t))]))
             .child(group("Marks", states))
             .child(group(
                 "Counts",
                 vec![
-                    el(counted_mark(1, State::Working, t)),
-                    el(counted_mark(3, State::Asks, t)),
+                    el(state_count(State::Asks, 3, t)),
                     el(badge("3", false, t)),
                     el(badge("8", true, t)),
                     el(attention_dot(t)),
-                    el(dot(t.green, 8.)),
-                    el(kind_ticks(&[
-                        (t.roles.code, false),
-                        (t.roles.code, false),
-                        (t.green, true),
-                    ])),
                 ],
             ))
             .child(group(
@@ -2426,25 +2410,6 @@ impl Gallery {
                     el(button("Primary", ButtonKind::Primary, t)),
                     el(button("Secondary", ButtonKind::Secondary, t)),
                     el(button("Danger", ButtonKind::Danger, t)),
-                    el(big_button(
-                        "Big",
-                        Some(Icon::Land),
-                        ButtonKind::Primary,
-                        t,
-                    )),
-                    el(big_button("Big", None, ButtonKind::Secondary, t)),
-                    el(primary_block("Block", BlockSize::Small, t)),
-                    el(primary_block("Block", BlockSize::Large, t)),
-                    el(hot_action("Answer", t)),
-                    el(square_button("send", Icon::Send, t.accent, None, t)),
-                    el(square_button(
-                        "stop",
-                        Icon::Stop,
-                        t.red,
-                        Some(t.red_border),
-                        t,
-                    )),
-                    el(icon_button("close", Icon::Close, 28., t)),
                     el(seg_control(
                         vec![
                             segment("One", true, t),
@@ -2471,22 +2436,6 @@ impl Gallery {
                     el(key_hint("esc", t)),
                 ],
             ))
-            .child(group(
-                "Stamps, slips, squares",
-                vec![
-                    el(stamp("exit 0", Tone::Good, t)),
-                    el(stamp("queued", Tone::Quiet, t)),
-                    el(stamp("refused", Tone::Danger, t)),
-                    el(slip("a slip", Tone::Info, t)),
-                    el(slip_in("a proposed slip", t.dim, true, t)),
-                    el(square("1", SquareStyle::Quiet, t)),
-                    el(square("2", SquareStyle::Outlined(t.green), t)),
-                    el(square("3", SquareStyle::Filled(t.accent), t)),
-                    el(step_square("4", SquareStyle::Quiet, t)),
-                    el(sub_step_square("a", SquareStyle::Quiet, t)),
-                    el(tile(Icon::Check, t.green, t)),
-                ],
-            ))
             .child(
                 div()
                     .flex()
@@ -2497,19 +2446,9 @@ impl Gallery {
                         260.,
                         vec![
                             el(heading("Bars", t)),
-                            el(ticks(3, 8, t.accent_text, t)),
-                            el(marked_ticks(12, 20, t.red, &[6, 16], t)),
-                            el(labelled_ticks(
-                                19,
-                                20,
-                                t.red,
-                                &[],
-                                &[(6, s("review")), (16, s("block"))],
-                                t,
-                            )),
-                            el(bar(0.4, 8., t.accent_text, t.border_strong)),
-                            el(big_figure("0.95", t)),
-                            el(stat("tokens", "21k", t)),
+                            el(bars(3, 8, BarsLook::Calm, &[], t)),
+                            el(bars(12, 20, BarsLook::Alert, &[6, 16], t)),
+                            el(figure("0.95", t)),
                         ],
                     ))
                     .child(column(
@@ -2520,23 +2459,10 @@ impl Gallery {
                                 Some(s("3 of 8")),
                                 t,
                             )),
-                            el(screen_title(
-                                "A screen",
-                                "The sentence under a screen's title.",
-                                t,
-                            )),
                             el(title("A title", Type::HEADING)
                                 .text_color(t.text)),
                             el(label("A label", t)),
-                            el(lead("A lead with `code`.", Type::LEAD, t)),
                             el(rule(t)),
-                            el(key_values(
-                                [
-                                    (s("Model"), text("gpt-6.2-sol", Type::SMALL, t.text)),
-                                    (s("Mode"), text("auto", Type::SMALL, t.text)),
-                                ],
-                                t,
-                            )),
                         ],
                     ))
                     .child(column(
@@ -2548,7 +2474,6 @@ impl Gallery {
                             )),
                             el(panel(3., t).child("A panel")),
                             el(band(t).child("A band")),
-                            el(bubble(t).child("What the person wrote")),
                             el(notice(
                                 Icon::Clock,
                                 "Waiting for its turn",
@@ -2561,29 +2486,6 @@ impl Gallery {
                                 "The run failed",
                                 t.red,
                                 Type::SMALL,
-                                t,
-                            )),
-                            el(rail(
-                                vec![
-                                    el(div()
-                                        .flex()
-                                        .gap(sp(2.))
-                                        .child(square(
-                                            "1",
-                                            SquareStyle::Filled(t.accent),
-                                            t,
-                                        ))
-                                        .child("First")),
-                                    el(div()
-                                        .flex()
-                                        .gap(sp(2.))
-                                        .child(square(
-                                            "2",
-                                            SquareStyle::Quiet,
-                                            t,
-                                        ))
-                                        .child("Second")),
-                                ],
                                 t,
                             )),
                         ],

@@ -1,11 +1,14 @@
-//! What each plugin's `start` decided before a run's session opened.
+//! What each plugin's `start` decided before a run's session opened
+//! (ADR 0075's look): the person's message, then each plugin's start as
+//! a row of a feed, its name in the code face, and opening the session
+//! last; the plan after start in the properties at the side.
 
-use gpui::{AnyElement, Context, Div, div, prelude::*, rems};
+use gpui::{AnyElement, Context, div, prelude::*};
 use heiko_agent::tool::RunId;
 
 use crate::{
-    theme::{Design as _, Theme, Type, sp},
-    ui::{self, SquareStyle, mono, rich},
+    theme::{Design as _, Theme, Type, size, sp},
+    ui::{self, State},
     view::{Item, PluginNote},
     workspace::Workspace,
 };
@@ -28,10 +31,9 @@ pub fn render(
         &heiko_ui_plugin::points::AtRun { run: run.info() },
         cx,
     );
-    let no_plugin_steps = plugin_steps.is_empty();
-    let effort = ws
-        .run_plan(run)
-        .into_iter()
+    let plan = ws.run_plan(run);
+    let effort = plan
+        .iter()
         .find(|field| field.name == "reasoning")
         .map_or("its own effort".to_owned(), |field| field.value.clone());
     let prompt = run.items.iter().find_map(|item| match item {
@@ -39,172 +41,112 @@ pub fn render(
         _ => None,
     });
 
-    // Each plugin's start is a numbered step; opening the session is
-    // the last.
-    let noted = notes.iter().map(|note| {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap(sp(2.5))
-            .child(mono(note.plugin.clone(), Type::SMALL, t.text))
-            .child(div().text_color(t.muted).child(note.text.clone()))
-            .child(div().flex_1())
-            .children(
-                note.detail
-                    .clone()
-                    .map(|detail| mono(detail, Type::CAPTION, t.dim)),
-            )
-    });
-    let done: Vec<Div> = noted
-        .chain(plugin_steps.into_iter().map(|body| div().child(body)))
-        .enumerate()
-        .map(|(n, content)| {
-            step(
-                ui::square(
-                    (n + 1).to_string(),
-                    SquareStyle::Outlined(t.green),
-                    t,
-                ),
-                content,
+    // Each plugin's start is a row; opening the session is the last.
+    let mut rows: Vec<AnyElement> = notes
+        .iter()
+        .map(|note| {
+            ui::feed_row_saying(
+                ui::status_icon(State::Met, t),
+                note.plugin.clone(),
+                div().truncate().child(note.text.clone()),
+                note.detail.clone().map(|detail| detail.into_any_element()),
                 t,
             )
+            .into_any_element()
         })
         .collect();
-    let opening = step(
-        ui::square(
-            (done.len() + 1).to_string(),
-            SquareStyle::Filled(t.blue),
+    rows.extend(plugin_steps.into_iter().map(|body| {
+        ui::feed_row_of(ui::status_icon(State::Met, t), body, None, t)
+            .into_any_element()
+    }));
+    if rows.is_empty() {
+        rows.push(
+            ui::feed_row_of(
+                ui::status_icon(State::Idle, t),
+                div().text_color(t.dim).child("No plugin changed this run's plan."),
+                None,
+                t,
+            )
+            .into_any_element(),
+        );
+    }
+    rows.push(
+        ui::feed_row_saying(
+            ui::status_icon(State::Working, t),
+            "session",
+            div().child("Opening"),
+            Some(
+                ui::num(format!("{} · {effort}", run.model), t)
+                    .into_any_element(),
+            ),
             t,
-        ),
-        div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap(sp(2.5))
-            .child("Opening session")
-            .child(mono(
-                format!("{} · {effort}", run.model),
-                Type::CAPTION,
-                t.dim,
-            )),
+        )
+        .into_any_element(),
+    );
+    let mut feed: Vec<AnyElement> = Vec::new();
+    if let Some(prompt) = prompt {
+        feed.push(
+            ui::you_message(ws.catalog.person_initial(), prompt, t).into_any_element(),
+        );
+    }
+    feed.push(ui::feed_rows(rows).into_any_element());
+    let chat = ui::thread(compact).child(
+        ui::thread_column()
+            .child(ui::sub_heading("Preparing the run", t))
+            .child(ui::feed(feed, t))
+            .child(
+                div()
+                    .typeset(Type::SMALL)
+                    .text_color(t.dim)
+                    .child(
+                        "The effort holds until the run stops. Your next \
+                         message is scored again, on whatever model it goes \
+                         to.",
+                    ),
+            ),
+    );
+    let props = ui::prop_group(
+        Some("Plan after start".into()),
+        plan.iter()
+            .map(|field| {
+                ui::prop_row(
+                    field.name.clone(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(size::NONE)
+                        .child(ui::num(field.value.clone(), t).truncate())
+                        .children(field.set_by.clone().map(|by| {
+                            div()
+                                .typeset(Type::CAPTION)
+                                .text_color(t.dim)
+                                .child(format!("set by {by}"))
+                        })),
+                    t,
+                )
+                .into_any_element()
+            })
+            .collect(),
         t,
     );
-    let timeline = div()
-        .flex()
-        .flex_col()
-        .child(ui::section_header(
-            "Preparing the run",
-            Some("each plugin's start, in order".into()),
-            t,
-        ))
-        .when(notes.is_empty() && no_plugin_steps, |timeline| {
-            timeline.child(
-                div()
-                    .py(sp(3.))
-                    .border_b_1()
-                    .border_color(t.hairline)
-                    .text_color(t.muted)
-                    .child("No plugin changed this run's plan."),
-            )
-        })
-        .children(done)
-        .child(opening)
-        .child(
-            div()
-                .pt(sp(3.))
-                .typeset(Type::SMALL.leading(1.5))
-                .text_color(t.dim)
-                .child(
-                    "The effort holds until the run stops. Your next \
-                     message is scored again, on whatever model it goes to.",
-                ),
-        );
-
-    let side = div()
-        .flex()
-        .flex_col()
-        .when(!compact, |side| side.w(rems(21.625)).flex_shrink_0())
-        .child(ui::section_header("Plan after start", None, t))
-        .child(plan_table(&ws.run_plan(run), t));
-
-    let main = div()
-        .flex_1()
-        .min_w(rems(0.))
-        .flex()
-        .flex_col()
-        .gap(sp(6.))
-        .children(prompt.map(|prompt| {
-            ui::bubble(t)
-                .flex()
-                .flex_col()
-                .gap(sp(1.5))
-                .child(mono("you", Type::CAPTION, t.dim))
-                .child(
-                    div()
-                        .typeset(if compact {
-                            Type::TITLE.leading(1.35)
-                        } else {
-                            Type::HEADING.leading(1.35)
-                        })
-                        .text_color(t.bright)
-                        .child(rich(&prompt, t.bright, t)),
-                )
-        }))
-        .child(timeline);
-
-    ui::screen(
-        "plan",
-        compact,
+    let body = if compact {
         div()
             .flex()
-            .when(compact, |layout| layout.flex_col())
-            .gap(sp(if compact { 6. } else { 10. }))
-            .child(main)
-            .child(side),
-    )
-    .into_any_element()
-}
-
-/// The plan as ruled rows: name, value, and who set it.
-fn plan_table(plan: &[crate::view::PlanField], t: &Theme) -> Div {
-    div().flex().flex_col().children(plan.iter().map(|field| {
+            .flex_col()
+            .child(chat)
+            .child(div().p(sp(4.)).child(props))
+    } else {
         div()
             .flex()
-            .gap(sp(3.))
-            .py(sp(2.25))
-            .border_b_1()
-            .border_color(t.hairline)
-            .child(
-                mono(field.name.clone(), Type::CAPTION, t.muted)
-                    .w(rems(6.))
-                    .flex_shrink_0(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(rems(0.))
-                    .flex()
-                    .flex_col()
-                    .gap(sp(0.5))
-                    .child(mono(field.value.clone(), Type::CAPTION, t.text))
-                    .children(field.set_by.clone().map(|by| {
-                        mono(format!("set by {by}"), Type::MICRO, t.blue)
-                    })),
-            )
-    }))
-}
-
-/// One step of the run's start: its numbered square, then what it
-/// decided, over a hairline.
-fn step(number: Div, content: Div, t: &Theme) -> Div {
+            .size_full()
+            .child(chat)
+            .child(ui::prop_panel(vec![props.into_any_element()], t))
+    };
     div()
-        .flex()
-        .items_start()
-        .gap(sp(3.5))
-        .py(sp(3.))
-        .border_b_1()
-        .border_color(t.hairline)
-        .child(number)
-        .child(div().flex_1().min_w(rems(0.)).pt(sp(0.5)).child(content))
+        .id("plan")
+        .flex_1()
+        .min_h(size::NONE)
+        .overflow_y_scroll()
+        .child(body)
+        .into_any_element()
 }

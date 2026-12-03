@@ -501,7 +501,7 @@
                               "id": "review/000000001"
                             },
                             "kind": "primary",
-                            "label": "looks fine",
+                            "label": "Looks fine",
                             "piece": "button"
                           },
                           {
@@ -510,7 +510,7 @@
                               "rule": "R1"
                             },
                             "kind": "plain",
-                            "label": "adjust rule",
+                            "label": "Adjust rule",
                             "piece": "button"
                           },
                           {
@@ -519,7 +519,7 @@
                               "run": "demo"
                             },
                             "kind": "plain",
-                            "label": "open in run",
+                            "label": "Open in run",
                             "piece": "button"
                           }
                         ],
@@ -621,7 +621,7 @@
             "action": "close",
             "args": {},
             "kind": "plain",
-            "label": "cancel",
+            "label": "Cancel",
             "piece": "button"
           },
           {
@@ -868,7 +868,7 @@
                 "action": "try",
                 "args": {},
                 "kind": "plain",
-                "label": "try again",
+                "label": "Try again",
                 "piece": "button"
               }
             ],
@@ -943,7 +943,7 @@
             "action": "close",
             "args": {},
             "kind": "plain",
-            "label": "cancel",
+            "label": "Cancel",
             "piece": "button"
           },
           {
@@ -1188,7 +1188,7 @@
             "action": "try",
             "args": {},
             "kind": "plain",
-            "label": "try on recent calls",
+            "label": "Try on recent calls",
             "piece": "button"
           }
         ],
@@ -1265,7 +1265,7 @@
                   "yes": true
                 },
                 "kind": "plain",
-                "label": "remove these rules",
+                "label": "Remove these rules",
                 "piece": "button"
               }
             ],

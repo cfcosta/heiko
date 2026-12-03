@@ -765,28 +765,36 @@ fn skipping_first_provider_offers_second_when_signed_out(
     assert_eq!(route(&workspace, &mut cx), Route::Setup(BEFORE_STEP));
 }
 
-/// Completing the forge sign-in step during first-run onboarding opens the
-/// New project screen (with the project name input above repositories)
-/// rather than the plain Pick repositories screen.
+/// The choice between providers names each as its plugin calls its tab
+/// (`SetupView::tab`), and a plugin that says nothing by its step's
+/// title: setup itself names no plugin.
 #[gpui::test]
-fn forge_sign_in_opens_new_project_screen(cx: &mut TestAppContext) {
+fn the_provider_choice_names_each_provider_as_its_plugin_says(
+    cx: &mut TestAppContext,
+) {
     let (workspace, mut cx, _events) = open(false, cx);
+    cx.update(|_, cx| heiko_ui_kit::probe::install(cx));
     workspace.update(&mut cx, |ws, cx| {
         let mut catalog = ws.catalog().clone();
-        catalog.pull_requests = true;
         catalog.plugin_data.insert(
-            BEFORE.into(),
+            SECOND_PROVIDER.into(),
             PluginValue::from_json(serde_json::json!(true)),
         );
         ws.set_catalog(catalog, cx);
         ws.set_setup(Setup::default(), cx);
-        ws.start_setup(BEFORE_STEP, cx);
-        ws.plugin_setup_step_done(BEFORE, cx);
+        ws.start_setup(SetupStep::Welcome, cx);
+        ws.start_setup_steps(cx);
     });
     cx.run_until_parked();
-    assert_eq!(route(&workspace, &mut cx), Route::Setup(SetupStep::Repos));
-    assert!(
-        cx.debug_bounds("project-name").is_some(),
-        "New project name input should be visible after forge sign-in"
-    );
+    let tabs: Vec<String> = cx.update(|_, cx| {
+        heiko_ui_kit::probe::snapshot(cx)
+            .into_iter()
+            .filter(|el| el.kind == "tab")
+            .map(|el| el.text)
+            .collect()
+    });
+    assert!(tabs.contains(&"ChatGPT".to_owned()), "{tabs:?}");
+    assert!(tabs.contains(&"Google".to_owned()), "{tabs:?}");
+    // The link of the provider's sign-in names the service the same way.
+    assert!(cx.debug_bounds("setup-link").is_some());
 }

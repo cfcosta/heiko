@@ -230,20 +230,31 @@ fn overview(view: &ViewCx<'_, LuauPluginsUi>) -> Node {
     } else if view.compact {
         plugins.push(Node::Rule);
         plugins.extend(ruled(overview.plugins.iter().map(|entry| {
-            let [name, does, needs] = plugin_row(entry);
-            Node::stack([name, does, needs])
+            let [name, does, tests, needs] = plugin_row(entry);
+            // The name's pieces and the way on, on one row.
+            let mut head = match name {
+                Node::Row { children } => children,
+                name => vec![name],
+            };
+            head.extend([Node::Spacer, needs]);
+            Node::stack([Node::Row { children: head }, does, tests])
         })));
     } else {
-        // Three columns: the plugin and where it stands, what it does and
-        // when it runs, and what it waits on.
+        // Four columns: the plugin and where it stands, what it does,
+        // its tests, and what it waits on or the way to its page.
         plugins.push(Node::Table {
-            head: vec![],
+            head: vec![
+                "Plugin".into(),
+                "What it does".into(),
+                "Tests".into(),
+                String::new(),
+            ],
             rows: overview
                 .plugins
                 .iter()
                 .map(|entry| plugin_row(entry).to_vec())
                 .collect(),
-            widths: vec![1., 1.5, 1.5],
+            widths: vec![1.1, 2.4, 0.6, 0.5],
         });
     }
     plugins.extend(chats(view));
@@ -425,18 +436,16 @@ fn pills(words: Vec<String>) -> Node {
     )
 }
 
-/// One plugin on the page of all of them, as a row's three cells: its
-/// name, where it stands and its tests; what it does and when it runs;
-/// and what it waits on, with Allow for one that waits on the person,
-/// and the way to its own page.
-pub(super) fn plugin_row(entry: &Entry) -> [Node; 3] {
+/// One plugin on the page of all of them, as a row's four cells: its
+/// name after where it stands; what it does; its tests; and Allow for
+/// one that waits on the person, else the way to its own page, where
+/// the rest of it is.
+pub(super) fn plugin_row(entry: &Entry) -> [Node; 4] {
     let mut name = vec![
-        Node::row([
-            standing_row(entry),
-            Node::Rich {
-                text: format!("**{}**", entry.name),
-            },
-        ]),
+        standing_row(entry),
+        Node::Rich {
+            text: format!("**{}**", entry.name),
+        },
     ];
     if entry.overrides_built_in {
         name.push(Node::Pill {
@@ -444,62 +453,22 @@ pub(super) fn plugin_row(entry: &Entry) -> [Node; 3] {
             mono: false,
         });
     }
-    name.extend(tests_row(entry));
-
-    let mut does = Vec::new();
-    if !entry.description.is_empty() {
-        does.push(Node::text(entry.description.clone()));
-    }
-    if let Some(declaration) = &entry.declaration {
-        let seams = steps_in(declaration);
-        if !seams.is_empty() {
-            does.push(pills(seams));
-        }
-    }
-    if !entry.version.is_empty() {
-        does.push(small(format!("version {}", entry.version)));
-    }
-
-    let mut needs = vec![Node::row([
-        Node::Spacer,
-        Node::Link {
+    let does = Node::Toned {
+        text: entry.description.clone(),
+        tone: Tone::Neutral,
+        mono: false,
+    };
+    let tests = tests_row(entry).unwrap_or(Node::Stack {
+        children: Vec::new(),
+    });
+    let needs = match &entry.standing {
+        Standing::Waiting { grown } => allow(&entry.name, grown),
+        _ => Node::Link {
             label: "Open".into(),
             to: entry_link(&entry.name),
         },
-    ])];
-    match &entry.standing {
-        Standing::Waiting { grown } => {
-            needs.push(Node::Rich {
-                text: format!("Wants {}.", grown.join(", ")),
-            });
-            needs.push(allow(&entry.name, grown));
-        }
-        Standing::Broken { error } => needs.push(Node::Code {
-            lang: None,
-            text: error.clone(),
-            first_line: None,
-        }),
-        _ => {}
-    }
-    needs.extend(
-        entry
-            .tests
-            .iter()
-            .filter(|test| !test.passed)
-            .flat_map(test_lines),
-    );
-    if entry.keeps_earlier {
-        needs.push(Node::Toned {
-            text: "runs keep the version before".into(),
-            tone: Tone::Neutral,
-            mono: false,
-        });
-    }
-    [
-        Node::Stack { children: name },
-        Node::Stack { children: does },
-        Node::Stack { children: needs },
-    ]
+    };
+    [Node::Row { children: name }, does, tests, needs]
 }
 
 /// A test's line: its file and name, and why it failed, if it did.
@@ -620,16 +589,16 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
 
     // A section for each thing there is to say, a ruled row each; one
     // with nothing to say is left out.
-    let mono = |text: String| Node::Mono { text };
     if let Some(declaration) = &found.declaration {
-        page.extend(listed(
-            "Where it steps in",
-            steps_in(declaration).into_iter().map(mono).collect(),
-        ));
-        page.extend(listed(
-            "What it may reach",
-            reaches(declaration).into_iter().map(mono).collect(),
-        ));
+        for (title, words) in [
+            ("Where it steps in", steps_in(declaration)),
+            ("What it may reach", reaches(declaration)),
+        ] {
+            if !words.is_empty() {
+                let count = words.len().to_string();
+                page.push(section(title, Some(count), vec![pills(words)]));
+            }
+        }
     }
     // What its view puts on its page, from the newest run that drew one;
     // its buttons act on that run.
@@ -734,7 +703,7 @@ pub(super) fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
     row.extend(options.map(|option| {
         let label = match &option {
             Some(id) => project_name(view.data, id),
-            None => "everywhere".into(),
+            None => "Everywhere".into(),
         };
         if option == scope {
             return Node::Pill {

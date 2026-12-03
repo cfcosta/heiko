@@ -148,12 +148,17 @@ return heiko.plugin({
 	project_nav = { label = "Suggestions", page = "suggested", icon = "arrow" },
 
 	pages = {
-		-- What is suggested in the project, newest first.
+		-- What is suggested in the project, newest first: a card each,
+		-- its title, why, the prompt, the model and when, and what can
+		-- be done with it; the page's bar counts them and asks again.
 		suggested = function(params, _, env)
 			local now = heiko.now(env)
 			local pending = suggest.pending(heiko.store.get("suggestions") or {}, now)
 			local body = {
-				ui.title("Suggestions", "What the person may ask next, after the last run here"),
+				ui.header("Suggestions", {
+					meta = #pending > 0 and { ui.badge(tostring(#pending)) } or nil,
+					actions = { ui.button("Suggest again", "again", {}, "plain") },
+				}),
 			}
 			if #pending == 0 then
 				table.insert(body, ui.empty("None yet: they come a few seconds after a run here ends."))
@@ -161,20 +166,20 @@ return heiko.plugin({
 			for _, s in ipairs(pending) do
 				table.insert(
 					body,
-					ui.stack({
-						ui.heading(s.title),
-						ui.text(s.why ~= "" and s.why or "No reason given."),
+					ui.card({
+						ui.rich("**" .. s.title .. "**"),
+						ui.toned(s.why ~= "" and s.why or "No reason given.", "neutral"),
 						ui.markdown(s.prompt),
-						ui.mono(s.model .. " · " .. ago(s.at, now)),
 						ui.row({
-							ui.button("Put in composer", "heiko.composer", { text = s.prompt }, "primary"),
-							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "plain"),
-							ui.button("Dismiss", "dismiss", { id = s.id }, "plain"),
+							ui.num(s.model .. " · " .. ago(s.at, now)),
+							ui.spacer(),
+							ui.button("Dismiss", "dismiss", { id = s.id }, "ghost", nil, "small"),
+							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "plain", nil, "small"),
+							ui.button("Put in composer", "heiko.composer", { text = s.prompt }, "primary", nil, "small"),
 						}),
 					})
 				)
 			end
-			table.insert(body, ui.row({ ui.button("Suggest again", "again", {}, "plain") }))
 			return ui.stack(body)
 		end,
 	},

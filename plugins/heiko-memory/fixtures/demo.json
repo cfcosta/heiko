@@ -1129,23 +1129,14 @@
       }
     },
     "menu": {
-      "children": [
-        {
-          "name": "memory",
-          "piece": "icon",
-          "tone": "neutral"
-        },
-        {
-          "action": "import",
-          "args": {
-            "request": {}
-          },
-          "kind": "plain",
-          "label": "Import from Claude Code or Codex…",
-          "piece": "button"
-        }
-      ],
-      "piece": "row"
+      "action": "import",
+      "args": {
+        "request": {}
+      },
+      "icon": "note",
+      "kind": "ghost",
+      "label": "Import from other agents…",
+      "piece": "button"
     },
     "nav": {
       "detail": "2 notes"
@@ -2107,7 +2098,7 @@
                 "act": "stop"
               },
               "kind": "plain",
-              "label": "stop",
+              "label": "Stop",
               "piece": "button"
             }
           ],

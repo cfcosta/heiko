@@ -63,7 +63,7 @@
                     "name": "recheck-415"
                   },
                   "kind": "ghost",
-                  "label": "cancel",
+                  "label": "Cancel",
                   "piece": "button",
                   "size": "small"
                 }
@@ -104,7 +104,7 @@
                     "name": "release-notes"
                   },
                   "kind": "ghost",
-                  "label": "cancel",
+                  "label": "Cancel",
                   "piece": "button",
                   "size": "small"
                 }
@@ -129,7 +129,7 @@
           {
             "children": [
               {
-                "piece": "figure",
+                "piece": "num",
                 "text": "14:00"
               },
               {
@@ -137,9 +137,8 @@
                   {
                     "children": [
                       {
-                        "piece": "title",
-                        "subtitle": null,
-                        "text": "look-at-415"
+                        "piece": "rich",
+                        "text": "**look-at-415**"
                       },
                       {
                         "piece": "spacer"

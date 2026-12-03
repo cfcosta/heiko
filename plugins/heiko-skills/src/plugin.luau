@@ -36,22 +36,23 @@ end
 local function header(skills)
 	local actions = {}
 	if skills.dir then
-		table.insert(actions, ui.button("open folder", "heiko.reveal", { path = skills.dir }, "plain"))
+		table.insert(actions, ui.button("Open folder", "heiko.reveal", { path = skills.dir }, "plain"))
 	end
-	return ui.header("Skills", { meta = tostring(#skills.found), actions = actions })
+	return ui.header("Skills", { meta = { ui.badge(tostring(#skills.found)) }, actions = actions })
 end
 
--- A skill as a ruled row: its name, what it is for, and its files.
+-- A skill as a row: its name, and a pill when heiko comes with it;
+-- what it is for; and how many files it has.
 local function row(skill)
-	local files = heiko.count.plural(skill.files, "file")
+	local name = { ui.rich("**" .. skill.name .. "**") }
 	if skill.builtin then
-		files ..= " · built in"
+		table.insert(name, ui.pill("built in"))
 	end
-	local about = { ui.text(skill.description) }
+	local about = { ui.toned(skill.description, "neutral") }
 	if #skill.ignored > 0 then
-		table.insert(about, ui.toned("ignores " .. table.concat(skill.ignored, ", "), "warn"))
+		table.insert(about, ui.toned("Ignores " .. table.concat(skill.ignored, ", "), "bad"))
 	end
-	return { ui.mono(skill.name), ui.stack(about), ui.toned(files, "neutral", true) }
+	return { ui.row(name), ui.stack(about), ui.num(heiko.count.plural(skill.files, "file")) }
 end
 
 -- A folder that is no skill: its name, why, and that the model is not
@@ -75,7 +76,7 @@ local function list(skills)
 	for _, problem in ipairs(skills.problems) do
 		table.insert(rows, problem_row(problem))
 	end
-	return ui.table({}, rows, { widths = { 2, 7, 1.5 } })
+	return ui.table({ "Skill", "What it is for", "Files" }, rows, { widths = { 2.2, 7, 1 } })
 end
 
 -- The folders that are no skill, as one item in the inbox (ADR 0075):
@@ -91,7 +92,7 @@ local function inbox(problems)
 		table.insert(rows, {
 			ui.mono(string.match(problem.dir, "([^/]+)$") or problem.dir),
 			ui.stack({ ui.text(problem.reason), ui.mono(problem.dir) }),
-			ui.button("open folder", "heiko.reveal", { path = problem.dir }, "plain", nil, "small"),
+			ui.button("Open folder", "heiko.reveal", { path = problem.dir }, "plain", nil, "small"),
 		})
 	end
 	return {

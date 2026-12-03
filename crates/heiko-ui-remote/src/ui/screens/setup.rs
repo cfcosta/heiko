@@ -1,12 +1,11 @@
-//! Onboarding, flat and printed: under a bar with heiko's wordmark, the
-//! stages as numbered squares (heiko's three, and plugins' steps around
-//! the repositories) and where you are, each screen is a large title, a
-//! short paragraph and ruled rows, with one primary block. Beside it a
-//! diagram drawn from squares and 1 px lines: heiko as the offset-print
-//! block, and the service a step connects to as an outlined square, the
-//! line between them dashed until they are connected. A very large, very
-//! faint 行 bleeds off the bottom right corner. On a phone the same
-//! screens stack, without the 行.
+//! Onboarding (ADR 0075's look): in the content panel, under a top bar
+//! with heiko's brand, the crumbs and the stages (heiko's three, and
+//! plugins' steps around the repositories), each screen is a title, a
+//! sentence under it, rows, and one primary button. A step that links
+//! heiko to a service shows the link as a card above its rows: heiko, a
+//! line that is dashed until they are connected, with the state's icon
+//! on it, and the service. A phone has the phone's top bar and the same
+//! column.
 //!
 //! Nothing loops. Each screen's words rise into place when the screen
 //! or its state changes (see [`crate::motion`]); reduced, they fade.
@@ -22,47 +21,31 @@ use gpui::{
     Window,
     div,
     prelude::*,
-    rems,
 };
 use heiko_ui_plugin::points::{LinkState, SetupAt, SetupView};
 
 use crate::{
-    assets::{Brand, Icon},
+    assets::{Brand, Icon, State},
     motion::{Frame, Link, Scene, SetupMotion, entrance},
     setup::{CloneState, SetupStep, Stage},
-    theme::{Design as _, IconSize, Theme, Type, sp, weight},
-    ui::{
-        BlockSize,
-        Material as _,
-        SquareStyle,
-        State,
-        brand_icon,
-        checkbox,
-        icon,
-        icon_button,
-        link_action,
-        logo,
-        mark,
-        mono,
-        primary_block,
-        section_header,
-        square,
-        ticks,
-        wordmark,
-    },
+    theme::{Design as _, IconSize, Theme, Type, radius, size, sp, weight},
+    ui::{self, BarsLook, BtnKind, BtnSize, SquareLook},
     workspace::Workspace,
 };
 
-/// The widest a screen's column of words gets beside its diagram, in
-/// rems.
-const WIDTH: f32 = 40.;
+/// The widest a screen's column gets, in px.
+const WIDTH: f32 = 560.;
 
-/// The widest a plugin's step gets when it has no diagram, in rems: two
-/// columns of choices.
-const STEP_WIDTH: f32 = 70.;
+/// The widest a plugin's step gets: two columns of choices, in px.
+const STEP_WIDTH: f32 = 880.;
 
-/// How many ticks a clone's progress is drawn with.
-const CLONE_TICKS: usize = 24;
+/// How many bars a clone's progress is drawn with.
+const CLONE_BARS: usize = 20;
+
+/// `px` as rems.
+fn px(px: f32) -> gpui::Rems {
+    gpui::rems(px / 16.)
+}
 
 // What the frame shows.
 
@@ -121,7 +104,6 @@ pub fn render(
 ) -> AnyElement {
     let stages = ws.setup_stages();
     let view = plugin_view(ws, step);
-    let picture = picture(ws, step, view.as_ref(), compact, t);
     let body = match step {
         SetupStep::Welcome => welcome(ws, compact, t, cx),
         SetupStep::Repos => repos(ws, compact, t, cx),
@@ -130,461 +112,260 @@ pub fn render(
         }
         SetupStep::Ready => ready(ws, compact, t, cx),
     };
-    // A plugin's step with no diagram takes the width its choices need.
-    let width = match (step, &picture) {
-        (SetupStep::Plugin { .. }, None) => STEP_WIDTH,
-        _ => WIDTH,
-    };
+    // A plugin's step that draws no link takes the width its choices
+    // need.
+    let wide = matches!(step, SetupStep::Plugin { .. })
+        && view.as_ref().is_some_and(|view| view.link.is_none());
+    let column = div()
+        .w_full()
+        .max_w(px(if wide { STEP_WIDTH } else { WIDTH }))
+        .mx_auto()
+        .flex()
+        .flex_col();
     let page = if compact {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(sp(7.))
-            .px(sp(4.5))
-            .pt(sp(7.))
-            .pb(sp(8.))
-            .children(picture.map(|picture| div().flex().child(picture)))
-            .child(body)
+        column.px(sp(4.)).pt(sp(6.)).pb(sp(8.))
     } else {
-        // The welcome's diagram starts level with its title; a link's
-        // sits beside the rows under it.
-        let down = match step {
-            SetupStep::Welcome => 0.,
-            _ => 29.,
-        };
-        div()
-            .w_full()
-            .flex()
-            .items_start()
-            .gap(sp(10.))
-            .pl(sp(30.))
-            .pr(sp(14.))
-            .pt(sp(24.))
-            .pb(sp(12.))
-            .child(body.w(rems(width)).min_w(rems(0.)))
-            .children(picture.map(|picture| {
-                div()
-                    .flex_1()
-                    .min_w(rems(0.))
-                    .flex()
-                    .justify_center()
-                    .pt(sp(down))
-                    .child(picture)
-            }))
+        column.px(sp(6.)).pt(sp(16.)).pb(sp(12.))
+    };
+    let bar = if compact {
+        phone_bar(ws, step, &stages, t, cx)
+    } else {
+        top_bar(step, &stages, t)
     };
     div()
         .size_full()
-        .relative()
-        .overflow_hidden()
         .flex()
         .flex_col()
         .bg(t.bg)
-        .text_color(t.text)
-        .typeset(Type::BODY)
-        .when(!compact, |screen| screen.child(flourish(t)))
-        .child(top_bar(ws, step, &stages, compact, t, cx))
+        .text_color(t.text_soft)
+        .typeset(if compact { Type::BASE_PHONE } else { Type::BASE })
+        .child(bar)
         .child(
             div()
                 .id("setup-body")
                 .flex_1()
-                .min_h(rems(0.))
+                .min_h(size::NONE)
                 .overflow_y_scroll()
-                .child(page),
+                .child(page.child(body)),
         )
         .into_any_element()
 }
 
-// The frame.
+// The bars.
 
-/// The one flourish: a very large, very faint 行 in the display face,
-/// bleeding off the bottom right corner.
-fn flourish(t: &Theme) -> Div {
-    div()
-        .absolute()
-        .right(rems(-7.5))
-        .bottom(rems(-14.375))
-        .typeset(Type::SECTION.sized(620.).leading(1.))
-        .text_color(t.blue.opacity(0.06))
-        .child("行")
-}
-
-/// A stage's square in the top bar: ticked in green once done, filled
-/// blue over the offset while current, quiet while ahead.
-fn stage_square(n: usize, at: Option<usize>, t: &Theme) -> Div {
-    let number = (n + 1).to_string();
+/// A stage in the bar: a check once done; its number in a square, filled
+/// while current, quiet while ahead.
+fn stage_mark(n: usize, at: Option<usize>, t: &Theme) -> AnyElement {
     match at {
-        Some(at) if n < at => div()
-            .size(rems(1.5))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .border_1()
-            .border_color(t.green)
-            .child(mark(State::Met, t)),
+        Some(at) if n < at => ui::status_icon(State::Met, t).into_any_element(),
         Some(at) if n == at => {
-            square(number, SquareStyle::Filled(t.roles.primary), t)
-                .printed(3., t)
+            ui::project_square((n + 1).to_string(), SquareLook::Filled, t)
+                .into_any_element()
         }
-        _ => square(number, SquareStyle::Quiet, t),
+        _ => ui::project_square((n + 1).to_string(), SquareLook::Dim, t)
+            .into_any_element(),
     }
 }
 
-/// heiko's wordmark, the stages as numbered squares joined
-/// by hairlines, and where you are, over a heavy rule. A phone shows the
-/// squares without their names.
-fn top_bar(
+/// The desktop's top bar: heiko's brand, where you are, and the stages,
+/// each its mark and its name.
+fn top_bar(step: SetupStep, stages: &[Stage], t: &Theme) -> Div {
+    let at = step.stage(stages);
+    let mut path: Vec<SharedString> = vec!["Setup".into()];
+    if let Some(at) = at {
+        path.push(stages[at].name.clone().into());
+    }
+    let items = stages.iter().enumerate().map(|(n, stage)| {
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(sp(2.))
+            .text_color(match at {
+                Some(at) if n == at => t.text,
+                _ => t.dim,
+            })
+            .font_weight(weight::EMPHASIS)
+            .child(stage_mark(n, at, t))
+            .child(stage.name.clone())
+            .into_any_element()
+    });
+    ui::top_bar(t)
+        .pl(sp(3.5))
+        .child(ui::brand(t).mb(size::NONE))
+        .child(ui::crumbs(None, &path, t))
+        .child(ui::bar_actions(Vec::new()).gap(sp(5.)).children(items))
+}
+
+/// The phone's top bar: the way back when there is one, else heiko's
+/// mark; the stage's name; and how far along it is.
+fn phone_bar(
     ws: &Workspace,
     step: SetupStep,
     stages: &[Stage],
-    compact: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
     let at = step.stage(stages);
-    let mut items: Vec<AnyElement> = Vec::new();
-    for (n, stage) in stages.iter().enumerate() {
-        if n > 0 {
-            items.push(
-                div()
-                    .w(rems(if compact { 0.75 } else { 2.125 }))
-                    .h(rems(0.0625))
-                    .flex_shrink_0()
-                    .bg(t.slate)
-                    .into_any_element(),
-            );
-        }
-        let current = at == Some(n);
-        let ink = match at {
-            Some(at) if n < at => t.text,
-            Some(at) if n == at => t.bright,
-            _ => t.dim,
-        };
-        items.push(
-            div()
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .gap(sp(2.25))
-                .child(stage_square(n, at, t))
-                .when(!compact, |item| {
-                    item.child(
-                        div()
-                            .text_color(ink)
-                            .when(current, |name| {
-                                name.font_weight(weight::STRONG)
-                            })
-                            .child(stage.name.clone()),
-                    )
-                })
-                .into_any_element(),
-        );
-    }
-    let place = match at {
-        None => "welcome".to_owned(),
-        Some(stage) if compact => {
-            format!("{} · {}/{}", stages[stage].name, stage + 1, stages.len())
-        }
-        Some(stage) => format!("{} / {}", stage + 1, stages.len()),
-    };
-    div()
-        .flex_shrink_0()
-        .mx(sp(if compact { 4.5 } else { 14. }))
-        .pt(sp(if compact { 3. } else { 8.5 }))
-        .pb(sp(4.))
-        .flex()
-        .items_center()
-        .gap(sp(if compact { 2.5 } else { 3.5 }))
-        .border_b_2()
-        .border_color(t.rule)
-        .when(ws.can_go_back() && compact, |bar| {
-            bar.child(
-                icon_button("task-back", Icon::Back, 36., t)
-                    .on_click(cx.listener(|ws, _, _, cx| ws.back(cx))),
-            )
-        })
-        .child(if compact {
-            logo(t, 22.)
-        } else {
-            wordmark(24., t)
-        })
-        .child(div().flex_1())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(sp(if compact { 1.5 } else { 3.5 }))
-                .children(items),
-        )
-        .child(div().flex_1())
-        .child(
-            div()
-                .when(!compact, |place| place.min_w(rems(9.375)))
-                .flex()
-                .justify_end()
-                .child(mono(place, Type::CAPTION, t.dim)),
-        )
-}
-
-// The diagrams.
-
-/// heiko in a diagram: 並 on the offset-print block, `side` px wide.
-fn heiko_block(side: f32, t: &Theme) -> Div {
-    div()
-        .size(rems(side / 16.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .typeset(Type::SECTION.sized(side * 0.46).leading(1.))
-        .printed(side * 0.06, t)
-        .child("並")
-}
-
-/// A service in a diagram: an outlined square `side` px wide, dashed
-/// while heiko is not connected to it, holding `content` when it has one.
-fn service_square(
-    side: f32,
-    content: Option<AnyElement>,
-    dashed: bool,
-    t: &Theme,
-) -> Div {
-    div()
-        .size(rems(side / 16.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(t.bg)
-        .border_1()
-        .border_color(t.rule)
-        .when(dashed, |square| square.border_dashed())
-        .children(content)
-}
-
-/// The glyph inside a service square: the brand's embedded SVG when one
-/// exists for `service`, otherwise a neutral plug icon.
-fn service_glyph(
-    service: &str,
-    side: f32,
-    t: &Theme,
-) -> AnyElement {
-    let brand =
-        Brand::named(service).filter(|brand| brand.svg().is_some());
-    match brand {
-        Some(brand) => {
-            brand_icon(brand, side * 0.44, t.text).into_any_element()
-        }
-        None => {
-            icon(Icon::Plug, IconSize(side * 0.4), t.dim).into_any_element()
-        }
-    }
-}
-
-/// A 1 px line across, in `color`; dashed while not connected.
-fn wire(color: Hsla, dashed: bool) -> Div {
-    if dashed {
-        // A line with no height draws no border.
+    let leading = if ws.can_go_back() {
         div()
-            .h(rems(0.0625))
-            .border_t_1()
-            .border_dashed()
-            .border_color(color)
+            .id("task-back")
+            .cursor_pointer()
+            .child(ui::phone_back("Back", t))
+            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
+            .into_any_element()
     } else {
-        div().h(rems(0.0625)).bg(color)
-    }
+        ui::brand_mark(t).into_any_element()
+    };
+    let title = at.map_or_else(|| "Setup".to_owned(), |at| stages[at].name.clone());
+    let place = at.map(|at| {
+        ui::num(format!("{}/{}", at + 1, stages.len()), t)
+            .text_color(t.dim)
+            .into_any_element()
+    });
+    ui::phone_top_bar(
+        leading,
+        Some(div().truncate().child(title).into_any_element()),
+        place.into_iter().collect(),
+        t,
+    )
+    .pr(sp(4.))
 }
 
-/// The welcome's diagram: heiko in the middle, and what it connects to
-/// around it, numbered as the steps are.
-fn welcome_picture(t: &Theme) -> Div {
-    const BLOCK: f32 = 100.;
-    const SIDE: f32 = 58.;
-    let at = |x: f32, y: f32| {
-        div().absolute().left(rems(x / 16.)).top(rems(y / 16.))
-    };
-    let line = |x: f32, y: f32, w: f32, h: f32| {
-        at(x, y).w(rems(w / 16.)).h(rems(h / 16.)).bg(t.slate)
-    };
-    // A name centered under `x`.
-    let name = |x: f32, y: f32, text: &'static str, color: Hsla| {
-        at(x - 60., y)
-            .w(rems(7.5))
-            .flex()
-            .justify_center()
-            .child(mono(text, Type::CAPTION, color))
-    };
-    div()
-        .relative()
-        .flex_shrink_0()
-        .w(rems(26.25))
-        .h(rems(18.75))
-        .child(line(210., SIDE, 1., 82.))
-        .child(line(SIDE, 190., 102., 1.))
-        .child(line(160. + BLOCK, 190., 102., 1.))
-        .child(at(160., 140.).child(heiko_block(BLOCK, t)))
-        .child(at(181., 0.).child(service_square(
-            SIDE,
-            Some(mono("3", Type::LEAD, t.rule).into_any_element()),
-            false,
-            t,
-        )))
-        .child(at(0., 161.).child(service_square(
-            SIDE,
-            Some(mono("2", Type::LEAD, t.rule).into_any_element()),
-            false,
-            t,
-        )))
-        .child(at(362., 161.).child(service_square(
-            SIDE,
-            Some(mono("1", Type::LEAD, t.rule).into_any_element()),
-            false,
-            t,
-        )))
-        .child(at(251., 21.).child(mono("repositories", Type::CAPTION, t.dim)))
-        .child(name(29., 229., "forge", t.dim))
-        .child(name(391., 229., "your plan", t.dim))
-        .child(name(210., 256., "heiko", t.text))
-}
+// The link.
 
 /// The words over and under the line.
 type Words = (Option<SharedString>, Option<SharedString>);
 
-/// A step's diagram: heiko, the line and the service it connects to,
-/// named under them. `link` is how the connection stands, when the step
-/// says: the line is dashed until connected, in the state's color, with
-/// the state's mark on it. With none, a plain line.
-fn link_picture(
+/// A link's card: heiko, the line and the service it connects to.
+/// `link` is how the connection stands: the line is dashed until
+/// connected, in the state's color, with the state's icon on it. With
+/// none, a plain line.
+fn link_card(
     link: Option<Link>,
     words: Words,
     service: impl Into<SharedString>,
-    compact: bool,
     t: &Theme,
 ) -> Div {
-    let (block, span) = if compact { (56., 96.) } else { (100., 220.) };
-    let (color, dashed, state, word_color) = match link {
-        None => (t.slate, false, None, t.dim),
-        Some(Link::Idle) => (t.blue, true, None, t.roles.live),
-        Some(Link::Waiting) => (t.blue, true, Some(State::Working), t.blue),
-        Some(Link::Connected) => (t.green, false, Some(State::Met), t.green),
-        Some(Link::Declined) => {
-            (t.roles.live, true, Some(State::Asks), t.roles.live)
-        }
-        Some(Link::Blocked) => (t.red, true, Some(State::Failing), t.red),
+    let (color, dashed, state) = match link {
+        None => (t.border_strong, false, None),
+        Some(Link::Idle) => (t.border_strong, true, None),
+        Some(Link::Waiting) => (t.accent_text, true, Some(State::Working)),
+        Some(Link::Connected) => (t.green, false, Some(State::Met)),
+        Some(Link::Declined) => (t.accent_text, true, Some(State::Asks)),
+        Some(Link::Blocked) => (t.red, true, Some(State::Failing)),
     };
     let word = |text: Option<SharedString>, color: Hsla| {
         div()
-            .h(rems(1.25))
+            .h(px(16.))
             .flex()
             .items_center()
             .justify_center()
-            .children(text.map(|text| mono(text, Type::CAPTION, color)))
+            .typeset(Type::CAPTION)
+            .text_color(color)
+            .children(text)
     };
-    // The line, on the middle of a mark's height, and the mark over it.
+    let wire = if dashed {
+        // Dashes, cut where the line ends.
+        div()
+            .h(size::LINE)
+            .flex()
+            .gap(sp(1.))
+            .overflow_hidden()
+            .children((0..80).map(|_| div().w(px(5.)).h_full().flex_shrink_0().bg(color)))
+    } else {
+        div().h(size::LINE).bg(color)
+    };
+    // The line, on the middle of an icon's height, and the icon over it.
     let line = div()
         .relative()
         .w_full()
-        .h(rems(0.875))
+        .h(px(14.))
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            wire(color, dashed)
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(rems(0.40625)),
-        )
-        .children(
-            state.map(|state| div().px(sp(1.)).bg(t.bg).child(mark(state, t))),
-        );
-    let name = |text: SharedString, color: Hsla| {
-        div()
-            .w(rems(block / 16.))
-            .flex()
-            .justify_center()
-            .child(mono(text, Type::CAPTION, color))
+        .child(wire.absolute().left_0().right_0().top(px(6.5)))
+        .children(state.map(|state| {
+            div().px(sp(1.)).bg(t.card).child(ui::status_icon(state, t))
+        }));
+    let service = service.into();
+    // The service's mark in its square when the kit has one for its name,
+    // else its first letter.
+    let mark = match Brand::named(&service).filter(|brand| brand.svg().is_some()) {
+        Some(brand) => ui::brand_icon(brand, 11., t.text).into_any_element(),
+        None => service.chars().take(1).collect::<String>().into_any_element(),
     };
-    let service: SharedString = service.into();
+    let end = |mark: AnyElement, name: SharedString| {
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(sp(2.))
+            .font_weight(weight::EMPHASIS)
+            .text_color(t.text)
+            .child(mark)
+            .child(name)
+    };
     div()
+        .debug_selector(|| "setup-link".to_owned())
+        .w_full()
         .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .gap(sp(4.))
+        .items_center()
+        .gap(sp(3.))
+        .px(sp(4.))
+        .py(sp(3.5))
+        .bg(t.card)
+        .border_1()
+        .border_color(t.border)
+        .rounded(radius::CARD)
+        .child(end(ui::brand_mark(t).into_any_element(), "heiko".into()))
         .child(
             div()
+                .flex_1()
+                .min_w(px(48.))
                 .flex()
-                .items_center()
-                .child(heiko_block(block, t))
-                .child(
-                    // Clear of the block's offset.
-                    div()
-                        .ml(sp(1.5))
-                        .w(rems(span / 16.))
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .gap(sp(1.5))
-                        .child(word(words.0, t.dim))
-                        .child(line)
-                        .child(word(words.1, word_color)),
-                )
-                .child(service_square(
-                    block,
-                    Some(service_glyph(&service, block, t)),
-                    link.is_some_and(|link| link != Link::Connected),
-                    t,
-                )),
+                .flex_col()
+                .gap(sp(1.))
+                .child(word(words.0, t.dim))
+                .child(line)
+                .child(word(words.1, state.map_or(t.dim, |s| ui::status_color(s, t)))),
         )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .child(name("heiko".into(), t.text))
-                .child(name(service, t.text)),
-        )
+        .child(end(
+            ui::project_square(mark, SquareLook::Dim, t).into_any_element(),
+            service,
+        ))
 }
 
-/// The diagram beside `step`: the welcome's on a desktop, and the link
-/// of a plugin's step that connects heiko to a service or comes before
-/// the repositories. `view` is what the plugin draws for the step.
-fn picture(
+/// The link above `step`'s rows: a plugin's step that connects heiko to
+/// a service, or comes before the repositories. `view` is what the
+/// plugin draws for the step.
+fn link(
     ws: &Workspace,
     step: SetupStep,
     view: Option<&SetupView>,
-    compact: bool,
     t: &Theme,
 ) -> Option<Div> {
-    match step {
-        SetupStep::Welcome => (!compact).then(|| welcome_picture(t)),
-        SetupStep::Repos | SetupStep::Ready => None,
-        SetupStep::Plugin { .. } => {
-            let view = view?;
-            match &view.link {
-                // The provider's sign-in.
-                Some(link) => Some(link_picture(
-                    Some(ws.setup_motion.link),
-                    (
-                        link.above.clone().map(SharedString::from),
-                        link.below.clone().map(SharedString::from),
-                    ),
-                    step_name(view),
-                    compact,
-                    t,
-                )),
-                None if view.at != SetupAt::AfterRepositories => {
-                    Some(link_picture(
-                        None,
-                        (None, None),
-                        step_name(view),
-                        compact,
-                        t,
-                    ))
-                }
-                None => None,
-            }
+    let SetupStep::Plugin { .. } = step else {
+        return None;
+    };
+    let view = view?;
+    // The service, as the plugin calls its provider.
+    let service = provider_name(view);
+    match &view.link {
+        // The provider's sign-in.
+        Some(link) => Some(link_card(
+            Some(ws.setup_motion.link),
+            (
+                link.above.clone().map(SharedString::from),
+                link.below.clone().map(SharedString::from),
+            ),
+            service,
+            t,
+        )),
+        None if view.at != SetupAt::AfterRepositories => {
+            Some(link_card(None, (None, None), service, t))
         }
+        None => None,
     }
 }
 
@@ -610,7 +391,7 @@ fn rise(
                 if reduce {
                     slot
                 } else {
-                    slot.relative().top(rems((12. * (1. - e)) / 16.))
+                    slot.relative().top(px(12. * (1. - e)))
                 }
             },
         )
@@ -619,8 +400,7 @@ fn rise(
 
 // Words.
 
-/// The title in the display face and the paragraph under it, rising in
-/// turn.
+/// The title and the sentence under it, rising in turn.
 fn headline(
     motion: &SetupMotion,
     (title, sub): (&str, &str),
@@ -631,33 +411,15 @@ fn headline(
         .w_full()
         .flex()
         .flex_col()
-        .gap(sp(4.5))
-        .child(rise(
-            motion,
-            "title",
-            0,
-            div()
-                .typeset(Type::SECTION.sized(if compact { 28. } else { 48. }))
-                .text_color(t.bright)
-                .child(title.to_owned()),
-        ))
-        .child(rise(
-            motion,
-            "sub",
-            40,
-            div()
-                .typeset(
-                    (if compact { Type::BODY } else { Type::READING })
-                        .leading(1.55),
-                )
-                .text_color(t.text_soft)
-                .child(sub.to_owned()),
-        ))
+        .gap(sp(2.5))
+        .child(rise(motion, "title", 0, ui::page_title(title.to_owned(), compact, t)))
+        .child(rise(motion, "sub", 40, ui::description(sub.to_owned(), t)))
 }
 
+/// Quiet words under a screen: where things are kept.
 fn footnote(text: impl Into<SharedString>, t: &Theme) -> Div {
     div()
-        .typeset(Type::SMALL)
+        .typeset(Type::CAPTION)
         .text_color(t.dim)
         .child(text.into())
 }
@@ -667,35 +429,76 @@ fn actions(compact: bool) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(sp(6.))
-        .when(compact, |row| row.w_full().flex_col().gap(sp(4.)))
+        .gap(sp(2.))
+        .when(compact, |row| row.w_full().flex_col().items_stretch())
         .when(!compact, |row| row.flex_wrap())
 }
 
-/// The screen's main action, as wide as the phone.
+/// The screen's main action: a primary button, as wide as the phone.
 fn main_action(
     id: &'static str,
     label: impl Into<SharedString>,
-    size: BlockSize,
+    compact: bool,
+    t: &Theme,
+) -> gpui::Stateful<Div> {
+    div().id(id).flex().flex_col().when(compact, |action| action.w_full()).child(
+        ui::btn(
+            label,
+            BtnKind::Primary,
+            if compact { BtnSize::Touch } else { BtnSize::Medium },
+            t,
+        ),
+    )
+}
+
+/// A way past a screen: a ghost button.
+fn way_on(
+    id: &'static str,
+    label: impl Into<SharedString>,
     compact: bool,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .flex()
         .flex_col()
         .when(compact, |action| action.w_full())
         .child(
-            primary_block(label, size, t)
-                // A screen of onboarding has one thing to do: its block
-                // is the largest heiko prints.
-                .when(size == BlockSize::Large && !compact, |block| {
-                    block.h(rems(2.875)).px(sp(5.5))
-                }),
+            ui::btn(
+                label,
+                BtnKind::Ghost,
+                if compact { BtnSize::Touch } else { BtnSize::Medium },
+                t,
+            )
+            .when(compact, |button| button.justify_center()),
         )
 }
 
-/// A ruled, numbered row: what a step is called, and what it is for.
+/// A group of rows under a quiet heading, with something at the
+/// heading's right.
+fn group(
+    heading: &'static str,
+    meta: Option<SharedString>,
+    t: &Theme,
+) -> Div {
+    div().flex().flex_col().child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(sp(3.))
+            .pb(sp(2.))
+            .border_b_1()
+            .border_color(t.border)
+            .child(ui::sub_heading(heading, t))
+            .children(meta.map(|meta| {
+                div().typeset(Type::CAPTION).text_color(t.dim).child(meta)
+            })),
+    )
+}
+
+/// A numbered row: what a step is called, and what it is for.
 fn step_row(
     n: usize,
     name: &'static str,
@@ -706,33 +509,28 @@ fn step_row(
     div()
         .flex()
         .items_center()
-        .gap(sp(3.5))
-        .py(sp(3.))
+        .gap(sp(3.))
+        .min_h(size::SETTING_ROW)
+        .py(sp(2.))
         .border_b_1()
-        .border_color(t.hairline)
-        .child(square((n + 1).to_string(), SquareStyle::Quiet, t))
+        .border_color(t.border)
+        .child(ui::project_square((n + 1).to_string(), SquareLook::Dim, t))
         .child(
             div()
                 .flex_1()
-                .min_w(rems(0.))
+                .min_w(size::NONE)
                 .flex()
                 .gap(sp(3.))
                 .when(compact, |words| words.flex_col().gap(sp(0.5)))
                 .child(
                     div()
-                        .when(!compact, |name| name.w(rems(11.25)))
+                        .when(!compact, |name| name.w(px(170.)))
                         .flex_shrink_0()
-                        .text_color(t.bright)
-                        .font_weight(weight::STRONG)
+                        .text_color(t.text)
+                        .font_weight(weight::EMPHASIS)
                         .child(name),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(rems(0.))
-                        .text_color(t.text_soft)
-                        .child(detail),
-                ),
+                .child(div().flex_1().min_w(size::NONE).child(detail)),
         )
 }
 
@@ -777,30 +575,17 @@ fn welcome(
             motion,
             "steps",
             80,
-            div()
-                .mt(sp(if compact { 8. } else { 11. }))
-                .flex()
-                .flex_col()
-                .child(section_header(
-                    "Three steps",
-                    Some("takes about a minute".into()),
-                    t,
-                ))
+            group("Three steps", Some("about a minute".into()), t)
+                .mt(sp(8.))
                 .children(rows),
         ))
         .child(rise(
             motion,
             "actions",
             120,
-            actions(compact).mt(sp(9.)).child(
-                main_action(
-                    "get-started",
-                    "Get started →",
-                    BlockSize::Large,
-                    compact,
-                    t,
-                )
-                .on_click(cx.listener(|ws, _, _, cx| ws.start_setup_steps(cx))),
+            actions(compact).mt(sp(7.)).child(
+                main_action("get-started", "Get started", compact, t)
+                    .on_click(cx.listener(|ws, _, _, cx| ws.start_setup_steps(cx))),
             ),
         ))
         .child(rise(
@@ -814,7 +599,7 @@ fn welcome(
                 ),
                 t,
             )
-            .mt(sp(7.)),
+            .mt(sp(5.)),
         ))
 }
 
@@ -838,34 +623,38 @@ fn repos(
                 .w_full()
                 .flex()
                 .items_center()
-                .gap(sp(3.5))
-                .py(sp(2.75))
+                .gap(sp(3.))
+                .min_h(size::SETTING_ROW)
+                .py(sp(2.))
                 .border_b_1()
-                .border_color(t.hairline)
+                .border_color(t.border)
                 .cursor_pointer()
-                .child(checkbox(repo.selected, compact, t))
+                .child(ui::checkbox(repo.selected, compact, t))
                 .child(
                     div()
                         .flex_1()
-                        .min_w(rems(0.))
+                        .min_w(size::NONE)
                         .flex()
                         .flex_col()
                         .gap(sp(0.5))
-                        .child(mono(
-                            repo.name.clone(),
-                            Type::SMALL,
-                            if repo.selected { t.bright } else { t.text },
-                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(weight::EMPHASIS)
+                                .text_color(t.text)
+                                .child(repo.name.clone()),
+                        )
                         .when(!repo.description.is_empty(), |col| {
                             col.child(
                                 div()
+                                    .truncate()
                                     .typeset(Type::CAPTION)
                                     .text_color(t.dim)
                                     .child(repo.description.clone()),
                             )
                         }),
                 )
-                .child(mono(repo.branch.clone(), Type::CAPTION, t.dim))
+                .child(ui::num(repo.branch.clone(), t).text_color(t.dim))
                 .on_click(
                     cx.listener(move |ws, _, _, cx| ws.toggle_repo(&name, cx)),
                 )
@@ -873,21 +662,27 @@ fn repos(
         .collect();
     let count = ws.setup.selected().count();
     let header_meta: Option<SharedString> = match &ws.setup.repos_state {
-        crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => {
-            Some("Loading…".into())
-        }
+        crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => None,
         crate::setup::ReposState::Failed(_) if ws.setup.repos.is_empty() => {
             None
         }
-        _ => Some(format!("{count} of {} picked", ws.setup.repos.len()).into()),
+        _ => Some(format!("{count} of {}", ws.setup.repos.len()).into()),
+    };
+    let retry = || {
+        div()
+            .id("repos-retry")
+            .child(ui::btn("Try again", BtnKind::Plain, BtnSize::Small, t))
+            .on_click(cx.listener(|ws, _, _, cx| ws.retry_repos(cx)))
     };
     let status_row = match &ws.setup.repos_state {
         crate::setup::ReposState::Loading if ws.setup.repos.is_empty() => Some(
             div()
+                .flex()
+                .items_center()
+                .gap(sp(2.))
                 .py(sp(4.))
-                .typeset(Type::SMALL)
-                .text_color(t.dim)
-                .child("Loading repositories from GitHub…"),
+                .child(ui::status_icon(State::Working, t))
+                .child("Loading repositories from GitHub"),
         ),
         crate::setup::ReposState::Failed(error) => {
             let message = format!("Could not load repositories: {error}");
@@ -895,27 +690,16 @@ fn repos(
                 div()
                     .py(sp(4.))
                     .flex()
-                    .flex_col()
-                    .gap(sp(2.5))
+                    .items_center()
+                    .justify_between()
+                    .gap(sp(3.))
                     .child(heiko_ui_kit::probe::attach(
-                        div()
-                            .typeset(Type::SMALL)
-                            .text_color(t.red)
-                            .child(message.clone()),
+                        ui::error_line(message.clone(), t).min_w(size::NONE),
                         "repos-error",
                         "text",
                         message,
                     ))
-                    .child(
-                        div().flex().child(
-                            div()
-                                .id("repos-retry")
-                                .child(link_action("Try again", t))
-                                .on_click(cx.listener(|ws, _, _, cx| {
-                                    ws.retry_repos(cx)
-                                })),
-                        ),
-                    ),
+                    .child(retry()),
             )
         }
         crate::setup::ReposState::Ready if ws.setup.repos.is_empty() => Some(
@@ -925,20 +709,8 @@ fn repos(
                 .items_center()
                 .justify_between()
                 .gap(sp(3.))
-                .child(
-                    div()
-                        .typeset(Type::SMALL)
-                        .text_color(t.dim)
-                        .child("No repositories found."),
-                )
-                .child(
-                    div()
-                        .id("repos-retry")
-                        .child(link_action("Try again", t))
-                        .on_click(
-                            cx.listener(|ws, _, _, cx| ws.retry_repos(cx)),
-                        ),
-                ),
+                .child(div().text_color(t.dim).child("No repositories found."))
+                .child(retry()),
         ),
         _ => None,
     };
@@ -949,60 +721,51 @@ fn repos(
                 .debug_selector(|| "project-name".to_owned())
                 .flex()
                 .flex_col()
+                .gap(sp(2.))
                 .mb(sp(6.))
-                .child(section_header("Project", None, t))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(rems(2.75))
-                        .border_b_1()
-                        .border_color(t.hairline)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(rems(0.))
-                                .child(ws.project_name.clone()),
-                        ),
-                )
+                .child(ui::sub_heading("Project", t))
+                .child(ui::field(&ws.project_name, false, t))
         });
     let list = div()
         .w_full()
         .flex()
         .flex_col()
         .children(naming)
-        .child(section_header("Repositories", header_meta, t))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(sp(2.5))
-                .h(rems(2.75))
-                .border_b_1()
-                .border_color(t.hairline)
-                .child(icon(Icon::Search, IconSize::MEDIUM, t.dim))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(rems(0.))
-                        .child(ws.repo_filter.clone()),
+            group("Repositories", header_meta, t).child(
+                div().pt(sp(3.)).pb(sp(1.)).child(
+                    ui::search_box(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(sp(2.))
+                            .w_full()
+                            .child(ui::icon(Icon::Search, IconSize::BASE, t.dim))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(size::NONE)
+                                    .child(ws.repo_filter.clone()),
+                            ),
+                        t,
+                    )
+                    .w_full(),
                 ),
+            ),
         )
         .children(status_row)
         .children(rows)
         .when(hidden > 0 || ws.repos_expanded, |list| {
             let label = if ws.repos_expanded {
                 "Show fewer".to_owned()
-            } else if hidden == 1 {
-                "Show 1 more".to_owned()
             } else {
                 format!("Show {hidden} more")
             };
             list.child(
-                div().flex().py(sp(2.75)).child(
+                div().flex().py(sp(2.)).child(
                     div()
                         .id("repos-more")
-                        .child(link_action(label, t))
+                        .child(ui::btn(label, BtnKind::Ghost, BtnSize::Small, t))
                         .on_click(cx.listener(|ws, _, _, cx| {
                             ws.toggle_repos_expanded(cx)
                         })),
@@ -1026,18 +789,13 @@ fn repos(
             compact,
             t,
         ))
-        .child(rise(
-            motion,
-            "list",
-            80,
-            list.mt(sp(if compact { 8. } else { 11. })),
-        ))
+        .child(rise(motion, "list", 80, list.mt(sp(8.))))
         .child(rise(
             motion,
             "actions",
             120,
             actions(compact)
-                .mt(sp(9.))
+                .mt(sp(7.))
                 .child(
                     main_action(
                         "clone",
@@ -1046,7 +804,6 @@ fn repos(
                             1 => "Clone 1 repository".to_owned(),
                             n => format!("Clone {n} repositories"),
                         },
-                        BlockSize::Large,
                         compact,
                         t,
                     )
@@ -1060,59 +817,22 @@ fn repos(
                     )),
                 )
                 .child(
-                    div()
-                        .id("repos-skip")
-                        .debug_selector(|| "repos-skip".to_owned())
-                        .child(link_action("Skip for now", t))
-                        .on_click(
-                            cx.listener(|ws, _, _, cx| ws.skip_repos(cx)),
-                        ),
+                    way_on("repos-skip", "Skip for now", compact, t)
+                        .on_click(cx.listener(|ws, _, _, cx| ws.skip_repos(cx))),
                 ),
         ))
         .child(
-            footnote(format!("Cloned into {}", ws.setup.storage), t).mt(sp(7.)),
+            footnote(format!("Cloned into {}", ws.setup.storage), t).mt(sp(5.)),
         )
 }
 
-/// Label for a provider tab when multiple model providers offer an
-/// onboarding step: the plugin's own name for its tab, else its step's
-/// title when that names more than the step.
-fn provider_tab_label(ws: &Workspace, plugin: &str, view: &SetupView) -> String {
-    if let Some(own) = own_tab_label(view) {
-        return own;
-    }
-    if let Some(provider) =
-        ws.catalog().models.access.providers.iter().find(|p| {
-            p.id == plugin && !p.label.is_empty() && p.label != "signed out"
-        })
-    {
-        return provider.label.clone();
-    }
-    let short = plugin.strip_prefix("heiko-").unwrap_or(plugin);
-    let mut chars = short.chars();
-    match chars.next() {
-        Some(first) => {
-            first.to_uppercase().collect::<String>() + chars.as_str()
-        }
-        None => String::new(),
-    }
-}
-
-/// The service a step connects, by its own name: what its tab is
-/// called, else its title.
-fn step_name(view: &SetupView) -> String {
-    own_tab_label(view).unwrap_or_else(|| view.title.clone())
-}
-
-/// The name a step gives its own provider tab: its `tab`, else its title
-/// when that names more than the step ("Model" names only the step).
-fn own_tab_label(view: &SetupView) -> Option<String> {
-    if let Some(tab) = view.tab.as_ref().filter(|tab| !tab.is_empty()) {
-        return Some(tab.clone());
-    }
-    let title = &view.title;
-    (!title.is_empty() && !title.eq_ignore_ascii_case("model"))
-        .then(|| title.clone())
+/// What a choice between providers calls a step's provider: the name the
+/// plugin gives its tab (`SetupView::tab`), else its step's title.
+fn provider_name(view: &SetupView) -> String {
+    view.tab
+        .clone()
+        .filter(|tab| !tab.is_empty())
+        .unwrap_or_else(|| view.title.clone())
 }
 
 /// A plugin's step: its headline and what it draws under it, and a way
@@ -1127,22 +847,15 @@ fn plugin_step(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let motion = &ws.setup_motion;
-    let skip = div().flex().child(
-        div()
-            .id("setup-skip")
-            .debug_selector(|| "setup-skip".to_owned())
-            .child(link_action(
-                if view.is_some() {
-                    "Skip for now"
-                } else {
-                    "Continue"
-                },
-                t,
-            ))
-            .on_click(cx.listener(move |ws, _, _, cx| {
-                ws.skip_plugin_setup_step(plugin, cx)
-            })),
-    );
+    let skip = way_on(
+        "setup-skip",
+        if view.is_some() { "Skip for now" } else { "Continue" },
+        compact,
+        t,
+    )
+    .on_click(cx.listener(move |ws, _, _, cx| {
+        ws.skip_plugin_setup_step(plugin, cx)
+    }));
     let Some(view) = view else {
         // The step has nothing to ask any more: only the way on.
         return div().flex().flex_col().child(skip);
@@ -1156,42 +869,40 @@ fn plugin_step(
         })
         .filter(|steps| steps.len() > 1)
         .unwrap_or_default();
+    // A choice between the providers that offer a sign-in, as tabs.
     let provider_tabs = (!model_steps.is_empty()).then(|| {
-        div()
-            .mb(sp(6.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(sp(5.))
-            .pb(sp(3.))
-            .border_b_1()
-            .border_color(t.hairline)
-            .children(model_steps.into_iter().map(|(other, other_view)| {
-                let SetupStep::Plugin {
-                    plugin: other_plugin,
-                    ..
-                } = other
-                else {
-                    unreachable!("model_steps come from plugin_setup_steps");
-                };
-                let on = other_plugin == plugin;
-                let label =
-                    provider_tab_label(ws, other_plugin, &other_view);
-                let selector = format!("setup-provider-{other_plugin}");
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .cursor_pointer()
-                    .border_b_1()
-                    .border_color(if on { t.blue } else { t.slate })
-                    .typeset(Type::BODY)
-                    .text_color(if on { t.bright } else { t.text_soft })
-                    .when(on, |tab| tab.font_weight(weight::EMPHASIS))
-                    .child(label)
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.select_setup_step(other, cx)
-                    }))
-            }))
+        ui::run_tabs(
+            model_steps
+                .into_iter()
+                .map(|(other, other_view)| {
+                    let SetupStep::Plugin {
+                        plugin: other_plugin,
+                        ..
+                    } = other
+                    else {
+                        unreachable!("model_steps come from plugin_setup_steps");
+                    };
+                    let selector = format!("setup-provider-{other_plugin}");
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone())
+                        .child(ui::tab_with(
+                            None,
+                            provider_name(&other_view),
+                            None,
+                            other_plugin == plugin,
+                            compact,
+                            t,
+                        ))
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.select_setup_step(other, cx)
+                        }))
+                        .into_any_element()
+                })
+                .collect(),
+            t,
+        )
+        .mb(sp(7.))
     });
     let reads = crate::plugins::registry()
         .get(plugin)
@@ -1207,25 +918,25 @@ fn plugin_step(
             .gap(sp(1.5))
             .typeset(Type::CAPTION)
             .text_color(t.dim)
-            .child("Reads outside your repositories:")
-            .children(
-                reads
-                    .iter()
-                    .map(|path| mono(path.clone(), Type::CAPTION, t.text_soft)),
-            )
+            .child("Reads outside your repositories")
+            .children(reads.iter().map(|path| ui::name_tag(path.clone(), t)))
     });
     div()
         .flex()
         .flex_col()
         .children(provider_tabs)
         .child(headline(motion, (&view.heading, &view.detail), compact, t))
+        .children(
+            link(ws, SetupStep::Plugin { plugin, step }, Some(view), t)
+                .map(|card| rise(motion, "link", 60, div().mt(sp(7.)).child(card))),
+        )
         .child(
             div()
-                .mt(sp(if compact { 7. } else { 9. }))
+                .mt(sp(7.))
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(sp(6.))
+                .gap(sp(5.))
                 .child(rise(
                     motion,
                     &format!("{plugin}-{step}"),
@@ -1240,7 +951,7 @@ fn plugin_step(
                 ))
                 .children(reach.map(|reach| rise(motion, "reach", 120, reach)))
                 .when(!view.required, |body| {
-                    body.child(rise(motion, "skip", 160, skip))
+                    body.child(rise(motion, "skip", 160, div().flex().child(skip)))
                 }),
         )
 }
@@ -1252,61 +963,82 @@ fn ready(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let motion = &ws.setup_motion;
-    // A clone's row: its name and how it stands, over its progress as
-    // ticks, with a retry action if it failed.
+    // A clone's row: its status icon and name, what it is doing, over
+    // its progress as bars, with a retry if it failed.
     let clones = ws.setup.clones.iter().enumerate().map(|(n, clone)| {
         let failed = matches!(clone.state, CloneState::Failed(_));
-        let (state, color, lit) = match &clone.state {
+        let (state, line, lit) = match &clone.state {
             CloneState::Cloning { share, detail } => {
                 let share = share.clamp(0., 1.);
-                let lit = (share * CLONE_TICKS as f32).round() as usize;
+                let lit = (share * CLONE_BARS as f32).round() as usize;
                 (
+                    State::Working,
                     if detail.is_empty() {
-                        format!("cloning · {:.0}%", share * 100.)
+                        format!("{:.0}%", share * 100.)
                     } else {
-                        format!("cloning · {detail}")
+                        detail.clone()
                     },
-                    t.blue,
-                    // Any share above none lights a tick.
+                    // Any share above none lights a bar.
                     if share > 0. { lit.max(1) } else { 0 },
                 )
             }
-            CloneState::Ready => ("ready".to_owned(), t.green, CLONE_TICKS),
-            CloneState::Failed(error) => (error.clone(), t.red, CLONE_TICKS),
+            CloneState::Ready => (State::Met, String::new(), CLONE_BARS),
+            CloneState::Failed(error) => {
+                (State::Failing, error.clone(), CLONE_BARS)
+            }
         };
+        let color = ui::status_color(state, t);
         let retry_name = clone.name.clone();
         div()
             .flex()
             .flex_col()
             .gap(sp(2.))
-            .py(sp(2.75))
+            .py(sp(3.))
             .border_b_1()
-            .border_color(t.hairline)
+            .border_color(t.border)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(sp(2.5))
+                    .gap(sp(2.))
+                    .child(ui::status_icon(state, t))
                     .child(
-                        mono(clone.name.clone(), Type::SMALL, t.text)
-                            .min_w(rems(0.)),
-                    )
-                    .child(mono(state, Type::CAPTION, color).flex_shrink_0()),
-            )
-            .child(ticks(lit, CLONE_TICKS, color, t))
-            .when(failed, |row| {
-                row.child(
-                    div().flex().child(
                         div()
-                            .id(("clone-retry", n))
-                            .child(link_action("Retry clone", t))
-                            .on_click(cx.listener(move |ws, _, _, cx| {
-                                ws.retry_clone(&retry_name, cx)
-                            })),
-                    ),
-                )
-            })
+                            .flex_1()
+                            .min_w(size::NONE)
+                            .truncate()
+                            .font_weight(weight::EMPHASIS)
+                            .text_color(t.text)
+                            .child(clone.name.clone()),
+                    )
+                    .child(
+                        ui::num(line, t)
+                            .flex_shrink_0()
+                            .text_color(if failed { t.red } else { t.dim }),
+                    )
+                    .when(failed, |row| {
+                        row.child(
+                            div()
+                                .id(("clone-retry", n))
+                                .child(ui::btn(
+                                    "Retry clone",
+                                    BtnKind::Plain,
+                                    BtnSize::Small,
+                                    t,
+                                ))
+                                .on_click(cx.listener(move |ws, _, _, cx| {
+                                    ws.retry_clone(&retry_name, cx)
+                                })),
+                        )
+                    }),
+            )
+            .child(ui::bars(
+                lit,
+                CLONE_BARS,
+                BarsLook::In { color, calm: true },
+                &[],
+                t,
+            ))
     });
     let repo = ws
         .setup
@@ -1319,59 +1051,35 @@ fn ready(
         .access
         .signed_in
         .then(|| models.default_for("coder").model);
-    let model_plan = model
-        .as_deref()
-        .map(|id| models.provider_label_for(id).to_owned());
-    let composer = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .well(t)
-        .child(
-            div()
-                .min_h(rems(if compact { 5.5 } else { 6.75 }))
-                .px(sp(4.))
-                .py(sp(3.5))
-                .typeset(Type::SUBTITLE.leading(1.55))
-                .child(ws.first_task.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(sp(3.))
-                .px(sp(4.))
-                .pb(sp(3.5))
-                .child(mono(repo, Type::CAPTION, t.text_soft))
-                .child(mono(
-                    model.unwrap_or_else(|| "no model yet".to_owned()),
-                    Type::CAPTION,
-                    t.text_soft,
-                ))
-                .when_some(model_plan, |row, plan| {
-                    // What runs use, as the model's provider says it.
-                    row.child(
-                        div()
-                            .typeset(Type::CAPTION)
-                            .text_color(t.green)
-                            .child(format!("on your {plan}")),
-                    )
-                })
-                .child(div().flex_1())
-                .child(
-                    main_action(
-                        "first-run",
-                        "Start run",
-                        BlockSize::Medium,
-                        compact,
-                        t,
-                    )
-                    .on_click(
-                        cx.listener(|ws, _, _, cx| ws.start_first_run(cx)),
-                    ),
+    let composer = ui::composer_shell(
+        div()
+            .min_h(px(if compact { 64. } else { 72. }))
+            .child(ws.first_task.clone()),
+        ui::with_sentence(
+            [
+                ui::Phrase::Said("in".into()),
+                ui::Phrase::Word(ui::word(repo, t).into_any_element()),
+                ui::Phrase::Said("with".into()),
+                ui::Phrase::Word(
+                    ui::word(model.unwrap_or_else(|| "no model yet".to_owned()), t)
+                        .into_any_element(),
                 ),
-        );
+            ],
+            t,
+        ),
+        Vec::new(),
+        vec![
+            div()
+                .ml_auto()
+                .child(
+                    main_action("first-run", "Start run", false, t)
+                        .on_click(cx.listener(|ws, _, _, cx| ws.start_first_run(cx))),
+                )
+                .into_any_element(),
+        ],
+        ui::ComposerLook::New,
+        t,
+    );
     div()
         .flex()
         .flex_col()
@@ -1390,82 +1098,33 @@ fn ready(
                 motion,
                 "clones",
                 80,
-                div()
-                    .mt(sp(if compact { 8. } else { 11. }))
-                    .flex()
-                    .flex_col()
-                    .child(section_header("Cloning", None, t))
-                    .children(clones),
+                group("Cloning", None, t).mt(sp(8.)).children(clones),
             ))
         })
-        .child(rise(
-            motion,
-            "composer",
-            120,
-            div().mt(sp(8.)).child(composer),
-        ))
+        .child(rise(motion, "composer", 120, div().mt(sp(7.)).child(composer)))
         .child(rise(
             motion,
             "note",
             160,
             div()
-                .mt(sp(5.))
+                .mt(sp(3.))
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(sp(4.))
-                .child(footnote("⏎ to start", t))
                 .child(
                     div()
-                        .id("setup-ready-skip")
-                        .debug_selector(|| "setup-ready-skip".to_owned())
-                        .child(link_action("Skip to app", t))
-                        .on_click(
-                            cx.listener(|ws, _, _, cx| ws.finish_setup(cx)),
-                        ),
+                        .flex()
+                        .items_center()
+                        .gap(sp(1.5))
+                        .typeset(Type::CAPTION)
+                        .text_color(t.dim)
+                        .child(ui::kbd("⏎", t))
+                        .child("to start"),
+                )
+                .child(
+                    way_on("setup-ready-skip", "Skip to app", false, t)
+                        .on_click(cx.listener(|ws, _, _, cx| ws.finish_setup(cx))),
                 ),
         ))
-}
-
-#[cfg(test)]
-mod tests {
-    use heiko_ui_plugin::tree::Node;
-
-    use super::*;
-
-    fn step(title: &str, tab: Option<&str>) -> SetupView {
-        SetupView {
-            step: "model",
-            at: SetupAt::Model,
-            title: title.into(),
-            tab: tab.map(Into::into),
-            heading: String::new(),
-            detail: String::new(),
-            body: Node::stack(Vec::new()),
-            required: true,
-            link: None,
-        }
-    }
-
-    #[test]
-    fn a_step_s_own_tab_name_wins_over_its_title() {
-        assert_eq!(
-            own_tab_label(&step("Model", Some("ChatGPT"))).as_deref(),
-            Some("ChatGPT")
-        );
-    }
-
-    #[test]
-    fn a_title_that_names_only_the_step_gives_no_tab_name() {
-        assert_eq!(own_tab_label(&step("Model", None)), None);
-        assert_eq!(own_tab_label(&step("model", Some(""))), None);
-    }
-
-    #[test]
-    fn a_title_that_names_the_provider_is_its_tab_name() {
-        assert_eq!(
-            own_tab_label(&step("Google", None)).as_deref(),
-            Some("Google")
-        );
-    }
 }

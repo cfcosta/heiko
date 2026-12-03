@@ -1212,7 +1212,6 @@ fn the_restyled_components_keep_the_layout_laws_at_every_width() {
             .flex()
             .flex_col()
             .child(section_header("A section", Some(s("3 of 8")), t))
-            .child(screen_title("A screen", "The sentence under it.", t))
             .child(
                 div()
                     .flex()
@@ -1220,44 +1219,13 @@ fn the_restyled_components_keep_the_layout_laws_at_every_width() {
                     .child(button("Primary", ButtonKind::Primary, t))
                     .child(button("Secondary", ButtonKind::Secondary, t))
                     .child(button("Danger", ButtonKind::Danger, t))
-                    .child(big_button(
-                        "Big",
-                        Some(Icon::Land),
-                        ButtonKind::Primary,
-                        t,
-                    ))
-                    .child(primary_block("Block", BlockSize::Large, t))
-                    .child(hot_action("Answer", t))
                     .child(link_action("link action", t))
                     .child(link("link", t))
-                    .child(segment("One", true, t))
-                    .child(stamp("exit 0", heiko_ui_kit::theme::Tone::Good, t))
-                    .child(slip_in("a proposed slip", t.dim, true, t))
-                    .child(square("1", SquareStyle::Quiet, t))
-                    .child(counted_mark(3, State::Asks, t))
-                    .child(wordmark(15., t))
-                    .child(logo(t, 22.)),
+                    .child(segment("One", true, t)),
             )
-            .child(wide_block(
-                "Wide",
-                Some(s("With a detail")),
-                BlockSize::Large,
-                t,
-            ))
-            .child(ticks(3, 8, t.accent_text, t))
-            .child(labelled_ticks(
-                19,
-                20,
-                t.red,
-                &[6, 16],
-                &[(6, s("review")), (16, s("block"))],
-                t,
-            ))
-            .child(bar(0.4, 8., t.accent_text, t.border_strong))
             .child(card(t).child("A card"))
             .child(panel(3., t).child("A panel"))
             .child(band(t).child("A band"))
-            .child(bubble(t).child("What the person wrote"))
             .child(notice(
                 Icon::Failed,
                 "The run failed",
@@ -1348,8 +1316,7 @@ fn bars_draw_for_any_counts_marks_and_labels() {
                     &marks,
                     t,
                 ))
-                .child(bar_labels(total, &labels, calm, t))
-                .child(labelled_ticks(lit, total, t.red, &marks, &labels, t)))
+                .child(bar_labels(total, &labels, calm, t)))
         });
         harness.check("bars", drawn, width);
     });
@@ -1826,4 +1793,70 @@ fn a_tools_icon_is_its_names_or_its_kinds() {
     assert_eq!(tool_icon("recall", Some(ToolKind::Search)), Icon::Search);
     assert_eq!(tool_icon("fetch", Some(ToolKind::Reach)), Icon::External);
     assert_eq!(tool_icon("unknown", None), Icon::Spark);
+}
+
+/// A table's row whose left cell is a column of words that may shrink
+/// to nothing (a plugin's `stack` of `toned` lines), beside a cell of
+/// words that may not.
+fn shrinking_cell(words: String) -> Piece {
+    piece(move |t, _, _| {
+        let column = div().flex().flex_col().max_w_full().child(probe::attach(
+            div().min_w(gpui::px(0.)).child(words.clone()),
+            "cell-words",
+            "text",
+            "cell-words",
+        ));
+        el(table_row(
+            vec![
+                el(div().whitespace_nowrap().child("a name")),
+                el(column),
+                el("4 files"),
+            ],
+            &[],
+            &[1., 3., 1.],
+            t,
+        ))
+    })
+}
+
+/// Law: words in a left cell's column are as wide as their share of the
+/// row, whatever they say: they wrap at the cell's edge and never fold
+/// into a column of single letters.
+#[test]
+fn a_left_cell_holds_its_words_at_its_width() {
+    let mut harness = Harness::new();
+    hegel::hegel(|tc| {
+        let words = any_text(&tc);
+        let width = WIDTHS[tc.draw(gs::integers::<usize>().min_value(2).max_value(3))];
+        harness.show(shrinking_cell(words.clone()), width);
+        let elements = harness.cx.update(|_, cx| probe::snapshot(cx));
+        let cell = elements
+            .iter()
+            .find(|el| el.id == "cell-words")
+            .expect("the words are drawn");
+        let w: f32 = cell.bounds.size.width.into();
+        // Three fifths of the row, less the cells' padding.
+        assert!(w >= width * 0.6 - 64., "{w:.1} of {width} for {words:?}");
+    });
+}
+
+/// Pinned: the agents' and skills' tables drew a plugin's description
+/// one letter a line, its cell folded to nothing.
+#[test]
+fn a_long_description_in_a_left_cell_does_not_fold() {
+    let mut harness = Harness::new();
+    harness.show(
+        shrinking_cell(
+            "Load before writing code that crosses a function boundary."
+                .to_owned(),
+        ),
+        1440.,
+    );
+    let elements = harness.cx.update(|_, cx| probe::snapshot(cx));
+    let cell = elements
+        .iter()
+        .find(|el| el.id == "cell-words")
+        .expect("the words are drawn");
+    let w: f32 = cell.bounds.size.width.into();
+    assert!(w > 600., "{w:.1}");
 }

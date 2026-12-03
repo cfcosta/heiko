@@ -265,11 +265,11 @@ local function broken(why, name, decide, confirming)
 	if confirming then
 		actions = ui.row({
 			ui.text("This deletes them for good."),
-			button("delete", "reset", {}),
-			button("keep", "ask_reset", { yes = false }),
+			button("Delete", "reset", {}),
+			button("Keep", "ask_reset", { yes = false }),
 		})
 	else
-		actions = ui.row({ button("remove these rules", "ask_reset", { yes = true }) })
+		actions = ui.row({ button("Remove these rules", "ask_reset", { yes = true }) })
 	end
 	return ui.stack({
 		ui.row({ ui.status("stopped"), ui.heading(title) }),
@@ -411,9 +411,9 @@ local function review_card(item, rule)
 	table.insert(
 		card,
 		ui.row({
-			button("looks fine", "fine", { id = item.id }, "primary"),
-			button("adjust rule", "open", { rule = rule and rule.id }),
-			button("open in run", "heiko.open_run", { run = item.run }),
+			button("Looks fine", "fine", { id = item.id }, "primary"),
+			button("Adjust rule", "open", { rule = rule and rule.id }),
+			button("Open in run", "heiko.open_run", { run = item.run }),
 		})
 	)
 	table.insert(card, ui.rule())
@@ -462,7 +462,7 @@ local function try_section(draft, trying, decide)
 	local head = ui.row({
 		ui.heading("Try it"),
 		ui.spacer(),
-		button(trying == nil and "try on recent calls" or "try again", "try"),
+		button(trying == nil and "Try on recent calls" or "Try again", "try"),
 	})
 	local body
 	if trying == nil then
@@ -502,7 +502,7 @@ local function editor(draft, trying, decide)
 	local shown_problem = draft.tried_to_save and problem or nil
 	local title = draft.editing and ("Edit " .. draft.editing) or "New rule"
 	local save = button(draft.editing and "Save" or "Add rule", "save", {}, "primary")
-	local cancel = button("cancel", "close")
+	local cancel = button("Cancel", "close")
 
 	local rule = { ui.heading("Rule") }
 	if draft.text then

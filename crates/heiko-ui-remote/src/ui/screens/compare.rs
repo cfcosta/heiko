@@ -1,4 +1,7 @@
-//! A run and one of its forks, side by side, under their checkpoints.
+//! A run and one of its forks, side by side, under their checkpoints
+//! (ADR 0075's look): the turns as rounded marks on two lines, each
+//! branch with its status icon, the words it ran with, its measures and
+//! what it can do, then the code of both and where they differ.
 
 use gpui::{
     AnyElement,
@@ -19,8 +22,8 @@ use heiko_ui_plugin::{
 
 use crate::{
     route::Route,
-    theme::{Design as _, Theme, Type, sp},
-    ui::{self, BlockSize, State, landing, mono, rich, status_look},
+    theme::{Design as _, Theme, Type, radius, size, sp},
+    ui::{self, BarsLook, BtnKind, BtnSize, State, landing, mono, rich},
     view::{
         CodeState,
         FileKind,
@@ -69,44 +72,47 @@ pub fn render(
             .flex()
             .flex_col()
             .gap(sp(5.))
-            .child(
-                div()
-                    .typeset(Type::PAGE_TITLE)
-                    .text_color(t.bright)
-                    .child(format!("{} and {}", main.title, fork.title)),
-            )
-            .child(checkpoints(main, fork, at, steer, t))
+            .child(ui::page_title(
+                format!("{} and {}", main.title, fork.title),
+                compact,
+                t,
+            ))
+            .child(checkpoints(main, fork, at, steer, compact, t))
             .child(columns)
             .child(code(ws, main, fork, compact, t, cx)),
     )
     .into_any_element()
 }
 
-/// How wide the timeline's lines are, in rems: 3 px.
-const LINE: f32 = 0.1875;
-/// A turn's square on its line, in rems: 12 px.
-const SQUARE: f32 = 0.75;
+/// How wide the timeline's lines are, in rems: 2 px.
+const LINE: f32 = 0.125;
+/// A turn's mark on its line, in rems: 10 px.
+const SQUARE: f32 = 0.625;
 /// How far down the timeline each line is, in rems.
 const MAIN_Y: f32 = 1.375;
 const FORK_Y: f32 = 4.375;
 
-/// The main line of turns as squares, and the fork leaving it at its
-/// checkpoint.
+/// The main line of turns as rounded marks, and the fork leaving it at
+/// its checkpoint.
 fn checkpoints(
     main: &RunView,
     fork: &RunView,
     at: u32,
     steer: Option<String>,
+    compact: bool,
     t: &Theme,
 ) -> impl IntoElement {
     let main_turns = main.turn.max(1);
     let fork_turns = fork.turn.saturating_sub(at);
     let fork_end = at + fork_turns.max(1);
     let total = main_turns.max(fork_end).max(2) as f32;
+    // The lines leave room at their end for the branches' names: more
+    // of it on a phone.
+    let span = if compact { 0.6 } else { 0.8 };
     let x = move |turn: u32| {
-        0.01 + 0.8 * (turn.saturating_sub(1) as f32 / (total - 1.))
+        0.01 + span * (turn.saturating_sub(1) as f32 / (total - 1.))
     };
-    let (main_color, fork_color) = (t.blue, t.offset);
+    let (main_color, fork_color) = (t.text_soft, t.accent_text);
 
     let line = |from: u32, to: u32, y: f32, color: Hsla| {
         div()
@@ -124,10 +130,14 @@ fn checkpoints(
             .top(rems(y - (SQUARE - LINE) / 2.))
             .ml(rems(-SQUARE / 2.))
             .size(rems(SQUARE))
+            .rounded(radius::KEY)
             .bg(color)
     };
     let label = |turn: u32, y: f32, text: String, color: Hsla| {
-        mono(text, Type::CAPTION, color)
+        div()
+            .typeset(Type::LABEL)
+            .text_color(color)
+            .child(text)
             .absolute()
             .left(relative(x(turn)))
             .top(rems(y - 0.4375))
@@ -175,8 +185,8 @@ fn checkpoints(
         .child(label(fork_end, FORK_Y, fork.title.clone(), fork_color))
         .when_some(steer, |graph, steer| {
             graph.child(
-                mono(
-                    format!("steer: \u{201c}{steer}\u{201d}"),
+                ui::text(
+                    format!("\u{201c}{steer}\u{201d}"),
                     Type::CAPTION,
                     t.dim,
                 )
@@ -209,14 +219,14 @@ fn code(
     let section = div().flex().flex_col().gap(sp(4.));
     let code = match ws.branch_code(&main.id, &fork.id) {
         None | Some(CodeState::Loading) => {
-            return section.child(ui::section_header("Code", None, t)).child(
+            return section.child(ui::sub_heading("Code", t)).child(
                 ui::text("Reading both branches' code…", Type::SMALL, t.dim),
             );
         }
         Some(CodeState::Unavailable(why)) => {
             return section
-                .child(ui::section_header("Code", None, t))
-                .child(ui::text(why.clone(), Type::SMALL, t.muted));
+                .child(ui::sub_heading("Code", t))
+                .child(ui::text(why.clone(), Type::SMALL, t.dim));
         }
         Some(CodeState::Ready(code)) => code,
     };
@@ -226,8 +236,8 @@ fn code(
             .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed));
         let count = match files.len() {
             0 => "no changes".to_owned(),
-            1 => "1 file ·".to_owned(),
-            n => format!("{n} files ·"),
+            1 => "1 file".to_owned(),
+            n => format!("{n} files"),
         };
         // Stacked, a column says whose code it is.
         let count = if compact {
@@ -241,23 +251,14 @@ fn code(
             .flex()
             .flex_col()
             .child(
-                ui::section_header("Code", None, t).child(
+                heading_row(ui::sub_heading("Code", t), t).child(
                     div()
                         .flex()
                         .flex_shrink_0()
-                        .gap(sp(1.5))
-                        .child(mono(count, Type::CAPTION, t.dim))
+                        .gap(sp(2.))
+                        .child(ui::num(count, t).text_color(t.dim))
                         .when(!files.is_empty(), |meta| {
-                            meta.child(mono(
-                                format!("+{added}"),
-                                Type::CAPTION,
-                                t.green,
-                            ))
-                            .child(mono(
-                                format!("\u{2212}{removed}"),
-                                Type::CAPTION,
-                                t.red,
-                            ))
+                            meta.child(ui::change_counts(added, removed, t))
                         }),
                 ),
             )
@@ -270,13 +271,18 @@ fn code(
         div()
             .id("compare-differ-toggle")
             .flex_shrink_0()
-            .child(ui::link_action(if hidden { "show" } else { "hide" }, t))
+            .child(ui::btn(
+                if hidden { "Show" } else { "Hide" },
+                BtnKind::Ghost,
+                BtnSize::Small,
+                t,
+            ))
             .on_click(cx.listener(move |ws, _, _, cx| {
                 ws.toggle_card(&fork, DIFFER, cx)
             }))
     });
     let between = if code.between.is_empty() {
-        ui::text("Both branches have the same code.", Type::SMALL, t.muted)
+        ui::text("Both branches have the same code.", Type::SMALL, t.dim)
     } else {
         div()
             .flex()
@@ -321,15 +327,13 @@ fn code(
                 .flex()
                 .flex_col()
                 .child(
-                    ui::section_header(
-                        "Where they differ",
-                        Some(
-                            match code.between.len() {
-                                1 => "1 file".to_owned(),
-                                n => format!("{n} files"),
-                            }
-                            .into(),
-                        ),
+                    heading_row(
+                        ui::cell_row(vec![
+                            ui::sub_heading("Where they differ", t)
+                                .into_any_element(),
+                            ui::badge(code.between.len().to_string(), false, t)
+                                .into_any_element(),
+                        ]),
                         t,
                     )
                     .children(toggle),
@@ -338,67 +342,61 @@ fn code(
         )
 }
 
-/// A changed file between hairlines: its kind, path and line counts.
+/// A heading over a group, with something at its right, over a line.
+fn heading_row(heading: impl IntoElement, t: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(sp(3.))
+        .min_h(size::ROW)
+        .pb(sp(1.5))
+        .border_b_1()
+        .border_color(t.border)
+        .child(heading)
+}
+
+/// A changed file over a line: its kind, path and line counts.
 fn file_row(file: &FileStat, t: &Theme) -> Div {
     let color = match file.kind {
-        FileKind::Added => t.green,
-        FileKind::Modified => t.blue,
+        FileKind::Added => t.added_text,
+        FileKind::Modified => t.text_soft,
         FileKind::Removed => t.red,
     };
     div()
         .flex()
-        .items_baseline()
+        .items_center()
         .gap(sp(2.5))
-        .py(sp(1.5))
+        .min_h(size::FILE_HEAD)
         .border_b_1()
-        .border_color(t.hairline)
-        .child(mono(file.kind.letter().to_string(), Type::SMALL, color))
+        .border_color(t.border)
+        .child(ui::num(file.kind.letter().to_string(), t).text_color(color))
         .child(
-            mono(file.path.clone(), Type::SMALL, t.text)
+            div()
                 .flex_1()
                 .min_w(rems(0.))
-                .truncate(),
+                .truncate()
+                .typeset(Type::PATH)
+                .text_color(t.text)
+                .child(file.path.clone()),
         )
-        .child(mono(format!("+{}", file.added), Type::SMALL, t.green))
-        .child(mono(
-            format!("\u{2212}{}", file.removed),
-            Type::SMALL,
-            t.red,
-        ))
+        .child(ui::change_counts(file.added, file.removed, t))
 }
 
-/// A word the branch ran with, underlined: its model, its effort.
-fn word(text: impl Into<SharedString>, color: Hsla, t: &Theme) -> Div {
-    div()
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(t.slate)
-        .text_color(color)
-        .child(text.into())
-}
-
-/// A stat of a branch: its name in small mono over what it holds.
+/// A measure of a branch: its name over its number.
 fn stat(name: &str, t: &Theme) -> Div {
     div()
         .flex_1()
         .min_w(rems(0.))
         .flex()
         .flex_col()
-        .gap(sp(1.5))
-        .child(mono(name.to_owned(), Type::CAPTION, t.dim))
+        .gap(sp(1.))
+        .child(ui::text(name.to_owned(), Type::LABEL, t.dim))
 }
 
-/// A stat's number, in the display face.
-fn figure(text: impl Into<SharedString>, t: &Theme) -> Div {
-    ui::big_figure(text, t).typeset(Type::FIGURE.sized(24.))
-}
-
-/// How many ticks the tests' strip has.
-const TEST_TICKS: usize = 26;
-
-/// A test run's stat: how many passed of how many, over a strip of
-/// ticks, the failed ones red at its end. `state` is `passed / total`;
-/// anything else is shown as it is.
+/// A test run's measure: how many passed of how many, over a row of
+/// bars, those that passed lit. `state` is `passed / total`; anything
+/// else is shown as it is.
 fn tests(state: &str, t: &Theme) -> Div {
     let counts = state.split_once(" / ").and_then(|(passed, total)| {
         let passed: usize = passed.trim().parse().ok()?;
@@ -406,28 +404,25 @@ fn tests(state: &str, t: &Theme) -> Div {
         (total > 0 && passed <= total).then_some((passed, total))
     });
     let Some((passed, total)) = counts else {
-        return stat("tests", t).child(figure(state.to_owned(), t));
+        return stat("Tests", t).child(ui::figure(state.to_owned(), t));
     };
-    // Any failure shows as a tick, however few of many.
-    let failed = ((total - passed) * TEST_TICKS).div_ceil(total);
-    stat("tests", t)
+    let color = if passed == total { t.green } else { t.red };
+    stat("Tests", t)
         .child(
             div()
                 .flex()
                 .items_baseline()
-                .gap(sp(2.))
-                .child(figure(passed.to_string(), t))
-                .child(ui::text(format!("of {total}"), Type::LEAD, t.dim)),
+                .gap(sp(1.5))
+                .child(ui::figure(passed.to_string(), t))
+                .child(ui::text(format!("of {total}"), Type::SMALL, t.dim)),
         )
-        .child(div().flex().max_w(rems(8.25)).gap(rems(0.125)).children(
-            (0..TEST_TICKS).map(|n| {
-                div().flex_1().h(rems(0.5)).bg(if n < TEST_TICKS - failed {
-                    t.green
-                } else {
-                    t.red
-                })
-            }),
-        ))
+        .child(div().max_w(size::METER).child(ui::bars(
+            passed,
+            total,
+            BarsLook::In { color, calm: true },
+            &[],
+            t,
+        )))
 }
 
 fn branch(
@@ -436,7 +431,6 @@ fn branch(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let (stop_color, stop) = status_look(&run.status, t);
     // What the newest card with one says of the branch: its tests.
     let tests_stat = run.items.iter().rev().find_map(|item| match item {
         crate::view::Item::Tool(card) => card_stat(ws, run, card),
@@ -454,7 +448,7 @@ fn branch(
             .flex()
             .flex_col()
             .gap(sp(1.))
-            .child(mono(card.summary.clone(), Type::CAPTION, t.dim))
+            .child(ui::num(card.summary.clone(), t).text_color(t.dim))
             .child(heiko_ui_kit::diff::numbered(
                 &lines,
                 Some(&numbers),
@@ -465,13 +459,9 @@ fn branch(
                 t,
             ))
     });
-    let (mark, state, state_color) = match failing {
-        Some(stat) => (
-            State::Failing,
-            SharedString::from(format!("{} failing", stat.name)),
-            t.red,
-        ),
-        None => (ui::status_mark_state(&run.status), stop, stop_color),
+    let mark = match failing {
+        Some(_) => State::Failing,
+        None => ui::status_mark_state(&run.status),
     };
     // Which model the branch ran on: what a comparison is about.
     let choice = Workspace::model_of(run);
@@ -483,43 +473,49 @@ fn branch(
         .flex()
         .flex_col()
         .gap(sp(3.))
-        .child(
-            ui::section_header(run.title.clone(), None, t).child(
+        .child(heading_row(
+            ui::cell_row(vec![
+                ui::status_icon(mark, t).into_any_element(),
                 div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(sp(2.))
-                    .child(ui::mark(mark, t))
-                    .child(ui::text(state, Type::SMALL, state_color)),
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap(sp(2.))
-                .typeset(Type::BODY)
-                .child(word(choice.model.clone(), t.blue, t))
-                .child(div().text_color(t.dim).child("reasoning"))
-                .child(word(choice.effort.label(), t.text, t)),
-        )
+                    .typeset(Type::TITLE)
+                    .font_weight(crate::theme::weight::EMPHASIS)
+                    .text_color(t.text)
+                    .child(run.title.clone())
+                    .into_any_element(),
+            ]),
+            t,
+        ))
+        .child(ui::with_sentence(
+            [
+                ui::Phrase::Said("with".into()),
+                ui::Phrase::Word(
+                    ui::word(choice.model.clone(), t).into_any_element(),
+                ),
+                ui::Phrase::Word(
+                    ui::word(choice.effort.label(), t).into_any_element(),
+                ),
+            ],
+            t,
+        ))
         .child(
             div()
                 .flex()
                 .items_start()
                 .gap(sp(4.))
-                .py(sp(2.5))
+                .py(sp(3.))
                 .border_y_1()
-                .border_color(t.hairline)
-                .child(stat("turns", t).child(figure(run.turn.to_string(), t)))
+                .border_color(t.border)
                 .child(
-                    stat("tokens", t)
-                        .child(figure(tokens(run.usage.tokens), t)),
+                    stat("Turns", t)
+                        .child(ui::figure(run.turn.to_string(), t)),
+                )
+                .child(
+                    stat("Tokens", t)
+                        .child(ui::figure(tokens(run.usage.tokens), t)),
                 )
                 .child(match &tests_stat {
                     Some(stat) => tests(&stat.state, t),
-                    None => stat("tests", t).child(figure("—", t)),
+                    None => stat("Tests", t).child(ui::figure("—", t)),
                 }),
         )
         .children(run.last_text().map(|text| {
@@ -534,40 +530,63 @@ fn branch(
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(sp(3.5))
+                .gap(sp(1.5))
                 .pt(sp(1.))
-                .typeset(Type::SMALL)
                 .child(
                     div()
                         .id(SharedString::from(format!("keep-{}", run.id)))
-                        .child(ui::primary_block(
-                            "keep this branch",
-                            BlockSize::Small,
-                            t,
-                        ))
+                        .child(if kept {
+                            // Kept: the button says so with its check.
+                            ui::btn_with(
+                                Some(
+                                    ui::status_icon(State::Met, t)
+                                        .into_any_element(),
+                                ),
+                                "Kept",
+                                None,
+                                BtnKind::Plain,
+                                BtnSize::Small,
+                                t,
+                            )
+                        } else {
+                            ui::btn(
+                                "Keep this branch",
+                                BtnKind::Primary,
+                                BtnSize::Small,
+                                t,
+                            )
+                        })
                         .on_click(cx.listener(move |ws, _, _, cx| {
                             ws.keep_branch(&keep_id, cx)
                         })),
                 )
-                .when(kept, |row| row.child(ui::stamp("kept", Tone::Good, t)))
                 .child(
                     div()
                         .id(SharedString::from(format!("open-{}", run.id)))
-                        .child(ui::link_action("open transcript", t))
+                        .child(ui::btn(
+                            "Open the chat",
+                            BtnKind::Ghost,
+                            BtnSize::Small,
+                            t,
+                        ))
                         .on_click(cx.listener(move |ws, _, _, cx| {
                             ws.navigate(Route::Run(id.clone()), cx)
                         })),
                 )
                 .when_some(make_default, |row, choice| {
-                    let label =
-                        format!("make {} coder\u{2019}s default", choice.model);
+                    let label = "Make it coder\u{2019}s default";
                     row.child(
                         div()
                             .id(SharedString::from(format!(
                                 "default-{}",
                                 run.id
                             )))
-                            .child(ui::link_action(label, t))
+                            .child(ui::btn(
+                                label,
+                                BtnKind::Ghost,
+                                BtnSize::Small,
+                                t,
+                            ))
                             .on_click(cx.listener(move |ws, _, _, cx| {
                                 ws.set_default_model(
                                     "coder",

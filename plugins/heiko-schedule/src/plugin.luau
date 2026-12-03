@@ -194,15 +194,15 @@ local function row(run, one)
 			ui.mono(one.name),
 			ui.spacer(),
 			ui.due(run .. "-" .. one.name, one.at * 1000),
-			ui.button("cancel", "cancel", { name = one.name }, "ghost", nil, "small"),
+			ui.button("Cancel", "cancel", { name = one.name }, "ghost", nil, "small"),
 		}),
 		ui.toned(one.note, "neutral"),
 	})
 end
 
 -- The message a chat woke on: each wake-up that came due, the time it
--- was for as a figure beside its name, that it was scheduled and for
--- which day, and its note.
+-- was for beside its name, that it was scheduled and for which day, and
+-- its note under them.
 local function card(woken)
 	local blocks = {}
 	for index, one in ipairs(woken) do
@@ -217,9 +217,9 @@ local function card(woken)
 		table.insert(
 			blocks,
 			ui.row({
-				ui.figure(time or one.due),
+				ui.num(time or one.due),
 				ui.stack({
-					ui.row({ ui.title(one.name), ui.spacer(), ui.toned(said, "neutral", true) }),
+					ui.row({ ui.rich("**" .. one.name .. "**"), ui.spacer(), ui.toned(said, "neutral", true) }),
 					ui.text(one.note),
 				}),
 			})

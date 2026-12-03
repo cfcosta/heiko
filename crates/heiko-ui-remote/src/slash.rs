@@ -15,9 +15,8 @@ use gpui::{
 };
 
 use crate::{
-    theme::{Theme, Type, sp},
+    theme::{Design as _, Theme, Type, radius, size, sp},
     ui,
-    ui::Material as _,
     workspace::{PickerTarget, Workspace},
 };
 
@@ -295,16 +294,8 @@ impl Workspace {
                 args,
             } => self.plugin_popover(plugin, &command, &args, cx)?,
         };
-        // Flat: the sidebar's fill in a heavy outline, with no shadow.
-        let popover = div()
-            .flex()
-            .flex_col()
-            .gap(sp(0.5))
-            .p(sp(1.5))
-            .bg(t.card)
-            .border_2()
-            .border_color(t.rule)
-            .child(body);
+        // A menu (`.pop`): raised, in a thin outline, with its shadow.
+        let popover = ui::switcher_menu(vec![body], t).w_full();
         Some(if compact {
             popover.into_any_element()
         } else {
@@ -327,33 +318,37 @@ impl Workspace {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let rows = commands.iter().enumerate().map(|(n, command)| {
-            let selected = n == self.slash_selected;
+        // At most a window of rows, around the one selected, so the menu
+        // never grows past the screen and the selection stays in it.
+        let (from, to) = menu_window(commands.len(), self.slash_selected);
+        let rows = commands[from..to].iter().enumerate().map(|(n, command)| {
+            let selected = from + n == self.slash_selected;
             let command = command.clone();
             div()
                 .id(SharedString::from(format!("command-{}", command.name)))
                 .flex()
                 .items_center()
                 .gap(sp(2.5))
-                .h(rems((if compact { 48. } else { 38. }) / 16.))
-                .px(sp(2.5))
+                .h(if compact { size::BUTTON_TOUCH } else { size::MENU_ROW })
+                .px(sp(2.))
+                .rounded(radius::SELECTED)
                 .cursor_pointer()
-                .when(selected, |row| row.pressed(t))
-                .hover(|style| style.bg(t.selected))
+                .when(selected, |row| row.bg(t.card))
+                .hover(|style| style.bg(t.card))
                 .child(
-                    ui::mono(
-                        command.name.clone(),
-                        Type::SMALL,
-                        if selected { t.bright } else { t.text },
-                    )
-                    .min_w(rems(5.))
-                    .flex_shrink_0(),
+                    div()
+                        .min_w(rems(5.))
+                        .flex_shrink_0()
+                        .typeset(Type::TOOL)
+                        .text_color(t.text)
+                        .child(command.name.clone()),
                 )
                 .when(!compact, |row| {
                     row.child(
-                        ui::mono(command.args.clone(), Type::CAPTION, t.dim)
+                        ui::num(command.args.clone(), t)
+                            .text_color(t.dim)
                             .w(rems(6.25))
-                            .flex_shrink_0(),
+                            .truncate(),
                     )
                 })
                 .child(
@@ -361,11 +356,7 @@ impl Workspace {
                         .flex_1()
                         .min_w(rems(0.))
                         .truncate()
-                        .text_color(if selected {
-                            t.text_soft
-                        } else {
-                            t.muted
-                        })
+                        .text_color(if selected { t.text } else { t.text_soft })
                         .child(command.about.clone()),
                 )
                 .when(selected && !compact, |row| {
@@ -382,10 +373,14 @@ impl Workspace {
             .gap(sp(0.25))
             .child(
                 div()
-                    .px(sp(2.5))
-                    .pt(sp(1.5))
-                    .pb(sp(2.))
-                    .child(ui::heading("Commands", t)),
+                    .flex()
+                    .items_center()
+                    .gap(sp(2.))
+                    .px(sp(2.))
+                    .pt(sp(1.))
+                    .pb(sp(1.5))
+                    .child(ui::sub_heading("Commands", t))
+                    .child(ui::badge(commands.len().to_string(), false, t)),
             )
             .children(rows)
             .when(!compact, |menu| {
@@ -399,5 +394,69 @@ impl Workspace {
                     t,
                 ))
             })
+    }
+}
+
+/// The most rows the command menu shows at once.
+pub const MENU_ROWS: usize = 9;
+
+/// The rows of `count` commands the menu shows while `selected` is: a
+/// window of at most [`MENU_ROWS`], the selection in it, as near its
+/// middle as the ends allow.
+pub fn menu_window(count: usize, selected: usize) -> (usize, usize) {
+    if count <= MENU_ROWS {
+        return (0, count);
+    }
+    let selected = selected.min(count - 1);
+    let from = selected
+        .saturating_sub(MENU_ROWS / 2)
+        .min(count - MENU_ROWS);
+    (from, from + MENU_ROWS)
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    /// The menu's window holds the selection and every row it can, and
+    /// stays inside the list, whatever the selection is: one past the
+    /// end is the last.
+    #[hegel::test(test_cases = 300)]
+    fn the_menu_window_holds_the_selection_inside_the_list(
+        tc: hegel::TestCase,
+    ) {
+        let count = tc.draw(gs::integers::<usize>().max_value(200));
+        let selected = tc.draw(gs::integers::<usize>().max_value(400));
+        let (from, to) = menu_window(count, selected);
+        assert!(from <= to && to <= count, "{from}..{to} of {count}");
+        assert_eq!(to - from, count.min(MENU_ROWS));
+        if count > 0 {
+            let selected = selected.min(count - 1);
+            assert!((from..to).contains(&selected), "{selected} in {from}..{to}");
+        }
+    }
+
+    /// A move of the selection by one moves the window by at most one,
+    /// so the rows do not jump.
+    #[hegel::test(test_cases = 300)]
+    fn the_menu_window_moves_a_row_at_a_time(tc: hegel::TestCase) {
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(200));
+        let selected = tc.draw(gs::integers::<usize>().max_value(count - 1));
+        let next = (selected + 1).min(count - 1);
+        let (from, _) = menu_window(count, selected);
+        let (after, _) = menu_window(count, next);
+        assert!(after == from || after == from + 1, "{from} then {after}");
+    }
+
+    /// The window at the list's ends: the first rows, and the last.
+    #[test]
+    fn the_menu_window_at_the_ends_of_a_long_list() {
+        assert_eq!(menu_window(30, 0), (0, MENU_ROWS));
+        assert_eq!(menu_window(30, 29), (30 - MENU_ROWS, 30));
+        assert_eq!(menu_window(30, 99), (30 - MENU_ROWS, 30));
+        assert_eq!(menu_window(5, 3), (0, 5));
+        assert_eq!(menu_window(0, 0), (0, 0));
     }
 }

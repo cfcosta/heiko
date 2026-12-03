@@ -6,6 +6,7 @@
 #   scripts/design-compare.sh <board> <screen> [height] [demo flags…]
 #   scripts/design-compare.sh --board <board> [height]
 #   scripts/design-compare.sh --gallery [height] [scene]
+#   scripts/design-compare.sh --screen <screen> [height] [demo flags…]
 #
 # <board> names a file in docs/design/0075/ without `.html`; <screen> is
 # a `--demo --open` screen. The pictures go to
@@ -17,6 +18,10 @@
 # boards' sample content, to gallery.png. With a [scene], named as its
 # board is, it shoots that scene alone, to gallery.<scene>.png, at the
 # size the board is drawn at.
+#
+# `--screen` shoots a demo screen alone, for one with no board: to
+# screen-<screen>.png, or with `--phone` among the demo flags to
+# screen-<screen>.phone.png, cropped to the phone.
 #
 # The board is drawn by a headless browser. The app is drawn in its own
 # headless sway and grabbed with grim, so the person's own desktop is
@@ -32,7 +37,9 @@ mkdir -p "$out"
 
 only_board=""
 gallery=""
+only_screen=""
 if [ "${1:-}" = "--board" ]; then only_board=1; shift; fi
+if [ "${1:-}" = "--screen" ]; then only_screen=1; shift; fi
 if [ "${1:-}" = "--gallery" ]; then gallery=1; shift; fi
 
 links=$(mktemp -d)
@@ -100,6 +107,23 @@ if [ -n "$gallery" ]; then
     png="$out/gallery.png"
     shoot gallery "$png" "$height" "$bin" --frame "1440x$height"
   fi
+  echo "$png"
+  exit 0
+fi
+
+if [ -n "$only_screen" ]; then
+  screen=${1:?a demo screen}
+  height=${2:-900}
+  shift $(( $# < 2 ? $# : 2 ))
+  heiko="$target/release/heiko"
+  [ -x "$heiko" ] || { echo "build heiko first: cargo build --release -p heiko" >&2; exit 1; }
+  png="$out/screen-$screen.png"
+  phone=""
+  for flag in "$@"; do [ "$flag" = "--phone" ] && phone=1; done
+  if [ -n "$phone" ]; then png="$out/screen-$screen.phone.png"; height=844; fi
+  shoot "$screen" "$png" "$height" "$heiko" --demo --open "$screen" --frame "1440x$height" "$@"
+  # The same crop as a phone board's: the phone in the screen's middle.
+  [ -n "$phone" ] && "$magick" "$png" -crop 390x844+525+0 +repage "$png"
   echo "$png"
   exit 0
 fi

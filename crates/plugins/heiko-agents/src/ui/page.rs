@@ -28,6 +28,8 @@ use super::{
     WINDOW,
     act_button,
     allowance,
+    allowance_bars,
+    allowance_share,
     button,
     events,
     gap,
@@ -40,8 +42,6 @@ use super::{
 };
 use crate::{Act, Agent, Overview, Status};
 
-/// How many agents stand side by side.
-const COLUMNS: usize = 3;
 
 /// Every agent: those that need the person first, then a column each.
 pub(super) fn overview(view: &mut ViewCx<'_, AgentsUi>) -> Node {
@@ -186,22 +186,23 @@ pub fn overview_tree(
                 .collect(),
         ));
     } else {
-        // Rows of columns, each a row of what the agents are over a row
-        // of what they did, so the allowances stand in one line; the
-        // last row keeps its columns' widths.
-        page.extend(columns.chunks(COLUMNS).map(|row| {
-            let half = |at: usize| {
-                let mut cells: Vec<Node> =
-                    row.iter().map(|column| column[at].clone()).collect();
-                cells.resize(COLUMNS, Node::Stack { children: vec![] });
-                cells
-            };
-            Node::Table {
-                head: vec![],
-                rows: vec![half(0), half(1)],
-                widths: vec![],
-            }
-        }));
+        // A row each: the agent, what it is for, what wakes it, what it
+        // did last, the day's allowance, and the way to its chat.
+        page.push(Node::Table {
+            head: ["Agent", "What it does", "Wakes on", "Last", "Today", ""]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            rows: overview
+                .agents
+                .iter()
+                .enumerate()
+                .map(|(at, agent)| {
+                    agent_cells(agent, runs.get(at).cloned().flatten())
+                })
+                .collect(),
+            widths: AGENT_CELLS.to_vec(),
+        });
     }
     Node::Stack { children: page }
 }
@@ -305,6 +306,97 @@ fn needs_you(
             rows,
             widths: NEEDS_YOU.to_vec(),
         },
+    ]
+}
+
+/// The shares of the width the table of agents gives each cell.
+const AGENT_CELLS: [f32; 6] = [1.3, 2.2, 1.8, 1.6, 1., 0.5];
+
+/// One agent as a row of the table: where it stands, as an icon, and its
+/// name with what is counted or timed of it; what it is for; what wakes
+/// it, a line each; what it did last; the day's allowance; and the way
+/// to its conversation, `run`.
+fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
+    let caption = match (&agent.status, agent.next()) {
+        (Status::Working, _) => vec![num(events(agent.queued))],
+        (Status::Waiting, Some(next)) => vec![Node::Due {
+            id: format!("agent-{}-next", agent.name),
+            at: next * 1000,
+        }],
+        (Status::Paused | Status::AtCap, _) => {
+            vec![num(format!("{} waiting", events(agent.queued)))]
+        }
+        (Status::Waiting, None) | (Status::Broken { .. }, _) => vec![],
+    };
+    // Lines that never wrap: what does not fit is cut at the cell's
+    // edge, so no cell takes another's room.
+    let mut name = vec![Node::Line {
+        children: vec![
+            state_mark(&agent.status),
+            Node::Rich {
+                text: format!("**{}**", agent.name),
+            },
+        ],
+    }];
+    if !caption.is_empty() {
+        name.push(Node::Line { children: caption });
+    }
+    let mut does = vec![Node::Toned {
+        text: agent.purpose.clone(),
+        tone: Tone::Neutral,
+        mono: false,
+    }];
+    if let Some(problem) = &agent.sandbox {
+        does.push(told(State::Flagged, problem));
+    }
+    let wakes = agent
+        .triggers
+        .iter()
+        .map(|trigger| Node::Line {
+            children: vec![
+                Node::Toned {
+                    text: trigger.kind_label().into(),
+                    tone: if trigger.error.is_some() {
+                        Tone::Bad
+                    } else {
+                        Tone::Info
+                    },
+                    mono: true,
+                },
+                Node::Mono {
+                    text: trigger.label(),
+                },
+            ],
+        })
+        .collect();
+    let last = match &agent.last {
+        Some(last) => Node::stack([
+            Node::text(last.line.clone()),
+            Node::Ago {
+                id: format!("agent-{}-last", agent.name),
+                at: last.at * 1000,
+            },
+        ]),
+        None => Node::Toned {
+            text: "Nothing yet".into(),
+            tone: Tone::Neutral,
+            mono: false,
+        },
+    };
+    let today = Node::stack([num(allowance_share(agent)), allowance_bars(agent)]);
+    let open = match run {
+        Some(run) => {
+            small(button("Open", Kind::Ghost, OPEN, json!({ "run": run })))
+        }
+        None => Node::Stack { children: vec![] },
+    };
+    vec![
+        Node::Stack { children: name },
+        Node::Stack { children: does },
+        Node::Stack { children: wakes },
+        last,
+        today,
+        open,
     ]
 }
 

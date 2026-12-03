@@ -1343,13 +1343,19 @@ impl Workspace {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Setup and pairing take the whole window; a pull request keeps
-        // the sidebar.
+        // Setup and pairing take the whole window: the content panel on
+        // the window's ground, with no sidebar beside it. A pull
+        // request keeps the sidebar.
         if self.route.is_focused(false) {
             return div()
                 .size_full()
-                .bg(t.bg)
-                .child(self.focused(false, t, cx))
+                .flex()
+                .bg(t.panel)
+                .child(
+                    ui::content_panel(t)
+                        .ml(sp(2.))
+                        .child(self.focused(false, t, cx)),
+                )
                 .into_any_element();
         }
         // An open pane takes the panel's place.
@@ -1361,7 +1367,11 @@ impl Workspace {
         let bar = ui::top_bar(t)
             .child(ui::crumbs(None, &self.crumbs(), t))
             .children(self.issues_tabs(t, cx))
+            .children(self.history_tabs(t, cx))
             .child(match (&self.route, self.open_project()) {
+                (Route::History, _) => {
+                    ui::bar_actions(self.history_actions(t))
+                }
                 (Route::Repositories, Some(project)) => ui::bar_actions(
                     self.repositories_actions(&project, t, cx),
                 ),

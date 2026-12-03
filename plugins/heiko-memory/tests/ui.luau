@@ -571,7 +571,7 @@ t.case("a banner on a project's notes leads to what its repository's tools kept"
 	run:action("act", find(ready, "button", "Not now").args)
 	t.equal(not shows(run:page("notes", {}), "know this repository"), true, "not now hides it")
 	-- In the project's menu, the way to import.
-	t.equal(find(run:app().menu, "button", "Import from Claude Code or Codex…") ~= nil, true, "the menu's entry")
+	t.equal(find(run:app().menu, "button", "Import from other agents…") ~= nil, true, "the menu's entry")
 end)
 
 t.case("a banner is on the notes of the project its repository is in, and no other's", function()

@@ -34,7 +34,6 @@ use gpui::{
 use crate::{
     assets::{Brand, Icon},
     input::TextInput,
-    prose::prose,
     theme::{
         Design,
         IconSize,
@@ -246,42 +245,6 @@ pub fn title(text: impl Into<SharedString>, style: Type) -> Div {
         .child(text.into())
 }
 
-/// A measured number set large (`.pv-top b`), in the code face.
-pub fn big_figure(text: impl Into<SharedString>, t: &Theme) -> Div {
-    div()
-        .typeset(Type::FIGURE)
-        .text_color(t.text)
-        .child(text.into())
-}
-
-/// The paragraph under a big title. `code` spans are set in mono.
-pub fn lead(text: &str, style: Type, t: &Theme) -> Div {
-    div()
-        .typeset(style)
-        .leading(1.6)
-        .child(prose(text, t.text_soft, t))
-}
-
-/// A screen's title and the sentence under it (`.title`, `.desc`).
-pub fn screen_title(
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    t: &Theme,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(sp(3.))
-        .child(page_title(title, false, t))
-        .child(
-            div()
-                .max_w(size::SUBTITLE)
-                .typeset(Type::DESCRIPTION)
-                .text_color(t.text_soft)
-                .child(subtitle.into()),
-        )
-}
-
 /// A field's label above it.
 pub fn label(text: &'static str, t: &Theme) -> Div {
     div().typeset(Type::SMALL).text_color(t.dim).child(text)
@@ -326,12 +289,6 @@ pub fn link_action(label: impl Into<SharedString>, t: &Theme) -> Div {
     worded(label.into(), None, t.text, t)
 }
 
-/// An action that needs the person: a small filled button
-/// (`.btn.primary.sm`).
-pub fn hot_action(label: impl Into<SharedString>, t: &Theme) -> Div {
-    btn(label, BtnKind::Primary, BtnSize::Small, t)
-}
-
 /// [`link_action`] at `style`.
 pub fn text_link(text: impl Into<SharedString>, style: Type, t: &Theme) -> Div {
     link_action(text, t).typeset(style)
@@ -341,78 +298,6 @@ pub fn text_link(text: impl Into<SharedString>, style: Type, t: &Theme) -> Div {
 /// underlined under the pointer.
 pub fn link(label: impl Into<SharedString>, t: &Theme) -> Div {
     worded(label.into(), None, t.text_soft, t).typeset(Type::CAPTION)
-}
-
-/// How big a [`primary_block`] is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockSize {
-    /// In a header or a list: 30 px.
-    Small,
-    /// Beside a composer: 30 px.
-    Medium,
-    /// A screen's main action: 44 px.
-    Large,
-}
-
-impl BlockSize {
-    fn btn(self) -> BtnSize {
-        match self {
-            Self::Small | Self::Medium => BtnSize::Medium,
-            Self::Large => BtnSize::Touch,
-        }
-    }
-}
-
-/// The screen's primary action (`.btn.primary`): filled violet. Use it
-/// once or twice a screen.
-pub fn primary_block(
-    label: impl Into<SharedString>,
-    size: BlockSize,
-    t: &Theme,
-) -> Div {
-    btn(label, BtnKind::Primary, size.btn(), t)
-}
-
-/// [`primary_block`] across the whole width it is given, its label at
-/// the left; `detail`, when there is one, is a second line in smaller
-/// text under the label, inside the block.
-pub fn wide_block(
-    label: impl Into<SharedString>,
-    detail: Option<SharedString>,
-    size: BlockSize,
-    t: &Theme,
-) -> Div {
-    let label = label.into();
-    let text = label.to_string();
-    let (height, style) = match size {
-        BlockSize::Small | BlockSize::Medium => {
-            (size::BUTTON_MEDIUM, Type::CONTROL)
-        }
-        BlockSize::Large => {
-            (size::BUTTON_TOUCH, Type::CONTROL.sized(Type::LEAD.size))
-        }
-    };
-    crate::probe::attach(
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .gap(sp(0.5))
-            .min_h(height)
-            .px(sp(3.))
-            .when(detail.is_some(), |block| block.py(sp(2.)))
-            .printed(0., t)
-            .cursor_pointer()
-            .hover(|style| style.bg(t.primary_hover))
-            .child(div().typeset(style).child(label))
-            .children(
-                detail.map(|detail| div().typeset(Type::CAPTION).child(detail)),
-            ),
-        text.clone(),
-        "button",
-        text,
-    )
 }
 
 /// One of a row of labelled choices (`.seg button`): the `picked` one
@@ -487,292 +372,16 @@ pub fn button(
     kind_btn(label.into(), None, kind, BtnSize::Base, t)
 }
 
-/// A big button for task screens and phones: 44 px, easy to hit, with an
-/// optional leading icon.
-pub fn big_button(
-    label: impl Into<SharedString>,
-    glyph: Option<Icon>,
-    kind: ButtonKind,
-    t: &Theme,
-) -> Div {
-    let ink = match kind {
-        ButtonKind::Primary => t.roles.on_primary,
-        ButtonKind::Secondary => t.text,
-        ButtonKind::Danger => t.red,
-    };
-    let glyph =
-        glyph.map(|glyph| icon(glyph, IconSize::LARGE, ink).into_any_element());
-    kind_btn(label.into(), glyph, kind, BtnSize::Touch, t).min_h(control::LARGE)
-}
-
-/// A square 44 px button holding an icon: the phone's send and stop.
-/// Outlined in `border` when there is one; else filled in `color`.
-pub fn square_button(
-    id: &'static str,
-    glyph: Icon,
-    color: Hsla,
-    border: Option<Hsla>,
-    t: &Theme,
-) -> Stateful<Div> {
-    let button = div()
-        .id(id)
-        .size(control::LARGE)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius::CONTROL)
-        .cursor_pointer();
-    match border {
-        Some(border) => button
-            .border_1()
-            .border_color(border)
-            .hover(|button| button.bg(t.card))
-            .child(icon(glyph, IconSize::BASE, color)),
-        None if color == t.accent => button
-            .printed(0., t)
-            .hover(|button| button.bg(t.primary_hover))
-            .child(icon(glyph, IconSize::XLARGE, t.roles.on_primary)),
-        None => button
-            .bg(color)
-            .child(icon(glyph, IconSize::XLARGE, t.panel)),
-    }
-}
-
-/// A square button holding an icon, `size` px wide, with no outline.
-pub fn icon_button(
-    id: &'static str,
-    glyph: Icon,
-    size: f32,
-    t: &Theme,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size(rems((size) / 16.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius::CONTROL)
-        .cursor_pointer()
-        .hover(|style| style.bg(t.card))
-        .child(icon(glyph, IconSize::BASE, t.text_soft))
-}
-
 // Marks.
-
-/// heiko's wordmark (`.brand`): its mark, then its name in semibold.
-/// `size` is the height of its letters in px; the boards draw it at 15.
-pub fn wordmark(size: f32, t: &Theme) -> Div {
-    let scale = size / Type::BRAND.size;
-    div()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .gap(rems(scale * 9. / 16.))
-        .child(logo(t, scale * 22.))
-        .child(
-            div()
-                .typeset(Type::BRAND.sized(size))
-                .text_color(t.text)
-                .whitespace_nowrap()
-                .child("heiko"),
-        )
-}
-
-/// heiko's mark for small places (`.mark`): a violet rounded square
-/// `size` px wide holding two short bars. The boards draw it at 22.
-pub fn logo(t: &Theme, size: f32) -> Div {
-    // The mark's parts, as shares of its 22 px.
-    let part = |px: f32| rems(size * px / 22. / 16.);
-    let bar = || {
-        div()
-            .w(part(10.))
-            .h(part(2.5))
-            .rounded(part(1.))
-            .bg(t.roles.on_primary)
-    };
-    div()
-        .size(part(22.))
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(part(3.))
-        .rounded(part(6.))
-        .bg(t.accent)
-        .child(bar())
-        .child(bar())
-}
 
 /// The icon a state is shown with, in its color: see [`status_icon`].
 pub fn mark(state: State, t: &Theme) -> Svg {
     status_icon(state, t)
 }
 
-/// A state's icon with how many things are in it after it, when more
-/// than one: see [`state_count`].
-pub fn counted_mark(count: usize, state: State, t: &Theme) -> Div {
-    state_count(state, if count > 1 { count } else { 0 }, t).gap(sp(1.))
-}
-
-/// A small rounded square in `color`, `size` px wide (`.dot`).
-pub fn dot(color: Hsla, size: f32) -> Div {
-    div()
-        .size(rems((size) / 16.))
-        .flex_shrink_0()
-        .rounded(radius::DOT)
-        .bg(color)
-}
-
-/// A word or two in an outline (`.pill`), written in its tone:
-/// `exit 0`, `queued`, `Draft`.
-pub fn stamp(label: impl Into<SharedString>, tone: Tone, t: &Theme) -> Div {
-    stamp_in(label, t.tone(tone), t)
-}
-
-/// A [`stamp`] in a `color` of its own.
-pub fn stamp_in(label: impl Into<SharedString>, color: Hsla, t: &Theme) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .h(size::PILL)
-        .px(sp(2.))
-        .border_1()
-        .border_color(t.border_strong)
-        .rounded(radius::TAG)
-        .typeset(Type::LABEL)
-        .text_color(color)
-        .whitespace_nowrap()
-        .child(label.into())
-}
-
-/// How a [`square`] is drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SquareStyle {
-    /// Not reached yet: a quiet outline and number.
-    Quiet,
-    /// Outlined and numbered in a color.
-    Outlined(Hsla),
-    /// Filled with a color, its number in the text on the primary fill.
-    Filled(Hsla),
-}
-
-/// A small rounded square holding a number or a letter: a step, a
-/// check, a place in a queue.
-pub fn square(
-    label: impl Into<SharedString>,
-    style: SquareStyle,
-    t: &Theme,
-) -> Div {
-    let (line, fill, ink) = match style {
-        SquareStyle::Quiet => (t.border_strong, None, t.dim),
-        SquareStyle::Outlined(color) => (color, None, color),
-        SquareStyle::Filled(color) => (color, Some(color), t.roles.on_primary),
-    };
-    mono(label, Type::CAPTION, ink)
-        .size(size::STEP)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(line)
-        .rounded(radius::TAG)
-        .when_some(fill, |square, fill| square.bg(fill))
-        .font_weight(weight::EMPHASIS)
-}
-
 /// The height of a step's line in a stretch of calls (ADR 0060): its
 /// square sits in the middle, where the spine meets it.
 pub const STEP_ROW: Rems = size::FEED_ROW;
-
-/// A step of a stretch of calls: its [`square`], on the ground, so the
-/// spine runs behind it and not through it.
-pub fn step_square(
-    label: impl Into<SharedString>,
-    style: SquareStyle,
-    t: &Theme,
-) -> Div {
-    let filled = matches!(style, SquareStyle::Filled(_));
-    square(label, style, t).when(!filled, |square| square.bg(t.bg))
-}
-
-/// A call made inside another's step: a smaller [`step_square`], with a
-/// letter.
-pub fn sub_step_square(
-    label: impl Into<SharedString>,
-    style: SquareStyle,
-    t: &Theme,
-) -> Div {
-    step_square(label, style, t)
-        .size(size::SUB_STEP)
-        .typeset(Type::MICRO.mono())
-}
-
-/// The spine of a stretch of calls: a thin line under the middle of its
-/// steps' squares, down the row it is drawn in. It starts at the middle
-/// of the row's line on the stretch's first step, and ends there on its
-/// last.
-pub fn spine(first: bool, last: bool, t: &Theme) -> Div {
-    let middle = rems(STEP_ROW.0 / 2.);
-    div()
-        .absolute()
-        .left(size::SPINE)
-        .w(size::LINE)
-        .top(if first { middle } else { size::NONE })
-        .when(last, |line| line.h(middle))
-        .when(!last, |line| line.bottom_0())
-        .bg(t.border_strong)
-}
-
-/// What a stretch's calls did, a small bar for each in its color, `dim`
-/// for one still going: the head line's strip.
-pub fn kind_ticks(ticks: &[(Hsla, bool)]) -> Div {
-    div()
-        .flex()
-        .flex_shrink_0()
-        .gap(sp(0.75))
-        .children(ticks.iter().map(|(color, dim)| {
-            div()
-                .w(size::TICK)
-                .h(size::BARS)
-                .rounded(radius::BAR)
-                .bg(*color)
-                .when(*dim, |tick| tick.opacity(0.5))
-        }))
-}
-
-/// A [`slip`] in a `color` of its own; `dashed` for one proposed, not
-/// kept yet.
-pub fn slip_in(
-    content: impl IntoElement,
-    color: Hsla,
-    dashed: bool,
-    t: &Theme,
-) -> Div {
-    // A row, so the slip is as wide as what it holds and no wider.
-    div().flex().child(
-        div()
-            .max_w_full()
-            .px(sp(2.))
-            .py(sp(1.25))
-            .border_1()
-            .border_color(color)
-            .when(dashed, |slip| slip.border_dashed())
-            .rounded(radius::TAG)
-            .typeset(Type::SMALL.leading(1.5))
-            .text_color(t.text)
-            .child(content),
-    )
-}
-
-/// A slip: a note or an id in a chip outlined in its tone.
-pub fn slip(content: impl IntoElement, tone: Tone, t: &Theme) -> Div {
-    slip_in(content, t.tone(tone), false, t)
-}
 
 /// A name in mono over a violet line (`.word`), as a word the person
 /// can change, with an optional leading icon: a branch, a repository, a
@@ -813,54 +422,7 @@ pub fn tag(
         .rounded(radius::TAG)
 }
 
-/// What the user wrote, in its box (`.you`).
-pub fn bubble(t: &Theme) -> Div {
-    message_box(t)
-}
-
 // Bars.
-
-/// A quantity as a row of bars (`.bars`): `lit` of `total` in `color`.
-/// A total over 20 is scaled to 20 bars. Never a smooth bar.
-pub fn ticks(lit: usize, total: usize, color: Hsla, t: &Theme) -> Div {
-    marked_ticks(lit, total, color, &[], t)
-}
-
-/// [`ticks`], with the bars at the indexes in `marked` drawn in the
-/// text's color (`.bars i.mk`): thresholds on the row.
-pub fn marked_ticks(
-    lit: usize,
-    total: usize,
-    color: Hsla,
-    marked: &[usize],
-    t: &Theme,
-) -> Div {
-    bars(lit, total, BarsLook::In { color, calm: false }, marked, t)
-}
-
-/// [`marked_ticks`], with `labels` in small quiet mono under the row
-/// (`.cols`), each starting at the bar at its index: what a threshold
-/// stands for.
-pub fn labelled_ticks(
-    lit: usize,
-    total: usize,
-    color: Hsla,
-    marked: &[usize],
-    labels: &[(usize, SharedString)],
-    t: &Theme,
-) -> Div {
-    let strip = marked_ticks(lit, total, color, marked, t);
-    if labels.is_empty() {
-        return strip;
-    }
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(sp(1.5))
-        .child(strip)
-        .child(bar_labels(total, labels, true, t))
-}
 
 /// A share as 20 bars `height` px tall: `share` of them in `fill`, the
 /// rest in `track`. Any share above none lights a bar.
@@ -921,47 +483,6 @@ pub fn band(t: &Theme) -> Div {
         .rounded(radius::BOX)
 }
 
-/// Rows one under the other, a line down the left joining the squares
-/// they start with: the steps of a change, a queue. Each row starts
-/// with a [`square`] at its top.
-pub fn rail(rows: Vec<AnyElement>, t: &Theme) -> Div {
-    let last = rows.len().saturating_sub(1);
-    div().flex().flex_col().gap(sp(3.)).children(
-        rows.into_iter().enumerate().map(|(n, row)| {
-            div()
-                .relative()
-                .when(n < last, |joined| {
-                    // From under this row's square to the next row's.
-                    joined.child(
-                        div()
-                            .absolute()
-                            .top(size::STEP)
-                            .bottom(sp(-3.))
-                            .left(size::SPINE)
-                            .w(size::LINE)
-                            .bg(t.border_strong),
-                    )
-                })
-                .child(row)
-        }),
-    )
-}
-
-/// A large glyph in a rounded square, above a phone screen's title:
-/// done, or what went wrong.
-pub fn tile(glyph: Icon, color: Hsla, t: &Theme) -> Div {
-    div()
-        .size(size::TILE)
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(t.card)
-        .border_1()
-        .border_color(t.border_strong)
-        .rounded(radius::LARGE)
-        .child(icon(glyph, IconSize(28.), color))
-}
-
 /// A small labelled number.
 pub fn stat(label: &str, value: impl Into<SharedString>, t: &Theme) -> Div {
     div()
@@ -970,30 +491,6 @@ pub fn stat(label: &str, value: impl Into<SharedString>, t: &Theme) -> Div {
         .gap(sp(1.))
         .child(text(label.to_owned(), Type::LABEL, t.dim))
         .child(mono(value, Type::LEAD, t.text))
-}
-
-/// Two columns of name and value (`.prop`): names in a fixed column,
-/// values left-aligned beside them.
-pub fn key_values(
-    rows: impl IntoIterator<Item = (SharedString, Div)>,
-    t: &Theme,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(sp(2.))
-        .children(rows.into_iter().map(|(key, value)| {
-            div()
-                .flex()
-                .items_start()
-                .gap(sp(3.))
-                .child(
-                    text(key, Type::SMALL, t.dim)
-                        .w(size::KEY_COLUMN)
-                        .flex_shrink_0(),
-                )
-                .child(div().flex_1().min_w(size::NONE).child(value))
-        }))
 }
 
 /// A line of news in a rounded box: waiting, or a failure. One in the

@@ -283,7 +283,7 @@ t.case("the inspector lists what waits, each with a way to cancel it", function(
 	t.equal(rows[2].children[2].text, "Did #412 merge?")
 	t.equal(head[3], { piece = "due", id = "r1-recheck", at = 1767610800000 })
 	t.equal(head[4].action, "cancel")
-	t.equal(head[4].label, "cancel")
+	t.equal(head[4].label, "Cancel")
 	run:action("cancel", head[4].args)
 	t.equal(run.store, {})
 	t.equal(run:view().inspector, nil)
@@ -291,7 +291,7 @@ t.case("the inspector lists what waits, each with a way to cancel it", function(
 	t.equal(ok, false)
 end)
 
-t.case("the message a chat woke on shows each wake-up's time as a figure", function()
+t.case("the message a chat woke on shows each wake-up's time beside its name", function()
 	local run = chat()
 	local text = "[scheduled · a · 2026-01-05 12:01]\nOne\n\n[scheduled · b · 2026-01-05 12:02]\nTwo"
 	run:start({ input = text })
@@ -301,8 +301,8 @@ t.case("the message a chat woke on shows each wake-up's time as a figure", funct
 	t.equal(blocks[2], { piece = "rule" })
 	t.equal(blocks[1].children[1].text, "12:01")
 	local first = blocks[1].children[2].children
-	t.equal(first[1].children[1].piece, "title")
-	t.equal(first[1].children[1].text, "a")
+	t.equal(first[1].children[1].piece, "rich")
+	t.equal(first[1].children[1].text, "**a**")
 	t.equal(first[1].children[3].text, "scheduled · 2026-01-05")
 	t.equal(blocks[3].children[1].text, "12:02")
 	t.equal(blocks[3].children[2].children[2], { piece = "text", text = "Two" })

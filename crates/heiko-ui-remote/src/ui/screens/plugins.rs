@@ -1,17 +1,19 @@
-//! The plugins built in (ADR 0029): a list grouped by what each plugin
-//! is for, and a pane for the one selected, with its settings, what it
-//! did and how it works. On a phone the list and the pane are two steps.
-//! The person's own plugins have their own page (ADR 0036), which the
-//! list links to.
+//! The plugins built in (ADR 0029), in ADR 0075's look: a list beside
+//! the page, rows grouped by what each plugin is for under quiet
+//! labels, the roles first and the agents last; and a page for the one
+//! selected, its title over tabs for its settings, what it did and how
+//! it works. On a phone the list and the page are two steps. The
+//! person's own plugins have their own page (ADR 0036), which the list
+//! links to.
 
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, rems};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*};
 use heiko_ui_plugin::{CatalogEntry, Group, Note, Seam, StoreReach};
 
 use crate::{
     catalog::PluginInfo,
     route::Route,
-    theme::{Design as _, Theme, Type, sp, weight},
-    ui::{self, Material as _, mono},
+    theme::{Design as _, Theme, Type, size, sp},
+    ui::{self, BtnKind, BtnSize, State},
     workspace::Workspace,
 };
 
@@ -192,54 +194,44 @@ pub fn render(
             ui::screen("plugins", true, pane(ws, &selection, true, t, cx))
                 .into_any_element()
         } else {
-            ui::screen("plugins", true, list(ws, &selection, t, cx))
+            div()
+                .id("plugins")
+                .flex_1()
+                .min_h(size::NONE)
+                .overflow_y_scroll()
+                .child(div().px(sp(2.)).py(sp(2.)).child(list(ws, &selection, t, cx)))
                 .into_any_element()
         };
     }
     div()
         .flex_1()
-        .min_h(rems(0.))
+        .min_h(size::NONE)
         .flex()
         .child(
             div()
                 .id("plugins-list")
-                .w(rems(20.))
+                .w(size::PROPS)
                 .flex_shrink_0()
                 .overflow_y_scroll()
-                .pl(sp(8.))
-                .pr(sp(4.))
-                .py(sp(6.))
+                .px(sp(3.))
+                .pb(sp(4.))
+                .border_r_1()
+                .border_color(t.border)
                 .child(list(ws, &selection, t, cx)),
         )
         .child(
             div()
                 .id("plugins-pane")
                 .flex_1()
-                .min_w(rems(0.))
+                .min_w(size::NONE)
                 .overflow_y_scroll()
-                .px(sp(8.))
-                .py(sp(6.))
-                .child(
-                    div()
-                        .max_w(rems(52.))
-                        .child(pane(ws, &selection, false, t, cx)),
-                ),
+                .child(ui::page_column().child(pane(ws, &selection, false, t, cx))),
         )
         .into_any_element()
 }
 
-/// A group's name over its rows.
-fn group_label(text: impl Into<SharedString>, t: &Theme) -> gpui::Div {
-    div()
-        .pb(sp(1.5))
-        .typeset(Type::SMALL)
-        .font_weight(weight::EMPHASIS)
-        .text_color(t.muted)
-        .child(text.into())
-}
-
-/// The list: its title with how many plugins are built in and the way
-/// to the person's own, then each group's rows.
+/// The list: how many plugins are built in and the way to the person's
+/// own, the roles, each group's rows, then the agents.
 fn list(
     ws: &Workspace,
     selection: &Selection,
@@ -252,7 +244,8 @@ fn list(
     let yours = ws.yours_route(None).map(|route| {
         div()
             .id("plugins-yours-link")
-            .child(ui::link("your own ›", t))
+            .ml_auto()
+            .child(ui::btn("Your own", BtnKind::Ghost, BtnSize::Small, t))
             .on_click(
                 cx.listener(move |ws, _, _, cx| ws.navigate(route.clone(), cx)),
             )
@@ -267,21 +260,27 @@ fn list(
             div()
                 .flex()
                 .flex_col()
-                .child(group_label(group.label(), t))
+                .child(ui::side_section(group.label(), t))
                 .children(rows)
         })
     });
     div()
         .flex()
         .flex_col()
-        .gap(sp(4.5))
         .child(
-            ui::section_header(
-                "Built in",
-                Some(ws.catalog.built_in().count().to_string().into()),
-                t,
-            )
-            .children(yours),
+            div()
+                .flex()
+                .items_center()
+                .gap(sp(2.))
+                .min_h(size::TOP_BAR)
+                .px(sp(2.))
+                .child(ui::sub_heading("Built in", t))
+                .child(ui::badge(
+                    ws.catalog.built_in().count().to_string(),
+                    false,
+                    t,
+                ))
+                .children(yours),
         )
         // Choices first: who fills a slot several plugins can.
         .children(roles)
@@ -303,7 +302,7 @@ fn list(
 }
 
 /// The slots several plugins can fill (ADR 0045): each with those
-/// plugins in the slot's order, the one that fills it marked. Picking
+/// plugins in the slot's order, the one that fills it checked. Picking
 /// another is the person's choice, kept in the UI state, so phones show
 /// it and it outlives a restart.
 fn roles(
@@ -329,27 +328,13 @@ fn roles(
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
-                .flex()
-                .items_center()
-                .gap(sp(2.5))
-                .min_h(rems(1.75))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(rems(0.5))
-                        .flex_shrink_0()
-                        .border_1()
-                        .border_color(if on { t.accent } else { t.slate })
-                        .when(on, |square| square.bg(t.accent)),
-                )
-                .child(
-                    mono(
-                        plugin.clone(),
-                        Type::SMALL,
-                        if on { t.bright } else { t.text_soft },
-                    )
-                    .when(on, |name| name.font_weight(weight::EMPHASIS)),
-                )
+                .child(ui::side_row(
+                    Some(ui::checkbox(on, false, t).into_any_element()),
+                    plugin.clone(),
+                    None,
+                    false,
+                    t,
+                ))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     ws.pick_slot(&name, &picked, cx)
                 }))
@@ -357,22 +342,28 @@ fn roles(
         div()
             .flex()
             .flex_col()
-            .child(mono(slot.name.clone(), Type::CAPTION, t.dim).pb(sp(1.)))
+            .child(
+                div()
+                    .px(sp(2.))
+                    .py(sp(1.))
+                    .typeset(Type::NUM)
+                    .text_color(t.dim)
+                    .child(slot.name.clone()),
+            )
             .children(rows)
     });
     Some(
         div()
             .flex()
             .flex_col()
-            .gap(sp(3.))
-            .child(group_label("Roles", t))
+            .child(ui::side_section("Roles", t))
             .children(slots)
             .into_any_element(),
     )
 }
 
-/// A row of the list: the name in mono, and its note. The selected one
-/// is the offset block.
+/// A row of the list: the name, and its note at the end. The selected
+/// one is on the card's fill.
 fn list_row(
     row: &Row<'_>,
     selected: bool,
@@ -384,44 +375,18 @@ fn list_row(
     let entry = row.entry.map(|entry| entry.name.clone());
     div()
         .id(SharedString::from(format!("plugin-row-{plugin}-{name}")))
-        .flex()
-        .items_center()
-        .gap(sp(2.5))
-        .min_h(rems(1.6875))
-        .cursor_pointer()
-        .when(selected, |row| {
-            row.mx(sp(-2.))
-                .px(sp(2.))
-                .printed(3., t)
-                .font_weight(weight::STRONG)
-        })
         .when(row.entry.is_some(), |row| row.pl(sp(4.)))
-        .child(
-            mono(
-                name.clone(),
-                Type::SMALL,
-                if selected {
-                    t.roles.on_primary
-                } else {
-                    t.text_soft
-                },
-            )
-            .flex_1()
-            .min_w(rems(0.))
-            .truncate(),
-        )
-        .children(row.note().map(|note| {
-            mono(
-                note.text.clone(),
-                Type::MICRO,
-                if selected {
-                    t.roles.on_primary
-                } else {
-                    t.tone(note.tone)
-                },
-            )
-            .flex_shrink_0()
-        }))
+        .child(ui::side_row(
+            None,
+            name.clone(),
+            row.note().map(|note| {
+                ui::row_meta(note.text.clone(), t)
+                    .text_color(t.tone(note.tone))
+                    .into_any_element()
+            }),
+            selected,
+            t,
+        ))
         .on_click(cx.listener(move |ws, _, _, cx| {
             ws.pick_plugin(&plugin, entry.as_deref(), cx)
         }))
@@ -444,37 +409,28 @@ fn pane(
         div()
             .id("plugins-back")
             .flex()
-            .child(ui::link("‹ Plugins", t))
+            .cursor_pointer()
+            .child(ui::phone_back("Plugins", t))
             .on_click(cx.listener(|ws, _, _, cx| ws.unpick_plugin(cx)))
     });
-    // The name as the page's title, with its note and what it is for
-    // beside it, over the heavy rule.
+    // The name as the page's title, with its note beside it, and what
+    // it is for under it.
     let head = div()
         .flex()
-        .flex_wrap()
-        .items_baseline()
-        .gap(sp(3.))
-        .pb(sp(2.5))
-        .border_b_2()
-        .border_color(t.rule)
+        .flex_col()
+        .gap(sp(2.5))
         .child(
             div()
-                .typeset(Type::PAGE_TITLE)
-                .text_color(t.bright)
-                .child(row.name().to_owned()),
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(sp(3.))
+                .child(ui::page_title(row.name().to_owned(), compact, t))
+                .children(row.note().map(|note| {
+                    ui::pill(note.text.clone(), t).text_color(t.tone(note.tone))
+                })),
         )
-        .children(row.note().map(|note| {
-            mono(note.text.clone(), Type::CAPTION, t.tone(note.tone))
-        }))
-        .child(
-            div()
-                .flex_1()
-                .min_w(rems(12.))
-                .text_right()
-                .typeset(Type::CAPTION)
-                .text_color(t.muted)
-                .child(row.description().to_owned()),
-        );
+        .child(ui::description(row.description().to_owned(), t));
     // The tabs it has: settings when it draws them, its work when it
     // keeps a page; the one picked, else the first.
     let has = |tab: Tab| match tab {
@@ -490,28 +446,22 @@ fn pane(
             .find(|tab| has(*tab))
             .unwrap_or(Tab::About)
     };
-    // Underlined words; the one shown is brighter, over a blue line.
-    let tabs = div()
-        .flex()
-        .gap(sp(5.))
-        .pb(sp(3.))
-        .border_b_1()
-        .border_color(t.hairline)
-        .children(Tab::ALL.into_iter().filter(|tab| has(*tab)).map(|tab| {
-            let on = tab == shown;
-            div()
-                .id(SharedString::from(format!("plugin-tab-{}", tab.label())))
-                .cursor_pointer()
-                .border_b_1()
-                .border_color(if on { t.blue } else { t.slate })
-                .typeset(Type::BODY)
-                .text_color(if on { t.bright } else { t.text_soft })
-                .when(on, |tab| tab.font_weight(weight::EMPHASIS))
-                .child(tab.label())
-                .on_click(
-                    cx.listener(move |ws, _, _, cx| ws.set_plugin_tab(tab, cx)),
-                )
-        }));
+    let tabs = ui::run_tabs(
+        Tab::ALL
+            .into_iter()
+            .filter(|tab| has(*tab))
+            .map(|tab| {
+                div()
+                    .id(SharedString::from(format!("plugin-tab-{}", tab.label())))
+                    .child(ui::tab_with(None, tab.label(), None, tab == shown, compact, t))
+                    .on_click(
+                        cx.listener(move |ws, _, _, cx| ws.set_plugin_tab(tab, cx)),
+                    )
+                    .into_any_element()
+            })
+            .collect(),
+        t,
+    );
     let body = match shown {
         Tab::Settings => settings(ws, row, selection, t, cx),
         Tab::Work => work(ws, row, t, cx),
@@ -520,7 +470,7 @@ fn pane(
     div()
         .flex()
         .flex_col()
-        .gap(sp(4.))
+        .gap(sp(5.))
         .children(back)
         .child(head)
         .child(tabs)
@@ -570,9 +520,9 @@ fn settings(
         .into_any_element()
 }
 
-/// "Applies to", then everywhere and each project as square segments,
-/// the one shown outlined; a project with its own copy of `plugin`'s
-/// settings is marked. A scope is a project's id; its segment says the
+/// "Applies to", then everywhere and each project as segments, the one
+/// shown raised; a project with its own copy of `plugin`'s settings
+/// carries a dot. A scope is a project's id; its segment says the
 /// project's name.
 pub fn scope_switch(
     ws: &Workspace,
@@ -584,28 +534,15 @@ pub fn scope_switch(
     + Clone
     + 'static,
 ) -> AnyElement {
-    let options = std::iter::once((None, "everywhere".to_owned())).chain(
+    let options = std::iter::once((None, "Everywhere".to_owned())).chain(
         ws.catalog
             .listed_projects()
             .map(|project| (Some(project.id.0.clone()), project.name.clone())),
     );
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(sp(2.5))
-        .pb(sp(4.))
-        .border_b_1()
-        .border_color(t.hairline)
-        .child(
-            div()
-                .flex_1()
-                .typeset(Type::BODY)
-                .text_color(t.text)
-                .child("Applies to"),
-        )
-        .child(div().flex().flex_wrap().gap(sp(1.)).children(options.map(
-            |(option, label)| {
+    ui::setting_row(
+        "Applies to",
+        ui::seg_control(
+            options.map(|(option, label)| {
                 let on = option.as_deref() == scope;
                 let own = option.as_deref().is_some_and(|project| {
                     ws.catalog.has_own_settings(project, plugin)
@@ -613,41 +550,22 @@ pub fn scope_switch(
                 let pick = pick.clone();
                 div()
                     .id(SharedString::from(format!("scope-{label}")))
-                    .flex()
-                    .items_center()
-                    .gap(sp(1.5))
-                    .px(sp(2.5))
-                    .py(sp(1.))
-                    .border_1()
-                    .cursor_pointer()
-                    .when(on, |option| {
-                        option
-                            .border_color(t.bright)
-                            .font_weight(weight::EMPHASIS)
-                            .lifted(t)
-                    })
-                    .when(!on, |option| {
-                        option.border_color(t.raised).bg(t.raised)
-                    })
-                    .when(own, |option| {
-                        option.child(
-                            div()
-                                .size(rems(0.375))
-                                .flex_shrink_0()
-                                .bg(t.roles.live),
-                        )
-                    })
-                    .child(mono(
-                        label,
-                        Type::CAPTION,
-                        if on { t.bright } else { t.dim },
-                    ))
+                    .child(
+                        ui::segment(label, on, t)
+                            .gap(sp(1.5))
+                            .when(own, |segment| {
+                                segment.child(ui::attention_dot(t))
+                            }),
+                    )
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         pick(ws, option.clone(), cx)
                     }))
-            },
-        )))
-        .into_any_element()
+            }),
+            t,
+        ),
+        t,
+    )
+    .into_any_element()
 }
 
 /// Under the settings: the way back to the value everywhere for a
@@ -675,7 +593,12 @@ pub fn scope_line(
                 .child(
                     div()
                         .id("drop-own-settings")
-                        .child(ui::link("use the value everywhere", t))
+                        .child(ui::btn(
+                            "Use the value everywhere",
+                            BtnKind::Ghost,
+                            BtnSize::Small,
+                            t,
+                        ))
                         .on_click(cx.listener(move |ws, _, _, cx| {
                             let plugin = crate::plugins::intern(&plugin);
                             ws.plugin_handle(plugin).drop_settings(&repo);
@@ -686,12 +609,12 @@ pub fn scope_line(
     div()
         .flex()
         .flex_wrap()
-        .items_baseline()
+        .items_center()
         .gap(sp(2.))
         .typeset(Type::CAPTION)
         .text_color(t.dim)
         .children(own)
-        .child(div().ml_auto().child("from each chat's next message"))
+        .child(div().ml_auto().child("From each chat's next message"))
         .into_any_element()
 }
 
@@ -724,35 +647,43 @@ fn work(
         })
 }
 
-/// How it works: what it is for, and where it steps into a run.
+/// How it works: where it steps into a run, and what it reaches, as
+/// properties.
 fn about(row: &Row<'_>, t: &Theme) -> AnyElement {
     let seams = row.seams();
+    let pills = |names: Vec<String>| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(sp(1.5))
+            .py(sp(1.5))
+            .children(names.into_iter().map(|name| ui::small_pill(name, t)))
+    };
+    let steps = if seams.is_empty() {
+        div()
+            .flex()
+            .items_center()
+            .gap(sp(2.))
+            .text_color(t.dim)
+            .child(ui::status_icon(State::Idle, t))
+            .child("Only in the interface")
+    } else {
+        pills(seams.iter().map(|seam| seam_label(*seam).to_owned()).collect())
+    };
+    let mut groups = vec![
+        ui::prop_group(
+            Some("Where it steps in".into()),
+            vec![steps.into_any_element()],
+            t,
+        )
+        .into_any_element(),
+    ];
+    groups.extend(reach(row, t));
     div()
         .flex()
         .flex_col()
-        .gap(sp(4.))
-        .child(
-            div()
-                .text_color(t.text_soft)
-                .leading(1.5)
-                .child(row.description().to_owned()),
-        )
-        .child(ui::heading("Where it steps in", t))
-        .child(if seams.is_empty() {
-            div()
-                .typeset(Type::CAPTION)
-                .text_color(t.dim)
-                .child("Only in the interface.")
-        } else {
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(sp(1.5))
-                .children(seams.iter().map(|seam| {
-                    ui::tag(seam_label(*seam), Type::CAPTION, t.text_soft, t)
-                }))
-        })
-        .when_some(reach(row, t), |about, reach| about.child(reach))
+        .gap(sp(5.5))
+        .children(groups)
         .into_any_element()
 }
 
@@ -778,7 +709,7 @@ fn reach(row: &Row<'_>, t: &Theme) -> Option<AnyElement> {
         ("The store it reads", &store),
         ("Where it connects", &reach.network),
         ("Secrets it keeps", &reach.secrets),
-        ("What it reads outside repositories", &reach.reads),
+        ("Reads outside repositories", &reach.reads),
     ];
     let groups: Vec<_> = groups
         .into_iter()
@@ -794,18 +725,43 @@ fn reach(row: &Row<'_>, t: &Theme) -> Option<AnyElement> {
             .flex()
             .flex_col()
             .gap(sp(2.))
-            .children(groups.into_iter().map(|(heading, names)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(sp(1.5))
-                    .child(ui::heading(heading, t))
-                    .child(div().flex().flex_wrap().gap(sp(1.5)).children(
-                        names.iter().map(|name| {
-                            ui::tag(name.clone(), Type::CAPTION, t.text_soft, t)
-                        }),
-                    ))
-            }))
+            .child(ui::prop_group(
+                Some("What it reaches".into()),
+                groups
+                    .into_iter()
+                    .map(|(heading, names)| {
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(sp(3.))
+                            .py(sp(1.))
+                            .border_b_1()
+                            .border_color(t.border)
+                            .child(
+                                div()
+                                    .w(size::PROPS_MAX * 0.6)
+                                    .flex_shrink_0()
+                                    .py(sp(1.5))
+                                    .text_color(t.dim)
+                                    .child(heading),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .flex_1()
+                                    .min_w(size::NONE)
+                                    .gap(sp(1.5))
+                                    .py(sp(1.))
+                                    .children(names.iter().map(|name| {
+                                        ui::small_pill(name.clone(), t)
+                                    })),
+                            )
+                            .into_any_element()
+                    })
+                    .collect(),
+                t,
+            ))
             .child(div().typeset(Type::CAPTION).text_color(t.dim).child(
                 "What the plugin declares. heiko calls only its seams, gives \
                  it only its services and takes only its slots; the rest \

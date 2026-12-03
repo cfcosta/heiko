@@ -1137,14 +1137,15 @@ fn luau_view(ws: &mut Workspace, cx: &mut Context<Workspace>) {
                 { "piece": "table", "head": ["scope", "commits", "last"], "rows": [
                     [{ "piece": "mono", "text": "heiko-ui" }, "41", { "piece": "pill", "text": "today", "tone": "good" }],
                     [{ "piece": "mono", "text": "heiko-vcs-host" }, "17", { "piece": "pill", "text": "2 days" }],
-                    [{ "piece": "mono", "text": "docs" }, "9", { "piece": "badge", "text": "rare", "tone": "warn" }],
+                    [{ "piece": "mono", "text": "docs" }, "9", { "piece": "pill", "text": "rare" }],
                 ] },
             ] },
             { "label": "Refused", "children": [
                 { "piece": "list", "items": ["Fixed the retry loop", "WIP"] },
             ] },
         ] },
-        { "piece": "progress", "share": 0.82, "label": "82% of commits follow the style" },
+        { "piece": "bars", "lit": 16, "total": 20, "look": "calm",
+          "labels": [{ "at": 0, "text": "82% of commits follow the style" }] },
         { "piece": "section", "id": "rules", "title": "The rule, in markdown", "open": false,
           "children": [{ "piece": "markdown", "text": "A title is **`type(scope): title`**, in the imperative." }] },
         { "piece": "input", "id": "scope", "placeholder": "Add a scope, then Enter", "submit": "add_scope" },
@@ -1156,7 +1157,7 @@ fn luau_view(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         { "piece": "rule" },
         { "piece": "row", "children": [
             { "piece": "ticker", "id": "since", "since": started },
-            { "piece": "status", "text": "on", "detail": "3 checks", "tone": "good" },
+            { "piece": "status", "state": "met", "count": 3, "label": "3 checks passed" },
             { "piece": "link", "label": "Your plugins", "to": { "page": "luau-plugins" } },
         ] },
         { "piece": "sparkle" },

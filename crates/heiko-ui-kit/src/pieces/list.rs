@@ -150,14 +150,20 @@ fn table_cell(
         .min_w(size::NONE)
         .pl(sp(if n == 0 { 6. } else { 3. }))
         .pr(sp(if n + 1 == count { 5. } else { 3. }));
-    let cell = match align.get(n) {
-        Some(Align::Right) => cell.justify_end().text_right(),
-        Some(Align::Center) => cell.justify_center().text_center(),
-        Some(Align::Left) => cell,
-        None if n + 1 == count && n > 0 => cell.justify_end().text_right(),
-        None => cell,
+    let (cell, left) = match align.get(n) {
+        Some(Align::Right) => (cell.justify_end().text_right(), false),
+        Some(Align::Center) => (cell.justify_center().text_center(), false),
+        Some(Align::Left) => (cell, true),
+        None if n + 1 == count && n > 0 => {
+            (cell.justify_end().text_right(), false)
+        }
+        None => (cell, true),
     };
-    cell.child(div().min_w(size::NONE).child(content))
+    // A cell read from the left holds its content at its whole width:
+    // what is set to shrink in it (a column of lines that may wrap)
+    // then wraps at the cell's edge instead of folding to nothing.
+    let content = div().min_w(size::NONE).child(content);
+    cell.child(if left { content.flex_1() } else { content })
 }
 
 /// A table's heading row (`.tbl th`): small quiet names over a line.

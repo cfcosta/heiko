@@ -28,7 +28,7 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtApp},
     services::names,
-    tree::{ButtonSize, Kind, Node, Segment, State, Tone},
+    tree::{ButtonSize, KeyValue, Kind, Node, Segment, State, Tone},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -298,7 +298,7 @@ fn tree(phones: &PhonesData, compact: bool) -> Node {
         Node::Table {
             head: vec![],
             rows: vec![vec![Node::stack(main), Node::stack(pair)]],
-            widths: vec![1.4, 1.],
+            widths: vec![1.2, 1.],
         },
     ])
 }
@@ -373,20 +373,27 @@ fn paired(phones: &PhonesData) -> Vec<Node> {
             || "never connected".to_owned(),
             |seen| format!("last seen {}", when(seen)),
         );
-        Node::row([
-            Node::Rich {
-                text: format!("**{}**", phone.name),
-            },
-            Node::Spacer,
-            num(format!("paired {} · {seen}", when(&phone.paired_at))),
-            button(
-                "Revoke",
-                &Act::Revoke {
-                    id: phone.id.clone(),
+        // Its name and Revoke, and when under them, which may wrap.
+        Node::stack([
+            Node::row([
+                Node::Rich {
+                    text: format!("**{}**", phone.name),
                 },
-                Kind::Ghost,
-                ButtonSize::Small,
-            ),
+                Node::Spacer,
+                button(
+                    "Revoke",
+                    &Act::Revoke {
+                        id: phone.id.clone(),
+                    },
+                    Kind::Ghost,
+                    ButtonSize::Small,
+                ),
+            ]),
+            Node::Toned {
+                text: format!("Paired {} · {seen}", when(&phone.paired_at)),
+                tone: Tone::Neutral,
+                mono: false,
+            },
         ])
     });
     let mut children = vec![header(
@@ -409,25 +416,16 @@ fn paired(phones: &PhonesData) -> Vec<Node> {
     children
 }
 
-/// What a row of the code's table holds, before it.
-fn label(text: &str) -> Node {
-    Node::Toned {
-        text: text.into(),
-        tone: Tone::Neutral,
-        mono: false,
-    }
-}
-
-/// How wide the pairing QR code is, in pixels: it fits its half of the
-/// column beside the code.
+/// How wide the pairing QR code is, in pixels: it fits the column, over
+/// the code.
 const QR: f32 = 180.;
 
 /// How many groups of the certificate's fingerprint stand on a line.
 const CERTIFICATE_GROUPS: usize = 3;
 
 /// What pairs a phone: the way to show a code, or the code shown: the
-/// QR code beside the code in big print, then where it reaches the
-/// computer and the certificate, as ruled rows.
+/// QR code over the code in big print, then where it reaches the
+/// computer and the certificate, as properties.
 fn pair(phones: &PhonesData) -> Vec<Node> {
     let Some(code) = &phones.code else {
         let mut children = vec![header("Pair a phone", vec![], vec![])];
@@ -458,52 +456,39 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
                 ButtonSize::Medium,
             )],
         ),
-        // Side by side, ruled under: the code and what to do with it
-        // wrap in their half, beside the QR code.
-        Node::Table {
-            head: vec![],
-            rows: vec![vec![
-                Node::Qr {
-                    text: code.text.clone(),
-                    size: QR,
-                },
-                Node::stack([
-                    Node::Heading {
-                        text: "Code".into(),
-                    },
-                    Node::Figure {
-                        text: code.secret.clone(),
-                    },
-                    Node::text(
-                        "In heiko on your phone, tap Scan pairing code.",
-                    ),
-                ]),
-            ]],
-            widths: vec![1., 1.1],
-        },
-        Node::Table {
-            head: vec![],
+        // The QR code, then the code in big print and what to do with
+        // it, then where it reaches the computer and its certificate.
+        Node::row([Node::Qr {
+            text: code.text.clone(),
+            size: QR,
+        }]),
+        Node::stack([
+            Node::Heading {
+                text: "Code".into(),
+            },
+            Node::Figure {
+                text: code.secret.clone(),
+            },
+            Node::text("In heiko on your phone, tap Scan pairing code."),
+        ]),
+        Node::Rows {
             rows: vec![
-                vec![
-                    label("Address"),
-                    num(code.address.clone()),
-                ],
-                vec![
-                    label("Certificate"),
-                    num(code.certificate.clone()),
-                ],
-                // Typing the address instead: the phone shows the whole
-                // certificate, to compare with this.
-                vec![
-                    Node::Stack { children: vec![] },
-                    Node::stack(
-                        code.lines
-                            .chunks(CERTIFICATE_GROUPS)
-                            .map(|groups| num(groups.join(" "))),
-                    ),
-                ],
+                KeyValue {
+                    key: "Address".into(),
+                    value: code.address.clone(),
+                },
+                KeyValue {
+                    key: "Certificate".into(),
+                    value: code.certificate.clone(),
+                },
             ],
-            widths: vec![1., 2.7],
         },
+        // Typing the address instead: the phone shows the whole
+        // certificate, to compare with this.
+        Node::stack(
+            code.lines
+                .chunks(CERTIFICATE_GROUPS)
+                .map(|groups| num(groups.join(" "))),
+        ),
     ]
 }

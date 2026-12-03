@@ -426,8 +426,8 @@ impl Workspace {
                     .gap(sp(2.))
                     .h(control::LARGE)
                     .px(sp(3.5))
-                    .border_b_2()
-                    .border_color(t.rule)
+                    .border_b_1()
+                    .border_color(t.border_strong)
                     .child(self.model_search.clone())
                     .child(ui::mono(
                         format!("on your {}", models.access.label),
@@ -527,10 +527,12 @@ impl Workspace {
                         div().px(sp(4.)).pb(sp(5.)).pt(sp(2.)).child(
                             div()
                                 .id("picker-done")
-                                .child(ui::big_button(
+                                .flex()
+                                .flex_col()
+                                .child(ui::btn(
                                     format!("Use {}", choice.label()),
-                                    None,
-                                    ButtonKind::Primary,
+                                    ui::BtnKind::Primary,
+                                    ui::BtnSize::Touch,
                                     t,
                                 ))
                                 .on_click(cx.listener(|ws, _, _, cx| {
@@ -549,17 +551,21 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .child(panel.w(rems(28.75))),
-            // On a new run's screen, under the words that open it, in
-            // the screen's first column.
+            // On a new run's screen, under the composer, its right edge
+            // on the composer's, where the model's words end the
+            // sentence.
             PickerTarget::Next
                 if !self.compact() && self.route == Route::NewRun =>
             {
+                let rem = px(16. * self.zoom);
+                let screen = self.screen_width();
+                let column = crate::theme::size::THREAD
+                    .to_pixels(rem)
+                    .min(screen - sp(12.).to_pixels(rem));
                 div()
                     .absolute()
-                    .left(
-                        self.width - self.screen_width() + px(52. * self.zoom),
-                    )
-                    .top(rems(19.5))
+                    .right((screen - column) / 2. + sp(2.).to_pixels(rem))
+                    .top(rems(27.))
                     .child(panel.w(rems(26.875)))
             }
             // Above the composer, by its send button.

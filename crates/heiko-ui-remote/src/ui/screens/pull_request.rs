@@ -1,32 +1,20 @@
-//! A pull request from a finished run: the draft to check and send, then
-//! the opened pull request.
+//! A pull request from a finished run (ADR 0075's look): the draft to
+//! check and send, its commits and options in the properties at the
+//! side, then the opened pull request.
 
-use gpui::{AnyElement, Context, Div, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, rems};
 use heiko_agent::tool::RunId;
 
 use crate::{
-    assets::Icon,
     pull_request::{Checks, PrState, PullRequest},
     route::Route,
-    theme::{Design as _, Theme, Tone, Type, sp},
+    theme::{Design as _, Theme, Type, radius, size, sp, weight},
     ui::{
-        BlockSize,
+        self,
+        BtnKind,
+        BtnSize,
         State,
-        components::{
-            ButtonKind,
-            big_button,
-            checkbox,
-            link_action,
-            mark,
-            notice,
-            phone_bar,
-            phone_body,
-            primary_block,
-            section_header,
-            stamp,
-            title,
-        },
-        mono,
+        components::{checkbox, phone_bar, phone_body},
         prose,
         text,
     },
@@ -46,14 +34,12 @@ pub fn render(
             .flex_1()
             .flex()
             .justify_center()
+            .items_center()
+            .gap(sp(2.))
             .pt(sp(20.))
-            .child(notice(
-                Icon::Spinner,
-                "Writing the pull request from the run…",
-                t.accent,
-                Type::SMALL,
-                t,
-            ))
+            .text_color(t.text_soft)
+            .child(ui::status_icon(State::Working, t))
+            .child("Writing the pull request from the run")
             .into_any_element(),
         Some(pr) if pr.is_open() => opened(ws, run, pr, compact, t, cx),
         Some(pr) if compact => phone_draft(run, pr, t, cx),
@@ -79,13 +65,12 @@ pub fn render(
         .size_full()
         .flex()
         .flex_col()
-        .typeset(Type::BODY)
         .child(body)
         .into_any_element()
 }
 
-/// The screen's head: its title in the display face over the heavy
-/// rule, and at its right the run it comes from, which goes back to it.
+/// The screen's head: its title, and under it the run it comes from,
+/// which goes back to it, its turns and its tests.
 fn head(
     ws: &Workspace,
     run: &RunId,
@@ -95,117 +80,94 @@ fn head(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let back = run.clone();
-    let from =
-        ws.run(run).map(|view| {
-            let turns = match view.turn {
-                1 => "· 1 turn".to_owned(),
-                n => format!("· {n} turns"),
-            };
-            div()
-                .flex()
-                .items_baseline()
-                .flex_shrink_0()
-                .gap(sp(1.5))
-                .typeset(Type::SMALL)
-                .text_color(t.dim)
-                .child(
-                    div()
-                        .id("pr-run")
-                        .child(link_action(view.title.clone(), t))
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.navigate(Route::Run(back.clone()), cx)
-                        })),
-                )
-                .child(turns)
-                .children(tests.map(|tests| {
-                    div().flex().gap(sp(1.5)).child("·").child(
-                        div().text_color(t.green).child(tests.to_owned()),
-                    )
-                }))
-        });
+    let from = ws.run(run).map(|view| {
+        let turns = match view.turn {
+            1 => "1 turn".to_owned(),
+            n => format!("{n} turns"),
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(sp(2.))
+            .typeset(Type::SMALL)
+            .text_color(t.dim)
+            .child(
+                div()
+                    .id("pr-run")
+                    .cursor_pointer()
+                    .child(ui::name_tag(view.title.clone(), t))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.navigate(Route::Run(back.clone()), cx)
+                    })),
+            )
+            .child(ui::num(turns, t))
+            .children(tests.map(|tests| ui::num(tests.to_owned(), t)))
+    });
     div()
         .flex()
-        .items_baseline()
-        .gap(sp(3.))
-        .pb(sp(2.5))
-        .border_b_2()
-        .border_color(t.rule)
-        .child(
-            div()
-                .flex_1()
-                .min_w(rems(0.))
-                .typeset(Type::PAGE_TITLE.sized(26.))
-                .text_color(t.bright)
-                .child(heading),
-        )
+        .flex_col()
+        .gap(sp(2.5))
+        .child(ui::page_title(heading, false, t))
         .children(from)
 }
 
-/// A branch's name, in mono, underlined.
-fn branch(name: &str, color: gpui::Hsla, t: &Theme) -> Div {
-    mono(name.to_owned(), Type::LEAD, color)
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(t.slate)
+/// A branch, as the words of a sentence: the head into its base.
+fn branches(pr: &PullRequest, t: &Theme) -> Div {
+    ui::with_sentence(
+        [
+            ui::Phrase::Word(ui::name_tag(pr.head.clone(), t).into_any_element()),
+            ui::Phrase::Said("into".into()),
+            ui::Phrase::Word(ui::name_tag(pr.base.clone(), t).into_any_element()),
+        ],
+        t,
+    )
 }
 
-/// A field's name, in small muted print over it.
+/// A field's name, over it.
 fn field_label(name: &'static str, t: &Theme) -> Div {
-    text(name, Type::CAPTION, t.dim)
+    ui::sub_heading(name, t)
 }
 
-/// A commit between hairlines: its title and line counts.
-fn commit_row(
-    title: &str,
-    added: u32,
-    removed: u32,
-    style: Type,
-    t: &Theme,
-) -> Div {
+/// A commit over a line: its title and line counts.
+fn commit_row(title: &str, added: u32, removed: u32, t: &Theme) -> Div {
     div()
         .flex()
-        .items_baseline()
+        .items_center()
         .gap(sp(2.5))
-        .py(sp(2.75))
+        .min_h(size::PROP_ROW)
+        .py(sp(1.5))
         .border_b_1()
-        .border_color(t.hairline)
+        .border_color(t.border)
         .child(
             div()
                 .flex_1()
                 .min_w(rems(0.))
-                .typeset(style)
+                .text_color(t.text)
                 .child(title.to_owned()),
         )
-        .child(mono(format!("+{added}"), Type::SMALL, t.green).flex_shrink_0())
-        .child(
-            mono(format!("\u{2212}{removed}"), Type::SMALL, t.red)
-                .flex_shrink_0(),
-        )
+        .child(ui::change_counts(added as usize, removed as usize, t))
 }
 
-/// Whether the head merges into `base`: its mark and words.
+/// Whether the head merges into `base`: its icon and words.
 fn merge(pr: &PullRequest, t: &Theme) -> Div {
-    let (state, words, color) = if pr.mergeable {
-        (
-            State::Met,
-            format!("no conflicts with {}", pr.base),
-            t.green,
-        )
+    let (state, words) = if pr.mergeable {
+        (State::Met, format!("No conflicts with {}", pr.base))
     } else {
-        (State::Failing, format!("conflicts with {}", pr.base), t.red)
+        (State::Failing, format!("Conflicts with {}", pr.base))
     };
     div()
         .flex()
         .items_center()
         .flex_shrink_0()
         .gap(sp(2.))
-        .child(mark(state, t))
-        .child(text(words, Type::SMALL, color))
+        .child(ui::status_icon(state, t))
+        .child(text(words, Type::SMALL, t.text_soft))
 }
 
 fn create_label(pr: &PullRequest) -> &'static str {
     match pr.state {
-        PrState::Creating => "Creating…",
+        PrState::Creating => "Creating",
         _ => "Create pull request",
     }
 }
@@ -225,11 +187,8 @@ fn draft(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let left = div()
-        .flex_1()
-        .min_w(rems(0.))
-        .flex()
-        .flex_col()
+    let left = ui::page_column()
+        .gap(sp(6.))
         .child(head(
             ws,
             run,
@@ -241,40 +200,47 @@ fn draft(
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(sp(3.))
-                .mt(sp(5.))
-                .child(branch(&pr.head, t.text, t))
-                .child(mono("\u{2192}", Type::LEAD, t.dim))
-                .child(branch(&pr.base, t.green, t))
-                .child(div().flex_1())
+                .child(branches(pr, t))
                 .child(merge(pr, t)),
         )
-        .child(field_label("Title", t).mt(sp(6.5)))
         .child(
             div()
-                .pt(sp(1.5))
-                .pb(sp(2.5))
-                .border_b_1()
-                .border_color(t.slate)
-                .typeset(Type::HEADLINE.sized(24.))
-                .text_color(t.bright)
-                .child(ws.pr_title.clone()),
+                .flex()
+                .flex_col()
+                .gap(sp(2.))
+                .child(field_label("Title", t))
+                .child(
+                    ui::search_box(ws.pr_title.clone(), t)
+                        .w_full()
+                        .h(size::BUTTON_TOUCH)
+                        .typeset(Type::TITLE),
+                ),
         )
-        .child(field_label("Description, written from the run", t).mt(sp(6.5)))
         .child(
             div()
-                .id("pr-description")
-                .flex_1()
-                .min_h(rems(13.75))
-                .overflow_y_scroll()
-                .mt(sp(2.))
-                .py(sp(3.5))
-                .border_y_1()
-                .border_color(t.hairline)
-                .typeset(Type::CODE.leading(1.6))
-                .text_color(t.text_soft)
-                .child(pr.body.clone()),
+                .flex()
+                .flex_col()
+                .gap(sp(2.))
+                .child(field_label("Description, written from the run", t))
+                .child(
+                    div()
+                        .id("pr-description")
+                        .min_h(rems(13.75))
+                        .overflow_y_scroll()
+                        .px(sp(4.))
+                        .py(sp(3.5))
+                        .bg(t.card)
+                        .border_1()
+                        .border_color(t.border)
+                        .rounded(radius::CARD)
+                        .typeset(Type::CODE.leading(1.6))
+                        .text_color(t.text_soft)
+                        .child(pr.body.clone()),
+                ),
         );
 
     let options = [
@@ -296,75 +262,89 @@ fn draft(
             })
             .flex()
             .items_center()
-            .gap(sp(3.))
-            .py(sp(2.5))
-            .border_b_1()
-            .border_color(t.hairline)
+            .gap(sp(2.5))
+            .min_h(size::PROP_ROW)
             .cursor_pointer()
-            .child(checkbox(checked, true, t))
+            .text_color(t.text)
+            .child(checkbox(checked, false, t))
             .child(words)
             .on_click(cx.listener(move |ws, _, _, cx| {
                 ws.toggle_pr_option(&run, is_draft, cx)
             }))
-    });
+            .into_any_element()
+    })
+    .collect();
     let create = run.clone();
-    let right = div()
-        .w(rems(23.))
-        .flex_shrink_0()
+    let commits = pr
+        .commits
+        .iter()
+        .map(|commit| {
+            commit_row(&commit.title, commit.added, commit.removed, t)
+                .into_any_element()
+        })
+        .collect();
+    let send = div()
         .flex()
         .flex_col()
-        .child(
-            section_header(
-                "Commits",
-                Some(pr.commits.len().to_string().into()),
-                t,
-            )
-            .pt(sp(1.5)),
-        )
-        .children(pr.commits.iter().map(|commit| {
-            commit_row(
-                &commit.title,
-                commit.added,
-                commit.removed,
-                Type::BODY,
-                t,
-            )
-        }))
-        .child(section_header("Options", None, t).mt(sp(9.5)))
-        .children(options)
-        .child(section_header("Reviewers", None, t).mt(sp(9.5)))
+        .gap(sp(3.))
+        .children(failure(pr).map(|error| ui::error_line(error, t)))
         .child(
             div()
-                .py(sp(3.))
-                .border_b_1()
-                .border_color(t.hairline)
-                .typeset(Type::TITLE)
-                .child(ws.reviewers.clone()),
-        )
-        .child(div().flex_1().min_h(sp(6.)))
-        .children(failure(pr).map(|error| {
-            notice(Icon::Warning, error, t.red, Type::SMALL, t).mb(sp(4.))
-        }))
-        .child(
-            div().flex().justify_end().child(
-                div()
-                    .id("create-pr")
-                    .child(primary_block(create_label(pr), BlockSize::Large, t))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.create_pull_request(&create, cx)
-                    })),
-            ),
+                .id("create-pr")
+                .flex()
+                .flex_col()
+                .child(
+                    ui::btn(
+                        create_label(pr),
+                        BtnKind::Primary,
+                        BtnSize::Medium,
+                        t,
+                    )
+                    .justify_center(),
+                )
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.create_pull_request(&create, cx)
+                })),
         );
+    let right = ui::prop_panel(
+        vec![
+            ui::prop_group(
+                Some(SharedString::from(format!(
+                    "Commits \u{b7} {}",
+                    pr.commits.len()
+                ))),
+                commits,
+                t,
+            )
+            .into_any_element(),
+            ui::prop_group(Some("Options".into()), options, t)
+                .into_any_element(),
+            ui::prop_group(
+                Some("Reviewers".into()),
+                vec![
+                    ui::search_box(ws.reviewers.clone(), t)
+                        .w_full()
+                        .into_any_element(),
+                ],
+                t,
+            )
+            .into_any_element(),
+            send.into_any_element(),
+        ],
+        t,
+    );
     div()
         .flex_1()
         .min_h(rems(0.))
         .flex()
-        .gap(sp(13.))
-        // In from the sidebar as a chat's header is.
-        .pl(sp(13.))
-        .pr(sp(11.))
-        .py(sp(8.5))
-        .child(left)
+        .child(
+            div()
+                .id("pr-draft-page")
+                .flex_1()
+                .min_w(rems(0.))
+                .overflow_y_scroll()
+                .child(left),
+        )
         .child(right)
         .into_any_element()
 }
@@ -383,12 +363,8 @@ fn phone_draft(
                 .flex()
                 .flex_col()
                 .gap(sp(1.5))
-                .child(title(pr.title.clone(), Type::HEADING))
-                .child(mono(
-                    format!("{} \u{2192} {}", pr.head, pr.base),
-                    Type::CAPTION,
-                    t.muted,
-                )),
+                .child(ui::page_title(pr.title.clone(), true, t))
+                .child(branches(pr, t)),
         )
         .child(
             div()
@@ -397,27 +373,27 @@ fn phone_draft(
                 .items_center()
                 .gap(sp(2.))
                 .child(merge(pr, t))
-                .children(pr.tests.as_ref().filter(|_| pr.mergeable).map(
-                    |tests| text(format!("· {tests}"), Type::SMALL, t.green),
-                )),
+                .children(
+                    pr.tests
+                        .as_ref()
+                        .filter(|_| pr.mergeable)
+                        .map(|tests| ui::num(tests.clone(), t)),
+                ),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
-                .child(section_header(
-                    "Commits",
-                    Some(pr.commits.len().to_string().into()),
-                    t,
-                ))
+                .child(
+                    ui::cell_row(vec![
+                        field_label("Commits", t).into_any_element(),
+                        ui::badge(pr.commits.len().to_string(), false, t)
+                            .into_any_element(),
+                    ])
+                    .pb(sp(1.5)),
+                )
                 .children(pr.commits.iter().map(|commit| {
-                    commit_row(
-                        &commit.title,
-                        commit.added,
-                        commit.removed,
-                        Type::BODY,
-                        t,
-                    )
+                    commit_row(&commit.title, commit.added, commit.removed, t)
                 })),
         )
         .child(
@@ -428,9 +404,12 @@ fn phone_draft(
                 .child(field_label("Description", t))
                 .child(
                     div()
+                        .px(sp(3.5))
                         .py(sp(3.))
-                        .border_y_1()
-                        .border_color(t.hairline)
+                        .bg(t.card)
+                        .border_1()
+                        .border_color(t.border)
+                        .rounded(radius::CARD)
                         .typeset(Type::SMALL)
                         .leading(1.55)
                         .child(prose(&pr.short_body(), t.text_soft, t)),
@@ -442,8 +421,9 @@ fn phone_draft(
                 .flex()
                 .items_center()
                 .gap(sp(3.))
-                .min_h(rems(2.75))
+                .min_h(size::BUTTON_TOUCH)
                 .cursor_pointer()
+                .text_color(t.text)
                 .child(checkbox(pr.draft, true, t))
                 .child("Open as a draft")
                 .on_click(cx.listener(move |ws, _, _, cx| {
@@ -451,20 +431,21 @@ fn phone_draft(
                 })),
         )
         .child(div().flex_1())
-        .children(
-            failure(pr).map(|error| {
-                notice(Icon::Warning, error, t.red, Type::BODY, t)
-            }),
-        )
+        .children(failure(pr).map(|error| ui::error_line(error, t)))
         .child(
             div()
                 .id("phone-create-pr")
-                .child(big_button(
-                    create_label(pr),
-                    None,
-                    ButtonKind::Primary,
-                    t,
-                ))
+                .flex()
+                .flex_col()
+                .child(
+                    ui::btn(
+                        create_label(pr),
+                        BtnKind::Primary,
+                        BtnSize::Touch,
+                        t,
+                    )
+                    .justify_center(),
+                )
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     ws.create_pull_request(&create, cx)
                 })),
@@ -489,23 +470,15 @@ fn opened(
         return div().into_any_element();
     };
     let forge = ws.catalog.forge_name().to_owned();
-    let (state, checks_text, checks_color) = match checks {
-        Checks::Running => (
-            State::Working,
-            format!("checks are running on {forge}"),
-            t.green,
-        ),
-        Checks::Passed => {
-            (State::Met, format!("checks passed on {forge}"), t.green)
+    let (state, checks_text) = match checks {
+        Checks::Running => {
+            (State::Working, format!("Checks on {forge}"))
         }
-        Checks::Failed => {
-            (State::Failing, format!("checks failed on {forge}"), t.red)
+        Checks::Passed => (State::Met, format!("Checks on {forge}")),
+        Checks::Failed => (State::Failing, format!("Checks on {forge}")),
+        Checks::None => {
+            (State::Idle, "No checks run on this repository".to_owned())
         }
-        Checks::None => (
-            State::Idle,
-            "no checks run on this repository".to_owned(),
-            t.dim,
-        ),
     };
     let url = url.clone();
     let back = run.clone();
@@ -516,7 +489,7 @@ fn opened(
         .flex_col()
         .gap(sp(5.))
         .child(if compact {
-            title("Pull request opened", Type::HEADLINE)
+            ui::page_title("Pull request opened", true, t)
         } else {
             head(ws, run, "Pull request opened", pr.tests.as_deref(), t, cx)
         })
@@ -533,17 +506,12 @@ fn opened(
                         .child(
                             div()
                                 .min_w(rems(0.))
-                                .typeset(Type::HEADLINE.sized(if compact {
-                                    18.
-                                } else {
-                                    24.
-                                }))
-                                .text_color(t.bright)
+                                .typeset(Type::HEADING)
+                                .font_weight(weight::EMPHASIS)
+                                .text_color(t.text)
                                 .child(pr.title.clone()),
                         )
-                        .when(pr.draft, |row| {
-                            row.child(stamp("Draft", Tone::Quiet, t))
-                        }),
+                        .when(pr.draft, |row| row.child(ui::pill("Draft", t))),
                 )
                 .child(
                     div()
@@ -551,27 +519,22 @@ fn opened(
                         .flex_wrap()
                         .items_center()
                         .gap(sp(2.))
-                        .child(mono(
-                            format!("{}#{number}", pr.repo),
-                            Type::SMALL,
-                            t.text_soft,
-                        ))
-                        .child(branch(&pr.head, t.text, t).typeset(Type::CODE))
-                        .child(mono("\u{2192}", Type::SMALL, t.dim))
                         .child(
-                            branch(&pr.base, t.green, t).typeset(Type::CODE),
-                        ),
+                            ui::num(format!("{}#{number}", pr.repo), t)
+                                .text_color(t.text_soft),
+                        )
+                        .child(branches(pr, t)),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(sp(2.))
-                        .py(sp(2.75))
+                        .min_h(size::PROP_ROW)
                         .border_y_1()
-                        .border_color(t.hairline)
-                        .child(mark(state, t))
-                        .child(text(checks_text, Type::SMALL, checks_color)),
+                        .border_color(t.border)
+                        .child(ui::status_icon(state, t))
+                        .child(text(checks_text, Type::SMALL, t.text_soft)),
                 ),
         )
         .child(div().typeset(Type::SMALL).leading(1.55).child(prose(
@@ -588,7 +551,7 @@ fn opened(
                     pr.head
                 )
             },
-            t.muted,
+            t.dim,
             t,
         )))
         .child(
@@ -596,13 +559,14 @@ fn opened(
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(sp(4.5))
+                .gap(sp(2.))
                 .child(
                     div()
                         .id("view-pr")
-                        .child(primary_block(
+                        .child(ui::btn(
                             format!("View on {forge}"),
-                            BlockSize::Large,
+                            BtnKind::Primary,
+                            BtnSize::Medium,
                             t,
                         ))
                         .on_click(move |_, _, cx| cx.open_url(&url)),
@@ -610,7 +574,12 @@ fn opened(
                 .child(
                     div()
                         .id("back-to-run")
-                        .child(link_action("back to the run", t))
+                        .child(ui::btn(
+                            "Back to the run",
+                            BtnKind::Ghost,
+                            BtnSize::Medium,
+                            t,
+                        ))
                         .on_click(cx.listener(move |ws, _, _, cx| {
                             ws.navigate(Route::Run(back.clone()), cx)
                         })),
@@ -623,10 +592,10 @@ fn opened(
         .flex_1()
         .min_h(rems(0.))
         .flex()
+        .justify_center()
         .items_start()
-        .pl(sp(13.))
-        .pr(sp(11.))
-        .py(sp(8.5))
+        .px(sp(6.))
+        .pt(sp(8.))
         .child(content)
         .into_any_element()
 }

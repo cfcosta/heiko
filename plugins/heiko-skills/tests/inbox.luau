@@ -91,7 +91,7 @@ t.case("a folder that is no skill says why, with the way to it", function()
 				{
 					heiko.ui.mono("notes"),
 					heiko.ui.stack({ heiko.ui.text("SKILL.md does not start with frontmatter (---)"), heiko.ui.mono("/s/notes") }),
-					heiko.ui.button("open folder", "heiko.reveal", { path = "/s/notes" }, "plain", nil, "small"),
+					heiko.ui.button("Open folder", "heiko.reveal", { path = "/s/notes" }, "plain", nil, "small"),
 				},
 			}, { widths = { 2, 7, 1.5 } }),
 		},

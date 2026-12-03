@@ -16,6 +16,8 @@ local M = {}
 
 -- What the way into an import says.
 M.IMPORT = "Import from Claude Code or Codex…"
+-- What the project menu calls it: a menu is narrower than a page.
+M.IMPORT_MENU = "Import from other agents…"
 
 -- The same in the notes page's bar: one word.
 M.IMPORT_SHORT = "Import"
@@ -59,7 +61,7 @@ function M.menu(imports)
 	if not M.any_found(imports) then
 		return nil
 	end
-	return ui.row({ ui.icon("memory", "neutral"), start(M.IMPORT, "plain") })
+	return ui.button(M.IMPORT_MENU, "import", { request = {} }, "ghost", "note")
 end
 
 -- What the tools kept for the repository, in words.
@@ -328,7 +330,7 @@ local function head(imports)
 			ui.row({
 				ui.bars(math.floor(progress.fraction * 20 + 0.5)),
 				ui.mono(string.format("%s · %.0f%%", progress.line, progress.fraction * 100)),
-				ui.button("stop", "act", act("stop"), "plain"),
+				ui.button("Stop", "act", act("stop"), "plain"),
 			})
 		)
 	elseif M.any_found(imports) then

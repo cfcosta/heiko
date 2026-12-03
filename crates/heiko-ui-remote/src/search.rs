@@ -17,9 +17,8 @@ use heiko_agent::tool::RunId;
 use crate::{
     assets::{Icon, State},
     route::Route,
-    theme::{Design as _, IconSize, Theme, Type, sp, weight},
+    theme::{Design as _, IconSize, Theme, Type, size, sp},
     ui,
-    ui::Material as _,
     view::Origin,
     workspace::Workspace,
 };
@@ -288,53 +287,25 @@ impl Workspace {
                         let state = self
                             .run(run)
                             .map_or(State::Idle, |run| self.run_state(run));
-                        ui::mark(state, t).into_any_element()
+                        ui::status_icon(state, t).into_any_element()
                     }
-                    _ => ui::icon(
-                        hit.glyph,
-                        IconSize::COMPACT,
-                        if first { t.roles.on_primary } else { t.dim },
-                    )
-                    .into_any_element(),
+                    _ => ui::icon(hit.glyph, IconSize::BASE, t.dim)
+                        .into_any_element(),
                 };
+                // The first is the one Enter opens: on the card's fill.
                 div()
                     .id(SharedString::from(format!("hit-{n}")))
-                    .flex()
-                    .items_center()
-                    .gap(sp(4.))
-                    .h(rems(3.))
-                    .px(sp(3.5))
-                    .cursor_pointer()
-                    .typeset(Type::LEAD)
-                    .map(|row| {
-                        if first {
-                            row.printed(4., t).font_weight(weight::STRONG)
-                        } else {
-                            row.border_b_1()
-                                .border_color(t.hairline)
-                                .hover(|style| style.text_color(t.bright))
-                        }
-                    })
                     .child(
-                        div()
-                            .w(rems(0.875))
-                            .flex_shrink_0()
-                            .flex()
-                            .justify_center()
-                            .child(lead),
+                        ui::menu_row(
+                            Some(lead),
+                            hit.label,
+                            Some(ui::row_meta(hit.detail, t).into_any_element()),
+                            first,
+                            t,
+                        )
+                        .h(size::BUTTON_TOUCH)
+                        .typeset(Type::BODY),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rems(0.))
-                            .truncate()
-                            .child(hit.label),
-                    )
-                    .child(ui::mono(
-                        hit.detail,
-                        Type::CAPTION,
-                        if first { t.roles.on_primary } else { t.dim },
-                    ))
                     .on_click(cx.listener(move |ws, _, window, cx| {
                         ws.pick(pick.clone(), window, cx)
                     }))
@@ -353,60 +324,49 @@ impl Workspace {
             .bg(t.scrim)
             .occlude()
             .child(
-                div()
+                ui::switcher_menu(Vec::new(), t)
                     .id("search")
                     .w(rems(35.))
                     .max_w_full()
-                    .flex()
-                    .flex_col()
-                    .px(sp(5.5))
-                    .pt(sp(4.5))
-                    .pb(sp(5.5))
-                    .bg(t.bg)
-                    .border_1()
-                    .border_color(t.rule)
+                    .p(size::NONE)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(sp(4.5))
-                            .pb(sp(2.5))
-                            .border_b_2()
-                            .border_color(t.rule)
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .typeset(Type::PAGE_TITLE)
-                                    .text_color(t.bright)
-                                    .child("Search"),
-                            )
+                            .gap(sp(2.5))
+                            .h(size::TOP_BAR)
+                            .px(sp(3.5))
+                            .border_b_1()
+                            .border_color(t.border_strong)
+                            .child(ui::icon(Icon::Search, IconSize::BASE, t.dim))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(rems(0.))
-                                    .typeset(Type::HEADLINE)
-                                    .text_color(t.bright)
+                                    .typeset(Type::SUBTITLE)
+                                    .text_color(t.text)
                                     .child(self.search.clone()),
                             )
-                            .child(
-                                ui::mono(
-                                    "↑↓ move · ↵ open · esc",
-                                    Type::CAPTION,
-                                    t.dim,
-                                )
-                                .flex_shrink_0(),
-                            ),
+                            .child(div().flex().flex_shrink_0().gap(sp(1.)).children(
+                                ["↑↓", "↵", "esc"].map(|key| ui::kbd(key, t)),
+                            )),
                     )
-                    .child(div().h(sp(1.5)).flex_shrink_0())
-                    .children(rows)
-                    .when(empty, |list| {
-                        list.child(
-                            div()
-                                .py(sp(3.))
-                                .text_color(t.muted)
-                                .child("Nothing matches."),
-                        )
-                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p(sp(1.5))
+                            .children(rows)
+                            .when(empty, |list| {
+                                list.child(
+                                    div()
+                                        .px(sp(2.))
+                                        .py(sp(3.))
+                                        .text_color(t.dim)
+                                        .child("Nothing matches."),
+                                )
+                            }),
+                    )
                     .on_mouse_down_out(
                         cx.listener(|ws, _, _, cx| ws.close_search(cx)),
                     ),
