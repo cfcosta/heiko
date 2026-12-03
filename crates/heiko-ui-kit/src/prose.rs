@@ -111,8 +111,8 @@ fn draw_blocks(
 }
 
 /// Styled spans as one wrapping text: bold and italics in the body
-/// face, code on a chip in the monospace face, links in blue, underlined,
-/// opening in the browser.
+/// face, code in the monospace face in the code ink, links in blue,
+/// underlined, opening in the browser.
 fn styled_spans(
     id: &str,
     inline: &[crate::markdown::Span],
@@ -123,12 +123,9 @@ fn styled_spans(
     let mut runs = Vec::new();
     let mut links: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     for span in inline {
-        // Code chips get a thin space of padding on each side.
-        let body = if span.code {
-            format!("\u{2009}{}\u{2009}", span.text)
-        } else {
-            span.text.clone()
-        };
+        // Code has no chip (`.say code`): only its face and its ink, and
+        // no room around it, so a "." after it touches it.
+        let body = span.text.clone();
         let start = text.len();
         text.push_str(&body);
         let mut face = if span.code {

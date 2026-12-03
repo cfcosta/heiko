@@ -107,17 +107,17 @@
                     "example": "rm -rf target/debug/incremental",
                     "labels": [
                       {
-                        "at": 6,
+                        "at": 5,
                         "text": "0.30"
                       },
                       {
-                        "at": 12,
+                        "at": 11,
                         "text": "0.60"
                       }
                     ],
                     "marks": [
-                      6,
-                      12
+                      5,
+                      11
                     ],
                     "name": "R1",
                     "piece": "rule_row",
@@ -153,17 +153,17 @@
                     "example": "let secs: u64 = header.to_str().unwrap().parse().unwrap();",
                     "labels": [
                       {
-                        "at": 6,
+                        "at": 5,
                         "text": "0.30"
                       },
                       {
-                        "at": 16,
+                        "at": 15,
                         "text": "0.80"
                       }
                     ],
                     "marks": [
-                      6,
-                      16
+                      5,
+                      15
                     ],
                     "name": "R2",
                     "piece": "rule_row",
@@ -199,17 +199,17 @@
                     "example": null,
                     "labels": [
                       {
-                        "at": 8,
+                        "at": 7,
                         "text": "0.40"
                       },
                       {
-                        "at": 17,
+                        "at": 16,
                         "text": "0.85"
                       }
                     ],
                     "marks": [
-                      8,
-                      17
+                      7,
+                      16
                     ],
                     "name": "R3",
                     "piece": "rule_row",
@@ -245,17 +245,17 @@
                     "example": null,
                     "labels": [
                       {
-                        "at": 10,
+                        "at": 9,
                         "text": "0.50"
                       },
                       {
-                        "at": 18,
+                        "at": 17,
                         "text": "0.90"
                       }
                     ],
                     "marks": [
-                      10,
-                      18
+                      9,
+                      17
                     ],
                     "name": "R4",
                     "piece": "rule_row",
@@ -291,17 +291,17 @@
                     "example": null,
                     "labels": [
                       {
-                        "at": 7,
+                        "at": 6,
                         "text": "0.35"
                       },
                       {
-                        "at": 16,
+                        "at": 15,
                         "text": "0.80"
                       }
                     ],
                     "marks": [
-                      7,
-                      16
+                      6,
+                      15
                     ],
                     "name": "R5",
                     "piece": "rule_row",
@@ -337,17 +337,17 @@
                     "example": "Make the HTTP client honor retry-after on 429s",
                     "labels": [
                       {
-                        "at": 8,
+                        "at": 7,
                         "text": "0.40"
                       },
                       {
-                        "at": 15,
+                        "at": 14,
                         "text": "0.75"
                       }
                     ],
                     "marks": [
-                      8,
-                      15
+                      7,
+                      14
                     ],
                     "name": "R6",
                     "piece": "rule_row",
@@ -476,19 +476,19 @@
                       {
                         "labels": [
                           {
-                            "at": 6,
+                            "at": 5,
                             "text": "review"
                           },
                           {
-                            "at": 12,
+                            "at": 11,
                             "text": "block"
                           }
                         ],
                         "lit": 8,
                         "look": "hot",
                         "marks": [
-                          6,
-                          12
+                          5,
+                          11
                         ],
                         "piece": "bars",
                         "total": 20
@@ -756,18 +756,18 @@
           {
             "labels": [
               {
-                "at": 6,
+                "at": 5,
                 "text": "review"
               },
               {
-                "at": 16,
+                "at": 15,
                 "text": "block"
               }
             ],
             "lit": 0,
             "marks": [
-              6,
-              16
+              5,
+              15
             ],
             "piece": "bars",
             "total": 20
@@ -888,21 +888,11 @@
                   "text": "rm -rf target/debug/incremental"
                 },
                 {
-                  "labels": [
-                    {
-                      "at": 6,
-                      "text": "review"
-                    },
-                    {
-                      "at": 16,
-                      "text": "block"
-                    }
-                  ],
                   "lit": 16,
                   "look": "hot",
                   "marks": [
-                    6,
-                    16
+                    5,
+                    15
                   ],
                   "piece": "bars",
                   "total": 20
@@ -1078,18 +1068,18 @@
           {
             "labels": [
               {
-                "at": 6,
+                "at": 5,
                 "text": "review"
               },
               {
-                "at": 16,
+                "at": 15,
                 "text": "block"
               }
             ],
             "lit": 0,
             "marks": [
-              6,
-              16
+              5,
+              15
             ],
             "piece": "bars",
             "total": 20

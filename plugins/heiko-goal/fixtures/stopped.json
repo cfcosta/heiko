@@ -376,37 +376,19 @@
     },
     "notes": {
       "g0": {
-        "text": "the goal is not met yet · check 1 · turn 9 · p 0.12 · continuing 1 of 2"
+        "receipt": "p 0.12",
+        "text": "Not met yet at check 1"
       },
       "g1": {
-        "text": "the goal is not met yet · check 2 · turn 11 · p 0.11 · continuing 2 of 2"
+        "receipt": "p 0.11",
+        "text": "Not met yet at check 2"
       },
       "g2": {
-        "text": "the goal is not met yet · check 3 · turn 13 · p 0.11 · not continuing"
+        "receipt": "p 0.11",
+        "text": "Not met yet at check 3"
       },
       "g3": {
-        "actions": [
-          {
-            "action": "act",
-            "args": {
-              "what": "keep_going"
-            },
-            "kind": "plain",
-            "label": "raise the limit",
-            "piece": "button"
-          },
-          {
-            "action": "act",
-            "args": {
-              "what": "clear"
-            },
-            "kind": "plain",
-            "label": "clear",
-            "piece": "button"
-          }
-        ],
-        "text": "Goal stopped, not met",
-        "tone": "bad"
+        "text": "Stopped, 2 of 2 continuations used"
       }
     },
     "row": {

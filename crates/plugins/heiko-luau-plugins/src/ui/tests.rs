@@ -2019,7 +2019,9 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     let row = serde_json::to_value(pages::scopes("todo", &view)).unwrap();
     let text = row.to_string();
     assert!(text.contains(r#""label":"Acme""#), "{text}");
-    assert!(text.contains(r#""scope":"p-1""#), "{text}");
+    // A segment each, which shows that scope's settings when clicked.
+    assert!(text.contains(r#""value":"p-1""#), "{text}");
+    assert!(text.contains(r#""action":"scope-to""#), "{text}");
     assert!(!text.contains("p-own"), "its own project is no scope: {text}");
     assert!(!text.contains(crate::REPO), "{text}");
     let listed = serde_json::to_value(pages::chats(&view)).unwrap().to_string();

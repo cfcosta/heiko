@@ -62,12 +62,14 @@ pub fn item_row_of(
     t: &Theme,
 ) -> Div {
     let name = name.into();
+    // The board's two 13 px lines are 19.5 px each, gpui's 19: the gap
+    // takes the pixel the lines lose, so an item is 65 px as there.
     let row = div()
         .flex()
         .flex_col()
         .w_full()
         .min_w(size::NONE)
-        .gap(sp(0.5))
+        .gap(sp(if look.touch { 0.5 } else { 0.75 }))
         .border_b_1()
         .border_color(t.border)
         .cursor_pointer();

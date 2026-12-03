@@ -300,11 +300,12 @@
     },
     "notes": {
       "g0": {
-        "text": "the goal is not met yet · check 1 · turn 6 · p 0.20 · continuing 1 of 10"
+        "receipt": "p 0.20",
+        "text": "Not met yet at check 1"
       },
       "g1": {
-        "text": "Goal met",
-        "tone": "good"
+        "receipt": "p 0.96",
+        "text": "Met at check 2"
       }
     },
     "row": {

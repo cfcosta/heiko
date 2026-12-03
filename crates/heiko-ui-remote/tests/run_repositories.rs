@@ -427,3 +427,71 @@ fn answers_and_landings_are_asked_of_the_host(cx: &mut TestAppContext) {
         ]
     );
 }
+
+/// Pinned: an answered ask says the answer at its row's end, as its
+/// call's result has it, and says nothing while it waits.
+#[test]
+fn an_answered_ask_says_its_answer() {
+    use std::sync::Arc;
+
+    use heiko_ui_plugin::{CallData, CallResult};
+    use heiko_ui_remote::{
+        ui::transcript::repository_answer,
+        view::{ToolCard, ToolState},
+    };
+    let card = |result: Option<CallResult>| ToolCard {
+        call_id: "enter".into(),
+        tool: heiko_ui_plugin::ENTER_REPOSITORY.into(),
+        summary: String::new(),
+        state: ToolState::Running,
+        data: Arc::new(CallData {
+            result,
+            ..CallData::default()
+        }),
+        from_plugin: None,
+        dropped: None,
+        cut: None,
+        size: 0,
+        anchors: Vec::new(),
+    };
+    let answered = |allowed: bool| CallResult {
+        text: String::new(),
+        details: Some(serde_json::json!({ "allowed": allowed })),
+        error: false,
+    };
+    assert_eq!(repository_answer(&card(None)), None);
+    assert_eq!(
+        repository_answer(&card(Some(answered(true)))),
+        Some("allowed")
+    );
+    assert_eq!(
+        repository_answer(&card(Some(answered(false)))),
+        Some("refused")
+    );
+}
+
+/// Pinned: the run's panel named a sub-agent a fork; its group is
+/// called by what its children are.
+#[test]
+fn a_runs_children_are_called_by_what_they_are() {
+    use heiko_ui_remote::{
+        ui::inspector::children_heading,
+        view::{ChildKind, ChildRun, RunStatus},
+    };
+    let child = |kind| ChildRun {
+        id: id("c"),
+        title: "reviewer".into(),
+        kind,
+        status: RunStatus::Running,
+        call: None,
+    };
+    assert_eq!(
+        children_heading(&[child(ChildKind::SubAgent)]),
+        "Sub-agents"
+    );
+    assert_eq!(children_heading(&[child(ChildKind::Fork)]), "Forks");
+    assert_eq!(
+        children_heading(&[child(ChildKind::Fork), child(ChildKind::SubAgent)]),
+        "Forks and sub-agents"
+    );
+}

@@ -202,21 +202,26 @@ end
 -- How many bars a score's measure has.
 local TICKS = 20
 
--- The bar a threshold or a score falls on, from 0.
+-- The bar a threshold marks, from 0: the last one under it, so 0.30 of
+-- 20 bars is the sixth, as the constitution board draws it.
 local function tick(value)
-	return math.clamp(math.floor(value * TICKS + 0.5), 0, TICKS - 1)
+	return math.clamp(math.floor(value * TICKS + 0.5) - 1, 0, TICKS - 1)
 end
 
 -- Bars with the review and block thresholds marked on them, each named
--- under its bar, and `score` lit up to where it reached, when there is
--- one; `hot` when the score warns.
-local function marks(review, block, score, hot)
+-- under its bar unless `unnamed`, and `score` lit up to where it
+-- reached, when there is one; `hot` when the score warns.
+local function marks(review, block, score, hot, unnamed)
 	local at_review, at_block = tick(review), tick(block)
+	local labels = nil
+	if not unnamed then
+		labels = { { at = at_review, text = "review" }, { at = at_block, text = "block" } }
+	end
 	return ui.bars(score and math.floor(score * TICKS + 0.5) or 0, {
 		total = TICKS,
 		look = hot and "hot" or nil,
 		marks = { at_review, at_block },
-		labels = { { at = at_review, text = "review" }, { at = at_block, text = "block" } },
+		labels = labels,
 	})
 end
 
@@ -486,7 +491,9 @@ local function try_section(draft, trying, decide)
 			table.insert(rows, {
 				ui.mono(trial.tool or "answer"),
 				ui.mono((heiko.text.prefix(trial.shown, checks.SHOWN_CHARS))),
-				marks(draft.review, draft.block, trial.score, trial.score >= draft.review),
+				-- Too narrow in its column for the thresholds' names, which
+				-- the strictness bars over it already say.
+				marks(draft.review, draft.block, trial.score, trial.score >= draft.review, true),
 				ui.pill(checks.two(trial.score) .. " " .. would, true),
 			})
 		end

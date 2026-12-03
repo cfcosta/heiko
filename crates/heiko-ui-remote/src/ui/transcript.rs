@@ -212,21 +212,31 @@ pub fn head(
     compact: bool,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let head = super::screens::issue::run_head(ws, run, compact, t, cx)
-        .unwrap_or_else(|| {
-            title_block(
-                (!compact).then(|| super::run_name(run).into()),
-                run.title.clone(),
-                None,
-                compact,
-                t,
-            )
-        });
+    let issue = super::screens::issue::run_head(ws, run, compact, t, cx);
+    // The feed stands the column's gap under an issue's tabs (`.col`,
+    // 20 px), and that and the head's margin under a title alone.
+    let under = match (issue.is_some(), compact) {
+        (_, true) => 3.5,
+        (true, false) => 5.,
+        (false, false) => 5.25,
+    };
+    let head = issue.unwrap_or_else(|| {
+        // A tag that says the title again is left out: a main chat is
+        // named as its id.
+        let name = super::run_name(run);
+        title_block(
+            (!compact && name != run.title).then(|| name.into()),
+            run.title.clone(),
+            None,
+            compact,
+            t,
+        )
+    });
     super::thread_row(
         div()
             .w_full()
             .pt(sp(if compact { 4. } else { 7. }))
-            .pb(sp(3.5))
+            .pb(sp(under))
             .child(head),
         compact,
     )
@@ -406,34 +416,42 @@ fn end(
             vec![stopped, landing]
         }
     };
-    let cards: Vec<Div> = super::landing::repository_ask(ws, run, hang, compact, t, cx)
-        .into_iter()
-        .chain(super::queue::cards(ws, run, hang, t, cx))
-        .chain(ended.into_iter().flatten())
-        .chain(
-            Some(run)
-                .filter(|run| !run.status.is_live())
-                .and_then(|run| {
-                    super::ending::pull_request_card(ws, run, hang, t, cx)
-                }),
-        )
-        .chain(super::push::card(ws, run, hang, t, cx))
-        // What the run proposes for its issue, last: after what it
-        // says happened.
-        .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
-        .collect();
+    // A run's ask stands right under its row (`.ask`), the cards it
+    // ends on apart from the feed.
+    let ask = super::landing::repository_ask(ws, run, hang, compact, t, cx);
+    let asks = ask.is_some();
+    let cards: Vec<Div> =
+        ask.into_iter()
+            .chain(super::queue::cards(ws, run, hang, t, cx))
+            .chain(ended.into_iter().flatten())
+            .chain(Some(run).filter(|run| !run.status.is_live()).and_then(
+                |run| super::ending::pull_request_card(ws, run, hang, t, cx),
+            ))
+            .chain(super::push::card(ws, run, hang, t, cx))
+            // What the run proposes for its issue, last: after what it
+            // says happened.
+            .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
+            .collect();
+    // The cards stand as apart as the feed's parts (`.feed`'s 14 px
+    // gap), each over its own margin.
     let cards = (!cards.is_empty()).then(|| {
         let cards = div()
             .w_full()
             .flex()
             .flex_col()
+            .gap(sp(if compact { 0. } else { 3.5 }))
             .children(cards)
             .into_any_element();
         // An empty chat has no line for its cards to stand on.
         if run.items.is_empty() {
             div().w_full().child(cards)
         } else {
-            on_line(cards, sp(1.5), joined || waiting.is_some(), t)
+            let above = sp(match (compact, asks) {
+                (true, _) => 1.5,
+                (false, true) => 0.,
+                (false, false) => 3.,
+            });
+            on_line(cards, above, joined || waiting.is_some(), t)
         }
     });
     super::thread_row(
@@ -468,7 +486,7 @@ pub fn tail(
         .position(|item| matches!(item, Item::User(_)))
         .filter(|_| from_start);
     let after = first.map_or(0, |first| first + 1);
-    let from = count.saturating_sub(crate::inbox::TAIL).max(after);
+    let from = tail_from(&run.items, after);
     let mut drawn: Vec<AnyElement> = first
         .map(|first| item(ws, run, first, t, compact, cx))
         .into_iter()
@@ -479,7 +497,7 @@ pub fn tail(
             .id("earlier-steps")
             .cursor_pointer()
             .child(feed_row_of(
-                feed_icon(Icon::Chevron, t),
+                feed_icon(Icon::Down, t),
                 more_link("Earlier steps", t),
                 None,
                 t,
@@ -502,6 +520,42 @@ pub fn tail(
     }
     drawn.extend((from..=count).map(|at| item(ws, run, at, t, compact, cx)));
     drawn
+}
+
+/// What the person answered a run's ask to work in another repository,
+/// as its call's result says: `allowed` in its details, when it ended.
+pub fn repository_answer(card: &ToolCard) -> Option<&'static str> {
+    let details = card.data.result.as_ref()?.details.as_ref()?;
+    match details.get("allowed")?.as_bool()? {
+        true => Some("allowed"),
+        false => Some("refused"),
+    }
+}
+
+/// Where the tail of `items` starts: at the [`crate::inbox::TAIL`]th
+/// item from the end that draws something (a turn's end and a quiet
+/// stop draw nothing, and the last stop is the end card's), and never
+/// before `after`.
+pub fn tail_from(items: &[Item], after: usize) -> usize {
+    let last = items.len().saturating_sub(1);
+    let drawn = |at: usize, item: &Item| {
+        Kind::of(item) != Kind::Gap
+            && !(matches!(item, Item::Stop { .. }) && at == last)
+    };
+    let mut left = crate::inbox::TAIL;
+    let mut from = items.len();
+    while from > after && left > 0 {
+        from -= 1;
+        if drawn(from, &items[from]) {
+            left -= 1;
+        }
+    }
+    // What draws nothing before it goes in too: then a tail that starts
+    // past `after` has steps before it.
+    while from > after && !drawn(from - 1, &items[from - 1]) {
+        from -= 1;
+    }
+    from
 }
 
 /// What `item` draws, if anything.
@@ -1234,7 +1288,9 @@ fn tool(
         } else {
             super::status_icon_in(State::Asks, t.dim)
         };
-        return feed_row(mark, "ask", question, false, None, t)
+        // What the person answered, at its end, once the host says.
+        let answer = repository_answer(card).map(said);
+        return feed_row(mark, "ask", question, false, answer, t)
             .into_any_element();
     }
     let hang = hang(compact);

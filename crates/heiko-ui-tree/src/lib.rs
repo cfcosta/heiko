@@ -803,9 +803,11 @@ impl<'a> Draw<'a> {
                         .items_center()
                         .gap_x(sp(3.))
                         .gap_y(sp(1.5))
+                        // The title takes its own width, and what is
+                        // beside it goes under it when it has no room.
                         .child(
                             section_title(title.clone(), t)
-                                .flex_1()
+                                .flex_grow(1.)
                                 .min_w(size::NONE)
                                 // The first thing drawn has no room
                                 // over it.
@@ -897,7 +899,29 @@ impl<'a> Draw<'a> {
                     .take(MAX_CHILDREN)
                     .enumerate()
                     .map(|(n, row)| {
-                        self.children(row, depth, &format!("{path}.{n}"), cx)
+                        let cells = self.children(
+                            row,
+                            depth,
+                            &format!("{path}.{n}"),
+                            cx,
+                        );
+                        // What has a width of its own, a button or a pill,
+                        // keeps it in a cell that holds its content at the
+                        // cell's width.
+                        cells
+                            .into_iter()
+                            .zip(row)
+                            .map(|(cell, node)| match node {
+                                Node::Button { .. }
+                                | Node::Pill { .. }
+                                | Node::Badge { .. }
+                                | Node::Status { .. }
+                                | Node::Tool { .. } => {
+                                    div().flex().child(cell).into_any_element()
+                                }
+                                _ => cell,
+                            })
+                            .collect()
                     })
                     .collect();
                 // On a phone there is no room for columns: a row's cells
@@ -1020,9 +1044,11 @@ impl<'a> Draw<'a> {
             .min_w(size::NONE)
             .into_any_element(),
             Node::Stack { children }
-                if !children
-                    .windows(2)
-                    .any(|pair| ruled_row(&pair[0]) && ruled_row(&pair[1])) =>
+                if !children.windows(2).any(|pair| {
+                    ruled_row(&pair[1])
+                        && (ruled_row(&pair[0])
+                            || matches!(pair[0], Node::Num { .. }))
+                }) =>
             {
                 div()
                     .max_w_full()
@@ -1035,7 +1061,7 @@ impl<'a> Draw<'a> {
             // Rows that carry their own rule under them (`.note`,
             // `.crule`, `.srv`, `.set`) touch, as a list's rows do, and a
             // header keeps its own room; any other piece keeps the
-            // stack's.
+            // stack's, but a number over such rows half of it.
             Node::Stack { children } => div()
                 .max_w_full()
                 .flex()
@@ -1050,10 +1076,15 @@ impl<'a> Draw<'a> {
                                 && (matches!(children[n], Node::Header { .. })
                                     || ruled_row(&children[n - 1])
                                         && ruled_row(&children[n]));
+                            // A number over the rows it says where they
+                            // come from stands close (`.pgc .num`).
+                            let caption = n > 0
+                                && matches!(children[n - 1], Node::Num { .. })
+                                && ruled_row(&children[n]);
                             let room = (n > 0 && !touches).then(|| {
                                 div()
                                     .flex_shrink_0()
-                                    .h(sp(2.))
+                                    .h(sp(if caption { 1. } else { 2. }))
                                     .into_any_element()
                             });
                             room.into_iter().chain([drawn])

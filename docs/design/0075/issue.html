@@ -48,10 +48,10 @@
 <a href="#" class="row">Inbox<span class="badge hot">8</span></a>
 
 <h2 class="sec">Runs</h2>
-<a href="#" class="row on"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg>retry-after</a>
+<a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg>retry-after</a>
 <div class="tree">
+<a href="#" class="row on"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</a>
 <a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/></svg>rotation-jitter</a>
-<a href="#" class="row"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</a>
 <a href="#" class="row"><svg class="ic st-ask" role="img" aria-label="Asks you"><use href="#i-ask"/></svg>plugin-docs</a>
 <a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/></svg>mutants-triage</a>
 <a href="#" class="row"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"/></svg>lane-audit</a>
@@ -78,8 +78,9 @@
 <header class="bar">
 <span class="crumb">heiko-agent &nbsp;/&nbsp; Issues &nbsp;/&nbsp; <b>is-3f2a</b></span>
 <span class="grow">
-<button type="button" class="btn ghost">Fork</button>
-<button type="button" class="btn ghost">Cancel the run</button>
+<button type="button" class="btn ghost">Compare</button>
+<button type="button" class="btn ghost">Pull request</button>
+<button type="button" class="btn ghost">Land on retry-after</button>
 <button type="button" class="btn"><svg class="ic "><use href="#i-plus"/></svg>New run on this issue</button>
 </span>
 </header>
@@ -91,65 +92,19 @@
 <h1 class="title">Honor Retry-After on 429 and 503</h1>
 <p class="desc">Servers send Retry-After on 429 and 503, and the retry loop ignores it. The hint should win over our own backoff, capped at max_delay.</p>
 </div>
-<div class="runtabs" role="tablist"><button type="button" class="tabx on" role="tab" aria-selected="true"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg>retry-after</button><button type="button" class="tabx" role="tab" aria-selected="false"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</button></div>
+<div class="runtabs" role="tablist"><button type="button" class="tabx on" role="tab" aria-selected="true"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</button></div>
+<div class="cm"><span class="av" aria-hidden="true">C</span><p class="you">Try exponential backoff instead.</p></div>
 <div class="feed">
 <div class="evs">
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-note"/></svg></span><span class="w"><b>memory</b><span class="s">Recalled 3 notes</span></span><span class="r"></span></div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-spark"/></svg></span><span class="w"><b>reasoning</b><span class="s">Reasoned for 1 s</span></span><span class="r">11 words</span></div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-file"/></svg></span><span class="w"><b>memory_read</b><span class="s path">retry-policy-honors-server-hints</span></span><span class="r">7 lines</span></div>
+<div class="ev"><span class="i"><svg class="ic "><use href="#i-pencil"/></svg></span><span class="w"><b>edit</b><span class="s path">crates/heiko-ai/src/ws/io/driver.rs</span></span><span class="r"><span class="plus">+4</span><span class="minus">−1</span></span></div>
+<div class="ev"><span class="i"><svg class="ic st-stopped"><use href="#i-stopped"/></svg></span><span class="w"><b>exec_command</b><span class="s path">cargo nextest run -p heiko-ai ws::</span></span><span class="r"><span class="red">2 failed</span></span></div>
 </div>
-<p class="say in">The note says we already decided <code>retry-after</code> should win over our own backoff, capped at <code>max_delay</code>, and that the header can be seconds or an HTTP date. I'll find where the loop reads it.</p>
-<div class="evs">
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-folder"/></svg></span><span class="w"><b>ls</b><span class="s path">crates/heiko-ai/src</span></span><span class="r"></span></div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-search"/></svg></span><span class="w"><b>grep</b><span class="s path">"retry_after|RetryPolicy" crates/heiko-ai/src</span></span><span class="r">5 matches <svg class="ic "><use href="#i-up"/></svg></span></div>
-<div class="card">
-<div class="fh">crates/heiko-ai/src/retry.rs</div>
-<div class="hit"><span>5</span><span>pub struct <mark>RetryPolicy</mark> {</span></div>
-<div class="hit"><span>12</span><span>impl <mark>RetryPolicy</mark> {</span></div>
-<div class="fh">crates/heiko-ai/src/client.rs</div>
-<div class="hit"><span>88</span><span>    let hint = <mark>retry_after</mark>(&amp;response);</span></div>
-<div class="hit"><span>91</span><span>    policy: &amp;<mark>RetryPolicy</mark>,</span></div>
-<div class="hit"><span>104</span><span>    <mark>retry_after</mark>: hint,</span></div>
-</div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-file"/></svg></span><span class="w"><b>read</b><span class="s path">crates/heiko-ai/src/retry.rs</span></span><span class="r">29 lines</span></div>
-</div>
-<p class="say in"><code>RetryPolicy::delay</code> only knows the attempt number. I'll pass the parsed header in and take the smaller of it and <code>max_delay</code>.</p>
-<div class="evs">
-<div class="ev"><span class="i"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"/></svg></span><span class="w"><b>edit</b><span class="s path">crates/heiko-ai/src/retry.rs</span></span><span class="r"></span></div>
-<section class="card no" aria-label="Refused edit">
-<pre>+ let secs: u64 = header.to_str().unwrap().parse().unwrap();</pre>
-<div class="why">
-<div class="t">
-<a href="#" class="rule">Constitution, rule R2</a>
-<span class="x">Library code returns errors. No unwrap or expect outside tests.</span>
-</div>
-<div class="pv">
-<div class="pv-top"><span>p(violation)</span><b>0.95</b></div>
-<div class="bars" role="img" aria-label="0.95, past the review line and past the block line"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
-<div class="cols"><span style="grid-column: 7 / span 6">review</span><span style="grid-column: 17 / span 4">block</span></div>
-</div>
-</div>
-</section>
-</div>
-<p class="say in">Fair. A malformed header from a proxy shouldn't panic the client. If it doesn't parse, I'll fall back to the policy's own backoff.</p>
-<div class="evs">
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-pencil"/></svg></span><span class="w"><b>edit</b><span class="s path">crates/heiko-ai/src/retry.rs</span></span><span class="r"><span class="plus">+3</span><span class="minus">−1</span><svg class="ic "><use href="#i-up"/></svg></span></div>
-<div class="card">
-<div class="fh">fn server_hint</div>
-<div class="dl"><span></span><span> fn server_hint(headers: &amp;HeaderMap) -&gt; Option&lt;Duration&gt; {</span></div>
-<div class="dl add"><span>+</span><span>     let value = headers.get(RETRY_AFTER)?.to_str().ok()?;</span></div>
-<div class="dl add"><span>+</span><span>     value.parse::&lt;u64&gt;().ok().map(Duration::from_secs)</span></div>
-<div class="dl add"><span>+</span><span>         .or_else(|| parse_http_date(value))</span></div>
-<div class="dl del"><span>−</span><span>     todo!()</span></div>
-<div class="dl"><span></span><span> }</span></div>
-</div>
-<div class="ev"><span class="i"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg></span><span class="w"><b>exec_command</b><span class="s path">cargo nextest run -p heiko-ai retry::</span></span><span class="r"><button type="button" class="btn sm">Stop</button></span></div>
-</div>
+<p class="say in">Backs off exponentially after each failed reconnect. It also moves the rotation into the driver, and two continuation tests fail: a lane can resume on a socket that already rotated.</p>
 </div>
 
 <form class="composer" style="margin-top: auto">
-<label for="steer-pj" class="sr">Steer the run</label>
-<textarea id="steer-pj" name="steer" rows="1" placeholder="Steer the run"></textarea>
+<label for="steer-pj" class="sr">Reply to go on with this run</label>
+<textarea id="steer-pj" name="steer" rows="1" placeholder="Reply to go on with this run"></textarea>
 <div class="tools">
 <span class="with">with <button type="button" class="word">gpt-6.2-sol</button> <button type="button" class="word">auto</button></span>
 <span class="hints"><button type="button" class="ib" aria-label="Attach a file" title="Attach a file">@</button><button type="button" class="ib" aria-label="Run a command" title="Run a command">/</button></span>
@@ -167,21 +122,22 @@
 </dl>
 <div>
 <h2>Repositories</h2>
-<a href="#" class="prow"><svg class="ic "><use href="#i-branch"/></svg>heiko-agent<span class="num"><span class="plus">+3</span><span class="minus">−1</span></span></a>
+<a href="#" class="prow"><svg class="ic "><use href="#i-branch"/></svg>heiko-agent<span class="num"><span class="plus">+4</span><span class="minus">−1</span></span></a>
 <a href="#" class="prow"><svg class="ic "><use href="#i-branch"/></svg>heiko-plugins</a>
 </div>
 <div>
 <h2>This run</h2>
 <dl style="margin: 0">
-<div class="prop"><dt>Turn</dt><dd>3 of 20</dd></div>
+<div class="prop"><dt>Turn</dt><dd>9 of 20</dd></div>
 <div class="prop"><dt>Model</dt><dd><button type="button" class="pill">gpt-6.2-sol</button></dd></div>
 <div class="prop"><dt>Mode</dt><dd><button type="button" class="pill">auto</button></dd></div>
 </dl>
 <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
-<span style="color: var(--text); font-weight: 500">21k of 272k tokens</span>
-<div class="bars calm" role="img" aria-label="21 thousand of 272 thousand tokens used"><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<span style="color: var(--text); font-weight: 500">71k of 272k tokens</span>
+<div class="bars calm" role="img" aria-label="71 thousand of 272 thousand tokens used"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 </div>
 </div>
+<a href="#" class="pfoot">Details<svg class="ic " style="transform: rotate(-90deg)"><use href="#i-chev"/></svg></a>
 </aside>
 </div>
 </main>

@@ -15,13 +15,15 @@ use crate::{Act, Declaration};
 
 /// The page's own actions: write a plugin, allow a waiting version
 /// (`{ plugin }`), toggle enabled (`{ plugin, enabled }`), fork or revert a
-/// built-in (`{ plugin }`), open a chat (`{ run }`).
+/// built-in (`{ plugin }`), open a chat (`{ run }`), show an entry's
+/// settings for a scope (`{ entry, value }`, a project's id or empty).
 pub(super) const WRITE: &str = "write";
 pub(super) const ALLOW: &str = "allow";
 pub(super) const SET_ENABLED: &str = "set-enabled";
 pub(super) const FORK_BUILT_IN: &str = "fork-built-in";
 pub(super) const REVERT_BUILT_IN: &str = "revert-built-in";
 pub(super) const OPEN_RUN: &str = "open-run";
+pub(super) const SCOPE_TO: &str = "scope-to";
 
 /// Carries out `plugin`'s own `action` with `args`, on its state in
 /// `run`; outside a run there is no state to act on.
@@ -306,6 +308,19 @@ pub(super) fn page_action(handle: &Handle, action: &str, args: &Value) {
         OPEN_RUN => {
             if let Some(run) = args["run"].as_str() {
                 handle.open_run(&RunId(run.into()));
+            }
+        }
+        SCOPE_TO => {
+            if let Some(entry) = args["entry"].as_str() {
+                let link = super::pages::entry_link(entry);
+                let project =
+                    args["value"].as_str().filter(|id| !id.is_empty());
+                handle.navigate(match project {
+                    Some(project) => {
+                        link.param(heiko_ui_plugin::SCOPE, project)
+                    }
+                    None => link,
+                });
             }
         }
         _ => {}

@@ -122,7 +122,9 @@ pub const GOAL: &str = "All tests in heiko-ai pass and cargo clippy is clean";
 /// Finished runs for the run list: a run with a fork to compare, and
 /// older runs with only their outcome.
 pub fn history() -> Vec<RunView> {
-    let mut runs = vec![rotation_jitter(), backoff_fork()];
+    // Newest first, as the store keeps them: the fork started at 02:36,
+    // the rotation's at 02:10.
+    let mut runs = vec![backoff_fork(), rotation_jitter()];
     let stop = || StopReason::Stop;
     // (repo, title, started, stop, turns, tokens, cost); no stop is live.
     // Each repository's main chat, then its chats.
@@ -289,21 +291,58 @@ pub fn history() -> Vec<RunView> {
                 _ => "Continue work on this repository.",
             };
             view.push_user(prompt);
-            // Goals, as history has them.
-            match title {
-                "mutants-triage" => view.restate(
-                    heiko_luau_plugins::NAME,
-                    &luau(heiko_luau_plugins::names::GOAL, "triage"),
-                ),
-                "lane-audit" => view.restate(
-                    heiko_luau_plugins::NAME,
-                    &luau(heiko_luau_plugins::names::GOAL, "lanes"),
-                ),
-                _ => {}
+            // Goals, as history has them: their notes in the chat.
+            let goal = match title {
+                "mutants-triage" => Some("triage"),
+                "lane-audit" => Some("lanes"),
+                _ => None,
+            };
+            for body in goal
+                .map(|goal| luau(heiko_luau_plugins::names::GOAL, goal))
+                .into_iter()
+                .flatten()
+            {
+                view.apply(&RunEvent::PluginReport {
+                    run: view.id.clone(),
+                    plugin: heiko_luau_plugins::NAME.into(),
+                    body,
+                });
             }
             // It asks to work in the project's second repository (ADR
-            // 0075), and its call waits for the person.
+            // 0075), and its call waits for the person: after it read
+            // what heiko-agent has of the hooks.
             if id == "plugin-docs" {
+                let mut s = Script::for_run(view.id.clone());
+                s.turn();
+                s.tool(
+                    0,
+                    "d1",
+                    "ls",
+                    json!({ "path": "docs/reference" }),
+                    lines(9),
+                );
+                s.tool(
+                    0,
+                    "d2",
+                    "read",
+                    json!({ "path": "docs/reference/plugins.md" }),
+                    lines(212),
+                );
+                s.tool(
+                    0,
+                    "d3",
+                    "read",
+                    json!({ "path": "crates/heiko-plugins/src/hooks.rs" }),
+                    lines(140),
+                );
+                s.tool(
+                    0,
+                    "d4",
+                    "read",
+                    json!({ "path": "crates/heiko-plugins/src/manifest.rs" }),
+                    lines(88),
+                );
+                view = play(view, s);
                 view.status = RunStatus::Running;
                 view.apply(&RunEvent::ToolStart {
                     run: view.id.clone(),
@@ -596,7 +635,7 @@ fn backoff_fork() -> RunView {
             cost: 0.088,
         },
     );
-    play(
+    let mut view = play(
         RunView::new(id, "backoff, fork", "coder", MODEL)
             .in_repo("heiko-agent")
             .on_issue("is-3f2a")
@@ -606,7 +645,10 @@ fn backoff_fork() -> RunView {
                 turn: 2,
             }),
         s,
-    )
+    );
+    // The same model's window as the run it came from.
+    view.context.window = retry_after().context.window;
+    view
 }
 
 /// A fork the demo starts when asked: the run `from`, continued after
@@ -1512,7 +1554,24 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                     run: run.clone(),
                     entered,
                 };
-                workspace.update(cx, |ws, cx| ws.apply(answered, cx))
+                // Its call ends with the answer, as the host's does.
+                let mut output = ToolOutput::text(if *allow {
+                    "The person allowed it."
+                } else {
+                    "The person refused."
+                });
+                output.details = Some(json!({ "allowed": *allow }));
+                let ended = HostUpdate::Event(RunEvent::ToolEnd {
+                    run: run.clone(),
+                    call_id: "enter".into(),
+                    output: Arc::new(output),
+                    is_error: false,
+                    parent: None,
+                });
+                workspace.update(cx, |ws, cx| {
+                    ws.apply(answered, cx);
+                    ws.apply(ended, cx);
+                })
             }
             // Landing in one of a run's repositories: it lands.
             WorkspaceEvent::LandIn { run, repo, .. } => {

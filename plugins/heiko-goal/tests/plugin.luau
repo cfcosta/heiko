@@ -81,10 +81,9 @@ t.case("a goal stops when out of continuations or budget", function()
 	t.equal(r.state.goal.status, "stopped")
 	t.equal(r.state.goal.exhausted, "continuations")
 	t.equal(r.state.notes.g2.text, "stopped the goal: out of continuations, and it is not met")
-	-- The note it stopped at draws the goal's mark, and the way on.
-	local stopped = json.encode(r:view().notes.g2)
-	t.equal(string.find(stopped, "Goal stopped, not met", 1, true) ~= nil, true, stopped)
-	t.equal(string.find(stopped, "raise the limit", 1, true) ~= nil, true, stopped)
+	-- The note it stopped at says why; the way on is the run's end card.
+	t.equal(r:view().notes.g2, { text = "Stopped, 1 of 1 continuations used" })
+	t.equal(r:view().notes.g1, { text = "Not met yet at check 2", receipt = "p 0.10" })
 
 	-- Out of budget: each turn uses 250k tokens of 300k.
 	local b = run({ decide = decide({ 0.1 }) })

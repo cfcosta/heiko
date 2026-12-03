@@ -286,6 +286,9 @@ pub fn red_lines(bytes: &[u8]) -> Vec<String> {
                 }
             }
             '\n' => end(&mut line, &mut led_red),
+            // A line a terminal ends with "\r\n" ends there; a lone
+            // "\r" goes back to its start, to be written over.
+            '\r' if chars.peek() == Some(&'\n') => {}
             '\r' => {
                 line.clear();
                 led_red = None;
@@ -427,5 +430,46 @@ mod tests {
             red_lines(bytes.as_bytes()),
             ["FAIL [ 0.031s] a::b", "error: x"]
         );
+    }
+
+    /// Pinned: a terminal ends its lines with "\r\n", and the "\r" took
+    /// the red line back to its start before it ended, so no line of a
+    /// real run was ever red.
+    #[test]
+    fn red_lines_end_at_a_terminals_line_ends() {
+        let bytes = "\x1b[1;31m        FAIL\x1b[0m [ 0.031s] a::b\r\n\
+                     \x20 lane 3 resumed\r\n";
+        assert_eq!(red_lines(bytes.as_bytes()), ["FAIL [ 0.031s] a::b"]);
+    }
+
+    /// For any output, its lines ended with "\r\n" are as red as ended
+    /// with "\n".
+    #[hegel::test(test_cases = 300)]
+    fn red_lines_read_any_line_end_alike(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let n = tc.draw(gs::integers::<usize>().max_value(8));
+        let lines: Vec<String> = (0..n)
+            .map(|_| {
+                let lead = tc.draw(gs::sampled_from(vec![
+                    "",
+                    "\x1b[1;31m",
+                    "\x1b[31m",
+                    "\x1b[1;35m",
+                    "\x1b[0m",
+                ]));
+                let word = tc.draw(gs::sampled_from(vec![
+                    "  FAIL",
+                    "ok",
+                    "error",
+                    "  Summary",
+                    "",
+                ]));
+                format!("{lead}{word}\x1b[0m tail")
+            })
+            .collect();
+        let lf: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        let crlf: String =
+            lines.iter().map(|line| format!("{line}\r\n")).collect();
+        assert_eq!(red_lines(crlf.as_bytes()), red_lines(lf.as_bytes()));
     }
 }

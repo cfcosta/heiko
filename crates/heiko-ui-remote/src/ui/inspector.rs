@@ -676,7 +676,22 @@ fn forks(
                 .into_any_element()
         })
         .collect();
-    Some(prop_group(Some("Forks".into()), rows, t).into_any_element())
+    let heading = children_heading(&run.children);
+    Some(prop_group(Some(heading.into()), rows, t).into_any_element())
+}
+
+/// What the group of a run's children is called: by what they are, a
+/// sub-agent not being a fork.
+pub fn children_heading(children: &[crate::view::ChildRun]) -> &'static str {
+    let forks = children
+        .iter()
+        .filter(|child| child.kind == ChildKind::Fork)
+        .count();
+    match (forks, children.len() - forks) {
+        (_, 0) => "Forks",
+        (0, _) => "Sub-agents",
+        _ => "Forks and sub-agents",
+    }
 }
 
 /// Each plugin's state in the run, a row each. A row opens the plugin's

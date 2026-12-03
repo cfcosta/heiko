@@ -172,9 +172,10 @@ pub(super) fn over_step(
 }
 
 /// A plugin's note in the chat, as what its row says (ADR 0073, ADR
-/// 0074): `{ text, tone, body, actions }` is its words in its tone, then
-/// its actions; with a body, a line that opens on the body and then the
-/// actions, so the words keep the line. None for a note that is a tree
+/// 0074): `{ text, tone, body, actions, receipt }` is its words in its
+/// tone, then its actions, and its receipt at the line's end; with a
+/// body, a line that opens on the body and then the actions, so the
+/// words keep the line. None for a note that is a tree
 /// of its own.
 pub(super) fn note_line(key: &str, note: &Value) -> Option<Value> {
     if note.get("piece").is_some() {
@@ -218,6 +219,13 @@ pub(super) fn note_line(key: &str, note: &Value) -> Option<Value> {
         None => {
             let mut line = vec![words];
             line.extend(actions);
+            // A receipt at the line's end, as a call's count is.
+            if let Some(receipt) = given("receipt").and_then(Value::as_str) {
+                line.push(serde_json::json!({ "piece": "spacer" }));
+                line.push(
+                    serde_json::json!({ "piece": "num", "text": receipt }),
+                );
+            }
             serde_json::json!({ "piece": "row", "children": line })
         }
     })

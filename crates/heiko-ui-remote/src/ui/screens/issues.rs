@@ -591,12 +591,17 @@ fn list(
             let row = if narrow {
                 narrow_row(ws, book, issue, t, cx)
             } else {
+                // A cell holds its content at its width: a button and
+                // a pill keep their own in a row.
+                let kept = |cell: AnyElement| {
+                    div().flex().child(cell).into_any_element()
+                };
                 ui::table_row(
                     vec![
                         ui::num(issue.id.clone(), t).into_any_element(),
                         issue.shown_title().to_owned().into_any_element(),
-                        row_runs(ws, book, issue, t, cx),
-                        priority(issue, t),
+                        kept(row_runs(ws, book, issue, t, cx)),
+                        kept(priority(issue, t)),
                         maker(ws, issue, t).into_any_element(),
                     ],
                     &[],

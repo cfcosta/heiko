@@ -304,9 +304,10 @@ fn the_constitution_blocks_a_call_that_breaks_a_rule() {
     let drawn = page(&host);
     assert!(
         drawn.contains("No unwrap, ever.")
-            // The bars mark block one up, 0.85 of their twenty.
+            // The bars mark block one up, 0.85 of their twenty: the
+            // last bar under each threshold.
             && drawn.contains(
-                r#""marks":[6,17],"labels":[{"at":6,"text":"0.30"},{"at":17,"text":"0.85"}]"#
+                r#""marks":[5,16],"labels":[{"at":5,"text":"0.30"},{"at":16,"text":"0.85"}]"#
             ),
         "{drawn}"
     );

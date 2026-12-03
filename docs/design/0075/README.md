@@ -9,10 +9,12 @@ reference for sizes, colors and spacing until `heiko-ui-kit` holds them.
 `scripts/design-compare.sh <board> <screen>` draws a board and the
 demo's screen side by side.
 
-Some of what the boards show is sample data, not the demo's: the second
-repository `heiko-plugins` and its change counts, the issue ids and
-titles of the five runs, which issues the agent made, and the count on
-the `docbert` project.
+The boards draw the demo's scenario: `retry-after` is heiko-agent's
+main chat, with no issue (`tool-states`); `is-3f2a` is worked on by
+its fork `backoff, fork` (`issue`); the chats under the main chat are
+newest first. Where the app draws a state the boards were drawn
+without (the main chat's panel, the Details row under an issue's
+panel), the board follows the app.
 
 | Board | What it shows |
 |---|---|

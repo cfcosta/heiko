@@ -230,3 +230,90 @@ fn a_stretch_with_nothing_to_hide_has_no_row() {
         (0..6).map(Shown::Item).collect::<Vec<_>>()
     );
 }
+
+/// What an inbox item's tail counts as drawn: everything but a turn's
+/// end, a quiet stop, and the stop the run ends on (its end card says
+/// it).
+fn tail_draws(items: &[Item], at: usize) -> bool {
+    use heiko_agent::event::StopReason;
+    match &items[at] {
+        Item::TurnEnd { .. } => false,
+        Item::Stop {
+            stop: StopReason::Stop,
+            ..
+        } => false,
+        Item::Stop { .. } => at + 1 != items.len(),
+        _ => true,
+    }
+}
+
+fn stop(stop: heiko_agent::event::StopReason) -> Item {
+    Item::Stop {
+        stop,
+        turns: 1,
+        tokens: 0,
+        cost: 0.,
+        plugin_cost: 0.,
+    }
+}
+
+/// An inbox item's tail (ADR 0075): for any run, it starts at or after
+/// the run's first message, holds at most `TAIL` items that draw and
+/// as many as there are, and the steps it leaves out ("Earlier steps")
+/// are only ever ones that draw.
+#[hegel::test(test_cases = 500)]
+fn a_tail_holds_the_last_steps_that_draw(tc: hegel::TestCase) {
+    use heiko_agent::event::StopReason;
+    use heiko_ui_remote::{inbox::TAIL, ui::transcript::tail_from};
+    let len = tc.draw(gs::integers::<usize>().max_value(30));
+    let mut items: Vec<Item> = (0..len)
+        .map(|n| match tc.draw(gs::integers::<u8>().max_value(9)) {
+            0 => stop(StopReason::Stop),
+            1 => stop(StopReason::Cancelled),
+            _ => tc.draw(any_item(n).print_as_debug()),
+        })
+        .collect();
+    if tc.draw(gs::booleans()) {
+        items.push(stop(StopReason::Cancelled));
+    }
+    let after = tc.draw(gs::integers::<usize>().max_value(items.len()));
+    let from = tail_from(&items, after);
+    assert!(after <= from && from <= items.len(), "{after} {from}");
+    let drawn = |range: std::ops::Range<usize>| {
+        range.filter(|at| tail_draws(&items, *at)).count()
+    };
+    let shown = drawn(from..items.len());
+    assert_eq!(shown, drawn(after..items.len()).min(TAIL));
+    // What it leaves out ends with a step that draws, or is nothing.
+    if from > after {
+        assert!(tail_draws(&items, from - 1), "{from}");
+    }
+}
+
+/// Pinned: a goal's notes over a stop the end card says. The run's
+/// turn ends and its last stop draw nothing, so the tail is its last
+/// four notes, and the step before them is left out.
+#[test]
+fn a_tail_skips_what_draws_nothing() {
+    use heiko_agent::event::StopReason;
+    use heiko_ui_remote::ui::transcript::tail_from;
+    let note = |key: &str| Item::Anchor {
+        plugin: "goal".into(),
+        key: key.into(),
+        by: None,
+    };
+    let items = vec![
+        Item::User("Audit the lanes.".into()),
+        done(1),
+        note("g0"),
+        Item::TurnEnd { turn: 1 },
+        note("g1"),
+        note("g2"),
+        Item::TurnEnd { turn: 2 },
+        note("g3"),
+        stop(StopReason::Cancelled),
+    ];
+    assert_eq!(tail_from(&items, 1), 2);
+    // Only the message before it: nothing to leave out.
+    assert_eq!(tail_from(&items[..4], 1), 1);
+}

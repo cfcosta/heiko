@@ -26,7 +26,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("inbox", |ws, _, cx| ws.open_inbox(false, cx)),
     ("inbox-ask", |ws, _, cx| inbox_on(ws, "ask:plugin-docs", cx)),
     ("inbox-stopped", |ws, _, cx| inbox_on(ws, "stopped:lane-audit", cx)),
-    ("inbox-land", |ws, _, cx| inbox_on(ws, "land:rotation-jitter", cx)),
+    ("inbox-land", |ws, _, cx| {
+        inbox_on(ws, "land:rotation-jitter", cx);
+        // Its edit open, as the board has it.
+        ws.toggle_card(&RunId(Arc::from("rotation-jitter")), "j3", cx);
+    }),
     ("inbox-move", |ws, _, cx| {
         issue_day(ws);
         ws.open_inbox(false, cx);

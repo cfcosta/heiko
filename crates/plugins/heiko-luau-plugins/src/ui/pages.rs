@@ -6,9 +6,8 @@ use heiko_ui_plugin::{
     ENTRY,
     Link,
     RunInfo,
-    SCOPE,
     ViewCx,
-    tree::{ButtonSize, Kind, Node, State, Tone, draft_key},
+    tree::{ButtonSize, Kind, Node, Segment, State, Tone, draft_key},
 };
 use serde_json::{Value, json};
 
@@ -687,37 +686,36 @@ fn blank(node: &Node) -> bool {
 }
 
 /// "Applies to", then everywhere and each of the person's projects by
-/// name, the one shown outlined: the scope `entry`'s settings show, a
-/// project's id (ADR 0029). The plugins repository's own project is
-/// not one of them.
+/// name as segments, the one shown raised: the scope `entry`'s settings
+/// show, a project's id (ADR 0029). The plugins repository's own project
+/// is not one of them.
 pub(super) fn scopes(entry: &str, view: &ViewCx<'_, LuauPluginsUi>) -> Node {
     let scope = view.scope().map(str::to_owned);
     let own = view.data.own_project.as_deref();
-    let options = std::iter::once(None).chain(
+    // Everywhere is the empty scope: a choice picked is never null.
+    let choices = std::iter::once(Segment {
+        label: "Everywhere".into(),
+        value: Value::String(String::new()),
+    })
+    .chain(
         view.projects()
             .map(|(id, _)| id)
             .filter(|id| Some(*id) != own)
-            .map(|id| Some(id.to_owned())),
-    );
-    let mut row = vec![Node::text("Applies to"), Node::Spacer];
-    row.extend(options.map(|option| {
-        let label = match &option {
-            Some(id) => project_name(view.data, id),
-            None => "Everywhere".into(),
-        };
-        if option == scope {
-            return Node::Pill {
-                text: label,
-                mono: false,
-            };
-        }
-        let to = match &option {
-            Some(project) => entry_link(entry).param(SCOPE, project.clone()),
-            None => entry_link(entry),
-        };
-        Node::Link { label, to }
-    }));
-    Node::Row { children: row }
+            .map(|id| Segment {
+                label: project_name(view.data, id),
+                value: Value::String(id.to_owned()),
+            }),
+    )
+    .collect();
+    Node::Setting {
+        label: "Applies to".into(),
+        children: vec![Node::Segments {
+            choices,
+            picked: Value::String(scope.unwrap_or_default()),
+            action: super::actions::SCOPE_TO.into(),
+            args: json!({ "entry": entry }),
+        }],
+    }
 }
 
 /// What the switcher calls the project with the id `id`; the id itself

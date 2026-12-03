@@ -354,14 +354,16 @@
     },
     "notes": {
       "g0": {
-        "text": "the goal is not met yet · check 1 · turn 8 · p 0.03 · continuing 1 of 10"
+        "receipt": "p 0.03",
+        "text": "Not met yet at check 1"
       },
       "g1": {
-        "text": "the goal is not met yet · check 2 · turn 10 · p 0.08 · continuing 2 of 10"
+        "receipt": "p 0.08",
+        "text": "Not met yet at check 2"
       },
       "g2": {
-        "text": "Goal met",
-        "tone": "good"
+        "receipt": "p 0.96",
+        "text": "Met at check 3"
       }
     },
     "row": {

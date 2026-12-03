@@ -64,18 +64,23 @@ local function said(entry)
 	return entry.text .. " · " .. entry.detail
 end
 
--- One of heiko-goal's notes, as a line of words (ADR 0073): the goal met
--- or stopped, a check not met or not made. `stopped` is whether the goal
--- still stands stopped by this note, so it can go on from here.
-local function note_of(entry, stopped)
+-- One of heiko-goal's notes, as a line of words (ADR 0073), as the
+-- inbox board draws them: a check not met or the goal met, at which
+-- check, its probability at the right; the goal stopped, and why; a
+-- check not made. The way on from a stopped goal is the run's end card.
+local function note_of(entry, g)
+	local n = #(entry.checks or {})
+	local check = g and g.checks and g.checks[n]
+	local p = check and ("p " .. string.format("%.2f", check.p)) or nil
 	if entry.kind == "met" then
-		return { text = "Goal met", tone = "good" }
+		return { text = "Met at check " .. n, receipt = p }
+	elseif entry.kind == "not_met" then
+		return { text = "Not met yet at check " .. n, receipt = p }
 	elseif entry.kind == "stopped" then
-		local actions = nil
-		if stopped then
-			actions = { button("raise the limit", "plain", "keep_going"), button("clear", "plain", "clear") }
-		end
-		return { text = "Goal stopped, not met", tone = "bad", actions = actions }
+		local why = g and g.exhausted == "budget" and "Stopped, over its budget"
+			or g and ("Stopped, " .. g.continuations .. " of " .. g.max_continuations .. " continuations used")
+			or "Stopped, not met"
+		return { text = why }
 	elseif entry.kind == "failed" then
 		return { text = said(entry), tone = "bad" }
 	end
@@ -491,14 +496,8 @@ return heiko.plugin({
 	-- Of a frozen copy: what `goal.state` would fill in reads as empty.
 	view = function(state)
 		local notes = {}
-		-- The newest note is where a stopped goal goes on from.
-		local newest = -1
-		for key in pairs(state.notes or {}) do
-			newest = math.max(newest, tonumber(string.sub(key, 2)) or -1)
-		end
-		local stopped = state.goal ~= nil and state.goal.status == "stopped"
 		for key, entry in pairs(state.notes or {}) do
-			notes[key] = note_of(entry, stopped and key == "g" .. newest)
+			notes[key] = note_of(entry, state.goal)
 		end
 		local messages = {}
 		for text, said in pairs(state.said or {}) do

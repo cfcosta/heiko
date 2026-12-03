@@ -376,11 +376,32 @@ impl UiPlugin for LuauPluginsUi {
         Manifest::new()
             .page(
                 Page::new(PAGE, page)
+                    // A package's page is called as its sidebar row is,
+                    // "Constitution", not by the package's name.
                     .title(|view| {
-                        view.entry().map_or_else(
-                            || "Your plugins".to_owned(),
-                            str::to_owned,
-                        )
+                        let Some(name) = view.entry() else {
+                            return "Your plugins".to_owned();
+                        };
+                        let declared = view
+                            .data
+                            .plugins
+                            .iter()
+                            .find(|entry| entry.name == name)
+                            .and_then(|entry| entry.declaration.as_ref());
+                        // Its settings, with no page named, keep its name.
+                        let of_project =
+                            view.params.contains_key(PROJECT_PARAM);
+                        let label = declared
+                            .filter(|_| view.params.contains_key(PAGE_PARAM))
+                            .and_then(|declared| {
+                                let label = if of_project {
+                                    &declared.project_nav.as_ref()?.label
+                                } else {
+                                    &declared.nav.as_ref()?.label
+                                };
+                                Some(label.clone())
+                            });
+                        label.unwrap_or_else(|| name.to_owned())
                     })
                     .framed(),
             )

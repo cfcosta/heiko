@@ -45,9 +45,9 @@ pub const STATE: &str = "heiko-inbox";
 /// How many answers Done keeps for a project: the newest.
 pub const DONE_KEPT: usize = 50;
 
-/// How many of a run's last items its item shows beside the list, under
-/// the run's first message.
-pub const TAIL: usize = 6;
+/// How many of a run's last items that draw something its item shows
+/// beside the list, under the run's first message.
+pub const TAIL: usize = 4;
 
 /// What a run's one item is, in the order that decides it: a run with
 /// several things to wait for shows the first.
