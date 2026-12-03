@@ -67,7 +67,7 @@ function inbox.detail(group, constitution)
 	local held = {}
 	for _, id in ipairs(group.rules) do
 		local rule = constitution and rules.find(constitution, id)
-		table.insert(held, ui.change(rule and rule.text or "This rule was removed.", { id = id }))
+		table.insert(held, ui.change(rule and rule.text or "This rule was removed.", { id = id, named = true }))
 	end
 	return ui.stack({ ui.card(held), ui.say(group.shown) })
 end

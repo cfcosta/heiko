@@ -161,6 +161,7 @@ pub(crate) fn change_row(
         id: Some(change.short_id().to_owned()),
         title: first_line(change),
         mono: false,
+        named: false,
         trailing,
         to: None,
         action: pick.is_some().then(|| SET.to_owned()),

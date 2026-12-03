@@ -49,7 +49,7 @@
         "held": [],
         "questions": 3
       },
-      "title": "Make the HTTP client honor retry-after on 429s and 503s"
+      "title": "Make the HTTP client honor retry-after on 429s"
     },
     "view": {
       "calls": {
@@ -243,7 +243,7 @@
         "held": [],
         "questions": 6
       },
-      "title": "Make the HTTP client honor retry-after on 429s and 503s"
+      "title": "Make the HTTP client honor retry-after on 429s"
     },
     "view": {
       "calls": {
@@ -464,7 +464,7 @@
         "held": [],
         "questions": 7
       },
-      "title": "Make the HTTP client honor retry-after on 429s and 503s"
+      "title": "Make the HTTP client honor retry-after on 429s"
     },
     "view": {
       "calls": {
@@ -727,7 +727,7 @@
         "max_holds": 3,
         "questions": 8
       },
-      "title": "Make the HTTP client honor retry-after on 429s and 503s"
+      "title": "Make the HTTP client honor retry-after on 429s"
     },
     "view": {
       "calls": {
@@ -1004,7 +1004,7 @@
         "max_holds": 3,
         "questions": 9
       },
-      "title": "Make the HTTP client honor retry-after on 429s and 503s"
+      "title": "Make the HTTP client honor retry-after on 429s"
     },
     "view": {
       "calls": {

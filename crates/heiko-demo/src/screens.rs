@@ -152,6 +152,23 @@ pub static SCREENS: &[(&str, Screen)] = &[
         issue_day(ws);
         ws.navigate(Route::Run(run_id()), cx)
     }),
+    // More of a call's states, and the card a run the person stopped
+    // ends on, as the board `tool-states` draws them: the demo run's
+    // script stops, and the board's steps play at once.
+    ("tool-states", |ws, _, cx| {
+        issue_day(ws);
+        ws.stop_replays();
+        for (_, update) in crate::tool_states_script() {
+            ws.update_run(&run_id(), update, cx);
+        }
+        ws.navigate(Route::Run(run_id()), cx);
+        // Its calls open, as the board has them.
+        let run = run_id();
+        ws.toggle_stretch(&run, "c10", true, cx);
+        for call in ["c10", "c7"] {
+            ws.toggle_card(&run, call, cx);
+        }
+    }),
     ("issue-empty", |ws, _, cx| {
         issue_day(ws);
         ws.navigate(Route::issue("is-ced7"), cx)

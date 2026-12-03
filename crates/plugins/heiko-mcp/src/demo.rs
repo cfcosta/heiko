@@ -27,11 +27,9 @@ pub fn servers() -> Servers {
             ServerRow {
                 name: "linear".into(),
                 defined: Defined::User,
-                transport: "https://mcp.linear.app/mcp (headers Authorization)"
-                    .into(),
+                transport: "https://mcp.linear.app/mcp".into(),
                 exposure: "direct".into(),
                 enabled: true,
-                description: Some("Linear issues and projects.".into()),
                 state: Some("connected".into()),
                 tools: vec![
                     tool("linear", "list_issues", "direct", read_only),
@@ -77,7 +75,7 @@ pub fn servers() -> Servers {
                 enabled: true,
                 state: Some("failed".into()),
                 error: Some(
-                    "the environment variable `PLAYWRIGHT_BROWSERS` is not set"
+                    "the environment variable 'PLAYWRIGHT_BROWSERS' is not set"
                         .into(),
                 ),
                 entry: Some(

@@ -494,11 +494,10 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
 /// project, the way to approve it. Approving runs what the entry says.
 fn pending(project: Option<&str>, row: &PendingRow) -> Node {
     let mut answer = vec![
-        quiet(format!(
-            "{}'s .heiko/mcp.json starts it. It asks again if the entry \
-             changes.",
-            row.repo
-        )),
+        quiet(
+            "The project's .heiko/mcp.json starts it. It asks again if the \
+             entry changes.",
+        ),
         Node::Spacer,
     ];
     if let Some(project) = project {
@@ -521,9 +520,8 @@ fn pending(project: Option<&str>, row: &PendingRow) -> Node {
         actions: vec![],
         children: vec![
             Node::Code {
-                lang: Some("json".into()),
-                text: serde_json::to_string_pretty(&row.entry)
-                    .unwrap_or_default(),
+                lang: None,
+                text: super::entry_text(&row.entry),
                 first_line: None,
             },
             Node::row(answer),
@@ -667,9 +665,9 @@ fn server_actions(
 }
 
 /// One server (the board's `.srv`): its state's icon, its name and how
-/// it is reached, and what can be done; under them its description,
-/// sign-in and last error, then a row of its tools with, at its end,
-/// whether it is on; and, when `open`, its details (where it comes
+/// it is reached, and what can be done; under them its description and
+/// sign-in, then a row of its last error and its tools with, at its
+/// end, whether it is on; and, when `open`, its details (where it comes
 /// from, its tools whole, resources and prompts).
 fn server_node(
     project: Option<&str>,
@@ -684,15 +682,19 @@ fn server_node(
     if let Some(line) = sign_in_line(server) {
         children.push(num(line));
     }
-    if let Some(error) = &server.error {
-        children.push(Node::Toned {
-            text: error.clone(),
-            tone: Tone::Bad,
-            mono: true,
-        });
-    }
-    // Its tools, and at the row's end whether it is on.
+    // Its last error, or its tools, and at the row's end whether it is
+    // on.
     let mut last = tool_names(server);
+    if let Some(error) = &server.error {
+        last.insert(
+            0,
+            Node::Toned {
+                text: error.clone(),
+                tone: Tone::Bad,
+                mono: true,
+            },
+        );
+    }
     last.extend(toggle(project, server));
     children.push(Node::row(last));
     if open {

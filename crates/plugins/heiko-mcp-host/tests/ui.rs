@@ -2298,6 +2298,7 @@ fn a_server_that_asks_is_the_boards_item() {
                     id: None,
                     title: "./scripts/db-mcp --readonly".into(),
                     mono: true,
+                    named: false,
                     trailing: vec![],
                     to: None,
                     action: None,
@@ -2305,9 +2306,9 @@ fn a_server_that_asks_is_the_boards_item() {
                 }],
             },
             tree::Node::Code {
-                lang: Some("json".into()),
+                lang: None,
                 text: "{\n  \"command\": \"./scripts/db-mcp\",\n  \"args\": \
-                       [\n    \"--readonly\"\n  ]\n}"
+                       [\"--readonly\"]\n}"
                     .into(),
                 first_line: None,
             },

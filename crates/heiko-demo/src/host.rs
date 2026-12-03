@@ -343,6 +343,7 @@ impl DemoHost {
                             "detail": { "piece": "stack", "children": [
                                 { "piece": "card", "children": [
                                     { "piece": "change", "id": "R6",
+                                      "named": true,
                                       "title": "The final answer names the \
                                                 tests that ran and their \
                                                 result." },

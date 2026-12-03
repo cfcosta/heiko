@@ -942,6 +942,11 @@ impl Workspace {
         self.replays.insert(id, task);
     }
 
+    /// Stops every replay that still plays: what it applied stays.
+    pub fn stop_replays(&mut self) {
+        self.replays.clear();
+    }
+
     /// Shows the phone layout in a 390×844 frame, for previewing it on a
     /// desktop.
     /// Lays the workspace out at `width`×`height` pixels in the window's

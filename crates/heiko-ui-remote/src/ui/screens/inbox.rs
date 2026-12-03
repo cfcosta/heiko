@@ -566,7 +566,7 @@ fn push(
         parts.push(
             feed_card(false, Hang::Flush, t)
                 .children(titles.into_iter().enumerate().map(|(n, title)| {
-                    change_row("", title, None, n == 0, true, t)
+                    change_row("", title, None, n == 0, true, false, t)
                 }))
                 .into_any_element(),
         );
@@ -675,6 +675,7 @@ fn issues(
             issue.title.clone(),
             Some(trailing.into_any_element()),
             n == 0,
+            false,
             false,
             t,
         )

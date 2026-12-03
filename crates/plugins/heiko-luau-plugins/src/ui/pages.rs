@@ -798,6 +798,7 @@ pub(super) fn chats(view: &ViewCx<'_, LuauPluginsUi>) -> Vec<Node> {
                 id: None,
                 title: run.title.clone(),
                 mono: false,
+                named: false,
                 trailing: vec![status(if run.live {
                     State::Working
                 } else {

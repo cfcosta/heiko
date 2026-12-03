@@ -614,6 +614,7 @@ pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
                     id: None,
                     title: row.transport.clone(),
                     mono: true,
+                    named: false,
                     trailing: vec![],
                     to: None,
                     action: None,
@@ -621,9 +622,8 @@ pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
                 }],
             },
             Node::Code {
-                lang: Some("json".into()),
-                text: serde_json::to_string_pretty(&row.entry)
-                    .unwrap_or_default(),
+                lang: None,
+                text: entry_text(&row.entry),
                 first_line: None,
             },
         ]),
@@ -658,6 +658,57 @@ pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
             link: servers_page(project),
         }),
     }
+}
+
+/// A server's entry as the page and the inbox show it: one key a line,
+/// as mcp.json is written, with a list of plain values on its key's
+/// line (`"args": ["--readonly"]`).
+pub fn entry_text(entry: &Value) -> String {
+    fn plain(value: &Value) -> bool {
+        !matches!(value, Value::Array(_) | Value::Object(_))
+    }
+    fn write(value: &Value, indent: usize, out: &mut String) {
+        let pad = |depth: usize| "  ".repeat(depth);
+        match value {
+            Value::Object(map) if !map.is_empty() => {
+                out.push_str("{\n");
+                for (n, (key, value)) in map.iter().enumerate() {
+                    out.push_str(&pad(indent + 1));
+                    out.push_str(&Value::String(key.clone()).to_string());
+                    out.push_str(": ");
+                    write(value, indent + 1, out);
+                    if n + 1 < map.len() {
+                        out.push(',');
+                    }
+                    out.push('\n');
+                }
+                out.push_str(&pad(indent));
+                out.push('}');
+            }
+            Value::Array(items) if !items.iter().all(plain) => {
+                out.push_str("[\n");
+                for (n, item) in items.iter().enumerate() {
+                    out.push_str(&pad(indent + 1));
+                    write(item, indent + 1, out);
+                    if n + 1 < items.len() {
+                        out.push(',');
+                    }
+                    out.push('\n');
+                }
+                out.push_str(&pad(indent));
+                out.push(']');
+            }
+            Value::Array(items) => {
+                let items: Vec<String> =
+                    items.iter().map(Value::to_string).collect();
+                out.push_str(&format!("[{}]", items.join(", ")));
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut out = String::new();
+    write(entry, 0, &mut out);
+    out
 }
 
 /// The plugin's line in a run's plugin list: its project's servers.

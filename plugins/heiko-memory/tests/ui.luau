@@ -421,29 +421,37 @@ t.case("a project's notes page lists, filters, searches and opens its notes", fu
 	write(run, fact("lanes drain", { links = { { to = "src/lane.rs", type = "about" } } }))
 	write(run, fact("cache keys", { type = "gotcha", links = { { to = "lanes-drain", type = "refines", why = "it says when" } } }))
 	local page = run:page("notes", {})
-	t.equal(#slips(page), 2)
+	-- A tab for every note, then one for each kind there is, each with
+	-- its count.
+	local function tab(tree, label)
+		for _, each in ipairs(find(tree, "tabs").tabs) do
+			if each.label == label then
+				return each
+			end
+		end
+		return nil
+	end
+	t.equal(#slips(tab(page, "All")), 2)
 	t.equal(find(page, "header").title, "Memory")
-	t.equal(find(page, "header").meta, { heiko.ui.num("2 notes") })
-	t.equal(find(page, "link", "Facts 1") ~= nil, true, "a link to the facts")
-	t.equal(find(page, "link", "Gotchas 1") ~= nil, true, "a link to the gotchas")
-	t.equal(find(page, "pill").text, "All 2")
-	t.equal(find(page, "input") ~= nil, true, "the search")
+	t.equal(find(page, "header").meta, {})
+	t.equal(tab(page, "All").badge, "2")
+	t.equal(tab(page, "Facts").badge, "1")
+	t.equal(#slips(tab(page, "Gotchas")), 1)
+	t.equal(tab(page, "Decisions"), nil, "a kind with no notes has no tab")
+	t.equal(find(page, "search").id, "search")
 	-- No tool on this computer: no way to import.
-	t.equal(find(page, "button", "import"), nil)
+	t.equal(find(page, "button", "Import"), nil)
 
-	-- Each row opens its note, and a link out and a backlink both count.
+	-- Each row opens its note, and a link out and a backlink both count;
+	-- a note nothing links says nothing.
 	for _, slip in ipairs(slips(page)) do
 		t.equal(slip.to.page, "notes")
 	end
 	t.equal(shows(page, "1 link"), true)
 	t.equal(shows(page, "no links"), false)
 
-	local gotchas = run:page("notes", { kind = "gotcha" })
-	t.equal(#slips(gotchas), 1)
-	t.equal(find(gotchas, "pill").text, "Gotchas 1")
-
 	local searched = run:page("notes", { drafts = { search = "LANES" } })
-	t.equal(#slips(searched), 1)
+	t.equal(#slips(tab(searched, "All")), 1)
 	t.equal(shows(searched, "lanes drain"), true, "the note that matches")
 	local none = run:page("notes", { drafts = { search = "nothing like it" } })
 	t.equal(find(none, "empty").text, "No notes match.")
@@ -467,7 +475,7 @@ t.case("the person's notes are a page of the app, and its sidebar entry counts t
 	write(run, fact("terse answers", { type = "preference", scope = "user" }))
 	local page = run:app_page_of("notes", {})
 	t.equal(find(page, "header").title, "Your notes")
-	t.equal(#slips(page), 1)
+	t.equal(#slips(find(page, "tabs").tabs[1]), 1)
 	t.equal(run:app().nav.detail, "1 note")
 	t.equal(run:project_data().nav.detail, "0 notes")
 end)
@@ -550,7 +558,7 @@ t.case("a banner on a project's notes leads to what its repository's tools kept"
 	t.equal(shows(page, "Claude Code kept 1 note for ~/work/shop."), true, "what they kept")
 	local bring = find(page, "button", "Bring what they kept")
 	t.equal(bring.kind, "primary")
-	t.equal(find(page, "button", "import") ~= nil, true, "the way to import")
+	t.equal(find(page, "button", "Import") ~= nil, true, "the way to import")
 	run:action(bring.action, bring.args)
 	t.equal(run.interfaces[#run.interfaces].action, "open")
 	settle(run)
@@ -665,4 +673,22 @@ t.case("the settings pane binds its settings and says what memory runs as", func
 	t.equal(ui_settings.runs_as(settings, models), "No sol model on the plan: runs as each chat's model.")
 	settings.follow_chat = true
 	t.equal(ui_settings.runs_as(settings, models), "Runs as each chat's model.")
+end)
+
+-- The board's page (`memory.html`): the search beside a tab for each
+-- kind, and a row a note, on the desktop and a phone.
+t.screen("the notes page lays out cleanly on the desktop and a phone", function(app)
+	local run = run_with()
+	write(run, fact("429 vs 503 in the Responses API"))
+	write(run, fact("Spread reconnects with jitter", { type = "decision" }))
+	write(run, fact("Rotation must drain lanes first", { type = "gotcha", links = { { to = "spread-reconnects-with-jitter", type = "refines", why = "it says when" } } }))
+	write(run, fact("Tests use the fake OpenAI server", { type = "convention" }))
+	local page = run:page("notes", {})
+	for _, size in ipairs({ "desktop", "phone" }) do
+		app[size](app)
+		app:render_tree(page)
+		app:assert_layout_clean()
+		app:assert_visible("All")
+		app:assert_visible("Gotchas")
+	end
 end)

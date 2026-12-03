@@ -8,8 +8,8 @@
 -- `body` its paragraphs (a stale mark, the description, then the body's),
 -- `links` `{ to, why }` each, `paths` the files it is about. A project's
 -- notebook is the notes of all its repositories: a note of any but the
--- first is named `@<repository>:<id>`, and where the project has more
--- than one repository each note says which it is in, `repository`.
+-- first is named `@<repository>:<id>`, and says which repository it is
+-- in, `repository`.
 local heiko = require("heiko")
 local note = require("note")
 local ui = heiko.ui
@@ -149,7 +149,7 @@ function M.project_book(repositories, now)
 		for _, link in ipairs(entry.links) do
 			link.to = each.of.prefix .. link.to
 		end
-		if #repositories > 1 then
+		if each.at > 1 then
 			entry.repository = each.of.name
 		end
 		table.insert(book, entry)
@@ -198,9 +198,9 @@ local function note_link(label, id)
 	return ui.link(label, "notes", { params = { note = id } })
 end
 
--- The list, showing only notes of `kind`; every note without one.
-local function kind_link(label, kind)
-	return ui.link(label, "notes", { params = kind and { kind = kind } or {} })
+-- The list of every note.
+local function list_link(label)
+	return ui.link(label, "notes", {})
 end
 
 local PLURALS = {
@@ -227,16 +227,18 @@ local function matches(n, query)
 	return false
 end
 
+-- How linked a note is; nothing for a note no other links.
 local function links_of(n)
 	if n == 0 then
-		return "no links"
+		return nil
 	end
 	return heiko.count.plural(n, "link")
 end
 
 -- A note in the list, as a row that opens it: its title, its kind, how
--- linked it is and when it was edited (after the repository it is in
--- where the project has several); under them, the start of its text.
+-- linked it is and when it was edited (after the repository it is in,
+-- for a note outside the project's first); under them, the start of its
+-- text.
 local function row(book, n)
 	local linked = #n.links + #backlinks(book, n.id)
 	return ui.note({
@@ -250,62 +252,56 @@ local function row(book, n)
 	})
 end
 
--- The list: `top`, the pieces above it (a banner, or what the person's
--- notes are); the search, the kinds and `button`, the way to import; then
--- a ruled row for each note that matches both `query` and `kind`.
-function M.list_tree(book, top, query, kind, button)
+-- The tabs of the list's kinds.
+M.KINDS = "kinds"
+
+-- The list: its head, `top`'s if it brings one (what the person's notes
+-- are) or Memory's, with `button`, the way to import; the rest of `top`
+-- (a banner); then the search beside a tab for every note and one for
+-- each kind there is, each with its count and a ruled row for each of
+-- its notes that matches `query`.
+function M.list_tree(book, top, query, button)
 	query = string.lower(query or "")
-	-- The page's head, unless `top` brings one: its title, and how many
-	-- notes there are.
-	local headed = false
+	local head, rest = nil, {}
 	for _, piece in ipairs(top) do
-		headed = headed or piece.piece == "header"
+		if head == nil and piece.piece == "header" then
+			head = piece
+		else
+			table.insert(rest, piece)
+		end
 	end
-	local children = {}
-	if not headed then
-		table.insert(children, ui.header("Memory", { meta = heiko.count.plural(#book, "note") }))
+	head = head or ui.header("Memory")
+	if button then
+		table.insert(head.actions, button)
 	end
-	for _, piece in ipairs(top) do
+	local children = { head }
+	for _, piece in ipairs(rest) do
 		table.insert(children, piece)
 	end
-	local bar = {
-		ui.input(M.SEARCH, { placeholder = "Search notes", keep = true }),
-		ui.spacer(),
-	}
-	local function kind_piece(each, name, count)
-		local label = name .. " " .. count
-		if each == kind then
-			table.insert(bar, ui.pill(label))
-		else
-			table.insert(bar, kind_link(label, each))
-		end
-	end
-	kind_piece(nil, "All", #book)
-	for _, each in ipairs(note.TYPES) do
-		local count = 0
+	local function tab(name, kind)
+		local count, rows = 0, {}
 		for _, n in ipairs(book) do
-			if n.kind == each then
+			if kind == nil or n.kind == kind then
 				count += 1
+				if matches(n, query) then
+					table.insert(rows, row(book, n))
+				end
 			end
 		end
-		if count > 0 then
-			kind_piece(each, PLURALS[each], count)
+		if #rows == 0 then
+			table.insert(rows, ui.empty(#book == 0 and "No notes yet." or "No notes match."))
+		end
+		return { name, { ui.stack(rows) }, badge = count, count = count }
+	end
+	local tabs = { tab("All", nil) }
+	for _, each in ipairs(note.TYPES) do
+		local kind = tab(PLURALS[each], each)
+		if kind.count > 0 then
+			table.insert(tabs, kind)
 		end
 	end
-	if button then
-		table.insert(bar, button)
-	end
-	table.insert(children, ui.row(bar))
-	local shown = 0
-	for _, n in ipairs(book) do
-		if (kind == nil or n.kind == kind) and matches(n, query) then
-			table.insert(children, row(book, n))
-			shown += 1
-		end
-	end
-	if shown == 0 then
-		table.insert(children, ui.empty(#book == 0 and "No notes yet." or "No notes match."))
-	end
+	local search = ui.search(M.SEARCH, { placeholder = "Search notes" })
+	table.insert(children, ui.tabs(M.KINDS, tabs, { before = { search } }))
 	return ui.stack(children)
 end
 
@@ -383,7 +379,7 @@ end
 -- files it is about, and its links out and in.
 function M.note_tree(book, n)
 	local children = {
-		kind_link("all notes", nil),
+		list_link("all notes"),
 		ui.mono(n.id .. " · " .. n.written_by .. " · edited " .. n.edited),
 		ui.title(n.title),
 		ui.markdown(table.concat(n.body, "\n\n")),
@@ -407,12 +403,8 @@ function M.page(book, params, top, button)
 	if open then
 		return M.note_tree(book, open)
 	end
-	local kind = params.kind
-	if kind ~= nil and not note.is_type(kind) then
-		kind = nil
-	end
 	local query = (params.drafts or {})[M.SEARCH] or ""
-	return M.list_tree(book, top, query, kind, button)
+	return M.list_tree(book, top, query, button)
 end
 
 -- The notes page's search input.

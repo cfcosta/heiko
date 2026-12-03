@@ -1158,13 +1158,18 @@
     "docbert": {
       "children": [
         {
-          "actions": [],
-          "meta": [
+          "actions": [
             {
-              "piece": "num",
-              "text": "3 notes"
+              "action": "import",
+              "args": {
+                "request": {}
+              },
+              "kind": "plain",
+              "label": "Import",
+              "piece": "button"
             }
           ],
+          "meta": [],
           "piece": "header",
           "title": "Memory"
         },
@@ -1231,112 +1236,153 @@
           "piece": "stack"
         },
         {
-          "children": [
+          "before": [
             {
+              "focus": null,
               "id": "search",
-              "keep": true,
-              "multiline": false,
-              "piece": "input",
+              "piece": "search",
               "placeholder": "Search notes",
               "submit": null
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "All 3"
-            },
-            {
-              "label": "Facts 1",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "fact"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "Decisions 1",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "decision"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "Gotchas 1",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "gotcha"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "action": "import",
-              "args": {
-                "request": {}
-              },
-              "kind": "plain",
-              "label": "import",
-              "piece": "button"
             }
           ],
-          "piece": "row"
-        },
-        {
-          "age": "2 days ago",
-          "links": "1 link",
-          "piece": "note",
-          "pill": "fact",
-          "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
-          "title": "The BM25 tokenizer keeps identifiers whole",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "the-bm25-tokenizer-keeps-identifiers-whole"
+          "id": "kinds",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "3",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
+                      "title": "The BM25 tokenizer keeps identifiers whole",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "the-bm25-tokenizer-keeps-identifiers-whole"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "3 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "gotcha",
+                      "text": "PDFs made from scans come in with empty pages. ",
+                      "title": "Scanned pages have no text layer",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "scanned-pages-have-no-text-layer"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "4 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "decision",
+                      "text": "ColBERT reranking costs grow with the candidate list. ",
+                      "title": "Rerank only the top 50",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "rerank-only-the-top-50"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "All"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "3 days ago",
-          "links": "no links",
-          "piece": "note",
-          "pill": "gotcha",
-          "text": "PDFs made from scans come in with empty pages. ",
-          "title": "Scanned pages have no text layer",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "scanned-pages-have-no-text-layer"
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
+                      "title": "The BM25 tokenizer keeps identifiers whole",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "the-bm25-tokenizer-keeps-identifiers-whole"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Facts"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "4 days ago",
-          "links": "1 link",
-          "piece": "note",
-          "pill": "decision",
-          "text": "ColBERT reranking costs grow with the candidate list. ",
-          "title": "Rerank only the top 50",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "rerank-only-the-top-50"
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "4 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "decision",
+                      "text": "ColBERT reranking costs grow with the candidate list. ",
+                      "title": "Rerank only the top 50",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "rerank-only-the-top-50"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Decisions"
             },
-            "plugin": null
-          }
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "3 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "gotcha",
+                      "text": "PDFs made from scans come in with empty pages. ",
+                      "title": "Scanned pages have no text layer",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "scanned-pages-have-no-text-layer"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Gotchas"
+            }
+          ]
         }
       ],
       "piece": "stack"
@@ -1344,209 +1390,330 @@
     "heiko-agent": {
       "children": [
         {
-          "actions": [],
-          "meta": [
-            {
-              "piece": "num",
-              "text": "8 notes"
-            }
-          ],
-          "piece": "header",
-          "title": "Memory"
-        },
-        {
-          "children": [
-            {
-              "id": "search",
-              "keep": true,
-              "multiline": false,
-              "piece": "input",
-              "placeholder": "Search notes",
-              "submit": null
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "All 8"
-            },
-            {
-              "label": "Facts 3",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "fact"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "Conventions 1",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "convention"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "Decisions 2",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "decision"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "Gotchas 2",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "gotcha"
-                },
-                "plugin": null
-              }
-            },
+          "actions": [
             {
               "action": "import",
               "args": {
                 "request": {}
               },
               "kind": "plain",
-              "label": "import",
+              "label": "Import",
               "piece": "button"
             }
           ],
-          "piece": "row"
+          "meta": [],
+          "piece": "header",
+          "title": "Memory"
         },
         {
-          "age": "heiko-agent · 2 days ago",
-          "links": "1 link",
-          "piece": "note",
-          "pill": "fact",
-          "text": "429 means we sent too much; 503 means they are overloaded. ",
-          "title": "429 vs 503 in the Responses API",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "429-vs-503-in-the-responses-api"
+          "before": [
+            {
+              "focus": null,
+              "id": "search",
+              "piece": "search",
+              "placeholder": "Search notes",
+              "submit": null
+            }
+          ],
+          "id": "kinds",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "8",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "429 means we sent too much; 503 means they are overloaded. ",
+                      "title": "429 vs 503 in the Responses API",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "429-vs-503-in-the-responses-api"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "2 days ago",
+                      "links": "2 links",
+                      "piece": "note",
+                      "pill": "decision",
+                      "text": "Connections opened together expire together unless the deadline moves. ",
+                      "title": "Spread reconnects with jitter",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "spread-reconnects-with-jitter"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "3 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "The pool enforces the limit per socket, not per client. ",
+                      "title": "16 in flight per connection",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "16-in-flight-per-connection"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "4 days ago",
+                      "links": "2 links",
+                      "piece": "note",
+                      "pill": "decision",
+                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
+                      "title": "Retry policy honors server hints",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "retry-policy-honors-server-hints"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "5 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "gotcha",
+                      "text": "Any edit to the transcript breaks the delta chain once. ",
+                      "title": "Rewrites force one full resend",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "rewrites-force-one-full-resend"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "7 days ago",
+                      "links": "5 links",
+                      "piece": "note",
+                      "pill": "gotcha",
+                      "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
+                      "title": "Rotation must drain lanes first",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "rotation-must-drain-lanes-first"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "9 days ago",
+                      "links": "2 links",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "The Responses API needs both halves to resume a tool call. ",
+                      "title": "Continuation ids are call_id|item_id",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "continuation-ids-are-call-id-item-id"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "11 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "convention",
+                      "text": "heiko-testing runs a fake Responses server over WebSocket. ",
+                      "title": "Tests use the fake OpenAI server",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "tests-use-the-fake-openai-server"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "All"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 2 days ago",
-          "links": "2 links",
-          "piece": "note",
-          "pill": "decision",
-          "text": "Connections opened together expire together unless the deadline moves. ",
-          "title": "Spread reconnects with jitter",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "spread-reconnects-with-jitter"
+            {
+              "badge": "3",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "429 means we sent too much; 503 means they are overloaded. ",
+                      "title": "429 vs 503 in the Responses API",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "429-vs-503-in-the-responses-api"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "3 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "The pool enforces the limit per socket, not per client. ",
+                      "title": "16 in flight per connection",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "16-in-flight-per-connection"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "9 days ago",
+                      "links": "2 links",
+                      "piece": "note",
+                      "pill": "fact",
+                      "text": "The Responses API needs both halves to resume a tool call. ",
+                      "title": "Continuation ids are call_id|item_id",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "continuation-ids-are-call-id-item-id"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Facts"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 3 days ago",
-          "links": "1 link",
-          "piece": "note",
-          "pill": "fact",
-          "text": "The pool enforces the limit per socket, not per client. ",
-          "title": "16 in flight per connection",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "16-in-flight-per-connection"
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "11 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "convention",
+                      "text": "heiko-testing runs a fake Responses server over WebSocket. ",
+                      "title": "Tests use the fake OpenAI server",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "tests-use-the-fake-openai-server"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Conventions"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 4 days ago",
-          "links": "2 links",
-          "piece": "note",
-          "pill": "decision",
-          "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
-          "title": "Retry policy honors server hints",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "retry-policy-honors-server-hints"
+            {
+              "badge": "2",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "2 links",
+                      "piece": "note",
+                      "pill": "decision",
+                      "text": "Connections opened together expire together unless the deadline moves. ",
+                      "title": "Spread reconnects with jitter",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "spread-reconnects-with-jitter"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "4 days ago",
+                      "links": "2 links",
+                      "piece": "note",
+                      "pill": "decision",
+                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
+                      "title": "Retry policy honors server hints",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "retry-policy-honors-server-hints"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Decisions"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 5 days ago",
-          "links": "1 link",
-          "piece": "note",
-          "pill": "gotcha",
-          "text": "Any edit to the transcript breaks the delta chain once. ",
-          "title": "Rewrites force one full resend",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "rewrites-force-one-full-resend"
-            },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 7 days ago",
-          "links": "5 links",
-          "piece": "note",
-          "pill": "gotcha",
-          "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
-          "title": "Rotation must drain lanes first",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "rotation-must-drain-lanes-first"
-            },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 9 days ago",
-          "links": "2 links",
-          "piece": "note",
-          "pill": "fact",
-          "text": "The Responses API needs both halves to resume a tool call. ",
-          "title": "Continuation ids are call_id|item_id",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "continuation-ids-are-call-id-item-id"
-            },
-            "plugin": null
-          }
-        },
-        {
-          "age": "heiko-agent · 11 days ago",
-          "links": "no links",
-          "piece": "note",
-          "pill": "convention",
-          "text": "heiko-testing runs a fake Responses server over WebSocket. ",
-          "title": "Tests use the fake OpenAI server",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "tests-use-the-fake-openai-server"
-            },
-            "plugin": null
-          }
+            {
+              "badge": "2",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "5 days ago",
+                      "links": "1 link",
+                      "piece": "note",
+                      "pill": "gotcha",
+                      "text": "Any edit to the transcript breaks the delta chain once. ",
+                      "title": "Rewrites force one full resend",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "rewrites-force-one-full-resend"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "7 days ago",
+                      "links": "5 links",
+                      "piece": "note",
+                      "pill": "gotcha",
+                      "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
+                      "title": "Rotation must drain lanes first",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "rotation-must-drain-lanes-first"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Gotchas"
+            }
+          ]
         }
       ],
       "piece": "stack"
@@ -1830,71 +1997,87 @@
     "homelab": {
       "children": [
         {
-          "actions": [],
-          "meta": [
-            {
-              "piece": "num",
-              "text": "1 note"
-            }
-          ],
-          "piece": "header",
-          "title": "Memory"
-        },
-        {
-          "children": [
-            {
-              "id": "search",
-              "keep": true,
-              "multiline": false,
-              "piece": "input",
-              "placeholder": "Search notes",
-              "submit": null
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "All 1"
-            },
-            {
-              "label": "Procedures 1",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "procedure"
-                },
-                "plugin": null
-              }
-            },
+          "actions": [
             {
               "action": "import",
               "args": {
                 "request": {}
               },
               "kind": "plain",
-              "label": "import",
+              "label": "Import",
               "piece": "button"
             }
           ],
-          "piece": "row"
+          "meta": [],
+          "piece": "header",
+          "title": "Memory"
         },
         {
-          "age": "1 day ago",
-          "links": "no links",
-          "piece": "note",
-          "pill": "procedure",
-          "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
-          "title": "Backups run from a systemd timer",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "backups-run-from-a-systemd-timer"
+          "before": [
+            {
+              "focus": null,
+              "id": "search",
+              "piece": "search",
+              "placeholder": "Search notes",
+              "submit": null
+            }
+          ],
+          "id": "kinds",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "1 day ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "procedure",
+                      "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
+                      "title": "Backups run from a systemd timer",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "backups-run-from-a-systemd-timer"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "All"
             },
-            "plugin": null
-          }
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "1 day ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "procedure",
+                      "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
+                      "title": "Backups run from a systemd timer",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "backups-run-from-a-systemd-timer"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Procedures"
+            }
+          ]
         }
       ],
       "piece": "stack"
@@ -2303,81 +2486,117 @@
     "you": {
       "children": [
         {
-          "actions": [],
-          "meta": [],
-          "piece": "header",
-          "title": "Your notes"
-        },
-        {
-          "children": [
-            {
-              "id": "search",
-              "keep": true,
-              "multiline": false,
-              "piece": "input",
-              "placeholder": "Search notes",
-              "submit": null
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "All 2"
-            },
-            {
-              "label": "Preferences 2",
-              "piece": "link",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "kind": "preference"
-                },
-                "plugin": null
-              }
-            },
+          "actions": [
             {
               "action": "import",
               "args": {
                 "request": {}
               },
               "kind": "plain",
-              "label": "import",
+              "label": "Import",
               "piece": "button"
             }
           ],
-          "piece": "row"
+          "meta": [],
+          "piece": "header",
+          "title": "Your notes"
         },
         {
-          "age": "3 days ago",
-          "links": "no links",
-          "piece": "note",
-          "pill": "preference",
-          "text": "One logical change per commit, and verify tests pass before committing.",
-          "title": "Keep commits small and green",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "keep-commits-small-and-green"
+          "before": [
+            {
+              "focus": null,
+              "id": "search",
+              "piece": "search",
+              "placeholder": "Search notes",
+              "submit": null
+            }
+          ],
+          "id": "kinds",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "2",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "3 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "preference",
+                      "text": "One logical change per commit, and verify tests pass before committing.",
+                      "title": "Keep commits small and green",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "keep-commits-small-and-green"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "6 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "preference",
+                      "text": "Give the outcome first, then the detail that backs it. ",
+                      "title": "Lead with the result",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "lead-with-the-result"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "All"
             },
-            "plugin": null
-          }
-        },
-        {
-          "age": "6 days ago",
-          "links": "no links",
-          "piece": "note",
-          "pill": "preference",
-          "text": "Give the outcome first, then the detail that backs it. ",
-          "title": "Lead with the result",
-          "to": {
-            "page": "notes",
-            "params": {
-              "note": "lead-with-the-result"
-            },
-            "plugin": null
-          }
+            {
+              "badge": "2",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "3 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "preference",
+                      "text": "One logical change per commit, and verify tests pass before committing.",
+                      "title": "Keep commits small and green",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "keep-commits-small-and-green"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "6 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": "preference",
+                      "text": "Give the outcome first, then the detail that backs it. ",
+                      "title": "Lead with the result",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "lead-with-the-result"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Preferences"
+            }
+          ]
         }
       ],
       "piece": "stack"

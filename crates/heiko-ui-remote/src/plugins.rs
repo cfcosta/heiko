@@ -1252,22 +1252,18 @@ impl Workspace {
         let compact = self.compact();
         // A phone's bar has no room for what the head measures: it
         // leads the page instead.
-        let meta: Vec<AnyElement> = head
+        let meta = head
             .filter(|_| compact)
-            .map(|head| head.meta)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .map(|(n, piece)| {
-                self.plugin_tree(
+            .map(|head| {
+                self.measures(
                     name,
-                    &format!("{id}-meta-{n}"),
-                    piece,
-                    origin.clone(),
+                    &format!("{id}-meta"),
+                    &head.meta,
+                    &origin,
                     cx,
                 )
             })
-            .collect();
+            .unwrap_or_default();
         let drawn = self.plugin_tree(name, &id, &body, origin, cx);
         if !framed {
             return Some(drawn);
@@ -1326,6 +1322,16 @@ impl Workspace {
         else {
             return None;
         };
+        // A page its host half draws is drawn once its answer came, so
+        // its head goes to the bar as any page's does.
+        let tree = match &tree {
+            heiko_ui_plugin::tree::Node::Fetched { key, .. } => self
+                .tree_widgets
+                .borrow()
+                .ready_tree(name, key)
+                .map_or(tree, |fetched| (*fetched).clone()),
+            _ => tree,
+        };
         let (head, body) = tree.split_head();
         Some(PageParts {
             name,
@@ -1354,6 +1360,44 @@ impl Workspace {
         self.page_parts(plugin, page, params)?.head
     }
 
+    /// What a page's head measures, each piece drawn as `plugin` gave
+    /// it, named after `id`. A row among them is one measure, as wide as
+    /// what it holds: an icon and its total (`.st`).
+    fn measures(
+        &self,
+        plugin: &'static str,
+        id: &str,
+        meta: &[heiko_ui_plugin::tree::Node],
+        origin: &Origin,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+
+        let mut draw = |n: String, piece: &heiko_ui_plugin::tree::Node| {
+            let id = format!("{id}-{n}");
+            self.plugin_tree(plugin, &id, piece, origin.clone(), cx)
+        };
+        meta.iter()
+            .enumerate()
+            .map(|(n, piece)| match piece {
+                heiko_ui_plugin::tree::Node::Row { children } => gpui::div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(heiko_ui_kit::theme::sp(1.5))
+                    .children(
+                        children
+                            .iter()
+                            .enumerate()
+                            .map(|(m, child)| draw(format!("{n}-{m}"), child))
+                            .collect::<Vec<_>>(),
+                    )
+                    .into_any_element(),
+                piece => draw(n.to_string(), piece),
+            })
+            .collect()
+    }
+
     /// What the bar holds at its right over the plugin's page that is
     /// open: its head's measures (on a computer), then its actions,
     /// drawn as the page's own pieces are.
@@ -1378,27 +1422,32 @@ impl Workspace {
         else {
             return Default::default();
         };
-        let mut draw = |part: &str, pieces: &[heiko_ui_plugin::tree::Node]| {
-            pieces
-                .iter()
-                .enumerate()
-                .map(|(n, piece)| {
-                    self.plugin_tree(
-                        name,
-                        &format!("{name}-page-{page}-{part}-{n}"),
-                        piece,
-                        origin.clone(),
-                        cx,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
         let meta = if self.compact() {
             Vec::new()
         } else {
-            draw("meta", &head.meta)
+            self.measures(
+                name,
+                &format!("{name}-page-{page}-meta"),
+                &head.meta,
+                &origin,
+                cx,
+            )
         };
-        (meta, draw("action", &head.actions))
+        let actions = head
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(n, piece)| {
+                self.plugin_tree(
+                    name,
+                    &format!("{name}-page-{page}-action-{n}"),
+                    piece,
+                    origin.clone(),
+                    cx,
+                )
+            })
+            .collect();
+        (meta, actions)
     }
 
     /// `plugin`'s settings pane, for `scope` (a repository, or none for

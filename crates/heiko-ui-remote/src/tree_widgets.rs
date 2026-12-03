@@ -251,6 +251,22 @@ impl TreeWidgets {
     }
 }
 
+impl TreeWidgets {
+    /// The fetched tree `key` of `plugin`, when its answer came: read
+    /// without asking for it, so what draws a page can put the head of
+    /// a fetched page in the page's bar.
+    pub fn ready_tree(
+        &self,
+        plugin: &str,
+        key: &str,
+    ) -> Option<std::sync::Arc<heiko_ui_plugin::tree::Node>> {
+        match self.trees.get(&format!("{plugin}\u{0}{key}"))? {
+            Fetched::Ready(tree) => Some(tree.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// The fetched tree `key` of `handle`'s plugin, as the window has it:
 /// asked of the host with `fetch` the first time, and again while no
 /// answer came for a while.

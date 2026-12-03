@@ -300,14 +300,18 @@ t.case("a repository whose name starts another's is its own", function()
 	end, "no note is called")
 end)
 
-t.case("the project's page says which repository each note is in, where it has several", function()
+t.case("the project's page says which repository a note outside its first is in", function()
 	local w = world()
 	local _, lib = write(w, "alpha-2", 1, "repository")
 	local _, docs = write(w, "alpha-2", 2, "repository")
 	local page = run_in(w, "alpha-2", 1):page("notes", {})
+	-- The list of every note, its first tab.
+	local function listed(tree)
+		return t.ui.find(t.ui.find(tree, "tabs")[1].tabs[1], "note")
+	end
 	t.equal(t.ui.has_text(page, "lib") and t.ui.has_text(page, "lib-docs"), true)
 	local names = {}
-	for _, row in ipairs(t.ui.find(page, "note")) do
+	for _, row in ipairs(listed(page)) do
 		table.insert(names, row.to.params.note)
 	end
 	table.sort(names)
@@ -317,16 +321,20 @@ t.case("the project's page says which repository each note is in, where it has s
 	-- With one repository, nothing says which.
 	write(w, "alpha", 1, "repository")
 	local alone = run_in(w, "alpha", 1):page("notes", {})
-	local rows = t.ui.find(alone, "note")
+	local rows = listed(alone)
 	t.equal(#rows, 1)
 	t.equal(string.find(rows[1].age, "core", 1, true), nil)
-	local in_docs = 0
-	for _, row in ipairs(t.ui.find(page, "note")) do
+	local in_docs, says = 0, 0
+	for _, row in ipairs(listed(page)) do
 		if string.sub(row.age, 1, #"lib-docs · ") == "lib-docs · " then
 			in_docs += 1
 		end
+		if string.find(row.age, " · ", 1, true) then
+			says += 1
+		end
 	end
 	t.equal(in_docs, 1)
+	t.equal(says, 1, "a note of the first repository says none")
 end)
 
 t.case("an update of another repository's note stays in that repository", function()

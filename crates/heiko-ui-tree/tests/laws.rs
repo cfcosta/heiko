@@ -563,6 +563,7 @@ fn draw_change(tc: &TestCase, counter: &mut usize) -> Node {
         id: tc.draw(gs::booleans()).then(|| draw_word(tc)),
         title: draw_label(tc),
         mono: tc.draw(gs::booleans()),
+        named: false,
         trailing: draw_cells(tc, 2, counter),
         to: tc.draw(gs::booleans()).then(link),
         action: tc.draw(gs::booleans()).then(|| format!("act-{id}")),
@@ -636,6 +637,7 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
                     children: held(1, counter),
                 })
                 .collect(),
+            before: draw_cells(tc, 1, counter),
         },
         6 => draw_board(tc, counter),
         7 => Node::Header {
@@ -1124,6 +1126,7 @@ fn an_endless_link_stays_inside_what_holds_it() {
                     id: Some("R6".to_owned()),
                     title: ENDLESS.to_owned(),
                     mono: true,
+                    named: false,
                     trailing: vec![endless()],
                     to: None,
                     action: None,
@@ -1383,6 +1386,13 @@ fn the_rules_page_keeps_the_layout_laws_on_a_phone_and_a_desktop() {
                     children: Vec::new(),
                 },
             ],
+            // The search of what the tabs filter shares their row.
+            before: vec![Node::Search {
+                id: "q".to_owned(),
+                placeholder: Some("Search rules".to_owned()),
+                submit: None,
+                focus: None,
+            }],
         },
         Node::Header {
             title: "Settings".to_owned(),
@@ -1563,6 +1573,7 @@ fn a_detail_of_changes_and_prose_keeps_the_laws_and_takes_a_click() {
                     title: "The final answer names the tests that ran."
                         .to_owned(),
                     mono: false,
+                    named: false,
                     trailing: Vec::new(),
                     to: None,
                     action: Some("open-rule".to_owned()),
@@ -1572,6 +1583,7 @@ fn a_detail_of_changes_and_prose_keeps_the_laws_and_takes_a_click() {
                     id: None,
                     title: "./scripts/db-mcp --readonly".to_owned(),
                     mono: true,
+                    named: false,
                     trailing: vec![Node::Status {
                         state: State::Ask,
                         count: None,
@@ -1639,6 +1651,7 @@ fn trailing_pieces_wider_than_a_phone_stay_in_the_row() {
             id: Some("P2".to_owned()),
             title: "ok".to_owned(),
             mono: false,
+            named: false,
             trailing: wide(),
             to: None,
             action: None,
@@ -1665,6 +1678,98 @@ fn trailing_pieces_wider_than_a_phone_stay_in_the_row() {
             harness.show(node.clone(), width);
             harness.assert_layout_clean(width);
         }
+    }
+}
+
+/// Pinned, found by `total_renderer_never_panics_and_never_overflows`:
+/// tabs that share their row with pieces before them, a tab or a piece
+/// wider than a phone, stay inside the row.
+#[test]
+fn tabs_beside_a_search_stay_in_the_row() {
+    let long = "a moderately long label with spaces";
+    let tabs = |before: Node| Node::Tabs {
+        id: "kinds".to_owned(),
+        tabs: vec![Tab {
+            label: long.to_owned(),
+            badge: Some("8".to_owned()),
+            hot: false,
+            children: Vec::new(),
+        }],
+        before: vec![before],
+    };
+    let search = Node::Search {
+        id: "q".to_owned(),
+        placeholder: Some("Search notes".to_owned()),
+        submit: None,
+        focus: None,
+    };
+    let change = Node::Change {
+        id: None,
+        title: long.to_owned(),
+        mono: false,
+        named: false,
+        trailing: Vec::new(),
+        to: None,
+        action: None,
+        args: serde_json::Value::Null,
+    };
+    let mut harness = Harness::new(320.);
+    for node in [tabs(search), tabs(change)] {
+        for width in [320., 390.] {
+            harness.show(node.clone(), width);
+            harness.assert_layout_clean(width);
+        }
+    }
+}
+
+/// Pinned, found by `total_renderer_never_panics_and_never_overflows`:
+/// a note whose title and line are one endless word stays inside a
+/// phone, cut at its edge.
+#[test]
+fn a_note_of_one_endless_word_stays_inside() {
+    let endless = "verylongunbrokentokenwithoutanyspacesatall1234567890";
+    let note = Node::Note {
+        title: endless.to_owned(),
+        pill: Some("fact".to_owned()),
+        links: Some("2 links".to_owned()),
+        age: Some("2 days ago".to_owned()),
+        text: endless.to_owned(),
+        to: None,
+        action: None,
+        args: serde_json::Value::Null,
+    };
+    let mut harness = Harness::new(320.);
+    for node in [note.clone(), Node::stack([note.clone(), note])] {
+        for width in [320., 390.] {
+            harness.show(node.clone(), width);
+            harness.assert_layout_clean(width);
+        }
+    }
+}
+
+/// Pinned, found by `total_renderer_never_panics_and_never_overflows`:
+/// a rule whose action is one endless word stays inside a phone.
+#[test]
+fn a_rule_with_an_endless_action_stays_inside() {
+    let rule = Node::RuleRow {
+        name: "R1".to_owned(),
+        text: "ok".to_owned(),
+        checks: String::new(),
+        example: None,
+        total: 0,
+        marks: Vec::new(),
+        labels: Vec::new(),
+        state: State::Working,
+        count: None,
+        actions: vec![Node::Text {
+            text: "verylongunbrokentokenwithoutanyspacesatall1234567890"
+                .to_owned(),
+        }],
+    };
+    let mut harness = Harness::new(320.);
+    for width in [320., 390.] {
+        harness.show(rule.clone(), width);
+        harness.assert_layout_clean(width);
     }
 }
 

@@ -587,8 +587,8 @@ heiko-luau-plugins the plugins repository.
   is never a word), `Bars` (a measure of 20 bars, calm or hot, with
   thresholds marked and labels under them), `Num`, `Say` (what is
   said to the person, as the chat's prose), `Figure`, `Change` (a
-  change, an issue or a rule as one row; several in a `Card` are one
-  list), `RuleRow`, `Server` and `Tool`, `Note`, `Setting`, `Search`
+  change, an issue or a rule as one row, its id in a tag when
+  `named`; several in a `Card` are one list), `RuleRow`, `Server` and `Tool`, `Note`, `Setting`, `Search`
   and `Step` (a call made inside another, ADR 0060); in Luau,
   `ui.badge(text, hot)`, `ui.pill(text, mono)`, `ui.status(state,
   count, label)`, `ui.bars(lit, { total, look, marks, labels })`,
@@ -606,8 +606,13 @@ heiko-luau-plugins the plugins repository.
   `Gap` is room between two pieces one under the other, `small`,
   `medium` or `large` (`ui.gap(size)`); a `Header` after other pieces
   has room over it already. A `Header` first in a page's tree is the
-  page's bar: its `meta` (numbers, a `Status` with its total) and
-  `actions` at the right. `Bars` may have `labels`, small print under
+  page's bar: its `meta` (numbers, a `Status` with its total, or a
+  `Row` of an icon and its total) and `actions` at the right; that of
+  a page a Luau plugin draws too. In a `Stack`, rows that carry their
+  own rule (`Note`, `RuleRow`, `Server`, `Setting`) touch. `Tabs` may
+  have pieces `before` them on their row, the tabs at its right, such
+  as the search of the list they filter (`ui.tabs(id, tabs, { before
+  = { ui.search(...) } })`). `Bars` may have `labels`, small print under
   them, each from the bar at its index
   (`ui.bars(lit, { marks = { 16 }, labels = { { at = 16, text = "compacts" } } })`).
   `Segments` is a labelled choice: its choices side by side in one

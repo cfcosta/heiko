@@ -35,7 +35,8 @@ pub fn stopped(ws: &Workspace, run: &RunView) -> bool {
 }
 
 /// The card: what happened; the plugin's own answer, else Continue (or
-/// Resume, for a run heiko's closing cut off); Fork; and "Close run",
+/// Resume and "Fork from here", for a run the person stopped or heiko's
+/// closing cut off); Fork; and "Close run",
 /// or "Leave it" for a main chat, which stays open. A sub-agent's has
 /// no answers: its call is gone.
 pub fn card(
@@ -88,9 +89,14 @@ pub fn card(
     if !sub_agent {
         let id = run.id.clone();
         let answer = waits.as_ref().and_then(|waits| waits.answer.clone());
+        // One the person stopped, or heiko's closing cut off, goes on
+        // where it stopped: it resumes, and forks from there.
+        let resumes = interrupted
+            || run.status == RunStatus::Finished(StopReason::Cancelled);
         let (label, plugin) = match (&answer, interrupted) {
             (_, true) => ("Resume".to_owned(), None),
             (Some(answer), false) => (answer.label.clone(), Some(answer)),
+            (None, false) if resumes => ("Resume".to_owned(), None),
             (None, false) => ("Continue".to_owned(), None),
         };
         let plugin = plugin.cloned();
@@ -112,7 +118,12 @@ pub fn card(
             actions.push(
                 div()
                     .id("fork-from-here")
-                    .child(btn("Fork", BtnKind::Plain, BtnSize::Medium, t))
+                    .child(btn(
+                        if resumes { "Fork from here" } else { "Fork" },
+                        BtnKind::Plain,
+                        BtnSize::Medium,
+                        t,
+                    ))
                     .on_click(cx.listener(move |ws, _, window, cx| {
                         let turn = ws
                             .run(&id)

@@ -651,6 +651,17 @@ fn check(world: &World, device: &mut Device, who: &str) {
                 assert!(!there, "{who}: {name} works and needs nothing");
             }
         }
+        // A run that waits as stopped ends its own chat on the card
+        // that answers it, as its item does.
+        for item in &waiting {
+            let Some((run, Rank::Stopped)) = &item.run else {
+                continue;
+            };
+            let ends = device.ws.read_with(&device.cx, |ws, _| {
+                ws.run(run).is_some_and(|view| ws.ends_on_card(view))
+            });
+            assert!(ends, "{who}: {} stopped with no card", run.0);
+        }
         assert_eq!(
             ids(&waiting),
             world.waiting(project),
@@ -1114,6 +1125,23 @@ fn closing_a_stopped_run_is_done_at_once(cx: &mut TestAppContext) {
         let done = ws.done_in(&beta);
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].line, "You closed it");
+    });
+}
+
+/// The model's law, pinned: a run the person stopped waits in the
+/// inbox with its card, and its own chat lists a row past its items for
+/// the same card.
+#[gpui::test]
+fn a_stopped_run_ends_its_chat_on_its_card(cx: &mut TestAppContext) {
+    let mut world = base();
+    world
+        .runs
+        .push((ALPHA.into(), "stopped".into(), Stands::Cancelled));
+    *KEPT.lock().unwrap() = Kept::default();
+    let computer = computer(&world, cx);
+    computer.ws.read_with(&computer.cx, |ws, _| {
+        let run = ws.run(&run_id("stopped")).expect("the run");
+        assert!(ws.ends_on_card(run));
     });
 }
 

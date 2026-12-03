@@ -332,15 +332,18 @@ pub enum Node {
         children: Vec<Node>,
     },
     /// A change, an issue or a rule as one row (`.chg`): its `id` in
-    /// quiet mono when given, its title (in the code face when `mono`),
-    /// and `trailing` at its end. A click opens `to`, or carries out
-    /// `action`, the plugin's own, with `args`.
+    /// quiet mono when given, or in its tag (`.name`) when `named`, its
+    /// title (in the code face when `mono`), and `trailing` at its end.
+    /// A click opens `to`, or carries out `action`, the plugin's own,
+    /// with `args`.
     Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         title: String,
         #[serde(default, skip_serializing_if = "is_default")]
         mono: bool,
+        #[serde(default, skip_serializing_if = "is_default")]
+        named: bool,
         #[serde(default, deserialize_with = "nodes")]
         trailing: Vec<Node>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -620,11 +623,18 @@ pub enum Node {
     },
     /// Tabs (`.tabx`), one shown at a time. Which is chosen is the
     /// interface's state, under the plugin's `id`; until the person
-    /// picks, the first.
+    /// picks, the first. Pieces `before` them share their row, the
+    /// tabs then at its right: the search of a list its tabs filter.
     Tabs {
         id: String,
         #[serde(default)]
         tabs: Vec<Tab>,
+        #[serde(
+            default,
+            deserialize_with = "nodes",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        before: Vec<Node>,
     },
     /// What shows where there is nothing yet.
     Empty {
@@ -1014,6 +1024,7 @@ impl Node {
                 id,
                 title,
                 mono,
+                named,
                 trailing,
                 to,
                 action,
@@ -1022,6 +1033,7 @@ impl Node {
                 id,
                 title,
                 mono,
+                named,
                 trailing: each(trailing, f),
                 to,
                 action,
@@ -1111,8 +1123,9 @@ impl Node {
                 rows: rows.into_iter().map(|row| each(row, f)).collect(),
                 widths,
             },
-            Self::Tabs { id, tabs } => Self::Tabs {
+            Self::Tabs { id, tabs, before } => Self::Tabs {
                 id,
+                before: each(before, f),
                 tabs: tabs
                     .into_iter()
                     .map(|tab| Tab {
@@ -1166,9 +1179,10 @@ impl Node {
                 lead.iter().chain(children).collect()
             }
             Self::Table { rows, .. } => rows.iter().flatten().collect(),
-            Self::Tabs { tabs, .. } => {
-                tabs.iter().flat_map(|tab| &tab.children).collect()
-            }
+            Self::Tabs { tabs, before, .. } => before
+                .iter()
+                .chain(tabs.iter().flat_map(|tab| &tab.children))
+                .collect(),
             Self::Board { columns, .. } => columns
                 .iter()
                 .flat_map(|column| &column.cards)

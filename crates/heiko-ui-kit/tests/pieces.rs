@@ -614,6 +614,7 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                         Some(el(pill("P2", t))),
                         true,
                         false,
+                        false,
                         t,
                     ))
                     .child(change_row(
@@ -622,6 +623,7 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                         None,
                         false,
                         true,
+                        false,
                         t,
                     )))
             }),

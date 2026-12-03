@@ -454,45 +454,43 @@ impl Workspace {
         }
     }
 
+    /// Whether `run`'s chat ends on something past its items: an open
+    /// landing's card, a landed chat's, a stopped one's, a queued
+    /// chat's, a main chat's queue, conflicts and push cards, or the
+    /// reasoning it waits on.
+    pub fn ends_on_card(&self, run: &RunView) -> bool {
+        let pushed = self
+            .main_repo(&run.id)
+            .and_then(|repo| self.push_state(repo))
+            .is_some_and(|state| !matches!(state, PushState::Pushing { .. }));
+        // A run asking to work in another repository, and one that
+        // finished in several, show their card unasked (ADR 0075).
+        let several = run.repos.len() > 1
+            && !run.status.is_live()
+            && run.ending.is_none()
+            && ui::landing::target(self, run).is_some();
+        self.landings.contains_key(&run.id)
+            || run.repo_ask.is_some()
+            || !self.moves_at(run).is_empty()
+            || several
+            || matches!(run.ending, Some(Ending::Landed { .. }))
+            || ui::stopped::stopped(self, run)
+            || self.reasoning_for(&run.id).is_some()
+            || self.queued(&run.id).is_some()
+            || !run.landing_queue.is_empty()
+            || run.main_conflicts.as_ref().is_some_and(|c| !c.dismissed)
+            || pushed
+    }
+
     /// Tells the transcript list what changed in the open run since the
     /// last frame: items added, or another run opened. An item in view is
     /// laid out again every frame, so one that grows as it streams needs
     /// no telling.
     pub(super) fn sync_transcript(&mut self) {
         // One row before the items, for the run's page head. One more
-        // past them, for an open landing's card, a landed chat's, a
-        // queued chat's, or a main chat's queue, conflicts and push
-        // cards.
+        // past them, for the cards the run ends on.
         let now = self.shown_run().map(|run| {
-            let pushed = self
-                .main_repo(&run.id)
-                .and_then(|repo| self.push_state(repo))
-                .is_some_and(|state| {
-                    !matches!(state, PushState::Pushing { .. })
-                });
-            // A run asking to work in another repository, and one
-            // that finished in several, show their card unasked (ADR
-            // 0075).
-            let several = run.repos.len() > 1
-                && !run.status.is_live()
-                && run.ending.is_none()
-                && ui::landing::target(self, run).is_some();
-            let card = usize::from(
-                self.landings.contains_key(&run.id)
-                    || run.repo_ask.is_some()
-                    || !self.moves_at(run).is_empty()
-                    || several
-                    || matches!(run.ending, Some(Ending::Landed { .. }))
-                    || ui::stopped::stopped(self, run)
-                    || self.reasoning_for(&run.id).is_some()
-                    || self.queued(&run.id).is_some()
-                    || !run.landing_queue.is_empty()
-                    || run
-                        .main_conflicts
-                        .as_ref()
-                        .is_some_and(|c| !c.dismissed)
-                    || pushed,
-            );
+            let card = usize::from(self.ends_on_card(run));
             (run.id.clone(), 1 + run.items.len() + card)
         });
         match (&now, &self.listed) {
@@ -1038,6 +1036,7 @@ impl Workspace {
                     issue.title.clone(),
                     priority,
                     n == 0,
+                    false,
                     false,
                     t,
                 ))

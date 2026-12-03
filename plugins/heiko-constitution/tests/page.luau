@@ -26,12 +26,30 @@ local function page_run(store, decide)
 	return named_run("heiko-agent", store, decide)
 end
 
-t.property("holds stay in bounds", function(draw)
+t.property("the holds offered are 1, 2 and 3, and the one kept", function(draw)
 	local holds = draw(g.integers({ min = 0, max = page.MAX_HOLDS }))
-	local delta = draw(g.integers({ min = -20, max = 20 }))
-	local next = page.next_holds(holds, delta)
-	t.equal(next, math.clamp(holds + delta, 0, page.MAX_HOLDS))
+	local values = {}
+	for _, choice in ipairs(page.holds_choices(holds)) do
+		t.equal(choice.label, tostring(choice.value))
+		table.insert(values, choice.value)
+	end
+	t.equal(table.find(values, holds) ~= nil, true)
+	for _, n in ipairs(page.HOLDS) do
+		t.equal(table.find(values, n) ~= nil, true)
+	end
+	t.equal(#values, if table.find(page.HOLDS, holds) then 3 else 4)
+	for i = 2, #values do
+		t.equal(values[i - 1] < values[i], true)
+	end
 end, { cases = 200 })
+
+t.property("a picked hold is kept, within bounds", function(draw)
+	local r = page_run({ constitution = { on_error = "block", max_holds = 3, rules = {} } })
+	local picked = draw(g.integers({ min = -5, max = 15 }))
+	r:action("settings", { what = "max_holds", value = picked })
+	t.equal(r.store.constitution.max_holds, math.clamp(picked, 0, page.MAX_HOLDS))
+	t.equal(r.store.constitution.on_error, "block", "the other setting stays")
+end, { cases = 100 })
 
 t.property("a step keeps review at most block, to two places", function(draw)
 	local draft = page.draft(nil)
@@ -279,7 +297,7 @@ t.case("what waits for a person, and what was handled", function()
 	t.equal(#data.inbox, 1)
 	t.equal(data.inbox[1].line, "Rule R6 holds a final answer")
 	local drawn = said(r:page("rules", {}))
-	t.equal(has(drawn, "Review · 2") and has(drawn, "Waiting for you · 2"), true, drawn)
+	t.equal(has(drawn, '"badge":"2"') and has(drawn, "Waiting for you · 2"), true, drawn)
 	t.equal(has(drawn, "1 blocked") and has(drawn, "2 flagged"), true, drawn)
 	t.equal(has(drawn, "rm -rf /"), true, drawn)
 	-- Looks fine: off the queue, and onto what was handled.
@@ -300,7 +318,7 @@ t.case("the page says what there is", function()
 	local empty = said(named_run("docbert", {}):page("rules", {}))
 	t.equal(has(empty, "No rules for docbert") and has(empty, "Add TypeSafe key"), true, empty)
 	t.equal(has(empty, "id-of-docbert"), false, "the project's name, never its id")
-	t.equal(has(empty, "add a rule"), false, "nothing to count yet")
+	t.equal(has(empty, "Add a rule"), false, "nothing to count yet")
 	-- Rules and a key: the rules, their settings, and the rule asked for.
 	local stored = {
 		on_error = "block",
@@ -309,9 +327,9 @@ t.case("the page says what there is", function()
 	}
 	local r = page_run({ constitution = stored }, decide())
 	local drawn = said(r:page("rules", { rule = "R1" }))
-	t.equal(has(drawn, "Rules · 1") and has(drawn, "Nothing checked yet."), true, drawn)
+	t.equal(has(drawn, '"badge":"1"') and has(drawn, "Nothing checked yet."), true, drawn)
 	t.equal(has(drawn, '"0.30"') and has(drawn, '"0.60"'), true, "its thresholds, named under its bars")
-	t.equal(has(drawn, "let through") and has(drawn, "refuse"), true, "what happens when the decider can't answer")
+	t.equal(has(drawn, "Let through") and has(drawn, "Refuse"), true, "what happens when the decider can't answer")
 	t.equal(has(drawn, "When the decider can't answer") and has(drawn, "Answers sent back per run"), true, "the settings")
 	t.equal(has(drawn, "Add TypeSafe key"), false)
 	t.equal(r:project_data().rules, 1)

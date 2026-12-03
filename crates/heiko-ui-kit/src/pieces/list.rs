@@ -268,6 +268,8 @@ pub fn note_row(
         div()
             .flex()
             .flex_col()
+            .min_w(size::NONE)
+            .max_w_full()
             .gap(sp(1.))
             .py(sp(3.5))
             .border_b_1()
@@ -284,6 +286,8 @@ pub fn note_row(
                         div()
                             .flex_1()
                             .min_w(size::NONE)
+                            // One endless word is cut at the row's edge.
+                            .overflow_hidden()
                             .typeset(Type::ENTRY)
                             .font_weight(weight::EMPHASIS)
                             .text_color(t.text)
@@ -300,7 +304,13 @@ pub fn note_row(
             .children(
                 Some(line)
                     .filter(|line| !line.is_empty())
-                    .map(|line| div().text_color(t.text_soft).child(line)),
+                    .map(|line| {
+                        div()
+                            .min_w(size::NONE)
+                            .overflow_hidden()
+                            .text_color(t.text_soft)
+                            .child(line)
+                    }),
             ),
         "note",
         &title,
@@ -310,13 +320,15 @@ pub fn note_row(
 /// A change or an issue in a list (`.chg`): its id (left out when
 /// empty), its title, and something at its end. `first` is the list's first row; the others
 /// sit under a line. `mono` sets the title in the code face, for a
-/// change's own description.
+/// change's own description. A `named` id is in its tag (`.name`), as
+/// a rule's `R6` is.
 pub fn change_row(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
     trailing: Option<AnyElement>,
     first: bool,
     mono: bool,
+    named: bool,
     t: &Theme,
 ) -> Div {
     let title = title.into();
@@ -335,6 +347,9 @@ pub fn change_row(
             .hover(|row| row.bg(t.raised))
             .when(!first, |row| row.border_t_1().border_color(t.border))
             .children(Some(id).filter(|id| !id.is_empty()).map(|id| {
+                if named {
+                    return name_tag(id, t);
+                }
                 div()
                     .flex_shrink_0()
                     .typeset(Type::CODE.leading(1.))
@@ -556,11 +571,16 @@ pub fn rule_row(
                     .flex_shrink_0()
                     .child(state),
             )
+            // Its actions wrap, and one wider than the row is cut at
+            // its edge.
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .flex_shrink_0()
+                    .min_w(size::NONE)
+                    .max_w_full()
+                    .overflow_hidden()
                     .gap(sp(1.))
                     .children(actions),
             ),

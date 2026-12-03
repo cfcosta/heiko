@@ -883,7 +883,8 @@ function ui.figure(text)
 end
 
 -- A change, an issue or a rule as one row: its title, with `opts.id`
--- before it in quiet mono, the title in the code face when
+-- before it in quiet mono, or in its tag when `opts.named` (a rule's
+-- `R6`), the title in the code face when
 -- `opts.mono`, and the pieces of `opts.trailing` at its end. A click
 -- opens `opts.page` (of this plugin, or of `opts.plugin`, with
 -- `opts.params`), or carries out `opts.action` with `opts.args`.
@@ -895,6 +896,7 @@ function ui.change(title, opts)
 		id = opts.id ~= nil and tostring(opts.id) or nil,
 		title = tostring(title),
 		mono = flag(opts.mono, "a change's mono") or nil,
+		named = flag(opts.named, "a change's named") or nil,
 		trailing = pieces(opts.trailing),
 		to = target(opts),
 		action = opts.action and tostring(opts.action) or nil,
@@ -1211,8 +1213,9 @@ end
 -- Tabs, one shown at a time: a list of `{ label, { pieces } }`. A tab
 -- may have `badge`, a count after its label, and `hot` when the count
 -- needs the person. `id` names them, so the tab the person chose is
--- kept.
-function ui.tabs(id, tabs)
+-- kept. `opts.before`, pieces that share the tabs' row at its left,
+-- such as the search of the list the tabs filter.
+function ui.tabs(id, tabs, opts)
 	local out = array({})
 	for _, tab in ipairs(tabs or {}) do
 		table.insert(out, {
@@ -1222,7 +1225,8 @@ function ui.tabs(id, tabs)
 			children = pieces(tab[2]),
 		})
 	end
-	return { piece = "tabs", id = tostring(id), tabs = out }
+	local before = pieces((opts or {}).before)
+	return { piece = "tabs", id = tostring(id), tabs = out, before = #before > 0 and before or nil }
 end
 
 function ui.rule()

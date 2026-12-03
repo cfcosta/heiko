@@ -121,6 +121,7 @@ pub fn body(commit: &Commit) -> Node {
             n => format!("working copy · still holds {n} files"),
         },
         mono: false,
+        named: false,
         trailing: Vec::new(),
         to: None,
         action: None,

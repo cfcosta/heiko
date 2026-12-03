@@ -106,7 +106,7 @@ local function demo_run()
 	local r = run(store, fake)
 	-- The view is drawn with no decider.
 	local viewer = run(store, nil)
-	r:start({ input = "Make the HTTP client honor retry-after on 429s and 503s" })
+	r:start({ input = "Make the HTTP client honor retry-after on 429s" })
 	local steps = array({})
 	-- Each step as JSON then: the hooks after it change the same state.
 	local function step()

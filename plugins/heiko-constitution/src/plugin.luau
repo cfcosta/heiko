@@ -187,7 +187,7 @@ local function apply(model, env, records, call, shown, answer)
 	for _, record in ipairs(records) do
 		if record.kind == "held" then
 			handled({ what = "held", shown = "final answer", rule = record.rule, title = title })
-			caught(record.rule, "final answer, " .. title)
+			caught(record.rule, title)
 		elseif record.kind == "flagged" and record.call_id == nil then
 			waiting({
 				run = env.run.id,
@@ -545,14 +545,18 @@ local actions = {
 		end)
 	end,
 	-- What happens to what the decider cannot answer (`value`, as the segments
-	-- send it: block or allow), or how many times an answer may go back.
+	-- send it: block or allow), or how many times an answer may go back
+	-- (`max_holds`, or `value` with `what = "max_holds"`).
 	settings = function(args, _, env)
 		edit(env, "Could not save the constitution", function(constitution)
-			if args.value ~= nil then
+			local max_holds = args.max_holds
+			if args.what == "max_holds" then
+				max_holds = args.value
+			elseif args.value ~= nil then
 				constitution.on_error = args.value == "block" and "block" or "allow"
 			end
-			if args.max_holds ~= nil then
-				local n = tonumber(args.max_holds)
+			if max_holds ~= nil then
+				local n = tonumber(max_holds)
 				if n ~= nil and n == n and math.abs(n) ~= math.huge then
 					constitution.max_holds = math.clamp(math.floor(n), 0, page.MAX_HOLDS)
 				end

@@ -1350,6 +1350,7 @@ impl Gallery {
                                                     Some(el(pill(priority, t))),
                                                     n == 0,
                                                     false,
+                                                    false,
                                                     t,
                                                 )
                                             },

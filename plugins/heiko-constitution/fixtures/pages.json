@@ -6,8 +6,9 @@
           {
             "action": "open",
             "args": {},
+            "icon": "plus",
             "kind": "plain",
-            "label": "add a rule",
+            "label": "Add a rule",
             "piece": "button"
           }
         ],
@@ -74,6 +75,7 @@
         "piece": "tabs",
         "tabs": [
           {
+            "badge": "6",
             "children": [
               {
                 "children": [
@@ -332,7 +334,7 @@
                     ],
                     "checks": "checks final answer",
                     "count": 1,
-                    "example": "final answer, Make the HTTP client honor retry-after on 429s",
+                    "example": "Make the HTTP client honor retry-after on 429s",
                     "labels": [
                       {
                         "at": 8,
@@ -352,12 +354,7 @@
                     "state": "held",
                     "text": "The final answer names the tests that ran and their result.",
                     "total": 20
-                  }
-                ],
-                "piece": "stack"
-              },
-              {
-                "children": [
+                  },
                   {
                     "actions": [],
                     "meta": [],
@@ -371,11 +368,11 @@
                         "args": {},
                         "choices": [
                           {
-                            "label": "let through",
+                            "label": "Let through",
                             "value": "allow"
                           },
                           {
-                            "label": "refuse",
+                            "label": "Refuse",
                             "value": "block"
                           }
                         ],
@@ -391,24 +388,24 @@
                       {
                         "action": "settings",
                         "args": {
-                          "max_holds": 2
+                          "what": "max_holds"
                         },
-                        "kind": "plain",
-                        "label": "−",
-                        "piece": "button"
-                      },
-                      {
-                        "piece": "num",
-                        "text": "3"
-                      },
-                      {
-                        "action": "settings",
-                        "args": {
-                          "max_holds": 4
-                        },
-                        "kind": "plain",
-                        "label": "+",
-                        "piece": "button"
+                        "choices": [
+                          {
+                            "label": "1",
+                            "value": 1
+                          },
+                          {
+                            "label": "2",
+                            "value": 2
+                          },
+                          {
+                            "label": "3",
+                            "value": 3
+                          }
+                        ],
+                        "picked": 3,
+                        "piece": "segments"
                       }
                     ],
                     "label": "Answers sent back per run",
@@ -418,9 +415,10 @@
                 "piece": "stack"
               }
             ],
-            "label": "Rules · 6"
+            "label": "Rules"
           },
           {
+            "badge": "1",
             "children": [
               {
                 "children": [
@@ -442,7 +440,7 @@
                           {
                             "mono": false,
                             "piece": "toned",
-                            "text": "Make the HTTP client honor retry-after on 429s and 503s",
+                            "text": "Make the HTTP client honor retry-after on 429s",
                             "tone": "neutral"
                           },
                           {
@@ -554,7 +552,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "Make the HTTP client honor retry-after on 429s and 503s",
+                          "text": "Make the HTTP client honor retry-after on 429s",
                           "tone": "neutral"
                         },
                         {
@@ -577,7 +575,7 @@
                         {
                           "mono": false,
                           "piece": "toned",
-                          "text": "Make the HTTP client honor retry-after on 429s and 503s",
+                          "text": "Make the HTTP client honor retry-after on 429s",
                           "tone": "neutral"
                         },
                         {
@@ -599,7 +597,8 @@
                 "piece": "stack"
               }
             ],
-            "label": "Review · 1"
+            "hot": true,
+            "label": "Review"
           }
         ]
       }
@@ -1220,8 +1219,9 @@
           {
             "action": "open",
             "args": {},
+            "icon": "plus",
             "kind": "plain",
-            "label": "add a rule",
+            "label": "Add a rule",
             "piece": "button"
           }
         ],

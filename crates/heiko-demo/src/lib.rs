@@ -597,7 +597,7 @@ fn backoff_fork() -> RunView {
         },
     );
     play(
-        RunView::new(id, "fork · backoff", "coder", MODEL)
+        RunView::new(id, "backoff, fork", "coder", MODEL)
             .in_repo("heiko-agent")
             .on_issue("is-3f2a")
             .started("today 02:36")
@@ -3412,6 +3412,150 @@ pub fn script() -> Vec<Step> {
             "1 rewrite · −91k",
         ])),
     );
+    s.steps
+}
+
+/// The demo run as the board `tool-states` draws it: at its third
+/// turn, a sub-agent at work, an edit, a status, a test run that fails
+/// and one that passes with its output pruned, two reads and
+/// fast-compaction's rewrite, then the person stopped it.
+pub fn tool_states_script() -> Vec<Step> {
+    let mut s = Script::new();
+    let run = s.run.clone();
+    s.event(
+        0,
+        RunEvent::RunStart {
+            run: run.clone(),
+            parent: None,
+            agent: Arc::from("coder"),
+            call: None,
+        },
+    );
+    s.turn();
+    s.turn();
+    s.turn();
+    let reviewer = RunId(Arc::from("retry-after/reviewer"));
+    s.start_tool(
+        "c_review",
+        "spawn",
+        json!({ "task": "Review the retry-after parser" }),
+    );
+    s.event(
+        0,
+        RunEvent::RunStart {
+            run: reviewer.clone(),
+            parent: Some(run.clone()),
+            agent: Arc::from("reviewer"),
+            call: Some(Arc::from("c_review")),
+        },
+    );
+    s.end_tool(
+        0,
+        "c_review",
+        ToolOutput {
+            details: Some(json!({ "run": "retry-after/reviewer" })),
+            ..ToolOutput::text("started")
+        },
+    );
+    s.say(
+        "Both parsers are in. Now the loop itself: when `server_hint` \
+         returns a value, it replaces the backoff for that attempt, capped \
+         at `max_delay`.",
+    );
+    let (args, output) = edit(
+        "crates/heiko-ai/src/retry.rs",
+        "let wait = ...",
+        "-let wait = self.policy.delay(attempt);\n\
+         +let wait = server_hint(&headers)\n\
+         +    .map(|hint| hint.min(self.policy.max_delay))\n\
+         +    .unwrap_or_else(|| self.policy.delay(attempt));\n",
+    );
+    s.tool(0, "c10", "edit", args, output);
+    s.tool(0, STATUS_CALL, "vcs_status", json!({}), change_status());
+    s.start_tool(
+        "c11",
+        "exec_command",
+        json!({ "cmd": "cargo nextest run -p heiko-ai ws::" }),
+    );
+    s.fail_tool(
+        0,
+        "c11",
+        term_output(
+            &format!(
+                "{RED}        FAIL{RESET} [   0.031s] heiko-ai ws::proto::continuation::tests::survives_rotation\n\
+                 {RED}        FAIL{RESET} [   0.027s] heiko-ai ws::proto::lane::tests::drain_before_rotate\n\
+                 \x20 lane 3 resumed on connection #7 after it was retired\n\
+                 {MAGENTA}     Summary{RESET} [   4.400s] 52 tests run: 50 {GREEN}passed{RESET}, 2 {RED}failed{RESET}\n"
+            ),
+            100,
+            1,
+            None,
+        ),
+    );
+    s.test_stats("c11", 50, 52);
+    s.start_tool(
+        "c7",
+        "exec_command",
+        json!({ "cmd": "cargo nextest run --workspace" }),
+    );
+    let archive = "/home/you/.local/share/heiko/repos/heiko-agent-3f2a91c0/\
+                   archive/heiko-output-41822-1790716482-0.txt";
+    s.fast_compaction(1);
+    s.end_tool(
+        0,
+        "c7",
+        term_output(
+            &workspace_tests(),
+            0,
+            310,
+            Some(format!(
+                "{}\n    Starting 4,403 tests across 61 binaries (12 tests skipped)\n\
+                 [1960 lines omitted]\n\
+                 \x20       PASS [   1.902s] heiko-ui host::a_large_output_is_archived\n\
+                 [2634 lines omitted]\n\
+                 \x20    Summary [  88.514s] 4,391 tests run: 4,391 passed, 12 skipped\n\n\
+                 [full output: {archive} (read or grep it if needed)]",
+                heiko_luau_plugins::names::PRUNED_HEADER
+            )),
+        ),
+    );
+    s.tool(
+        0,
+        "c8",
+        "read",
+        json!({ "path": "crates/heiko-ai/src/client.rs" }),
+        lines(610),
+    );
+    s.tool(
+        0,
+        "c9",
+        "read",
+        json!({ "path": "crates/heiko-testing/src/fake_openai.rs" }),
+        lines(402),
+    );
+    s.event(
+        0,
+        RunEvent::ContextRewritten {
+            run: run.clone(),
+            plugin: Arc::from(heiko_luau_plugins::NAME),
+            tokens_before: 172_000,
+            tokens_after: 81_000,
+            trigger: heiko_agent::plugin::Trigger::TurnEnd,
+        },
+    );
+    s.end_turn(21_000, 2_400, 0.063);
+    // Stopping the run stops its sub-agent with it.
+    for (stopped, parent) in [(reviewer, Some(run.clone())), (run, None)] {
+        s.event(
+            0,
+            RunEvent::RunEnd {
+                run: stopped,
+                parent,
+                stop: StopReason::Cancelled,
+                cost: 0.0,
+            },
+        );
+    }
     s.steps
 }
 

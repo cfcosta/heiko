@@ -162,6 +162,18 @@ fn card_title(children: &[Node]) -> String {
         .unwrap_or_default()
 }
 
+/// Whether `node` is a row with its own rule under it, which touches
+/// the next such row in a stack.
+fn ruled_row(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Note { .. }
+            | Node::RuleRow { .. }
+            | Node::Server { .. }
+            | Node::Setting { .. }
+    )
+}
+
 /// A piece the interface draws with a view it keeps from one draw to
 /// the next.
 pub enum WidgetSpec {
@@ -992,13 +1004,49 @@ impl<'a> Draw<'a> {
                 if *mono { Type::PATH } else { Type::SMALL },
                 tone_color(*tone, t.dim, t),
             )
+            // In a row too narrow for it, it wraps on a line of its own.
+            .min_w(size::NONE)
             .into_any_element(),
+            Node::Stack { children }
+                if !children
+                    .windows(2)
+                    .any(|pair| ruled_row(&pair[0]) && ruled_row(&pair[1])) =>
+            {
+                div()
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(sp(2.))
+                    .children(self.children(children, depth, path, cx))
+                    .into_any_element()
+            }
+            // Rows that carry their own rule under them (`.note`,
+            // `.crule`, `.srv`, `.set`) touch, as a list's rows do, and a
+            // header keeps its own room; any other piece keeps the
+            // stack's.
             Node::Stack { children } => div()
                 .max_w_full()
                 .flex()
                 .flex_col()
-                .gap(sp(2.))
-                .children(self.children(children, depth, path, cx))
+                .children(
+                    self.children(children, depth, path, cx)
+                        .into_iter()
+                        .enumerate()
+                        .flat_map(|(n, drawn)| {
+                            // A header has room over it already.
+                            let touches = n > 0
+                                && (matches!(children[n], Node::Header { .. })
+                                    || ruled_row(&children[n - 1])
+                                        && ruled_row(&children[n]));
+                            let room = (n > 0 && !touches).then(|| {
+                                div()
+                                    .flex_shrink_0()
+                                    .h(sp(2.))
+                                    .into_any_element()
+                            });
+                            room.into_iter().chain([drawn])
+                        }),
+                )
                 .into_any_element(),
             Node::Row { children } => div()
                 .w_full()
@@ -1072,6 +1120,7 @@ impl<'a> Draw<'a> {
                 id,
                 title,
                 mono,
+                named,
                 trailing,
                 to,
                 action,
@@ -1084,6 +1133,7 @@ impl<'a> Draw<'a> {
                     self.beside(trailing),
                     !place.joined,
                     *mono,
+                    *named,
                     t,
                 )
                 .id(SharedString::from(format!("{path}:change")))
@@ -1332,7 +1382,7 @@ impl<'a> Draw<'a> {
                     })
                     .into_any_element()
             }
-            Node::Tabs { id, tabs } => {
+            Node::Tabs { id, tabs, before } => {
                 let key = self.key(tab_key(id));
                 let chosen = self.chosen(&key, tabs.len());
                 let bar = self.tab_bar(
@@ -1354,11 +1404,36 @@ impl<'a> Draw<'a> {
                         )
                     }),
                 );
+                // What comes before the tabs shares their row, the tabs
+                // at its right, as a list's search does (`.pgc`'s row).
+                let shared = !before.is_empty();
+                let bar = if shared {
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(sp(2.5))
+                        .children(
+                            self.children(
+                                before,
+                                depth,
+                                &format!("{path}:before"),
+                                cx,
+                            )
+                            .into_iter()
+                            .map(|piece| {
+                                div().min_w(size::NONE).max_w_full().child(piece)
+                            }),
+                        )
+                        .child(bar.ml_auto().min_w(size::NONE).max_w_full())
+                } else {
+                    bar
+                };
                 div()
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .gap(sp(3.))
+                    .gap(sp(if shared { 1.5 } else { 1. }))
                     .child(bar)
                     .children(tabs.get(chosen).map(|tab| {
                         div().flex().flex_col().gap(sp(2.)).children(

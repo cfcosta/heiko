@@ -409,9 +409,9 @@ fn a_broken_constitution_can_be_removed_and_settings_are_saved() {
         // What it could not check is refused: the choice in force is
         // the one picked; and five answers may go back.
         drawn.contains(
-            r#"{"piece":"segments","choices":[{"label":"let through","value":"allow"},{"label":"refuse","value":"block"}],"picked":"block","action":"luau-project/heiko-constitution/settings","args":{}}"#
+            r#"{"piece":"segments","choices":[{"label":"Let through","value":"allow"},{"label":"Refuse","value":"block"}],"picked":"block","action":"luau-project/heiko-constitution/settings","args":{}}"#
         ) && drawn.contains(
-            r#"{"piece":"setting","label":"Answers sent back per run","children":[{"piece":"button","label":"−","action":"luau-project/heiko-constitution/settings","args":{"max_holds":4},"kind":"plain","icon":null},{"piece":"num","text":"5"}"#
+            r#"{"piece":"setting","label":"Answers sent back per run","children":[{"piece":"segments","choices":[{"label":"1","value":1},{"label":"2","value":2},{"label":"3","value":3},{"label":"5","value":5}],"picked":5,"action":"luau-project/heiko-constitution/settings","args":{"what":"max_holds"}}"#
         ),
         "{drawn}"
     );

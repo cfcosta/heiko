@@ -40,12 +40,6 @@ function page.round(value)
 	return math.round(value * 100) / 100
 end
 
--- How many answers may go back after a step of `delta` from `holds`:
--- from none to `MAX_HOLDS`.
-function page.next_holds(holds, delta)
-	return math.min(math.max(holds + delta, 0), page.MAX_HOLDS)
-end
-
 function page.preset_named(name)
 	for _, preset in ipairs(page.PRESETS) do
 		if preset.name == name then
@@ -250,7 +244,7 @@ local function intro(totals)
 			end
 		end
 	end
-	return ui.header("Constitution", { meta = counts, actions = { button("add a rule", "open", {}, nil) } })
+	return ui.header("Constitution", { meta = counts, actions = { ui.button("Add a rule", "open", {}, "plain", "plus") } })
 end
 
 -- Rules that cannot be read from the store: why, what it means, and
@@ -347,39 +341,54 @@ local function focused(rule, totals, caught)
 	return rule_row(rule, totals, caught)
 end
 
--- The rules, one row each.
-local function rules_list(constitution, totals, caught)
+-- The rules, one row each, then `after`.
+local function rules_list(constitution, totals, caught, after)
 	local rows = {}
 	for _, rule in ipairs(constitution.rules) do
 		table.insert(rows, rule_row(rule, totals, caught))
 	end
+	for _, piece in ipairs(after) do
+		table.insert(rows, piece)
+	end
 	return ui.stack(rows)
 end
 
--- How the checks behave beyond each rule: what happens when the decider cannot
--- answer, the one in force picked; and how many times an answer may go
--- back, with the buttons that change it.
-local function settings(constitution)
-	local holds = constitution.max_holds
-	local function set(max_holds)
-		return { max_holds = max_holds }
+-- How many times an answer may go back, as the setting offers it.
+page.HOLDS = { 1, 2, 3 }
+
+-- The choices of how many times an answer may go back: `HOLDS`, and
+-- `holds` among them when it is another, so the one kept is shown.
+function page.holds_choices(holds)
+	local choices = table.clone(page.HOLDS)
+	if not table.find(choices, holds) then
+		table.insert(choices, holds)
+		table.sort(choices)
 	end
-	return ui.stack({
+	local out = {}
+	for _, n in ipairs(choices) do
+		table.insert(out, { label = tostring(n), value = n })
+	end
+	return out
+end
+
+-- How the checks behave beyond each rule, as pieces under the rules:
+-- what happens when the decider cannot answer, and how many times an
+-- answer may go back, the one in force picked in each.
+local function settings(constitution)
+	return {
 		ui.header("Settings"),
 		ui.setting("When the decider can't answer", {
 			ui.segments(
-				{ { label = "let through", value = "allow" }, { label = "refuse", value = "block" } },
+				{ { label = "Let through", value = "allow" }, { label = "Refuse", value = "block" } },
 				constitution.on_error == "block" and "block" or "allow",
 				"settings",
 				{}
 			),
 		}),
 		ui.setting("Answers sent back per run", {
-			button("−", "settings", set(page.next_holds(holds, -1)), nil),
-			ui.num(tostring(holds)),
-			button("+", "settings", set(page.next_holds(holds, 1)), nil),
+			ui.segments(page.holds_choices(constitution.max_holds), constitution.max_holds, "settings", { what = "max_holds" }),
 		}),
-	})
+	}
 end
 
 -- A flagged call or answer: what it was, the rule and how its score
@@ -602,8 +611,17 @@ function page.tree(data)
 		table.insert(
 			parts,
 			ui.tabs(page.TABS, {
-				{ "Rules · " .. #constitution.rules, { rules_list(constitution, data.totals, data.caught), settings(constitution) } },
-				{ "Review · " .. #data.waiting, { review(constitution, data.waiting, data.handled) } },
+				{
+					"Rules",
+					{ rules_list(constitution, data.totals, data.caught, settings(constitution)) },
+					badge = #constitution.rules,
+				},
+				{
+					"Review",
+					{ review(constitution, data.waiting, data.handled) },
+					badge = #data.waiting,
+					hot = #data.waiting > 0,
+				},
 			})
 		)
 	end

@@ -56,6 +56,7 @@ pub fn body(id: &str, term: &TermOutput, cut: Option<&OutputCut>) -> Node {
                     children: vec![seen(term)],
                 },
             ],
+            before: vec![],
         },
         Node::Button {
             label: "Open full output".into(),

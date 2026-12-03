@@ -60,11 +60,54 @@ t.screen_property("constitution page lays out cleanly for arbitrary rule sets an
 	app:assert_layout_clean()
 
 	if count > 0 then
-		app:assert_visible("add a rule")
+		app:assert_visible("Add a rule")
 		app:take_tree_actions()
-		app:click("add a rule")
+		app:click("Add a rule")
 		local actions = app:take_tree_actions()
-		t.equal(#actions, 1, "clicking add a rule emits one tree action")
-		t.equal(actions[1].action, "luau/plugin/open", "add a rule emits the open action")
+		t.equal(#actions, 1, "clicking Add a rule emits one tree action")
+		t.equal(actions[1].action, "luau/plugin/open", "Add a rule emits the open action")
 	end
 end, { cases = 20 })
+
+-- The board's page (`constitution.html`): six rules, three of them
+-- caught, on a desktop and a phone.
+t.screen("the board's page lays out cleanly on the desktop and a phone", function(app)
+	local function rule(id, on, review, block)
+		return { id = id, text = "The rule " .. id .. " says what it holds.", on = on, review = review, block = block }
+	end
+	local tree = page.tree({
+		name = "heiko-agent",
+		decide = true,
+		constitution = {
+			rules = {
+				rule("R1", { "exec_command.cmd" }, 0.3, 0.6),
+				rule("R2", { "edit.newText", "write.content" }, 0.3, 0.8),
+				rule("R3", { "edit.newText", "write.content" }, 0.4, 0.85),
+				rule("R6", { "final answer" }, 0.4, 0.75),
+			},
+			max_holds = 3,
+			on_error = "allow",
+		},
+		totals = {
+			runs = 1,
+			checked = 5,
+			flagged = 1,
+			blocked = 1,
+			failed = 0,
+			per_rule = { R1 = { 0, 1, 0 }, R2 = { 1, 0, 0 }, R6 = { 0, 0, 1 } },
+		},
+		waiting = {},
+		handled = {},
+		caught = {
+			R1 = "rm -rf target/debug/incremental",
+			R2 = "let secs: u64 = header.to_str().unwrap().parse().unwrap();",
+			R6 = "Make the HTTP client honor retry-after on 429s",
+		},
+	})
+	for _, size in ipairs({ "desktop", "phone" }) do
+		app[size](app)
+		app:render_tree(tree)
+		app:assert_layout_clean()
+		app:assert_visible("Settings")
+	end
+end)

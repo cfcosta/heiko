@@ -17,8 +17,8 @@ local M = {}
 -- What the way into an import says.
 M.IMPORT = "Import from Claude Code or Codex…"
 
--- The same on the notes page's bar, beside the kinds: one word.
-M.IMPORT_SHORT = "import"
+-- The same in the notes page's bar: one word.
+M.IMPORT_SHORT = "Import"
 
 -- The review page's search input.
 M.SEARCH = "review-search"
